@@ -1598,8 +1598,9 @@ mod tests {
     }
 
     /// The step's one action is Apple's large control (50 tall), the width of the panel's content, at the panel's foot
-    /// under the step's controls; the panel stands clear of the window's bottom edge. Sign in is the app's own button at
-    /// its dialog size, as everywhere else in the app, no pill of the first run's own. Contract change (DECISIONS,
+    /// under the step's controls; the panel stands clear of the window's bottom edge. Contract change: Sign in is the
+    /// app's own button at its row size (the small pill), as every button at the end of a list row is in Settings, no
+    /// pill of the first run's own; it was the dialog size, which made one list carry two button heights. Contract change (DECISIONS,
     /// onboarding: "Back is the top bar's word button at the top left, the size of Skip setup, never a pill under the
     /// choices"): Back is no longer a link under the action; where it stands is held by
     /// `back_is_the_top_bars_word_on_every_step_after_the_first`.
@@ -1607,7 +1608,7 @@ mod tests {
     fn the_action_is_large_and_spans_the_panel(cx: &mut gpui::TestAppContext) {
         let (_api, vcx) = walk(cx, "first-run-foot");
         let pill = vcx.debug_bounds("first-sign-in-claude-go").expect("a Sign in button");
-        assert!((f32::from(pill.size.height) - nova_kit::controls::card::PILL_H).abs() <= 0.5, "Sign in is the app's dialog-size button: {pill:?}");
+        assert!((f32::from(pill.size.height) - nova_kit::controls::PillSize::Small.height()).abs() <= 0.5, "Sign in is the app's row-size button: {pill:?}");
         click(vcx, "first-next:on");
         let card = vcx.debug_bounds("first-card").expect("the panel");
         let foot = vcx.debug_bounds("first-foot").expect("the foot");
@@ -1706,14 +1707,15 @@ mod tests {
         modes(vcx, "first-ready-rows");
     }
 
-    /// BRAND 20: "The done colour is for a diff line and a drawn check, never a sentence." Walk r6 audit, gap 2: the
-    /// signed-in line was green text. In the steps' view the done colour colours a check and nothing else. Control: a
-    /// sentence planted in it is caught.
+    /// BRAND 20: "The done colour is for a diff line and a drawn check, never a sentence." In the steps' view the done
+    /// colour colours a check and nothing else. Contract change: a done row's check and its word come from the kit's
+    /// status mark (the check in the done colour, the word in second text), so the view names no colour of its own for
+    /// it. Control: a sentence planted in the done colour is caught.
     #[test]
     fn the_done_colour_draws_only_a_check() {
         let sentences = |src: &str| src.lines().filter(|l| l.contains("t.ok") && !l.contains("icon(\"check\"")).map(str::trim).map(str::to_string).collect::<Vec<_>>();
         let view = include_str!("first_run_view.rs");
-        assert!(view.lines().any(|l| l.contains("icon(\"check\"") && l.contains("t.ok")), "control: the view draws its check in the done colour");
+        assert!(view.contains("StatusMark::ok("), "control: the view draws its done states as the kit's status mark");
         assert_eq!(sentences("    label(\"Signed in\", SECONDARY, t.ok)").len(), 1, "control: a sentence in the done colour is caught");
         assert_eq!(sentences(view), Vec::<String>::new(), "the done colour draws only a check");
     }
