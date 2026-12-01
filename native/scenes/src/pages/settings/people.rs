@@ -460,7 +460,8 @@ pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
     match chat {
         Some(Ok(id)) => {
             forget(cx);
-            navigate(Route::Channel(crate::chat::peer::key_of(&id).into()), window, cx)
+            // The chat lives with the person (walk Dec 1): their People row opens it and lights.
+            navigate(Route::Dm(crate::real::person_key(key).into()), window, cx)
         }
         Some(Err(e)) => fail(e, cx),
         None => {}
@@ -741,6 +742,11 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         (s.consent, s.joins.clone(), s.invitations.clone(), s.people.friends.clone(), s.people.teammates.clone(), s.chats.clone())
     };
     let p = node(cx);
+    // A chat that is only you and a friend is theirs: their row's Message opens it, so it is not a shared chat here.
+    let chats: Vec<Chat> = match &p {
+        Some(p) => chats.into_iter().filter(|c| peers::dm_partner(p, c).is_none_or(|k| !friends.iter().any(|f| f.key == k))).collect(),
+        None => chats,
+    };
     let mut page = div().flex().flex_col().gap(u(sp_8));
 
     // What waits for a yes leads the page, and only while something waits (grok-ref section 5).
@@ -1008,7 +1014,8 @@ mod tests {
         vcx.simulate_click(pill.center(), gpui::Modifiers::none());
         vcx.run_until_parked();
         let chat = vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).expect("the chat with Bo exists");
-        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Channel(crate::chat::peer::key_of(&chat).into()), "and it is open");
+        // Walk Dec 1: it opens on the friend's own row, the chat living with the person, not as a thread.
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "and it is open, on Bo's row");
         let chats = peers::chats(&dir, &p);
         assert_eq!(chats.iter().map(|c| (c.title.as_str(), c.role.as_str())).collect::<Vec<_>>(), [("Bo", "host")]);
         assert_eq!(peers::invited(&p, &chat).iter().map(|i| (i.name.clone(), i.key.clone())).collect::<Vec<_>>(), [("Bo".to_string(), key.clone())], "Bo is invited, not in");
@@ -1027,6 +1034,33 @@ mod tests {
         });
         assert!(peers::invited(&p, &chat).is_empty());
         assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()), "still the one chat");
+    }
+
+    /// Walk Dec 1 (02, 07, 08.png): messaging a friend listed a thread named after them under Threads, beside their
+    /// People row. The chat with a friend lives on that row alone: no Threads row, no Shared chats row; a group chat
+    /// still lists as a thread.
+    #[gpui::test]
+    fn a_friends_chat_lives_on_their_row_not_in_threads(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "dm-row", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-dmrow-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let key = bo.m.key().to_hex();
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let chat = peers::start_chat(&api, &p, &key, "Bo").expect("the chat with Bo");
+        invite_and_chat(&p, &mut bo, "a group chat");
+        let m = crate::real::sidebar(&api);
+        let threads: Vec<String> = m.sections.iter().flat_map(|s| &s.channels).map(|c| c.key.to_string()).collect();
+        assert!(!threads.contains(&crate::chat::peer::key_of(&chat)), "no thread for the chat with Bo: {threads:?}");
+        assert!(threads.contains(&crate::chat::peer::key_of("c1")), "the group chat is still a thread: {threads:?}");
+        assert!(m.direct.iter().any(|d| d.key.as_ref() == crate::real::person_key(&key)), "Bo's row is there");
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("peer-chat-0").is_some(), "the group chat is a shared chat");
+        assert!(vcx.debug_bounds("peer-chat-1").is_none(), "the chat with Bo is not");
     }
 
     #[gpui::test]
