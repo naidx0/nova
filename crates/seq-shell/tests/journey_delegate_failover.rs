@@ -670,6 +670,96 @@ async fn a_limited_turn_fails_over_to_the_next_provider_inside_one_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Walk Dec 1 (shot 13): "I actually have handoffs also set up to Codex... Haven't found any failovers yet." A coding
+/// thread New made is a chat whose one agent is Claude Code, and its turns run as that member's (`group_chat_turn`).
+/// Claude ends on the weekly limit in the CLI's own words; with failover on and Codex next, the same reply goes on with
+/// Codex, and the thread keeps a line saying so. Control: the limit text is one `is_limit_message` reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_agents_limit_fails_over_to_the_next_agent_and_says_so_in_the_thread() {
+    const WEEKLY: &str = "You've hit your weekly limit \u{00b7} resets Dec 3, 7am (America/Toronto)";
+    assert!(sequence_core::failover::is_limit_message(WEEKLY), "control: a limit");
+    let dir = scratch("seq-chat-failover");
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    let project = canonical(&dir.join("project"));
+    std::fs::create_dir_all(dir.join("home/.codex")).unwrap();
+    std::fs::write(dir.join("home/.codex/auth.json"), "{}").unwrap();
+    std::fs::write(dir.join("home/.codex/.signed-in"), "").unwrap();
+    let (_live, api) = boot(
+        &dir,
+        detected(
+            &dir,
+            &[
+                ("FAKE_LIMIT_V2", "1".into()),
+                ("FAKE_LIMIT_TEXT", WEEKLY.into()),
+            ],
+        ),
+        Arc::new(seq_shell::NoEvents),
+    );
+    api.accounts_use_default("codex", "Work", "default")
+        .expect("the person added Codex");
+    api.project_failover_set(true, Some(project.to_string_lossy().into_owned()))
+        .unwrap();
+    api.agent_failover_set("claude".into(), vec!["codex".into()])
+        .unwrap();
+    let (thread, chat) = {
+        let s = api.store.lock().unwrap();
+        let t = s
+            .create_thread_as(
+                "hi",
+                "claude",
+                None,
+                "chat",
+                Some(&project.to_string_lossy()),
+            )
+            .unwrap();
+        let chat = s.ensure_thread_chat(t).unwrap();
+        s.add_chat_member(&chat, &sequence_core::group::ChatMember::person("me", "Max"))
+            .unwrap();
+        s.add_chat_member(
+            &chat,
+            &sequence_core::group::ChatMember::agent(
+                "claude",
+                "Claude Code",
+                "claude",
+                sequence_core::group::AgentOrigin::AddedBy { by: "me".into() },
+            ),
+        )
+        .unwrap();
+        (t, chat)
+    };
+    let emit: seq_shell::team::MemberEmit = Arc::new(|_, _| {});
+    let replies = tokio::time::timeout(
+        Duration::from_secs(90),
+        api.group_chat_turn(
+            chat,
+            thread,
+            "me".into(),
+            "hi".into(),
+            vec!["claude".into()],
+            emit,
+            || None,
+        ),
+    )
+    .await
+    .expect("the turn ends")
+    .unwrap();
+    let said: Vec<String> = replies.iter().map(|r| r.body.clone()).collect();
+    assert!(
+        said.iter().any(|b| b.contains("codex_home=")),
+        "Codex carried the reply on: {said:?}"
+    );
+    let lines: Vec<String> = messages(&api, thread)
+        .into_iter()
+        .filter(|m| m.role == "system")
+        .map(|m| m.body)
+        .collect();
+    assert!(
+        lines.iter().any(|l| l.contains("Codex")),
+        "the thread says the work moved to Codex: {lines:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What Claude Code's own `mcp list` says when Gmail is connected through claude.ai.
 const CLAUDE_HAS_GMAIL: &str = "Checking MCP server health…\n\nclaude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected";
 /// Codex's own config.toml with the person's Gmail server, and one without it.
