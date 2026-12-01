@@ -1,0 +1,24 @@
+[package]
+name = "seq-idd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Serves the Sequence account registry over HTTP: emailed sign-in codes, machine attestation, admit/revoke by a trusted device. Loopback by default; put a TLS proxy in front."
+
+[[bin]]
+name = "seq-idd"
+path = "src/main.rs"
+
+[dependencies]
+seq-id = { path = "../seq-id" }
+sequence-core = { path = "../core" }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time"] }
+serde.workspace = true
+serde_json.workspace = true
+# Google sign-in: RS256 checks against the JWKS (claims.rs); ring is already in the tree via rustls,
+# and curl does the HTTPS fetch so no TLS lives in this binary.
+ring = "0.17"
+base64 = "0.22"
+
+[dev-dependencies]
+seq-peer = { path = "../seq-peer" }

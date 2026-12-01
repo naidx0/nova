@@ -1,0 +1,309 @@
+//! Workspaces: many projects and repos each, many-to-many, links between workspaces, and access scoped to what a
+//! person was invited to (a workspace invite covers its linked projects and repos; a project invite only that project).
+use sequence_core::members::{Loopback, MemberError, Role};
+use sequence_core::workspaces::LinkKind;
+use sequence_core::Store;
+use serde_json::json;
+
+fn store(tag: &str) -> Store {
+    let d = std::env::temp_dir().join(format!("seq-ws-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Store::open(d.join("sequence.db")).unwrap()
+}
+
+#[test]
+fn create_rename_link_many_to_many_and_unlink() {
+    let s = store("crud");
+    let acme = s.create_workspace("Acme Team", "max").unwrap();
+    assert_eq!(
+        (acme.id.as_str(), acme.name.as_str()),
+        ("acme-team", "Acme Team")
+    );
+    let again = s.create_workspace("Acme Team", "max").unwrap();
+    assert_eq!(again.id, "acme-team-2", "ids stay unique; names may repeat");
+    let side = s.create_workspace("Side", "max").unwrap();
+    assert_eq!(
+        s.rename_workspace(&side.id, "max", "Side projects")
+            .unwrap()
+            .name,
+        "Side projects"
+    );
+
+    // One project and one repo in two workspaces: nothing is exclusive.
+    for ws in [&acme.id, &side.id] {
+        s.workspace_link(ws, "max", LinkKind::Project, "site")
+            .unwrap();
+        s.workspace_link(ws, "max", LinkKind::Repo, "/src/site")
+            .unwrap();
+    }
+    s.workspace_link(&acme.id, "max", LinkKind::Project, "api")
+        .unwrap();
+    s.workspace_link(&acme.id, "max", LinkKind::Workspace, &side.id)
+        .unwrap();
+    s.workspace_link(&acme.id, "max", LinkKind::Project, "api")
+        .unwrap(); // idempotent
+    let a = s.workspace(&acme.id).unwrap().unwrap();
+    assert_eq!(a.projects, ["api", "site"]);
+    assert_eq!(a.repos, ["/src/site"]);
+    assert_eq!(a.links, std::slice::from_ref(&side.id));
+    assert_eq!(
+        s.workspaces_of_project("site").unwrap(),
+        [acme.id.clone(), side.id.clone()]
+    );
+    assert!(s
+        .workspace_link(&acme.id, "max", LinkKind::Workspace, &acme.id)
+        .is_err());
+    assert!(s
+        .workspace_link(&acme.id, "max", LinkKind::Workspace, "ghost")
+        .is_err());
+
+    assert!(s
+        .workspace_unlink(&side.id, "max", LinkKind::Project, "site")
+        .unwrap());
+    assert_eq!(
+        s.workspaces_of_project("site").unwrap(),
+        std::slice::from_ref(&acme.id)
+    );
+    assert_eq!(s.workspaces(None).unwrap().len(), 4); // Changed contract: every store has Personal (spaces slice 2).
+    assert_eq!(s.workspaces(Some("kim")).unwrap().len(), 0);
+
+    // Only a workspace admin manages it.
+    assert!(matches!(
+        s.rename_workspace(&acme.id, "kim", "x"),
+        Err(MemberError::NotAllowed(_))
+    ));
+    assert!(matches!(
+        s.workspace_link(&acme.id, "kim", LinkKind::Repo, "/x"),
+        Err(MemberError::NotAllowed(_))
+    ));
+    // No one imports a project they are not a member of.
+    s.ensure_owner("secret", "lee", "Lee").unwrap();
+    assert!(matches!(
+        s.workspace_link(&acme.id, "max", LinkKind::Project, "secret"),
+        Err(MemberError::NotAllowed(_))
+    ));
+}
+
+#[test]
+fn access_follows_what_a_person_was_invited_to() {
+    let s = store("scope");
+    let net = Loopback::default();
+    let acme = s.create_workspace("Acme", "max").unwrap().id;
+    let other = s.create_workspace("Other", "max").unwrap().id;
+    s.workspace_link(&acme, "max", LinkKind::Project, "site")
+        .unwrap();
+    s.workspace_link(&acme, "max", LinkKind::Repo, "/src/site")
+        .unwrap();
+    s.workspace_link(&acme, "max", LinkKind::Workspace, &other)
+        .unwrap();
+    s.workspace_link(&other, "max", LinkKind::Project, "ops")
+        .unwrap();
+    s.ensure_owner("solo", "max", "Max").unwrap();
+
+    // Kim: invited to the workspace. Covers its projects and repos, not the referenced workspace, not other projects.
+    let inv = s
+        .workspace_invite(&net, &acme, "max", "kim", Role::Member)
+        .unwrap();
+    s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
+    assert_eq!(s.access("site", "kim").unwrap(), Some(Role::Member));
+    assert_eq!(
+        s.repo_access("/src/site", "kim").unwrap(),
+        Some(Role::Member)
+    );
+    assert_eq!(
+        s.access("ops", "kim").unwrap(),
+        None,
+        "a reference is not an invite"
+    );
+    assert_eq!(s.access("solo", "kim").unwrap(), None);
+    assert_eq!(
+        s.workspaces(Some("kim"))
+            .unwrap()
+            .iter()
+            .map(|w| w.id.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&acme)
+    );
+    assert_eq!(
+        s.projects_of("kim").unwrap(),
+        vec![("site".to_string(), Role::Member)]
+    );
+
+    // Lee: invited to one project only.
+    let inv = s.invite(&net, "solo", "max", "lee", Role::Viewer).unwrap();
+    s.accept_invite(&net, &inv.code, "lee", "Lee", &[]).unwrap();
+    assert_eq!(s.access("solo", "lee").unwrap(), Some(Role::Viewer));
+    assert_eq!(s.access("site", "lee").unwrap(), None);
+    assert_eq!(s.repo_access("/src/site", "lee").unwrap(), None);
+
+    // Unlinking the project ends Kim's access through the workspace.
+    s.workspace_unlink(&acme, "max", LinkKind::Project, "site")
+        .unwrap();
+    assert_eq!(s.access("site", "kim").unwrap(), None);
+
+    // A teammate Kim shares into the workspace reaches its linked projects.
+    s.workspace_link(&acme, "max", LinkKind::Project, "site")
+        .unwrap();
+    let bo = serde_json::from_value(json!({"id": "bo", "name": "Bo", "agent": "claude"})).unwrap();
+    s.share_agent(&sequence_core::workspaces::member_key(&acme), "kim", &bo)
+        .unwrap();
+    assert_eq!(s.resolve_mate("site", "kim", "mate:bo").unwrap().name, "Bo");
+    assert!(s.resolve_mate("solo", "max", "mate:bo").is_err());
+}
+
+#[test]
+fn a_version_10_database_migrates_to_11_with_workspaces() {
+    let d = std::env::temp_dir().join(format!("seq-ws-mig-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join("sequence.db");
+    drop(Store::open(&path).unwrap());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(
+        "DROP TABLE workspaces; DROP TABLE workspace_projects; DROP TABLE workspace_repos; DROP TABLE workspace_links;
+         DROP TABLE contacts; PRAGMA user_version=10;",
+    )
+    .unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    s.create_workspace("Back", "max").unwrap();
+    s.add_contact("kim", "Kim", None).unwrap();
+    drop(s);
+    let v: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, crate::common::current_schema_version());
+}
+
+/// Access checks and listings with 50 workspaces linking one project. Runs a short pass in the suite; for numbers use
+/// `SEQ_BENCH=1 cargo test -p sequence-core --test core_suite workspaces:: --release bench -- --nocapture`.
+#[test]
+fn bench_access_with_many_workspaces() {
+    let s = store("bench");
+    let net = Loopback::default();
+    for i in 0..50 {
+        let w = s.create_workspace(&format!("W{i}"), "max").unwrap().id;
+        s.workspace_link(&w, "max", LinkKind::Project, "site")
+            .unwrap();
+        s.workspace_link(&w, "max", LinkKind::Project, &format!("p{i}"))
+            .unwrap();
+        if i == 49 {
+            let inv = s
+                .workspace_invite(&net, &w, "max", "kim", Role::Member)
+                .unwrap();
+            s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
+        }
+    }
+    let n = if std::env::var_os("SEQ_BENCH").is_some() {
+        2000
+    } else {
+        20
+    };
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        assert!(s.access("site", "kim").unwrap().is_some());
+    }
+    let a = t.elapsed().as_micros() as f64 / n as f64;
+    let t = std::time::Instant::now();
+    for _ in 0..n / 10 {
+        assert_eq!(s.workspaces(Some("kim")).unwrap().len(), 1);
+    }
+    let l = t.elapsed().as_micros() as f64 / (n / 10) as f64;
+    let t = std::time::Instant::now();
+    for _ in 0..n / 10 {
+        assert_eq!(s.workspaces(None).unwrap().len(), 51); // Changed contract: and Personal (spaces slice 2).
+    }
+    let all = t.elapsed().as_micros() as f64 / (n / 10) as f64;
+    println!("BENCH access {a:.1} us; workspaces(kim) {l:.1} us; workspaces(all) {all:.1} us");
+}
+
+#[test]
+fn workspace_human_roster_is_scoped_and_requires_membership() {
+    let s = store("human-roster");
+    let net = Loopback::default();
+    let acme = s.create_workspace("Acme", "max").unwrap().id;
+    let other = s.create_workspace("Other", "max").unwrap().id;
+    let invite = s
+        .workspace_invite(&net, &acme, "max", "kim", Role::Member)
+        .unwrap();
+    s.accept_invite(&net, &invite.code, "kim", "Kim", &[])
+        .unwrap();
+
+    assert_eq!(
+        s.workspace_teammates(&acme, "max")
+            .unwrap()
+            .iter()
+            .map(|m| m.member_id.as_str())
+            .collect::<Vec<_>>(),
+        ["kim"]
+    );
+    assert!(
+        s.workspace_teammates(&other, "max").unwrap().is_empty(),
+        "an empty workspace has no teammates"
+    );
+    assert!(
+        s.workspace_teammates(&acme, "kim")
+            .unwrap()
+            .iter()
+            .all(|m| m.member_id != "kim"),
+        "the viewer is not their own teammate"
+    );
+    assert!(
+        s.workspace_teammates(&acme, "stranger").is_err(),
+        "membership gates access to shared records"
+    );
+    assert_eq!(
+        s.workspace_teammates(&acme, "max").unwrap().len(),
+        1,
+        "switching away and back keeps the original roster"
+    );
+}
+
+#[test]
+fn workspace_icon_defaults_on_create_and_legacy_migration() {
+    let d = std::env::temp_dir().join(format!("seq-ws-icon-migration-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    assert_eq!(
+        serde_json::to_value(s.create_workspace("New", "max").unwrap()).unwrap()["icon_id"],
+        "initial"
+    );
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("DROP TABLE workspaces; CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL); INSERT INTO workspaces VALUES('legacy', 'Legacy', 1); PRAGMA user_version=28;").unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(
+        serde_json::to_value(s.workspace("legacy").unwrap().unwrap()).unwrap()["icon_id"],
+        "initial"
+    );
+}
+
+#[test]
+fn workspace_icon_survives_reopen() {
+    let d = std::env::temp_dir().join(format!("seq-ws-icon-reopen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let id = s.create_workspace("Saved", "max").unwrap().id;
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute("UPDATE workspaces SET icon_id='sketch' WHERE id=?1", [&id])
+        .unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(
+        serde_json::to_value(s.workspace(&id).unwrap().unwrap()).unwrap()["icon_id"],
+        "sketch"
+    );
+    // Changed contract: Personal (the person's, "me") lists too, so read max's list.
+    assert_eq!(
+        serde_json::to_value(&s.workspaces(Some("max")).unwrap()[0]).unwrap()["icon_id"],
+        "sketch"
+    );
+}

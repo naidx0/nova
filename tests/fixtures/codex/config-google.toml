@@ -1,0 +1,11 @@
+model = "gpt-5"
+
+[mcp_servers.gmail]
+url = "https://gmailmcp.googleapis.com/mcp/v1"
+
+[mcp_servers.google-calendar]
+command = "npx"
+args = ["-y", "@cocal/google-calendar-mcp"]
+
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"

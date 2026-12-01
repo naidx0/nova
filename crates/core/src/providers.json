@@ -1,0 +1,478 @@
+{
+  "effortLabels": {
+    "minimal": "Min",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra",
+    "max": "Max",
+    "ultra": "Ultra"
+  },
+  "providers": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "plan": "Claude",
+      "bin": [
+        "claude"
+      ],
+      "acp": [],
+      "login": [
+        "auth",
+        "login"
+      ],
+      "modelArgs": [
+        "--model",
+        "{model}"
+      ],
+      "effortArgs": [
+        "--effort",
+        "{effort}"
+      ],
+      "models": [
+        {
+          "id": "default",
+          "name": "Default",
+          "desc": "Best for everyday and complex tasks",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium",
+          "label": "Opus 5.5 (default)"
+        },
+        {
+          "id": "opus",
+          "name": "Opus",
+          "desc": "Opus 5.5, complex reasoning",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium"
+        },
+        {
+          "id": "sonnet",
+          "name": "Sonnet",
+          "desc": "Sonnet 5.5, efficient for routine tasks",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium"
+        },
+        {
+          "id": "haiku",
+          "name": "Haiku",
+          "desc": "Haiku 5.5, fastest for quick answers",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium"
+        },
+        {
+          "id": "fable",
+          "name": "Fable",
+          "desc": "Fable 5.1, hardest and longest tasks; uses credits",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "high"
+        },
+        {
+          "id": "opusplan",
+          "name": "Opus Plan",
+          "desc": "Opus plans, Sonnet builds",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium"
+        },
+        {
+          "id": "claude-opus-4-8",
+          "name": "Opus 4.8",
+          "desc": "Previous Opus",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "high"
+        },
+        {
+          "id": "claude-opus-4-7",
+          "name": "Opus 4.7",
+          "desc": "Previous Opus",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "xhigh"
+        },
+        {
+          "id": "claude-opus-4-6[1m]",
+          "name": "Opus 4.6 1M",
+          "desc": "Opus 4.6 with the 1M window",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ],
+          "recommended": "high"
+        },
+        {
+          "id": "claude-sonnet-4-6[1m]",
+          "name": "Sonnet 4.6 1M",
+          "desc": "Sonnet 4.6 with the 1M window",
+          "context": 1000000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ],
+          "recommended": "high"
+        },
+        {
+          "id": "claude-haiku-4-5",
+          "name": "Haiku 4.5",
+          "desc": "Previous Haiku",
+          "context": 200000,
+          "efforts": [],
+          "recommended": null
+        }
+      ]
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "plan": "ChatGPT",
+      "bin": [
+        "codex"
+      ],
+      "acp": [],
+      "login": [
+        "login",
+        "--device-auth"
+      ],
+      "modelArgs": [
+        "-c",
+        "model={model}"
+      ],
+      "effortArgs": [
+        "-c",
+        "model_reasoning_effort={effort}"
+      ],
+      "models": [
+        {
+          "id": "gpt-6.1-sol",
+          "name": "GPT-6.1 Sol",
+          "desc": "Latest workhorse for coding and everyday work",
+          "context": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "low"
+        },
+        {
+          "id": "gpt-6-astra",
+          "name": "GPT-6 Astra",
+          "desc": "Frontier intelligence for demanding work",
+          "context": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "low"
+        },
+        {
+          "id": "gpt-6-sol",
+          "name": "GPT-6 Sol",
+          "desc": "Previous workhorse",
+          "context": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium"
+        },
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "desc": "Fast and affordable for easier tasks",
+          "context": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "recommended": "medium"
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "plan": "Google AI Pro",
+      "bin": [
+        "gemini"
+      ],
+      "acp": [
+        "--experimental-acp"
+      ],
+      "login": [],
+      "modelArgs": [
+        "-m",
+        "{model}"
+      ],
+      "effortArgs": [],
+      "models": [
+        {
+          "id": "gemini-3-pro",
+          "name": "Gemini 3 Pro",
+          "desc": "Long context",
+          "context": 1000000,
+          "efforts": [],
+          "recommended": null
+        },
+        {
+          "id": "gemini-3-flash",
+          "name": "Gemini 3 Flash",
+          "desc": "Fast",
+          "context": 1000000,
+          "efforts": [],
+          "recommended": null
+        }
+      ]
+    },
+    {
+      "id": "grok",
+      "name": "Grok Build",
+      "plan": "SuperGrok",
+      "bin": [
+        "grok"
+      ],
+      "acp": [
+        "agent",
+        "stdio"
+      ],
+      "login": [
+        "login",
+        "--device-auth"
+      ],
+      "modelArgs": [
+        "-m",
+        "{model}"
+      ],
+      "effortArgs": [],
+      "models": [
+        {
+          "id": "grok-4",
+          "name": "Grok 4",
+          "desc": "Most capable",
+          "context": 256000,
+          "efforts": [],
+          "recommended": null
+        },
+        {
+          "id": "grok-code-fast-1",
+          "name": "Grok Code Fast",
+          "desc": "Fast coding",
+          "context": 256000,
+          "efforts": [],
+          "recommended": null
+        }
+      ]
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "plan": "Cursor Pro",
+      "bin": [
+        "cursor-agent"
+      ],
+      "acp": [],
+      "login": [],
+      "modelArgs": [
+        "--model",
+        "{model}"
+      ],
+      "effortArgs": [],
+      "models": [
+        {
+          "id": "auto",
+          "name": "Cursor Auto",
+          "desc": "Cursor picks",
+          "context": 200000,
+          "efforts": [],
+          "recommended": null
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "plan": "OpenCode",
+      "bin": [
+        "opencode"
+      ],
+      "acp": [
+        "acp"
+      ],
+      "login": [],
+      "modelArgs": [],
+      "effortArgs": [],
+      "models": []
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "plan": "Google AI Pro",
+      "bin": [
+        "agy",
+        "antigravity"
+      ],
+      "acp": [
+        "acp"
+      ],
+      "login": [],
+      "modelArgs": [],
+      "effortArgs": [],
+      "models": []
+    },
+    {
+      "id": "devin",
+      "name": "Devin",
+      "plan": "Devin",
+      "bin": [
+        "devin",
+        "/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin"
+      ],
+      "acp": [
+        "acp"
+      ],
+      "login": [
+        "auth",
+        "login"
+      ],
+      "modelArgs": [],
+      "effortArgs": [],
+      "models": []
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "plan": "Kiro",
+      "bin": [
+        "kiro-cli"
+      ],
+      "acp": [
+        "acp",
+        "--agent-engine=v3",
+        "--auth-method=cli"
+      ],
+      "login": [
+        "login"
+      ],
+      "modelArgs": [],
+      "effortArgs": [],
+      "models": []
+    },
+    {
+      "id": "fx",
+      "name": "fx",
+      "plan": "fx",
+      "bin": [
+        "fx"
+      ],
+      "acp": [
+        "acp"
+      ],
+      "login": [
+        "login"
+      ],
+      "modelArgs": [],
+      "effortArgs": [],
+      "models": []
+    },
+    {
+      "id": "pi",
+      "name": "Pi",
+      "plan": "Pi",
+      "bin": [
+        "pi"
+      ],
+      "acp": [],
+      "login": [],
+      "modelArgs": [
+        "seq-pi:model={model}"
+      ],
+      "effortArgs": [
+        "seq-pi:effort={effort}"
+      ],
+      "models": [
+        {
+          "id": "default",
+          "name": "Pi default",
+          "desc": "Pi's configured model",
+          "context": 200000,
+          "efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "recommended": "medium"
+        }
+      ]
+    }
+  ]
+}

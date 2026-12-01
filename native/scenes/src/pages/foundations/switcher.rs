@@ -1,0 +1,253 @@
+//! COMPONENTS D "Workspace switcher popover" (009): 290 wide, opened from the sidebar's workspace
+//! header (left 2.5 outside it, touching its bottom). Top block 65 (avatar 32 at 16; name 14/500
+//! and email 12 text-3 at 58; secondary "Settings" 16 from the right); divider; "Switch to";
+//! workspace rows 44 (avatar 24, name 13/500, role 12 text-3; check on the current one, which
+//! takes `--hover`, the shortcut on the others); divider; "New workspace" and "Invite people".
+//! Keys: up and down, enter, and Ctrl/Cmd+1..3 switch directly.
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    div, App, AppContext, Context, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window,
+};
+use nova_kit::controls::{avatar, card, mix, Button};
+use nova_kit::icons::icon;
+use nova_kit::overlays::menu::{hover_fill, row_mix};
+use nova_kit::overlays::context::ContextMenuExt;
+use nova_kit::overlays::{self, glyph, Align, Overlay, Placement, Rect, Side};
+use nova_kit::typeface::{label, Role};
+use nova_kit::{u, ActiveTheme};
+use nova_kit::units::{sp_3, sp_8};
+use nova_shell::Route;
+
+use super::data::{account_line, shortcut, workspaces, Act, Workspace};
+use super::Actions;
+
+// Heights and paddings by role (#1029), one name per place a design fixes a size.
+const SWITCHER_HEAD_H: f32 = 69.;
+const SWITCHER_DIVIDER_H: f32 = 1.;
+const SWITCHER_LABEL_H: f32 = 33.;
+const SWITCHER_LABEL_PAD_T: f32 = 14.;
+const SWITCHER_LIST_PAD_X: f32 = 6.;
+
+pub const ID: &str = "workspaces";
+pub const WIDTH: f32 = 290.0;
+/// The sidebar's workspace header (logo tile, name, chevron), in layer CSS px.
+/// The workspace switcher in the sidebar's title row (kit `platform::title_row_on`).
+pub fn trigger(mac: bool) -> Rect {
+    let r = nova_kit::platform::title_row_on(mac);
+    Rect::new(r.x - 4.0, r.centre_y - 13.0, 150.0, 26.0)
+}
+
+/// The switcher's rows: the workspaces, then New workspace and Invite people.
+pub struct Switcher {
+    pub list: Vec<Workspace>,
+    pub current: usize,
+    pub highlighted: Option<usize>,
+}
+
+impl Switcher {
+    pub fn new(current: usize) -> Self {
+        Self { list: workspaces(), current, highlighted: None }
+    }
+    fn rows(&self) -> usize {
+        self.list.len() + 2
+    }
+    /// What row `i` does.
+    pub fn act(&self, i: usize) -> Option<Act> {
+        let n = self.list.len();
+        match i {
+            i if i < n => Some(Act::Switch(i)),
+            // New workspace makes one; Invite people goes where the workspace's people are.
+            i if i == n => Some(Act::NewWorkspace),
+            i if i == n + 1 => Some(Act::Go(Route::SettingsPage("access".into()))),
+            _ => None,
+        }
+    }
+    pub fn key(&mut self, ev: &KeyDownEvent, cx: &App) -> Option<Result<Act, ()>> {
+        let k = &ev.keystroke;
+        if k.modifiers.secondary(cx) {
+            let n: usize = k.key.parse().ok()?;
+            return (1..=self.list.len()).contains(&n).then(|| Ok(Act::Switch(n - 1)));
+        }
+        let n = self.rows();
+        match k.key.as_str() {
+            "down" | "up" => {
+                let by: i32 = if k.key == "down" { 1 } else { -1 };
+                self.highlighted = Some(match self.highlighted {
+                    None if by > 0 => 0,
+                    None => n - 1,
+                    Some(h) => (h as i32 + by).rem_euclid(n as i32) as usize,
+                });
+                Some(Err(()))
+            }
+            "enter" => self.highlighted.and_then(|h| self.act(h)).map(Ok),
+            _ => None,
+        }
+    }
+}
+
+/// Opens the switcher under the sidebar's workspace header.
+pub fn open(current: usize, actions: &Actions, window: &mut Window, cx: &mut App) {
+    let state = cx.new(|_| Switcher::new(current));
+    let view = cx.new(|_| Panel { state: state.clone(), actions: actions.clone() });
+    let placement = Placement::new(Side::Bottom, Align::Start).gap(-0.5).shift(-2.5).margin(8.0);
+    let acts = actions.clone();
+    overlays::open(
+        Overlay::popover(ID, trigger(actions.mac), placement, move |_, _| view.clone().into_any_element()).on_key(move |ev, window, cx| {
+            let r = state.update(cx, |s, cx| {
+                cx.notify();
+                s.key(ev, cx)
+            });
+            match r {
+                Some(Ok(act)) => {
+                    overlays::close(window, cx);
+                    (acts.run)(act, window, cx);
+                    true
+                }
+                Some(Err(())) => {
+                    window.refresh();
+                    true
+                }
+                None => false,
+            }
+        }),
+        window,
+        cx,
+    );
+}
+
+pub struct Panel {
+    state: Entity<Switcher>,
+    actions: Actions,
+}
+
+impl Render for Panel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme().clone();
+        let s = self.state.read(cx);
+        let (list, current, highlighted) = (s.list.clone(), s.current, s.highlighted);
+        // A store with no workspace yet still opens the switcher (New workspace is how one starts).
+        let fallback = Workspace { id: "".into(), name: "Sequence".into(), initial: "S".into(), fill: 0x141416, role: "".into() };
+        let me = list.get(current).unwrap_or(&fallback);
+        let settings_act = self.actions.clone();
+        let top = div()
+            .relative()
+            .h(u(SWITCHER_HEAD_H))
+            .child(div().absolute().left(u(16.)).top(u(18.5)).child(avatar(me.initial.clone(), 32., me.fill)))
+            .child(div().absolute().left(u(58.)).top_0().h_full().flex().items_center().child(card::title_detail(label(me.name.clone(), Role::NAME, t.text1), Some(label(account_line(), Role::META, t.text3)))))
+            .child(
+                div().absolute().right(u(16.)).top(u(20.)).child(Button::secondary("ws-settings", "Settings").icon("sliders").on_click(move |_, window, cx| {
+                    overlays::close(window, cx);
+                    (settings_act.run)(Act::Go(Route::Settings), window, cx);
+                })),
+            );
+        let divider = |h: f32, pad: f32| div().h(u(h)).px(u(sp_8)).pt(u(pad)).child(div().h(u(SWITCHER_DIVIDER_H)).bg(t.hairline));
+        let mut col = div()
+            .w(u(WIDTH))
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(divider(1., 0.))
+            .child(div().h(u(SWITCHER_LABEL_H)).pl(u(sp_8)).pt(u(SWITCHER_LABEL_PAD_T)).child(label("Switch to", Role::HEAD, nova_kit::typeface::head_ink(&t))));
+
+        let row = |i: usize, h: f32, window: &mut Window, cx: &mut App| {
+            let id = ElementId::Name(format!("ws-row-{i}").into());
+            let sel = format!("ws-row-{i}");
+            let lit = highlighted == Some(i) || (highlighted.is_none() && i == current);
+            let k = row_mix(id.clone(), lit, window, cx);
+            let (hover, actions, state) = (self.state.clone(), self.actions.clone(), self.state.clone());
+            div()
+                .id(id)
+                .debug_selector(move || sel)
+                .relative()
+                .h(u(h))
+                .rounded(u(nova_kit::controls::menu::ROW_RADIUS))
+                .bg(mix(gpui::transparent_black(), hover_fill(&t), k))
+                .cursor_pointer()
+                .on_hover(move |on, window, cx| {
+                    hover.update(cx, |s, cx| {
+                        s.highlighted = if *on { Some(i) } else { s.highlighted.filter(|&h| h != i) };
+                        cx.notify();
+                    });
+                    window.refresh();
+                })
+                .on_click(move |_, window, cx| {
+                    let act = state.read(cx).act(i);
+                    overlays::close(window, cx);
+                    if let Some(act) = act {
+                        (actions.run)(act, window, cx);
+                    }
+                })
+        };
+        let mut rows = div().px(u(SWITCHER_LIST_PAD_X)).flex().flex_col();
+        for (i, w) in list.iter().enumerate() {
+            let right = if i == current {
+                icon("check", 12., t.text1).into_any_element()
+            } else {
+                label(shortcut(&(i + 1).to_string(), self.actions.mac), Role::META, t.text3).into_any_element()
+            };
+            // 1050: right-click offers Rename and Delete; either opens the workspace's settings, where it happens.
+            let (ws, acts) = (w.id.clone(), self.actions.clone());
+            let menu = move |at, window: &mut Window, cx: &mut App| {
+                overlays::close(window, cx);
+                let (to, acts) = (ws.clone(), acts.clone());
+                let then: nova_kit::overlays::context::OnYes = std::rc::Rc::new(move |w, cx| (acts.run)(Act::Go(Route::SettingsPage(format!("workspaces/{to}").into())), w, cx));
+                crate::pages::settings::workspaces::menu_at(ws.clone(), at, then, window, cx);
+            };
+            rows = rows.child(
+                row(i, card::TWO_LINE_ROW_H, window, cx)
+                    .on_context_menu(menu)
+                    .child(div().absolute().left(u(10.)).top(u(12.)).child(avatar(w.initial.clone(), 24., w.fill)))
+                    .child(div().absolute().left(u(45.)).top_0().h_full().flex().items_center().child(card::title_detail(
+                        label(w.name.clone(), Role { weight: FontWeight::MEDIUM, ..Role::SECONDARY }, t.text1),
+                        Some(label(w.role.clone(), Role::META, t.text3)),
+                    )))
+                    .child(div().absolute().right(u(i32::from(i == current) as f32 * 2.5 + 10.)).top_0().h_full().flex().items_center().child(right)),
+            );
+        }
+        col = col.child(rows).child(divider(11., 5.));
+        let n = list.len();
+        let mut actions = div().px(u(SWITCHER_LIST_PAD_X)).pb(u(sp_3)).flex().flex_col();
+        for (j, (g, text)) in [("plus", "New workspace"), ("users", "Invite people")].into_iter().enumerate() {
+            actions = actions.child(
+                row(n + j, 32., window, cx)
+                    .child(div().absolute().left(u(11.)).top_0().h_full().flex().items_center().child(glyph(g, 14., t.text1)))
+                    .child(div().absolute().left(u(35.)).top_0().h_full().flex().items_center().child(label(text, Role::SECONDARY, t.text1))),
+            );
+        }
+        col.child(actions).when(false, |d| d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Keystroke, TestAppContext};
+
+    fn key(s: &'static str) -> KeyDownEvent {
+        KeyDownEvent { keystroke: Keystroke::parse(s).unwrap(), is_held: false, prefer_character_input: false }
+    }
+
+    #[gpui::test]
+    fn rows_keys_and_shortcuts(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let mut s = Switcher::new(0);
+            assert_eq!(s.list.iter().map(|w| w.name.to_string()).collect::<Vec<_>>(), ["Harbor", "Side project", "Personal"]);
+            s.key(&key("down"), cx);
+            s.key(&key("down"), cx);
+            assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Switch(1))));
+            s.key(&key("up"), cx);
+            s.key(&key("up"), cx);
+            assert_eq!(s.highlighted, Some(4), "wraps onto Invite people");
+            assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::SettingsPage("access".into())))), "Invite people opens Access");
+            s.key(&key("up"), cx);
+            assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::NewWorkspace)), "New workspace makes one, never Settings > General");
+            // The command key of the host: Cmd on macOS, Ctrl on Windows.
+            let os = cx.platform_info().os;
+            let secondary = |s| KeyDownEvent { keystroke: Keystroke::parse_with_os(s, os).unwrap(), is_held: false, prefer_character_input: false };
+            assert_eq!(s.key(&secondary("secondary-3"), cx), Some(Ok(Act::Switch(2))));
+            assert_eq!(s.key(&secondary("secondary-9"), cx), None, "no ninth workspace");
+        });
+    }
+}

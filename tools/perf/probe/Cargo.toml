@@ -1,0 +1,88 @@
+# nova-probe: a measurement harness for the native app (tools/perf). Not shipped, not in the native workspace.
+# It links the native crates by path and mirrors app/src/main.rs, adding timers and drivers around it, so no
+# native source carries a measurement hook. Copy native/Cargo.lock next to this file before building so every
+# crate resolves to the version the app ships (tools/perf/step-release.ps1, step-debug.ps1 and step-render.ps1 do it).
+[package]
+name = "nova-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "nova-probe"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.11", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", default-features = false, features = ["runtime_shaders"] }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+nova-kit = { path = "../../../native/kit" }
+nova-shell = { path = "../../../native/shell" }
+# `catalog`: the probe opens reference scenes by id (src/main.rs, src/shots.rs; ticket 1059 gated them).
+nova-scenes = { path = "../../../native/scenes", features = ["catalog"] }
+
+# The native workspace's patches do not reach a crate outside it: repeat them so the probe links the same
+# vendored gpui-pre the app does (native/Cargo.toml [patch.crates-io]).
+[patch.crates-io]
+gpui-pre = { path = "../../../native/vendor/gpui-pre" }
+gpui-pre-windows = { path = "../../../native/vendor/gpui-pre-windows" }
+gpui-pre-scheduler = { path = "../../../native/vendor/gpui-pre-scheduler" }
+gpui-pre-apple = { path = "../../../native/vendor/gpui-pre-apple" }
+gpui-pre-macos = { path = "../../../native/vendor/gpui-pre-macos" }
+notify = { path = "../../../native/vendor/notify" }
+
+[target.'cfg(windows)'.dependencies]
+# The same features the app and gpui-pre-windows already enable, so the windows crate is not rebuilt.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+] }
+
+[features]
+default = []
+# `shots`: the scene renderer variant (one reused window). Same gpui features as the app's `shot`.
+shot = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+# `thread`: the chat lane's ThreadView (screens/chat and later); the merged tree at 5e6261dc5 has no chat module.
+chat = []
+
+# Identical to native/Cargo.toml's [profile.release*] tables, so release numbers match the shipped binary's
+# code generation (crates/seq-guards/tests/perf_probe_drift.rs holds them equal).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.release.package."*"]
+opt-level = "z"
+[profile.release.package.gpui-pre]
+opt-level = 3
+[profile.release.package.gpui-pre-windows]
+opt-level = 3
+[profile.release.package.gpui-pre-platform]
+opt-level = 3
+[profile.release.package.gpui-pre-scheduler]
+opt-level = 3
+[profile.release.package.gpui-pre-sum-tree]
+opt-level = 3
+[profile.release.package.gpui-pre-collections]
+opt-level = 3
+[profile.release.package.gpui-pre-macos]
+opt-level = 3
+[profile.release.package.gpui-pre-apple]
+opt-level = 3
+[profile.release.package.gpui-pre-util]
+opt-level = 3
+[profile.release.package.taffy]
+opt-level = 3
+[profile.release.package.etagere]
+opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"

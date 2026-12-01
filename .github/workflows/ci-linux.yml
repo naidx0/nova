@@ -1,0 +1,99 @@
+# Linux CI on the free student minutes (GitHub Education: 3,000 Actions minutes a month). Off until the repository variable
+# CI_LINUX is set to "on" (Settings, Secrets and variables, Actions, Variables), so nothing runs until the owner has set the
+# Actions spending limit to $0 and decided to spend the minutes. The Windows jobs in ci.yml stay manual (owner, Oct 31 2026).
+#
+# Tier 1 runs on every pull request: `verify touched` (only the checks the changed paths need). A red that main already
+# has (scripts/known-reds.txt) is not a failure: scripts/factory-flow.py --judge decides. Tier 2 (the whole workspace)
+# runs only in the merge queue and on main, never per push.
+#
+# Owner, Nov 20 2026: every check runs on this machine (the pre-push hook runs `verify touched`; docs/ci-fast-plan.md),
+# nothing depends on GitHub. This runs by hand only; on every PR and push it failed in 2 s on billing (222 runs).
+name: ci-linux
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-linux-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  tier1:
+    name: tier 1 (touched)
+    if: vars.CI_LINUX == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Base
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$QUEUE_BASE" ;;
+            *) base="$BEFORE" ;;
+          esac
+          if [ -z "$base" ] || ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then base="HEAD~1"; fi
+          echo "sha=$(git rev-parse "$base")" >> "$GITHUB_OUTPUT"
+      - name: System libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Gate
+        id: gate
+        continue-on-error: true
+        env:
+          VERIFY_REPORTS: ${{ runner.temp }}/verify-reports
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          node scripts/verify.mjs touched --base "$BASE" --defer-big 2>&1 | tee "$RUNNER_TEMP/gate.log"
+          exit "${PIPESTATUS[0]}"
+      - name: Judge (a red that main already has is not a failure)
+        if: steps.gate.outcome == 'failure'
+        run: |
+          report=$(grep -o 'Report: [^ ]*\.md' "$RUNNER_TEMP/gate.log" | tail -1 | cut -d' ' -f2)
+          python3 scripts/factory-flow.py --judge "$report" --known scripts/known-reds.txt
+      - name: Upload the gate report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verify-report
+          path: ${{ runner.temp }}/verify-reports
+          if-no-files-found: ignore
+
+  # The one required check in the branch ruleset. A skipped tier 1 (the variable is off) counts as passing.
+  gate:
+    name: gate
+    if: always()
+    needs: [tier1]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs passed or were skipped
+        env:
+          RESULT: ${{ needs.tier1.result }}
+        run: |
+          case "$RESULT" in success|skipped) exit 0 ;; *) echo "tier 1: $RESULT"; exit 1 ;; esac

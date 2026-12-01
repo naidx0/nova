@@ -1,0 +1,562 @@
+//! Teams on this machine: the chain (only the team owner's machine appends to it; every machine checks it whole),
+//! enrollment by a team code, the chain sent to the team's people, and each host's list of its team chats for those
+//! who may see the team's chats (owner, admins, technical staff). Carrying the chain is plan slice 12 in part: here
+//! the team owner's machine sends it to everyone in it; requests from other machines to change it come later.
+use super::machine::{ChatMeta, Machine, R};
+use super::views;
+use seq_peer::codes::Admission;
+use seq_peer::id::KeyId;
+use seq_peer::roster::{invite_hash, MemberOp};
+use seq_peer::social::TeamChatCard;
+use seq_peer::team::{team_permitted, TeamAction, TeamLog, TeamOp, TeamRole};
+use seq_peer::workspace::FetchConfig;
+use seq_peer::{MemberSession, Policy};
+use serde_json::{json, Value};
+
+/// How often a team's chain and chat lists are sent again to the people online (frames between friends are not
+/// acknowledged, so a lost one is simply sent again).
+pub const TEAM_RESEND_MS: i64 = 60_000;
+
+fn team_send_due(last: Option<i64>, now: i64) -> bool {
+    last.is_none_or(|at| now.saturating_sub(at) >= TEAM_RESEND_MS)
+}
+
+fn team_send_deadline(last: Option<i64>, now: i64) -> i64 {
+    last.map_or(now, |at| at.saturating_add(TEAM_RESEND_MS))
+}
+
+impl Machine {
+    pub(crate) fn team_next_deadline(&self, now: i64) -> Option<i64> {
+        let me = self.key();
+        let mut next = None;
+        for log in self.teams.values() {
+            let team = log.team();
+            let mine = team.owner().map(|o| o.key) == Some(me);
+            let has_chats = self.hosted_ids().iter().any(|chat| {
+                self.hosted(chat)
+                    .is_some_and(|s| s.roster().team.as_deref() == Some(team.id.as_str()))
+            });
+            for person in &team.people {
+                if person.key == me || !self.social.is_online(&person.key) || !(mine || has_chats) {
+                    continue;
+                }
+                let at = team_send_deadline(
+                    self.team_sent.get(&(person.key, team.id.clone())).copied(),
+                    now,
+                );
+                next = Some(next.map_or(at, |old: i64| old.min(at)));
+            }
+        }
+        next
+    }
+
+    /// Start a team on this machine (its owner and its team host).
+    pub fn team_create(&mut self, team_id: &str, name: &str, now: i64) -> R<Value> {
+        let consent = self.consent.clone().ok_or("consent_needed")?;
+        if self.teams.contains_key(team_id) {
+            return Err("a team with that id is already here".into());
+        }
+        let log = TeamLog::create(
+            &self.id,
+            &consent,
+            team_id,
+            name,
+            &self.me.person_id,
+            &self.me.name,
+            now,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        self.social.set_team(log.team());
+        self.teams.insert(team_id.into(), log);
+        self.save_teams()?;
+        self.sync_links();
+        Ok(self.team_current().unwrap_or(Value::Null))
+    }
+
+    pub(crate) fn save_teams(&mut self) -> R<()> {
+        let all: std::collections::BTreeMap<String, Vec<seq_peer::team::Signed>> = self
+            .teams
+            .iter()
+            .map(|(k, l)| (k.clone(), l.entries().to_vec()))
+            .collect();
+        self.save("teams", &all)
+    }
+
+    /// The team this person is in (the first, by id) and their role there.
+    pub fn team_current(&self) -> Option<Value> {
+        let me = self.key();
+        self.teams.values().find_map(|l| {
+            let t = l.team();
+            let role = t.role_of(&me)?;
+            Some(json!({ "id": t.id, "name": t.name, "me": role }))
+        })
+    }
+
+    /// [`Machine::team_current`] with its people, for the team screen: each one's key (how the UI names them in a
+    /// change), name and role.
+    pub fn team_view(&self) -> Option<Value> {
+        let me = self.key();
+        self.teams.values().find_map(|l| {
+            let t = l.team();
+            let role = t.role_of(&me)?;
+            let people: Vec<Value> = t
+                .people
+                .iter()
+                .map(|p| json!({ "key": p.key.to_hex(), "name": p.name, "role": p.role }))
+                .collect();
+            Some(json!({ "id": t.id, "name": t.name, "me": role, "people": people }))
+        })
+    }
+
+    /// The team's chats this person may see: every one for owners, admins and technical staff (from each host's
+    /// list), the ones they are in for members.
+    pub fn team_chats(&self) -> Vec<Value> {
+        let me = self.key();
+        let mut out = vec![];
+        for log in self.teams.values() {
+            let t = log.team();
+            let Some(role) = t.role_of(&me) else {
+                continue;
+            };
+            let all = team_permitted(role, TeamAction::SeeAllChats).is_ok();
+            for c in self.hosted_ids() {
+                let Some(s) = self.hosted(&c) else {
+                    continue;
+                };
+                if s.roster().team.as_deref() == Some(t.id.as_str()) {
+                    out.push(
+                        json!({ "chat_id": c, "title": s.roster().title, "owner": self.me.name,
+                        "member": true, "requested": false }),
+                    );
+                }
+            }
+            for (host, (tid, chats)) in &self.team_dir {
+                if tid != &t.id {
+                    continue;
+                }
+                let owner = t
+                    .person_by_key(host)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| host.short());
+                for c in chats {
+                    let member = self
+                        .joined_session(&c.chat_id)
+                        .and_then(|s| s.roster())
+                        .is_some_and(|r| r.person_by_key(&me).is_some());
+                    if !all && !member {
+                        continue;
+                    }
+                    out.push(json!({ "chat_id": c.chat_id, "title": c.title, "owner": owner,
+                        "member": member, "requested": self.access_asked.contains_key(&c.chat_id) }));
+                }
+            }
+        }
+        out
+    }
+
+    /// A team code was approved (or auto-accepted) here: the invite for its secret and the joiner's own signed
+    /// enrollment go into the chain, in that order (until then the chain has no invite, so nobody enrolls
+    /// themselves).
+    pub(crate) fn enroll(&mut self, a: Admission, now: i64) -> R<()> {
+        let Some(seq_peer::codes::Target::Team { team_id, role, .. }) = a.target.clone() else {
+            return Err("not a team code".into());
+        };
+        let secret = a
+            .team_secret
+            .clone()
+            .ok_or("the team code's secret is gone")?;
+        let enroll = a.enroll.clone().ok_or("no enrollment in the card")?;
+        let id = self.id.clone();
+        let log = self.teams.get_mut(&team_id).ok_or("no such team here")?;
+        let invite = TeamLog::request(
+            &id,
+            &team_id,
+            TeamOp::Invite {
+                code_hash: invite_hash(&secret),
+                expires_at: now + 3_600_000,
+                role,
+            },
+            now,
+        );
+        log.append(&id, &invite, now)
+            .map_err(|e| format!("{e:?}"))?;
+        log.append(&id, &enroll, now)
+            .map_err(|e| format!("{e:?}"))?;
+        let team = log.team().clone();
+        self.social.set_team(&team);
+        self.save_teams()?;
+        self.team_changed(&team_id);
+        self.sync_links();
+        Ok(())
+    }
+
+    /// The joiner side: a team code of `host` was accepted; its chain comes from `host` next.
+    pub(crate) fn expect_team(&mut self, team_id: &str, host: KeyId) {
+        self.social.expect_team(team_id, host);
+        self.expected_teams.insert(team_id.into(), host);
+        self.sync_links();
+    }
+
+    /// A chain arrived: kept only if it checks out whole, is run by its sender, has this machine in it, and extends
+    /// the chain this machine has (a shorter, forked or rewritten chain is refused).
+    pub(crate) fn on_team_chain(&mut self, from: KeyId, entries: Vec<seq_peer::team::Signed>) {
+        let Ok(log) = TeamLog::from_entries(&entries) else {
+            return;
+        };
+        let t = log.team();
+        if t.owner().map(|o| o.key) != Some(from) || t.person_by_key(&self.key()).is_none() {
+            return;
+        }
+        let tid = t.id.clone();
+        let expected = self.expected_teams.get(&tid) == Some(&from);
+        match self.teams.get(&tid) {
+            Some(old) => {
+                let extends = old.entries().len() <= entries.len()
+                    && old.entries() == &entries[..old.entries().len()];
+                if !extends || old.entries().len() == entries.len() {
+                    return;
+                }
+            }
+            None if !expected => return,
+            None => {}
+        }
+        self.social.set_team(log.team());
+        self.social.forget_expected(&tid);
+        self.expected_teams.remove(&tid);
+        self.teams.insert(tid.clone(), log);
+        let _ = self.save_teams();
+        for c in self.hosted_ids() {
+            let team = self.teams.get(&tid).map(|l| l.team().clone());
+            if let Some(team) = team {
+                let _ = self.with_host(&c, |s, _| s.set_team(team));
+            }
+        }
+        self.feed_team(&tid);
+        self.sync_links();
+        self.emit("peers://team", json!({ "team_id": tid }));
+    }
+
+    /// Every session this machine runs gets the chain: a bot granted to the team resolves calls
+    /// here whichever session its chat runs under (368).
+    fn feed_team(&mut self, tid: &str) {
+        for c in self.joined_ids() {
+            let team = self.teams.get(tid).map(|l| l.team().clone());
+            if let Some(team) = team {
+                let _ = self.with_member(&c, |s| s.add_team(team));
+            }
+        }
+        for c in self.hosted_ids() {
+            let team = self.teams.get(tid).map(|l| l.team().clone());
+            if let Some(team) = team {
+                let _ = self.with_host(&c, |s, _| s.add_team(team));
+            }
+        }
+    }
+
+    pub(crate) fn on_team_chats(&mut self, from: KeyId, team_id: String, chats: Vec<TeamChatCard>) {
+        let known = self
+            .teams
+            .get(&team_id)
+            .is_some_and(|l| l.team().person_by_key(&from).is_some());
+        if known {
+            self.team_dir.insert(from, (team_id, chats));
+        }
+    }
+
+    /// The chain changed here: send it to its people again at once.
+    pub(crate) fn team_changed(&mut self, team_id: &str) {
+        self.team_sent.retain(|(_, t), _| t != team_id);
+        for c in self.hosted_ids() {
+            let team = self.teams.get(team_id).map(|l| l.team().clone());
+            if let Some(team) = team {
+                let _ = self.with_host(&c, |s, _| s.set_team(team));
+            }
+        }
+        self.feed_team(team_id);
+    }
+
+    /// Send the chains this machine runs and its team chat lists to the teammates online (now and then again).
+    pub(crate) fn team_tick(&mut self, now: i64) {
+        let me = self.key();
+        let mut sends: Vec<(KeyId, String, Vec<seq_peer::team::Signed>)> = vec![];
+        let mut lists: Vec<(KeyId, String, Vec<TeamChatCard>)> = vec![];
+        for log in self.teams.values() {
+            let t = log.team();
+            let mine = t.owner().map(|o| o.key) == Some(me);
+            let cards: Vec<TeamChatCard> = self
+                .hosted_ids()
+                .into_iter()
+                .filter_map(|c| {
+                    let s = self.hosted(&c)?;
+                    (s.roster().team.as_deref() == Some(t.id.as_str())).then(|| TeamChatCard {
+                        chat_id: c.clone(),
+                        title: s.roster().title.clone(),
+                    })
+                })
+                .collect();
+            for p in &t.people {
+                if p.key == me || !self.social.is_online(&p.key) {
+                    continue;
+                }
+                let k = (p.key, t.id.clone());
+                let due = team_send_due(self.team_sent.get(&k).copied(), now);
+                if !due {
+                    continue;
+                }
+                if mine {
+                    sends.push((p.key, t.id.clone(), log.entries().to_vec()));
+                }
+                if !cards.is_empty() && team_permitted(p.role, TeamAction::SeeAllChats).is_ok() {
+                    lists.push((p.key, t.id.clone(), cards.clone()));
+                }
+                if mine || !cards.is_empty() {
+                    self.team_sent.insert(k, now);
+                }
+            }
+        }
+        for (k, _, entries) in sends {
+            self.social.send_team(k, &entries);
+        }
+        for (k, tid, cards) in lists {
+            self.social.send_team_chats(k, &tid, &cards);
+        }
+    }
+
+    /// A change to the team (`peer_team_op`); the UI names a teammate by their key. Checked here first against this
+    /// person's role, then signed: the team owner's machine appends it at once, any other machine (an admin's) sends
+    /// it to the owner's machine, which checks it again and sends the new chain to everyone.
+    pub fn team_op(&mut self, op: &Value, now: i64) -> R<Value> {
+        let me = self.key();
+        let (tid, team) = self
+            .teams
+            .iter()
+            .find(|(_, l)| l.team().person_by_key(&me).is_some())
+            .map(|(k, l)| (k.clone(), l.team().clone()))
+            .ok_or("not in a team")?;
+        let person = |k: &str| -> R<String> {
+            let key = KeyId::from_hex(k).ok_or("not a machine key")?;
+            team.person_by_key(&key)
+                .map(|p| p.id.clone())
+                .ok_or_else(|| "not in the team".to_string())
+        };
+        let top = match op["op"].as_str() {
+            Some("set_role") => TeamOp::SetRole {
+                member_id: person(op["member_id"].as_str().unwrap_or_default())?,
+                role: serde_json::from_value::<TeamRole>(op["role"].clone())
+                    .map_err(|_| "not a team role")?,
+            },
+            Some("remove") => TeamOp::Remove {
+                member_id: person(op["member_id"].as_str().unwrap_or_default())?,
+            },
+            Some("rename") => TeamOp::Rename {
+                name: op["name"].as_str().unwrap_or_default().into(),
+            },
+            _ => return Err("not a team change".into()),
+        };
+        team.clone()
+            .apply(&me, &top, now)
+            .map_err(|d| format!("{d:?}"))?;
+        let req = TeamLog::request(&self.id, &tid, top, now);
+        let owner = team.owner().map(|o| o.key).ok_or("the team has no owner")?;
+        if owner != me {
+            self.social.send_team_request(owner, &req);
+            self.sync_links();
+            return Ok(json!({ "sent": true }));
+        }
+        self.append_team_request(&tid, &req, now)
+    }
+
+    /// On the team owner's machine: check `req` against the chain, append it, and send the chain to everyone.
+    fn append_team_request(
+        &mut self,
+        tid: &str,
+        req: &seq_peer::team::Signed,
+        now: i64,
+    ) -> R<Value> {
+        let id = self.id.clone();
+        let log = self.teams.get_mut(tid).ok_or("no such team here")?;
+        let (_, changes) = log.append(&id, req, now).map_err(|e| format!("{e:?}"))?;
+        let team = log.team().clone();
+        self.social.set_team(&team);
+        self.save_teams()?;
+        self.team_changed(tid);
+        self.sync_links();
+        Ok(json!(changes))
+    }
+
+    /// A teammate's machine sent a change to a team this machine owns: appended when the chain allows it (the
+    /// sender's role, the request's age, not already applied), dropped otherwise.
+    pub(crate) fn on_team_request(&mut self, from: KeyId, req: seq_peer::team::Signed, now: i64) {
+        let me = self.key();
+        let tids: Vec<String> = self
+            .teams
+            .iter()
+            .filter(|(_, l)| {
+                l.team().owner().map(|o| o.key) == Some(me)
+                    && l.team().person_by_key(&from).is_some()
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for tid in tids {
+            if self.append_team_request(&tid, &req, now).is_ok() {
+                self.emit("peers://team", json!({ "team_id": tid }));
+                return;
+            }
+        }
+    }
+
+    /// A team owner, admin or technical staff asks into a team chat they are not in; its owner answers.
+    pub fn request_access(&mut self, chat_id: &str, now: i64) -> R<Value> {
+        if self.hosted(chat_id).is_some()
+            || self
+                .joined_session(chat_id)
+                .is_some_and(|s| s.roster().is_some())
+        {
+            return Err("already in that chat".into());
+        }
+        let (host, title, tid) = self
+            .team_dir
+            .iter()
+            .find_map(|(h, (t, chats))| {
+                chats
+                    .iter()
+                    .find(|c| c.chat_id == chat_id)
+                    .map(|c| (*h, c.title.clone(), t.clone()))
+            })
+            .ok_or("not a team chat this machine knows")?;
+        let me = self.key();
+        let (person, role) = self
+            .teams
+            .get(&tid)
+            .and_then(|l| l.team().person_by_key(&me))
+            .map(|p| (p.id.clone(), p.role))
+            .ok_or("not in that team")?;
+        if team_permitted(role, TeamAction::AddToOthersChat).is_err() {
+            return Err("only team owners, admins and technical staff ask for access".into());
+        }
+        if self.joined_session(chat_id).is_none() {
+            if !views::valid_id(chat_id) {
+                return Err("not a chat id".into());
+            }
+            let s = MemberSession::new(
+                self.id.clone(),
+                &person,
+                &self.me.name,
+                chat_id,
+                host,
+                None,
+                Policy::default(),
+            );
+            self.insert_joined(
+                s,
+                ChatMeta {
+                    title,
+                    project: None,
+                    fetch: FetchConfig::default(),
+                },
+            )?;
+        }
+        let seq = self
+            .with_member(chat_id, |s| s.send_op(MemberOp::RequestAccess, now))?
+            .map_err(|r| format!("{r:?}"))?;
+        self.access_asked.insert(chat_id.into(), seq);
+        Ok(json!({ "seq": seq }))
+    }
+}
+
+/// Team setup for the app (T1): start a team, see its people, invite with a role, change a role, remove someone.
+/// Changes go through the team owner's machine ([`Machine::team_op`]); the chain checks every one.
+impl crate::Api {
+    /// The team and its people, or none when peer chats are not running or this person is in no team.
+    pub fn team_view(&self) -> R<Option<Value>> {
+        match self.peers() {
+            Ok(p) if p.running() => p.with(|m| Ok(m.team_view())),
+            _ => Ok(None),
+        }
+    }
+
+    /// Start a team with this machine as its owner and host.
+    pub fn team_start(&self, name: String) -> R<Value> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a team needs a name".into());
+        }
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).expect("the OS random source");
+        let id = format!("team-{}", seq_peer::id::hex(&b));
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.team_create(&id, name, now))
+    }
+
+    /// A team code that enrolls one person with `role` (one yes from the owner when they redeem it).
+    pub fn team_invite(&self, role: String) -> R<Value> {
+        let role: TeamRole = serde_json::from_value(json!(role)).map_err(|_| "not a team role")?;
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| {
+            let tid = m.team_view().ok_or("not in a team")?["id"].clone();
+            let into = json!({ "into": "team", "team_id": tid, "role": role });
+            m.create_invite("invitation", Some(into), false, None, now)
+        })
+    }
+
+    /// Promote or demote a teammate, named by their machine key.
+    pub fn team_set_role(&self, member_key: String, role: String) -> R<Value> {
+        let op = json!({ "op": "set_role", "member_id": member_key, "role": role });
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.team_op(&op, now))
+    }
+
+    /// Take a teammate out of the team, named by their machine key.
+    pub fn team_remove(&self, member_key: String) -> R<Value> {
+        let op = json!({ "op": "remove", "member_id": member_key });
+        let now = super::commands::now_ms();
+        self.peers()?.with(|m| m.team_op(&op, now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_team_frame_is_retried_on_the_fake_clock_deadline() {
+        let mut last_sent = None;
+        let mut sends = 0;
+        for now in [0, TEAM_RESEND_MS - 1, TEAM_RESEND_MS] {
+            if team_send_due(last_sent, now) {
+                sends += 1; // The first unacknowledged send is treated as dropped.
+                last_sent = Some(now);
+            }
+        }
+        assert_eq!(sends, 2);
+        assert_eq!(
+            team_send_deadline(last_sent, TEAM_RESEND_MS),
+            2 * TEAM_RESEND_MS
+        );
+        assert!(!team_send_due(last_sent, 2 * TEAM_RESEND_MS - 1));
+        assert!(team_send_due(last_sent, 2 * TEAM_RESEND_MS));
+    }
+
+    #[test]
+    fn team_setup_fails_closed_while_peer_chats_are_not_started() {
+        let (hub, _asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let api = crate::Api {
+            store: std::sync::Arc::new(std::sync::Mutex::new(
+                sequence_core::store::Store::memory_db().unwrap(),
+            )),
+            trace_db_path: None,
+            hub,
+            socket: std::path::PathBuf::new(),
+            runs: std::sync::Arc::default(),
+            events: std::sync::Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        assert_eq!(api.team_view().unwrap(), None);
+        assert!(api.team_start("  ".into()).is_err());
+        assert!(api.team_start("Acme".into()).is_err());
+        assert!(api.team_invite("owner_of_everything".into()).is_err());
+        assert!(api.team_set_role("00".into(), "admin".into()).is_err());
+        assert!(api.team_remove("00".into()).is_err());
+    }
+}

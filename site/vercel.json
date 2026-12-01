@@ -1,21 +1,64 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "npm install",
+  "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
-  "headers": [
+  "redirects": [
     {
-      "source": "/assets/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
+      "source": "/factory",
+      "destination": "/",
+      "permanent": false
     },
+    {
+      "source": "/factory.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/threads",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/threads.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/pointcast",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/pointcast.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/benchmarks",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/benchmarks.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/app",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
+  "headers": [
     {
       "source": "/(.*)",
       "headers": [

@@ -1,0 +1,19 @@
+[package]
+name = "seq-http-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "D5: the HTTP (Streamable HTTP MCP) side of the connector bridge. Linked by the app only; seqd stays free of network code."
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+url = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+sequence-core = { path = "../core" }
+
+[dev-dependencies]
+tokio = { workspace = true }

@@ -1,0 +1,16 @@
+[package]
+name = "seq-corpus-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Asking another computer's corpus: a search or a read over a sealed seq-peer channel, answered under the asker's access tags. No network code of its own."
+
+[dependencies]
+sequence-core = { path = "../core" }
+seq-peer = { path = "../seq-peer" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Two real endpoints on 127.0.0.1 with relays off (tests/iroh_corpus_e2e.rs).
+seq-peer = { path = "../seq-peer", features = ["iroh"] }

@@ -1,0 +1,4 @@
+2026-11-03T02:00:00Z INFO import started: data/customers.csv
+2026-11-03T02:00:01Z INFO 39 rows read
+2026-11-03T02:00:01Z ERROR import aborted at row 41 (customer C-48213): expected 3 fields, got 4
+2026-11-03T02:00:01Z INFO nothing was written; the previous import stays live

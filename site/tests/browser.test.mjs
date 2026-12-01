@@ -1,0 +1,871 @@
+/**
+ * THE BUILT SITE, DRIVEN. Chrome opens the dist/ that `npm run build` left, served the way Pages serves
+ * it, and does what a visitor does: answers Nova until the company is set up, walks into its rooms,
+ * presses what the cards offer, follows every link, opens an invite, and visits an address the old
+ * site had.
+ *
+ * What it reads: dist/ (so a stale build proves nothing about the source; the gate builds first), in
+ * headless Chrome through playwright-core. It measures the DOM and layout boxes, not how the page looks.
+ * Without Chrome it skips and says why; without dist/ it fails.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { DIST, chromePath, load, serve, shouts } from './support.mjs';
+
+const EXE = chromePath();
+const skip = EXE ? false : 'no Chrome found: set SEQ_CHROME to a Chrome or Chromium binary';
+const { TOOLS, PLUGS, sceneWords } = await load('@/landing/works-with');
+const { pilot } = await load('@/brand/pilots');
+const { ASKS, BRAIN_SOURCES } = await load('@/landing/corpus');
+const { ROWS, COLUMNS } = await load('@/landing/Compare');
+const { OFFERS, MODES, JOBS, SOURCES } = await load('@/hello/script');
+const CODE = '7ZK4M2Q9XT3HB6NP';
+
+let browser;
+let site;
+before(async () => {
+  if (skip) return;
+  assert.ok(fs.existsSync(path.join(DIST, 'index.html')), 'dist/ is missing: run npm run build first');
+  const { chromium } = await import('playwright-core');
+  browser = await chromium.launch({ executablePath: EXE, headless: true });
+  site = await serve(DIST);
+});
+after(async () => {
+  await browser?.close();
+  await site?.close();
+});
+
+/** Opens `route` and collects what went wrong while it was open. A browser refusing the app link is not the page's fault. */
+async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme });
+  const page = await ctx.newPage();
+  const problems = [];
+  const requests = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !/sequence:\/\/join/.test(m.text())) problems.push(`console: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => problems.push(`error: ${e}`));
+  page.on('requestfailed', (r) => {
+    if (!r.url().startsWith('sequence://')) problems.push(`failed: ${r.url()}`);
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 400) problems.push(`${r.status()}: ${r.url()}`);
+  });
+  page.on('request', (r) => requests.push(r.url()));
+  await page.goto(site.origin + route, { waitUntil: 'networkidle' });
+  return { page, problems, requests, close: () => ctx.close() };
+}
+
+/** Scrolls so the top of `selector` sits `offset` px below the top of the window. */
+const bring = (page, selector, offset = 0) =>
+  page.evaluate(
+    ([s, o]) => {
+      const el = document.querySelector(s);
+      window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - o);
+    },
+    [selector, offset],
+  );
+
+test('the landing loads clean, from this origin only', { skip }, async () => {
+  const { page, problems, requests, close } = await open('/');
+  try {
+    await page.evaluate(async () => {
+      // Read the whole page once, so everything that loads late has loaded.
+      for (let y = 0; y < document.documentElement.scrollHeight; y += 600) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    });
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(problems, []);
+    assert.ok(requests.length > 5);
+    for (const r of requests) assert.ok(r.startsWith(site.origin) || r.startsWith('data:') || r.startsWith('blob:'), `loaded from another origin: ${r}`);
+    assert.equal(await page.title(), 'Sequence Nova: good company');
+    assert.equal(await page.locator('h1').count(), 1, 'one h1');
+  } finally {
+    await close();
+  }
+});
+
+test('nothing gives the page a sideways scroll, from a small phone to a desktop', { skip }, async () => {
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    for (const route of ['/', '/install', `/join#${CODE}`]) {
+      const { page, close } = await open(route, { width, height: 800 });
+      try {
+        const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        assert.ok(over <= 0, `${route} at ${width}: ${over}px wider than the window`);
+      } finally {
+        await close();
+      }
+    }
+  }
+});
+
+/** Waits until Nova has asked for `step` and is listening again. */
+const answered = (page, step) => page.waitForSelector(`.hl[data-step="${step}"][data-busy="false"]`);
+/** Types an answer to Nova (or sends the one it offers) and waits for the step after it. */
+async function say(page, text, then) {
+  const box = page.locator('.hl[data-phase="arrival"] .hl-arrival input, .hl[data-phase="app"] .hl-win .hl-foot input');
+  if (text) await box.fill(text);
+  await box.press('Enter');
+  await answered(page, then);
+}
+const sideNames = (page, section) => page.locator(`.hl-side .nv-sec:has(.nv-sec-name:text-is("${section}"))`).locator('.nv-two b, .nv-row > span:last-child, .nv-crow b').allTextContents();
+
+test('the page opens on Nova and a question already asked; the first answer opens the app in a window that floats, and the page still scrolls under it', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    // Nova's name in the greeting is the logo itself, and it is read out as the name. No mark floats over the headline.
+    assert.match(await page.textContent('h1'), /^(Morning|Afternoon|Evening)\. I’m \.$/);
+    assert.equal(await page.getAttribute('h1 .hl-name', 'aria-label'), 'Nova');
+    const [name, h1] = await Promise.all(['h1 .hl-name', 'h1'].map((sel) => page.locator(sel).boundingBox()));
+    assert.ok(name.width > h1.width / 4 && name.y >= h1.y - 2 && name.y + name.height <= h1.y + h1.height + 8, `the name ${JSON.stringify(name)} is not set on the headline's line ${JSON.stringify(h1)}`);
+    assert.equal(await page.locator('.hl-nova').count(), 0);
+    // The word nova is said once on the first screen, in the greeting. The top bar carries the n by itself.
+    assert.equal(await page.locator('.mw-nav-brand .pilot svg').count(), 1, 'the top bar carries the n');
+    assert.equal(await page.locator('.mw-nav .wordmark, .mw-nav .wordmark-live').count(), 0, 'and not the word');
+    const n = await page.locator('.mw-nav-brand .pilot').boundingBox();
+    assert.ok(n.width >= 40 && n.width <= 48 && n.y >= 0 && n.y + n.height <= 64, JSON.stringify(n));
+    assert.equal(await page.getAttribute('.hl', 'data-phase'), 'arrival');
+    assert.match(await page.innerText('.hl-arrival-q'), /^Which AI plans do you already pay for\?$/, 'the question stands by itself over the box');
+    assert.ok((await page.locator('.hl-arrival .hl-composer').boundingBox()).height >= 64, 'the box is big enough to be the thing to use');
+    assert.equal(await page.locator('.hl-hint, .hl-kbd').count(), 0, 'no small print under the box, and no key named in it');
+    assert.equal(await page.getAttribute('.hl-arrival input', 'placeholder'), OFFERS.plans, 'the box offers an answer');
+    const tiles = page.locator('.hl-arrival .hl-tiles button');
+    assert.deepEqual((await tiles.allTextContents()).map((t) => t.trim()), [...TOOLS.map((t) => t.name), 'Another one'], 'every plan, and one that is not on the list');
+    assert.equal(await page.locator('.hl-win').isVisible(), false, 'no window until there is an answer');
+    // Tiles add up to the answer the box will send.
+    assert.equal(await tiles.locator('.hl-tick').count(), TOOLS.length + 1, 'every choice carries a ring to fill');
+    await tiles.filter({ hasText: 'Cursor' }).click();
+    await tiles.filter({ hasText: 'Grok' }).click();
+    assert.deepEqual((await page.locator('.hl-arrival .hl-tiles button[aria-pressed="true"]').allTextContents()).map((t) => t.trim()), ['Grok', 'Cursor']);
+    assert.equal(await page.getAttribute('.hl-arrival input', 'placeholder'), 'Cursor and Grok');
+    await page.keyboard.press('Enter');
+    await answered(page, 'team');
+    assert.equal(await page.getAttribute('.hl', 'data-phase'), 'app');
+    const box = await page.locator('.hl-win').boundingBox();
+    assert.ok(box.x > 0 && box.y > 0 && box.x + box.width < 1280 && box.y + box.height < 800, `the window floats inside the first screen: ${JSON.stringify(box)}`);
+    const said = (await page.locator('.hl-feed .nv-bub').allTextContents()).map((t) => t.trim());
+    assert.match(said[0], /I’m Nova, your first Pilot\.$/);
+    assert.match(said[1], /Which AI plans/, 'what was asked on the sky is in the window');
+    assert.equal(said[2], 'Cursor and Grok');
+    assert.deepEqual(await page.locator('.hl-pane .nv-setrow b').allTextContents(), ['Grok', 'Cursor'], 'the plans it heard, beside the chat');
+    // The page is still a page: it scrolls, and the sections are under the window.
+    const top = await page.evaluate(() => document.querySelector('#company').getBoundingClientRect().top + window.scrollY);
+    assert.ok(top > box.y + box.height, 'the company section starts under the window');
+    // The wheel over the talk goes on to the page once the talk has no more to scroll.
+    const talk = await page.locator('.hl-scroll').boundingBox();
+    await page.mouse.move(talk.x + talk.width / 2, talk.y + talk.height / 2);
+    await page.mouse.wheel(0, 700);
+    await page.waitForFunction(() => window.scrollY > 300);
+    // The pane beside the talk stays: nothing shuts it.
+    assert.equal(await page.locator('.hl-pane-btn').count(), 0);
+    assert.equal(await page.locator('.hl-pane').isVisible(), true);
+    assert.equal(await page.locator('.hl-hint, .hl-kbd').count(), 0, 'no small print in the window either');
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('typing with nothing clicked goes into Nova’s box: the words land there and a space does not scroll the page away', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'nothing is focused when the page opens');
+    await page.keyboard.type('claude and devin');
+    assert.equal(await page.inputValue('.hl-arrival input'), 'claude and devin');
+    assert.equal(await page.evaluate(() => window.scrollY), 0, 'the page stayed at the top');
+    await page.keyboard.press('Enter');
+    await answered(page, 'team');
+    const heard = TOOLS.filter((t) => t.key === 'claude-code' || t.key === 'devin').map((t) => t.name);
+    assert.deepEqual(await page.locator('.hl-pane .nv-setrow b').allTextContents(), heard, 'both plans it was told, in the product’s order');
+    // Further down, the keys belong to the page again: a space scrolls, and nothing is typed for the visitor.
+    await page.evaluate(() => document.activeElement?.blur());
+    await bring(page, '#compare');
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.type('a b');
+    await page.waitForFunction((y) => window.scrollY > y, before);
+    assert.equal(await page.inputValue('.hl-win .hl-foot input'), '', 'nothing was typed into the box from down the page');
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('five answers build the company: the sidebar fills, each answer opens its thing, one approval is asked, and the receipt lists it all', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    const pane = () => page.innerText('.hl-pane-in > .t-label');
+    assert.deepEqual(await sideNames(page, 'Pilots'), ['Nova']);
+    await say(page, '', 'team');
+    assert.match(await pane(), /Models/i);
+    await say(page, '', 'jobs');
+    assert.match(await pane(), /Members/i);
+    assert.deepEqual(await sideNames(page, 'People'), ['You']);
+    assert.equal(await page.locator('.hl-side .nv-sec-name:text-is("Channels")').count(), 0, 'one person has no channels');
+    await say(page, '', 'brain');
+    assert.match(await pane(), /Pilots/i);
+    assert.deepEqual(await sideNames(page, 'Pilots'), ['Nova', 'Shipper', 'Messenger'], 'the offered answer hires for code and the inbox');
+    assert.equal(await page.locator('.hl-feed .nv-mention').count(), 2, 'the hires are named in the reply');
+    await say(page, '', 'rules');
+    assert.match(await pane(), /Brain/i);
+    const modes = page.locator('.hl-win .hl-tiles button');
+    assert.deepEqual((await modes.allTextContents()).map((t) => t.trim()), MODES.map((m) => m.label));
+    assert.equal(await modes.locator('svg').count(), MODES.length, 'each way of working has its icon');
+    await say(page, '', 'run');
+    assert.match(await pane(), /Approvals/i);
+    assert.match(await page.innerText('.nv-approval'), /Deploy the pricing page to production\?/);
+    assert.equal(await page.locator('.hl-summary').count(), 0, 'nothing is finished before the answer');
+    await page.click('.nv-approval >> text=Approve');
+    await answered(page, 'done');
+    assert.equal(await page.locator('.nv-approval').count(), 0);
+    // The first hire is opened for the visitor, so going back to Nova shows the receipt.
+    await page.waitForSelector('.hl[data-view="pilot shipper"]');
+    await page.click('.hl-side >> text=Nova');
+    assert.match(await page.innerText('.hl-feed .mark'), /OK’d/);
+    const receipt = (await page.locator('.hl-summary dd').allTextContents()).map((t) => t.trim());
+    assert.deepEqual([receipt[0], receipt[1], receipt[3], receipt[4]], ['Claude Code and Codex', 'You', 'Slack, Notion and Claude chats', 'Auto']);
+    assert.equal(await page.locator('.hl-summary .hl-faces .pilot').count(), 3);
+    assert.equal(await page.getAttribute('.hl-summary a', 'href'), '/install');
+    // The thread is a room: the run that was approved is on record, and the next one can be run from here.
+    await page.click('.hl-side .hl-plain');
+    await page.waitForSelector('.hl[data-view="thread"]');
+    assert.equal((await page.innerText('.hl-win .nv-room')).trim(), 'Deploy the pricing page');
+    const steps = () => page.locator('.hl-feed .hl-step').evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
+    assert.deepEqual(await steps(), ['Ran the tests 14 passed', 'Built the page 41 s', 'Checked the phone layout Skipped', 'Deployed to production Done']);
+    assert.match(await page.innerText('.hl-pane .hl-thread'), /Deploy the pricing page/, 'its receipt is beside it');
+    await page.locator('.hl-win .hl-foot input').press('Enter');
+    await page.waitForSelector('.hl-feed .nv-approval');
+    assert.match(await page.innerText('.hl-feed .nv-approval'), /Deploy the annual plan to production\?/);
+    assert.deepEqual((await steps()).slice(4), ['Read 4 files web/pricing', 'Ran the tests 15 passed', 'Built the page 39 s'], 'it stopped before production');
+    assert.deepEqual(await page.locator('.hl-diff code').evaluateAll((cs) => cs.map((c) => c.dataset.sign)), ['-', '+', '+', '+'], 'the change is shown');
+    assert.equal(await page.getAttribute('.hl-win .hl-foot input', 'placeholder'), 'Approve');
+    await page.click('.hl-feed .nv-approval >> text=Approve');
+    await page.waitForSelector('.hl-feed .nv-receipt');
+    assert.equal((await steps()).at(-1), 'Deployed to production Done');
+    assert.deepEqual((await page.locator('.hl-feed .nv-receipt dd').allTextContents()).map((t) => t.trim()), ['Claude Code', '3 min', '+6 -1', 'You']);
+    assert.equal(await page.locator('.hl-feed .nv-approval').count(), 0);
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('Nova reads what is typed, asks again when it cannot, takes one step back, and the mark in the top bar starts over', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    await say(page, 'purple elephants', 'plans');
+    assert.match(await page.locator('.hl-feed .nv-bub').last().innerText(), /didn’t catch a plan/);
+    assert.equal(await page.locator('.hl-pane-in').count(), 0, 'nothing is set up from an answer it did not understand');
+    await say(page, 'devin and another one', 'team');
+    assert.deepEqual(await page.locator('.hl-pane .nv-setrow b').allTextContents(), ['Devin', 'The next one']);
+    await say(page, 'we are a team of 6', 'jobs');
+    assert.deepEqual(await sideNames(page, 'Channels'), ['general', 'launch']);
+    assert.deepEqual(await sideNames(page, 'People'), ['You', 'Dana', 'Sam', 'Priya']);
+    // One step back: the team is gone and the question is asked again.
+    await page.click('.hl-back');
+    await answered(page, 'team');
+    assert.equal(await page.locator('.hl-side .nv-sec-name:text-is("Channels")').count(), 0);
+    assert.match(await page.locator('.hl-feed .nv-bub').last().innerText(), /just you, or a team\?/);
+    assert.match(await page.innerText('.hl-pane-in > .t-label'), /Models/i, 'the pane is back where it was too');
+    await say(page, 'just me', 'jobs');
+    await say(page, 'research, design and writing', 'brain');
+    assert.deepEqual(await sideNames(page, 'Pilots'), ['Nova', 'Scout', 'Maker', 'Writer']);
+    await say(page, 'supermemory and granola', 'rules');
+    assert.match(await page.innerText('.hl-pane'), /Supermemory/i);
+    // Full access asks nothing: the run goes through and the setup ends.
+    await say(page, 'full access', 'done');
+    assert.equal(await page.locator('.nv-approval').count(), 0);
+    await page.click('.hl-side >> text=Nova');
+    assert.deepEqual((await page.locator('.hl-summary dd').allTextContents()).map((t) => t.trim()).filter(Boolean), ['Devin', 'You', 'Granola and Supermemory', 'Full access']);
+    // Starting over, from the mark in the page's top bar.
+    await page.click('.mw-nav-brand');
+    await page.waitForSelector('.hl[data-phase="arrival"][data-step="plans"]');
+    assert.equal(await page.locator('.hl-feed .nv-bub').count(), 0);
+    assert.equal(await page.locator('.hl-win').isVisible(), false);
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('after the setup every row opens: a hire answers one job, a channel has people and Pilots in it, a thread opens beside it, and a friend’s Pilot asks yours', { skip }, async () => {
+  const { page, problems, close } = await open('/', { width: 1440, height: 900 });
+  try {
+    await say(page, '', 'team');
+    await say(page, 'a team', 'jobs');
+    await say(page, 'code and research', 'brain');
+    await say(page, '', 'rules');
+    await say(page, 'full access', 'done');
+    const room = () => page.innerText('.hl-win .nv-room');
+    const lines = async () => (await page.locator('.hl-feed .nv-bub').allTextContents()).map((t) => t.trim());
+    const settled = () => page.waitForFunction(() => !document.querySelector('.hl-win .nv-send')?.disabled);
+    // The first hire is opened, says who it is and what it runs on, and does the job it is offered.
+    await page.waitForSelector('.hl[data-view="pilot shipper"]');
+    assert.equal((await room()).trim(), 'Shipper');
+    await settled();
+    assert.match((await lines())[0], /^Hi\. I’m Shipper\./);
+    assert.match((await lines())[1], /I run on your Claude Code plan/);
+    assert.equal((await lines()).length, 2, 'it says hello once');
+    await page.locator('.hl-win .hl-foot input').press('Enter');
+    await settled();
+    assert.match((await lines()).at(-1), /^Done\. 14 tests passed\./);
+    assert.match(await page.innerText('.hl-feed .nv-work'), /Worked for 6 min/);
+    assert.equal(await page.locator('.hl-win .hl-hint').count(), 0, 'no line of small print under the box');
+    // Leaving and coming back does not say it all again.
+    await page.click('.hl-side >> text=Scout');
+    await page.waitForSelector('.hl[data-view="pilot scout"]');
+    await page.click('.hl-side >> text=Shipper');
+    await settled();
+    assert.equal((await lines()).length, 4);
+    // A channel: people and Pilots in the same place, and a thread that opens beside it.
+    await page.click('.hl-side >> text=general');
+    await settled();
+    assert.equal((await room()).trim(), 'general');
+    assert.deepEqual(await page.locator('.hl-feed .hl-who').evaluateAll((els) => els.map((e) => e.lastChild.textContent.trim())), ['Dana', 'Shipper', 'Sam', 'Scout']);
+    await page.click('.hl-replies');
+    await page.waitForSelector('.hl[data-view="thread"]');
+    assert.match(await page.innerText('.hl-thread'), /Deploy the pricing page/);
+    assert.equal(await page.locator('.hl-thread li').count(), 4);
+    // With full access the next run asks nothing: it deploys and says so on the receipt. Declining is typed in the other test's place.
+    await page.locator('.hl-win .hl-foot input').fill('add a dark mode');
+    await page.locator('.hl-win .hl-foot input').press('Enter');
+    await page.waitForSelector('.hl-feed .nv-receipt');
+    assert.equal(await page.locator('.hl-feed .nv-approval').count(), 0);
+    assert.match((await lines()).at(-2), /In Nova that starts a real run/, 'it says what it can show here when asked for something else');
+    assert.deepEqual((await page.locator('.hl-feed .nv-receipt dd').allTextContents()).map((t) => t.trim()).at(-1), 'Not asked');
+    await page.click('.hl-side >> text=Mission Control');
+    assert.equal(await page.locator('.hl-pane .hl-board').count(), 1);
+    // A person: her Pilot asks Nova, and Nova says what it shared.
+    await page.click('.hl-side >> text=Dana');
+    await settled();
+    assert.deepEqual((await page.locator('.hl-feed .hl-said').allTextContents()).map((t) => t.trim()), ['Dana’s Scout asked Nova', 'Shared 1 of 3 that matched. The threads stayed with you.']);
+    // And back to Nova, by the arrow.
+    await page.click('.hl-back');
+    assert.equal((await room()).trim(), 'Nova');
+    assert.equal(await page.locator('.hl-summary').count(), 1);
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('one person can still add a friend, and the friend’s Pilot talks to theirs', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    for (const then of ['team', 'jobs', 'brain', 'rules']) await say(page, '', then);
+    await say(page, 'full access', 'done');
+    await page.waitForSelector('.hl[data-view="pilot shipper"]');
+    assert.deepEqual(await sideNames(page, 'People'), ['You', 'Add a friend']);
+    await page.click('.hl-side >> text=Add a friend');
+    await page.waitForSelector('.hl[data-view="person Dana"]');
+    assert.deepEqual(await sideNames(page, 'People'), ['You', 'Dana']);
+    await page.waitForFunction(() => document.querySelectorAll('.hl-feed .hl-said').length === 2);
+  } finally {
+    await close();
+  }
+});
+
+test('left alone with motion allowed, Nova answers its own questions until the visitor takes over', { skip }, async () => {
+  const { page, close } = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    assert.equal(await page.getAttribute('.hl', 'data-phase'), 'arrival');
+    await page.waitForSelector('.hl[data-showing="true"]', { timeout: 15000 });
+    await page.waitForSelector('.hl[data-phase="app"]', { timeout: 15000 });
+    assert.equal((await page.locator('.hl-feed .nv-turn[data-from="you"] .nv-bub').first().innerText()).trim(), OFFERS.plans, 'it sent the answer it offers');
+    // A key takes it over: from then on Nova waits.
+    await answered(page, 'team');
+    await page.locator('.hl-win .hl-foot input').pressSequentially('a');
+    await page.waitForTimeout(5000);
+    assert.equal(await page.getAttribute('.hl', 'data-step'), 'team', 'it waits for the visitor now');
+    assert.equal(await page.getAttribute('.hl', 'data-showing'), 'false');
+  } finally {
+    await close();
+  }
+  // With motion reduced it waits: the check above can fail.
+  const still = await open('/');
+  try {
+    await still.page.waitForTimeout(1200);
+    assert.equal(await still.page.getAttribute('.hl', 'data-phase'), 'arrival');
+  } finally {
+    await still.close();
+  }
+});
+
+test('the four cards: any subscription on a dial, Pilots that talk to Pilots, the rest of your tools, and every device in step', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    await bring(page, '#company', 20);
+    const cards = page.locator('#company .mw-card');
+    assert.deepEqual((await cards.locator('h3').allTextContents()).map((t) => t.trim()), ['Any subscription', 'Pilots talk to Pilots', 'Plug in the rest', 'Every device, in step']);
+    // The dial: every tool and one place kept for the next; a press brings it to the top and the line says who runs on it.
+    const tiles = page.locator('.mw-dial-tile');
+    assert.deepEqual(await tiles.evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label'))), [...TOOLS.map((t) => t.name), 'The next one']);
+    assert.equal(await page.locator('.mw-dial-tile[aria-pressed="true"]').count(), 1);
+    for (const t of [TOOLS[4], TOOLS[0]]) {
+      await page.click(`.mw-dial-tile[aria-label="${t.name}"]`);
+      assert.equal(await page.getAttribute('.mw-dial-tile[aria-pressed="true"]', 'aria-label'), t.name);
+      assert.equal((await cards.nth(0).locator('.mw-card-words p').innerText()).trim(), `${pilot(t.pilot).name} runs on ${t.name}, signed in by you.`);
+    }
+    await page.click('.mw-dial-tile[aria-label="The next one"]');
+    assert.match(await cards.nth(0).locator('.mw-card-words p').innerText(), /And on the next one/);
+    // Agent to agent: a friend's Pilot asks, yours answers, and the card says what was and was not shared.
+    // The spoke stands between the hub and the tile at the top: it is never under a tile.
+    await page.waitForFunction(() => document.querySelector('.mw-dial-spoke').dataset.turning === 'false' && document.querySelector('.mw-dial').getAnimations({ subtree: true }).every((x) => x.playState === 'finished'));
+    const [spoke, top, hub] = await Promise.all(['.mw-dial-spoke', '.mw-dial-tile[aria-pressed="true"]', '.mw-dial-hub'].map((sel) => page.locator(sel).boundingBox()));
+    const mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    assert.ok(spoke.y <= top.y + top.height && spoke.y >= top.y + top.height - 4 && spoke.y + spoke.height >= hub.y && spoke.y + spoke.height <= hub.y + 4, `the spoke ${JSON.stringify(spoke)} does not join the tile ${JSON.stringify(top)} to the hub ${JSON.stringify(hub)}`);
+    assert.ok(Math.abs(mid(spoke).x - mid(hub).x) <= 1 && Math.abs(mid(top).x - mid(hub).x) <= 1, 'the hub, the spoke and the tile at the top stand on one line');
+    // A ring is a property of the set: every tile, the pressed one too, is the same distance from the hub.
+    const reach = await page.locator('.mw-dial-tile').evaluateAll((tiles) => {
+      const at = (el) => ((r) => [r.x + r.width / 2, r.y + r.height / 2])(el.getBoundingClientRect());
+      const [hx, hy] = at(document.querySelector('.mw-dial-hub'));
+      return tiles.map((t) => Math.round(Math.hypot(at(t)[0] - hx, at(t)[1] - hy)));
+    });
+    assert.equal(reach.length, 8);
+    assert.ok(Math.max(...reach) - Math.min(...reach) <= 1, `the tiles are not on one ring: ${reach}`);
+    // Agent to agent: a friend's Pilot asks, yours answers, and the card says what was and was not shared.
+    const said = page.locator('.mw-talk-lines li');
+    assert.ok((await said.count()) >= 6, 'a conversation, not one question');
+    assert.equal(await page.locator('.mw-talk-lines li[data-on="true"]').count(), await said.count(), 'with motion reduced the whole exchange is there');
+    assert.deepEqual((await page.locator('.mw-talk-who b').allTextContents()).map((t) => t.trim()), ['Scout', 'Nova']);
+    assert.match(await page.innerText('.mw-talk-lines'), /Shared 1 of 3/i);
+    assert.deepEqual((await page.locator('.mw-topics button').allTextContents()).map((t) => t.trim()), ['Refunds', 'The launch', 'Payroll']);
+    await page.click('.mw-topics >> text=Payroll');
+    assert.match(await page.innerText('.mw-talk-lines'), /I can’t share that/);
+    assert.match(await page.innerText('.mw-talk-lines'), /Shared 0 of 1/i, 'what is private is refused, and the card says so');
+    // The rest: every plug, and what a Pilot did inside the one that is pressed.
+    const plugs = page.locator('button.mw-plug');
+    assert.deepEqual(await plugs.evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label'))), PLUGS.map((p) => p.name));
+    // Each tool is shown the way it looks from inside: every kind of scene is on the wall, and each plays out in full.
+    assert.deepEqual([...new Set(PLUGS.map((p) => p.scene.kind))].sort(), ['brain', 'deploy', 'mail', 'message', 'pull', 'rows', 'ticket']);
+    for (const name of ['Gmail', 'Slack', 'Google Workspace', 'Linear', 'Vercel', 'Cloudflare']) assert.ok(PLUGS.some((p) => p.name === name), `${name} is on the wall`);
+    for (let i = 0; i < PLUGS.length; i++) {
+      await plugs.nth(i).click();
+      const slip = (await page.innerText('.mw-slip')).replace(/\s+/g, ' ');
+      for (const words of sceneWords(PLUGS[i].scene)) assert.ok(slip.includes(words), `${PLUGS[i].name}: “${words}” is not in “${slip}”`);
+      assert.ok(slip.includes(`${pilot(PLUGS[i].pilot).name} ${PLUGS[i].did}`), `${PLUGS[i].name}: who did what`);
+    }
+    // The draft in Gmail goes nowhere until it is sent by a person.
+    await page.click('button.mw-plug[aria-label="Gmail"]');
+    await page.click('.mw-slip >> text=Send');
+    assert.match(await page.innerText('.mw-slip .mark'), /Sent, OK’d by you/);
+    // One decision, both devices.
+    assert.equal(await page.locator('.mw-devices .btn').count(), 2);
+    for (const ask of await page.locator('.mw-screen-ask > span').allTextContents()) assert.equal(ask.trim(), 'Deploy the pricing page?', 'each device says what is being asked');
+    const phone = await page.locator('.mw-phone .btn').boundingBox();
+    assert.ok(phone.width >= 88 && phone.height >= 32, `the button on the phone is big enough to press: ${JSON.stringify(phone)}`);
+    await page.click('.mw-phone button');
+    assert.equal(await page.locator('.mw-devices .mark').count(), 2, 'approved on the phone, shown on the laptop too');
+    assert.equal((await cards.nth(3).locator('.mw-card-words p').innerText()).trim(), 'Approved on your phone. Your laptop shows it too.');
+    await page.click('.mw-laptop button');
+    assert.equal(await page.locator('.mw-devices .btn').count(), 2);
+    await page.click('.mw-laptop button');
+    assert.equal((await cards.nth(3).locator('.mw-card-words p').innerText()).trim(), 'Approved on your laptop. Your phone shows it too.');
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('the company brain is a search that works: it arrives with a question asked, cites where each answer came from, and says nothing when it has no source', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    await bring(page, '.mw-brain', 80);
+    const input = page.locator('.mw-ask-box input');
+    assert.equal(await input.inputValue(), ASKS[0]);
+    assert.equal(await page.locator('.mw-sources li').count(), BRAIN_SOURCES.length);
+    assert.ok((await page.locator('.mw-hit').count()) > 0);
+    assert.ok((await page.locator('.mw-hit-text mark').count()) > 0, 'the words that matched are marked');
+    assert.ok((await page.locator('.mw-sources li[data-lit="true"]').count()) > 0, 'the sources an answer came from light up');
+    for (const foot of await page.locator('.mw-hit footer > span:last-child').allTextContents()) assert.match(foot, /.+, .+, .+/, 'a place, a person and a date');
+    // A question can be picked instead of typed, and the best passage comes back as the answer.
+    assert.deepEqual((await page.locator('.mw-asks button').allTextContents()).map((t) => t.trim()), [...ASKS]);
+    await page.click(`.mw-asks >> text=${ASKS[2]}`);
+    assert.equal(await input.inputValue(), ASKS[2]);
+    assert.match(await page.innerText('.mw-hit-top .mw-hit-text'), /Sam/);
+    // The search is laid out in the thread before the answer: what was read, and what the words found.
+    assert.match(await page.innerText('.mw-trace'), /Read \d+ documents/);
+    assert.match(await page.innerText('.mw-trace'), /\d+ by words/);
+    // Asked from a friend's Pilot's seat, what is marked finance is not given, and the page says so.
+    await page.click(`.mw-asks >> text=${ASKS[3]}`);
+    assert.match(await page.innerText('.mw-hit-top .mw-hit-text'), /runway/i);
+    assert.equal(await page.locator('.mw-wall').count(), 0);
+    await page.click('.mw-seat >> text=Dana’s Scout');
+    assert.match(await page.innerText('.mw-wall'), /marked finance\. Dana’s Scout is not given it/);
+    assert.doesNotMatch(await page.innerText('.mw-hits'), /months of runway|runway is/i, 'the passage itself is not shown');
+    await page.click('.mw-seat >> text=You');
+    assert.equal(await page.locator('.mw-wall').count(), 0);
+    await input.fill('safari checkout');
+    assert.match(await page.locator('.mw-hit-text').first().innerText(), /Apple Pay sheet/, 'the checkout fix on Safari');
+    await input.fill('purple elephants on the moon');
+    assert.equal(await page.locator('.mw-hit').count(), 0);
+    assert.match(await page.innerText('.mw-none'), /won’t guess/);
+    assert.equal(await page.locator('.mw-sources li[data-lit="true"]').count(), 0);
+    // Enter in this box is this box's own: it does not answer Nova at the top of the page.
+    await input.press('Enter');
+    assert.equal(await page.getAttribute('.hl', 'data-phase'), 'arrival');
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('the page ends on what stays yours and one way in', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    assert.deepEqual((await page.locator('.mw-yours b').allTextContents()).map((t) => t.trim()), ['Your own sign-in', 'On your computer', 'Sealed end to end', 'One click to join']);
+    assert.doesNotMatch(await page.innerText('#yours'), /no nova account|nothing to sign up/i, 'the page does not say there is no account');
+    assert.equal(await page.getAttribute('.mw-closing a.btn', 'href'), '/install');
+    // The word nova is said in the greeting and signed in the footer. The close does not say it a third time.
+    assert.equal(await page.locator('.mw-closing .wordmark, .mw-closing .wordmark-live').count(), 0);
+    assert.equal(await page.locator('.mw-footer .wordmark').count(), 1);
+    assert.deepEqual((await page.locator('.mw-nav-links a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))), ['#company', '#brain', '#compare']);
+    // The top bar: nothing behind it at the top; once the page moves, what passes under it is blurred. No shadow.
+    const band = () => page.evaluate(() => { const b = getComputedStyle(document.querySelector('.mw-nav'), '::before'); return [b.opacity, b.backdropFilter, b.boxShadow]; });
+    assert.equal((await band())[0], '0');
+    await bring(page, '#brain', 0);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.mw-nav'), '::before').opacity === '1');
+    assert.match((await band())[1], /blur\(/);
+    assert.equal((await band())[2], 'none');
+    assert.equal(await page.locator('.mw-pill').count(), 0, 'no tags over the sections');
+    // The close: six stand on the hills in grey; pressing one hires it and it says what it does.
+    const recruits = page.locator('.mw-recruit-row button');
+    assert.equal(await recruits.count(), 6);
+    assert.equal(await page.locator('.mw-recruit-row button[aria-pressed="true"]').count(), 0, 'nobody is hired before you pick');
+    await bring(page, '.mw-recruit', 80);
+    await recruits.nth(1).click();
+    assert.equal(await recruits.nth(1).getAttribute('aria-pressed'), 'true');
+    assert.match(await page.innerText('.mw-recruit-says'), new RegExp(`^${pilot('scout').name} ${pilot('scout').does}`));
+    await recruits.nth(1).click();
+    assert.equal(await recruits.nth(1).getAttribute('aria-pressed'), 'false', 'a hire can be undone');
+    // The footer: the name and three links, the company is not shown twice. It credits nobody's software.
+    assert.equal(await page.locator('.mw-footer .pilot').count(), 0);
+    assert.deepEqual(await page.locator('.mw-footer-links a').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), ['/install', '/join', 'https://github.com/naidx0']);
+    assert.doesNotMatch(await page.innerText('.mw-footer'), /open-bot-avatar|drawn/i);
+    assert.match(await page.innerText('.mw-footer'), /logos belong to their owners/);
+  } finally {
+    await close();
+  }
+});
+
+test('the comparison is a chart of marks against kinds of tool, each with the products it means, and a line opens its sentence', { skip }, async () => {
+  const { page, problems, close } = await open('/');
+  try {
+    await bring(page, '.cmp', 100);
+    const rows = page.locator('.cmp-row:not(.cmp-head)');
+    assert.equal(await rows.count(), ROWS.length);
+    assert.deepEqual((await page.locator('.cmp-head .cmp-kind').allTextContents()).map((t) => t.trim()), COLUMNS.map((c) => c.name));
+    // Every kind that is not Nova says which products it means, so a mark can be checked against something.
+    assert.deepEqual((await page.locator('.cmp-head .cmp-like').allTextContents()).map((t) => t.trim()), COLUMNS.filter((c) => c.key !== 'nova').map((c) => c.like));
+    for (const c of COLUMNS.filter((x) => x.key !== 'nova')) assert.ok(c.like.split(', ').length >= 3, `${c.name} names three products`);
+    const marks = await rows.evaluateAll((rs) => rs.map((r) => [...r.querySelectorAll('.cmp-cell .tick')].map((t) => t.getAttribute('aria-label'))));
+    assert.deepEqual(marks, ROWS.map((r) => COLUMNS.map((c) => ({ yes: 'Yes', part: 'In part', no: 'No' })[r[c.key]])), 'every cell says its mark out loud');
+    assert.ok(marks.every((m) => m.at(-1) === 'Yes'), 'Nova is the last column');
+    assert.ok(marks.some((m) => m.slice(0, -1).includes('Yes')), 'the others get the marks they have earned');
+    assert.ok(marks.some((m) => m.slice(0, -1).every((x) => x !== 'Yes')), 'and Nova is alone on some lines');
+    assert.equal(await page.locator('.cmp-key, .cmp-total').count(), 0, 'no legend and no tally: the marks and the column names say it');
+    assert.equal(await page.locator('.cmp-more:visible').count(), 0, 'sentences stay behind their plus');
+    for (const i of [0, 3]) {
+      await rows.nth(i).locator('.cmp-toggle').click();
+      assert.deepEqual(await page.locator('.cmp-more:visible').allTextContents(), [ROWS[i].more], 'one line open at a time');
+    }
+    await rows.nth(3).locator('.cmp-toggle').click();
+    assert.equal(await page.locator('.cmp-more:visible').count(), 0);
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+/** What sticks out past the right edge of the window, or sits in a box that scrolls sideways. */
+const sideways = (page) =>
+  page.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll('main *, footer *')) {
+      const r = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      if (r.width > 0 && r.right > window.innerWidth + 1 && style.opacity !== '0') out.push(`cut off: ${el.tagName.toLowerCase()}.${String(el.className.baseVal ?? el.className).split(" ")[0]}`);
+      if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(style.overflowX)) out.push(`scrolls sideways: ${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`);
+    }
+    return [...new Set(out)];
+  });
+
+test('on a phone nothing is cut off at the edge and nothing scrolls sideways, closed or with everything open', { skip }, async () => {
+  for (const width of [320, 390]) {
+    const { page, close } = await open('/', { width, height: 800 });
+    try {
+      assert.deepEqual(await sideways(page), [], `at ${width}`);
+      // Open what opens: a tool on the dial, a plug, a decision on the phone, one line of the chart, then the app itself with a team in it.
+      for (const press of ['.mw-dial-tile >> nth=4', 'button.mw-plug >> nth=9', '.mw-phone button', '.cmp-toggle >> nth=3']) await page.click(press);
+      await page.fill('.hl-arrival input', 'Cursor');
+      await page.press('.hl-arrival input', 'Enter');
+      await answered(page, 'team');
+      await say(page, 'a team of 5', 'jobs');
+      assert.deepEqual(await sideways(page), [], `at ${width}, with everything open`);
+      // The check does see a card that is too wide.
+      await page.evaluate(() => {
+        const wide = document.createElement('div');
+        wide.className = 'planted';
+        wide.style.cssText = 'width:700px;height:10px';
+        document.querySelector('#company').appendChild(wide);
+      });
+      assert.deepEqual(await sideways(page), ['cut off: div.planted']);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('every link goes somewhere: a chapter that exists, a page that answers, or a known outside address', { skip }, async () => {
+  const { page, close } = await open('/');
+  try {
+    const links = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+    assert.ok(links.length >= 10, `the page has ${links.length} links`);
+    const pages = new Set();
+    for (const href of new Set(links)) {
+      if (href.startsWith('#')) assert.equal(await page.locator(`[id="${href.slice(1)}"]`).count(), 1, `${href} has no target`);
+      else if (href.startsWith('/')) pages.add(href);
+      else assert.equal(href, 'https://github.com/naidx0', `unknown outside link ${href}`);
+    }
+    assert.ok(pages.has('/install') && pages.has('/join'), 'the landing links to both small pages');
+    for (const p of pages) {
+      const res = await fetch(site.origin + p, { redirect: 'manual' });
+      assert.equal(res.status, 200, `${p} answers ${res.status}`);
+    }
+    // A button with nothing behind it is a dead end: every button is enabled or says why it is not.
+    const dead = await page.locator('button:disabled').evaluateAll((bs) => bs.map((b) => b.className));
+    assert.deepEqual(dead, [], 'nothing on the page is switched off');
+  } finally {
+    await close();
+  }
+});
+
+test('no page shouts, and no page offers a download that does not exist', { skip }, async () => {
+  assert.deepEqual(shouts('Good company.\nIt works!\nPlain words.'), ['It works!'], 'the check does catch a shout');
+  for (const route of ['/', '/install', `/join#${CODE}`, '/join#nope']) {
+    const { page, close } = await open(route);
+    try {
+      if (route.startsWith('/join#7')) await page.waitForSelector('#missing', { timeout: 6000 });
+      const text = await page.evaluate(() => document.body.innerText);
+      assert.ok(text.length > 60, `${route} has words on it`);
+      assert.deepEqual(shouts(text), [], `${route} shouts`);
+      const offers = await page.locator('a[download], a[href$=".dmg"], a[href$=".exe"], a[href$=".msi"], a[href$=".zip"], a[href$=".AppImage"], a[href$=".deb"], a[href*="/releases"]').count();
+      assert.equal(offers, 0, `${route} offers a download`);
+      assert.doesNotMatch(text, /curl |\| sh|irm |brew install/, `${route} prints an install command`);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('/install says where each build stands, for each computer', { skip }, async () => {
+  const { page, problems, close } = await open('/install');
+  try {
+    const tabs = page.locator('[data-install] [role="tab"]');
+    assert.equal(await tabs.count(), 3);
+    assert.equal(await page.locator('[role="tab"][aria-selected="true"]').count(), 1, 'one computer is chosen on arrival');
+    for (const tab of await tabs.all()) {
+      await tab.click();
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      assert.equal((await page.textContent('.status')).trim(), `The ${(await tab.textContent()).trim()} build is in progress.`);
+    }
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('/join shows the code, tries the app, and says what to do when nothing opens', { skip }, async () => {
+  const { page, problems, close } = await open(`/join#${CODE.toLowerCase()}`);
+  try {
+    assert.equal(await page.textContent('#code'), '7ZK4-M2Q9-XT3H-B6NP');
+    assert.equal(await page.getAttribute('#state', 'data-state'), 'opening');
+    await page.waitForSelector('#missing', { timeout: 6000 });
+    assert.equal(await page.getAttribute('#state', 'data-state'), 'missing');
+    assert.equal(await page.getAttribute('#missing a', 'href'), '/install');
+    await page.click('#retry');
+    assert.equal(await page.getAttribute('#state', 'data-state'), 'opening', 'Open again tries again');
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});
+
+test('/join without a real code says so and offers the way back', { skip }, async () => {
+  for (const route of ['/join', '/join#nope', '/join#7ZK4M2Q9XT3HB6NI']) {
+    const { page, close } = await open(route);
+    try {
+      assert.equal(await page.locator('#bad').count(), 1, route);
+      assert.equal(await page.locator('#code').count(), 0, route);
+      assert.equal(await page.getAttribute('a.back', 'href'), '/');
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('the cards and the close stand on the page’s own hills: day in light, night in dark', { skip }, async () => {
+  const grounds = {};
+  for (const colorScheme of ['light', 'dark']) {
+    const { page, close } = await open('/', { colorScheme });
+    try {
+      grounds[colorScheme] = await page.evaluate(() => [...document.querySelectorAll('.mw-card, .mw-closing')].map((el) => getComputedStyle(el).backgroundColor));
+      assert.equal(await page.locator('.nv-night').count(), 0, 'nothing on the page is pinned to the night');
+    } finally {
+      await close();
+    }
+  }
+  assert.deepEqual([...new Set(grounds.light)], ['rgb(191, 225, 255)'], 'in light, all five are on the day sky');
+  assert.deepEqual([...new Set(grounds.dark)], ['rgb(12, 12, 12)'], 'in dark, all five are on the night');
+  assert.equal(grounds.light.length, 5);
+});
+
+test('nothing a visitor has to read is clipped or broken: the brain’s question on a phone, a line of the chart on a desktop', { skip }, async () => {
+  for (const width of [390, 360, 320]) {
+    const { page, close } = await open('/', { width, height: 844 });
+    try {
+      await page.waitForSelector('.mw-ask-box input');
+      for (const q of ASKS) {
+        await page.click(`.mw-asks >> text=${q}`);
+        const [has, needs] = await page.locator('.mw-ask-box input').evaluate((el) => [el.clientWidth, el.scrollWidth]);
+        assert.ok(needs <= has, `at ${width} wide “${q}” needs ${needs} px and the box shows ${has}`);
+      }
+    } finally {
+      await close();
+    }
+  }
+  for (const width of [1280, 1440]) {
+    const { page, close } = await open('/', { width, height: 900 });
+    try {
+      await page.waitForSelector('.cmp-toggle');
+      const tall = await page.locator('.cmp-toggle').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height > 40).map((el) => el.textContent.trim()));
+      assert.deepEqual(tall, [], `at ${width} wide these lines of the chart break in two`);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('the page starts in its own mode and fetches one sky: the night’s in dark, the small one on a phone', { skip }, async () => {
+  const wants = [
+    [{ colorScheme: 'light' }, 'sky-day.jpg'],
+    [{ colorScheme: 'dark' }, 'sky-night.jpg'],
+    [{ colorScheme: 'light', width: 390, height: 844 }, 'sky-day-s.jpg'],
+    [{ colorScheme: 'dark', width: 390, height: 844 }, 'sky-night-s.jpg'],
+  ];
+  for (const [opts, want] of wants) {
+    const ctx = await browser.newContext({ viewport: { width: opts.width ?? 1280, height: opts.height ?? 800 }, reducedMotion: 'reduce', colorScheme: opts.colorScheme });
+    const page = await ctx.newPage();
+    const skies = [];
+    page.on('request', (r) => /\/brand\/sky-/.test(r.url()) && skies.push(r.url().split('/').pop()));
+    // The mode is on the page before any stylesheet or script of ours has arrived.
+    await page.route(/\/assets\//, (r) => r.abort());
+    await page.goto(`${site.origin}/`, { waitUntil: 'domcontentloaded' });
+    assert.equal(await page.getAttribute('html', 'data-mode'), opts.colorScheme);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), opts.colorScheme === 'dark' ? 'rgb(12, 12, 12)' : 'rgb(191, 225, 255)');
+    await page.unroute(/\/assets\//);
+    await page.goto(`${site.origin}/`, { waitUntil: 'networkidle' });
+    assert.deepEqual([...new Set(skies)], [want], JSON.stringify(opts));
+    await ctx.close();
+  }
+});
+
+test('the sections under the talk arrive after it, and an address that names one still lands on it', { skip }, async () => {
+  const { page, close } = await open('/#brain');
+  try {
+    await page.waitForSelector('#brain');
+    await page.waitForFunction(() => Math.abs(document.querySelector('#brain').getBoundingClientRect().top) < 120);
+    assert.equal(await page.locator('main > section').count(), 6, 'the talk and the five sections under it');
+    assert.equal(await page.locator('.mw-footer').count(), 1);
+    // The first screen does not carry the sections' code.
+    const html = await (await fetch(`${site.origin}/`)).text();
+    assert.ok(!/Rest-[\w-]+\.js/.test(html), 'the sections are not asked for by the page itself');
+  } finally {
+    await close();
+  }
+});
+
+test('the tab and the home screen show the n: every icon a page names is there', { skip }, async () => {
+  for (const route of ['/', '/install', '/join']) {
+    const html = await (await fetch(`${site.origin}${route}`)).text();
+    const icons = [...html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(icons.length >= 3, route);
+    for (const href of icons) {
+      assert.match(href, /^\/brand\/nova-icon-/, `${route} names ${href}`);
+      assert.equal((await fetch(`${site.origin}${href}`)).status, 200, href);
+    }
+  }
+});
+
+test('the small pages follow the system: day in light, night in dark', { skip }, async () => {
+  for (const colorScheme of ['light', 'dark']) {
+    const { page, close } = await open('/install', { colorScheme });
+    try {
+      assert.equal(await page.getAttribute('html', 'data-mode'), colorScheme);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('an address the old site had lands on the front page', { skip }, async () => {
+  for (const gone of ['/factory', '/threads.html', '/pointcast', '/benchmarks', '/app/index.html']) {
+    const res = await fetch(site.origin + gone, { redirect: 'manual' });
+    assert.equal(res.status, 302, gone);
+    assert.equal(res.headers.get('location'), '/', gone);
+  }
+  const { page, close } = await open('/factory');
+  try {
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.match(await page.textContent('h1'), /I’m \.$/);
+    assert.equal(await page.getAttribute('h1 .hl-name', 'aria-label'), 'Nova');
+  } finally {
+    await close();
+  }
+  assert.equal((await fetch(`${site.origin}/no-such-page`)).status, 404, 'an address nobody had is still a 404');
+});
+
+test('with motion reduced the page rests: nothing loops and nothing turns by itself', { skip }, async () => {
+  const top = (page) => page.getAttribute('.mw-dial-tile[aria-pressed="true"]', 'aria-label');
+  const { page, close } = await open('/');
+  try {
+    await bring(page, '#company', 20);
+    const before = await top(page);
+    await page.waitForTimeout(3200);
+    assert.equal(await top(page), before, 'the dial holds still');
+    const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity).length);
+    assert.equal(running, 0, 'no animation loops under reduced motion');
+  } finally {
+    await close();
+  }
+  // With motion allowed the same dial does turn, so the check above can fail.
+  const moving = await open('/', { reducedMotion: 'no-preference' });
+  try {
+    await bring(moving.page, '#company', 20);
+    const before = await top(moving.page);
+    await moving.page.waitForFunction((was) => document.querySelector('.mw-dial-tile[aria-pressed="true"]')?.getAttribute('aria-label') !== was, before, { timeout: 8000 });
+  } finally {
+    await moving.close();
+  }
+});
+
+test('the page has one mode: the switch in the footer turns the greeting’s nova too', { skip }, async () => {
+  const { page, problems, close } = await open('/', { colorScheme: 'dark' });
+  try {
+    const look = () => page.evaluate(() => ({ mode: document.documentElement.dataset.mode, nova: getComputedStyle(document.querySelector('.hl-name')).color }));
+    assert.deepEqual(await look(), { mode: 'dark', nova: 'rgb(245, 245, 245)' }, 'by night nova is set in paper');
+    await page.click('.mw-footer-links .nv-tool');
+    await page.waitForFunction(() => document.documentElement.dataset.mode === 'light');
+    await page.waitForTimeout(300);
+    assert.deepEqual(await look(), { mode: 'light', nova: 'rgb(20, 20, 20)' }, 'by day nova is set in ink, whichever switch was pressed');
+    await page.click('.mw-footer-links .nv-tool');
+    await page.waitForFunction(() => document.documentElement.dataset.mode === 'dark');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.hl-name')).color === 'rgb(245, 245, 245)', null, { timeout: 3000 });
+    assert.deepEqual(problems, []);
+  } finally {
+    await close();
+  }
+});

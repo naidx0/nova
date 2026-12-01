@@ -1,0 +1,16 @@
+task,arm,model,effort,repeat,pass,wall_ms,input,output,cache_read,cache_write,usd
+same-pass,A,m,,1,true,100,10,5,90,0,0.01
+same-pass,B,m,,1,true,100,20,5,60,20,0.02
+same-pass,C,m,,1,true,100,0,5,0,0,
+flip-one,A,m,,1,false,100,10,5,90,0,0.01
+flip-one,B,m,,1,true,100,20,5,60,20,0.02
+flip-one,C,m,,1,false,100,0,5,0,0,
+flip-one,A,m,,2,true,100,10,5,90,0,0.01
+flip-one,B,m,,2,true,100,20,5,60,20,0.02
+flip-one,C,m,,2,true,100,0,5,0,0,
+c-regress,A,m,,1,true,100,10,5,90,0,0.01
+c-regress,B,m,,1,true,100,20,5,60,20,0.02
+c-regress,C,m,,1,false,100,0,5,0,0,
+same-fail,A,m,,1,false,100,10,5,90,0,0.01
+same-fail,B,m,,1,false,100,20,5,60,20,0.02
+same-fail,C,m,,1,false,100,0,5,0,0,

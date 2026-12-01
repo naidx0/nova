@@ -1,0 +1,503 @@
+#!/usr/bin/env python3
+"""Fake `codex app-server` (JSON-RPC over stdio): initialize, thread/start, turn/start, turn/steer,
+turn/interrupt, thread/fork, account/rateLimits/read, an account/rateLimits/updated notification when the
+prompt contains "limits", and a commandExecution approval request when the prompt contains "approve".
+FAKE_LIMIT in the env makes every turn fail with the plan usage-limit error notification; FAKE_AUTH with a signed-out
+401 (its URL, header names and request id, as the real CLI says it).
+FAKE_CODEX_START names a file that gets the thread/start params. "save notes" writes notes.md in the thread's cwd
+only under a writable sandbox (workspace-write, danger-full-access), as Codex does; without one it answers that the
+workspace is read-only (Codex's default for a folder it does not trust). "publish" calls the harness artifact and
+show tools on the MCP server thread/start configured (config "mcp_servers.seq"), with mcpToolCall items.
+`codex exec --json [prompt]` (prompt from stdin when absent): one turn as JSONL events, then exit, as the real CLI does.
+Rollouts: like the real CLI, every turn is logged under CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta with
+the thread's cwd, turn_context with the model from `-m`/`--model`/`-c model=`, a token_count of input 40 (20 cached),
+output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set, so no test writes into a real home.
+"change files" asks about a two-file patch and writes its added files only on a yes; "perm-delete" asks about a patch
+that removes stale.txt and removes it only on a yes."""
+import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+a = sys.argv[1:]
+def model_arg():
+    for i, x in enumerate(a):
+        if x in ("-m", "--model") and i + 1 < len(a): return a[i + 1]
+        if x == "-c" and i + 1 < len(a) and a[i + 1].startswith("model="): return a[i + 1][len("model="):]
+    return "fake-gpt"
+rollouts = {}
+def log_turn(session, cwd):
+    """The CLI's own rollout lines for one turn: what `seqd usage` and a brief report count."""
+    home = os.environ.get("CODEX_HOME")
+    if not home: return
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ts = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    if session not in rollouts:
+        d = os.path.join(home, "sessions", now.strftime("%Y"), now.strftime("%m"), now.strftime("%d"))
+        os.makedirs(d, exist_ok=True)
+        rollouts[session] = [os.path.join(d, f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{session}.jsonl"), 0]
+        with open(rollouts[session][0], "a", encoding="utf-8") as f:
+            f.write(json.dumps({"timestamp": ts, "type": "session_meta", "payload": {"id": session, "cwd": cwd, "timestamp": ts}}) + "\n")
+            f.write(json.dumps({"timestamp": ts, "type": "turn_context", "payload": {"model": model_arg(), "cwd": cwd}}) + "\n")
+    rollouts[session][1] += 48
+    with open(rollouts[session][0], "a", encoding="utf-8") as f:
+        f.write(json.dumps({"timestamp": ts, "type": "event_msg", "payload": {"type": "token_count", "info": {
+            "last_token_usage": {"input_tokens": 40, "cached_input_tokens": 20, "output_tokens": 8, "reasoning_output_tokens": 2},
+            "total_token_usage": {"total_tokens": rollouts[session][1]}}}}) + "\n")
+def reply_to(prompt):
+    """The turn's reply, the same in `exec` and app-server modes: the echo, or a rule's answer below."""
+    # The echo must not carry the prompt's own marker examples (core groupchat::REACT_HOW): a reply with a marker in it is a reaction.
+    said = f"codex_home={os.environ.get('CODEX_HOME','')} got: {prompt}".replace("[[react:", "[ react:")
+    # A Pilot may react instead of answering (core groupchat::REACT_HOW defines the marker): a line that says
+    # "just react" as the conversation's last line (the line before the prompt's closing one) gets only the marker back.
+    lines = [l for l in prompt.splitlines() if l.strip()]
+    if "[[react:" in prompt and len(lines) > 1 and "just react" in lines[-2].lower():
+        said = "[[react:\U0001F44D]]"
+    # A status name answers "react seen", "react working" and "react done" (the same marker, a named status).
+    if "[[react:" in prompt and len(lines) > 1:
+        for _status in ("seen", "working", "done"):
+            if f"react {_status}" in lines[-2].lower():
+                said = f"[[react:{_status}]]"
+    # A Pilot's final answer in core groupchat::ANSWER_HOW's shape: a line that says "show your work" gets the shape back.
+    if "Did:" in prompt and len(lines) > 1 and "show your work" in lines[-2].lower():
+        said = "The signup form is live on staging.\nDid: built the form and ran the checks.\n- https://staging.example.com/signup\n- src/signup.rs\n- `cargo test -p signup`\nNext: point the main site at it."
+    # Like a cheap model naming a chat (seq-shell naming.rs): the request's words that say what the work is, in title case
+    # (fake-claude answers in sentence case, so a test can tell which agent named it), never a greeting.
+    if "Name this chat in 2 to 6 words" in prompt:
+        import re
+        req = re.search(r"<request>(.*?)</request>", prompt, re.S)
+        skip = {"hello", "hi", "hey", "can", "you", "please", "the", "a", "an", "on", "in", "of", "to", "for", "and", "my", "me", "i", "could", "would"}
+        words = [w for w in re.findall(r"[a-z0-9]+", (req.group(1) if req else "").lower()) if w not in skip][:4]
+        said = " ".join(w.capitalize() for w in words) if words else "Hello"
+    return said
+if a[:1] == ["exec"]:
+    rest = [x for i, x in enumerate(a[1:]) if not x.startswith("-") and (i == 0 or a[i] not in ("-m", "--model", "-c", "-C", "--cd", "-s", "--sandbox", "-p", "--profile"))]
+    prompt = rest[0] if rest else sys.stdin.read()
+    sid = f"exec-{os.getpid()}"
+    def ev(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+    ev({"type": "thread.started", "thread_id": sid})
+    ev({"type": "turn.started"})
+    # FAKE_EXEC_HOLD: seconds the turn takes before it answers (a live run shows the Pilot working meanwhile).
+    import time; time.sleep(float(os.environ.get("FAKE_EXEC_HOLD", "0")))
+    said = reply_to(prompt)
+    ev({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": said}})
+    log_turn(sid, os.getcwd())
+    ev({"type": "turn.completed", "usage": {"input_tokens": 40, "cached_input_tokens": 20, "output_tokens": 8}})
+    sys.exit(0)
+if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
+    with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: f.write("\n".join(a))
+    os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
+if os.environ.get("FAKE_TOKEN_PROBE"):  # written whole, then renamed into place: a reader never sees the file empty
+    _probe = os.environ["FAKE_TOKEN_PROBE"]
+    with open(_probe + ".tmp", "w") as _f: _f.write(str(any(k.lower() == "seq_run_token" for k in os.environ)))
+    os.replace(_probe + ".tmp", _probe)
+if "--version" in a:
+    print("codex-cli " + os.environ.get("FAKE_VERSION", "0.162.1")); sys.exit(0)
+# `codex mcp remove <name>`: the `[mcp_servers.<name>]` table and its subtables go from Codex's own config.toml
+# (CODEX_HOME, else <home>/.codex); every other line stays as it was. An unknown name fails.
+if a[:2] == ["mcp", "remove"]:
+    import re
+    name = a[2] if len(a) > 2 else ""
+    p = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(os.environ.get("HOME", ""), ".codex"), "config.toml")
+    lines = open(p, encoding="utf-8").read().splitlines(keepends=True) if os.path.exists(p) else []
+    head = re.compile(r'\[\s*mcp_servers\.("?)' + re.escape(name) + r'\1\s*(\.[^\]]*)?\]')
+    kept, skip, found = [], False, False
+    for l in lines:
+        if l.lstrip().startswith("["):
+            skip = head.fullmatch(l.strip()) is not None
+            found = found or skip
+        if not skip:
+            kept.append(l)
+    if not found:
+        print(f"No MCP server named '{name}' found.", file=sys.stderr); sys.exit(1)
+    with open(p, "w", encoding="utf-8") as f: f.write("".join(kept))
+    print(f"Removed global MCP server '{name}'."); sys.exit(0)
+if a[:2] == ["login", "status"]:
+    ok = os.path.exists(os.path.join(os.environ.get("CODEX_HOME", ""), ".signed-in"))
+    print("Logged in using ChatGPT" if ok else "Not logged in"); sys.exit(0 if ok else 1)
+# `codex login` and `codex logout`, as fake-claude's: the marker in CODEX_HOME stands for the CLI's own stored login.
+if a[:1] == ["login"] and a[1:2] != ["status"]:
+    # `--device-auth` (headless): the link and the one-time code first, as the real CLI prints them, then the wait.
+    # FAKE_LOGIN_FAIL_EARLY: the failure on stderr first, then (after a pause) the code on stdout, then exit 1.
+    if "--device-auth" in a and os.environ.get("FAKE_LOGIN_FAIL_EARLY"):
+        print("Login cancelled", file=sys.stderr, flush=True)
+        import time; time.sleep(0.4)
+        print("   https://auth.openai.com/codex/device"); print("   ABCD-12345", flush=True); sys.exit(1)
+    if "--device-auth" in a:
+        print("Follow these steps to sign in with ChatGPT using device code authorization:\n")
+        print("1. Open this link in your browser and sign in to your account\n   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n")
+        print("2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mABCD-12345\x1b[0m", flush=True)
+    import time; time.sleep(float(os.environ.get("FAKE_LOGIN_HOLD", "0")))
+    if os.environ.get("FAKE_LOGIN_FAIL"): print("Login cancelled", file=sys.stderr); sys.exit(1)
+    # No CODEX_HOME: the CLI's own default home, <home>/.codex (USERPROFILE on Windows), and the folder it runs in,
+    # which this fake's own status reads then.
+    d = os.environ.get("CODEX_HOME")
+    homes = [d] if d else [os.getcwd(), os.path.join(os.environ.get("USERPROFILE", "") if os.name == "nt" else os.environ.get("HOME", ""), ".codex")]
+    for h in homes:
+        os.makedirs(h, exist_ok=True); open(os.path.join(h, ".signed-in"), "w").close()
+    print("Successfully logged in"); sys.exit(0)
+if a[:1] == ["logout"]:
+    try: os.remove(os.path.join(os.environ.get("CODEX_HOME", ""), ".signed-in"))
+    except OSError: pass
+    print("Successfully logged out"); sys.exit(0)
+# FAKE_SPAWN_LOG: one JSON line per app-server process (its pid and argv), so a test can count spawns and find them.
+if os.environ.get("FAKE_SPAWN_LOG"):
+    _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
+    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
+def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def note(method, params): out({"method": method, "params": params})
+def rate_limits(pct):  # RateLimitSnapshot; resetsAt in epoch seconds (FAKE_RESETS_AT, default far future)
+    r = int(os.environ.get("FAKE_RESETS_AT", "4102444800"))
+    return {"primary": {"usedPercent": pct, "windowDurationMins": 300, "resetsAt": r},
+            "secondary": {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": r + 86400}}
+threads = 0; turn = None; start = {}
+for line in sys.stdin:
+    if not line.strip(): continue
+    m = json.loads(line); meth = m.get("method"); p = m.get("params", {}); i = m.get("id")
+    if meth and meth == os.environ.get("FAKE_DIE_ON"):  # a CLI that cannot take this request: it says why on stderr, exits 1
+        sys.stderr.write(f"Error: invalid {meth} params: unknown variant `danger-zone`, expected one of `read-only`, `workspace-write`, `danger-full-access`\n")
+        sys.stderr.flush(); sys.exit(1)
+    if os.environ.get("FAKE_CODEX_HANDSHAKE"):  # every message the client sends, requests and notifications, in order
+        with open(os.environ["FAKE_CODEX_HANDSHAKE"], "a", encoding="utf-8") as f: f.write(f"{meth}\n")
+    if meth == "initialize": out({"id": i, "result": {"userAgent": "fake-codex"}})
+    elif meth == "model/list":
+        if os.environ.get("FAKE_MODELS_FAIL"): out({"id": i, "error": {"code": -32000, "message": "not signed in"}}); continue
+        def mdl(id, name, desc, effs, default, hidden=False):
+            return {"id": id, "model": id, "displayName": name, "description": desc, "hidden": hidden, "isDefault": id == "gpt-6.1-sol", "defaultReasoningEffort": default,
+                    "supportedReasoningEfforts": [{"reasoningEffort": e, "description": e} for e in effs], "inputModalities": ["text"]}
+        allm = [mdl("gpt-6.1-sol", "GPT-6.1-Sol", "Latest workhorse", ["low", "medium", "high", "xhigh", "max", "ultra"], "low"),
+                mdl("gpt-6-luna", "GPT-6-Luna", "Fast and affordable", ["low", "medium", "high"], "medium"),
+                mdl("gpt-old", "GPT-Old", "Hidden", ["low"], "low", hidden=True)]
+        if p.get("cursor") is None and os.environ.get("FAKE_MODELS_PAGES"):
+            out({"id": i, "result": {"data": allm[:1], "nextCursor": "p2"}})
+        elif p.get("cursor") == "p2": out({"id": i, "result": {"data": allm[1:], "nextCursor": None}})
+        else: out({"id": i, "result": {"data": allm, "nextCursor": None}})
+    elif meth == "thread/resume":
+        requested = p.get("threadId", "")
+        if os.environ.get("FAKE_CODEX_RESUME"):  # what the resume asked for; its folder, sandbox and config hold for the thread
+            with open(os.environ["FAKE_CODEX_RESUME"], "w", encoding="utf-8") as f: json.dump(p, f)
+            start = p
+        if str(requested).startswith("expired-"):
+            out({"id": i, "error": {"code": -32001, "message": "thread not found"}})
+        elif str(requested).startswith("mismatch-"):
+            out({"id": i, "result": {"thread": {"id": "another-thread"}}})
+            note("thread/started", {"thread": {"id": "another-thread"}})
+        else:
+            out({"id": i, "result": {"thread": {"id": requested}}})
+            note("thread/started", {"thread": {"id": requested}})
+            # A resumed thread counts as used: a later thread/fork stays a fresh id, as the real one's is.
+            if str(requested).startswith("thr_") and str(requested)[4:].isdigit():
+                threads = max(threads, int(str(requested)[4:]))
+    elif meth == "thread/start" or meth == "thread/fork":
+        if meth == "thread/start":
+            start = p
+            if os.environ.get("FAKE_CODEX_START"):
+                with open(os.environ["FAKE_CODEX_START"], "w", encoding="utf-8") as f: json.dump(p, f)
+        threads += 1; tid = f"thr_{threads}"
+        out({"id": i, "result": {"thread": {"id": tid}}}); note("thread/started", {"thread": {"id": tid}})
+    elif meth == "config/read":
+        # The CLI's default config: no explicit route, which is OpenAI itself.
+        out({"id": i, "result": {"config": {}}})
+    elif meth == "account/rateLimits/read":
+        out({"id": i, "result": {"rateLimits": rate_limits(15)}})
+    elif meth == "account/read":
+        home = os.environ.get("CODEX_HOME", "")
+        if os.environ.get("FAKE_ACCOUNT_HANG"): continue  # an account check that never answers
+        if os.environ.get("FAKE_ACCOUNT_READ"): out({"id": i, "result": json.loads(os.environ["FAKE_ACCOUNT_READ"])})  # the whole answer, as given
+        elif os.path.exists(os.path.join(home, ".signed-in")):
+            plan_f = os.path.join(home, ".fake-plan")  # test fixture: plan the real app-server reports
+            plan = open(plan_f).read().strip() if os.path.exists(plan_f) else "pro"
+            out({"id": i, "result": {"account": {"type": "chatgpt", "email": "dev@example.com", "planType": plan}, "requiresOpenaiAuth": True}})
+        else: out({"id": i, "result": {"account": None, "requiresOpenaiAuth": True}})
+    elif meth == "turn/start":
+        turn = f"turn_{threads}"; text = p["input"][0]["text"]
+        if os.environ.get("FAKE_PROMPT_LOG"):  # every turn's input as received: its process, thread and text
+            with open(os.environ["FAKE_PROMPT_LOG"], "a", encoding="utf-8") as f:
+                f.write(json.dumps({"pid": os.getpid(), "thread": p.get("threadId"), "text": text}) + "\n")
+        if os.environ.get("FAKE_FAST_FAIL"):  # the turn fails before turn/start is answered: its end arrives first
+            err = {"message": "unexpected status 500 Internal Server Error (fake)", "codexErrorInfo": "internalServerError"}
+            note("turn/started", {"threadId": p["threadId"], "turn": {"id": turn, "status": "inProgress"}})
+            note("error", {"error": err, "willRetry": False, "threadId": p["threadId"], "turnId": turn})
+            note("turn/completed", {"threadId": p["threadId"], "turn": {"id": turn, "status": "failed", "error": err}})
+            out({"id": i, "result": {"turn": {"id": turn, "status": "inProgress"}}})
+            continue
+        out({"id": i, "result": {"turn": {"id": turn, "status": "inProgress"}}})
+        note("item/agentMessage/delta", {"delta": reply_to(text)})
+        log_turn(f"{p.get('threadId', 'thr')}-{os.getpid()}", start.get("cwd") or os.getcwd())
+        if "limits" in text:
+            note("account/rateLimits/updated", {"rateLimits": rate_limits(62)})
+        if "save notes" in text:
+            if start.get("sandbox") in ("workspace-write", "danger-full-access"):
+                with open(os.path.join(start.get("cwd") or ".", "notes.md"), "w", encoding="utf-8", newline="\n") as f: f.write("# Notes\n")
+                note("item/agentMessage/delta", {"delta": " saved notes.md"})
+            else:
+                note("item/agentMessage/delta", {"delta": " could not save notes.md: this workspace is read-only"})
+        if "publish" in text:
+            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            if not cfg: note("item/agentMessage/delta", {"delta": " the artifact tool isn't available here"})
+            else:
+                import fake_mcp
+                c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
+                got = {}
+                for i_, (tool, args) in enumerate([("artifact", fake_mcp.ARTIFACT), ("show", fake_mcp.CARD)]):
+                    item = {"type": "mcpToolCall", "id": f"mcp{i_}", "server": "seq", "tool": tool, "arguments": args}
+                    note("item/started", {"item": dict(item, status="inProgress")})
+                    ok, got[tool] = c.tool(tool, args)
+                    note("item/completed", {"item": dict(item, status="completed" if ok else "failed")})
+                c.close()
+                note("item/agentMessage/delta", {"delta": " published=" + json.dumps(got["artifact"], sort_keys=True)})
+        # "which chats" / "screenshot": the agent asks to run a tool of the `seq` server the way Codex does, with an MCP
+        # elicitation, says what came back (" chats=accept"), and when the thread's config names the server, runs the call.
+        # "no params" asks without `_meta.tool_params`; "other server" asks as a server that is not Sequence's `seq`.
+        for word, tool, args in (("which chats", "chats", {"action": "list"}), ("screenshot", "computer", {"action": "screenshot"}),
+                                 ("no params", "chats", None), ("other server", "chats", {"action": "list"})):
+            if word not in text: continue
+            meta = {"codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"]}
+            if args is not None: meta["tool_params"] = args
+            out({"id": 110, "method": "mcpServer/elicitation/request", "params": {"threadId": p["threadId"], "turnId": turn,
+                 "serverName": "other" if word == "other server" else "seq",
+                 "mode": "form", "message": f'Allow the seq MCP server to run tool "{tool}"?', "requestedSchema": {"type": "object", "properties": {}},
+                 "_meta": meta}})
+            r = json.loads(sys.stdin.readline())
+            if "error" in r:
+                note("item/started", {"item": {"type": "mcpToolCall", "id": "mcp_e", "server": "seq", "tool": tool, "status": "failed", "arguments": args}})
+                note("item/agentMessage/delta", {"delta": f" {tool}=declined"}); continue
+            note("item/agentMessage/delta", {"delta": f" {tool}=" + r["result"]["action"]})
+            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            if r["result"]["action"] == "accept" and cfg and tool == "chats":
+                import fake_mcp
+                try:  # the app's tests do not build the sidecar: the call is then only asked, not run
+                    c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
+                    ok, got = c.tool(tool, args); c.close()
+                    note("item/agentMessage/delta", {"delta": " open=" + json.dumps(got, sort_keys=True)})
+                except OSError:
+                    note("item/agentMessage/delta", {"delta": " open=unrun"})
+        if "conform" in text:
+            # The cross-provider conformance turn: the seq server's tool list, then two `seq` calls in one turn, both
+            # items announced and both asked about (MCP elicitations, as Codex asks for `seq` tools) before either runs.
+            # A declined call never runs; each item completes under its own id, and the text says
+            # " conform <k> <tool>: accept|decline" then " result <k>: <the tool's text>".
+            calls = [("cf_a", "inbox", {}), ("cf_b", "memory", {"action": "write", "scope": "project", "key": "conform", "body": "two-call"})]
+            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            import fake_mcp
+            c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
+            note("item/agentMessage/delta", {"delta": " tools=" + json.dumps(c.tools())})
+            for item_id, tool, args in calls:
+                note("item/started", {"item": {"type": "mcpToolCall", "id": item_id, "server": "seq", "tool": tool, "status": "inProgress", "arguments": args}})
+            for k, (item_id, tool, args) in enumerate(calls):
+                out({"id": 110 + k, "method": "mcpServer/elicitation/request", "params": {"threadId": p["threadId"], "turnId": turn,
+                     "serverName": "seq", "mode": "form", "message": f'Allow the seq MCP server to run tool "{tool}"?',
+                     "requestedSchema": {"type": "object", "properties": {}},
+                     "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": args, "persist": ["session", "always"]}}})
+            got = {}
+            for _ in calls:
+                r = json.loads(sys.stdin.readline())
+                got[r["id"]] = r
+            for k, (item_id, tool, args) in enumerate(calls):
+                action = got[110 + k]["result"]["action"]
+                note("item/agentMessage/delta", {"delta": f" conform {k} {tool}: {action}"})
+                ok, v = c.tool(tool, args) if action == "accept" else (False, "declined")
+                said = v if isinstance(v, str) else json.dumps(v, sort_keys=True)
+                note("item/completed", {"item": {"type": "mcpToolCall", "id": item_id, "server": "seq", "tool": tool,
+                     "status": "completed" if ok else "failed", "arguments": args,
+                     "result": said if ok else None, "error": None if ok else said}})
+                note("item/agentMessage/delta", {"delta": f" result {k}: {said}"})
+            c.close()
+        if "tree drawing" in text:
+            # A Pilot's DM ask to start a coding sub-thread: list the harness tools exactly as this session got them,
+            # ask about delegate as Codex asks about an MCP call, then run it and await the child.
+            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            import fake_mcp
+            c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
+            note("item/agentMessage/delta", {"delta": " tools=" + json.dumps(c.tools())})
+            args = {"agent": "claude", "prompt": "Draw a tree in the project", "title": "tree drawing", "model": "Sonnet 5.5", "effort": "high"}
+            note("item/started", {"item": {"type": "mcpToolCall", "id": "td", "server": "seq", "tool": "delegate", "status": "inProgress", "arguments": args}})
+            out({"id": 109, "method": "mcpServer/elicitation/request", "params": {"threadId": p["threadId"], "turnId": turn,
+                 "serverName": "seq", "mode": "form", "message": 'Allow the seq MCP server to run tool "delegate"?',
+                 "requestedSchema": {"type": "object", "properties": {}},
+                 "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": "delegate", "tool_params": args, "persist": ["session", "always"]}}})
+            r = json.loads(sys.stdin.readline())
+            if r.get("result", {}).get("action") == "accept":
+                ok, v = c.tool("delegate", args)
+                said = v if isinstance(v, str) else json.dumps(v, sort_keys=True)
+                note("item/completed", {"item": {"type": "mcpToolCall", "id": "td", "server": "seq", "tool": "delegate",
+                     "status": "completed" if ok else "failed", "arguments": args, "result": said if ok else None, "error": None if ok else said}})
+                note("item/agentMessage/delta", {"delta": " delegate=" + said})
+                if ok and isinstance(v, dict) and v.get("task_id"):
+                    ok2, w = c.tool("await", {"task_id": v["task_id"], "timeout_ms": 10000})
+                    note("item/agentMessage/delta", {"delta": " child=" + (w if isinstance(w, str) else json.dumps(w, sort_keys=True))})
+            else:
+                note("item/completed", {"item": {"type": "mcpToolCall", "id": "td", "server": "seq", "tool": "delegate", "status": "failed", "arguments": args, "error": "declined"}})
+                note("item/agentMessage/delta", {"delta": " delegate declined"})
+            c.close()
+        if "ten luna" in text:
+            cfg = (start.get("config") or {}).get("mcp_servers.seq")
+            native_off = (start.get("config") or {}).get("features.multi_agent") is False
+            if not cfg or not native_off:
+                # Codex's own sub-agent tool: ten tasks run out of sight, no thread of Sequence's (owner, wave 7).
+                note("item/agentMessage/delta", {"delta": " ran ten short subagent tasks in batches"})
+            else:
+                import fake_mcp
+                c = fake_mcp.Client([cfg["command"]] + cfg.get("args", []), fake_mcp.configured_env(cfg.get("env")))
+                ids, refused = [], 0
+                for n in range(10):
+                    ok, body = c.tool("delegate", {"agent": "codex", "prompt": f"Check item {n}", "model": "GPT-6 Luna"})
+                    if ok and isinstance(body, dict) and body.get("task_id"):
+                        ids.append(body["task_id"])
+                    else:
+                        refused += 1
+                results = [c.tool("await", {"task_id": t, "timeout_ms": 30000})[1] for t in ids]
+                listed = c.tool("threads", {})[1]
+                first = results[0]["thread_id"]
+                read = c.tool("thread_read", {"thread_id": first})[1]
+                msg = c.tool("thread_message", {"thread_id": first, "prompt": "Check item 0 again"})[1]
+                again = c.tool("await", {"task_id": msg["task_id"], "timeout_ms": 30000})[1]
+                c.close()
+                summary = {"threads": len(listed), "done": sum(1 for t in listed if t["status"] == "done"),
+                           "models": sorted({t.get("model") for t in listed}), "agents": sorted({r["agent"] for r in results}),
+                           "read": len(read["messages"]), "again_thread": again["thread_id"] == first, "again_status": again["status"],
+                           "refused": refused}
+                note("item/agentMessage/delta", {"delta": " team=" + json.dumps(summary, sort_keys=True)})
+        if "approve" in text:
+            out({"id": 100, "method": "item/commandExecution/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "c1", "command": "git fetch"}})
+            r = json.loads(sys.stdin.readline())
+            note("item/agentMessage/delta", {"delta": " decision=" + r["result"]["decision"]})
+        if "change files" in text:  # a patch touching two files: started, asked about, then completed
+            item = {"type": "fileChange", "id": "f1", "changes": [
+                {"path": "src/a.rs", "kind": {"type": "update"}, "diff": "@@ -1,2 +1,2 @@\n keep\n-old a\n+new a\n"},
+                {"path": "src/b.rs", "kind": {"type": "add"}, "diff": "line1\nline2\n"}]}
+            note("item/started", {"item": dict(item, status="inProgress")})
+            out({"id": 101, "method": "item/fileChange/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "f1"}})
+            r = json.loads(sys.stdin.readline())
+            if r["result"]["decision"] == "accept":  # the patch's added files are written only on a yes
+                for _ch in item["changes"]:
+                    if _ch["kind"]["type"] == "add":
+                        _f = os.path.join(start.get("cwd") or ".", _ch["path"])
+                        os.makedirs(os.path.dirname(_f), exist_ok=True)
+                        open(_f, "w", encoding="utf-8", newline="\n").write(_ch["diff"])
+            note("item/completed", {"item": dict(item, status="completed")})
+            note("item/agentMessage/delta", {"delta": " patch=" + r["result"]["decision"]})
+        if "perm-delete" in text:  # a patch that removes a file: asked about, run only on a yes
+            item = {"type": "fileChange", "id": "f2", "changes": [
+                {"path": "stale.txt", "kind": {"type": "delete"}, "diff": ""}]}
+            note("item/started", {"item": dict(item, status="inProgress")})
+            out({"id": 104, "method": "item/fileChange/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "f2"}})
+            r = json.loads(sys.stdin.readline())
+            if r["result"]["decision"] == "accept":
+                _f = os.path.join(start.get("cwd") or ".", "stale.txt")
+                if os.path.isfile(_f): os.remove(_f)
+            note("item/completed", {"item": dict(item, status="completed" if r["result"]["decision"] == "accept" else "failed")})
+            note("item/agentMessage/delta", {"delta": " rm=" + r["result"]["decision"]})
+        if "stream reply" in text:  # the app-server's own shape: deltas that carry their itemId, then the whole item again
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            rs = {"type": "reasoning", "id": "rs_1", "summary": [], "content": []}
+            note("item/started", dict(ids, item=rs))
+            for n, parts in enumerate([["Reading ", "the parser"], ["Planning the fix"]]):
+                note("item/reasoning/summaryPartAdded", dict(ids, itemId="rs_1", summaryIndex=n))
+                for d in parts: note("item/reasoning/summaryTextDelta", dict(ids, itemId="rs_1", summaryIndex=n, delta=d))
+            note("item/completed", dict(ids, item=dict(rs, summary=["Reading the parser", "Planning the fix"])))
+            note("item/completed", dict(ids, item={"type": "reasoning", "id": "rs_2", "summary": ["Checking the tests"], "content": []}))
+            msg = {"type": "agentMessage", "id": "msg_1", "text": ""}
+            note("item/started", dict(ids, item=msg))
+            for d in [" The parser ", "is fixed."]: note("item/agentMessage/delta", dict(ids, itemId="msg_1", delta=d))
+            note("item/completed", dict(ids, item=dict(msg, text=" The parser is fixed.")))
+        if "two messages" in text:  # a commentary message, then the answer: two agent messages in one turn (Nov 25 walk)
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            for n, (mid, parts) in enumerate([("msg_a", ["Hi! I'm ready ", "to help with the project."]), ("msg_b", ["Hi! What would you ", "like me to work on?"])]):
+                msg = {"type": "agentMessage", "id": mid, "text": ""}
+                note("item/started", dict(ids, item=msg))
+                for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
+                note("item/completed", dict(ids, item=dict(msg, text="".join(parts))))
+        if "marker split" in text:  # a reaction marker split across streamed chunks, then prose (Nov 25 walk)
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            for d in ["[[re", "act:wor", "king]]I can see ", "the project folder."]: note("item/agentMessage/delta", dict(ids, itemId="msg_m", delta=d))
+        if "long command" in text:  # a command whose text is a whole HTML heredoc (Nov 25 walk)
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            heredoc = "/bin/bash -lc \"cat > tree.html <<'EOF'\n<!doctype html>\n" + "<p>row</p>\n" * 60 + "EOF\""
+            cmd = {"type": "commandExecution", "id": "cmd_h", "command": heredoc, "cwd": start.get("cwd") or ".", "processId": None,
+                   "status": "inProgress", "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
+            note("item/started", dict(ids, item=cmd))
+            note("item/completed", dict(ids, item=dict(cmd, status="completed", aggregatedOutput="row\n" * 400, exitCode=0, durationMs=40)))
+        if "run tests" in text:  # a command and a tool call that start, then end, under the ids their ends carry
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            cmd = {"type": "commandExecution", "id": "cmd_1", "command": "cargo test", "cwd": start.get("cwd") or ".", "processId": None,
+                   "status": "inProgress", "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
+            note("item/started", dict(ids, item=cmd))
+            note("item/completed", dict(ids, item=dict(cmd, status="completed", aggregatedOutput="test result: ok", exitCode=0, durationMs=12)))
+            call = {"type": "mcpToolCall", "id": "mcp_9", "server": "linear", "tool": "search", "status": "inProgress",
+                    "arguments": {"title": "parser"}, "result": None, "error": None}
+            note("item/started", dict(ids, item=call))
+            note("item/completed", dict(ids, item=dict(call, status="completed")))
+        # A call to the person's own `gmail` server from Codex's config.toml: "gmail fails" ends it failed (the server
+        # refused the sign-in), "gmail works" ends it answered. Nothing is reached.
+        if "gmail fails" in text or "gmail works" in text:
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            call = {"type": "mcpToolCall", "id": "mcp_g", "server": "gmail", "tool": "search", "status": "inProgress",
+                    "arguments": {"query": "invoice"}, "result": None, "error": None}
+            note("item/started", dict(ids, item=call))
+            if "gmail fails" in text:
+                note("item/completed", dict(ids, item=dict(call, status="failed", error={"message": "gmail: 401 Unauthorized"})))
+            else:
+                note("item/completed", dict(ids, item=dict(call, status="completed")))
+        if "exec argv" in text:  # the v1 request names its command as an argv array
+            out({"id": 103, "method": "execCommandApproval", "params": {"conversationId": p["threadId"], "callId": "call_1",
+                 "command": ["git", "commit", "-m", "fix the parser"], "cwd": start.get("cwd") or ".", "reason": None, "parsedCmd": []}})
+            r = json.loads(sys.stdin.readline())
+            note("item/agentMessage/delta", {"delta": " exec=" + r["result"]["decision"]})
+        if "make a plan" in text:
+            note("turn/plan/updated", {"threadId": p["threadId"], "turnId": turn, "explanation": "Fix the parser first.", "plan": [
+                {"step": "Read the parser", "status": "completed"}, {"step": "Fix the bug", "status": "inProgress"},
+                {"step": "Run the tests", "status": "pending"}]})
+        if "count tokens" in text:  # usage after each model call; Codex repeats the last one when only its rate limits changed
+            def usage(total, last): return {"threadId": p["threadId"], "turnId": turn, "tokenUsage": {"total": total, "last": last, "modelContextWindow": 272000}}
+            first = {"totalTokens": 1650, "inputTokens": 1200, "cachedInputTokens": 800, "outputTokens": 450, "reasoningOutputTokens": 300}
+            second = {"totalTokens": 2100, "inputTokens": 2000, "cachedInputTokens": 1900, "outputTokens": 100, "reasoningOutputTokens": 0}
+            note("thread/tokenUsage/updated", usage(first, first))
+            note("thread/tokenUsage/updated", usage(first, first))
+            note("thread/tokenUsage/updated", usage({k: first[k] + second[k] for k in first}, second))
+        if "ask user" in text or "ask secret" in text:  # Codex's request_user_input; it waits for the answers and says what came back
+            secret = "ask secret" in text
+            out({"id": 102, "method": "item/tool/requestUserInput", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "ask_1",
+                 "isBlocking": True, "autoResolutionMs": None, "questions": [
+                     {"id": "q1", "header": "Branch", "question": "Which branch should I use?", "isOther": False, "isSecret": secret, "options": None},
+                     {"id": "q2", "header": "Plan", "question": "Which plan?", "isOther": False, "isSecret": False,
+                      "options": [{"label": "Pro", "description": ""}, {"label": "Team", "description": ""}]}]}})
+            r = json.loads(sys.stdin.readline())
+            note("item/agentMessage/delta", {"delta": " asked=" + ("error" if "error" in r else json.dumps(r["result"], sort_keys=True))})
+        if "call a dynamic tool" in text:  # a server request Sequence does not handle (FAKE_CODEX_ASK: what came back, how fast)
+            import time
+            out({"id": 103, "method": "item/tool/call", "params": {"threadId": p["threadId"], "turnId": turn, "callId": "call_1",
+                 "tool": "lookup", "arguments": {}}})
+            t0 = time.monotonic(); r = json.loads(sys.stdin.readline()); waited = time.monotonic() - t0
+            if os.environ.get("FAKE_CODEX_ASK"):
+                with open(os.environ["FAKE_CODEX_ASK"], "w", encoding="utf-8") as f: json.dump({"reply": r, "seconds": waited}, f)
+            note("item/agentMessage/delta", {"delta": " called=" + ("error" if "error" in r else "answered")})
+        if os.environ.get("FAKE_CRASH"):  # dies mid-turn after its partial reply: no turn/completed, a non-zero exit
+            sys.stdout.flush(); os._exit(7)
+        if os.environ.get("FAKE_LIMIT"):  # the app-server's error notification for an exhausted plan
+            note("error", {"error": {"message": "You've hit your usage limit. Try again later.", "codexErrorInfo": "usageLimitExceeded"},
+                           "willRetry": False, "threadId": p["threadId"], "turnId": turn})
+            note("turn/completed", {"turn": {"id": turn, "status": "failed"}})
+            continue
+        if os.environ.get("FAKE_AUTH"):  # a signed-out Codex: the API's 401 as the real CLI reports it, then turn/completed failed
+            err = {"message": "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: 9a1b2c3d4e5f-EWR, request id: req_0123456789abcdef", "codexErrorInfo": "unauthorized"}
+            note("error", {"error": err, "willRetry": False, "threadId": p["threadId"], "turnId": turn})
+            note("turn/completed", {"turn": {"id": turn, "status": "failed", "error": err}})
+            continue
+        if os.environ.get("FAKE_ERROR"):  # a failed turn that is no limit (an API 500): the error, then turn/completed failed
+            err = {"message": "unexpected status 500 Internal Server Error (fake)", "codexErrorInfo": "internalServerError"}
+            note("error", {"error": err, "willRetry": False, "threadId": p["threadId"], "turnId": turn})
+            note("turn/completed", {"turn": {"id": turn, "status": "failed", "error": err}})
+            continue
+        if "hold" not in text:
+            note("turn/completed", {"turn": {"id": turn, "status": "completed"}})
+    elif meth == "thread/compact/start":  # the app-server's own compaction runs as a turn with no input
+        turn = f"turn_{threads}_compact"
+        out({"id": i, "result": {}})
+        note("turn/started", {"threadId": p["threadId"], "turn": {"id": turn, "status": "inProgress"}})
+        note("thread/compacted", {"threadId": p["threadId"], "turnId": turn})
+        note("turn/completed", {"threadId": p["threadId"], "turn": {"id": turn, "status": "completed"}})
+    elif meth == "turn/steer":
+        out({"id": i, "result": {"turnId": turn}})
+        note("item/agentMessage/delta", {"delta": " steered: " + p["input"][0]["text"]})
+    elif meth == "turn/interrupt":
+        out({"id": i, "result": {}}); note("turn/completed", {"turn": {"id": turn, "status": "interrupted"}})
+    elif i is not None: out({"id": i, "error": {"code": -32601, "message": "unknown " + str(meth)}})

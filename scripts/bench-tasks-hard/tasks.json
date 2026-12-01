@@ -1,0 +1,78 @@
+[
+  {
+    "id": "js-csv-parser",
+    "fixture": "js-csv-parser/work",
+    "prompt": "parseCsv in csv.js falls apart on quoted fields that contain line breaks or doubled quotes. Make it follow README.md (RFC 4180) so node --test passes; do not change csv.test.js.",
+    "check": "node \"{task_dir}/check.mjs\"",
+    "split": "held"
+  },
+  {
+    "id": "js-cross-module",
+    "fixture": "js-cross-module/work",
+    "prompt": "node --test fails in orders.test.js: placing an order does not take anything out of stock. Fix it so Warehouse behaves as README.md describes, without breaking the inventory tests or editing the test files.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "js-dst-schedule",
+    "fixture": "js-dst-schedule/work",
+    "prompt": "Reminders from dailyAt in schedule.js come out an hour off after the clocks change (node --test shows it for New York). Make it follow the rules in README.md for any IANA zone; do not change schedule.test.js.",
+    "check": "node \"{task_dir}/check.mjs\"",
+    "split": "held"
+  },
+  {
+    "id": "js-order-states",
+    "fixture": "js-order-states/work",
+    "prompt": "order.js has drifted from the rules in README.md: node --test shows cancel and invalid events misbehaving. Bring it back in line with the README; do not change order.test.js.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "js-flaky-queue",
+    "fixture": "js-flaky-queue/work",
+    "prompt": "The test 'results come back in task order' in queue.test.js fails now and then on CI. Find and fix the real cause in queue.js, then rewrite the tests so they are deterministic: no random delays and no waiting on timers.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "js-grepl-invert",
+    "fixture": "js-grepl-invert/work",
+    "prompt": "Add an --invert (-v) option to grepl that selects the lines that do not match, like grep -v. It has to work together with the existing options, appear in --help, and keep the exit code convention from README.md. Do not change grepl.test.js.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "py-ledger-refactor",
+    "fixture": "py-ledger-refactor/work",
+    "prompt": "Split ledger.process() into parse_line, validate and apply as README.md describes, with process composing them. process() is public API: its results and error messages must stay exactly as they are, and test_ledger.py must keep passing unchanged.",
+    "check": "python \"{task_dir}/check.py\"",
+    "split": "held"
+  },
+  {
+    "id": "py-interval-set",
+    "fixture": "py-interval-set/work",
+    "prompt": "Implement IntervalSet in intervals.py to the spec in README.md so that python -m unittest passes. Do not change test_intervals.py.",
+    "check": "python \"{task_dir}/check.py\"",
+    "split": "held"
+  },
+  {
+    "id": "py-perf-dupes",
+    "fixture": "py-perf-dupes/work",
+    "prompt": "python dupes.py on a 200k-line export has been running for twenty minutes without finishing. Make find_duplicates fast enough for inputs that size while keeping the results exactly as README.md specifies. Do not change test_dupes.py.",
+    "check": "python \"{task_dir}/check.py\""
+  },
+  {
+    "id": "py-metrics-convention",
+    "fixture": "py-metrics-convention/work",
+    "prompt": "Add parse_size(text) to the metrics package: it turns strings like '10KB', '1.5 MiB' or '512' into a number of bytes (README.md has the units). Follow the repo's conventions for new code.",
+    "check": "python \"{task_dir}/check.py\""
+  },
+  {
+    "id": "py-report-pipeline",
+    "fixture": "py-report-pipeline/work",
+    "prompt": "The expense report lists some categories twice and the per-category totals are off (python -m unittest discover -s tests -t . shows it). Find the module that breaks its contract in README.md and fix it there. Do not change the tests or the data.",
+    "check": "python \"{task_dir}/check.py\""
+  },
+  {
+    "id": "py-settings-error",
+    "fixture": "py-settings-error/work",
+    "prompt": "python app.py fails with 'settings.ini not found' although the file is right there next to it. Fix settings.py so the app starts, keeping the error behaviour README.md describes. Do not change app.py, settings.ini or test_settings.py.",
+    "check": "python \"{task_dir}/check.py\""
+  }
+]

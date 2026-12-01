@@ -1,0 +1,1904 @@
+//! Agent Client Protocol client on the official `agent-client-protocol` crate (3.4, v1 schema).
+//! Runs the ACP agents Sequence knows how to start (`crate::acp_args`: Gemini CLI with `--experimental-acp`, OpenCode
+//! with `acp`). Claude and Codex never come here: `crate::transport_for` sends them to their own drivers.
+//! The connection runs in its own task; the session talks to it through a command channel.
+use crate::codex::{gone, DEATH_POLL};
+use crate::{
+    login_flow, proc, AgentEvent, Decision, Error, LoginFlow, McpServerSpec, Result, Session,
+    SessionSpec, WhereBlock,
+};
+use agent_client_protocol::schema::v1::{
+    AuthMethod, AuthenticateRequest, CancelNotification, ContentBlock, CreateElicitationRequest,
+    CreateElicitationResponse, EnvVariable, ForkSessionRequest, InitializeRequest,
+    LoadSessionRequest, McpServer, McpServerStdio, NewSessionRequest, PermissionOptionKind,
+    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionConfigOption, SessionConfigOptionCategory,
+    SessionConfigOptionValue, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, TextContent, ToolCallStatus,
+};
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
+use async_trait::async_trait;
+use process_wrap::tokio::ChildWrapper;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, oneshot, Mutex as AMutex};
+use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+/// How long an agent's stderr may take to close before its tail is read anyway: an agent that died closes it at once.
+const TAIL_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Answers a permission or elicitation ask: `Some((decision, message))` is a normal reply (with optional deny
+/// reason in `_meta`, #1243); `None` cancels it when the turn is cancelled or steered (ACP `Cancelled`).
+type Answer = Box<dyn FnOnce(Option<(Decision, Option<&str>)>) + Send>;
+
+async fn cancel_pending(
+    answers: &Arc<Mutex<HashMap<String, Answer>>>,
+    tx: &mpsc::Sender<AgentEvent>,
+) {
+    let pending: Vec<(String, Answer)> = answers.lock().unwrap().drain().collect();
+    for (id, answer) in pending {
+        answer(None);
+        let _ = tx
+            .send(AgentEvent::ApprovalResolved {
+                id,
+                decision: Decision::Deny,
+            })
+            .await;
+    }
+}
+
+/// One field of an agent's form elicitation: its key, how it answers, and its choices as (label, value).
+struct Asked {
+    key: String,
+    question: String,
+    kind: &'static str,
+    choices: Vec<(String, serde_json::Value)>,
+}
+
+/// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know).
+fn elicited(params: &serde_json::Value) -> Option<Vec<Asked>> {
+    use serde_json::{json, Value};
+    if params["mode"] != "form" {
+        return None;
+    }
+    let props = params["requestedSchema"]["properties"].as_object()?;
+    let labelled = |list: &Value, key: &str| -> Vec<(String, Value)> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|o| {
+                let value = o.get(key).cloned().unwrap_or_else(|| o.clone());
+                let label = o["title"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| value.as_str().map(String::from))
+                    .unwrap_or_default();
+                (label, value)
+            })
+            .collect()
+    };
+    props
+        .iter()
+        .map(|(key, s)| {
+            let question = s["title"]
+                .as_str()
+                .or(s["description"].as_str())
+                .unwrap_or(key)
+                .to_string();
+            let (kind, choices) = match s["type"].as_str()? {
+                "boolean" => (
+                    "toggle",
+                    vec![("Yes".into(), json!(true)), ("No".into(), json!(false))],
+                ),
+                "integer" | "number" => (
+                    if s["type"] == "integer" {
+                        "integer"
+                    } else {
+                        "number"
+                    },
+                    vec![],
+                ),
+                "array" => (
+                    "picks",
+                    if s["items"]["anyOf"].is_array() {
+                        labelled(&s["items"]["anyOf"], "const")
+                    } else {
+                        labelled(&s["items"]["enum"], "")
+                    },
+                ),
+                "string" if s["oneOf"].is_array() => ("pick", labelled(&s["oneOf"], "const")),
+                "string" if s["enum"].is_array() => ("pick", labelled(&s["enum"], "")),
+                "string" => ("text", vec![]),
+                _ => return None,
+            };
+            Some(Asked {
+                key: key.clone(),
+                question,
+                kind,
+                choices,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|f| !f.is_empty())
+        .map(|mut fields| {
+            // The schema's properties arrive without their order; its `required` list keeps the agent's.
+            let required: Vec<&str> = params["requestedSchema"]["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            fields.sort_by_key(|f| {
+                required
+                    .iter()
+                    .position(|r| *r == f.key)
+                    .unwrap_or(usize::MAX)
+            });
+            fields
+        })
+}
+
+/// The fields as the card's questions (the `elicitation` vendor ask).
+fn elicited_questions(fields: &[Asked], message: &str) -> serde_json::Value {
+    let questions: Vec<serde_json::Value> = fields
+        .iter()
+        .map(|f| {
+            let mut q = serde_json::json!({"id": f.key, "question": f.question});
+            if !f.choices.is_empty() {
+                q["options"] = f
+                    .choices
+                    .iter()
+                    .map(|c| serde_json::json!({"label": c.0}))
+                    .collect();
+                q["multiSelect"] = (f.kind == "picks").into();
+            }
+            q
+        })
+        .collect();
+    serde_json::json!({"message": message, "questions": questions})
+}
+
+/// The card's answers (by question text) as the form's content, or `None` when one is missing or does not fit.
+fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let v: Value = crate::json_from_str(message?).ok()?;
+    let mut out = serde_json::Map::new();
+    for f in fields {
+        let said = v["answers"][f.question.as_str()].as_str()?;
+        let of = |label: &str| f.choices.iter().find(|c| c.0 == label).map(|c| c.1.clone());
+        let value = match f.kind {
+            "pick" | "toggle" => of(said)?,
+            "picks" => Value::Array(
+                f.choices
+                    .iter()
+                    .filter(|c| said.split(", ").any(|s| s == c.0))
+                    .map(|c| c.1.clone())
+                    .collect(),
+            ),
+            "integer" => said.trim().parse::<i64>().ok()?.into(),
+            "number" => said.trim().parse::<f64>().ok()?.into(),
+            _ => said.into(),
+        };
+        out.insert(f.key.clone(), value);
+    }
+    Some(Value::Object(out))
+}
+
+/// An ACP agent takes a model or effort choice as a config option, not a flag: providers.json marks the
+/// ask `seq-acp:<kind>=<value>` so failover reads it back like any flag, but it is applied over the
+/// wire as `session/set_config_option` and never reaches the child's argv.
+const ACP_MARK: &str = "seq-acp:";
+
+/// The (kind, value) asks in the spec args: `model` and `effort` for now.
+fn wanted_options(args: &[String]) -> Vec<(String, String)> {
+    args.iter()
+        .filter_map(|a| a.strip_prefix(ACP_MARK)?.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+/// The select the agent advertised for a `kind` ("model" or "effort"): its declared category, or an
+/// uncategorized select whose id or name reads like one (agents predating the category field).
+fn config_for<'o>(
+    options: &'o [SessionConfigOption],
+    kind: &str,
+) -> Option<&'o SessionConfigOption> {
+    use SessionConfigOptionCategory as C;
+    options.iter().find(|o| {
+        if !matches!(
+            o.kind,
+            agent_client_protocol::schema::v1::SessionConfigKind::Select(_)
+        ) {
+            return false;
+        }
+        match (&o.category, kind) {
+            (Some(C::Model), "model") | (Some(C::ThoughtLevel), "effort") => true,
+            (Some(_), _) => false,
+            (None, _) => {
+                let w = format!("{}{}", o.id, o.name).to_lowercase();
+                match kind {
+                    "model" => w.contains("model"),
+                    "effort" => {
+                        w.contains("thought") || w.contains("effort") || w.contains("reason")
+                    }
+                    _ => false,
+                }
+            }
+        }
+    })
+}
+
+/// A select's entries flattened over groups: every {value, name, description} the agent offers.
+fn select_options(o: &SessionConfigOption) -> Vec<&SessionConfigSelectOption> {
+    let agent_client_protocol::schema::v1::SessionConfigKind::Select(s) = &o.kind else {
+        return vec![];
+    };
+    match &s.options {
+        SessionConfigSelectOptions::Ungrouped(v) => v.iter().collect(),
+        SessionConfigSelectOptions::Grouped(gs) => {
+            gs.iter().flat_map(|g| g.options.iter()).collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// The asks as the agent's selects can take them. A model id its model select does not list but that ends in
+/// `-<level>`, where the rest is a listed model and the level a listed thinking level, is that model plus that level:
+/// Antigravity names `gemini-3.8-flash-low` (`agy models`) while its selects hold `gemini-3.8-flash` and `low`. An
+/// explicit effort ask keeps its own level. Anything else passes through unchanged.
+fn resolve_asks(
+    options: &[SessionConfigOption],
+    wanted: &[(String, String)],
+) -> Vec<(String, String)> {
+    let lists = |kind: &str, v: &str| {
+        config_for(options, kind).is_some_and(|o| {
+            select_options(o)
+                .into_iter()
+                .any(|s| s.value.to_string() == v || s.name.eq_ignore_ascii_case(v))
+        })
+    };
+    let effort_asked = wanted.iter().any(|(k, _)| k == "effort");
+    let mut out = Vec::with_capacity(wanted.len() + 1);
+    for (kind, value) in wanted {
+        if kind == "model" && !lists("model", value) {
+            let split = value
+                .rsplit_once('-')
+                .filter(|(base, level)| lists("model", base) && lists("effort", level));
+            if let Some((base, level)) = split {
+                out.push(("model".to_string(), base.to_string()));
+                if !effort_asked {
+                    out.push(("effort".to_string(), level.to_string()));
+                }
+                continue;
+            }
+        }
+        out.push((kind.clone(), value.clone()));
+    }
+    out
+}
+
+/// Set the asks in `wanted` over the wire: each kind's select must list the value, else the ask is
+/// skipped rather than guessed. Returns the session's model name: the applied one, or the agent's
+/// own current model when no model was asked for.
+async fn apply_options(
+    conn: &ConnectionTo<Agent>,
+    session: &SessionId,
+    options: &[SessionConfigOption],
+    wanted: &[(String, String)],
+) -> String {
+    let mut model = String::new();
+    for (kind, value) in &resolve_asks(options, wanted) {
+        let Some(o) = config_for(options, kind) else {
+            continue;
+        };
+        let hit = select_options(o)
+            .into_iter()
+            .find(|s| s.value.to_string() == *value || s.name.eq_ignore_ascii_case(value));
+        let Some(hit) = hit else { continue };
+        let req = SetSessionConfigOptionRequest::new(
+            session.clone(),
+            o.id.clone(),
+            SessionConfigOptionValue::value_id(hit.value.clone()),
+        );
+        if conn.send_request(req).block_task().await.is_ok() && kind == "model" {
+            model = hit.name.clone();
+        }
+    }
+    if model.is_empty() {
+        model = config_for(options, "model")
+            .and_then(|o| {
+                let agent_client_protocol::schema::v1::SessionConfigKind::Select(s) = &o.kind
+                else {
+                    return None;
+                };
+                select_options(o)
+                    .into_iter()
+                    .find(|x| x.value == s.current_value)
+                    .map(|x| x.name.clone())
+            })
+            .unwrap_or_default();
+    }
+    model
+}
+
+/// A prompt in flight: it settles into `rx` when the agent answers, and its end is not announced when `quiet` was set (a
+/// steer replaced it: the cancelled turn's end must not read as the end of the turn the guidance started).
+struct Inflight {
+    rx: oneshot::Receiver<()>,
+    quiet: Arc<AtomicBool>,
+}
+
+fn spawn_prompt(
+    conn: ConnectionTo<Agent>,
+    tx: mpsc::Sender<AgentEvent>,
+    session: SessionId,
+    text: String,
+    ended: Arc<AtomicBool>,
+    tail: proc::StderrTail,
+) -> Inflight {
+    let quiet = Arc::new(AtomicBool::new(false));
+    let (done_tx, rx) = oneshot::channel();
+    let q = quiet.clone();
+    tokio::spawn(async move {
+        let req = PromptRequest::new(session, vec![ContentBlock::Text(TextContent::new(text))]);
+        let evs = match conn.send_request(req).block_task().await {
+            Ok(r) => vec![AgentEvent::Done {
+                summary: format!("{:?}", r.stop_reason).to_lowercase(),
+            }],
+            // The agent's output closed before it answered: the process ended mid-turn, a crash like any other provider's.
+            // The connection task does not report it while the session is open (its loop waits on commands).
+            Err(e) if agent_client_protocol::is_incoming_transport_closed(&e) => {
+                vec![crate::exited()]
+            }
+            // The connection task found the agent dead and dropped the connection: the Exit is its to send.
+            Err(_) if ended.load(Ordering::SeqCst) => vec![],
+            // The agent answered the prompt with an error: the turn is over (the error, then Done), so the driver ends it
+            // as failed at once.
+            Err(e) => vec![
+                AgentEvent::Error {
+                    message: e.to_string(),
+                },
+                AgentEvent::Done {
+                    summary: String::new(),
+                },
+            ],
+        };
+        if !q.load(Ordering::SeqCst) {
+            for mut ev in evs {
+                // One Exit for one death, with the settled stderr tail: the connection task sends none after this one.
+                if let AgentEvent::Exit { stderr_tail, .. } = &mut ev {
+                    if ended.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
+                    *stderr_tail = tail.settled(TAIL_WAIT).await;
+                }
+                if tx.send(ev).await.is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = done_tx.send(());
+    });
+    Inflight { rx, quiet }
+}
+
+enum Cmd {
+    Prompt(String),
+    /// Cancel the running turn, wait for it to settle, then prompt (ACP v1 has no steer).
+    Steer(String),
+    Cancel,
+    Fork(oneshot::Sender<Result<String>>),
+}
+
+/// One sign-in method the agent listed in its `initialize` response (`authMethods`), with the CLI
+/// flow the UI runs in a PTY pane. Carries no secret.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AuthMethodInfo {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub flow: LoginFlow,
+    /// The agent handles this sign-in itself (it opens the browser): the UI calls [`authenticate`], it does not run `flow`.
+    #[serde(default)]
+    pub via_acp: bool,
+}
+
+pub struct AcpSession {
+    child: Arc<AMutex<Box<dyn ChildWrapper>>>,
+    cmd: mpsc::UnboundedSender<Cmd>,
+    rx: mpsc::Receiver<AgentEvent>,
+    tx: mpsc::Sender<AgentEvent>,
+    sid: Arc<Mutex<Option<String>>>,
+    answers: Arc<Mutex<HashMap<String, Answer>>>,
+    auth: Vec<AuthMethodInfo>,
+    where_once: Option<WhereOnce>,
+    /// The environment notice ([`SessionSpec::instructions`]) and whether this session has sent it: ACP has no system
+    /// field, so it rides in front of the first prompt. A resumed session already holds it; a fork is a new session.
+    notice: Option<(String, bool)>,
+}
+
+/// The workspace contract's where-you-are block as one ACP session gets it (W6): the rules and the
+/// card on the first prompt, a changed card alone after, and the whole block again when `session/fork`
+/// made this a new session.
+struct WhereOnce {
+    block: WhereBlock,
+    sent: sequence_core::whereami::SessionBlock,
+}
+
+impl WhereOnce {
+    /// `text` with the part of the block this session still needs in front of it.
+    fn wrap(&mut self, text: &str) -> String {
+        let Some(full) = (self.block)() else {
+            return text.to_string();
+        };
+        match self.sent.send(&full) {
+            Some(part) => format!("{part}\n\n{text}"),
+            None => text.to_string(),
+        }
+    }
+}
+
+fn text_of(b: &ContentBlock) -> Option<String> {
+    match b {
+        ContentBlock::Text(t) => (!t.text.trim().is_empty()).then(|| t.text.clone()),
+        _ => None,
+    }
+}
+
+/// A call to the harness `artifact` or `show` tool: known by the tool's name or title ("artifact (seq MCP Server)",
+/// "seq_show"), or by the shape of its input (an agent that titles a call with its arguments). Returns what the chat
+/// shows for it: "Published artifact <title>", "Showed <widget kind>".
+pub fn harness_call(
+    title: &str,
+    name: Option<&str>,
+    raw_input: Option<&serde_json::Value>,
+) -> Option<(String, String)> {
+    harness_step(title, name, raw_input).map(|(_, label, target)| (label, target))
+}
+
+/// The `action` values of the harness `computer` tool (`seq_mcp::computer`), and the argument keys only it takes.
+const COMPUTER_ACTIONS: &[&str] = &[
+    "windows",
+    "screenshot",
+    "zoom",
+    "click",
+    "double_click",
+    "triple_click",
+    "right_click",
+    "middle_click",
+    "drag",
+    "move",
+    "scroll",
+    "type",
+    "key",
+    "hold_key",
+    "wait",
+    "cursor_position",
+    "focus_window",
+    "elements",
+];
+const COMPUTER_KEYS: &[&str] = &[
+    "coordinate",
+    "start_coordinate",
+    "region",
+    "element",
+    "scroll_direction",
+    "window_id",
+    "target",
+];
+
+/// `harness_call` with the step kind: the `computer` tool draws with its own icon ("Clicked in Notepad"), the others as
+/// tools. Gemini and OpenCode name it by title ("computer (seq MCP Server)", "seq_computer") or send only its arguments.
+pub fn harness_step(
+    title: &str,
+    name: Option<&str>,
+    raw_input: Option<&serde_json::Value>,
+) -> Option<(sequence_core::StepKind, String, String)> {
+    use sequence_core::artifacts::{PUBLISH_KINDS, SHOW_KINDS};
+    let text = format!("{} {}", name.unwrap_or_default(), title).to_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let input = raw_input
+        .filter(|v| v.is_object())
+        .cloned()
+        .or_else(|| {
+            crate::json_from_str::<serde_json::Value>(title)
+                .ok()
+                .filter(|v| v.is_object())
+        })
+        .unwrap_or_default();
+    let kind = input["kind"].as_str().unwrap_or_default();
+    let seq = words.contains(&"seq");
+    let computer_args = input["action"]
+        .as_str()
+        .is_some_and(|a| COMPUTER_ACTIONS.contains(&a))
+        && COMPUTER_KEYS
+            .iter()
+            .any(|k| input.get(*k).is_some_and(|v| !v.is_null()));
+    let tool = if (seq && words.contains(&"computer")) || computer_args {
+        "computer"
+    } else if (seq && words.contains(&"artifact"))
+        || (input["content"].is_string() && (PUBLISH_KINDS.contains(&kind) || kind == "md"))
+    {
+        "artifact"
+    } else if (seq && words.contains(&"show"))
+        || (input["data"].is_object() && SHOW_KINDS.contains(&kind))
+    {
+        "show"
+    } else {
+        return None;
+    };
+    let (label, target) = sequence_core::event::mcp_call_phrase("seq", tool, &input);
+    Some((
+        sequence_core::event::mcp_call_kind("seq", tool),
+        label,
+        target,
+    ))
+}
+
+/// The wire name of one of Sequence's own MCP tools, whether the agent prefixes it (`mcp_seq_thread_read`,
+/// `seq_thread_read`) or names it directly.
+fn sequence_tool_name(title: &str, name: Option<&str>) -> Option<String> {
+    const TOOLS: &[&str] = &[
+        "memory",
+        "memory_query",
+        "memory_read",
+        "memory_write",
+        "inbox",
+        "teammate_memory",
+        "workspace",
+        "whereami",
+        "thread",
+        "thread_read",
+        "thread_post",
+        "thread_child",
+        "agent_spawn",
+        "agent_wait",
+        "approval_ask",
+        "tickets_create",
+        "settings_read",
+        "settings_change",
+        "goal_set",
+        "thread_message",
+        "thread_archive",
+        "handoff",
+        "artifact",
+        "show",
+        "computer",
+        "browser_open",
+        "browser_navigate",
+        "browser_click",
+        "browser_write",
+        "browser_act",
+        "browser_screenshot",
+        "browser_evaluate",
+        "browser_read",
+        "request_tools",
+        "chats",
+        "bot_create",
+        "query_user_brain",
+        "corpus",
+        "worktree",
+        "delegate",
+        "await",
+        "approve",
+        "team",
+    ];
+    let titled = title.strip_prefix("Run ").unwrap_or(title);
+    for raw in [name.unwrap_or_default(), titled] {
+        let stripped = raw
+            .strip_prefix("mcp_seq_")
+            .or_else(|| raw.strip_prefix("mcp__seq__"))
+            .or_else(|| raw.strip_prefix("seq_"))
+            .unwrap_or(raw);
+        if TOOLS.contains(&stripped) {
+            return Some(stripped.to_string());
+        }
+    }
+    None
+}
+
+/// The tool an ACP permission ask is judged and labeled as. ACP's `other` kind is a display hint, never the name of a
+/// tool: Sequence's own MCP call is recognized from its title, any other title stays the name, and a totally bare ask
+/// is only an action.
+fn permission_tool(label: &str, kind: &str) -> String {
+    if let Some(t) = sequence_tool_name(label, None) {
+        return format!("mcp__seq__{t}");
+    }
+    match kind {
+        "other" | "" => {
+            if label.trim().is_empty() || label == "tool call" {
+                "action".into()
+            } else {
+                label.into()
+            }
+        }
+        _ => kind.into(),
+    }
+}
+
+/// One ACP call as the step the chat keeps: Nova's own MCP tools read in clean English; every other tool keeps the
+/// agent's title. The internal call id belongs in the step's `id`, never in the visible target.
+fn tool_phrase(
+    title: &str,
+    name: Option<&str>,
+    raw_input: Option<&serde_json::Value>,
+) -> (sequence_core::StepKind, String, String) {
+    if let Some(p) = harness_step(title, name, raw_input) {
+        return p;
+    }
+    if let Some(tool) = sequence_tool_name(title, name) {
+        let input = raw_input.cloned().unwrap_or_default();
+        let (label, target) = sequence_core::event::mcp_call_phrase("seq", &tool, &input);
+        return (
+            sequence_core::event::mcp_call_kind("seq", &tool),
+            label,
+            target,
+        );
+    }
+    let label = if title.trim().is_empty() {
+        name.unwrap_or(title).trim().to_string()
+    } else {
+        title.to_string()
+    };
+    let label = if label.trim().is_empty() {
+        "Used a tool".to_string()
+    } else {
+        label
+    };
+    (sequence_core::StepKind::Tool, label, String::new())
+}
+
+/// ACP updates to Sequence events, remembering each tool call so its later updates (which often carry no title or
+/// input) resolve the same row: the row is keyed by the tool call id.
+#[derive(Default)]
+pub struct Mapper {
+    calls: HashMap<String, (sequence_core::StepKind, String, String)>,
+    titles: HashMap<String, String>,
+    inputs: HashMap<String, serde_json::Value>,
+}
+
+impl Mapper {
+    /// What an earlier tool-call notification established for `id`: ACP permission requests often repeat only the
+    /// title and kind, so the ask is judged on the call's real input rather than `null`.
+    fn recall(&self, id: &str) -> (Option<String>, Option<serde_json::Value>) {
+        (
+            self.titles.get(id).filter(|t| !t.is_empty()).cloned(),
+            self.inputs.get(id).cloned(),
+        )
+    }
+
+    pub fn map(&mut self, u: &SessionUpdate) -> Option<AgentEvent> {
+        let (id, phrase, status) = match u {
+            SessionUpdate::ToolCall(t) => {
+                let id = t.tool_call_id.to_string();
+                let phrase = tool_phrase(&t.title, t.name.as_deref(), t.raw_input.as_ref());
+                self.titles.insert(
+                    id.clone(),
+                    if t.title.is_empty() {
+                        t.name.clone().unwrap_or_default()
+                    } else {
+                        t.title.clone()
+                    },
+                );
+                if let Some(raw) = t.raw_input.as_ref() {
+                    self.inputs.insert(id.clone(), raw.clone());
+                }
+                self.calls.insert(id.clone(), phrase.clone());
+                (id, phrase, step_status(t.status))
+            }
+            SessionUpdate::ToolCallUpdate(x) => {
+                let id = x.tool_call_id.to_string();
+                if let Some(title) = x.fields.title.as_deref().filter(|t| !t.trim().is_empty()) {
+                    self.titles.insert(id.clone(), title.to_string());
+                }
+                if let Some(raw) = x.fields.raw_input.as_ref() {
+                    self.inputs.insert(id.clone(), raw.clone());
+                }
+                let known = self
+                    .titles
+                    .get(&id)
+                    .map(String::as_str)
+                    .filter(|t| !t.is_empty());
+                let title = x.fields.title.as_deref().or(known).unwrap_or_default();
+                let effective_input = x.fields.raw_input.as_ref().or_else(|| self.inputs.get(&id));
+                let fresh =
+                    (x.fields.title.is_some() || x.fields.raw_input.is_some() || known.is_some())
+                        .then(|| tool_phrase(title, None, effective_input));
+                let phrase = if let Some(p) = fresh {
+                    self.calls.insert(id.clone(), p.clone());
+                    p
+                } else {
+                    self.calls
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| tool_phrase(title, None, effective_input))
+                };
+                let Some(status) = x.fields.status else {
+                    return if x.fields.title.is_some() || x.fields.raw_input.is_some() {
+                        let mut ev =
+                            tool_step(phrase.1, phrase.2, sequence_core::StepStatus::Running);
+                        if let AgentEvent::Step {
+                            id: tid, kind: k, ..
+                        } = &mut ev
+                        {
+                            *tid = Some(id);
+                            *k = phrase.0;
+                        }
+                        Some(ev)
+                    } else {
+                        None
+                    };
+                };
+                (id, phrase, step_status(status))
+            }
+            _ => return map_update(u),
+        };
+        let mut ev = tool_step(phrase.1, phrase.2, status);
+        if let AgentEvent::Step {
+            id: tid, kind: k, ..
+        } = &mut ev
+        {
+            *tid = Some(id);
+            *k = phrase.0;
+        }
+        Some(ev)
+    }
+}
+
+/// The agent's own MCP servers a session's step titles name ([`step_server`]), less the ones Nova gave it: the
+/// account's `brought` record for an ACP agent, as Claude's init line is for Claude (#568). A server waiting for a
+/// sign-in reads `needs-auth` until a later step uses it.
+#[derive(Debug, Default)]
+pub struct OwnServers {
+    given: std::collections::HashSet<String>,
+    seen: std::collections::BTreeMap<String, bool>,
+}
+
+impl OwnServers {
+    pub fn new(given: impl IntoIterator<Item = String>) -> Self {
+        let mut given: std::collections::HashSet<String> = given.into_iter().collect();
+        given.insert("seq".into());
+        Self {
+            given,
+            seen: Default::default(),
+        }
+    }
+
+    /// The whole record when this update changed it, else None.
+    pub fn note(
+        &mut self,
+        u: &SessionUpdate,
+    ) -> Option<Vec<sequence_core::connectors::BroughtServer>> {
+        let title = match u {
+            SessionUpdate::ToolCall(t) => Some(t.title.as_str()),
+            SessionUpdate::ToolCallUpdate(x) => x.fields.title.as_deref(),
+            _ => None,
+        }?;
+        let (name, waits) = step_server(title)?;
+        if self.given.contains(&name) || self.seen.get(&name) == Some(&waits) {
+            return None;
+        }
+        self.seen.insert(name, waits);
+        Some(
+            self.seen
+                .iter()
+                .map(|(name, waits)| sequence_core::connectors::BroughtServer {
+                    name: name.clone(),
+                    status: if *waits { "needs-auth" } else { "connected" }.into(),
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The MCP server a step's title names, and whether the step waits for the person to sign in to it, as Devin titles
+/// them ("Called memory from seq", "Listed MCP tools for notion", "Connecting to notion...", "Waiting for auth for
+/// higgsfield"). None for a title that names no server (the agent's own tools).
+pub fn step_server(title: &str) -> Option<(String, bool)> {
+    let t = title.trim().trim_end_matches("...");
+    let word = |s: &str| {
+        let s = s.trim();
+        (!s.is_empty() && !s.contains(char::is_whitespace)).then(|| s.to_string())
+    };
+    if let Some(rest) = t.strip_prefix("Waiting for auth for ") {
+        return word(rest).map(|s| (s, true));
+    }
+    if let Some(rest) = t.strip_prefix("Connecting to ") {
+        return word(rest).map(|s| (s, false));
+    }
+    if let Some((_, rest)) = t.split_once("MCP tools for ") {
+        return word(rest).map(|s| (s, false));
+    }
+    if t.starts_with("Call") {
+        if let Some((_, rest)) = t.rsplit_once(" from ") {
+            return word(rest).map(|s| (s, false));
+        }
+    }
+    None
+}
+
+/// Map an ACP `session/update` to Sequence events. Public for fixture tests.
+pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
+    match u {
+        SessionUpdate::AgentMessageChunk(c) => {
+            text_of(&c.content).map(|delta| AgentEvent::Text { delta })
+        }
+        SessionUpdate::AgentThoughtChunk(c) => {
+            text_of(&c.content).map(|text| AgentEvent::Thinking { text })
+        }
+        SessionUpdate::ToolCall(t) => Some(tool_step(
+            t.title.clone(),
+            t.tool_call_id.to_string(),
+            step_status(t.status),
+        )),
+        // A status change on a known call. `target` is the tool call id, so a reader can match the
+        // update to the Step that announced it. An update without a status changes nothing visible.
+        SessionUpdate::ToolCallUpdate(u) => {
+            let status = u.fields.status?;
+            let id = u.tool_call_id.to_string();
+            Some(tool_step(
+                u.fields.title.clone().unwrap_or_else(|| id.clone()),
+                id,
+                step_status(status),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn step_status(s: ToolCallStatus) -> sequence_core::StepStatus {
+    match s {
+        ToolCallStatus::Completed => sequence_core::StepStatus::Done,
+        ToolCallStatus::Failed => sequence_core::StepStatus::Failed,
+        _ => sequence_core::StepStatus::Running,
+    }
+}
+
+fn tool_step(label: String, target: String, status: sequence_core::StepStatus) -> AgentEvent {
+    AgentEvent::Step {
+        place: None,
+        kind: sequence_core::StepKind::Tool,
+        label,
+        target,
+        status,
+        id: None,
+        detail: None,
+        added: None,
+        removed: None,
+        patch: None,
+        exit_code: None,
+        output_hash: None,
+        duration_ms: None,
+        output: None,
+        output_bytes: None,
+    }
+}
+
+fn mcp_server(m: &McpServerSpec) -> McpServer {
+    McpServer::Stdio(
+        McpServerStdio::new(m.name.clone(), m.command.clone())
+            .args(m.args.clone())
+            .env(
+                m.env
+                    .iter()
+                    .map(|(k, v)| EnvVariable::new(k.clone(), v.clone()))
+                    .collect(),
+            ),
+    )
+}
+
+/// Turn the agent's `authMethods` into login flows. A `terminal` method names its own argv and env;
+/// an `agent` method authenticates through the CLI, so it gets the provider's default login command.
+pub(crate) fn auth_infos(methods: &[AuthMethod], spec: &SessionSpec) -> Vec<AuthMethodInfo> {
+    let program = spec.program.to_string_lossy();
+    methods
+        .iter()
+        .map(|m| {
+            let flow = match m {
+                AuthMethod::Terminal(t) => {
+                    let mut argv = vec![program.to_string()];
+                    argv.extend(t.args.iter().cloned());
+                    let mut env = spec.account.env.clone();
+                    env.extend(t.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+                    LoginFlow::Pty { argv, env }
+                }
+                _ => login_flow(&program, &spec.account),
+            };
+            AuthMethodInfo {
+                id: m.id().to_string(),
+                name: m.name().into(),
+                description: m.description().map(String::from),
+                flow,
+                via_acp: matches!(m, AuthMethod::Agent(_)),
+            }
+        })
+        .collect()
+}
+
+/// What a deny tells the agent, in the permission response's `_meta` (`{"reason": ...}`): ACP has no field of its own
+/// for it. Only a deny carries one; an allow never does.
+fn deny_meta(
+    d: Decision,
+    message: Option<&str>,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let reason = message.filter(|m| d == Decision::Deny && !m.trim().is_empty())?;
+    let mut meta = serde_json::Map::new();
+    meta.insert("reason".into(), reason.into());
+    Some(meta)
+}
+
+fn pick(
+    options: &[agent_client_protocol::schema::v1::PermissionOption],
+    d: Decision,
+) -> Option<String> {
+    let want: &[PermissionOptionKind] = match d {
+        Decision::Allow => &[
+            PermissionOptionKind::AllowOnce,
+            PermissionOptionKind::AllowAlways,
+        ],
+        Decision::AllowAlways => &[
+            PermissionOptionKind::AllowAlways,
+            PermissionOptionKind::AllowOnce,
+        ],
+        Decision::Deny => &[
+            PermissionOptionKind::RejectOnce,
+            PermissionOptionKind::RejectAlways,
+        ],
+    };
+    want.iter()
+        .find_map(|k| options.iter().find(|o| o.kind == *k))
+        .map(|o| o.option_id.to_string())
+}
+
+/// Sign in through an agent-handled method (ACP `authenticate`): start the agent, check the method is one it listed and
+/// the agent handles itself, then ask it to run it. The agent opens its own browser, so this waits for the person: up to
+/// five minutes. Only the person's own action calls this: starting a session never does.
+/// Agents last seen signed out, by program and account: set when a real start or model listing gets ACP's
+/// `-32000` (auth required), cleared when one succeeds or a sign-in finishes. A status reads it without
+/// spawning the agent, so a sign-in prompt shows only for an agent that really is signed out.
+static SIGNED_OUT: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// The agent at `program` on `account_id` answered its last start or model listing with "auth required".
+pub fn auth_required(program: &std::path::Path, account_id: &str) -> bool {
+    SIGNED_OUT
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(p, a)| p == program && a == account_id)
+}
+
+/// Record what the last start, model listing or sign-in learned for this agent and account.
+pub(crate) fn note_auth(program: &std::path::Path, account_id: &str, required: bool) {
+    let mut g = SIGNED_OUT.lock().unwrap();
+    g.retain(|(p, a)| !(p == program && a == account_id));
+    if required {
+        g.push((program.to_path_buf(), account_id.to_string()));
+    }
+}
+
+pub async fn authenticate(spec: SessionSpec, method_id: &str) -> Result<()> {
+    let mut child = proc::spawn(&spec, &[])?;
+    let stdin = child.stdin().take().ok_or(Error::Closed)?;
+    let stdout = child.stdout().take().ok_or(Error::Closed)?;
+    let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
+    let (tx, rx) = oneshot::channel();
+    let want = method_id.to_string();
+    let mut task = tokio::spawn(async move {
+        let result = Client
+            .builder()
+            .connect_with(transport, move |conn: ConnectionTo<Agent>| async move {
+                let result = async {
+                    let init = conn
+                        .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task()
+                        .await
+                        .map_err(|e| Error::Protocol(e.to_string()))?;
+                    let handled = init
+                        .auth_methods
+                        .iter()
+                        .any(|m| matches!(m, AuthMethod::Agent(_)) && m.id().to_string() == want);
+                    if !handled {
+                        return Err(Error::Protocol(format!(
+                            "the agent does not sign in through {want} over ACP"
+                        )));
+                    }
+                    conn.send_request(AuthenticateRequest::new(want.clone()))
+                        .block_task()
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| Error::Protocol(e.to_string()))
+                }
+                .await;
+                let _ = tx.send(result);
+                Ok(())
+            })
+            .await;
+        if let Err(e) = result {
+            return Err(Error::Protocol(e.to_string()));
+        }
+        Ok(())
+    });
+    let result = match tokio::time::timeout(std::time::Duration::from_secs(300), rx).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => match (&mut task).await {
+            Ok(Err(e)) => Err(e),
+            _ => Err(Error::Closed),
+        },
+        Err(_) => Err(Error::Timeout("ACP authenticate")),
+    };
+    task.abort();
+    let _ = child.start_kill();
+    child.wait().await?;
+    if result.is_ok() {
+        note_auth(&spec.program, &spec.account.account_id, false);
+    }
+    result
+}
+
+pub async fn discover_auth_methods(spec: SessionSpec) -> Result<Vec<AuthMethodInfo>> {
+    let mut child = proc::spawn(&spec, &[])?;
+    let stdin = child.stdin().take().ok_or(Error::Closed)?;
+    let stdout = child.stdout().take().ok_or(Error::Closed)?;
+    let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
+    let (tx, rx) = oneshot::channel();
+    let mut task = tokio::spawn(async move {
+        let result = Client
+            .builder()
+            .connect_with(transport, move |conn: ConnectionTo<Agent>| async move {
+                let result = conn
+                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    .block_task()
+                    .await
+                    .map(|i| auth_infos(&i.auth_methods, &spec))
+                    .map_err(|e| Error::Protocol(e.to_string()));
+                let _ = tx.send(result);
+                Ok(())
+            })
+            .await;
+        if let Err(e) = result {
+            return Err(Error::Protocol(e.to_string()));
+        }
+        Ok(())
+    });
+    let result = match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => match (&mut task).await {
+            Ok(Err(e)) => Err(e),
+            _ => Err(Error::Closed),
+        },
+        Err(_) => Err(Error::Timeout("ACP initialize")),
+    };
+    task.abort();
+    let _ = child.start_kill();
+    child.wait().await?;
+    result
+}
+
+impl AcpSession {
+    pub async fn start(mut spec: SessionSpec) -> Result<Self> {
+        // `seq-acp:` args are wire asks, not child argv (see ACP_MARK): they reach the agent as
+        // `session/set_config_option` once its session/new answer names its options.
+        let wanted = wanted_options(&spec.args);
+        spec.args.retain(|a| !a.starts_with(ACP_MARK));
+        let who = spec
+            .program
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (mut child, tail) = proc::spawn_tailed(&spec, &[])?;
+        let stdin = child.stdin().take().ok_or(Error::Closed)?;
+        let stdout = child.stdout().take().ok_or(Error::Closed)?;
+        let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
+        let child = Arc::new(AMutex::new(child));
+        proc::watch_dead(&spec, &child);
+        // Weak: the connection task must not keep a dropped session's process (and its kill on drop) alive.
+        let gone = gone(Arc::downgrade(&child));
+        let (tx, rx) = mpsc::channel(256);
+        let (cmd, mut cmd_rx) = mpsc::unbounded_channel::<Cmd>();
+        let sid: Arc<Mutex<Option<String>>> = Arc::default();
+        let answers: Arc<Mutex<HashMap<String, Answer>>> = Arc::default();
+        let (ready_tx, ready_rx) = oneshot::channel::<Result<()>>();
+        let cwd: PathBuf = proc::plain_path(&spec.cwd);
+        let resume: Option<String> = spec.resume.clone();
+        let (auth_program, auth_account) = (spec.program.clone(), spec.account.account_id.clone());
+        let mcp: Vec<McpServer> = spec.mcp_servers.iter().map(mcp_server).collect();
+        let (auth_tx, auth_rx) = oneshot::channel::<Vec<AuthMethodInfo>>();
+        let auth_spec = spec.clone();
+
+        let (ntx, ptx, stx, panswers, canswers, csid) = (
+            tx.clone(),
+            tx.clone(),
+            tx.clone(),
+            answers.clone(),
+            answers.clone(),
+            sid.clone(),
+        );
+        let etx = tx.clone();
+        // Set once the turn's Exit has a sender: the prompt in flight and the connection task both see the death.
+        let ended = Arc::new(AtomicBool::new(false));
+        let pended = ended.clone();
+        let etail = tail.clone();
+        let ptail = tail.clone();
+        let counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (ecounter, eanswers, eatx) = (counter.clone(), answers.clone(), tx.clone());
+        let mapper = Arc::new(Mutex::new(Mapper::default()));
+        let permission_mapper = mapper.clone();
+        let own = Mutex::new(OwnServers::new(
+            spec.mcp_servers.iter().map(|m| m.name.clone()),
+        ));
+        let brought = spec.brought_sink.clone();
+        tokio::spawn(async move {
+            let conn = Client
+                .builder()
+                .on_receive_notification(
+                    async move |n: SessionNotification, _cx| {
+                        if let Some(sink) = &brought {
+                            let record = own.lock().unwrap().note(&n.update);
+                            if let Some(record) = record {
+                                (sink.0)(record);
+                            }
+                        }
+                        let ev = mapper.lock().unwrap().map(&n.update);
+                        if let Some(ev) = ev {
+                            let _ = ntx.send(ev).await;
+                        }
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_request(
+                    async move |req: RequestPermissionRequest, responder, _cx| {
+                        let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let id = format!("acp-perm-{n}");
+                        let label = req
+                            .tool_call
+                            .fields
+                            .title
+                            .clone()
+                            .unwrap_or_else(|| "tool call".into());
+                        let kind = req
+                            .tool_call
+                            .fields
+                            .kind
+                            .map(|k| format!("{k:?}").to_lowercase())
+                            .unwrap_or_default();
+                        let tool = permission_tool(&label, &kind);
+                        let fields = req.tool_call.fields;
+                        let (known_title, known_input) = permission_mapper
+                            .lock()
+                            .unwrap()
+                            .recall(&req.tool_call.tool_call_id.to_string());
+                        let mut input = fields
+                            .raw_input
+                            .filter(serde_json::Value::is_object)
+                            .or(known_input)
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        let paths: Vec<String> = fields
+                            .locations
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|location| location.path.to_string_lossy().into_owned())
+                            .collect();
+                        input["paths"] = serde_json::json!(paths);
+                        // The title a person reads is built from what the call is for, never a raw input field
+                        // passed through (an edit call whose input carries its own "title" is not named by it). A
+                        // delegate names its thread and model; anything else takes the call's own title.
+                        let calls_own = if !label.trim().is_empty() && label != "tool call" {
+                            label.clone()
+                        } else {
+                            known_title.clone().unwrap_or_else(|| label.clone())
+                        };
+                        let human = if tool == "mcp__seq__delegate" {
+                            let t = input
+                                .get("title")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            let m = input
+                                .get("model")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            match (t.is_empty(), m.is_empty()) {
+                                (false, false) => format!("{t} on {m}"),
+                                (false, true) => t.to_string(),
+                                _ => calls_own,
+                            }
+                        } else {
+                            calls_own
+                        };
+                        if !human.trim().is_empty() {
+                            input["title"] = serde_json::json!(human);
+                        }
+                        let options = req.options.clone();
+                        let answer: Answer = Box::new(move |reply| {
+                            let (outcome, meta) = match reply {
+                                Some((d, message)) => {
+                                    let outcome = match pick(&options, d) {
+                                        Some(o) => RequestPermissionOutcome::Selected(
+                                            SelectedPermissionOutcome::new(o),
+                                        ),
+                                        None => RequestPermissionOutcome::Cancelled,
+                                    };
+                                    (outcome, deny_meta(d, message))
+                                }
+                                None => (RequestPermissionOutcome::Cancelled, None),
+                            };
+                            let _ = responder
+                                .respond(RequestPermissionResponse::new(outcome).meta(meta));
+                        });
+                        panswers.lock().unwrap().insert(id.clone(), answer);
+                        let _ = ptx
+                            .send(AgentEvent::Approval {
+                                id,
+                                label,
+                                tool,
+                                input,
+                            })
+                            .await;
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |req: CreateElicitationRequest, responder, _cx| {
+                        // An agent's form asks the person through our card; anything else is declined at once.
+                        let params = serde_json::to_value(&req).unwrap_or_default();
+                        let respond = move |v: serde_json::Value| {
+                            if let Ok(r) = serde_json::from_value::<CreateElicitationResponse>(v) {
+                                let _ = responder.respond(r);
+                            }
+                        };
+                        let Some(fields) = elicited(&params) else {
+                            respond(serde_json::json!({"action": "decline"}));
+                            return Ok(());
+                        };
+                        let n = ecounter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let id = format!("acp-ask-{n}");
+                        let input = elicited_questions(&fields, &req.message);
+                        let answer: Answer = Box::new(move |reply| {
+                            respond(match reply {
+                                Some((d, message)) => match elicited_content(&fields, message)
+                                    .filter(|_| d.allowed())
+                                {
+                                    Some(content) => {
+                                        serde_json::json!({"action": "accept", "content": content})
+                                    }
+                                    None => serde_json::json!({"action": "decline"}),
+                                },
+                                None => serde_json::json!({"action": "decline"}),
+                            })
+                        });
+                        eanswers.lock().unwrap().insert(id.clone(), answer);
+                        let _ = eatx
+                            .send(AgentEvent::Approval {
+                                id,
+                                label: req.message.clone(),
+                                tool: "elicitation".into(),
+                                input,
+                            })
+                            .await;
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(transport, move |conn: ConnectionTo<Agent>| async move {
+                    // The agent may ask the person through a form (an elicitation), drawn as our card.
+                    let caps =
+                        serde_json::from_value(serde_json::json!({"elicitation": {"form": {}}}))
+                            .unwrap_or_default();
+                    let init = conn
+                        .send_request(
+                            InitializeRequest::new(ProtocolVersion::V1).client_capabilities(caps),
+                        )
+                        .block_task()
+                        .await;
+                    let mut can_fork = false;
+                    // A resume is only ever `session/load`, confirmed by its response before any prompt; an agent
+                    // that cannot load sessions, or rejects this one, fails the start so the caller starts fresh.
+                    let new = match init {
+                        Ok(i) => {
+                            can_fork = i.agent_capabilities.session_capabilities.fork.is_some();
+                            let _ = auth_tx.send(auth_infos(&i.auth_methods, &auth_spec));
+                            match resume.clone() {
+                                Some(_) if !i.agent_capabilities.load_session => {
+                                    let _ = ready_tx.send(Err(Error::Protocol(
+                                        "the agent cannot load an earlier session".into(),
+                                    )));
+                                    return Ok(());
+                                }
+                                Some(id) => conn
+                                    .send_request(
+                                        LoadSessionRequest::new(id.clone(), cwd.clone())
+                                            .mcp_servers(mcp),
+                                    )
+                                    .block_task()
+                                    .await
+                                    .map(|r| {
+                                        (SessionId::new(id), r.config_options.unwrap_or_default())
+                                    }),
+                                None => conn
+                                    .send_request(
+                                        NewSessionRequest::new(cwd.clone()).mcp_servers(mcp),
+                                    )
+                                    .block_task()
+                                    .await
+                                    .map(|s| (s.session_id, s.config_options.unwrap_or_default())),
+                            }
+                        }
+                        Err(e) => Err(e),
+                    };
+                    let (mut session, options) = match new {
+                        Ok(s) => {
+                            note_auth(&auth_program, &auth_account, false);
+                            s
+                        }
+                        Err(e) => {
+                            // An agent that quit before answering (a CLI started as its terminal UI, a sign-in prompt)
+                            // is a closed start, worded below with what it printed, not the wire error's JSON.
+                            let e = if agent_client_protocol::is_incoming_transport_closed(&e) {
+                                Error::Closed
+                            } else if e.code == agent_client_protocol::ErrorCode::AuthRequired {
+                                note_auth(&auth_program, &auth_account, true);
+                                Error::AuthRequired(e.message.clone())
+                            } else {
+                                Error::Protocol(e.to_string())
+                            };
+                            let _ = ready_tx.send(Err(e));
+                            return Ok(());
+                        }
+                    };
+                    *csid.lock().unwrap() = Some(session.to_string());
+                    let model = apply_options(&conn, &session, &options, &wanted).await;
+                    let _ = tx
+                        .send(AgentEvent::Session {
+                            session_id: session.to_string(),
+                            model,
+                        })
+                        .await;
+                    let _ = ready_tx.send(Ok(()));
+                    let mut inflight: Option<Inflight> = None;
+                    while let Some(c) = cmd_rx.recv().await {
+                        match c {
+                            Cmd::Prompt(text) => {
+                                inflight = Some(spawn_prompt(
+                                    conn.clone(),
+                                    tx.clone(),
+                                    session.clone(),
+                                    text,
+                                    pended.clone(),
+                                    ptail.clone(),
+                                ));
+                            }
+                            Cmd::Steer(text) => {
+                                // Silence the cancelled turn before unblocking its pending asks so its end never
+                                // races into the steered turn, wait (a bounded while) for it to settle, then prompt.
+                                if let Some(old) = inflight.take() {
+                                    old.quiet.store(true, Ordering::SeqCst);
+                                    cancel_pending(&canswers, &tx).await;
+                                    let _ = conn.send_notification(CancelNotification::new(
+                                        session.clone(),
+                                    ));
+                                    let _ = tokio::time::timeout(
+                                        std::time::Duration::from_secs(10),
+                                        old.rx,
+                                    )
+                                    .await;
+                                } else {
+                                    cancel_pending(&canswers, &tx).await;
+                                }
+                                inflight = Some(spawn_prompt(
+                                    conn.clone(),
+                                    tx.clone(),
+                                    session.clone(),
+                                    text,
+                                    pended.clone(),
+                                    ptail.clone(),
+                                ));
+                            }
+                            Cmd::Cancel => {
+                                cancel_pending(&canswers, &tx).await;
+                                let _ = conn
+                                    .send_notification(CancelNotification::new(session.clone()));
+                            }
+                            Cmd::Fork(reply) if !can_fork => {
+                                // Not advertised in `initialize`: never send a request the agent did not say it takes.
+                                let _ = reply.send(Err(Error::Protocol(
+                                    "this agent does not advertise session fork".into(),
+                                )));
+                            }
+                            Cmd::Fork(reply) => {
+                                let r = conn
+                                    .send_request(ForkSessionRequest::new(
+                                        session.clone(),
+                                        cwd.clone(),
+                                    ))
+                                    .block_task()
+                                    .await;
+                                let _ = reply.send(match r {
+                                    Ok(f) => {
+                                        session = f.session_id;
+                                        *csid.lock().unwrap() = Some(session.to_string());
+                                        Ok(session.to_string())
+                                    }
+                                    Err(e) => Err(Error::Protocol(e.to_string())),
+                                });
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+            // The end of the agent's output alone does not say it died: a process it started (a tool, an MCP server) can
+            // hold that output open. Once the process is dead only what it had already written is read; the connection
+            // is dropped before the Exit, so a later command fails as closed.
+            let (r, exit) = {
+                tokio::pin!(conn, gone);
+                tokio::select! {
+                    biased;
+                    r = &mut conn => (r, !ended.swap(true, Ordering::SeqCst)),
+                    () = &mut gone => {
+                        let r = tokio::time::timeout(DEATH_POLL, &mut conn).await;
+                        (r.unwrap_or(Ok(())), !ended.swap(true, Ordering::SeqCst))
+                    }
+                }
+            };
+            if let Err(e) = r {
+                let _ = etx
+                    .send(AgentEvent::Error {
+                        message: e.to_string(),
+                    })
+                    .await;
+            }
+            // The connection ended: the turn in flight will never finish. The end of the agent's stderr says why.
+            if exit {
+                let mut exit = crate::exited();
+                if let AgentEvent::Exit { stderr_tail, .. } = &mut exit {
+                    *stderr_tail = etail.settled(TAIL_WAIT).await;
+                }
+                let _ = etx.send(exit).await;
+            }
+        });
+        let failed = match tokio::time::timeout(std::time::Duration::from_secs(30), ready_rx).await
+        {
+            Ok(Ok(Ok(()))) => None,
+            Ok(Ok(Err(e))) => Some(e),
+            Ok(Err(_)) => Some(Error::Closed),
+            Err(_) => return Err(Error::Timeout("ACP initialize")),
+        };
+        if let Some(e) = failed {
+            // An agent that died at start says why on stderr (a flag it does not know, a sign-in it needs). One that is
+            // still running (it refused a resume) never closes stderr, so this waits a short while at most.
+            let tail = tail.settled(TAIL_WAIT).await;
+            return Err(match e {
+                _ if tail.is_empty() => e,
+                Error::Protocol(m) => Error::Protocol(format!(
+                    "{m}
+{tail}"
+                )),
+                Error::Closed => Error::Protocol(format!(
+                    "the agent ({who}) exited before it started: {tail}"
+                )),
+                e => e,
+            });
+        }
+        let auth = auth_rx.await.unwrap_or_default();
+        let notice = spec
+            .instructions
+            .filter(|i| !i.trim().is_empty())
+            .map(|i| (i, spec.resume.is_some()));
+        let where_once = spec.where_block.map(|block| WhereOnce {
+            block,
+            sent: sequence_core::whereami::SessionBlock::default(),
+        });
+        Ok(AcpSession {
+            child,
+            cmd,
+            rx,
+            tx: stx,
+            sid,
+            answers,
+            auth,
+            where_once,
+            notice,
+        })
+    }
+
+    /// `text` with the part of the where-you-are block this session still needs in front of it
+    /// ([`WhereOnce`]); a spec with no block source passes the text through.
+    fn where_text(&mut self, text: &str) -> String {
+        let text = match &mut self.where_once {
+            Some(w) => w.wrap(text),
+            None => text.to_string(),
+        };
+        match &mut self.notice {
+            Some((notice, sent)) if !*sent => {
+                *sent = true;
+                format!("<sequence>\n{notice}\n</sequence>\n\n{text}")
+            }
+            _ => text,
+        }
+    }
+
+    /// Sign-in methods the agent advertised at `initialize`; empty when it needs none.
+    pub fn auth_methods(&self) -> &[AuthMethodInfo] {
+        &self.auth
+    }
+
+    /// The flow to offer when the agent wants a login: the first advertised method's.
+    pub fn login_flow(&self) -> Option<LoginFlow> {
+        self.auth.first().map(|a| a.flow.clone())
+    }
+}
+
+#[async_trait]
+impl Session for AcpSession {
+    fn id(&self) -> Option<String> {
+        self.sid.lock().unwrap().clone()
+    }
+    fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent> {
+        &mut self.rx
+    }
+    async fn prompt(&mut self, text: &str) -> Result<()> {
+        let text = self.where_text(text);
+        self.cmd.send(Cmd::Prompt(text)).map_err(|_| Error::Closed)
+    }
+    async fn steer(&mut self, text: &str) -> Result<()> {
+        // ACP v1 has no steer: the connection task cancels the running turn, waits for it to settle, then prompts.
+        let text = self.where_text(text);
+        self.cmd.send(Cmd::Steer(text)).map_err(|_| Error::Closed)
+    }
+    async fn interrupt(&mut self) -> Result<()> {
+        self.cmd.send(Cmd::Cancel).map_err(|_| Error::Closed)
+    }
+    async fn respond(&mut self, approval_id: &str, decision: Decision) -> Result<()> {
+        self.respond_with(approval_id, decision, None).await
+    }
+    async fn respond_with(
+        &mut self,
+        approval_id: &str,
+        decision: Decision,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let answer = self
+            .answers
+            .lock()
+            .unwrap()
+            .remove(approval_id)
+            .ok_or_else(|| Error::UnknownRequest(approval_id.into()))?;
+        answer(Some((decision, message)));
+        let _ = self
+            .tx
+            .send(AgentEvent::ApprovalResolved {
+                id: approval_id.into(),
+                decision,
+            })
+            .await;
+        Ok(())
+    }
+    async fn fork(&mut self) -> Result<String> {
+        let (w, r) = oneshot::channel();
+        self.cmd.send(Cmd::Fork(w)).map_err(|_| Error::Closed)?;
+        let id = r.await.map_err(|_| Error::Closed)??;
+        // A fork's session id is a new session: its next prompt gets the whole block again.
+        if let Some(w) = &mut self.where_once {
+            w.sent.reset();
+        }
+        if let Some((_, sent)) = &mut self.notice {
+            *sent = false;
+        }
+        Ok(id)
+    }
+    async fn close(&mut self) {
+        let mut child = self.child.lock().await;
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_client_protocol::schema::v1::{
+        ContentChunk, ToolCall, ToolCallUpdate, ToolCallUpdateFields,
+    };
+    use sequence_core::StepKind;
+    use serde_json::json;
+
+    fn call(title: &str, name: Option<&str>, input: Option<serde_json::Value>) -> SessionUpdate {
+        let mut t = ToolCall::new("t1", title);
+        t.name = name.map(String::from);
+        t.raw_input = input;
+        SessionUpdate::ToolCall(t)
+    }
+    fn step(ev: Option<AgentEvent>) -> (StepKind, String, String) {
+        match ev {
+            Some(AgentEvent::Step {
+                kind,
+                label,
+                target,
+                ..
+            }) => (kind, label, target),
+            other => panic!("not a step: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_computer_tool_has_its_icon_and_phrase_for_gemini_and_opencode() {
+        let click =
+            json!({"action": "click", "target": {"app": "Notepad"}, "coordinate": [10, 20]});
+        // Gemini names it by title, OpenCode by `seq_computer`, both with the arguments.
+        for (title, name) in [
+            ("computer (seq MCP Server)", None),
+            ("seq_computer", Some("seq_computer")),
+            ("Click", Some("computer")),
+        ] {
+            let mut m = Mapper::default();
+            let got = step(m.map(&call(title, name, Some(click.clone()))));
+            assert_eq!(got.0, StepKind::Computer, "{title}");
+            assert_eq!(got.1, "Clicked in Notepad", "{title}");
+        }
+        // Arguments alone are enough (an agent that titles the call with them).
+        let mut m = Mapper::default();
+        let got = step(m.map(&call(&click.to_string(), None, None)));
+        assert_eq!(got.0, StepKind::Computer);
+        // The later update of the same call keeps the icon and the phrase.
+        let mut m = Mapper::default();
+        m.map(&call(
+            "computer (seq MCP Server)",
+            None,
+            Some(click.clone()),
+        ));
+        let done = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "t1",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        ));
+        let got = step(m.map(&done));
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (StepKind::Computer, "Clicked in Notepad")
+        );
+        // The call announced bare, the arguments arriving with the update.
+        let mut m = Mapper::default();
+        step(m.map(&call("computer (seq MCP Server)", None, None)));
+        let mut f = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
+        f.raw_input = Some(json!({"action": "type", "text": "hi", "target": {"app": "Notepad"}}));
+        let got = step(m.map(&SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("t1", f))));
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (StepKind::Computer, "Typed in Notepad")
+        );
+    }
+
+    /// Nov 20: Devin titles a call once ("Read file") and sends its updates with no title, so the run log kept every
+    /// update and result as the bare call id. An update without a title keeps the call's own title.
+    #[test]
+    fn an_untitled_update_keeps_the_calls_title() {
+        let mut m = Mapper::default();
+        step(m.map(&call("Read file", None, None)));
+        let done = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "t1",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        ));
+        assert_eq!(step(m.map(&done)).1, "Read file");
+        // Control: a call never announced still falls back to its id.
+        let other = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "t9",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        ));
+        // A bare unknown call still has words; the internal id never becomes the visible row.
+        assert_eq!(step(m.map(&other)).1, "Used a tool");
+    }
+
+    /// The account's record of an ACP agent's own servers: Nova's (`seq`, the spec's) never in it; a sign-in wait reads
+    /// `needs-auth` until a later step uses the server; an update that changes nothing reports nothing.
+    #[test]
+    fn the_agents_own_servers_become_its_record() {
+        let mut own = OwnServers::new(["browser".to_string()]);
+        let call = |title: &str| SessionUpdate::ToolCall(ToolCall::new("t", title));
+        let names = |r: Option<Vec<sequence_core::connectors::BroughtServer>>| {
+            r.map(|r| {
+                r.into_iter()
+                    .map(|b| format!("{}={}", b.name, b.status))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(names(own.note(&call("Called memory from seq"))), None);
+        assert_eq!(names(own.note(&call("Listed MCP tools for browser"))), None);
+        assert_eq!(names(own.note(&call("Read file"))), None);
+        assert_eq!(
+            names(own.note(&call("Waiting for auth for higgsfield"))),
+            Some(vec!["higgsfield=needs-auth".to_string()])
+        );
+        assert_eq!(
+            names(own.note(&call("Listed MCP tools for notion"))),
+            Some(vec![
+                "higgsfield=needs-auth".to_string(),
+                "notion=connected".to_string()
+            ])
+        );
+        assert_eq!(names(own.note(&call("Called search from notion"))), None);
+        assert_eq!(
+            names(own.note(&call("Called generate from higgsfield"))),
+            Some(vec![
+                "higgsfield=connected".to_string(),
+                "notion=connected".to_string()
+            ])
+        );
+    }
+
+    /// Nov 20: Devin brought the account's own connectors into a Pilot run (Notion, Higgsfield, which hung waiting for a
+    /// sign-in). Its step titles name the server; the run reads them so the report can say so. Titles copied from the run.
+    #[test]
+    fn a_step_title_names_the_server_it_used() {
+        for (title, want) in [
+            ("Called memory from seq", Some(("seq", false))),
+            ("Calling thread from seq", Some(("seq", false))),
+            ("Listed MCP tools for notion", Some(("notion", false))),
+            (
+                "Failed to list MCP tools for higgsfield",
+                Some(("higgsfield", false)),
+            ),
+            (
+                "Connecting to github-mcp-server...",
+                Some(("github-mcp-server", false)),
+            ),
+            (
+                "Waiting for auth for higgsfield",
+                Some(("higgsfield", true)),
+            ),
+            // Controls: the agent's own tools name no server.
+            ("Ran grep", None),
+            ("Read file", None),
+            ("Listed MCP tools", None),
+            ("Ran ls, find", None),
+        ] {
+            let got = step_server(title);
+            assert_eq!(got.as_ref().map(|(s, w)| (s.as_str(), *w)), want, "{title}");
+        }
+    }
+
+    /// Antigravity's ACP stream names Sequence's own MCP tools by their raw wire name and sends several updates for
+    /// one call. Every update carries the call id, reads as clean English, and never shows the internal call id.
+    #[test]
+    fn antigravity_mcp_steps_have_stable_ids_and_clean_english() {
+        let mut m = Mapper::default();
+        let mut t = ToolCall::new("call_13724465920472984", "Run mcp_seq_memory_query");
+        t.name = Some("mcp_seq_memory_query".into());
+        t.raw_input = Some(json!({"query": "tree"}));
+        let first = m.map(&SessionUpdate::ToolCall(t));
+        let mut f = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
+        f.raw_input = Some(json!({"query": "tree"}));
+        let middle = m.map(&SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "call_13724465920472984",
+            f,
+        )));
+        let done = m.map(&SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "call_13724465920472984",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        )));
+        for ev in [first, middle, done] {
+            let Some(AgentEvent::Step {
+                id, label, target, ..
+            }) = ev
+            else {
+                panic!("not a step: {ev:?}")
+            };
+            assert_eq!(id.as_deref(), Some("call_13724465920472984"));
+            assert_eq!(label, "Looked up memory");
+            assert_eq!(target, "tree");
+            assert!(
+                !target.contains("call_"),
+                "target leaks the internal id: {target}"
+            );
+        }
+
+        let mut m = Mapper::default();
+        let mut t = ToolCall::new("call_child", "Run mcp_seq_thread_child");
+        t.name = Some("mcp_seq_thread_child".into());
+        t.raw_input = Some(json!({"goal": "draw a tree"}));
+        let got = step(m.map(&SessionUpdate::ToolCall(t)));
+        assert_eq!(got.1, "Opened a sub-thread");
+        assert_eq!(got.2, "draw a tree");
+        assert!(
+            !got.2.contains("call_"),
+            "target leaks the internal id: {}",
+            got.2
+        );
+
+        let mut m = Mapper::default();
+        let mut inbox = ToolCall::new("ca", "mcp__seq__inbox");
+        inbox.name = Some("mcp__seq__inbox".into());
+        inbox.raw_input = Some(json!({}));
+        let inbox_step = step(m.map(&SessionUpdate::ToolCall(inbox)));
+        assert_eq!(inbox_step.1, "Checked inbox");
+        assert_eq!(inbox_step.2, "");
+
+        let mut mem = ToolCall::new("cb", "mcp__seq__memory");
+        mem.name = Some("mcp__seq__memory".into());
+        mem.raw_input = Some(json!({"action": "write", "key": "conform"}));
+        let mem_start = step(m.map(&SessionUpdate::ToolCall(mem)));
+        assert_eq!(
+            (mem_start.1.as_str(), mem_start.2.as_str()),
+            ("Remembered", "conform")
+        );
+        let mem_done = step(
+            m.map(&SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "cb",
+                ToolCallUpdateFields::new()
+                    .title("mcp__seq__memory")
+                    .status(ToolCallStatus::Completed),
+            ))),
+        );
+        assert_eq!(
+            (mem_done.1.as_str(), mem_done.2.as_str()),
+            ("Remembered", "conform")
+        );
+    }
+
+    #[test]
+    fn other_tools_named_computer_and_the_other_harness_tools_are_unchanged() {
+        let mut m = Mapper::default();
+        // Another server's `computer`, with no arguments of ours and no seq: a plain tool.
+        let got = step(m.map(&call(
+            "computer (other MCP Server)",
+            None,
+            Some(json!({"q": 1})),
+        )));
+        assert_eq!(got.0, StepKind::Tool);
+        assert_eq!(got.1, "computer (other MCP Server)");
+        // An action word without any of the computer tool's arguments is not enough.
+        let got = step(m.map(&call("Run", None, Some(json!({"action": "click"})))));
+        assert_eq!(got.0, StepKind::Tool);
+        // The harness show tool is still "Showed ..." as a tool.
+        let got = step(m.map(&call(
+            "show (seq MCP Server)",
+            None,
+            Some(json!({"kind": "links", "data": {"title": "Docs"}})),
+        )));
+        assert_eq!((got.0, got.1.as_str()), (StepKind::Tool, "Showed links"));
+    }
+    /// Nov 27 walk: Antigravity can announce a call bare and send its title only in a later update with no status.
+    /// The row takes the late title, never a blank or the internal call id; empty thought chunks make no event.
+    #[test]
+    fn a_late_title_names_a_bare_call_and_empty_thoughts_are_dropped() {
+        let mut m = Mapper::default();
+        let bare = step(m.map(&call("", None, None)));
+        assert_eq!(bare.1, "Used a tool");
+        let mut f = ToolCallUpdateFields::new().title("Run mcp_seq_settings_read");
+        f.raw_input = Some(json!({}));
+        let late = step(m.map(&SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("t1", f))));
+        assert_eq!(late.1, "Read the settings");
+        let done = step(m.map(&SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "t1",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        ))));
+        assert_eq!(done.1, "Read the settings");
+        for empty in ["", "  \n "] {
+            assert!(m
+                .map(&SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+                    ContentBlock::Text(TextContent::new(empty),)
+                )))
+                .is_none());
+        }
+
+        assert_eq!(
+            permission_tool("Run mcp_seq_thread_child", "other"),
+            "mcp__seq__thread_child"
+        );
+        // The browser tools are the harness's own: their CLI check is judged as the harness call, which asks itself.
+        assert_eq!(
+            permission_tool("Run mcp_seq_browser_click", "other"),
+            "mcp__seq__browser_click"
+        );
+        assert_eq!(
+            permission_tool("deploy the site", "other"),
+            "deploy the site"
+        );
+        assert_eq!(permission_tool("", "other"), "action");
+        assert_ne!(permission_tool("", "other"), "other");
+    }
+}

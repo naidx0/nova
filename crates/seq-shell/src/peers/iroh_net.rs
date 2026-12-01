@@ -1,0 +1,192 @@
+//! The app's network (feature `peers`): `seq_peer::iroh::IrohNode`, one endpoint per machine keyed by the machine key.
+//! QUIC with hole punching; n0's public relays only so two machines can meet (or the team's own, or none); no DNS
+//! lookup and no LAN discovery unless the person turns them on; strangers closed at the handshake. Every frame the
+//! glue sends is sealed for its one recipient before it gets here (iroh only moves ciphertext).
+use super::machine::{PeersSettings, RelaysSetting, R};
+use super::net::{CodeOpen, Net, NetStats, PeerLinkView, RedeemCall, RedeemPoll};
+use seq_peer::code::Code;
+use seq_peer::codes::RedeemStep;
+use seq_peer::id::{Identity, KeyId};
+use seq_peer::iroh::{CodeHandle, IrohNode, IrohOptions, Redeeming, Relays};
+use seq_peer::transport::{LinkStatus, PeerAddr, Transport, Wake};
+
+pub struct IrohNet {
+    node: IrohNode,
+    relays_on: bool,
+}
+
+/// The endpoint's options from the person's settings: the most private that still works unless they chose more.
+pub fn options(s: &PeersSettings) -> IrohOptions {
+    IrohOptions {
+        relays: match &s.relays {
+            RelaysSetting::Public => Relays::Public,
+            RelaysSetting::Off => Relays::Off,
+            RelaysSetting::Custom(v) => Relays::Custom(v.clone()),
+        },
+        lan_discovery: s.lan_discovery,
+        dns_discovery: s.dns_discovery,
+        accept_strangers: false,
+        port_mapping: s.port_mapping,
+        ..IrohOptions::default()
+    }
+}
+
+impl IrohNet {
+    pub fn start(id: &Identity, s: &PeersSettings) -> R<IrohNet> {
+        s.check()?;
+        IrohNet::with_options(id, options(s))
+    }
+
+    /// An endpoint with these options (tests: bound to 127.0.0.1, relays off).
+    pub fn with_options(id: &Identity, o: IrohOptions) -> R<IrohNet> {
+        let relays_on = !o.relays.list().is_empty();
+        Ok(IrohNet {
+            node: IrohNode::start(id, o)?,
+            relays_on,
+        })
+    }
+}
+
+struct Open(CodeHandle);
+impl CodeOpen for Open {
+    fn rendezvous(&self) -> KeyId {
+        self.0.rendezvous()
+    }
+}
+
+struct Asking(Redeeming);
+impl RedeemPoll for Asking {
+    fn poll(&mut self) -> Option<Result<seq_peer::codes::RedeemReply, String>> {
+        self.0.poll().cloned()
+    }
+}
+
+impl Net for IrohNet {
+    fn key(&self) -> KeyId {
+        self.node.key()
+    }
+    fn status(&self) -> LinkStatus {
+        self.node.status()
+    }
+    fn wake(&self) -> Option<Wake> {
+        Some(self.node.wake())
+    }
+    fn addr(&self) -> Option<PeerAddr> {
+        self.node.addr()
+    }
+    fn relay_hint(&self) -> u8 {
+        self.node.relay_hint()
+    }
+    fn relays_on(&self) -> bool {
+        self.relays_on
+    }
+    fn channel(&self, name: &str) -> R<Box<dyn Transport>> {
+        Ok(Box::new(self.node.channel(name)?))
+    }
+    fn allow(&self, k: KeyId) {
+        self.node.allow(k)
+    }
+    fn forbid(&self, k: &KeyId) {
+        self.node.forbid(k)
+    }
+    fn is_allowed(&self, k: &KeyId) -> bool {
+        self.node.is_allowed(k)
+    }
+    fn add_addr(&self, k: KeyId, a: PeerAddr) {
+        self.node.add_addr(k, a)
+    }
+    fn keep(&self, k: KeyId) {
+        self.node.keep(k)
+    }
+    fn unkeep(&self, k: &KeyId) {
+        self.node.unkeep(k)
+    }
+    fn restrict(&self, name: &str, keys: Vec<KeyId>) {
+        self.node.restrict(name, keys)
+    }
+    fn open_code(&self, code: &Code) -> Box<dyn CodeOpen> {
+        Box::new(Open(self.node.open_code(code)))
+    }
+    fn next_redeem(&self) -> Option<RedeemCall> {
+        let call = self.node.next_redeem()?;
+        let (rendezvous, from, step) = (call.rendezvous, call.from, call.step.clone());
+        Some(RedeemCall {
+            rendezvous,
+            from,
+            step,
+            answer: Box::new(move |r| call.answer(r)),
+        })
+    }
+    fn redeem(
+        &self,
+        code: &Code,
+        hint: Option<PeerAddr>,
+        step: &RedeemStep,
+    ) -> Box<dyn RedeemPoll> {
+        Box::new(Asking(self.node.redeem(code, hint, step)))
+    }
+    fn relay_list(&self) -> Vec<seq_peer::transport::RelayHealth> {
+        self.node.relays()
+    }
+    fn peers(&self) -> Vec<PeerLinkView> {
+        self.node
+            .peers()
+            .into_iter()
+            .map(|p| PeerLinkView {
+                key: p.key,
+                direct: p.direct,
+                rung: p.rung,
+                connections: p.connections,
+            })
+            .collect()
+    }
+    fn last_error(&self) -> Option<String> {
+        self.node.last_error()
+    }
+    fn mapping(&self) -> serde_json::Value {
+        match self.node.mapping() {
+            Some(m) => serde_json::json!({
+                "external": m.external.map(|e| e.to_string()),
+                "last_error": m.last_error,
+            }),
+            None => serde_json::Value::Null,
+        }
+    }
+    fn stats(&self) -> NetStats {
+        let s = self.node.stats();
+        NetStats {
+            frames_in: s.frames_in,
+            frames_out: s.frames_out,
+            dropped_in: s.dropped_in,
+            refused: s.refused,
+            dials: s.dials,
+            dial_failures: s.dial_failures,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_options_are_the_most_private_that_still_connect_friends() {
+        let o = options(&PeersSettings::default());
+        assert_eq!(o.relays, Relays::Public);
+        assert!(!o.lan_discovery && !o.dns_discovery && !o.accept_strangers);
+        assert!(
+            !o.port_mapping,
+            "no port is mapped unless the person turns it on"
+        );
+        let on = options(&PeersSettings {
+            port_mapping: true,
+            ..PeersSettings::default()
+        });
+        assert!(on.port_mapping && !on.accept_strangers);
+        let off = options(&PeersSettings {
+            relays: RelaysSetting::Off,
+            ..PeersSettings::default()
+        });
+        assert_eq!(off.relays, Relays::Off);
+    }
+}

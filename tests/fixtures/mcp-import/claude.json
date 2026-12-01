@@ -1,0 +1,18 @@
+{
+  "numStartups": 3,
+  "oauthAccount": { "emailAddress": "dev@example.com" },
+  "mcpServers": {
+    "github": { "type": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_PLANTED0000secret" } },
+    "linear": { "type": "http", "url": "https://mcp.linear.app/mcp", "headers": { "Authorization": "Bearer ${LINEAR_KEY}" } },
+    "old-sse": { "type": "sse", "url": "https://example.com/sse" }
+  },
+  "projects": {
+    "C:/work/site": {
+      "allowedTools": [],
+      "mcpServers": {
+        "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] },
+        "notion": { "command": "npx", "args": ["-y", "@notionhq/notion-mcp-server"], "env": { "NOTION_TOKEN": "${NOTION_TOKEN}" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,594 @@
+{
+  "family": "Hugeicons, stroke rounded (free set, MIT)",
+  "package": "@hugeicons/core-free-icons 4.4.0",
+  "grid": 24,
+  "stroke": 1.5,
+  "sizes": [
+    16,
+    18,
+    20,
+    24
+  ],
+  "groups": [
+    {
+      "name": "Navigate",
+      "icons": [
+        {
+          "name": "home",
+          "hugeicons": "Home09Icon"
+        },
+        {
+          "name": "search",
+          "hugeicons": "Search01Icon"
+        },
+        {
+          "name": "inbox",
+          "hugeicons": "InboxIcon"
+        },
+        {
+          "name": "bell",
+          "hugeicons": "Notification01Icon"
+        },
+        {
+          "name": "hashtag",
+          "hugeicons": "HashtagIcon"
+        },
+        {
+          "name": "at-sign",
+          "hugeicons": "AtIcon"
+        },
+        {
+          "name": "users",
+          "hugeicons": "UserGroupIcon"
+        },
+        {
+          "name": "pilots",
+          "hugeicons": "BotIcon"
+        },
+        {
+          "name": "mission-control",
+          "hugeicons": "KanbanIcon"
+        },
+        {
+          "name": "folder",
+          "hugeicons": "Folder01Icon"
+        },
+        {
+          "name": "folder-open",
+          "hugeicons": "FolderOpenIcon"
+        },
+        {
+          "name": "layers",
+          "hugeicons": "Layers01Icon"
+        },
+        {
+          "name": "settings",
+          "hugeicons": "Settings02Icon"
+        },
+        {
+          "name": "sidebar",
+          "hugeicons": "SidebarLeftIcon"
+        },
+        {
+          "name": "panel-right",
+          "hugeicons": "PanelRightIcon"
+        },
+        {
+          "name": "more-horizontal",
+          "hugeicons": "MoreHorizontalIcon"
+        },
+        {
+          "name": "chevron-down",
+          "hugeicons": "ArrowDown01Icon"
+        },
+        {
+          "name": "chevron-right",
+          "hugeicons": "ArrowRight01Icon"
+        },
+        {
+          "name": "arrow-right",
+          "hugeicons": "ArrowRight02Icon"
+        },
+        {
+          "name": "external-link",
+          "hugeicons": "LinkSquare02Icon"
+        }
+      ]
+    },
+    {
+      "name": "Write and act",
+      "icons": [
+        {
+          "name": "plus",
+          "hugeicons": "PlusSignIcon"
+        },
+        {
+          "name": "pencil",
+          "hugeicons": "PencilEdit02Icon"
+        },
+        {
+          "name": "paperclip",
+          "hugeicons": "Attachment01Icon"
+        },
+        {
+          "name": "mic",
+          "hugeicons": "Mic01Icon"
+        },
+        {
+          "name": "arrow-up",
+          "hugeicons": "ArrowUp02Icon"
+        },
+        {
+          "name": "image",
+          "hugeicons": "Image01Icon"
+        },
+        {
+          "name": "link",
+          "hugeicons": "Link01Icon"
+        },
+        {
+          "name": "copy",
+          "hugeicons": "Copy01Icon"
+        },
+        {
+          "name": "download",
+          "hugeicons": "Download04Icon"
+        },
+        {
+          "name": "upload",
+          "hugeicons": "Upload04Icon"
+        },
+        {
+          "name": "share",
+          "hugeicons": "Share08Icon"
+        },
+        {
+          "name": "trash",
+          "hugeicons": "Delete02Icon"
+        },
+        {
+          "name": "pin",
+          "hugeicons": "Pin02Icon"
+        },
+        {
+          "name": "star",
+          "hugeicons": "StarIcon"
+        },
+        {
+          "name": "crown",
+          "hugeicons": "CrownIcon"
+        },
+        {
+          "name": "filter",
+          "hugeicons": "FilterHorizontalIcon"
+        },
+        {
+          "name": "message",
+          "hugeicons": "Message01Icon"
+        },
+        {
+          "name": "chat",
+          "hugeicons": "BubbleChatIcon"
+        },
+        {
+          "name": "mail",
+          "hugeicons": "Mail01Icon"
+        },
+        {
+          "name": "file-text",
+          "hugeicons": "File02Icon"
+        },
+        {
+          "name": "file-code",
+          "hugeicons": "FileCodeIcon"
+        }
+      ]
+    },
+    {
+      "name": "Git",
+      "icons": [
+        {
+          "name": "git-branch",
+          "hugeicons": "GitBranchIcon"
+        },
+        {
+          "name": "git-commit",
+          "hugeicons": "GitCommitIcon"
+        },
+        {
+          "name": "git-merge",
+          "hugeicons": "GitMergeIcon"
+        },
+        {
+          "name": "git-pull-request",
+          "hugeicons": "GitPullRequestIcon"
+        },
+        {
+          "name": "pr-draft",
+          "hugeicons": "GitPullRequestDraftIcon"
+        },
+        {
+          "name": "pr-closed",
+          "hugeicons": "GitPullRequestClosedIcon"
+        },
+        {
+          "name": "git-fork",
+          "hugeicons": "GitForkIcon"
+        },
+        {
+          "name": "git-compare",
+          "hugeicons": "GitCompareIcon"
+        },
+        {
+          "name": "diff",
+          "hugeicons": "DiffIcon"
+        },
+        {
+          "name": "merge-conflict",
+          "hugeicons": "GitMergeConflictIcon"
+        },
+        {
+          "name": "code",
+          "hugeicons": "SourceCodeIcon"
+        },
+        {
+          "name": "package",
+          "hugeicons": "PackageIcon"
+        },
+        {
+          "name": "test",
+          "hugeicons": "TestTube01Icon"
+        },
+        {
+          "name": "deploy",
+          "hugeicons": "Rocket01Icon"
+        },
+        {
+          "name": "github",
+          "hugeicons": "GithubIcon"
+        },
+        {
+          "name": "ticket",
+          "hugeicons": "Ticket01Icon"
+        }
+      ]
+    },
+    {
+      "name": "Devices",
+      "icons": [
+        {
+          "name": "laptop",
+          "hugeicons": "LaptopIcon"
+        },
+        {
+          "name": "laptop-code",
+          "hugeicons": "LaptopProgrammingIcon"
+        },
+        {
+          "name": "monitor",
+          "hugeicons": "ComputerIcon"
+        },
+        {
+          "name": "phone",
+          "hugeicons": "SmartPhone01Icon"
+        },
+        {
+          "name": "tablet",
+          "hugeicons": "Tablet01Icon"
+        },
+        {
+          "name": "watch",
+          "hugeicons": "Watch01Icon"
+        },
+        {
+          "name": "server",
+          "hugeicons": "ServerStack01Icon"
+        },
+        {
+          "name": "cloud",
+          "hugeicons": "CloudIcon"
+        },
+        {
+          "name": "cloud-computer",
+          "hugeicons": "ComputerCloudIcon"
+        },
+        {
+          "name": "cpu",
+          "hugeicons": "CpuIcon"
+        },
+        {
+          "name": "hard-drive",
+          "hugeicons": "HardDriveIcon"
+        },
+        {
+          "name": "database",
+          "hugeicons": "DatabaseIcon"
+        },
+        {
+          "name": "wifi",
+          "hugeicons": "Wifi01Icon"
+        },
+        {
+          "name": "wifi-off",
+          "hugeicons": "WifiOff01Icon"
+        },
+        {
+          "name": "keyboard",
+          "hugeicons": "KeyboardIcon"
+        },
+        {
+          "name": "browser",
+          "hugeicons": "BrowserIcon"
+        }
+      ]
+    },
+    {
+      "name": "Approvals and access",
+      "icons": [
+        {
+          "name": "check",
+          "hugeicons": "Tick02Icon"
+        },
+        {
+          "name": "check-circle",
+          "hugeicons": "CheckmarkCircle02Icon"
+        },
+        {
+          "name": "approve",
+          "hugeicons": "ThumbsUpIcon"
+        },
+        {
+          "name": "decline",
+          "hugeicons": "ThumbsDownIcon"
+        },
+        {
+          "name": "hand",
+          "hugeicons": "Hold01Icon"
+        },
+        {
+          "name": "user-check",
+          "hugeicons": "UserCheck01Icon"
+        },
+        {
+          "name": "shield",
+          "hugeicons": "Shield01Icon"
+        },
+        {
+          "name": "shield-check",
+          "hugeicons": "SecurityCheckIcon"
+        },
+        {
+          "name": "lock",
+          "hugeicons": "LockIcon"
+        },
+        {
+          "name": "unlock",
+          "hugeicons": "LockOpenIcon"
+        },
+        {
+          "name": "key",
+          "hugeicons": "Key01Icon"
+        },
+        {
+          "name": "fingerprint",
+          "hugeicons": "FingerPrintIcon"
+        },
+        {
+          "name": "eye",
+          "hugeicons": "ViewIcon"
+        },
+        {
+          "name": "eye-off",
+          "hugeicons": "ViewOffSlashIcon"
+        },
+        {
+          "name": "signature",
+          "hugeicons": "SignatureIcon"
+        },
+        {
+          "name": "receipt",
+          "hugeicons": "ReceiptTextIcon"
+        }
+      ]
+    },
+    {
+      "name": "Trouble",
+      "icons": [
+        {
+          "name": "alert-triangle",
+          "hugeicons": "Alert02Icon"
+        },
+        {
+          "name": "alert-circle",
+          "hugeicons": "AlertCircleIcon"
+        },
+        {
+          "name": "x",
+          "hugeicons": "Cancel01Icon"
+        },
+        {
+          "name": "x-circle",
+          "hugeicons": "CancelCircleIcon"
+        },
+        {
+          "name": "blocked",
+          "hugeicons": "UnavailableIcon"
+        },
+        {
+          "name": "bug",
+          "hugeicons": "Bug01Icon"
+        },
+        {
+          "name": "shield-alert",
+          "hugeicons": "SecurityWarningIcon"
+        },
+        {
+          "name": "server-down",
+          "hugeicons": "ServerCrashIcon"
+        },
+        {
+          "name": "clock-alert",
+          "hugeicons": "ClockAlertIcon"
+        },
+        {
+          "name": "info",
+          "hugeicons": "InformationCircleIcon"
+        },
+        {
+          "name": "help",
+          "hugeicons": "HelpCircleIcon"
+        },
+        {
+          "name": "flag",
+          "hugeicons": "Flag01Icon"
+        },
+        {
+          "name": "undo",
+          "hugeicons": "Undo02Icon"
+        },
+        {
+          "name": "stop",
+          "hugeicons": "StopIcon"
+        }
+      ]
+    },
+    {
+      "name": "Tool calls and runs",
+      "icons": [
+        {
+          "name": "wrench",
+          "hugeicons": "Wrench01Icon"
+        },
+        {
+          "name": "terminal",
+          "hugeicons": "ComputerTerminal01Icon"
+        },
+        {
+          "name": "mcp",
+          "hugeicons": "McpServerIcon"
+        },
+        {
+          "name": "plug",
+          "hugeicons": "Plug01Icon"
+        },
+        {
+          "name": "webhook",
+          "hugeicons": "WebhookIcon"
+        },
+        {
+          "name": "function",
+          "hugeicons": "FunctionIcon"
+        },
+        {
+          "name": "braces",
+          "hugeicons": "BracesIcon"
+        },
+        {
+          "name": "globe",
+          "hugeicons": "GlobalIcon"
+        },
+        {
+          "name": "pointer",
+          "hugeicons": "Cursor01Icon"
+        },
+        {
+          "name": "sandbox",
+          "hugeicons": "CubeIcon"
+        },
+        {
+          "name": "puzzle",
+          "hugeicons": "PuzzleIcon"
+        },
+        {
+          "name": "workflow",
+          "hugeicons": "WorkflowSquare03Icon"
+        },
+        {
+          "name": "queue",
+          "hugeicons": "Queue01Icon"
+        },
+        {
+          "name": "zap",
+          "hugeicons": "FlashIcon"
+        },
+        {
+          "name": "play",
+          "hugeicons": "PlayIcon"
+        },
+        {
+          "name": "pause",
+          "hugeicons": "PauseIcon"
+        },
+        {
+          "name": "refresh",
+          "hugeicons": "RefreshIcon"
+        },
+        {
+          "name": "loading",
+          "hugeicons": "Loading03Icon"
+        },
+        {
+          "name": "spark",
+          "hugeicons": "SparklesIcon"
+        }
+      ]
+    },
+    {
+      "name": "Time, money, mode",
+      "icons": [
+        {
+          "name": "clock",
+          "hugeicons": "Clock01Icon"
+        },
+        {
+          "name": "timer",
+          "hugeicons": "Timer01Icon"
+        },
+        {
+          "name": "calendar",
+          "hugeicons": "Calendar03Icon"
+        },
+        {
+          "name": "hourglass",
+          "hugeicons": "HourglassIcon"
+        },
+        {
+          "name": "repeat",
+          "hugeicons": "RepeatIcon"
+        },
+        {
+          "name": "gauge",
+          "hugeicons": "DashboardSpeed01Icon"
+        },
+        {
+          "name": "bar-chart",
+          "hugeicons": "ChartHistogramIcon"
+        },
+        {
+          "name": "wallet",
+          "hugeicons": "Wallet01Icon"
+        },
+        {
+          "name": "coins",
+          "hugeicons": "Coins01Icon"
+        },
+        {
+          "name": "credit-card",
+          "hugeicons": "CreditCardIcon"
+        },
+        {
+          "name": "sun",
+          "hugeicons": "Sun03Icon"
+        },
+        {
+          "name": "moon",
+          "hugeicons": "Moon02Icon"
+        },
+        {
+          "name": "monitor-mode",
+          "hugeicons": "ComputerPhoneSyncIcon"
+        }
+      ]
+    }
+  ]
+}

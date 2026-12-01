@@ -1,0 +1,22 @@
+{
+  "setup": "sh scripts/setup-dev.sh",
+  "build": {
+    "seqd": "cargo build --release -p sequence-daemon",
+    "app": "cargo build --release --manifest-path native/Cargo.toml -p sequence"
+  },
+  "test": {
+    "one_package": "node scripts/verify.mjs test <package> [names]",
+    "workspace": "cargo test --workspace",
+    "guards": "crates/seq-guards/tests/tos_lint.rs"
+  },
+  "gate": {
+    "touched": "node scripts/verify.mjs touched --base \"$(git merge-base HEAD origin/main)\" --defer-big",
+    "preflight": "node scripts/verify.mjs preflight --base \"$(git merge-base HEAD origin/main)\"",
+    "slot": "node scripts/verify.mjs slot -- <cmd>",
+    "policy": "docs/VERIFICATION.md"
+  },
+  "footprint": {
+    "seqd": "node scripts/check-footprint.mjs",
+    "app": "node scripts/check-footprint.mjs --app"
+  }
+}

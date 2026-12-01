@@ -1,0 +1,4 @@
+# Incremental builds for the native workspace: one-line edits rebuild 30 to 47 % faster
+# (docs/redesign/research/PERFORMANCE.md 6.2). Cargo reads this when run from native/.
+[build]
+incremental = true

@@ -1,0 +1,98 @@
+# The native front end (GPUI). Its own workspace, so the backend gates never compile GPUI.
+[workspace]
+resolver = "2"
+members = ["kit", "shell", "scenes", "app", "surfaces", "data"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+# gpui-pre 0.3.11 is a crates.io snapshot of zed@f816e1f (the spike's gpui-kit 0.9.0 pins it);
+# depending on it directly skips gpui-kit's component layers we do not use.
+gpui = { package = "gpui-pre", version = "=0.3.11", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", default-features = false, features = ["runtime_shaders"] }
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+nova-kit = { path = "kit" }
+nova-shell = { path = "shell" }
+nova-scenes = { path = "scenes" }
+nova-surfaces = { path = "surfaces" }
+nova-data = { path = "data" }
+
+# GPUI's Windows platform with frames on demand: the vsync thread wakes the UI thread only for a frame
+# some view asked for (idle CPU 1.7 % to 0.08 % of one core). Drop when upstream has it: vendor/README.md.
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
+# macOS: the Metal renderer and the AppKit platform enable every `image` codec upstream; the vendored
+# copies trim it to gpui-pre's set (ticket 1059, vendor/README.md).
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+# Windows: the file watcher's loop waits on its own semaphore instead of waking every 100 ms (vendor/README.md).
+notify = { path = "vendor/notify" }
+
+[profile.release]
+# Speed over size (Max, Nov 24 2026: "lean" is idle cost and speed, not binary size). The app's own
+# crates and the frame hot path below build at level 3: headless settings_fps (26 pages, 3
+# interleaved rounds, macOS arm64) cut first-frame median 3.28 -> 2.58 ms (-21%), fade 1.10 -> 0.92 ms
+# (-16%), scroll 1.11 -> 0.89 ms (-20%); macOS arm64 app 26.5 MB (report-only).
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Off-frame third-party dependencies (the back end, TLS, HTTP, image codecs, the terminal) stay at
+# "z"; the frame hot path (GPUI, layout in taffy, the atlas in etagere) builds at 3 alongside the app.
+[profile.release.package."*"]
+opt-level = "z"
+[profile.release.package.gpui-pre]
+opt-level = 3
+[profile.release.package.gpui-pre-windows]
+opt-level = 3
+[profile.release.package.gpui-pre-platform]
+opt-level = 3
+[profile.release.package.gpui-pre-scheduler]
+opt-level = 3
+[profile.release.package.gpui-pre-sum-tree]
+opt-level = 3
+[profile.release.package.gpui-pre-collections]
+opt-level = 3
+[profile.release.package.gpui-pre-macos]
+opt-level = 3
+[profile.release.package.gpui-pre-apple]
+opt-level = 3
+[profile.release.package.gpui-pre-util]
+opt-level = 3
+[profile.release.package.taffy]
+opt-level = 3
+[profile.release.package.etagere]
+opt-level = 3
+
+# Scene renders (`--features shot`): optimised without the release link's fat LTO, so a render build
+# after an edit takes seconds and `--scenes all` runs about ten times faster than a debug build
+# (docs/redesign/research/PERFORMANCE.md 6.1). `cargo build --profile render -p sequence --features shot`.
+[profile.render]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies carry no debug info (as in the root workspace): nobody steps through GPUI or the windows crate, and
+# their line tables were most of the debug data the linker reads for every test binary (factory-status/BUILDSPEED.md,
+# change 2).
+# The kit's own tests and every scene that draws a Pilot's mark run the kit's geometry (marks, layout maths) millions of
+# times; at level 0 the kit's tests took 40.9 s and its slowest one 104 s of every gate that touched the kit (13 of 30
+# Mac gates on Nov 24). Level 1 runs them in 6.1 s; a kit edit rebuilds in 13 s against 12 (Nov 24 2026, macOS arm64).
+[profile.dev.package.nova-kit]
+opt-level = 1
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1

@@ -1,0 +1,73 @@
+// A tiny fake MCP stdio server for the connector tests (crates/core/tests/connectors_probe.rs, seqd connector-run).
+// Usage: node server.mjs [--tools N] [--pages P] [--pidfile PATH] [--silent]
+//   --tools N    serve N tools (tool_0 .. tool_{N-1}); default 3
+//   --pages P    split tools/list into P pages (nextCursor)
+//   --pidfile F  start a grandchild that sleeps, and write "<own pid> <grandchild pid>" to F (the tree-kill check)
+//   --silent     never answer (the timeout check)
+// tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text.
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const argv = process.argv.slice(2);
+const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+const n = Number(opt("--tools", "3"));
+const pages = Math.max(1, Number(opt("--pages", "1")));
+const pidfile = opt("--pidfile", "");
+const silent = argv.includes("--silent");
+
+if (pidfile) {
+  const g = spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: "ignore" });
+  writeFileSync(pidfile, `${process.pid} ${g.pid}`);
+}
+
+const tools = Array.from({ length: n }, (_, i) => ({ name: `tool_${i}`, description: `Fake tool ${i}`, inputSchema: { type: "object" } }));
+const per = Math.ceil(n / pages) || 1;
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+
+// --http: a streamable HTTP server on a free port instead (prints "PORT <n>" first). initialize answers JSON with a
+// session id, every other request answers as an event stream; it checks that requests after initialize carry the
+// session id and, with FAKE_HEADER set, that header's value.
+if (argv.includes("--http")) {
+  const { createServer } = await import("node:http");
+  const want = process.env.FAKE_HEADER ?? "";
+  createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const m = JSON.parse(body || "{}");
+      if (want && req.headers[want.toLowerCase()] === undefined) { res.writeHead(401); res.end(); return; }
+      if (m.id === undefined) { res.writeHead(202); res.end(); return; }
+      if (m.method === "initialize") {
+        res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s-1" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { serverInfo: { name: "fake-http" } } }));
+        return;
+      }
+      if (req.headers["mcp-session-id"] !== "s-1") { res.writeHead(400); res.end(); return; }
+      const result = m.method === "tools/list" ? { tools } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${req.headers[want.toLowerCase()] ?? ""}` }] };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n\n`);
+    });
+  }).listen(0, "127.0.0.1", function () { process.stdout.write(`PORT ${this.address().port}\n`); });
+}
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (silent || argv.includes("--http")) return;
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (m.id === undefined) return;
+  if (m.method === "initialize") {
+    send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
+  } else if (m.method === "tools/list") {
+    const start = Number(m.params?.cursor ?? "0");
+    const page = tools.slice(start, start + per);
+    const result = { tools: page };
+    if (start + per < n) result.nextCursor = String(start + per);
+    send({ jsonrpc: "2.0", id: m.id, result });
+  } else if (m.method === "tools/call") {
+    const text = `called ${m.params?.name} with ${JSON.stringify(m.params?.arguments ?? {})}; secret=${process.env.FAKE_SECRET ?? ""}`;
+    send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text }] } });
+  } else {
+    send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "method not found" } });
+  }
+});

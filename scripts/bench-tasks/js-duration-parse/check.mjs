@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import path from "node:path";
+const { parseDuration } = createRequire(path.join(process.cwd(), "x.js"))("./duration.js");
+assert.equal(parseDuration("1h30m15s"), 5415);
+assert.equal(parseDuration("45m"), 2700);
+assert.equal(parseDuration("2h"), 7200);
+assert.equal(parseDuration("90s"), 90);
+assert.equal(parseDuration("10m5s"), 605);
+console.log("ok");

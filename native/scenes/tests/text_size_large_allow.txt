@@ -1,0 +1,20 @@
+# What the smallest window at Large still cuts that Default draws whole (walk r3 TX, text_size_safe's sweep).
+# Each block's reason is its first line; a fix that clears a line fails the sweep until the line is removed here.
+
+# Onboarding's provider list: the measure's line runs 1 px past its row; the Large shot (011) draws every line inside its row.
+011 onboarding-provider: clip onb-provider-line-3 past onb-provider-row-3
+011 onboarding-provider: overlap onb-provider-row-3 x onb-provider-line-3
+
+# A transcript scrolled to its foot: the last rows run under the composer and the new-messages pill, which float over them by design.
+115 chat-new-messages: overlap msg-name-10 x composer-site-launch-send
+115 chat-new-messages: overlap msg-name-10 x composer-site-launch-send-slot
+115 chat-new-messages: overlap msg-name-10 x composer-site-launch-text
+115 chat-new-messages: overlap msg-name-9 x new-messages-count-3
+115 chat-new-messages: overlap msg-mark-10 x composer-site-launch-add
+115 chat-new-messages: overlap msg-text-9 x new-messages-count-3
+115 chat-new-messages: overlap sel:msg-9.0 x new-messages-count-3
+
+# The PR pane's tabs: the test's text runs wider than the app's; the Large shot (201p) ends Reviews inside the pane.
+201p coding-pr: clip pr-sub-seg3 past pr-tabs
+201s coding-pr-changes-requested: clip pr-sub-seg3 past pr-tabs
+201u coding-pr-merged: clip pr-sub-seg3 past pr-tabs

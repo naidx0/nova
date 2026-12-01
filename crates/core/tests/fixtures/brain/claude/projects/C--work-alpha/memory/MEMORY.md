@@ -1,0 +1,2 @@
+- [Headline font](feedback_fonts.md): headlines use the Inter Display face
+- [Quiet hours](quiet_hours.md): no notifications after ten at night

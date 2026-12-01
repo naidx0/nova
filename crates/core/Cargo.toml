@@ -1,0 +1,61 @@
+[package]
+name = "sequence-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[[test]]
+name = "core_suite"
+path = "tests/suite.rs"
+
+[[test]]
+name = "brain_refused"
+path = "tests/brain_refused.rs"
+
+[[test]]
+name = "local_agent_live"
+path = "tests/local_agent_live.rs"
+
+[[test]]
+name = "rev1174"
+path = "tests/rev1174.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
+tokio.workspace = true
+jiff.workspace = true
+process-wrap = { version = "10", features = ["tokio1", "std"] }
+# SHA-256 of tool outputs for the proof record (proof.rs); already in the tree through seq-peer.
+sha2 = "0.10"
+
+[features]
+# Store::on_mem_ops, the device sync's nudge when the memory op log grows (rusqlite's hooks, no new crate). seq-sync
+# turns it on; seqd syncs nothing and stays without it (its 6 MiB budget, crates/seq-guards/tests/guards.rs).
+sync = ["rusqlite/hooks"]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[dev-dependencies]
+proptest = "1"
+# The prompt-budget test (tests/prompt_budget.rs) lists the seq MCP server's tools through seq-mcp; the dependency
+# direction stays one way (seq-mcp already builds on this crate; a dev edge never links it into the library).
+seq-mcp = { path = "../seq-mcp" }
+async-trait = "0.1.92"
+# Test keys for the signed memory snapshots (memlayers/snapshot/tests.rs); the key type seq-peer already uses.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+tempfile = "3"
+# The op log hook's own test (memlayers/tests.rs).
+rusqlite = { workspace = true, features = ["hooks"] }
+# A paused clock (`start_paused`, `tokio::time::advance`) for the timing tests in approval.rs: they must not depend on machine load.
+tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Win32_System_WindowsProgramming: QueryThreadCycleTime, the recall eval's thread CPU time (tests/memory_recall_eval.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }

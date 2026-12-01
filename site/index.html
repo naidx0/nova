@@ -1,37 +1,41 @@
 <!doctype html>
-<html lang="en" class="lt">
+<html lang="en" data-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sequence — all your favorite harness pieces in one app</title>
-    <meta
-      name="description"
-      content="A desktop app that puts any model and any agent (Claude Code, Codex or a local model) beside a whiteboard and a live map of your code. Long tasks, small local helper models, and notes it learns from failed runs."
-    />
-    <meta name="color-scheme" content="light" />
+    <title>Sequence Nova: good company</title>
+    <meta name="description" content="Nova is where people and AI Pilots work in one conversation. Every Pilot carries a badge, every sign-off leaves a mark, every run leaves a receipt." />
     <meta name="theme-color" content="#ffffff" />
-    <!-- No flash before the stylesheet lands: the page ground is white. -->
-    <style>html.lt{background:#fff;color-scheme:light}</style>
-    <!-- The two Inter cuts above the fold, fetched with the HTML so the swap lands before first paint where it can. -->
-    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2" />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- No flash before the stylesheet lands: the page starts on its own sky, day or night. -->
+    <script>document.documentElement.dataset.mode=(/[?&]mode=(dark|light)/.exec(location.search)||[])[1]||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
+    <style>html{background:#bfe1ff}html[data-mode=dark]{background:#0c0c0c}</style>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/funnel-display-latin-wght-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/inter-tight-latin-wght-normal.woff2" />
+    <!-- One sky is fetched: the day's or the night's, and the small one on a phone. -->
+    <link rel="preload" as="image" href="/brand/sky-day.jpg" media="(prefers-color-scheme: light) and (min-width: 761px)" />
+    <link rel="preload" as="image" href="/brand/sky-night.jpg" media="(prefers-color-scheme: dark) and (min-width: 761px)" />
+    <link rel="preload" as="image" href="/brand/sky-day-s.jpg" media="(prefers-color-scheme: light) and (max-width: 760px)" />
+    <link rel="preload" as="image" href="/brand/sky-night-s.jpg" media="(prefers-color-scheme: dark) and (max-width: 760px)" />
+    <link rel="icon" href="/brand/nova-icon-day.svg" type="image/svg+xml" />
+    <link rel="icon" href="/brand/nova-icon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/brand/nova-icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="canonical" href="https://www.trysequence.app/" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Sequence — all your favorite harness pieces in one app" />
-    <meta
-      property="og:description"
-      content="A desktop app that puts any model and any agent (Claude Code, Codex or a local model) beside a whiteboard and a live map of your code. Long tasks, small local helper models, and notes it learns from failed runs."
-    />
-    <meta property="og:url" content="https://trysequence.app/" />
-    <meta property="og:image" content="https://trysequence.app/og/sequence.png" />
+    <meta property="og:site_name" content="Nova" />
+    <meta property="og:title" content="Sequence Nova: good company" />
+    <meta property="og:description" content="People and AI Pilots, working in one conversation. Every run leaves a receipt." />
+    <meta property="og:url" content="https://www.trysequence.app/" />
+    <meta property="og:image" content="https://www.trysequence.app/brand/og-nova.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:alt" content="Sequence: all your favorite harness pieces in one app, beside the app's architecture map" />
+    <meta property="og:image:alt" content="A company you can talk to. People and AI Pilots, working in one conversation. The Nova wordmark above, twelve Pilots standing below, on a blue sky." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Sequence — all your favorite harness pieces in one app" />
-    <meta name="twitter:description" content="Any model, any agent, a whiteboard and a live map of your code. On your computer." />
-    <meta name="twitter:image" content="https://trysequence.app/og/sequence.png" />
+    <meta name="twitter:title" content="Sequence Nova: good company" />
+    <meta name="twitter:description" content="People and AI Pilots, working in one conversation. Every run leaves a receipt." />
+    <meta name="twitter:image" content="https://www.trysequence.app/brand/og-nova.png" />
+    <meta name="twitter:image:alt" content="A company you can talk to. People and AI Pilots, working in one conversation. The Nova wordmark above, twelve Pilots standing below, on a blue sky." />
   </head>
   <body>
     <div id="root"></div>

@@ -1,174 +1,194 @@
-# PR CI — subset of docs/release-gate.md
-# Full three gates (real-repo scale, human-usability, desktop smoke) stay local / orchestrator.
-# Desktop suites are not required here (needs Electron binary). Analyzer is required again
-# (terminal.test hang cleared; suite finishes under the package test script with
-# isolate-user-store).
-# @sequence/web2 vitest IS required (correctness job). The old "web vitest informational /
-# ProductShell leftover" note is obsolete — packages/web was deleted 2026-08-20.
-#
-# Draft PRs skip the build job so bench drafts do not burn a runner every push.
-# Do not add `on.schedule` / `cron:` — tools/ci/no-cron.test.mjs fails the hygiene job.
-# Turn on GitHub → Settings → General → "Automatically delete head branches"
-# so merged mxcr/* refs do not pile up again.
-# Marketing site lives in site/ (Vite). Vercel Root Directory = site. Hygiene runs
-# tools/ci/site-links.test.mjs which builds site/dist when missing.
+# CI for Sequence Nova. Fake binaries only (tests/fixtures): no real claude, codex, gh login, account or network in tests.
+# The tiers (docs/WORKFLOW.md, "Test tiers"):
+#   T1  a pull request runs `verify touched` against the target branch, a push to main against the previous main: fmt,
+#       then only the checks the changed paths need (clippy and tests of the changed crates, the script tests that read the change).
+#   T2  the nightly schedule runs the whole suite (`verify all`: fmt, clippy, guards, script tests, every cargo test) on
+#       Windows, and the full Rust suite on Linux. Non-blocking: nothing waits on it.
+#   security on every event: cargo audit and npm audit --omit=dev on site/ (report all, fail on high or critical), a secret
+#       scan, the source guards (ToS, token reads, vault isolation, pinned actions) and no vendor CLI on PATH.
+# The product shell is the native GPUI app in native/ (built by native-macos.yml); the old shell was retired (ticket 230).
+name: ci
 
-name: CI
-
+# Owner, Oct 31 2026: no paid GitHub Actions. Nothing runs on push, pull request or a schedule; every tier runs locally
+# (verify touched before a push, verify all in the nightly factory routine, docs/WORKFLOW.md). Kept for a manual run only.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "nightly: the whole suite."
+        type: choice
+        options: [nightly]
+        default: nightly
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
 jobs:
-  hygiene:
-    name: Docs catalog + merge lanes + no cron
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # Mutants catalogue targets compiled analyzer output; dist/ is gitignored.
-      # `...` builds analyzer and every workspace dependency it imports.
-      - run: pnpm --filter @sequence/analyzer... build
-      - name: Hygiene tests
-        env:
-          MERGE_LANE_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node --import ./tools/test-guard/no-real-binaries.mjs --test tools/ci/*.test.mjs tools/release-smoke/test/*.test.mjs
-
-  correctness:
-    name: Build + package tests
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    # 40, not 25: with the 0.1.4 suites (analyzer ~3.7k tests, web2 ~5.4k) the
-    # job ran out of time inside the web2 step on 2026-10-10 after everything
-    # before it passed.
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
-      - name: Green package tests
-        run: |
-          pnpm --filter @sequence/schema test
-          pnpm --filter @sequence/acp test
-          pnpm --filter @sequence/export test
-          pnpm --filter @sequence/ink test
-          pnpm --filter @sequence/mcp test
-          pnpm --filter @sequence/gateway test
-
-      # The v2 app. Added 2026-08-20 — until now CI gated six engine packages and
-      # NOTHING gated the UI being built, so `packages/web2` could go red on main
-      # unnoticed. It is a separate step from the engine packages so a UI failure
-      # reads as a UI failure in the checks list.
-      #
-      # NOT included, deliberately, each for a stated reason:
-      #   @sequence/web     — v1, deleted on the owner's ruling; do not re-add.
-      #   e2e — Playwright needs a browser install step; the suite exists and runs
-      #     locally (`pnpm --filter @sequence/web2 test:e2e`).
-      - name: analyzer tests
-        run: pnpm --filter @sequence/analyzer test
-      - name: v2 app tests
-        run: pnpm --filter @sequence/web2 test
-      # Desktop suites are source-text and process tests; they need no Electron binary to run.
-      - name: desktop tests
-        run: pnpm --filter @sequence/desktop test
-      # Browser e2e on Linux only: the three suites below drive the built app in Chromium.
-      - name: Install Chromium for e2e
-        run: npx playwright install --with-deps chromium
-        working-directory: packages/web2
-      - name: e2e (multi-chat, cross-workspace, chat-only width)
-        run: node e2e/multi-chat.mjs && node e2e/cross-workspace.mjs && node e2e/g2-chat-only-width.mjs
-        working-directory: packages/web2
-
-  # The same package tests on Windows, where the owner's users are. No Windows-only skips on
-  # onboarding (tools/ci/no-win32-skip-onboarding.test.mjs). If this job passes 60 minutes,
-  # split the analyzer step by file rather than raising the timeout.
-  correctness-windows:
-    name: Build + package tests (Windows)
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+  touched:
+    name: touched (T1)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: "4"
+      VERIFY_REPORTS: ${{ github.workspace }}/../verify-reports
+      VERIFY_CACHE: ${{ github.workspace }}/../verify-cache
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
-      - name: Green package tests
-        run: |
-          pnpm --filter @sequence/schema test
-          pnpm --filter @sequence/acp test
-          pnpm --filter @sequence/export test
-          pnpm --filter @sequence/ink test
-          pnpm --filter @sequence/mcp test
-          pnpm --filter @sequence/gateway test
-      - name: analyzer tests
-        run: pnpm --filter @sequence/analyzer test
-      - name: v2 app tests
-        run: pnpm --filter @sequence/web2 test
-      - name: desktop tests
-        run: pnpm --filter @sequence/desktop test
-
-  # Wall-clock ratchets (handoff 24): scan, cold attach and idle RSS against the linux-ci baselines in
-  # tools/ci/timing-ratchet.json. REPORT-ONLY for now: continue-on-error, and the baselines start unset, so the
-  # first runs print the numbers to record. Make it blocking only after the baselines hold over several runs.
-  # Windows window-shown and installer size need a built installer (release workflow); they have a windows-ci
-  # class in the same file and are not measured here.
-  timing-ratchet:
-    name: Timing ratchet (report only)
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
-      - name: Measure (pnpm bench:scan, one rep, pinned monorepo only)
-        run: pnpm bench:scan --reps 1 --no-big
-      - name: Compare with the linux-ci baselines
+      - name: Base (the target branch for a pull request, the previous main for a push)
+        id: base
+        shell: bash
         env:
-          PERF_CLASS: linux-ci
-        run: node tools/ci/timing-ratchet.mjs --scan "$(ls -t tools/measure/out/scan-bench-*.json | head -1)"
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then base="origin/$BASE_REF"; else base="$BEFORE"; fi
+          if [ -z "$base" ] || ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then base="HEAD~1"; fi
+          echo "sha=$(git rev-parse "$base")" >> "$GITHUB_OUTPUT"
+          echo "base: $base = $(git rev-parse "$base")"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Python packages the script tests read the workflows with
+        run: python -m pip install pyyaml==6.0.2
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: verify touched (clippy and tests of what changed)
+        shell: bash
+        run: node scripts/verify.mjs touched --base "${{ steps.base.outputs.sha }}"
+      - name: Summary
+        if: always()
+        shell: bash
+        run: node scripts/ci-summary.mjs "$VERIFY_REPORTS" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verify-report-touched-${{ github.run_id }}
+          path: ${{ github.workspace }}/../verify-reports
+          if-no-files-found: warn
+
+  security:
+    name: security (audits, secret scan, guards)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: cargo audit (report)
+        run: |
+          cargo install cargo-audit --locked --version 0.22.2
+          cargo audit --json > "$RUNNER_TEMP/cargo-audit.json" || true
+      - name: npm audit, production dependencies of the site (report)
+        working-directory: site
+        run: npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json" || true
+      - name: Audit gate (fails only on high or critical)
+        run: node scripts/audit-gate.mjs --cargo "$RUNNER_TEMP/cargo-audit.json" --npm "$RUNNER_TEMP/npm-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+        shell: bash
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Source guards (ToS, token reads, vault isolation, spawn flags, pinned actions, workflow rules)
+        run: cargo test -p seq-guards --locked
+      - name: No vendor CLI on PATH (tests use tests/fixtures/fake-bins)
+        shell: bash
+        run: |
+          for c in claude codex gemini; do
+            if command -v "$c" > /dev/null; then echo "::error::$c is on PATH; tests must never reach a real CLI"; exit 1; fi
+          done
+          echo "no claude, codex or gemini on PATH"
+
+  nightly:
+    name: nightly full suite (T2)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run == 'nightly')
+    runs-on: windows-latest
+    timeout-minutes: 300
+    env:
+      CARGO_BUILD_JOBS: "4"
+      VERIFY_REPORTS: ${{ github.workspace }}/../verify-reports
+      # #1168: verify all runs the seqd size budget; pinned like release.yml (docs/footprint.md has the measurement).
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Python packages the script tests read the workflows with
+        run: python -m pip install pyyaml==6.0.2
+      - name: verify all (fmt, clippy, guards, script tests, cargo test workspace)
+        shell: bash
+        run: node scripts/verify.mjs all --base HEAD~1 --no-cache
+      - name: Summary
+        if: always()
+        shell: bash
+        run: node scripts/ci-summary.mjs "$VERIFY_REPORTS" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verify-report-nightly-${{ github.run_id }}
+          path: ${{ github.workspace }}/../verify-reports
+          if-no-files-found: warn
+
+  nightly-linux:
+    name: nightly full suite on Linux (T2)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run == 'nightly')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Linux system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Python packages the script tests read the workflows with
+        run: python -m pip install pyyaml==6.0.2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace --locked --no-fail-fast

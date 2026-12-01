@@ -1,0 +1,397 @@
+{
+  "title": "Site launch: week 1",
+  "type": "Report",
+  "source": "Lead",
+  "updated": "Nov 20",
+  "blocks": [
+    {
+      "kind": "text",
+      "data": {
+        "text": "The new **signup form** went live on Monday. Signups are up, the waitlist step is the one place people drop off, and two launch tasks are left before Friday."
+      }
+    },
+    {
+      "kind": "stats",
+      "data": {
+        "items": [
+          {
+            "k": "Signups",
+            "v": "1,204",
+            "d": "+18% on last week",
+            "bars": [
+              3,
+              4,
+              4,
+              6,
+              7,
+              9,
+              11
+            ]
+          },
+          {
+            "k": "Conversion",
+            "v": "6.4%",
+            "d": "+1.1 pts",
+            "bars": [
+              5,
+              5,
+              6,
+              6,
+              6,
+              7,
+              7
+            ]
+          },
+          {
+            "k": "Waitlist drop-off",
+            "v": "22%",
+            "d": "down from 31%",
+            "bars": [
+              9,
+              8,
+              8,
+              7,
+              6,
+              6,
+              5
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "heading",
+      "data": {
+        "text": "Signups by day",
+        "level": 2
+      }
+    },
+    {
+      "kind": "chart",
+      "data": {
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri",
+          "Sat",
+          "Sun"
+        ],
+        "series": [
+          {
+            "name": "This week",
+            "color": "#2f6bff",
+            "values": [
+              142,
+              168,
+              175,
+              190,
+              214,
+              160,
+              155
+            ]
+          },
+          {
+            "name": "Last week",
+            "color": "#9db7ff",
+            "values": [
+              120,
+              131,
+              140,
+              150,
+              170,
+              130,
+              120
+            ]
+          }
+        ],
+        "source": "Analytics export, Nov 20"
+      }
+    },
+    {
+      "kind": "chart",
+      "data": {
+        "title": "Daily visits",
+        "type": "line",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri"
+        ],
+        "series": [
+          {
+            "name": "Visits",
+            "values": [
+              120,
+              180,
+              150,
+              240,
+              310
+            ]
+          },
+          {
+            "name": "Returning",
+            "values": [
+              40,
+              60,
+              70,
+              90,
+              130
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "heading",
+      "data": {
+        "text": "By plan",
+        "level": 2
+      }
+    },
+    {
+      "kind": "table",
+      "data": {
+        "cols": [
+          "Plan",
+          "Signups",
+          "Paid",
+          "Revenue"
+        ],
+        "rows": [
+          [
+            "Updates",
+            "640",
+            "0",
+            "$0"
+          ],
+          [
+            "Early access",
+            "402",
+            "96",
+            "$1,152"
+          ],
+          [
+            "Beta",
+            "162",
+            "41",
+            "$492"
+          ]
+        ]
+      }
+    },
+    {
+      "kind": "checklist",
+      "data": {
+        "title": "Before Friday",
+        "items": [
+          {
+            "label": "Ship the new signup copy",
+            "state": "done"
+          },
+          {
+            "label": "Shorten the waitlist step to one field",
+            "state": "running",
+            "note": "Lead is on it in # signup-form"
+          },
+          {
+            "label": "Send the launch email",
+            "state": "todo"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "links",
+      "data": {
+        "title": "Open",
+        "items": [
+          {
+            "label": "Staging signup page",
+            "href": "https://staging.example.com/signup"
+          },
+          {
+            "label": "Analytics dashboard",
+            "href": "https://analytics.example.com/site-launch",
+            "note": "Live numbers"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "sources",
+      "data": {
+        "items": [
+          {
+            "n": 1,
+            "label": "Analytics export, Nov 20 09:00"
+          },
+          {
+            "n": 2,
+            "label": "Stripe payouts, week 47"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "heading",
+      "data": {
+        "text": "From the build",
+        "level": 2
+      }
+    },
+    {
+      "kind": "quote",
+      "data": {
+        "text": "Ship the signup page on Friday, then measure for a week.",
+        "by": "Launch plan"
+      }
+    },
+    {
+      "kind": "image",
+      "data": {
+        "path": "hero.png",
+        "caption": "The new signup hero"
+      }
+    },
+    {
+      "kind": "file",
+      "data": {
+        "path": "notes.md",
+        "caption": "Launch notes"
+      }
+    },
+    {
+      "kind": "web",
+      "data": {
+        "url": "http://localhost:4391/",
+        "caption": "Signup page, running"
+      }
+    },
+    {
+      "kind": "code",
+      "data": {
+        "language": "sh",
+        "text": "npm run build && npm run deploy"
+      }
+    },
+    {
+      "kind": "divider",
+      "data": {}
+    },
+    {
+      "kind": "drawing",
+      "data": {
+        "caption": "Signup flow",
+        "strokes": [
+          {
+            "color": "#2f6bff",
+            "points": [
+              [
+                10,
+                40
+              ],
+              [
+                120,
+                40
+              ]
+            ]
+          },
+          {
+            "color": "#2f6bff",
+            "points": [
+              [
+                120,
+                40
+              ],
+              [
+                110,
+                32
+              ]
+            ]
+          },
+          {
+            "color": "#2f6bff",
+            "points": [
+              [
+                120,
+                40
+              ],
+              [
+                110,
+                48
+              ]
+            ]
+          },
+          {
+            "color": "#f08a5d",
+            "points": [
+              [
+                140,
+                20
+              ],
+              [
+                220,
+                20
+              ],
+              [
+                220,
+                60
+              ],
+              [
+                140,
+                60
+              ],
+              [
+                140,
+                20
+              ]
+            ]
+          },
+          {
+            "color": "#2f6bff",
+            "points": [
+              [
+                230,
+                40
+              ],
+              [
+                340,
+                40
+              ]
+            ]
+          },
+          {
+            "color": "#2f6bff",
+            "points": [
+              [
+                340,
+                40
+              ],
+              [
+                330,
+                32
+              ]
+            ]
+          },
+          {
+            "color": "#2f6bff",
+            "points": [
+              [
+                340,
+                40
+              ],
+              [
+                330,
+                48
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

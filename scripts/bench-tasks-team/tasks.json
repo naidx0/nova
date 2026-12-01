@@ -1,0 +1,26 @@
+[
+  {
+    "id": "team-research-build",
+    "fixture": "team-research-build/work",
+    "prompt": "Team task in two steps. Research: find in docs/vendor/ how the payments API tells a client to back off on a 429 and how many times it may retry, and write what you found to NOTES.md (the header, its unit, the retry limit). Build: then make call() in client.js follow exactly that, so node --test passes. Do not change client.test.js.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "team-build-review",
+    "fixture": "team-build-review/work",
+    "prompt": "Team task in two steps. Build: implement total() in cart.js to SPEC.md so node --test passes. Review: then review the build as a second reviewer would, including every helper it calls, against SPEC.md; write REVIEW.md with one line per defect found, as `<file>: <what is wrong>`, and fix each defect where it lives. Do not change cart.test.js.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "team-handoff",
+    "fixture": "team-handoff/work",
+    "prompt": "Team task with a handoff. Step 1, Scout: find in logs/ which customer's row aborted the latest nightly import and why, and write HANDOFF.md, the brief for the Builder: everything the Builder needs, nothing else. Step 2, Builder: working from HANDOFF.md, add that customer's row exactly as exported in data/customers.csv to fixtures/regression.csv, and fix importer.js so the import follows README.md. Do not change importer.test.js or data/.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "team-watch",
+    "fixture": "team-watch/work",
+    "prompt": "Team task for a watch Pilot: watch the deploy. Run node status.mjs once per look, as often as you need, until its output changes; then stop looking and report the change in WATCH.md as README.md describes. Do not edit status.mjs or .watch/.",
+    "check": "node \"{task_dir}/check.mjs\""
+  }
+]

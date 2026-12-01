@@ -1,0 +1,2270 @@
+//! Teammate routines while the app is open (owner, Oct 24: no OS scheduler task; the app stays open on an always-on computer).
+//! Every minute each enabled interval routine that is due runs; "app_start" fires once at start, "thread_done" when a side
+//! thread that is not a routine's own finishes. A run is a side thread of the teammate's own chat, judged unattended (an ask
+//! is declined: nobody is there), with a run record. The inactivity brake pauses them all once nobody has looked at the app
+//! for the set hours; one "skipped" record says so, not one a minute.
+use crate::live::{Judge, Live, SideSpawn};
+use rusqlite::params;
+use sequence_core::approval::{Decision, HeldEvent};
+use sequence_core::store::{set_thread_status_tx, ThreadStatus};
+use sequence_core::teammates::{self as tm, Teammate};
+use std::fs::{File, OpenOptions};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock as FileLockCell;
+use std::sync::{Arc, OnceLock};
+use tokio::sync::mpsc;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RoutineApprovalStatus {
+    pub waiting: usize,
+    pub waiting_count_stale: bool,
+    pub error: Option<String>,
+    pub startup_recovery_pending: bool,
+}
+
+#[derive(Debug)]
+struct RoutineApprovalStatusState {
+    waiting: usize,
+    startup_recovery_pending: bool,
+    startup_error: Option<String>,
+    write_error: Option<String>,
+    pending_error: Option<String>,
+    expiry_error: Option<String>,
+}
+
+impl Default for RoutineApprovalStatusState {
+    fn default() -> Self {
+        Self {
+            waiting: 0,
+            // Until startup recovery completes, newly raised routine questions are denied rather
+            // than being persisted as live alongside unresolved questions from the prior process.
+            startup_recovery_pending: true,
+            startup_error: None,
+            write_error: None,
+            pending_error: None,
+            expiry_error: None,
+        }
+    }
+}
+
+impl RoutineApprovalStatusState {
+    fn snapshot(&self) -> RoutineApprovalStatus {
+        RoutineApprovalStatus {
+            waiting: self.waiting,
+            waiting_count_stale: self.pending_error.is_some(),
+            error: self
+                .startup_error
+                .clone()
+                .or_else(|| self.write_error.clone())
+                .or_else(|| self.pending_error.clone())
+                .or_else(|| self.expiry_error.clone()),
+            startup_recovery_pending: self.startup_recovery_pending,
+        }
+    }
+
+    fn accepts_new_questions(&self) -> bool {
+        !self.startup_recovery_pending
+    }
+}
+
+static ROUTINE_APPROVAL_STATUS: std::sync::Mutex<RoutineApprovalStatusState> =
+    std::sync::Mutex::new(RoutineApprovalStatusState {
+        waiting: 0,
+        startup_recovery_pending: true,
+        startup_error: None,
+        write_error: None,
+        pending_error: None,
+        expiry_error: None,
+    });
+
+static EVENTS: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
+static AUTOMATION_HOST: AtomicBool = AtomicBool::new(false);
+static ROUTINE_APPROVAL_LIST_REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn next_routine_approval_list_revision(revision: &AtomicU64) -> u64 {
+    revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+}
+#[derive(Default)]
+struct SchedulerStatus {
+    error: Option<String>,
+    revision: u64,
+    sticky: bool,
+}
+
+impl SchedulerStatus {
+    fn fail(&mut self, error: String, sticky: bool) {
+        if !self.sticky || sticky {
+            self.error = Some(error);
+        }
+        self.sticky |= sticky;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn clear_if_unchanged(&mut self, revision: u64) -> bool {
+        if self.revision == revision && self.error.is_some() && !self.sticky {
+            self.error = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+static AUTOMATION_STATUS: std::sync::Mutex<SchedulerStatus> =
+    std::sync::Mutex::new(SchedulerStatus {
+        error: None,
+        revision: 0,
+        sticky: false,
+    });
+static AUTOMATION_OWNER_LOCK: FileLockCell<File> = FileLockCell::new();
+
+fn worker_fence(
+    store: &std::sync::Mutex<sequence_core::Store>,
+) -> std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>> {
+    store.lock().unwrap().automation_worker_fence()
+}
+
+/// Process-local ownership keeps a still-running worker from being mistaken for an orphan when its
+/// durable lease expires. The fence is the store's own, so two stores never share run-id space. Only
+/// [`finish`](Self::finish) releases the fence; dropping the token leaves it in place so an aborted or
+/// panicked task fails closed until the store drops and startup recovery runs.
+pub struct ActiveAutomationWorker {
+    run: i64,
+    fence: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
+}
+
+impl ActiveAutomationWorker {
+    /// Release only after the automation task has settled. If the task is aborted or panics, Drop
+    /// deliberately leaves the run fenced until this app process exits and startup recovery runs.
+    pub fn finish(self) {
+        self.fence.lock().unwrap().remove(&self.run);
+    }
+}
+
+/// Claim a due occurrence and publish its process-local ownership under the same mutex used by lease
+/// recovery. This closes the interval where a newly claimed run could be recovered before dispatch.
+pub fn claim_automation_with_worker(
+    store: &std::sync::Mutex<sequence_core::Store>,
+    project: &str,
+    item: &sequence_core::control::ControlItem,
+    occurrence: &sequence_core::scheduler::Occurrence,
+    now_ms: i64,
+) -> Result<
+    (
+        sequence_core::scheduler::ClaimOutcome,
+        Option<ActiveAutomationWorker>,
+    ),
+    String,
+> {
+    let fence = worker_fence(store);
+    let mut active = fence.lock().unwrap();
+    let store = store.lock().unwrap();
+    let outcome = store.claim_automation(project, item, occurrence, now_ms)?;
+    let worker = match &outcome {
+        sequence_core::scheduler::ClaimOutcome::Started(run) => {
+            if !active.insert(run.id) {
+                let _ = store.finish_automation_run(
+                    run.id,
+                    "failed",
+                    None,
+                    "The automation run already has a local owner",
+                    now_ms,
+                );
+                return Err(format!(
+                    "Automation worker {} already has a local owner",
+                    run.id
+                ));
+            }
+            Some(ActiveAutomationWorker {
+                run: run.id,
+                fence: fence.clone(),
+            })
+        }
+        _ => None,
+    };
+    Ok((outcome, worker))
+}
+
+fn promote_queued_with_worker(
+    store: &std::sync::Mutex<sequence_core::Store>,
+    run_id: i64,
+    now_ms: i64,
+) -> Result<(bool, Option<ActiveAutomationWorker>), String> {
+    let fence = worker_fence(store);
+    let mut active = fence.lock().unwrap();
+    let store = store.lock().unwrap();
+    if !store.promote_queued_automation(run_id, now_ms)? {
+        return Ok((false, None));
+    }
+    if !active.insert(run_id) {
+        let _ = store.finish_automation_run(
+            run_id,
+            "failed",
+            None,
+            "The automation run already has a local owner",
+            now_ms,
+        );
+        return Err(format!(
+            "Automation worker {run_id} already has a local owner"
+        ));
+    }
+    Ok((
+        true,
+        Some(ActiveAutomationWorker {
+            run: run_id,
+            fence: fence.clone(),
+        }),
+    ))
+}
+
+fn recover_idle_automation_runs(
+    store: &std::sync::Mutex<sequence_core::Store>,
+    now_ms: i64,
+) -> Result<usize, String> {
+    // Keep the mutex through the database operation. A new worker cannot become locally owned between
+    // the empty-set check and recovery; a fresh claim is also protected before any async work begins.
+    let fence = worker_fence(store);
+    let active = fence.lock().unwrap();
+    if !active.is_empty() {
+        return Ok(0);
+    }
+    store.lock().unwrap().recover_automation_runs(now_ms)
+}
+
+fn recover_owned_automation_runs(
+    store: &std::sync::Mutex<sequence_core::Store>,
+    now_ms: i64,
+) -> Result<usize, String> {
+    let fence = worker_fence(store);
+    let active = fence.lock().unwrap();
+    if !active.is_empty() {
+        return Err(
+            "Cannot recover scheduler ownership while a local automation worker is active".into(),
+        );
+    }
+    store.lock().unwrap().recover_owned_automation_runs(now_ms)
+}
+
+pub fn automation_host_status() -> serde_json::Value {
+    let state = if AUTOMATION_HOST.load(Ordering::Acquire) {
+        "active"
+    } else {
+        "unavailable"
+    };
+    serde_json::json!({"state":state,"error":AUTOMATION_STATUS.lock().unwrap().error.clone()})
+}
+
+pub fn automation_host_active() -> bool {
+    AUTOMATION_HOST.load(Ordering::Acquire)
+}
+
+fn acquire_automation_owner_lock(path: &Path) -> Result<File, String> {
+    let owner = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| format!("Could not open scheduler owner lock: {error}"))?;
+    use fs2::FileExt;
+    owner.try_lock_exclusive().map_err(|error| {
+        // Windows reports a held lock as ERROR_LOCK_VIOLATION, not WouldBlock.
+        let contended = error.kind() == std::io::ErrorKind::WouldBlock
+            || error.raw_os_error() == fs2::lock_contended_error().raw_os_error();
+        if contended {
+            "Another app process owns automation scheduling".to_string()
+        } else {
+            format!("Could not acquire scheduler owner lock: {error}")
+        }
+    })?;
+    Ok(owner)
+}
+
+/// Start the durable automation scheduler after the app's managed direct-turn state exists. The default app data
+/// directory is protected by Tauri's single-instance plugin; SEQUENCE_DATA gives each instance its own database.
+pub fn start_automations(live: Arc<Live>, lock_path: &Path) {
+    if AUTOMATION_HOST.load(Ordering::Acquire) {
+        return;
+    }
+    let owner = match acquire_automation_owner_lock(lock_path) {
+        Ok(owner) => owner,
+        Err(error) => {
+            AUTOMATION_STATUS.lock().unwrap().fail(error, true);
+            return;
+        }
+    };
+    let now = now_ms();
+    let recovered = recover_owned_automation_runs(&live.store, now);
+    if let Err(error) = recovered {
+        AUTOMATION_STATUS.lock().unwrap().fail(
+            format!("Could not recover automation claims: {error}"),
+            true,
+        );
+        let _ = live.events.send(
+            "automation://scheduler",
+            serde_json::json!({"active":false,"error":error}),
+        );
+        return;
+    }
+    if AUTOMATION_OWNER_LOCK.set(owner).is_err() {
+        AUTOMATION_STATUS.lock().unwrap().fail(
+            "The automation owner lock is already held in this process".into(),
+            true,
+        );
+        return;
+    }
+    *AUTOMATION_STATUS.lock().unwrap() = SchedulerStatus::default();
+    AUTOMATION_HOST.store(true, Ordering::Release);
+    let _ = live
+        .events
+        .send("automation://scheduler", serde_json::json!({"active":true}));
+    crate::gitwatch::start(live.clone(), lock_path.with_file_name("git-triggers.json"));
+    crate::rt::spawn(async move {
+        tick_automations(&live);
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
+        every.tick().await;
+        loop {
+            tokio::select! {
+                _ = every.tick() => tick_automations(&live),
+            }
+        }
+    });
+}
+
+pub fn scheduler_error(live: &Live, error: String) {
+    scheduler_error_with_recovery(live, error, true);
+}
+
+fn scheduler_error_with_recovery(live: &Live, error: String, sticky: bool) {
+    AUTOMATION_STATUS
+        .lock()
+        .unwrap()
+        .fail(error.clone(), sticky);
+    let _ = live.events.send(
+        "automation://scheduler",
+        serde_json::json!({"active": automation_host_active(), "error": error}),
+    );
+}
+
+pub fn report_automation_settlement(live: &Live, result: Result<bool, String>) -> bool {
+    match result {
+        Ok(true) => true,
+        Ok(false) => {
+            scheduler_error(
+                live,
+                "Automation run could not be settled: its claim is no longer active".into(),
+            );
+            false
+        }
+        Err(error) => {
+            scheduler_error(
+                live,
+                format!("Could not save automation run result: {error}"),
+            );
+            false
+        }
+    }
+}
+
+fn report_scheduler_error(live: &Live, result: Result<bool, String>) {
+    if let Err(error) = result {
+        scheduler_error(live, error);
+    }
+}
+
+fn tick_automations(live: &Arc<Live>) {
+    tick_automations_at(live, now_ms());
+}
+
+/// One scheduler pass at `now`. The clock is a parameter so a test can play the machine waking after
+/// a sleep: the missed occurrences since then are caught up here, one late run each (ticket 311).
+fn tick_automations_at(live: &Arc<Live>, now: i64) {
+    let revision = AUTOMATION_STATUS.lock().unwrap().revision;
+    let timezone = jiff::tz::TimeZone::system();
+    let recovered = recover_idle_automation_runs(&live.store, now);
+    if let Err(error) = recovered {
+        scheduler_error_with_recovery(live, error, false);
+        return;
+    }
+    let due = match live.store.lock().unwrap().scheduled_automations() {
+        Ok(due) => due,
+        Err(error) => {
+            scheduler_error_with_recovery(live, error, false);
+            return;
+        }
+    };
+    for (project, item) in due {
+        let Some(trigger) = item.data.get("trigger") else {
+            continue;
+        };
+        let last = item
+            .data
+            .get("last_run_at")
+            .and_then(serde_json::Value::as_i64);
+        let Some(occurrence) = sequence_core::scheduler::latest_occurrence(
+            trigger,
+            item.created_at,
+            last,
+            now,
+            &timezone,
+        ) else {
+            continue;
+        };
+        fire(live, &project, &item, &occurrence, now);
+    }
+    crate::gitwatch::poke();
+    let queued = match live
+        .store
+        .lock()
+        .unwrap()
+        .queued_automation_runs(sequence_core::scheduler::MAX_QUEUED)
+    {
+        Ok(queued) => queued,
+        Err(error) => {
+            scheduler_error_with_recovery(live, error, false);
+            return;
+        }
+    };
+    for run in queued {
+        let item = match live
+            .store
+            .lock()
+            .unwrap()
+            .control_items(&run.project, "automation")
+        {
+            Ok(items) => items.into_iter().find(|item| item.id == run.automation_id),
+            Err(error) => {
+                scheduler_error(live, error);
+                continue;
+            }
+        };
+        let Some(item) = item.filter(|item| item.enabled) else {
+            report_scheduler_error(
+                live,
+                live.store.lock().unwrap().skip_queued_automation(
+                    run.id,
+                    "Automation was disabled or deleted while queued",
+                    now,
+                ),
+            );
+            continue;
+        };
+        let (promoted, worker) = match promote_queued_with_worker(&live.store, run.id, now) {
+            Ok(promoted) => promoted,
+            Err(error) => {
+                report_scheduler_error(live, Err(error));
+                continue;
+            }
+        };
+        if promoted {
+            let project = run.project.clone();
+            match worker {
+                Some(worker) => launch_automation(
+                    live,
+                    &item,
+                    &project,
+                    sequence_core::scheduler::AutomationRun {
+                        status: "running".into(),
+                        started_at: now,
+                        note: String::new(),
+                        ..run
+                    },
+                    now,
+                    worker,
+                ),
+                None => {
+                    let error = "Promoted automation had no local owner";
+                    report_scheduler_error(
+                        live,
+                        live.store
+                            .lock()
+                            .unwrap()
+                            .finish_automation_run(run.id, "failed", None, error, now),
+                    );
+                    scheduler_error(live, error.into());
+                }
+            }
+        }
+    }
+    if AUTOMATION_STATUS
+        .lock()
+        .unwrap()
+        .clear_if_unchanged(revision)
+    {
+        let _ = live
+            .events
+            .send("automation://scheduler", serde_json::json!({"active":true}));
+    }
+}
+
+/// Claim `occurrence` of `item` and start it when it may run now (else the claim waits queued or is recorded as
+/// skipped). False when no claim could be made.
+pub(crate) fn fire(
+    live: &Arc<Live>,
+    project: &str,
+    item: &sequence_core::control::ControlItem,
+    occurrence: &sequence_core::scheduler::Occurrence,
+    now: i64,
+) -> bool {
+    let (outcome, worker) =
+        match claim_automation_with_worker(&live.store, project, item, occurrence, now) {
+            Ok(claimed) => claimed,
+            Err(error) => {
+                scheduler_error(live, error);
+                return false;
+            }
+        };
+    if let sequence_core::scheduler::ClaimOutcome::Started(run) = outcome {
+        if let Some(worker) = worker {
+            launch_automation(live, item, project, run, now, worker);
+        } else {
+            let error = "Started automation had no local owner";
+            report_scheduler_error(
+                live,
+                live.store
+                    .lock()
+                    .unwrap()
+                    .finish_automation_run(run.id, "failed", None, error, now),
+            );
+            scheduler_error(live, error.into());
+        }
+    }
+    true
+}
+
+fn launch_automation(
+    live: &Arc<Live>,
+    item: &sequence_core::control::ControlItem,
+    project: &str,
+    run: sequence_core::scheduler::AutomationRun,
+    now: i64,
+    worker: ActiveAutomationWorker,
+) {
+    let Some(prompt) = item
+        .data
+        .get("prompt")
+        .and_then(serde_json::Value::as_str)
+        .filter(|p| !p.trim().is_empty())
+    else {
+        report_scheduler_error(
+            live,
+            live.store.lock().unwrap().finish_automation_run(
+                run.id,
+                "failed",
+                None,
+                "Automation prompt is empty",
+                now,
+            ),
+        );
+        worker.finish();
+        return;
+    };
+    // A git automation works in the repository it watches.
+    let trigger = &item.data["trigger"];
+    let folder = match trigger["repo"].as_str() {
+        Some(repo) if trigger["kind"] == "git" => repo,
+        _ => project,
+    };
+    // A pilot runs as itself, in the mode its owner set; a plain agent is held in Ask (ticket 311).
+    let mate = crate::automation_mate(&live.store, &item.data);
+    if let Err(error) = crate::start_automation_turn(
+        live.clone(),
+        run.id,
+        &item.name,
+        &item.agent,
+        prompt,
+        folder,
+        worker,
+        mate,
+    ) {
+        report_scheduler_error(
+            live,
+            live.store
+                .lock()
+                .unwrap()
+                .finish_automation_run(run.id, "failed", None, &error, now),
+        );
+    }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// An event a routine may wake on (`tm::ROUTINE_EVENTS`). Nothing happens before [`start`].
+pub fn event(name: &str) {
+    if let Some(tx) = EVENTS.get() {
+        let _ = tx.send(name.to_string());
+    }
+}
+
+/// The thread id encoded in a legacy or registry-generated run id.
+fn thread_of(run_id: &str) -> Option<i64> {
+    sequence_core::runs::thread_id_from_run_id(run_id)
+}
+
+/// What a routine's question says about how it ended, for its run record and its thread.
+pub fn ended_note(state: &str, label: &str, hold_ms: i64) -> String {
+    match state {
+        "expired" => format!(
+            "No answer in {}, so it was declined: {label}",
+            hold_phrase(hold_ms)
+        ),
+        "denied" => format!("You declined: {label}"),
+        _ => format!("You allowed: {label}"),
+    }
+}
+
+/// [`ended_note`] for a stored question: the hold it names is the one that applied to it. A routine's question is held
+/// for the routine hold (4 hours by default), another unattended run's for the unattended hold (10 minutes; a bot's chat is
+/// no longer held, it is refused at once), so the hold is read from the row (asked at to its deadline), never from the
+/// routine setting.
+pub fn held_ended_note(state: &str, h: &sequence_core::teammates::HeldAsk) -> String {
+    ended_note(state, &h.label, h.deadline - h.asked_at)
+}
+
+/// A hold in words: "4 hours", "1 hour", "10 minutes", "30 seconds". The stored deadline falls a few milliseconds short of
+/// the hold the hub gave, so it is rounded to the nearest whole unit.
+fn hold_phrase(ms: i64) -> String {
+    let unit = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let minutes = (ms + 30_000) / 60_000;
+    if ms < 59_500 {
+        unit(((ms + 500) / 1000).max(1), "second")
+    } else if minutes >= 60 && minutes % 60 == 0 {
+        unit(minutes / 60, "hour")
+    } else {
+        unit(minutes, "minute")
+    }
+}
+
+/// A recorded deadline begins when the question is asked, before the hub's timeout task is necessarily armed.
+/// Rejecting an overdue IPC answer must actively deny live questions too.
+fn reject_overdue_answer(deadline: i64, now: i64, reject: impl FnOnce()) -> bool {
+    if deadline <= now {
+        reject();
+        true
+    } else {
+        false
+    }
+}
+
+fn emit_routine_approval_status(live: &Live) {
+    let status = ROUTINE_APPROVAL_STATUS.lock().unwrap().snapshot();
+    let _ = live.events.send(
+        "routines://approval",
+        serde_json::json!({ "waiting": status.waiting }),
+    );
+    let _ = live.events.send("routines://status", &status);
+}
+
+/// Invalidate the bounded routine inbox only after a persisted list mutation. The existing status
+/// event remains a count/error snapshot and may still be emitted on unchanged periodic ticks.
+pub(crate) fn emit_routine_approval_list_changed(live: &Live) {
+    let revision = next_routine_approval_list_revision(&ROUTINE_APPROVAL_LIST_REVISION);
+    let _ = live.events.send(
+        "routines://inbox",
+        serde_json::json!({ "revision": revision }),
+    );
+}
+
+fn retry_startup_orphaning_with(
+    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    orphan: impl FnOnce() -> Result<usize, String>,
+) -> Result<bool, String> {
+    let mut state = state.lock().unwrap();
+    if !state.startup_recovery_pending {
+        return Ok(false);
+    }
+    match orphan() {
+        Ok(_) => {
+            state.startup_recovery_pending = false;
+            state.startup_error = None;
+            Ok(true)
+        }
+        Err(error) => {
+            state.startup_error = Some(format!(
+                "Could not recover earlier routine approvals: {error}"
+            ));
+            Err(error)
+        }
+    }
+}
+
+fn retry_startup_orphaning(live: &Live) {
+    let mut orphaned = 0;
+    let result = retry_startup_orphaning_with(&ROUTINE_APPROVAL_STATUS, || {
+        orphaned = live
+            .store
+            .lock()
+            .unwrap()
+            .orphan_held()
+            .map_err(|error| error.to_string())?;
+        Ok(orphaned)
+    });
+    if let Err(error) = result {
+        let _ = error;
+        publish_routine_approval_error(live);
+    } else {
+        if orphaned > 0 {
+            emit_routine_approval_list_changed(live);
+        }
+        emit_routine_approval_status(live);
+    }
+}
+
+fn publish_routine_approval_error(live: &Live) {
+    // This is deliberately a separate lifecycle from AUTOMATION_STATUS: automation ticks may
+    // clear their own transient errors, while a routine approval failure must survive those ticks.
+    emit_routine_approval_status(live);
+}
+
+fn update_waiting_with(
+    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    read: impl FnOnce() -> Result<usize, String>,
+) -> Result<usize, String> {
+    let mut state = state.lock().unwrap();
+    match read() {
+        Ok(waiting) => {
+            state.waiting = waiting;
+            state.pending_error = None;
+            Ok(waiting)
+        }
+        Err(error) => {
+            state.pending_error =
+                Some(format!("Could not read waiting routine approvals: {error}"));
+            Err(error)
+        }
+    }
+}
+
+fn record_held_write(
+    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    result: Result<(), String>,
+) -> Result<(), String> {
+    let mut state = state.lock().unwrap();
+    match result {
+        // A successful later write does not prove that an earlier denied or lost question was
+        // recovered. Keep such errors visible for the rest of this process lifetime.
+        Ok(()) => Ok(()),
+        Err(error) => {
+            state.write_error = Some(error.clone());
+            Err(error)
+        }
+    }
+}
+
+fn persist_live_question_with<T>(
+    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    persist: impl FnOnce() -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    if !state.lock().unwrap().accepts_new_questions() {
+        return Ok(None);
+    }
+    persist().map(Some)
+}
+
+fn refresh_waiting(live: &Live) {
+    let result = update_waiting_with(&ROUTINE_APPROVAL_STATUS, || {
+        live.store
+            .lock()
+            .unwrap()
+            .held_pending_count()
+            .map_err(|error| error.to_string())
+    });
+    if let Err(error) = result {
+        let _ = error;
+        publish_routine_approval_error(live);
+    } else {
+        emit_routine_approval_status(live);
+    }
+}
+
+/// Routine questions wait for the owner (wave 35): the hub's held runs are stored as they ask and settled as they end, so
+/// "Waiting on you" lists them, and one an earlier run of the app asked is still listed after a restart.
+fn hold_questions(live: &Arc<Live>) {
+    retry_startup_orphaning(live);
+    refresh_waiting(live);
+    let weak = Arc::downgrade(live);
+    live.hub.on_held(move |e| {
+        let Some(live) = weak.upgrade() else { return };
+        match e {
+            HeldEvent::Asked {
+                request,
+                deadline_ms,
+            } => {
+                let tid = thread_of(&request.run_id);
+                let stored = persist_live_question_with(&ROUTINE_APPROVAL_STATUS, || {
+                    let s = live.store.lock().unwrap();
+                    let mate = tid
+                        .and_then(|t| s.thread_teammate(t))
+                        .map(|t| t.id)
+                        .unwrap_or_default();
+                    let stored = s.put_held(
+                        &request.id,
+                        &request.run_id,
+                        tid,
+                        &mate,
+                        &request.tool,
+                        &request.label,
+                        &request.input,
+                        *deadline_ms,
+                    );
+                    if stored.is_ok() {
+                        if let Some(t) = tid {
+                            let _ = s.set_status(t, "waiting");
+                        }
+                    }
+                    stored.map_err(|error| error.to_string())
+                });
+                match stored {
+                    Ok(None) => {
+                        live.hub.respond(&request.id, Decision::Deny);
+                        emit_routine_approval_status(&live);
+                    }
+                    Err(error) => {
+                        let _ = record_held_write(
+                            &ROUTINE_APPROVAL_STATUS,
+                            Err(format!(
+                                "Could not store routine approval question: {error}"
+                            )),
+                        );
+                        live.hub.respond(&request.id, Decision::Deny);
+                        publish_routine_approval_error(&live);
+                    }
+                    Ok(Some(_)) => {
+                        let _ = record_held_write(&ROUTINE_APPROVAL_STATUS, Ok(()));
+                        emit_routine_approval_list_changed(&live);
+                    }
+                }
+                refresh_waiting(&live);
+            }
+            HeldEvent::Resolved {
+                id,
+                decision,
+                timed_out,
+            } => {
+                let state = if *timed_out {
+                    tm::HeldState::Expired
+                } else if decision.allowed() {
+                    tm::HeldState::Allowed
+                } else {
+                    tm::HeldState::Denied
+                };
+                let settled = {
+                    let s = live.store.lock().unwrap();
+                    s.settle_live_held(id, state)
+                        .map_err(|error| error.to_string())
+                };
+                match settled {
+                    Ok(Some(h)) => {
+                        let _ = record_held_write(&ROUTINE_APPROVAL_STATUS, Ok(()));
+                        if let Some(t) = h.thread_id {
+                            let s = live.store.lock().unwrap();
+                            let _ = s.set_status(t, "running");
+                            if *timed_out {
+                                let _ = s.add_message(
+                                    t,
+                                    "agent",
+                                    "text",
+                                    &held_ended_note(state.as_str(), &h),
+                                );
+                            }
+                        }
+                        emit_routine_approval_list_changed(&live);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = record_held_write(
+                            &ROUTINE_APPROVAL_STATUS,
+                            Err(format!("Could not save routine approval result: {error}")),
+                        );
+                        publish_routine_approval_error(&live);
+                    }
+                }
+                refresh_waiting(&live);
+            }
+        }
+    });
+}
+
+/// Questions an earlier run of the app asked whose hold ran out: declined, and their routine run ends failed.
+fn expire_questions_with(
+    state: &std::sync::Mutex<RoutineApprovalStatusState>,
+    expire: impl FnOnce() -> Result<usize, String>,
+) -> Result<bool, String> {
+    let mut state = state.lock().unwrap();
+    match expire() {
+        Ok(expired) => {
+            state.expiry_error = None;
+            Ok(expired > 0)
+        }
+        Err(error) => {
+            state.expiry_error = Some(format!(
+                "Could not expire earlier routine approvals: {error}"
+            ));
+            Err(error)
+        }
+    }
+}
+
+fn expire_questions(live: &Live, now: i64) {
+    let ended = {
+        let s = live.store.lock().unwrap();
+        s.expire_held_with(now, |tx, h| {
+            if let Some(t) = h.thread_id {
+                let note = held_ended_note("expired", h);
+                tx.execute(
+                    "UPDATE routine_runs SET status='failed', note=?2, ended_at=?3 WHERE thread_id=?1 AND ended_at IS NULL",
+                    params![t, note.chars().take(400).collect::<String>(), now],
+                )?;
+                let thread_exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1)", [t], |row| row.get::<_, bool>(0))?;
+                if !thread_exists {
+                    return Ok(());
+                }
+                set_thread_status_tx(tx, t, ThreadStatus::Failed, now)?;
+                tx.execute(
+                    "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'agent','text',?2,?3)",
+                    params![t, note, now],
+                )?;
+            }
+            Ok(())
+        })
+        .map(|gone| gone.len())
+        .map_err(|error| error.to_string())
+    };
+    let changed = expire_questions_with(&ROUTINE_APPROVAL_STATUS, || ended);
+    match changed {
+        Err(_error) => publish_routine_approval_error(live),
+        Ok(true) => {
+            emit_routine_approval_list_changed(live);
+            refresh_waiting(live)
+        }
+        Ok(false) => emit_routine_approval_status(live),
+    }
+}
+
+/// The owner answered a routine's question from the "Waiting on you" list. A live one goes to the hub (its run is still
+/// waiting); one an earlier run of the app asked is settled here: a no ends that run, a yes runs the routine again with that
+/// one call allowed (its first CLI is gone). Returns the new state.
+pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> {
+    if !ROUTINE_APPROVAL_STATUS
+        .lock()
+        .unwrap()
+        .accepts_new_questions()
+    {
+        return Err("Earlier routine approvals are still being recovered.".into());
+    }
+    let h = live
+        .store
+        .lock()
+        .unwrap()
+        .held(id)
+        .map_err(|e| e.to_string())?
+        .filter(|h| h.state == "pending")
+        .ok_or("That question was already answered.")?;
+    if h.live {
+        let d = if allow {
+            Decision::Allow
+        } else {
+            Decision::Deny
+        };
+        if !live.hub.respond(&h.ask_id, d) {
+            return Err("That question was already answered.".into());
+        }
+        return Ok(if allow { "allowed" } else { "denied" }.into());
+    }
+    let overdue = reject_overdue_answer(h.deadline, now_ms(), || {
+        if h.live {
+            let _ = live.hub.respond(&h.ask_id, Decision::Deny);
+        }
+    });
+    if overdue {
+        if h.live {
+            refresh_waiting(live);
+        } else {
+            expire_questions(live, now_ms());
+        }
+        return Err("That question expired before it was answered.".into());
+    }
+    let state = if allow { "allowed" } else { "denied" };
+    let (answer, mate) = {
+        let s = live.store.lock().unwrap();
+        let now = now_ms();
+        // Keep the Store lock through validation and claim so a concurrent teammate edit/remove
+        // cannot make us launch a stale routine snapshot after the approval is committed.
+        let mate = if allow {
+            Some(
+                s.teammate(&h.teammate)
+                    .map_err(|error| error.to_string())?
+                    .filter(|t| t.routine.is_some() && t.device.is_none())
+                    .ok_or("That teammate's local routine is gone or remote, so nothing ran.")?,
+            )
+        } else {
+            None
+        };
+        let answer = s.answer_held_with(id, if allow { tm::HeldState::Allowed } else { tm::HeldState::Denied }, now, |tx, h| {
+            if let Some(t) = h.thread_id {
+                let thread_exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1)", [t], |r| r.get::<_, bool>(0))?;
+                if !thread_exists { return Err(rusqlite::Error::QueryReturnedNoRows); }
+                let note = held_ended_note(state, h);
+                let (status, run_status) = if allow { (ThreadStatus::Done, "done") } else { (ThreadStatus::Failed, "failed") };
+                let run_changed = tx.execute("UPDATE routine_runs SET status=?2,note=?3,ended_at=?4 WHERE thread_id=?1 AND ended_at IS NULL", rusqlite::params![t,run_status,note.chars().take(400).collect::<String>(),now])?;
+                if run_changed != 1 { return Err(rusqlite::Error::QueryReturnedNoRows); }
+                let changed = set_thread_status_tx(tx, t, status, now)?;
+                if changed != 1 { return Err(rusqlite::Error::QueryReturnedNoRows); }
+                tx.execute("INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'agent','text',?2,?3)", rusqlite::params![t,note,now])?;
+            }
+            // The replacement run is owed from the moment the Allow is saved: a stop before it starts is replayed at startup.
+            if allow {
+                let grant = sequence_core::approval::rule_key(&h.tool, &h.input);
+                tm::record_resume_intent(tx, h, Some(&grant))?;
+            }
+            Ok(())
+        }).map_err(|error| error.to_string())?;
+        (answer, mate)
+    };
+    let Some(h) = answer else {
+        expire_questions(live, now_ms());
+        return Err("That question was answered or expired.".into());
+    };
+    emit_routine_approval_list_changed(live);
+    refresh_waiting(live);
+    if allow {
+        let t = mate.expect("validated above");
+        run_with(
+            live,
+            &t,
+            "resume",
+            Some(sequence_core::approval::rule_key(&h.tool, &h.input)),
+            Some(&format!("{}{:020}", tm::RESUME_INTENT_PREFIX, h.id)),
+        )
+        .map_err(|error| {
+            format!("Approval was saved, but routine launch did not complete cleanly: {error}")
+        })?;
+    }
+    Ok(state.into())
+}
+
+/// Replacement runs a stopped app owed for prior-session approvals it had already saved as allowed: start each once, or
+/// say why it cannot run any more.
+fn resume_approved(live: &Arc<Live>) {
+    let intents = match live.store.lock().unwrap().resume_intents() {
+        Ok(intents) => intents,
+        Err(error) => {
+            eprintln!("[routines] approved relaunches could not be read: {error}");
+            return;
+        }
+    };
+    for intent in intents {
+        let mate = live
+            .store
+            .lock()
+            .unwrap()
+            .teammate(&intent.teammate)
+            .ok()
+            .flatten()
+            .filter(|t| t.routine.is_some() && t.device.is_none());
+        match mate {
+            Some(t) => {
+                if let Err(error) = run_with(live, &t, "resume", intent.grant, Some(&intent.key)) {
+                    eprintln!("[routines] approved relaunch of {} failed: {error}", t.id);
+                }
+            }
+            None => {
+                let _ = live.store.lock().unwrap().drop_resume_intent(&intent.key);
+                let _ = live.events.send(
+                    "routines://run",
+                    serde_json::json!({ "teammate": intent.teammate, "status": "failed", "note": "An approved run could not start after the app restarted: the teammate's local routine is gone." }),
+                );
+            }
+        }
+    }
+}
+
+/// Start the scheduler on the app's runtime.
+pub fn start(live: Arc<Live>) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    if EVENTS.set(tx).is_err() {
+        return;
+    }
+    hold_questions(&live);
+    resume_approved(&live);
+    crate::rt::spawn(async move {
+        // The window and its listeners first, so the first run shows in the rail.
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        tick(&live, Some("app_start"));
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        every.tick().await;
+        loop {
+            tokio::select! {
+                _ = every.tick() => tick(&live, None),
+                Some(ev) = rx.recv() => tick(&live, Some(&ev)),
+            }
+        }
+    });
+}
+
+/// Finished sub-agent threads archive themselves once idle for the saved minutes (Settings, Agents; 0 is off). Checked once a
+/// minute; the UI hears `thread://archived` for each.
+pub fn start_idle_archive(live: Arc<Live>) {
+    crate::rt::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            every.tick().await;
+            let minutes =
+                sequence_core::router::load(&crate::agents::settings_path()).archive_idle_minutes;
+            for id in idle_sweep(&live.store, minutes) {
+                let _ = live.events.send(
+                    "thread://archived",
+                    crate::archived_event(id, true, sequence_core::store::ArchiveSource::Sweep),
+                );
+            }
+        }
+    });
+}
+
+/// One idle-archive pass: the threads it archived. Off (`minutes == 0`) never takes the store lock, so the minute
+/// ticker costs nothing for a person who turned it off (audit 2026-11-18 item 4).
+fn idle_sweep(store: &std::sync::Mutex<sequence_core::Store>, minutes: u32) -> Vec<i64> {
+    if minutes == 0 {
+        return vec![];
+    }
+    sequence_core::team::sweep_idle(&store.lock().unwrap(), now_ms(), minutes).unwrap_or_default()
+}
+
+/// What one pass decided for one teammate.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wake {
+    Run(&'static str),
+    Skip,
+    No,
+}
+
+/// Whether `t`'s routine runs now: on `event`, or (no event) when its interval is due; `braked` or `running` (its last
+/// run has not ended) turn a run into a skip unless the newest record already says so. A time-of-day routine reads the
+/// machine's timezone.
+pub fn wake(
+    t: &Teammate,
+    event: Option<&str>,
+    last: Option<i64>,
+    now: i64,
+    braked: bool,
+    last_was_skip: bool,
+    running: bool,
+) -> Wake {
+    wake_in(
+        t,
+        event,
+        last,
+        now,
+        braked,
+        last_was_skip,
+        running,
+        &jiff::tz::TimeZone::system(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wake_in(
+    t: &Teammate,
+    event: Option<&str>,
+    last: Option<i64>,
+    now: i64,
+    braked: bool,
+    last_was_skip: bool,
+    running: bool,
+    tz: &jiff::tz::TimeZone,
+) -> Wake {
+    let Some(r) = t.routine.as_ref().filter(|r| r.enabled) else {
+        return Wake::No;
+    };
+    let why = match event {
+        Some(ev) => tm::ROUTINE_EVENTS
+            .iter()
+            .find(|e| **e == ev)
+            .filter(|_| tm::fires_on(r, ev, last, now))
+            .copied(),
+        None => (tm::due(r, last, now) || tm::due_at(r, last, now, tz)).then_some("every"),
+    };
+    match why {
+        None => Wake::No,
+        // The braked, and a routine whose last run is still going (or waiting on a question), are not started again: one
+        // skipped record says so, then nothing until it ends.
+        Some(_) if (braked || running) && last_was_skip => Wake::No,
+        Some(_) if braked || running => Wake::Skip,
+        Some(w) => Wake::Run(w),
+    }
+}
+
+fn tick(live: &Arc<Live>, event: Option<&str>) {
+    let now = now_ms();
+    // Retry startup recovery only on the periodic tick, not on every event. While recovery is
+    // pending, HeldEvent::Asked denies without persisting, so this broad update cannot orphan a
+    // newly admitted live question.
+    if event.is_none() || event == Some("app_start") {
+        retry_startup_orphaning(live);
+    }
+    expire_questions(live, now);
+    if event.is_none() || event == Some("app_start") {
+        refresh_waiting(live);
+    }
+    let plan: Vec<(Teammate, Wake)> = {
+        let s = live.store.lock().unwrap();
+        let braked = tm::braked(s.seen_at(), now, s.brake_hours());
+        s.teammates()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| {
+                let newest = s
+                    .routine_runs(Some(&t.id), 1)
+                    .ok()
+                    .and_then(|v| v.into_iter().next());
+                let last_skip = newest.as_ref().is_some_and(|r| r.status == "skipped");
+                let running = s.routine_running(&t.id);
+                let w = wake(
+                    &t,
+                    event,
+                    s.last_routine_start(&t.id),
+                    now,
+                    braked,
+                    last_skip,
+                    running,
+                );
+                (t, w)
+            })
+            .collect()
+    };
+    for (t, w) in plan {
+        match w {
+            Wake::No => {}
+            Wake::Skip => {
+                let hours = live.store.lock().unwrap().brake_hours();
+                let still = live.store.lock().unwrap().routine_running(&t.id);
+                let _ = live.store.lock().unwrap().begin_routine_run(
+                    &t.id,
+                    event.unwrap_or("every"),
+                    "skipped",
+                    &if still {
+                        "Skipped: the last run is still going".to_string()
+                    } else {
+                        format!("Paused: nobody has looked in {hours} hours")
+                    },
+                );
+                let _ = live.events.send(
+                    "routines://run",
+                    serde_json::json!({ "teammate": t.id, "status": "skipped" }),
+                );
+            }
+            Wake::Run(why) => run(live, &t, why),
+        }
+    }
+}
+
+/// The teammate's own chat (made on its first run, in the routine's folder), where its routine threads live.
+fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String> {
+    let s = live.store.lock().unwrap();
+    let key = format!("teammate.{}.home", t.id);
+    if let Some(id) = s
+        .kv(&key)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<i64>().ok())
+    {
+        if s.thread(id).ok().flatten().is_some() {
+            return Ok(id);
+        }
+    }
+    let id = s
+        .create_thread_as(&t.name, &t.agent, None, "chat", project)
+        .map_err(|e| e.to_string())?;
+    s.set_kv(&key, &id.to_string()).map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+fn run(live: &Arc<Live>, t: &Teammate, why: &str) {
+    let _ = run_with(live, t, why, None, None);
+}
+
+/// One routine run. `grant` is a call the owner already allowed for it (a re-run after a restart, [`answer`]).
+/// Start `t`'s routine. With `intent` (an approved relaunch), the run record and the consumption of the relaunch are one
+/// write, so one approval starts at most one run; an intent already consumed starts nothing.
+fn run_with(
+    live: &Arc<Live>,
+    t: &Teammate,
+    why: &str,
+    grant: Option<String>,
+    intent: Option<&str>,
+) -> Result<(), String> {
+    let Some(r) = t.routine.clone() else {
+        return Err("Teammate routine is missing.".into());
+    };
+    // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311),
+    // and its approvals come back here (docs/PEER-CHATS-PLAN.md 17d).
+    if t.device.is_some() {
+        let parent = home(live, t, r.project.as_deref())?;
+        crate::peers::commands::ask_device(live, parent, t, &r.prompt, crate::pilot_run_mode(t))
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+    let id = {
+        let s = live.store.lock().unwrap();
+        match intent {
+            Some(key) => match s
+                .begin_routine_run_for_intent(key, &t.id, why)
+                .map_err(|error| error.to_string())?
+            {
+                Some(id) => id,
+                None => return Ok(()),
+            },
+            None => s
+                .begin_routine_run(&t.id, why, "running", "")
+                .map_err(|error| error.to_string())?,
+        }
+    };
+    // Read before the spawn, which takes the store itself.
+    let hold_ms = u64::from(live.store.lock().unwrap().hold_hours()) * 3_600_000;
+    let started = home(live, t, r.project.as_deref()).and_then(|parent| {
+        let run = sequence_core::providers::delegate_args(
+            &t.agent,
+            t.model.as_deref(),
+            t.effort.as_deref(),
+        )?;
+        let (tid, _) = live.spawn_side(SideSpawn {
+            parent,
+            agent: t.agent.clone(),
+            run,
+            prompt: r.prompt.clone(),
+            title: None,
+            depth: 1,
+            judge: Judge::Held {
+                hold_ms,
+                grant,
+                mode: crate::pilot_run_mode(t),
+            },
+            teammate: Some(t.clone()),
+            capped: false,
+        })?;
+        Ok((parent, tid))
+    });
+    let s = live.store.lock().unwrap();
+    match started {
+        Ok((parent, tid)) => {
+            if let Err(error) = s.set_routine_thread(id, tid) {
+                let error = format!("The agent may already be running in thread {tid}, but its routine record could not be linked to the thread: {error}");
+                let _ = live.events.send(
+                    "routines://run",
+                    serde_json::json!({ "teammate": t.id, "status": "running", "note": error }),
+                );
+                return Err(error);
+            }
+            let _ = live.events.send("routines://run", serde_json::json!({ "teammate": t.id, "status": "running", "home": parent, "thread_id": tid, "title": t.name, "agent": t.agent }));
+            Ok(())
+        }
+        Err(why) => {
+            let _ = s.end_routine_run(id, "failed", &why);
+            let _ = live.events.send(
+                "routines://run",
+                serde_json::json!({ "teammate": t.id, "status": "failed", "note": why }),
+            );
+            Err(why)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Audit 2026-11-18 item 4: with idle archiving off a pass returns without waiting on the store lock another
+    /// thread holds; on, it waits for it (the control: the lock is really taken).
+    #[test]
+    fn an_idle_sweep_that_is_off_never_takes_the_store_lock() {
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::time::Duration;
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let held = store.lock().unwrap();
+        let pass = |minutes: u32| {
+            let (tx, rx) = mpsc::channel();
+            let s = store.clone();
+            std::thread::spawn(move || tx.send(super::idle_sweep(&s, minutes)).unwrap());
+            rx
+        };
+        assert_eq!(pass(0).recv_timeout(Duration::from_secs(5)), Ok(vec![]));
+        let on = pass(30);
+        assert!(
+            on.recv_timeout(Duration::from_millis(200)).is_err(),
+            "on waits for the lock"
+        );
+        drop(held);
+        assert_eq!(on.recv_timeout(Duration::from_secs(5)), Ok(vec![]));
+    }
+
+    use super::*;
+    use sequence_core::teammates::{Draft, Routine};
+
+    fn mate(r: Routine) -> Teammate {
+        let mut t = tm::validate(
+            &Draft {
+                name: "Juniper".into(),
+                agent: "claude".into(),
+                ..Default::default()
+            },
+            None,
+            &[],
+        )
+        .unwrap();
+        t.routine = Some(r);
+        t
+    }
+
+    #[test]
+    fn a_routine_questions_end_is_said_in_a_sentence_and_run_ids_name_their_thread() {
+        assert_eq!(thread_of("t42"), Some(42));
+        let id = sequence_core::runs::RunRegistry::default().run_id(42, "claude");
+        assert_eq!(thread_of(&id), Some(42));
+        assert_eq!(thread_of("t42-codex-3"), Some(42));
+        assert_eq!(thread_of("chat-1"), None);
+        assert_eq!(thread_of("t42-not-a-run"), None);
+        assert_eq!(
+            // Ticket 37: the hold is passed in milliseconds (it was a count of routine hours).
+            ended_note("expired", "Bash: git push", 4 * 3_600_000),
+            "No answer in 4 hours, so it was declined: Bash: git push"
+        );
+        assert_eq!(
+            ended_note("denied", "Bash: rm", 4 * 3_600_000),
+            "You declined: Bash: rm"
+        );
+        assert_eq!(
+            ended_note("allowed", "Bash: ls", 4 * 3_600_000),
+            "You allowed: Bash: ls"
+        );
+    }
+
+    /// Ticket 37: the note names the hold that applied to that question. An unattended run's question is held ten minutes
+    /// (`UNATTENDED_HOLD_MS`; ticket 51 took the approved bot chat off it), a routine's for the routine hold (4 hours by
+    /// default); the note used to say the routine hold for both.
+    #[test]
+    fn a_timeout_note_says_the_hold_that_applied_to_that_question() {
+        let ask = |hold_ms: i64| sequence_core::teammates::HeldAsk {
+            id: 1,
+            ask_id: "q".into(),
+            run_id: "t7".into(),
+            thread_id: Some(7),
+            teammate: String::new(),
+            tool: "Edit".into(),
+            label: "Edit src/lib.rs".into(),
+            input: serde_json::Value::Null,
+            asked_at: 1_000_000,
+            // The hub fixes the deadline a few milliseconds before the row is stored.
+            deadline: 1_000_000 + hold_ms - 3,
+            live: true,
+            state: "pending".into(),
+        };
+        let bot = held_ended_note("expired", &ask(crate::UNATTENDED_HOLD_MS as i64));
+        assert_eq!(
+            bot,
+            "No answer in 10 minutes, so it was declined: Edit src/lib.rs"
+        );
+        assert_eq!(
+            held_ended_note("expired", &ask(4 * 3_600_000)),
+            "No answer in 4 hours, so it was declined: Edit src/lib.rs"
+        );
+        assert_eq!(
+            held_ended_note("expired", &ask(3_600_000)),
+            "No answer in 1 hour, so it was declined: Edit src/lib.rs"
+        );
+        assert_eq!(
+            held_ended_note("expired", &ask(90 * 60_000)),
+            "No answer in 90 minutes, so it was declined: Edit src/lib.rs"
+        );
+        assert_eq!(
+            held_ended_note("expired", &ask(60_000)),
+            "No answer in 1 minute, so it was declined: Edit src/lib.rs"
+        );
+        assert_eq!(
+            held_ended_note("expired", &ask(30_000)),
+            "No answer in 30 seconds, so it was declined: Edit src/lib.rs"
+        );
+        assert_eq!(
+            held_ended_note("denied", &ask(4 * 3_600_000)),
+            "You declined: Edit src/lib.rs"
+        );
+    }
+
+    #[test]
+    fn an_overdue_live_answer_invokes_deny_and_an_unexpired_one_does_not() {
+        let mut denied = false;
+        assert!(reject_overdue_answer(10, 10, || denied = true));
+        assert!(denied, "the expired live path must respond with Deny");
+        assert!(!reject_overdue_answer(11, 10, || panic!(
+            "a live question before deadline stays answerable"
+        )));
+    }
+
+    #[test]
+    fn routine_inbox_revision_changes_only_when_a_caller_reports_a_list_mutation() {
+        let revision = std::sync::atomic::AtomicU64::new(0);
+        assert_eq!(next_routine_approval_list_revision(&revision), 1);
+        // A status-only tick does not call the revision helper.
+        assert_eq!(revision.load(Ordering::Relaxed), 1);
+        assert_eq!(next_routine_approval_list_revision(&revision), 2);
+    }
+
+    #[test]
+    fn scheduler_status_clears_only_after_a_tick_without_new_errors() {
+        let mut status = SchedulerStatus::default();
+        status.fail("database unavailable".into(), false);
+        let prior_tick = status.revision;
+        status.fail("write failed".into(), false);
+        assert!(!status.clear_if_unchanged(prior_tick));
+        assert_eq!(status.error.as_deref(), Some("write failed"));
+        assert!(status.clear_if_unchanged(status.revision));
+        assert_eq!(status.error, None);
+        assert!(!status.clear_if_unchanged(status.revision));
+        status.fail("a run could not be saved".into(), true);
+        status.fail("temporary query error".into(), false);
+        assert!(!status.clear_if_unchanged(status.revision));
+        assert_eq!(status.error.as_deref(), Some("a run could not be saved"));
+    }
+
+    #[test]
+    fn routine_startup_recovery_failure_denies_new_questions_then_retries_without_reorphaning_them()
+    {
+        use sequence_core::Store;
+        use std::sync::Mutex;
+
+        let status = Mutex::new(RoutineApprovalStatusState::default());
+        let failed = retry_startup_orphaning_with(&status, || Err("database busy".into()));
+        assert_eq!(failed.unwrap_err(), "database busy");
+        assert!(!status.lock().unwrap().accepts_new_questions());
+        assert_eq!(
+            status.lock().unwrap().snapshot().error.as_deref(),
+            Some("Could not recover earlier routine approvals: database busy")
+        );
+        let mut persisted_while_recovery_pending = false;
+        assert!(persist_live_question_with(&status, || {
+            persisted_while_recovery_pending = true;
+            Ok(())
+        })
+        .unwrap()
+        .is_none());
+        assert!(
+            !persisted_while_recovery_pending,
+            "the ask is denied before storage"
+        );
+
+        // While the one-time broad orphan operation is unresolved, the live handler's admission
+        // gate denies asks before persisting them. Thus a later retry cannot mark a new live row
+        // from this process as an orphan.
+        let store = Store::memory_db().unwrap();
+        store
+            .put_held(
+                "prior",
+                "t7-codex-1",
+                Some(7),
+                "mate",
+                "Bash",
+                "old ask",
+                &serde_json::json!({}),
+                100,
+            )
+            .unwrap();
+        assert!(retry_startup_orphaning_with(&status, || {
+            store.orphan_held().map_err(|error| error.to_string())
+        })
+        .unwrap());
+        assert!(status.lock().unwrap().accepts_new_questions());
+        let old = store.held_pending().unwrap();
+        assert_eq!(old.len(), 1);
+        assert!(!old[0].live);
+        store
+            .put_held(
+                "current",
+                "t8-codex-2",
+                Some(8),
+                "mate",
+                "Bash",
+                "new ask",
+                &serde_json::json!({}),
+                200,
+            )
+            .unwrap();
+        assert!(!retry_startup_orphaning_with(&status, || panic!(
+            "successful bootstrap is not repeated"
+        ))
+        .unwrap());
+        assert!(store.held_pending().unwrap().iter().any(|row| row.live));
+        assert_eq!(
+            persist_live_question_with(&status, || Ok("persisted")).unwrap(),
+            Some("persisted")
+        );
+    }
+
+    #[test]
+    fn routine_status_keeps_last_waiting_count_on_read_or_expiry_errors_and_clears_each_error_on_recovery(
+    ) {
+        use std::sync::Mutex;
+
+        let status = Mutex::new(RoutineApprovalStatusState::default());
+        update_waiting_with(&status, || Ok(3)).unwrap();
+        assert_eq!(status.lock().unwrap().snapshot().waiting, 3);
+
+        assert_eq!(
+            update_waiting_with(&status, || Err("read failed".into())).unwrap_err(),
+            "read failed"
+        );
+        let view = status.lock().unwrap().snapshot();
+        assert_eq!(
+            view.waiting, 3,
+            "a failed read must retain the last known tray/UI count"
+        );
+        assert!(view.waiting_count_stale);
+        assert_eq!(
+            view.error.as_deref(),
+            Some("Could not read waiting routine approvals: read failed")
+        );
+        update_waiting_with(&status, || Ok(2)).unwrap();
+        assert_eq!(status.lock().unwrap().snapshot().waiting, 2);
+        assert_eq!(status.lock().unwrap().snapshot().error, None);
+
+        assert_eq!(
+            expire_questions_with(&status, || Err("write failed".into())).unwrap_err(),
+            "write failed"
+        );
+        let view = status.lock().unwrap().snapshot();
+        assert_eq!(view.waiting, 2);
+        assert_eq!(
+            view.error.as_deref(),
+            Some("Could not expire earlier routine approvals: write failed")
+        );
+        assert!(!expire_questions_with(&status, || Ok(0)).unwrap());
+        assert_eq!(status.lock().unwrap().snapshot().error, None);
+
+        record_held_write(
+            &status,
+            Err("Could not store routine approval question: disk full".into()),
+        )
+        .unwrap_err();
+        update_waiting_with(&status, || Ok(2)).unwrap();
+        assert!(!status.lock().unwrap().snapshot().waiting_count_stale);
+        assert_eq!(
+            status.lock().unwrap().snapshot().error.as_deref(),
+            Some("Could not store routine approval question: disk full"),
+            "a successful count read does not erase a failed approval write"
+        );
+        record_held_write(&status, Ok(())).unwrap();
+        assert_eq!(
+            status.lock().unwrap().snapshot().error.as_deref(),
+            Some("Could not store routine approval question: disk full"),
+            "an unrelated successful write does not prove recovery"
+        );
+    }
+
+    #[test]
+    fn research_queue_scan_does_not_starve_other_automations() {
+        use sequence_core::scheduler::{ClaimOutcome, Occurrence};
+        use sequence_core::{control::ControlItem, Store};
+        use serde_json::json;
+        use std::sync::Mutex;
+
+        let (hub, _asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let _dir = tempfile::Builder::new()
+            .prefix("seq-research-queue-")
+            .tempdir()
+            .unwrap();
+        let dir = _dir.path().to_path_buf();
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let live = Live::new_in(
+            store.clone(),
+            hub,
+            Arc::new(sequence_core::runs::RunRegistry::default()),
+            dir.join("socket"),
+            dir.join("seqd"),
+            Arc::new(crate::NoEvents),
+            dir.join("data"),
+            dir.join("home"),
+            Box::new(Vec::new),
+        );
+        let item = store
+            .lock()
+            .unwrap()
+            .control_put(
+                "/project",
+                &ControlItem {
+                    id: "research".into(),
+                    kind: "automation".into(),
+                    name: "Research".into(),
+                    detail: String::new(),
+                    agent: "fake-agent".into(),
+                    enabled: true,
+                    data: json!({"trigger":{"kind":"manual"},"research":{"concurrency":1}}),
+                    created_at: 0,
+                    updated_at: 0,
+                },
+            )
+            .unwrap();
+        let now = now_ms();
+        for n in 0..6 {
+            let occurrence = Occurrence {
+                id: n.to_string(),
+                scheduled_at: now,
+                late: false,
+            };
+            let claim = store
+                .lock()
+                .unwrap()
+                .claim_automation("/project", &item, &occurrence, now)
+                .unwrap();
+            assert!(if n == 0 {
+                matches!(claim, ClaimOutcome::Started(_))
+            } else {
+                matches!(claim, ClaimOutcome::Queued(_))
+            });
+        }
+        let other = store
+            .lock()
+            .unwrap()
+            .control_put(
+                "/project",
+                &ControlItem {
+                    id: "other".into(),
+                    data: json!({"trigger":{"kind":"manual"}}),
+                    ..item.clone()
+                },
+            )
+            .unwrap();
+        let mut fillers = Vec::new();
+        for n in 0..3 {
+            let filler = store
+                .lock()
+                .unwrap()
+                .control_put(
+                    "/project",
+                    &ControlItem {
+                        id: format!("filler-{n}"),
+                        ..other.clone()
+                    },
+                )
+                .unwrap();
+            let ClaimOutcome::Started(run) = store
+                .lock()
+                .unwrap()
+                .claim_automation(
+                    "/project",
+                    &filler,
+                    &Occurrence {
+                        id: "one".into(),
+                        scheduled_at: now,
+                        late: false,
+                    },
+                    now,
+                )
+                .unwrap()
+            else {
+                panic!("filler must start")
+            };
+            fillers.push(run);
+        }
+        let ClaimOutcome::Queued(queued) = store
+            .lock()
+            .unwrap()
+            .claim_automation(
+                "/project",
+                &other,
+                &Occurrence {
+                    id: "one".into(),
+                    scheduled_at: now,
+                    late: false,
+                },
+                now,
+            )
+            .unwrap()
+        else {
+            panic!("other must queue")
+        };
+        store
+            .lock()
+            .unwrap()
+            .finish_automation_run(fillers[0].id, "completed", None, "", now)
+            .unwrap();
+        tick_automations(&live);
+        let rows = store
+            .lock()
+            .unwrap()
+            .automation_runs("/project", None, 20)
+            .unwrap();
+        assert_eq!(
+            rows.iter().find(|run| run.id == queued.id).unwrap().status,
+            "failed"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|run| run.automation_id == "research" && run.status == "queued")
+                .count(),
+            5
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|run| run.status == "running" || run.status == "late")
+                .count(),
+            3
+        );
+    }
+
+    /// Ticket 311: the machine slept through the slot. The first pass after it wakes claims the
+    /// missed occurrences once, coalesced into one late run; ticking again at the same instant
+    /// claims nothing more.
+    #[test]
+    fn a_missed_automation_is_claimed_late_once_when_the_machine_wakes() {
+        use sequence_core::scheduler::latest_occurrence;
+        use sequence_core::{control::ControlItem, Store};
+        use serde_json::json;
+        use std::sync::Mutex;
+
+        let (hub, _asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let dir = std::env::temp_dir().join(format!("seq-wake-{}", std::process::id()));
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let live = Live::new_in(
+            store.clone(),
+            hub,
+            Arc::new(sequence_core::runs::RunRegistry::default()),
+            dir.join("socket"),
+            dir.join("seqd"),
+            Arc::new(crate::NoEvents),
+            dir.join("data"),
+            dir.join("home"),
+            Box::new(Vec::new),
+        );
+        let item = store
+            .lock()
+            .unwrap()
+            .control_put(
+                "/project",
+                &ControlItem {
+                    id: "hourly".into(),
+                    kind: "automation".into(),
+                    name: "Hourly".into(),
+                    detail: String::new(),
+                    agent: "fake-agent".into(),
+                    enabled: true,
+                    data: json!({"trigger":{"kind":"schedule","freq":"hourly","time":"00:15"},"prompt":"report"}),
+                    created_at: 0,
+                    updated_at: 0,
+                },
+            )
+            .unwrap();
+        // The fake clock: the machine wakes three hours after the item was made, at :45 (every zone
+        // offset is a whole minute, so :45 local is late for that hour's :15 slot however the zone sits).
+        let created = now_ms().max(item.created_at);
+        let wake = created - (created % 3_600_000) + 3 * 3_600_000 + 45 * 60_000;
+        let owed = latest_occurrence(
+            &item.data["trigger"],
+            item.created_at,
+            None,
+            wake,
+            &jiff::tz::TimeZone::system(),
+        )
+        .expect("a missed slot is owed");
+        assert!(owed.late, "three missed hours read as one late occurrence");
+        tick_automations_at(&live, wake);
+        let rows = store
+            .lock()
+            .unwrap()
+            .automation_runs("/project", None, 20)
+            .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.occurrence_id.as_str())
+                .collect::<Vec<_>>(),
+            [owed.id.as_str()],
+            "the missed slots are caught up as one claim, not one per missed hour"
+        );
+        assert_eq!(rows[0].scheduled_at, owed.scheduled_at);
+        tick_automations_at(&live, wake);
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .automation_runs("/project", None, 20)
+                .unwrap()
+                .len(),
+            1,
+            "a second pass at the same instant claims nothing more"
+        );
+    }
+
+    #[test]
+    fn scheduler_owner_lock_excludes_another_host_and_releases_on_shutdown() {
+        let path =
+            std::env::temp_dir().join(format!("seq-scheduler-owner-{}.lock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let owner = acquire_automation_owner_lock(&path).unwrap();
+        let blocked = acquire_automation_owner_lock(&path).unwrap_err();
+        assert!(blocked.contains("Another app process"));
+        drop(owner);
+        let next = acquire_automation_owner_lock(&path).unwrap();
+        fs2::FileExt::unlock(&next).unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_expired_claim_stays_owned_while_its_local_worker_is_alive() {
+        use sequence_core::scheduler::{ClaimOutcome, Occurrence, RUN_LEASE_MS};
+        use sequence_core::{control::ControlItem, Store};
+        use serde_json::json;
+        use std::sync::Mutex;
+
+        let store = Mutex::new(Store::memory_db().unwrap());
+        let item = store
+            .lock()
+            .unwrap()
+            .control_put(
+                "/project",
+                &ControlItem {
+                    id: "worker-guard".into(),
+                    kind: "automation".into(),
+                    name: "Worker guard".into(),
+                    detail: String::new(),
+                    agent: "fake-agent".into(),
+                    enabled: true,
+                    data: json!({"trigger":{"kind":"manual"},"prompt":"hold"}),
+                    created_at: 0,
+                    updated_at: 0,
+                },
+            )
+            .unwrap();
+        let first = Occurrence {
+            id: "worker-first".into(),
+            scheduled_at: 1_000,
+            late: false,
+        };
+        let (claim, worker) =
+            claim_automation_with_worker(&store, "/project", &item, &first, 1_000).unwrap();
+        let run = match claim {
+            ClaimOutcome::Started(run) => run,
+            other => panic!("expected a running claim, got {other:?}"),
+        };
+        let worker = worker.expect("claim registers its local owner before returning");
+
+        let expired_at = 1_000 + RUN_LEASE_MS;
+        assert_eq!(recover_idle_automation_runs(&store, expired_at).unwrap(), 0);
+        let second = Occurrence {
+            id: "worker-second".into(),
+            scheduled_at: expired_at,
+            late: false,
+        };
+        let (second_claim, second_worker) =
+            claim_automation_with_worker(&store, "/project", &item, &second, expired_at).unwrap();
+        assert!(matches!(second_claim, ClaimOutcome::Skipped(_)));
+        assert!(second_worker.is_none());
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .automation_runs("/project", Some(&item.id), 10)
+                .unwrap()
+                .into_iter()
+                .find(|candidate| candidate.id == run.id)
+                .unwrap()
+                .status,
+            "running",
+            "an expired lease does not erase a live local worker's claim"
+        );
+
+        worker.finish();
+        assert_eq!(recover_idle_automation_runs(&store, expired_at).unwrap(), 1);
+        let third = Occurrence {
+            id: "worker-third".into(),
+            scheduled_at: expired_at + 1,
+            late: false,
+        };
+        let (third_claim, third_worker) =
+            claim_automation_with_worker(&store, "/project", &item, &third, expired_at + 1)
+                .unwrap();
+        let ClaimOutcome::Started(third_run) = third_claim else {
+            panic!("expected a new running claim");
+        };
+        assert!(store
+            .lock()
+            .unwrap()
+            .finish_automation_run(third_run.id, "completed", None, "done", expired_at + 1)
+            .unwrap());
+        third_worker
+            .expect("new claim registers its worker before returning")
+            .finish();
+
+        let fourth = Occurrence {
+            id: "worker-fourth".into(),
+            scheduled_at: expired_at + 2,
+            late: false,
+        };
+        let fourth_run = {
+            let (fourth_claim, fourth_worker) =
+                claim_automation_with_worker(&store, "/project", &item, &fourth, expired_at + 2)
+                    .unwrap();
+            let ClaimOutcome::Started(fourth_run) = fourth_claim else {
+                panic!("expected a running claim after recovery");
+            };
+            let _worker = fourth_worker.expect("fourth claim owns its local worker");
+            fourth_run
+        };
+        assert_eq!(
+            recover_idle_automation_runs(&store, expired_at + RUN_LEASE_MS + 2).unwrap(),
+            0,
+            "dropping an aborted supervisor token keeps its run fenced"
+        );
+        // A real process restart clears the store's fence before startup recovery.
+        store
+            .lock()
+            .unwrap()
+            .automation_worker_fence()
+            .lock()
+            .unwrap()
+            .remove(&fourth_run.id);
+        assert_eq!(
+            recover_idle_automation_runs(&store, expired_at + RUN_LEASE_MS + 2).unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_worker_fence_is_scoped_to_its_store_not_the_process() {
+        use sequence_core::scheduler::{ClaimOutcome, Occurrence};
+        use sequence_core::{control::ControlItem, Store};
+        use serde_json::json;
+        use std::sync::Mutex;
+
+        // Two stores each number automation runs from 1; a live worker in one must not fence the other.
+        let item = |store: &Mutex<Store>| {
+            store
+                .lock()
+                .unwrap()
+                .control_put(
+                    "/project",
+                    &ControlItem {
+                        id: "watched".into(),
+                        kind: "automation".into(),
+                        name: "Watched".into(),
+                        detail: String::new(),
+                        agent: "fake-agent".into(),
+                        enabled: true,
+                        data: json!({"trigger":{"kind":"manual"},"prompt":"run"}),
+                        created_at: 0,
+                        updated_at: 0,
+                    },
+                )
+                .unwrap()
+        };
+        let store_a = Mutex::new(Store::memory_db().unwrap());
+        let store_b = Mutex::new(Store::memory_db().unwrap());
+        let item_a = item(&store_a);
+        let item_b = item(&store_b);
+        let occurrence = || Occurrence {
+            id: "one".into(),
+            scheduled_at: 1_000,
+            late: false,
+        };
+
+        let (first, worker_a) =
+            claim_automation_with_worker(&store_a, "/project", &item_a, &occurrence(), 1_000)
+                .unwrap();
+        let run_a = match first {
+            ClaimOutcome::Started(run) => run,
+            other => panic!("expected a running claim, got {other:?}"),
+        };
+        let worker_a = worker_a.expect("claim registers its local owner");
+
+        let (second, worker_b) =
+            claim_automation_with_worker(&store_b, "/project", &item_b, &occurrence(), 1_000)
+                .unwrap();
+        let run_b = match second {
+            ClaimOutcome::Started(run) => run,
+            other => panic!("the second store's run must not collide on run id, got {other:?}"),
+        };
+        assert_eq!(
+            run_a.id, run_b.id,
+            "each store numbers its first run from 1"
+        );
+        let worker_b = worker_b.expect("the second store's claim registers its own owner");
+        assert_eq!(
+            store_b
+                .lock()
+                .unwrap()
+                .automation_runs("/project", Some(&item_b.id), 10)
+                .unwrap()
+                .iter()
+                .find(|run| run.id == run_b.id)
+                .unwrap()
+                .status,
+            "running"
+        );
+        worker_a.finish();
+        worker_b.finish();
+    }
+
+    #[test]
+    fn automation_error_remains_failed_after_a_later_zero_exit() {
+        let error = sequence_core::AgentEvent::Error {
+            message: "store failed".into(),
+        };
+        let exit = sequence_core::AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        };
+        let result = crate::automation_result_after(None, &error);
+        assert_eq!(result.as_ref().map(|r| r.0), Some("failed"));
+        assert_eq!(
+            crate::automation_result_after(result, &exit)
+                .as_ref()
+                .map(|r| r.0),
+            Some("failed")
+        );
+    }
+
+    #[test]
+    fn a_time_of_day_routine_runs_once_when_owed_and_an_interval_one_is_as_before() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let ms = |t: &str| t.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        let daily = mate(Routine {
+            at: Some(tm::At {
+                time: "09:00".into(),
+                weekdays: vec![1, 2, 3, 4, 5],
+                since: Some(ms("2026-10-26T08:00:00Z")),
+            }),
+            enabled: true,
+            prompt: "Morning brief".into(),
+            ..Default::default()
+        });
+        let last = Some(ms("2026-10-26T09:00:10Z"));
+        // Before Tuesday's slot: nothing. Woken on Friday after sleeping through the week: one run.
+        assert_eq!(
+            wake_in(
+                &daily,
+                None,
+                last,
+                ms("2026-10-26T12:00:00Z"),
+                false,
+                false,
+                false,
+                &utc
+            ),
+            Wake::No
+        );
+        assert_eq!(
+            wake_in(
+                &daily,
+                None,
+                last,
+                ms("2026-10-30T14:00:00Z"),
+                false,
+                false,
+                false,
+                &utc
+            ),
+            Wake::Run("every")
+        );
+        // Started, so the next tick owes nothing.
+        assert_eq!(
+            wake_in(
+                &daily,
+                None,
+                Some(ms("2026-10-30T14:00:05Z")),
+                ms("2026-10-30T14:01:00Z"),
+                false,
+                false,
+                false,
+                &utc
+            ),
+            Wake::No
+        );
+        // Braked: skipped once, as an interval routine is.
+        assert_eq!(
+            wake_in(
+                &daily,
+                None,
+                last,
+                ms("2026-10-30T14:00:00Z"),
+                true,
+                false,
+                false,
+                &utc
+            ),
+            Wake::Skip
+        );
+        // A time-of-day routine does not wake on events.
+        assert_eq!(
+            wake_in(
+                &daily,
+                Some("app_start"),
+                last,
+                ms("2026-10-30T14:00:00Z"),
+                false,
+                false,
+                false,
+                &utc
+            ),
+            Wake::No
+        );
+    }
+
+    #[test]
+    fn a_due_routine_runs_a_braked_one_is_skipped_once_and_an_event_wakes_only_its_own() {
+        let every = mate(Routine {
+            every_minutes: Some(30),
+            enabled: true,
+            prompt: "Check CI".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            wake(&every, None, None, 0, false, false, false),
+            Wake::Run("every")
+        );
+        assert_eq!(
+            wake(&every, None, Some(0), 60_000, false, false, false),
+            Wake::No
+        );
+        assert_eq!(wake(&every, None, None, 0, true, false, false), Wake::Skip);
+        assert_eq!(wake(&every, None, None, 0, true, true, false), Wake::No);
+        // An interval routine does not wake on events.
+        assert_eq!(
+            wake(&every, Some("app_start"), None, 0, false, false, false),
+            Wake::No
+        );
+        let on = mate(Routine {
+            on: Some("thread_done".into()),
+            enabled: true,
+            prompt: "Review it".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            wake(&on, Some("thread_done"), None, 0, false, false, false),
+            Wake::Run("thread_done")
+        );
+        assert_eq!(
+            wake(&on, Some("thread_done"), None, 0, false, false, true),
+            Wake::Skip,
+            "a running routine cannot overlap itself"
+        );
+        assert_eq!(
+            wake(&on, Some("thread_done"), None, 0, false, true, true),
+            Wake::No,
+            "the same running run is recorded as skipped only once"
+        );
+        assert_eq!(
+            wake(&on, Some("app_start"), None, 0, false, false, false),
+            Wake::No
+        );
+        assert_eq!(wake(&on, None, None, 0, false, false, false), Wake::No);
+        let off = mate(Routine {
+            enabled: false,
+            ..Routine::default()
+        });
+        assert_eq!(wake(&off, None, None, 0, false, false, false), Wake::No);
+    }
+}

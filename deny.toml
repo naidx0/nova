@@ -1,0 +1,15 @@
+# cargo deny, root workspace (scripts/deps-check.mjs runs `cargo-deny check advisories` here).
+# native/deny.toml is the native workspace's copy: cargo deny reads the nearest file, and an entry that
+# matches nothing prints its id, which the dependency check would count as a finding.
+#
+# Every entry is an "unmaintained" notice with no known vulnerability and no fixed release (ticket 961).
+# Do not add a vulnerability here: update or replace the dependency.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "961: paste is unmaintained; a proc macro (build time only, not in the binary), Linux only, via netlink-packet-core under netwatch (iroh). Goes when netlink-packet-core drops it." },
+    { id = "RUSTSEC-2026-0370", reason = "961: zvariant is unmaintained (merged into zbus 6); Linux only, via zbus 5 under xcap (seq-shell). No known vulnerability. Goes when xcap moves to zbus 6." },
+    { id = "RUSTSEC-2026-0371", reason = "961: zbus_names is unmaintained (merged into zbus 6); same path and exit as RUSTSEC-2026-0370." },
+    { id = "RUSTSEC-2026-0372", reason = "961: zvariant_derive is unmaintained (merged into zbus 6); a proc macro, same path and exit as RUSTSEC-2026-0370." },
+    { id = "RUSTSEC-2026-0215", reason = "1677: smallstr is unmaintained; a small-string type inside yrs (shared docs). No known vulnerability. Goes when yrs drops it." },
+    { id = "RUSTSEC-2026-0543", reason = "1677: chrono is unmaintained; via rmcp (seq-mcp), already in the tree before this ticket. No known vulnerability. Goes when rmcp moves to jiff or time." },
+]

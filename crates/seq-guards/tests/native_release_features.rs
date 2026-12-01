@@ -1,0 +1,185 @@
+//! Ticket 1059: what the shipped app links, read from cargo's resolved feature graph rather than from
+//! manifest text, so a crate added anywhere in native/ that turns on a codec or the scene catalog is caught.
+//!
+//! - The release app (`cargo build --release -p sequence`, default features) must not enable
+//!   `nova-scenes/catalog`: the reference-scene registry and its staged fixtures stay out of the
+//!   shipped binary. `--features shot` (scene renders) must enable it, so the check can fail.
+//! - On every target, the resolved `image` features stay within the decoders the app and gpui-pre use.
+//!
+//! `cargo tree` needs no build (well under a second on a fetched tree). It may rewrite a stale
+//! native/Cargo.lock; the guard puts the file back byte for byte, so it leaves no churn.
+//! It follows normal and build edges only: a dev-dependency (a test turning the catalog on) never ships.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+/// The tests run in parallel and each saves and restores native/Cargo.lock; one at a time, so a
+/// restore never captures another run's rewrite.
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn native() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native")
+}
+
+/// `cargo tree` on the native workspace with `args`, leaving native/Cargo.lock as it found it.
+fn tree(args: &[&str]) -> String {
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let lock = native().join("Cargo.lock");
+    let before = std::fs::read(&lock).expect("read native/Cargo.lock");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut cmd = Command::new(cargo);
+    cmd.current_dir(native())
+        .args([
+            "tree",
+            "--manifest-path",
+            "Cargo.toml",
+            "-e",
+            "normal,build,features",
+        ])
+        .args(args);
+    // No console window flashes on Windows (CREATE_NO_WINDOW; seq-guards takes no dependencies).
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    let out = cmd.output().expect("run cargo tree");
+    if std::fs::read(&lock).ok().as_deref() != Some(&before[..]) {
+        std::fs::write(&lock, &before).expect("restore native/Cargo.lock");
+    }
+    assert!(
+        out.status.success(),
+        "cargo tree {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("utf-8 tree")
+}
+
+/// The features of `krate` that appear in a `cargo tree -e features` output.
+fn features_of(tree: &str, krate: &str) -> Vec<String> {
+    let needle = format!("{krate} feature \"");
+    let mut found: Vec<String> = tree
+        .lines()
+        .filter_map(|l| l.split_once(&needle).map(|(_, rest)| rest))
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+#[test]
+fn the_release_app_leaves_the_scene_catalog_out() {
+    let release = tree(&["--target", "all", "-p", "sequence", "-i", "nova-scenes"]);
+    assert!(
+        !features_of(&release, "nova-scenes").iter().any(|f| f == "catalog"),
+        "RULE release-footprint: the release app's default features enable nova-scenes/catalog, so the \
+         scene registry ships (about 0.8 MiB). FIX: keep `catalog` out of native/app default features and \
+         out of every crate the app depends on. READ: native/scenes/Cargo.toml\n{release}"
+    );
+    let shot = tree(&[
+        "--target",
+        "all",
+        "-p",
+        "sequence",
+        "--features",
+        "shot",
+        "-i",
+        "nova-scenes",
+    ]);
+    assert!(
+        features_of(&shot, "nova-scenes").iter().any(|f| f == "catalog"),
+        "RULE release-footprint: `--features shot` must enable nova-scenes/catalog (scene renders read \
+         the registry). FIX: native/app/Cargo.toml `shot = [\"catalog\", ...]`.\n{shot}"
+    );
+}
+
+#[test]
+fn the_resolved_image_codecs_stay_within_the_used_set() {
+    // png and jpeg: the app (Files pane); bmp, gif, webp, rayon: gpui-pre's own decoder use.
+    const ALLOWED: [&str; 6] = ["bmp", "gif", "jpeg", "png", "rayon", "webp"];
+    // The targets the app ships for (.github/workflows/release.yml), each resolved on its own.
+    for target in [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+    ] {
+        let app = tree(&["--target", target, "-p", "sequence", "-i", "image"]);
+        let features = features_of(&app, "image");
+        assert!(
+            features.iter().any(|f| f == "png"),
+            "{target}: the resolved tree names no image feature; the probe is broken:\n{app}"
+        );
+        let extra: Vec<_> = features
+            .iter()
+            .filter(|f| !ALLOWED.contains(&f.as_str()))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "RULE image-codecs: on {target} a crate in the app's tree enables image features {extra:?} \
+             beyond the decoders in use. FIX: trim the feature where `cargo tree -e features -i image` \
+             shows it. READ: native/vendor/README.md\n{app}"
+        );
+    }
+}
+
+/// Ticket 1115: 608v's fixed listing (an Install pill naming `sequence-scene-installer`) is a catalog
+/// scene, and so is 610f's (ticket 1134: three fake models of a signed-out claude). The release build
+/// has no catalog, so each page and every route arm that reaches it carry the catalog cfg: without the
+/// feature `agents/versions` and `agents/listed` fall through to the real Agents page.
+#[test]
+fn the_fixture_pages_are_catalog_only() {
+    let settings = native().join("scenes/src/pages/settings");
+    for (file, item) in [
+        ("mod.rs", "developer::versions_page("),
+        ("developer.rs", "pub fn versions_page("),
+        ("mod.rs", "developer::listed_models_page("),
+        ("developer.rs", "pub fn listed_models_page("),
+    ] {
+        let src = std::fs::read_to_string(settings.join(file)).expect("read settings source");
+        let lines: Vec<&str> = src.lines().collect();
+        let uses: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].contains(item))
+            .collect();
+        assert!(!uses.is_empty(), "{file}: no `{item}`; the probe is broken");
+        for at in uses {
+            let gated = lines[..at]
+                .iter()
+                .rev()
+                .take_while(|l| {
+                    let t = l.trim_start();
+                    t.starts_with("#[") || t.starts_with("//")
+                })
+                .any(|l| catalog_cfg(l));
+            assert!(
+                gated,
+                "RULE release-footprint: {file}:{} reaches a fixture page without the catalog cfg, \
+                 so release links a scene listing of fake programs. FIX: put \
+                 `#[cfg(any(test, feature = \"catalog\"))]` on it.",
+                at + 1
+            );
+        }
+    }
+}
+
+/// Ticket 1134: only a real `#[cfg(...)]` attribute that turns the item on with the catalog counts. A
+/// comment naming the feature compiles the item into release, and so does `not(feature = "catalog")`.
+fn catalog_cfg(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("#[cfg(") && t.contains("feature = \"catalog\"") && !t.contains("not(")
+}
+
+#[test]
+fn the_catalog_cfg_probe_counts_only_a_real_attribute() {
+    assert!(catalog_cfg(
+        "        #[cfg(any(test, feature = \"catalog\"))]"
+    ));
+    assert!(catalog_cfg("#[cfg(feature = \"catalog\")]"));
+    assert!(!catalog_cfg(
+        "        // #[cfg(any(test, feature = \"catalog\"))]"
+    ));
+    assert!(!catalog_cfg("// a catalog scene: feature = \"catalog\""));
+    assert!(!catalog_cfg("#[cfg(not(feature = \"catalog\"))]"));
+    assert!(!catalog_cfg(
+        "#[cfg_attr(feature = \"catalog\", allow(dead_code))]"
+    ));
+    assert!(!catalog_cfg("#[cfg(feature = \"terminal\")]"));
+}

@@ -1,0 +1,24 @@
+# The gate runs Rust tests under cargo-nextest (about 2x faster than `cargo test`: it runs test binaries in parallel
+# where cargo runs them one after another). No retries, no widened timeouts: a failing test fails the run.
+[profile.default]
+fail-fast = false
+retries = 0
+# A hung test fails after 5 periods instead of holding the gate (and its slot) forever: a redraw loop sat 56 min,
+# Nov 23 2026. The slowest test runs about 45 s.
+slow-timeout = { period = "60s", terminate-after = 5 }
+# webview_keys opens a real, key, frontmost window and sends it keys: run beside someone at the keyboard it takes their
+# focus and their typing lands in its box (owner's "t s", Nov 28 2026). It runs in the nightly (`verify rust`/`all` pass
+# `--profile nightly`) and when named (`verify test sequence webview_keys`), never in a push gate. Locked by seq-guards
+# `nightly_tests_exist`.
+# path_texture_footprint starts the real app and waits for its first frame, then reads `footprint`: beside a full gate on
+# the same Mac the frame came late and the test failed with no change to the code it guards (trains 4 and 7, Nov 29
+# 2026, green alone on main three times). It measures memory, so it runs in the nightly with the machine quiet.
+default-filter = 'not binary_id(sequence::webview_keys) and not binary_id(sequence::path_texture_footprint)'
+
+[profile.nightly]
+default-filter = 'all()'
+
+
+# No native test takes the runner to itself (Nov 24 2026): each such test made nextest drain all 10 lanes first. The
+# budget tests assert counts (page builds, list reads) or thread CPU time (`settings_fps::thread_cpu`), which a loaded
+# neighbour does not move; the perf_* benches only print. Locked by seq-guards `native_tests_never_run_alone`.

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fake agent for scripts/evals/rules/run.mjs: copies the planted overlay $FAKE_RULES_OVERLAY/$RULES_TASK into the run
+# folder, records its arguments, and prints one stream-json result line. Calls nothing.
+cat > /dev/null
+printf '%s\n' "$@" > .fake-args
+if [ -n "$FAKE_RULES_OVERLAY" ] && [ -d "$FAKE_RULES_OVERLAY/$RULES_TASK" ]; then
+  cp -R "$FAKE_RULES_OVERLAY/$RULES_TASK/." .
+fi
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write"}]}}'
+echo '{"type":"result","num_turns":2,"total_cost_usd":0.001}'

@@ -1,0 +1,11 @@
+{
+  "name": "sequence-app-ui-retired",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Compat stub (ticket #387): the hosted Pages install step still installs this path after #230 retired the app shell. Install and scripts are no-ops; the site build lives in site/.",
+  "scripts": {
+    "build": "node -e \"console.log('app/ui is retired (#230); nothing to build')\"",
+    "dev": "node -e \"console.log('app/ui is retired (#230)')\"",
+    "test": "node -e \"console.log('app/ui is retired (#230)')\""
+  }
+}

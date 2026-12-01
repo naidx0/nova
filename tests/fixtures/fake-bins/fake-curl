@@ -1,0 +1,44 @@
+#!/bin/sh
+# Fake curl (tests only, no network). Each call writes its argv (one argument per line) to $FAKE_CURL_DIR/argv.<n>
+# and its stdin to stdin.<n>, then answers the --url with the file in $FAKE_CURL_DIR named by the URL's last path
+# segment, on stdout and stderr both. A <segment>.exit file holds the exit code to end with; no file is curl's 22.
+# With -w (curl's write-out), a last line follows the answer: the HTTP status from <segment>.code, else 200 (000 when
+# a <segment>.exit is there: no answer), and 404 when there is no file. Real curl 8.7.1 prints it with --fail too.
+# env.<n> records whether SSLKEYLOGFILE and SEQ_RUN_TOKEN were set (never their values) and the proxy and CA variables
+# it saw. A <segment>.form file is GitHub's answer to a call that did not ask for JSON (`Accept: application/json`):
+# github.com's OAuth endpoints answer form-encoded unless asked.
+d=$FAKE_CURL_DIR
+n=$(ls "$d" | grep -c '^argv\.')
+printf '%s\n' "$@" > "$d/argv.$n"
+printf 'SSLKEYLOGFILE=%s\nSEQ_RUN_TOKEN=%s\nHTTPS_PROXY=%s\nSSL_CERT_FILE=%s\n' "${SSLKEYLOGFILE+set}" "${SEQ_RUN_TOKEN+set}" \
+  "${HTTPS_PROXY-}" "${SSL_CERT_FILE-}" > "$d/env.$n"
+cat > "$d/stdin.$n"
+url=
+w=
+json=
+while [ $# -gt 0 ]; do
+  [ "$1" = --url ] && url=$2
+  [ "$1" = -w ] && w=1
+  [ "$1" = "Accept: application/json" ] && json=1
+  shift
+done
+seg=${url%%\?*}
+seg=${seg##*/}
+[ -z "$json" ] && [ -n "$seg" ] && [ -f "$d/$seg.form" ] && seg=$seg.form
+code() {
+  [ -n "$w" ] || return 0
+  if [ -f "$d/$seg.code" ]; then printf '\n%s' "$(cat "$d/$seg.code")"; else printf '\n%s' "$1"; fi
+}
+if [ -z "$seg" ] || [ ! -f "$d/$seg" ]; then
+  echo "curl: (22) The requested URL returned error: 404" >&2
+  [ -n "$w" ] && printf '\n404'
+  exit 22
+fi
+cat "$d/$seg"
+if [ -f "$d/$seg.exit" ]; then
+  code 000
+  cat "$d/$seg" >&2
+  exit "$(cat "$d/$seg.exit")"
+fi
+code 200
+exit 0

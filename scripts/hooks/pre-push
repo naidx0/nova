@@ -1,0 +1,14 @@
+#!/bin/sh
+# codeforge's pre-push hook, installed by scripts/setup-dev.sh over hk's own. Empty pushes exit at once; worktrees whose
+# verify.mjs already queues itself run hk directly (so tree-green reuse skips the line); older branches queue through main's slot.
+test "${HK:-1}" = "0" && exit 0
+PATH="$PATH":/opt/homebrew/bin; export PATH
+case "${TMPDIR:-}" in */antigravity-tmp/*) _t="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)"; [ -n "$_t" ] && export TMPDIR="$_t" ;; esac
+if [ "$(git rev-list --count origin/main..HEAD 2>/dev/null)" = "0" ]; then
+  echo 'gate: no commit beyond origin/main, nothing to check'
+  exit 0
+fi
+if grep -qs 'takeGateSlot' scripts/verify.mjs 2>/dev/null; then exec hk run pre-push --from-hook "$@"; fi
+main="$(git rev-parse --path-format=absolute --git-common-dir)/.."
+if grep -qs 'mode === "slot"' "$main/scripts/verify.mjs"; then exec node "$main/scripts/verify.mjs" slot -- hk run pre-push --from-hook "$@"; fi
+exec hk run pre-push --from-hook "$@"

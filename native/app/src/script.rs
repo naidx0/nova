@@ -1,0 +1,484 @@
+//! `SEQUENCE_SCRIPT=<file>`: a debug profile's scripted run of the real window, so a lane can shoot the app without
+//! the OS pointer, keyboard or focus. Read only when `SEQUENCE_DEBUG_PROFILE` is set too, and run only by a build with
+//! the `shot` feature (the shipped release has neither the feature nor the window's selector bounds).
+//!
+//! One step a line; blank lines and `#` lines are skipped:
+//!   connect <agent>     that agent CLI added with its own sign-in, as Settings > Providers does (a fresh profile has none)
+//!   pilot <Name>        a Claude Pilot with Full access, and its DM opened (a fresh profile has none)
+//!   pilot <Name> <permission>   that Pilot with its own permission as stored: ask_first, act_then_tell, read_only
+//!   work <pilot> <prompt>       that Pilot (its id) works on the prompt in a chat of its own while nobody is at it,
+//!                       as its routines and tickets do: what it asks waits in Needs you. " | " starts a new line of
+//!                       the prompt; the first line is the chat's title
+//!   channel <name> <pilot>     a channel with the person and that Pilot (its id) in it, opened
+//!   open <route>        a route as the app saves it: new, home, dm:<pilot>, thread:<key>/<key>, page:<id>
+//!   type <text>         the text, key by key, into what has focus
+//!   key <keystroke>     one keystroke, as GPUI writes it: enter, escape, cmd-k
+//!   send                key enter
+//!   click <selector>    a click at the centre of the element drawn with that `debug_selector`
+//!   rightclick <selector>   a right-button click there (its context menu opens)
+//!   hover <selector>    the pointer moved to its centre, no button down (a hover card opens there)
+//!   press <selector>    the left button down there and held (a shot then shows the press)
+//!   release <selector>  and up again there, which clicks it
+//!   clock <ms>|off      the motion clock pinned that many ms after the script's first `clock`, so shots in between
+//!                       are frames of a motion; `off` lets it run again
+//!   wait <ms>           a pause
+//!   wait <selector>     until that element is drawn (at most 60 s)
+//!   theme light|dark
+//!   size small|default|large   the text size setting
+//!   window <w> <h>      the window resized to that many points across and down (the smallest is 720 480)
+//!   scroll <selector> <px>     a wheel scroll of that many px over the element, positive up the page
+//!   shot <name>         the window as <name>.png in `SEQUENCE_SCRIPT_OUT` (else beside the script)
+//!   quit
+//!
+//! `SEQUENCE_SCRIPT_RELAUNCH=<file>`: the script the app runs instead after Restart now starts it again (the update's
+//! end-to-end run shoots the new version too).
+#![cfg_attr(not(feature = "shot"), allow(dead_code))]
+use std::path::{Path, PathBuf};
+
+pub const ENV: &str = "SEQUENCE_SCRIPT";
+pub const OUT_ENV: &str = "SEQUENCE_SCRIPT_OUT";
+pub const RELAUNCH_SCRIPT_ENV: &str = "SEQUENCE_SCRIPT_RELAUNCH";
+const PROFILE_ENV: &str = "SEQUENCE_DEBUG_PROFILE";
+
+/// The Pilot permissions a `pilot` line may name, as the store writes them.
+const PERMISSIONS: [&str; 4] = ["full_autonomy", "act_then_tell", "ask_first", "read_only"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    Connect(String),
+    Pilot(String),
+    PilotAs(String, String),
+    Work(String, String),
+    Channel(String, String),
+    Open(String),
+    Type(String),
+    Key(String),
+    Click(String),
+    RightClick(String),
+    Hover(String),
+    Press(String),
+    Release(String),
+    Clock(Option<u64>),
+    WaitMs(u64),
+    WaitFor(String),
+    Theme(bool),
+    Size(String),
+    Window(u32, u32),
+    Scroll(String, i32),
+    Shot(String),
+    Quit,
+}
+
+/// The script this launch runs: only with a debug profile, so a normal launch never reads one.
+pub fn requested(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |k: &str| get(k).filter(|v| !v.trim().is_empty());
+    set(PROFILE_ENV)?;
+    let relaunched = set(nova_data::seq_shell::update::RELAUNCH_ENV).is_some();
+    relaunched.then(|| set(RELAUNCH_SCRIPT_ENV)).flatten().or_else(|| set(ENV)).map(PathBuf::from)
+}
+
+/// Where the shots go: `SEQUENCE_SCRIPT_OUT`, else the script's folder.
+pub fn out_dir(script: &Path, get: impl Fn(&str) -> Option<String>) -> PathBuf {
+    get(OUT_ENV).filter(|v| !v.trim().is_empty()).map(PathBuf::from).unwrap_or_else(|| script.parent().map(Path::to_path_buf).unwrap_or_default())
+}
+
+pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+    let mut steps = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (word, rest) = line.split_once(' ').map_or((line, ""), |(w, r)| (w, r.trim()));
+        let need = |what: &str| if rest.is_empty() { Err(format!("line {}: {word} needs {what}", n + 1)) } else { Ok(rest.to_string()) };
+        steps.push(match word {
+            "connect" => Step::Connect(need("an agent")?),
+            "pilot" => match need("a name")?.rsplit_once(' ') {
+                Some((name, word)) if PERMISSIONS.contains(&word) => Step::PilotAs(name.into(), word.into()),
+                _ => Step::Pilot(rest.into()),
+            },
+            "work" => {
+                let r = need("a pilot and a prompt")?;
+                let (who, what) = r.split_once(' ').ok_or_else(|| format!("line {}: work <pilot> <prompt>", n + 1))?;
+                Step::Work(who.into(), what.trim().into())
+            }
+            "channel" => {
+                let r = need("a name and a pilot")?;
+                let (name, who) = r.rsplit_once(' ').ok_or_else(|| format!("line {}: channel <name> <pilot>", n + 1))?;
+                Step::Channel(name.trim().into(), who.into())
+            }
+            "open" => Step::Open(need("a route")?),
+            "type" => Step::Type(need("text")?),
+            "key" => Step::Key(need("a keystroke")?),
+            "send" => Step::Key("enter".into()),
+            "click" => Step::Click(need("a selector")?),
+            "rightclick" => Step::RightClick(need("a selector")?),
+            "hover" => Step::Hover(need("a selector")?),
+            "press" => Step::Press(need("a selector")?),
+            "release" => Step::Release(need("a selector")?),
+            "clock" => match need("ms or off")?.as_str() {
+                "off" => Step::Clock(None),
+                r => Step::Clock(Some(r.parse().map_err(|_| format!("line {}: clock {r}", n + 1))?)),
+            },
+            "wait" => match need("ms or a selector")? {
+                r if r.chars().all(|c| c.is_ascii_digit()) => Step::WaitMs(r.parse().map_err(|_| format!("line {}: wait {r}", n + 1))?),
+                r => Step::WaitFor(r),
+            },
+            "theme" => match rest {
+                "light" => Step::Theme(false),
+                "dark" => Step::Theme(true),
+                _ => return Err(format!("line {}: theme light or dark", n + 1)),
+            },
+            "size" => Step::Size(need("small, default or large")?),
+            "window" => {
+                let r = need("a width and a height")?;
+                let (w, h) = r.split_once(' ').ok_or_else(|| format!("line {}: window <width> <height>", n + 1))?;
+                let px = |v: &str| v.trim().parse::<u32>().map_err(|_| format!("line {}: window {v}", n + 1));
+                Step::Window(px(w)?, px(h)?)
+            }
+            "scroll" => {
+                let r = need("a selector and px")?;
+                let (sel, px) = r.rsplit_once(' ').ok_or_else(|| format!("line {}: scroll <selector> <px>", n + 1))?;
+                Step::Scroll(sel.to_string(), px.parse().map_err(|_| format!("line {}: scroll {px}", n + 1))?)
+            }
+            "shot" => Step::Shot(need("a name")?),
+            "quit" => Step::Quit,
+            _ => return Err(format!("line {}: unknown step {word}", n + 1)),
+        });
+    }
+    Ok(steps)
+}
+
+/// Where a step runs: the runner itself (a wait, a shot, quit), the window alone (input, the clock, theme, size), or
+/// the root view's update (the app's data and routes). Every step has one, so a new step cannot go nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Runner,
+    Window,
+    Root,
+}
+
+fn route(step: &Step) -> Route {
+    match step {
+        Step::WaitMs(_) | Step::WaitFor(_) | Step::Shot(_) | Step::Quit => Route::Runner,
+        Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) => Route::Window,
+        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Open(_) => Route::Root,
+    }
+}
+
+#[cfg(feature = "shot")]
+pub fn run(handle: gpui::WindowHandle<nova_scenes::Nova>, steps: Vec<Step>, out: PathBuf, cx: &mut gpui::App) {
+    use std::time::{Duration, Instant};
+    // A scripted run's shots never show the account that ran them.
+    nova_kit::platform::set_me(Some("Jordan Lee"));
+    cx.spawn(async move |cx| {
+        let pause = |ms: u64| cx.background_executor().timer(Duration::from_millis(ms));
+        pause(1500).await;
+        for (i, step) in steps.into_iter().enumerate() {
+            let done = match &step {
+                Step::WaitMs(ms) => {
+                    pause(*ms).await;
+                    Ok(())
+                }
+                Step::WaitFor(sel) => {
+                    let until = Instant::now() + Duration::from_secs(60);
+                    loop {
+                        let seen = cx.update(|cx| drawn(handle, sel, cx).is_some());
+                        if seen {
+                            break Ok(());
+                        }
+                        if Instant::now() > until {
+                            break Err(format!("{sel} was not drawn in 60 s"));
+                        }
+                        pause(200).await;
+                    }
+                }
+                Step::Quit => {
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+                other => cx.update(|cx| act(handle, other, &out, cx)),
+            };
+            match done {
+                Ok(()) => eprintln!("script {}: {step:?}", i + 1),
+                Err(e) => {
+                    eprintln!("script {}: {step:?} failed: {e}", i + 1);
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            }
+            pause(250).await;
+        }
+    })
+    .detach();
+}
+
+/// A quiet window off the main display may not be drawn by the OS, so a step draws a fresh frame before it looks.
+#[cfg(feature = "shot")]
+fn fresh_bounds(window: &mut gpui::Window, sel: &str, cx: &mut gpui::App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window.refresh();
+    let arena = window.draw(cx);
+    arena.clear(cx);
+    window.debug_bounds(sel)
+}
+
+#[cfg(feature = "shot")]
+fn drawn(handle: gpui::WindowHandle<nova_scenes::Nova>, sel: &str, cx: &mut gpui::App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    use gpui::AppContext as _;
+    cx.update_window(handle.into(), |_, window, cx| fresh_bounds(window, sel, cx)).ok().flatten()
+}
+
+#[cfg(feature = "shot")]
+fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, cx: &mut gpui::App) -> Result<(), String> {
+    use gpui::{Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    // A shot draws the window, so it runs outside the root view's update (as `shot.rs` does).
+    if let Step::Shot(name) = step {
+        use gpui::AppContext as _;
+        let img = cx
+            .update_window(handle.into(), |_, window, cx| {
+                window.refresh();
+                let arena = window.draw(cx);
+                arena.clear(cx);
+                window.render_to_image()
+            })
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        let path = out.join(format!("{name}.png"));
+        return image::DynamicImage::ImageRgba8(img).to_rgb8().save(&path).map_err(|e| e.to_string());
+    }
+    let os = cx.platform_info().os;
+    let key = |s: &str| Keystroke::parse_with_os(s, os).map_err(|e| format!("{s}: {e}"));
+    // Input and theme go through the window alone: dispatching inside the root view's update would lease it twice.
+    if route(step) == Route::Window {
+        use gpui::AppContext as _;
+        let r = cx.update_window(handle.into(), |_, window, cx| -> Result<(), String> {
+            match step {
+                Step::Type(text) => {
+                    for c in text.chars() {
+                        let k = Keystroke {
+                            modifiers: Modifiers { shift: c.is_uppercase(), ..Modifiers::default() },
+                            key: if c == ' ' { "space".into() } else { c.to_lowercase().to_string() },
+                            key_char: Some(c.to_string()),
+                        };
+                        window.dispatch_keystroke(k, cx);
+                    }
+                }
+                Step::Key(s) => {
+                    window.dispatch_keystroke(key(s)?, cx);
+                }
+                Step::Click(sel) | Step::RightClick(sel) => {
+                    let b = fresh_bounds(window, sel, cx).ok_or_else(|| format!("{sel} is not drawn"))?;
+                    let position = b.center();
+                    let m = Modifiers::default();
+                    let button = if matches!(step, Step::RightClick(_)) { MouseButton::Right } else { MouseButton::Left };
+                    window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { position, modifiers: m, button, click_count: 1, first_mouse: false }), cx);
+                    window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { position, modifiers: m, button, click_count: 1 }), cx);
+                }
+                Step::Hover(sel) => {
+                    let position = fresh_bounds(window, sel, cx).ok_or_else(|| format!("{sel} is not drawn"))?.center();
+                    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
+                }
+                Step::Press(sel) | Step::Release(sel) => {
+                    let position = fresh_bounds(window, sel, cx).ok_or_else(|| format!("{sel} is not drawn"))?.center();
+                    let m = Modifiers::default();
+                    let input = if matches!(step, Step::Press(_)) {
+                        PlatformInput::MouseDown(MouseDownEvent { position, modifiers: m, button: MouseButton::Left, click_count: 1, first_mouse: false })
+                    } else {
+                        PlatformInput::MouseUp(MouseUpEvent { position, modifiers: m, button: MouseButton::Left, click_count: 1 })
+                    };
+                    window.dispatch_event(input, cx);
+                }
+                Step::Clock(at) => {
+                    thread_local!(static FIRST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+                    let first = FIRST.with(|f| {
+                        let v = f.get().unwrap_or_else(nova_kit::motion::now);
+                        f.set(Some(v));
+                        v
+                    });
+                    nova_kit::motion::set_virtual_now(at.map(|ms| first + std::time::Duration::from_millis(ms)));
+                    window.refresh();
+                }
+                Step::Size(word) => {
+                    let size = nova_kit::typeface::TextSize::parse(word).ok_or_else(|| format!("no text size {word}"))?;
+                    nova_kit::theme::set_text_size(size, cx);
+                    window.refresh();
+                }
+                Step::Scroll(sel, dy) => {
+                    let position = fresh_bounds(window, sel, cx).ok_or_else(|| format!("{sel} is not drawn"))?.center();
+                    let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(*dy as f32)));
+                    window.dispatch_event(PlatformInput::Scroll(gpui::ScrollEvent { position, delta, ..Default::default() }), cx);
+                }
+                Step::Theme(dark) => {
+                    cx.set_global(nova_kit::Theme::for_mode(if *dark { nova_kit::Mode::Dark } else { nova_kit::Mode::Light }));
+                    window.refresh();
+                }
+                Step::Window(w, h) => {
+                    window.resize(gpui::size(gpui::px(*w as f32), gpui::px(*h as f32)));
+                    window.refresh();
+                }
+                _ => {}
+            }
+            Ok(())
+        });
+        return r.map_err(|e| e.to_string())?;
+    }
+    let r = handle.update(cx, |nova, window, cx| -> Result<(), String> {
+        match step {
+            Step::Connect(agent) => {
+                let api = nova_data::api(cx).ok_or("no app data")?;
+                api.accounts_use_default(agent, agent, "default").map_err(|e| e.to_string())?;
+            }
+            Step::Pilot(_) | Step::PilotAs(..) => {
+                use nova_data::sequence_core::{pilots::Permission, teammates::Draft};
+                let (name, word) = match step {
+                    Step::PilotAs(name, word) => (name, word.as_str()),
+                    Step::Pilot(name) => (name, "full_autonomy"),
+                    _ => unreachable!(),
+                };
+                let permission: Permission = nova_data::serde_json::from_value(nova_data::serde_json::json!(word)).map_err(|e| e.to_string())?;
+                let api = nova_data::api(cx).ok_or("no app data")?;
+                let made = api.pilot_create(&Draft { name: name.clone(), agent: "claude".into(), ..Default::default() }).map_err(|e| e.to_string())?;
+                {
+                    let s = api.store.lock().map_err(|e| e.to_string())?;
+                    let mut t = s.teammate(&made.id).map_err(|e| e.to_string())?.ok_or("the Pilot was not kept")?;
+                    t.pilot.permission = Some(permission);
+                    t.approval = Some(permission.mode());
+                    s.put_teammate(&t).map_err(|e| e.to_string())?;
+                }
+                api.teammate_dm(made.id.clone(), None).map_err(|e| e.to_string())?;
+                if cx.has_global::<nova_scenes::pages::settings::state::Ui>() {
+                    cx.global_mut::<nova_scenes::pages::settings::state::Ui>().reload();
+                }
+                nova.go_to(nova_shell::Route::Dm(made.id.into()), window, cx);
+            }
+            Step::Work(who, what) => {
+                let api = nova_data::api(cx).ok_or("no app data")?;
+                // The chat's folder, inside the debug profile.
+                let profile = std::env::var_os(PROFILE_ENV).map(PathBuf::from).ok_or("no debug profile")?;
+                let dir = profile.join("work");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let dir = dir.canonicalize().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+                let prompt = what.replace(" | ", "\n");
+                let title = prompt.lines().next().unwrap_or_default().to_string();
+                let tid = api.create_thread(title, "claude".into(), None, Some(dir.clone()), None).map_err(|e| e.to_string())?;
+                // The chat is the Pilot's, as a side thread or ticket of its own is: Needs you names it as the asker.
+                {
+                    let s = api.store.lock().map_err(|e| e.to_string())?;
+                    let t = s.teammate(who).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Pilot {who}"))?;
+                    s.add_message(tid, "agent", "teammate", &nova_data::sequence_core::teammates::marker(&t)).map_err(|e| e.to_string())?;
+                }
+                let (a, who) = (api.clone(), who.clone());
+                let emit: nova_data::seq_shell::Emit = std::sync::Arc::new(|_| true);
+                // Started and left to run: its question, if any, waits in Needs you.
+                drop(nova_data::seq_shell::rt::spawn(async move {
+                    let mode = nova_data::sequence_core::approval::Mode::Ask;
+                    if let Err(e) = a.run_agent(tid, prompt, "claude".into(), mode, None, None, Some(dir), Some(true), None, Some(who), emit).await {
+                        eprintln!("work: {e}");
+                    }
+                }));
+            }
+            Step::Channel(name, who) => {
+                let api = nova_data::api(cx).ok_or("no app data")?;
+                let c = {
+                    let s = api.store.lock().map_err(|e| e.to_string())?;
+                    let c = s.create_thread_as(name, "claude", None, "project", None).map_err(|e| e.to_string())?;
+                    s.add_thread_person(c, "me", "Jordan Lee").map_err(|e| e.to_string())?;
+                    s.add_thread_teammate(c, who, "me").map_err(|e| e.to_string())?.ok_or_else(|| format!("no Pilot {who}"))?;
+                    c
+                };
+                nova.go_to(nova_shell::Route::Channel(nova_scenes::real::thread_key(c).into()), window, cx);
+            }
+            Step::Open(route) => {
+                let r = nova_scenes::decode_route(route).ok_or_else(|| format!("no route {route}"))?;
+                nova.go_to(r, window, cx);
+            }
+            // A step routed here that the root does not run fails the script rather than passing as done.
+            other => return Err(format!("{other:?} is not a step the root view runs")),
+        }
+        Ok(())
+    });
+    r.map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+    }
+
+    /// A normal launch never reads a script: without a debug profile the variable is ignored, whatever it names.
+    #[test]
+    fn a_script_runs_only_in_a_debug_profile() {
+        assert_eq!(requested(env(&[(ENV, "/tmp/walk.txt")])), None, "a normal launch");
+        assert_eq!(requested(env(&[(ENV, "/tmp/walk.txt"), (PROFILE_ENV, "")])), None, "an empty profile is none");
+        assert_eq!(requested(env(&[(PROFILE_ENV, "/tmp/p")])), None, "a profile with no script");
+        assert_eq!(requested(env(&[(ENV, "/tmp/walk.txt"), (PROFILE_ENV, "/tmp/p")])), Some(PathBuf::from("/tmp/walk.txt")));
+        let after = [(ENV, "/tmp/walk.txt"), (PROFILE_ENV, "/tmp/p"), (RELAUNCH_SCRIPT_ENV, "/tmp/after.txt")];
+        assert_eq!(requested(env(&after)), Some(PathBuf::from("/tmp/walk.txt")), "the first launch runs the first script");
+        let relaunched = [after[0], after[1], after[2], (nova_data::seq_shell::update::RELAUNCH_ENV, "1")];
+        assert_eq!(requested(env(&relaunched)), Some(PathBuf::from("/tmp/after.txt")), "Restart now's launch runs the second");
+        assert_eq!(out_dir(Path::new("/tmp/s/walk.txt"), env(&[])), PathBuf::from("/tmp/s"));
+        assert_eq!(out_dir(Path::new("/tmp/s/walk.txt"), env(&[(OUT_ENV, "/tmp/o")])), PathBuf::from("/tmp/o"));
+    }
+
+    /// Walk r6 (Nov 30): a step at an element's centre moves the window's pointer there, so it goes through the
+    /// window. `hover` went to the root view's update, which ran nothing for it, and a strip's hover card never opened
+    /// while the script logged the step as done. The control: the app's own steps still go to the root.
+    #[test]
+    fn a_step_at_an_element_goes_through_the_window() {
+        let steps = parse("click a\nhover a\npress a\nrelease a\nscroll a 40\ntype x\nkey enter").unwrap();
+        for s in &steps {
+            assert_eq!(route(s), Route::Window, "{s:?} is input, so the window runs it");
+        }
+        for s in parse("connect claude\npilot Ada\nchannel site ada\nopen new").unwrap() {
+            assert_eq!(route(&s), Route::Root, "{s:?} is the app's");
+        }
+    }
+
+    #[test]
+    fn a_script_reads_one_step_a_line() {
+        let steps = parse("# walk\nconnect claude\npilot Ada\npilot Bo ask_first\nwork bo ASK Bash touch notes.md\nchannel site launch ada\nopen dm:ada\n\ntype look into it\nsend\nclick details-compact\nrightclick sb-meta-place-n1\nhover msg-chip-0\nclock 0\npress sb-toggle\nclock 48\nrelease sb-toggle\nclock off\nwait 500\nwait details-pane\ntheme dark\nsize large\nwindow 720 480\nscroll chat-list 600\nshot 01-dm\nquit\n").unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::Connect("claude".into()),
+                Step::Pilot("Ada".into()),
+                Step::PilotAs("Bo".into(), "ask_first".into()),
+                Step::Work("bo".into(), "ASK Bash touch notes.md".into()),
+                Step::Channel("site launch".into(), "ada".into()),
+                Step::Open("dm:ada".into()),
+                Step::Type("look into it".into()),
+                Step::Key("enter".into()),
+                Step::Click("details-compact".into()),
+                Step::RightClick("sb-meta-place-n1".into()),
+                Step::Hover("msg-chip-0".into()),
+                Step::Clock(Some(0)),
+                Step::Press("sb-toggle".into()),
+                Step::Clock(Some(48)),
+                Step::Release("sb-toggle".into()),
+                Step::Clock(None),
+                Step::WaitMs(500),
+                Step::WaitFor("details-pane".into()),
+                Step::Theme(true),
+                Step::Size("large".into()),
+                Step::Window(720, 480),
+                Step::Scroll("chat-list".into(), 600),
+                Step::Shot("01-dm".into()),
+                Step::Quit,
+            ]
+        );
+        assert!(parse("fly away").unwrap_err().contains("unknown step fly"));
+        assert!(parse("click").unwrap_err().contains("click needs a selector"));
+        assert!(parse("hover").unwrap_err().contains("hover needs a selector"));
+        assert!(parse("work bo").unwrap_err().contains("work <pilot> <prompt>"));
+        assert_eq!(parse("pilot Ada Lovelace").unwrap(), [Step::Pilot("Ada Lovelace".into())], "a name of two words");
+        assert!(parse("theme blue").is_err());
+        assert!(parse("clock soon").unwrap_err().contains("clock soon"));
+        assert!(parse("scroll chat-list far").unwrap_err().contains("scroll far"));
+        assert!(parse("window 720").unwrap_err().contains("window <width> <height>"));
+        assert!(parse("window wide 480").unwrap_err().contains("window wide"));
+    }
+}

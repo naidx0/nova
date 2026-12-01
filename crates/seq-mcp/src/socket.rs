@@ -1,0 +1,982 @@
+//! Line-JSON socket between `seqd mcp` (spawned by an agent) and the process that owns the
+//! harness (app or daemon). Request: `{"op": ..., "caller": {...}, ...}`. One request per connection.
+//! A request without `op` is treated as the legacy `mcp-approve` shape `{run, tool, input}`.
+use crate::{
+    ArtifactArgs, ArtifactRef, BotCreateArgs, BrainArgs, BrowserArgs, BrowserOut, Caller, Caps,
+    ChatsArgs, ComputerOut, ConnectorGrant, CorpusArgs, Decision, DelegateArgs, Harness,
+    HarnessError, InboxView, MemoryEntry, TaskResult, TeamThread, TeamTranscript,
+    TeammateMemoryArgs, TokenScope, WorkspaceArgs, WorktreeArgs,
+};
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::io::{AsyncWriteExt, BufReader};
+
+pub struct SocketHarness {
+    pub path: PathBuf,
+}
+
+impl SocketHarness {
+    /// The response's `ok` payload; [`call_full`] for callers that also read envelope fields.
+    async fn call(&self, req: Value) -> Result<Value, HarnessError> {
+        Ok(self.call_full(req).await?["ok"].clone())
+    }
+    /// The whole response envelope: `ok` plus any peer fields the op adds (the `why` of a denied
+    /// `approve`, none from an older host).
+    async fn call_full(&self, mut req: Value) -> Result<Value, HarnessError> {
+        // The run's secret (set by the app in this server's environment) proves the request is from that run.
+        if let Ok(t) = std::env::var("SEQ_RUN_TOKEN") {
+            if !t.is_empty() {
+                req["token"] = Value::String(t);
+            }
+        }
+        {
+            let (r, mut w) = sequence_core::ipc::connect(&self.path)
+                .await
+                .map_err(|e| HarnessError::Failed(format!("harness unreachable: {e}")))?;
+            w.write_all(format!("{req}\n").as_bytes())
+                .await
+                .map_err(|e| HarnessError::Failed(e.to_string()))?;
+            let line = sequence_core::ipc::bounded_line(
+                &mut BufReader::new(r),
+                sequence_core::ipc::REQUEST_LINE_MAX,
+            )
+            .await
+            .ok_or_else(|| HarnessError::Failed("harness answer ended or was overlong".into()))?;
+            let v: Value =
+                crate::json_from_str(&line).map_err(|e| HarnessError::Failed(e.to_string()))?;
+            if let Some(e) = v.get("error") {
+                return Err(serde_json::from_value(e.clone())
+                    .unwrap_or_else(|_| HarnessError::Failed(e.to_string())));
+            }
+            Ok(v)
+        }
+    }
+}
+
+#[async_trait]
+impl Harness for SocketHarness {
+    /// The host's capabilities for this run. A host that does not answer (unreachable, or older than `caps`) gets the
+    /// lean list: fail closed.
+    async fn caps(&self, caller: &Caller) -> Caps {
+        match self.call(json!({"op":"caps","caller":caller})).await {
+            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
+            Err(_) => Caps::default(),
+        }
+    }
+    async fn approve(&self, caller: &Caller, tool: &str, input: &Value) -> Decision {
+        self.approve_why(caller, tool, input).await.0
+    }
+    async fn approve_why(
+        &self,
+        caller: &Caller,
+        tool: &str,
+        input: &Value,
+    ) -> (Decision, Option<String>) {
+        // Fail closed: any transport or parse error is a denial.
+        match self
+            .call_full(json!({"op":"approve","caller":caller,"tool":tool,"input":input}))
+            .await
+        {
+            Ok(v) => (
+                serde_json::from_value(v["ok"].clone()).unwrap_or(Decision::Deny),
+                v["why"].as_str().map(String::from),
+            ),
+            Err(_) => (Decision::Deny, None),
+        }
+    }
+    async fn delegate(&self, caller: &Caller, task: &DelegateArgs) -> Result<String, HarnessError> {
+        if task.profile.is_some() {
+            return Err(HarnessError::Failed(
+                "delegate profile is unsupported".into(),
+            ));
+        }
+        let v = self
+            .call(json!({"op":"delegate","caller":caller,"agent":task.agent,"prompt":task.prompt,"title":task.title,"model":task.model,"effort":task.effort,"teammate":task.teammate,"profile":task.profile,"readonly":task.readonly,"folder":task.folder}))
+            .await?;
+        Ok(v.as_str().unwrap_or_default().into())
+    }
+    async fn await_task(
+        &self,
+        caller: &Caller,
+        task_id: &str,
+        timeout_ms: u64,
+    ) -> Result<TaskResult, HarnessError> {
+        let v = self
+            .call(json!({"op":"await","caller":caller,"task_id":task_id,"timeout_ms":timeout_ms}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn threads(&self, caller: &Caller) -> Result<Vec<TeamThread>, HarnessError> {
+        let v = self.call(json!({"op":"threads","caller":caller})).await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn thread_read(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        limit: u32,
+    ) -> Result<TeamTranscript, HarnessError> {
+        let v = self
+            .call(json!({"op":"thread_read","caller":caller,"thread_id":thread_id,"limit":limit}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn thread_message(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        prompt: &str,
+    ) -> Result<String, HarnessError> {
+        let v = self
+            .call(json!({"op":"thread_message","caller":caller,"thread_id":thread_id,"prompt":prompt}))
+            .await?;
+        Ok(v.as_str().unwrap_or_default().into())
+    }
+    async fn thread_archive(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        archived: bool,
+    ) -> Result<TeamThread, HarnessError> {
+        let v = self
+            .call(json!({"op":"thread_archive","caller":caller,"thread_id":thread_id,"archived":archived}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn bot_create(&self, caller: &Caller, a: &BotCreateArgs) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"bot_create","caller":caller,"args":a}))
+            .await
+    }
+    async fn thread_stop(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+    ) -> Result<TeamThread, HarnessError> {
+        let v = self
+            .call(json!({"op":"thread_stop","caller":caller,"thread_id":thread_id}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn handoff(
+        &self,
+        caller: &Caller,
+        to: i64,
+        stage: &str,
+        body: &str,
+    ) -> Result<i64, HarnessError> {
+        let v = self
+            .call(json!({"op":"handoff","caller":caller,"to":to,"stage":stage,"body":body}))
+            .await?;
+        v.as_i64()
+            .ok_or_else(|| HarnessError::Failed("no handoff id".into()))
+    }
+    async fn inbox(&self, caller: &Caller) -> Result<InboxView, HarnessError> {
+        let v = self.call(json!({"op":"inbox","caller":caller})).await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn memory_read(
+        &self,
+        caller: &Caller,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<MemoryEntry>, HarnessError> {
+        self.memory_read_scoped(caller, query, None, limit).await
+    }
+    async fn memory_read_scoped(
+        &self,
+        caller: &Caller,
+        query: &str,
+        scope: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<MemoryEntry>, HarnessError> {
+        let v = self
+            .call(json!({"op":"memory_read","caller":caller,"query":query,"scope":scope,"limit":limit}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn memory_write(&self, caller: &Caller, entry: MemoryEntry) -> Result<(), HarnessError> {
+        self.call(json!({"op":"memory_write","caller":caller,"entry":entry}))
+            .await
+            .map(|_| ())
+    }
+    async fn run_search(
+        &self,
+        caller: &Caller,
+        query: &str,
+        thread_id: Option<i64>,
+        kinds: &[sequence_core::runlog::Kind],
+        limit: u32,
+    ) -> Result<Vec<sequence_core::runlog::Hit>, HarnessError> {
+        let v = self
+            .call(json!({"op":"run_search","caller":caller,"query":query,"thread_id":thread_id,"kinds":kinds,"limit":limit}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn run_read(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        from: u64,
+        to: Option<u64>,
+    ) -> Result<sequence_core::runlog::Page, HarnessError> {
+        let v = self
+            .call(
+                json!({"op":"run_read","caller":caller,"thread_id":thread_id,"from":from,"to":to}),
+            )
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn teammate_memory(
+        &self,
+        caller: &Caller,
+        args: &TeammateMemoryArgs,
+    ) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"teammate_memory","caller":caller,"args":args}))
+            .await
+    }
+    async fn team(&self, caller: &Caller, args: &crate::TeamArgs) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"team","caller":caller,"args":args}))
+            .await
+    }
+    async fn artifact(
+        &self,
+        caller: &Caller,
+        artifact: ArtifactArgs,
+    ) -> Result<ArtifactRef, HarnessError> {
+        let v = self
+            .call(json!({"op":"artifact","caller":caller,"artifact":artifact}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+    async fn show(&self, caller: &Caller, kind: &str, data: &Value) -> Result<(), HarnessError> {
+        self.call(json!({"op":"show","caller":caller,"kind":kind,"data":data}))
+            .await
+            .map(|_| ())
+    }
+    async fn browser(
+        &self,
+        caller: &Caller,
+        args: &BrowserArgs,
+    ) -> Result<BrowserOut, HarnessError> {
+        let v = self
+            .call(json!({"op":"browser","caller":caller,"args":args}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+
+    async fn computer(&self, caller: &Caller, args: &Value) -> Result<ComputerOut, HarnessError> {
+        let v = self
+            .call(json!({"op":"computer","caller":caller,"args":args}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+
+    async fn connector_http(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        session: &str,
+        message: Value,
+    ) -> Result<Vec<Value>, HarnessError> {
+        let v = self
+            .call(json!({"op":"connector_http","caller":caller,"connector":connector,"session":session,"message":message}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+
+    async fn connector_denied(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        tool: &str,
+    ) -> Result<(), HarnessError> {
+        self.call(
+            json!({"op":"connector_denied","caller":caller,"connector":connector,"tool":tool}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn connector_approve(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        input: &Value,
+    ) -> (Decision, Option<String>) {
+        match self
+            .call_full(json!({"op":"connector_approve","caller":caller,"connector":connector,"input":input}))
+            .await
+        {
+            Ok(v) => (
+                serde_json::from_value(v["ok"].clone()).unwrap_or(Decision::Deny),
+                v["why"].as_str().map(String::from),
+            ),
+            Err(_) => (Decision::Deny, None),
+        }
+    }
+
+    async fn connector_run_authorize(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        args: &[String],
+    ) -> Result<bool, HarnessError> {
+        let v = self
+            .call(json!({"op":"connector_run_authorize","caller":caller,"connector":connector,"args":args}))
+            .await?;
+        Ok(v.as_bool().unwrap_or(false))
+    }
+
+    /// An answer that is not a grant (an older app, an error) is an error: the wrapper then has no scopes.
+    async fn connector_grant(
+        &self,
+        caller: &Caller,
+        connector: &str,
+    ) -> Result<ConnectorGrant, HarnessError> {
+        let v = self
+            .call(json!({"op":"connector_grant","caller":caller,"connector":connector}))
+            .await?;
+        serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
+    }
+
+    async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"worktree","caller":caller,"args":args}))
+            .await
+    }
+
+    async fn workspace(
+        &self,
+        caller: &Caller,
+        args: &WorkspaceArgs,
+    ) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"workspace","caller":caller,"args":args}))
+            .await
+    }
+
+    async fn chats(&self, caller: &Caller, args: &ChatsArgs) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"chats","caller":caller,"args":args}))
+            .await
+    }
+
+    async fn query_user_brain(
+        &self,
+        caller: &Caller,
+        args: &BrainArgs,
+    ) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"query_user_brain","caller":caller,"args":args}))
+            .await
+    }
+
+    async fn corpus(&self, caller: &Caller, args: &CorpusArgs) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"corpus","caller":caller,"args":args}))
+            .await
+    }
+
+    async fn request_tool(&self, caller: &Caller, tool: &str) -> Result<(), HarnessError> {
+        self.call(json!({"op":"request_tool","caller":caller,"tool":tool}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn thread_changed(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        after: i64,
+        upto: i64,
+    ) -> Result<(), HarnessError> {
+        self.call(json!({"op":"thread_changed","caller":caller,"thread_id":thread_id,"after":after,"upto":upto}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn settings_changed(
+        &self,
+        caller: &Caller,
+        workspace: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        self.call(json!({"op":"settings_changed","caller":caller,"workspace":workspace}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn agent_spawn(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        task: &str,
+        pilot: Option<&str>,
+    ) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"agent_spawn","caller":caller,"thread_id":thread_id,"task":task,"pilot":pilot,"captain":pilot}))
+            .await
+    }
+}
+
+/// Trust model: run IDs have a thread prefix and an opaque per-process nonce, but are not credentials. The app gives
+/// each `seqd mcp` process a per-run secret in its environment (never on the command line) and checks it here for
+/// registered runs. Harnesses that register no secret retain the local-test/demo behavior; there `run` and `depth`
+/// are still what the caller reports.
+async fn dispatch(h: &dyn Harness, v: Value) -> Value {
+    let caller: Caller = serde_json::from_value(v["caller"].clone()).unwrap_or(Caller {
+        run_id: v["run"].as_str().unwrap_or_default().into(),
+        depth: 0,
+    });
+    let call = match h.begin_run_call(&caller.run_id, v["token"].as_str().unwrap_or_default()) {
+        Ok(call) => call,
+        Err(error) => return json!({ "error": error }),
+    };
+    let cancellation = call.cancellation();
+    if let TokenScope::Connector {
+        run_id,
+        connector_id,
+    } = call.scope()
+    {
+        let op = v["op"].as_str().unwrap_or("approve");
+        let connector_op = matches!(
+            op,
+            "connector_run_authorize"
+                | "connector_approve"
+                | "connector_http"
+                | "connector_denied"
+                | "connector_grant"
+        );
+        if run_id != &caller.run_id
+            || !connector_op
+            || v["connector"].as_str() != Some(connector_id)
+        {
+            return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
+        }
+    }
+    let operation = async {
+        let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        let wrap = |r: Result<Value, HarnessError>| match r {
+            Ok(ok) => json!({ "ok": ok }),
+            Err(e) => json!({ "error": e }),
+        };
+        match v["op"].as_str().unwrap_or("approve") {
+            "approve" => {
+                let (d, why) = h.approve_why(&caller, &s("tool"), &v["input"]).await;
+                json!({"ok": d, "why": why})
+            }
+            "caps" => json!({"ok": h.caps(&caller).await}),
+            "delegate" => {
+                let opt = |k: &str| v[k].as_str().map(String::from);
+                let task = DelegateArgs {
+                    agent: s("agent"),
+                    prompt: s("prompt"),
+                    title: opt("title"),
+                    model: opt("model"),
+                    effort: opt("effort"),
+                    teammate: opt("teammate"),
+                    profile: opt("profile"),
+                    readonly: v["readonly"].as_bool().unwrap_or(false),
+                    folder: opt("folder"),
+                };
+                if v.get("profile").is_some_and(|profile| !profile.is_null()) {
+                    wrap(Err(HarnessError::Failed(
+                        "delegate profile is unsupported".into(),
+                    )))
+                } else {
+                    wrap(h.delegate(&caller, &task).await.map(Value::from))
+                }
+            }
+            "await" => wrap(
+                h.await_task(
+                    &caller,
+                    &s("task_id"),
+                    v["timeout_ms"].as_u64().unwrap_or(600_000),
+                )
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "threads" => wrap(
+                h.threads(&caller)
+                    .await
+                    .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "thread_read" => wrap(
+                h.thread_read(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    v["limit"].as_u64().unwrap_or(20) as u32,
+                )
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "thread_message" => wrap(
+                h.thread_message(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    &s("prompt"),
+                )
+                .await
+                .map(Value::from),
+            ),
+            "thread_archive" => wrap(
+                h.thread_archive(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    v["archived"].as_bool().unwrap_or(true),
+                )
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "bot_create" => wrap(
+                match serde_json::from_value::<crate::BotCreateArgs>(v["args"].clone()) {
+                    Ok(a) => h.bot_create(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "thread_stop" => wrap(
+                h.thread_stop(&caller, v["thread_id"].as_i64().unwrap_or_default())
+                    .await
+                    .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "handoff" => wrap(
+                h.handoff(
+                    &caller,
+                    v["to"].as_i64().unwrap_or_default(),
+                    &s("stage"),
+                    &s("body"),
+                )
+                .await
+                .map(Value::from),
+            ),
+            "inbox" => wrap(
+                h.inbox(&caller)
+                    .await
+                    .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "memory_read" => wrap(
+                h.memory_read_scoped(
+                    &caller,
+                    &s("query"),
+                    v["scope"].as_str(),
+                    v["limit"].as_u64().unwrap_or(20) as u32,
+                )
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "memory_write" => wrap(
+                match serde_json::from_value::<MemoryEntry>(v["entry"].clone()) {
+                    Ok(e) => h.memory_write(&caller, e).await.map(|_| Value::Bool(true)),
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "run_search" => wrap({
+                let kinds: Vec<sequence_core::runlog::Kind> =
+                    serde_json::from_value(v["kinds"].clone()).unwrap_or_default();
+                h.run_search(
+                    &caller,
+                    &s("query"),
+                    v["thread_id"].as_i64(),
+                    &kinds,
+                    v["limit"].as_u64().unwrap_or(20) as u32,
+                )
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default())
+            }),
+            "run_read" => wrap(
+                h.run_read(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    v["from"].as_u64().unwrap_or(1),
+                    v["to"].as_u64(),
+                )
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "teammate_memory" => wrap(
+                match serde_json::from_value::<TeammateMemoryArgs>(v["args"].clone()) {
+                    Ok(a) => h.teammate_memory(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "team" => wrap(
+                match serde_json::from_value::<crate::TeamArgs>(v["args"].clone()) {
+                    Ok(a) => h.team(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "artifact" => wrap(
+                match serde_json::from_value::<ArtifactArgs>(v["artifact"].clone()) {
+                    Ok(a) => h
+                        .artifact(&caller, a)
+                        .await
+                        .map(|r| serde_json::to_value(r).unwrap_or_default()),
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "show" => wrap(
+                h.show(&caller, &s("kind"), &v["data"])
+                    .await
+                    .map(|_| Value::Bool(true)),
+            ),
+            "browser" => wrap(
+                match serde_json::from_value::<BrowserArgs>(v["args"].clone()) {
+                    Ok(a) => h
+                        .browser(&caller, &a)
+                        .await
+                        .map(|r| serde_json::to_value(r).unwrap_or_default()),
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "computer" => wrap(
+                h.computer(&caller, &v["args"])
+                    .await
+                    .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            ),
+            "connector_approve" => {
+                let connector = s("connector");
+                if v["input"]["connector"].as_str() != Some(connector.as_str()) {
+                    json!({"error": HarnessError::Failed("connector approval input names another connector".into())})
+                } else {
+                    let (d, why) = h.connector_approve(&caller, &connector, &v["input"]).await;
+                    json!({"ok": d, "why": why})
+                }
+            }
+            "connector_run_authorize" => wrap(
+                h.connector_run_authorize(
+                    &caller,
+                    &s("connector"),
+                    &serde_json::from_value::<Vec<String>>(v["args"].clone()).unwrap_or_default(),
+                )
+                .await
+                .map(Value::from),
+            ),
+            "connector_http" => wrap(
+                h.connector_http(
+                    &caller,
+                    &s("connector"),
+                    &s("session"),
+                    v["message"].clone(),
+                )
+                .await
+                .map(Value::from),
+            ),
+            "connector_denied" => wrap(
+                h.connector_denied(&caller, &s("connector"), &s("tool"))
+                    .await
+                    .map(|_| Value::Bool(true)),
+            ),
+            "connector_grant" => wrap(
+                h.connector_grant(&caller, &s("connector"))
+                    .await
+                    .map(|g| serde_json::to_value(g).unwrap_or_default()),
+            ),
+            "worktree" => wrap(
+                match serde_json::from_value::<WorktreeArgs>(v["args"].clone()) {
+                    Ok(a) => h.worktree(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "workspace" => wrap(
+                match serde_json::from_value::<WorkspaceArgs>(v["args"].clone()) {
+                    Ok(a) => h.workspace(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "chats" => wrap(
+                match serde_json::from_value::<ChatsArgs>(v["args"].clone()) {
+                    Ok(a) => h.chats(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "query_user_brain" => wrap(
+                match serde_json::from_value::<BrainArgs>(v["args"].clone()) {
+                    Ok(a) => h.query_user_brain(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "corpus" => wrap(
+                match serde_json::from_value::<CorpusArgs>(v["args"].clone()) {
+                    Ok(a) => h.corpus(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
+            "thread_changed" => wrap(
+                h.thread_changed(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    v["after"].as_i64().unwrap_or_default(),
+                    v["upto"].as_i64().unwrap_or_default(),
+                )
+                .await
+                .map(|_| Value::Bool(true)),
+            ),
+            "settings_changed" => wrap(
+                h.settings_changed(&caller, v["workspace"].as_str())
+                    .await
+                    .map(|_| Value::Bool(true)),
+            ),
+            "agent_spawn" => wrap(
+                h.agent_spawn(
+                    &caller,
+                    v["thread_id"].as_i64().unwrap_or_default(),
+                    &s("task"),
+                    sequence_core::legacy::pilot_key(&v).as_str(),
+                )
+                .await,
+            ),
+            "request_tool" => wrap(
+                h.request_tool(&caller, &s("tool"))
+                    .await
+                    .map(|_| Value::Bool(true)),
+            ),
+            op => json!({"error": HarnessError::Failed(format!("unknown op {op}"))}),
+        }
+    };
+    match cancellation {
+        Some(cancelled) => tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => json!({ "error": HarnessError::Failed("run ended".into()) }),
+            result = operation => result,
+        },
+        None => operation.await,
+    }
+}
+
+/// Accept harness requests on the local IPC endpoint (Unix socket, or localhost TCP with a
+/// token file on Windows) until the task is dropped.
+pub async fn serve_socket(path: &Path, h: Arc<dyn Harness>) -> std::io::Result<()> {
+    let l = sequence_core::ipc::bind(path)?;
+    loop {
+        let (r, mut w) = l.accept().await?;
+        let h = h.clone();
+        tokio::spawn(async move {
+            let Some(line) = sequence_core::ipc::bounded_line(
+                &mut BufReader::new(r),
+                sequence_core::ipc::REQUEST_LINE_MAX,
+            )
+            .await
+            else {
+                return;
+            };
+            let out = match crate::json_from_str::<Value>(&line) {
+                Ok(v) => dispatch(h.as_ref(), v).await,
+                Err(e) => json!({"error": HarnessError::Failed(e.to_string())}),
+            };
+            let _ = w.write_all(format!("{out}\n").as_bytes()).await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use crate::{Approver, LocalHarness, Spawner};
+    use futures::FutureExt;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn socket_delegate_refuses_before_harness_dispatch() {
+        struct RejectDispatch;
+        #[async_trait]
+        impl Harness for RejectDispatch {
+            async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+                Decision::Deny
+            }
+            async fn delegate(&self, _: &Caller, _: &DelegateArgs) -> Result<String, HarnessError> {
+                panic!("dispatched")
+            }
+            async fn await_task(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u64,
+            ) -> Result<TaskResult, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_read(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u32,
+            ) -> Result<Vec<MemoryEntry>, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+                unreachable!()
+            }
+        }
+        for profile in [json!("reviewer"), json!(42)] {
+            let result =
+                dispatch(&RejectDispatch, json!({"op":"delegate", "profile":profile})).await;
+            assert!(
+                result
+                    .to_string()
+                    .contains("delegate profile is unsupported"),
+                "{result}"
+            );
+        }
+    }
+
+    /// Walk r6 RT: a handoff's folder reached the app only from an in-process harness; through `seqd mcp` (this
+    /// client) it was dropped, so a Pilot's coding thread worked in the channel's folder instead of the one it named.
+    /// Every field the agent sends arrives whole.
+    #[tokio::test]
+    async fn a_delegate_through_the_socket_arrives_with_every_field_it_was_sent() {
+        struct Keep(std::sync::Mutex<Option<DelegateArgs>>);
+        #[async_trait]
+        impl Harness for Keep {
+            async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+                Decision::Deny
+            }
+            async fn delegate(
+                &self,
+                _: &Caller,
+                task: &DelegateArgs,
+            ) -> Result<String, HarnessError> {
+                *self.0.lock().unwrap() = Some(task.clone());
+                Ok("t1".into())
+            }
+            async fn await_task(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u64,
+            ) -> Result<TaskResult, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_read(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u32,
+            ) -> Result<Vec<MemoryEntry>, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+                unreachable!()
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("seq-mcp-deleg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("h.sock");
+        let keep = Arc::new(Keep(std::sync::Mutex::new(None)));
+        let server = {
+            let (path, keep) = (path.clone(), keep.clone());
+            tokio::spawn(async move { serve_socket(&path, keep).await })
+        };
+        let sent = DelegateArgs {
+            agent: "claude".into(),
+            prompt: "Fix the typo in README.md.".into(),
+            title: Some("Fix the README typo".into()),
+            model: Some("sonnet".into()),
+            effort: Some("high".into()),
+            teammate: Some("lead".into()),
+            profile: None,
+            readonly: true,
+            folder: Some("~/tmp/demo".into()),
+        };
+        let client = SocketHarness { path: path.clone() };
+        let caller = Caller {
+            run_id: "r1".into(),
+            depth: 0,
+        };
+        let mut got = None;
+        for _ in 0..100 {
+            if let Ok(id) = client.delegate(&caller, &sent).await {
+                got = Some(id);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(got.as_deref(), Some("t1"));
+        assert_eq!(keep.0.lock().unwrap().clone(), Some(sent));
+        server.abort();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn connector_scoped_tokens_reach_only_their_own_connector_ops() {
+        let approver: Approver = Arc::new(|_| async { Decision::Deny }.boxed());
+        let spawner: Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+        let harness = LocalHarness::new(
+            sequence_core::Store::memory_db().unwrap(),
+            approver,
+            spawner,
+            crate::DEFAULT_MAX_DEPTH,
+        );
+        harness.require_managed_runs();
+        harness.bind_run("socket-run", 1);
+        harness.require_connector_secret("socket-run", "files", "connector-token");
+        let caller = json!({"run_id":"socket-run","depth":0});
+        let relayed = sequence_core::refusal::Refusal::RelayNotAccepted.message();
+        let ask = |op: &str, connector: &str| json!({"op":op,"caller":caller,"connector":connector,"token":"connector-token"});
+        for denied in [
+            json!({"op":"approve","caller":caller,"token":"connector-token","tool":"Bash","input":{}}),
+            json!({"op":"threads","caller":caller,"token":"connector-token"}),
+            ask("connector_grant", "other"),
+        ] {
+            let answer = dispatch(&harness, denied).await;
+            assert!(answer.to_string().contains(&relayed), "{answer}");
+        }
+        let allowed = dispatch(&harness, ask("connector_grant", "files")).await;
+        assert!(
+            !allowed.to_string().contains(&relayed),
+            "its own connector op passes the scope gate: {allowed}"
+        );
+        let mut mismatched = ask("connector_approve", "files");
+        mismatched["input"] =
+            json!({"connector":"other","name":"Other","tool":"read","arguments":{}});
+        let answer = dispatch(&harness, mismatched).await;
+        assert!(
+            answer.to_string().contains("names another connector"),
+            "the input cannot escape the scoped connector id: {answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn strict_socket_calls_require_secret_and_are_cancelled_and_drained_on_finish() {
+        let started = Arc::new(Notify::new());
+        let approver: Approver = {
+            let started = started.clone();
+            Arc::new(move |_| {
+                let started = started.clone();
+                async move {
+                    started.notify_one();
+                    std::future::pending::<Decision>().await
+                }
+                .boxed()
+            })
+        };
+        let spawner: Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+        let harness = LocalHarness::new(
+            sequence_core::Store::memory_db().unwrap(),
+            approver,
+            spawner,
+            crate::DEFAULT_MAX_DEPTH,
+        );
+        harness.require_managed_runs();
+        harness.bind_run("socket-run", 1);
+        let secret = harness.run_secret_for("socket-run").unwrap();
+        let base = json!({
+            "op": "approve",
+            "caller": {"run_id": "socket-run", "depth": 0},
+            "tool": "Bash",
+            "input": {"command": "git push"}
+        });
+        let mut bad = base.clone();
+        bad["token"] = Value::String("wrong".into());
+        // W3: a run the harness does not accept is told how to carry on.
+        let relayed = sequence_core::refusal::Refusal::RelayNotAccepted.message();
+        let bad_response = dispatch(&harness, bad).await;
+        assert!(bad_response.to_string().contains(&relayed));
+        let missing_response = dispatch(&harness, base.clone()).await;
+        assert!(missing_response.to_string().contains(&relayed));
+
+        let mut good = base;
+        good["token"] = Value::String(secret);
+        let h = harness.clone();
+        let call = tokio::spawn(async move { dispatch(&h, good).await });
+        started.notified().await;
+        harness.finish_run("socket-run").await;
+        let response = call.await.unwrap();
+        assert!(response.to_string().contains("run ended"));
+        assert!(harness.begin_run_call("socket-run", "").is_err());
+    }
+}

@@ -1,0 +1,150 @@
+[package]
+name = "seq-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The app's logic behind its windows: the Tauri shell and the GPUI shell call `Api` and hear `Events`. No Tauri, no GPUI."
+
+autotests = false
+
+[[test]]
+name = "shell_suite"
+path = "tests/shell_suite.rs"
+
+[[test]]
+name = "forget_on_remove"
+path = "tests/forget_on_remove.rs"
+
+[[test]]
+name = "key_wipe"
+path = "tests/key_wipe.rs"
+
+[[test]]
+name = "peer_separate_accounts"
+path = "tests/peer_separate_accounts.rs"
+
+[[test]]
+name = "plugin_install"
+path = "tests/plugin_install.rs"
+
+[[test]]
+name = "plugin_turn"
+path = "tests/plugin_turn.rs"
+
+[[test]]
+name = "rev1174_group_folder"
+path = "tests/rev1174_group_folder.rs"
+
+[[test]]
+name = "rev1263_forget"
+path = "tests/rev1263_forget.rs"
+
+[[test]]
+name = "review_w5"
+path = "tests/review_w5.rs"
+
+[[test]]
+name = "two_computers"
+path = "tests/two_computers.rs"
+
+[features]
+default = []
+# Peer chats over the internet (seq-peer's iroh transport); the app's `peers` feature turns it on.
+peers = ["seq-peer/iroh"]
+# `seq-node` for Linux as one static binary (libdbus compiled in): `--features peers,static-node`.
+static-node = ["seq-vault/vendored-dbus"]
+# Test helpers other crates' tests use (`Machine::redeem_blocking`, 841); never on in the app.
+testing = []
+
+# A linked environment with no window (a server): `cargo build --release -p seq-shell --features peers --bin seq-node`,
+# shipped beside `seqd`, which it starts for runs.
+[[bin]]
+name = "seq-node"
+required-features = ["peers"]
+
+[dependencies]
+sequence-core = { path = "../core" }
+seq-accounts = { path = "../seq-accounts" }
+seq-clis = { path = "../seq-clis" }
+seq-http-bridge = { path = "../seq-http-bridge" }
+seq-id = { path = "../seq-id" }
+seq-mcp = { path = "../seq-mcp" }
+seq-peer = { path = "../seq-peer" }
+seq-providers = { path = "../seq-providers" }
+# The memory op log between a person's computers (MEMORY-SYNC S7, peers/sync.rs); no network code of its own.
+seq-sync = { path = "../seq-sync" }
+# The company corpus asked across the circle (peers/corpus.rs); no network code of its own.
+seq-corpus-net = { path = "../seq-corpus-net" }
+seq-usage = { path = "../seq-usage" }
+seq-vault = { path = "../seq-vault" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+rusqlite.workspace = true
+async-trait = "0.1.92"
+# ChannelEvents: the GPUI shell drains the Api's events on its own executor; already in the tree (2.5).
+async-channel = "2"
+base64 = "0.22"
+getrandom = "0.4"
+# Codex keeps its MCP servers in config.toml (src/mcp_import.rs, read-only).
+toml = "1"
+fs2 = "0.4"
+# Git triggers watch a repository's refs (src/gitwatch.rs); already in the tree (seq-usage).
+notify = "8.2"
+sha2 = "0.10"
+# A linked computer's question: Unicode's own General_Category and Default_Ignorable (636); already in the tree (url).
+icu_properties = "2.3"
+unicode-segmentation = "1"
+jiff.workspace = true
+# PNG encode/resize for computer use (src/computer).
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The folder a git-URL plugin clones into (src/receipt.rs); already in the tree.
+tempfile = "3"
+# The mailbox client (src/peers/mailbox_net.rs, deploy/mailbox): the list and drops over HTTPS with reqwest as
+# seq-http-bridge has it, pickup over a WebSocket with tokio-websockets as iroh-relay has it, certificates checked by
+# the platform verifier as reqwest does. All already in the tree, here and in native/.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "ring", "rustls-platform-verifier", "getrandom"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Shared docs (src/docs.rs): the Yjs CRDT in Rust, picked by measured release size (#1677, MEMORY-SYNC 4.2).
+yrs = "0.28"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# The agent browser (src/browser/tree.rs): its launch runs in a job object (Win32_System_JobObjects), resumed once it is
+# in (Win32_System_Diagnostics_ToolHelp, Win32_System_Threading). Computer use (src/computer/win.rs): Win32_Security (is
+# the target elevated), Win32_Storage_FileSystem (the exe's version information), Win32_Graphics_Gdi and
+# Win32_System_LibraryLoader (the tests' own window), input from Win32_UI_Input_KeyboardAndMouse. Always-on
+# (src/alwayson.rs): Win32_System_Registry (the Run key), Win32_System_Power (the power request).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+# Computer use, accessibility assist: named controls and the password-field check (only `input`).
+uiautomation = { version = "0.25.1", default-features = false, features = ["input"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Computer use's window grab (src/computer/win.rs, mac.rs; no default features), and Windows' window list.
+xcap = { version = "0.9.8", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Computer use on macOS (src/computer/mac.rs): Accessibility and the window list through Core Foundation, the running
+# app's bundle through objc2 (both already in the tree through xcap), the pointer and keys through enigo, as Pointcast.
+core-foundation = "0.10"
+objc2 = "0.6"
+enigo = { version = "0.6.1", default-features = false }
+
+[dev-dependencies]
+seq-providers = { path = "../seq-providers", features = ["test-support"] }
+# A paused clock (`start_paused`) for the profile removal test in browser/chrome.rs.
+tokio = { workspace = true, features = ["test-util"] }
+# The conformance test serves a real `seq` HarnessServer over the ipc socket the fake providers reach.
+rmcp = { version = "3.9", default-features = false, features = ["server", "transport-io"] }
+# The account tests drive a real `seq-idd` over loopback (crates/seq-shell/src/account.rs).
+seq-idd = { path = "../seq-idd" }
+# The integration tests (tests/) use the test helpers.
+seq-shell = { path = ".", features = ["testing"] }
+# tests/two_computers.rs may skip relay certificate checks against a local dev relay.
+seq-peer = { path = "../seq-peer", features = ["insecure-relay-tls"] }
+# The two-process device-link proof (tests/two_computers.rs) runs iroh's own local relay server.
+iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "test-utils"] }

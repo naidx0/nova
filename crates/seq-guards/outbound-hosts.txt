@@ -1,0 +1,57 @@
+# Every host Nova's own shipped code can contact (docs/design/missing-in-agent-workspaces.md
+# 5.4, issue 593). One host per line: <host><TAB><comma-separated repo-relative files whose
+# product literals name it; informational, the guard checks hosts only>. The guard
+# (crates/seq-guards/tests/outbound_hosts.rs) fails on a host not listed here and on a listed
+# host no longer in the source, so the list only shrinks by an edit. Local and reserved names
+# (localhost, loopback and private IPs, .test, .example, .invalid) are set aside, not listed.
+# This is a scan of string literals: a host the person types (an endpoint account, an MCP
+# server URL) or a vendor CLI contacts is out of its reach by design.
+accounts.google.com	crates/seq-accounts/src/oauth/google.rs
+antigravity.google	native/scenes/src/pages/settings/clis.rs
+antigravity-cli-auto-updater-974169037036.us-central1.run.app	crates/seq-clis/src/antigravity.rs
+api.github.com	crates/daemon/src/cli.rs,crates/seq-shell/src/cli_job.rs
+api.githubcopilot.com	crates/seq-shell/src/connectors.rs
+api.openai.com	crates/seq-accounts/src/lib.rs
+api.slack.com	crates/seq-shell/src/connectors.rs
+auth.openai.com	native/scenes/src/pages/settings/providers.rs
+# cloudcode-pa.googleapis.com and daily-cloudcode-pa.googleapis.com: Antigravity's quota service (T3 Code's
+# antigravityUsageLimits.ts), asked with the person's own agy sign-in only; tos_lint's one exception (Max, Nov 22 2026).
+cloudcode-pa.googleapis.com	crates/seq-shell/src/antigravity_limits.rs
+cdn.agentclientprotocol.com	crates/seq-providers/src/registry.rs
+# chatgpt.com and claude.ai: browser links Settings > Tools opens to an agent's own connectors page, not app traffic.
+chatgpt.com	crates/seq-shell/src/through_agents.rs
+claude.ai	crates/seq-shell/src/through_agents.rs,native/scenes/src/chat/items.rs,native/scenes/src/pages/settings/providers.rs
+code.claude.com	native/scenes/src/pages/settings/clis.rs
+console.cloud.google.com	crates/seq-shell/src/connectors.rs
+daily-cloudcode-pa.googleapis.com	crates/seq-shell/src/antigravity_limits.rs
+cursor.com	crates/seq-clis/src/lib.rs,native/scenes/src/pages/settings/clis.rs
+docs.anthropic.com	crates/seq-shell/src/providers.rs
+docs.x.ai	crates/seq-shell/src/providers.rs,native/scenes/src/pages/settings/clis.rs
+devin.ai	native/scenes/src/pages/settings/clis.rs
+fx.sh	native/scenes/src/pages/settings/clis.rs
+github.com	crates/seq-shell/src/bots.rs,crates/seq-shell/src/connectors.rs,crates/seq-shell/src/peers/mailbox.rs,crates/seq-shell/src/providers.rs,native/scenes/src/pages/settings/clis.rs
+hooks.example.com	native/scenes/src/pages/automations/data.rs,native/scenes/src/pages/automations/store.rs
+host	native/scenes/src/pages/settings/providers.rs
+id.example.com	native/scenes/src/pages/settings/account.rs,native/scenes/src/registry.rs
+kiro.dev	native/scenes/src/pages/settings/clis.rs
+linear.app	crates/seq-shell/src/connectors.rs
+mcp.example.com	native/scenes/src/pages/settings/mcp_add.rs
+mcp.linear.app	crates/seq-shell/src/connectors.rs
+mcp.slack.com	crates/seq-shell/src/connectors.rs
+# myaccount.google.com and slack.com: browser links Disconnect opens to revoke a grant at the provider, not app traffic.
+myaccount.google.com	native/scenes/src/pages/settings/tools.rs
+oauth2.googleapis.com	crates/seq-accounts/src/oauth/google.rs,crates/seq-shell/src/antigravity_limits.rs
+opencode.ai	native/scenes/src/pages/settings/clis.rs
+pi.dev	native/scenes/src/pages/settings/clis.rs
+openrouter.ai	crates/seq-accounts/src/lib.rs,crates/seq-accounts/src/oauth.rs
+registry.npmjs.org	crates/daemon/src/cli.rs,crates/seq-shell/src/cli_job.rs
+slack.com	native/scenes/src/pages/settings/tools.rs
+staging.example.com	native/scenes/src/chat/data.rs
+storage.googleapis.com	crates/seq-clis/src/antigravity.rs
+trysequence.app	crates/core/src/members.rs,crates/seq-shell/src/update.rs
+www.googleapis.com	crates/seq-accounts/src/oauth/google.rs,crates/seq-shell/src/antigravity_limits.rs
+www.notion.so	crates/seq-shell/src/connectors.rs
+www.w3.org	native/kit/src/marks/svg.rs,native/kit/src/overlays/glyphs.rs
+releases.fx.sh	crates/seq-clis/src/lib.rs
+console.supermemory.ai	crates/seq-shell/src/connectors.rs
+mcp.supermemory.ai	crates/core/src/connectors.rs,crates/seq-shell/src/connectors.rs

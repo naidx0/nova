@@ -1,0 +1,511 @@
+//! Always-on (543; docs/design/device-to-device.md, "What is wrong" 7). Start at login writes and removes the
+//! app's own value under the current user's Run key (macOS: a LaunchAgent, Linux: XDG autostart; 648) with `--background` (no admin, no service); Keep awake
+//! holds the power request while a linked computer is connected or a run is active and lets it go otherwise.
+//! The registry and the power call sit behind [`Os`]; tests drive a fake.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sequence_core::brand::PRODUCT;
+use sequence_core::fsx::{read_capped, Capped};
+use sequence_core::Store;
+
+use crate::live::Live;
+use crate::{e, Api, R};
+
+/// The app_kv key the Keep awake choice keeps.
+const KEEP_AWAKE: &str = "alwayson.keep_awake";
+/// How often the need is re-read; the OS call runs only on a change.
+const TICK: Duration = Duration::from_secs(5);
+const ID: &str = "app.sequence.next";
+const ENTRY_MAX: usize = 64 * 1024;
+static HOLDER: Mutex<Option<Child>> = Mutex::new(None);
+
+/// What the two switches act on: the Run key for Start at login, the power request for Keep awake.
+pub trait Os: Send + Sync {
+    /// The command our Run value starts (`None`: no value of ours).
+    fn at_login(&self) -> R<Option<String>>;
+    /// `Some(exe)` registers `exe --background` at login, `None` removes our entry; a refusal is one plain line.
+    fn set_at_login(&self, exe: Option<&Path>) -> R<()>;
+    /// Hold the power request or let it go: system-required only, the display may still sleep.
+    fn stay_awake(&self, on: bool) -> R<()>;
+}
+
+#[cfg(windows)]
+mod win {
+    use super::R;
+    use sequence_core::brand::PRODUCT;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+    };
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_SZ,
+    };
+
+    /// The Run key the login reads (the current user's: never admin, never a service).
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    /// The value the app writes there.
+    const RUN_VALUE: &str = PRODUCT;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    fn line(e: WIN32_ERROR) -> String {
+        windows::core::Error::from(e).message()
+    }
+
+    /// Our own value under the login's Run key (`None`: absent).
+    pub fn at_login() -> R<Option<String>> {
+        let (sub, name) = (wide(RUN_KEY), wide(RUN_VALUE));
+        let get = |buf: Option<*mut core::ffi::c_void>, len: &mut u32| unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(sub.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                buf,
+                Some(len),
+            )
+        };
+        let mut len = 0u32;
+        match get(None, &mut len) {
+            ERROR_SUCCESS => {}
+            ERROR_FILE_NOT_FOUND => return Ok(None),
+            e => return Err(line(e)),
+        }
+        let mut buf = vec![0u16; len.div_ceil(2) as usize + 1];
+        get(Some(buf.as_mut_ptr() as _), &mut len)
+            .ok()
+            .map_err(|e| e.message())?;
+        Ok(Some(
+            String::from_utf16_lossy(&buf)
+                .trim_end_matches('\0')
+                .to_string(),
+        ))
+    }
+
+    /// `Some` writes our Run value, `None` removes it.
+    pub fn set_at_login(command: Option<&str>) -> R<()> {
+        let (sub, name) = (wide(RUN_KEY), wide(RUN_VALUE));
+        unsafe {
+            let mut key = HKEY::default();
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(sub.as_ptr()),
+                None,
+                KEY_SET_VALUE,
+                &mut key,
+            )
+            .ok()
+            .map_err(|e| e.message())?;
+            let r = match command {
+                Some(c) => {
+                    let data: Vec<u8> = wide(c).iter().flat_map(|w| w.to_le_bytes()).collect();
+                    RegSetValueExW(key, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data))
+                        .ok()
+                        .map_err(|e| e.message())
+                }
+                None => match RegDeleteValueW(key, PCWSTR(name.as_ptr())) {
+                    ERROR_FILE_NOT_FOUND => Ok(()),
+                    e => e.ok().map_err(|e| e.message()),
+                },
+            };
+            let _ = RegCloseKey(key);
+            r
+        }
+    }
+
+    /// ES_SYSTEM_REQUIRED, never ES_DISPLAY_REQUIRED: the display may sleep while the system stays up.
+    pub fn stay_awake(on: bool) -> R<()> {
+        let flags = if on {
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        } else {
+            ES_CONTINUOUS
+        };
+        match unsafe { SetThreadExecutionState(flags) } {
+            s if s.0 == 0 => Err("Windows refused the power request.".into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// This computer's hooks: the real calls on Windows; elsewhere a login entry file and a holder process.
+pub fn system() -> &'static dyn Os {
+    struct Platform;
+    impl Os for Platform {
+        #[cfg(windows)]
+        fn at_login(&self) -> R<Option<String>> {
+            win::at_login()
+        }
+        #[cfg(not(windows))]
+        fn at_login(&self) -> R<Option<String>> {
+            login_entry().and_then(|(entry, dir)| entry.read(&dir))
+        }
+        #[cfg(windows)]
+        fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
+            win::set_at_login(exe.map(run_value).as_deref())
+        }
+        #[cfg(not(windows))]
+        fn set_at_login(&self, exe: Option<&Path>) -> R<()> {
+            login_entry().and_then(|(entry, dir)| entry.write(&dir, exe))
+        }
+        #[cfg(windows)]
+        fn stay_awake(&self, on: bool) -> R<()> {
+            win::stay_awake(on)
+        }
+        #[cfg(not(windows))]
+        fn stay_awake(&self, on: bool) -> R<()> {
+            const REFUSED_WITHIN: Duration = Duration::from_millis(200);
+            let bin = |name: &str| system_bin(&[Path::new("/usr/bin"), Path::new("/bin")], name);
+            let (program, args) = if cfg!(target_os = "macos") {
+                (bin("caffeinate"), caffeinate(std::process::id()))
+            } else {
+                (bin("systemd-inhibit"), inhibit(&bin("cat")))
+            };
+            awake(&HOLDER, on, &program, &args, REFUSED_WITHIN)
+        }
+    }
+    &Platform
+}
+
+pub fn login_entry() -> R<(Entry, PathBuf)> {
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let home = || var("HOME").ok_or("There is no home folder to keep a login entry in.");
+    if cfg!(target_os = "macos") {
+        return Ok((Entry::LaunchAgent, home()?.join("Library/LaunchAgents")));
+    }
+    let config = match var("XDG_CONFIG_HOME") {
+        Some(c) => c,
+        None => home()?.join(".config"),
+    };
+    Ok((Entry::Autostart, config.join("autostart")))
+}
+
+pub fn system_bin(dirs: &[&Path], name: &str) -> PathBuf {
+    let found = dirs.iter().map(|d| d.join(name)).find(|p| p.is_file());
+    found.unwrap_or_else(|| dirs[0].join(name))
+}
+
+pub fn names(found: &str, exe: &Path) -> bool {
+    found == run_value(exe) || Some(found) == exe.to_str()
+}
+
+pub fn run_value(exe: &Path) -> String {
+    format!("\"{}\" --background", exe.display())
+}
+
+/// A LaunchAgent, not SMAppService: the app supports macOS 12, SMAppService needs 13 and a signed bundle.
+#[derive(Clone, Copy, Debug)]
+pub enum Entry {
+    LaunchAgent,
+    Autostart,
+}
+
+impl Entry {
+    fn file(self, dir: &Path) -> PathBuf {
+        dir.join(match self {
+            Entry::LaunchAgent => format!("{ID}.plist"),
+            Entry::Autostart => format!("{ID}.desktop"),
+        })
+    }
+
+    fn frame(self) -> (String, &'static str) {
+        match self {
+            Entry::LaunchAgent => (
+                format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t\
+                     <string>{ID}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>"
+                ),
+                "</string>\n\t\t<string>--background</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>\n",
+            ),
+            Entry::Autostart => (
+                format!("[Desktop Entry]\nType=Application\nName={PRODUCT}\nExec=\""),
+                "\" --background\nX-GNOME-Autostart-enabled=true\n",
+            ),
+        }
+    }
+
+    // Desktop Entry Exec: a quoted argument's escapes, each backslash doubled again by the string escape.
+    fn quote(self, s: &str) -> String {
+        s.chars()
+            .map(|c| match (self, c) {
+                (Entry::LaunchAgent, '&') => "&amp;".into(),
+                (Entry::LaunchAgent, '<') => "&lt;".into(),
+                (Entry::LaunchAgent, '>') => "&gt;".into(),
+                (Entry::Autostart, '"' | '`' | '$') => format!("\\\\{c}"),
+                _ => c.to_string(),
+            })
+            .collect()
+    }
+
+    fn unquote(self, s: &str) -> String {
+        match self {
+            Entry::LaunchAgent => s
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&"),
+            Entry::Autostart => {
+                let s = s.replace("\\\\", "\\");
+                let mut it = s.chars();
+                let mut out = String::new();
+                while let Some(c) = it.next() {
+                    out.push(if c == '\\' { it.next().unwrap_or(c) } else { c });
+                }
+                out
+            }
+        }
+    }
+
+    pub fn render(self, exe: &Path) -> R<String> {
+        let refused =
+            |c: char| c.is_control() || matches!((self, c), (Entry::Autostart, '%' | '\\'));
+        let exe = exe
+            .to_str()
+            .filter(|s| s.starts_with('/') && !s.chars().any(refused))
+            .ok_or("This app's path cannot go in a login entry.")?;
+        let (head, tail) = self.frame();
+        Ok(format!("{head}{}{tail}", self.quote(exe)))
+    }
+
+    pub fn read(self, dir: &Path) -> R<Option<String>> {
+        let file = self.file(dir);
+        let text = match std::fs::symlink_metadata(&file) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Ok(m) if m.is_file() => match read_capped(&file, ENTRY_MAX) {
+                Capped::Bytes(b) => String::from_utf8(b).ok(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (head, tail) = self.frame();
+        text.as_deref()
+            .and_then(|t| t.strip_prefix(head.as_str())?.strip_suffix(tail))
+            .map(|q| self.unquote(q))
+            .filter(|exe| self.render(Path::new(exe)).ok() == text)
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "{} was changed outside {PRODUCT}, so it is left as it is.",
+                    file.display()
+                )
+            })
+    }
+
+    pub fn write(self, dir: &Path, exe: Option<&Path>) -> R<()> {
+        use std::io::Write;
+        let file = self.file(dir);
+        let had = self.read(dir)?;
+        let Some(exe) = exe else {
+            return match had {
+                Some(_) => std::fs::remove_file(&file).map_err(e),
+                None => Ok(()),
+            };
+        };
+        let text = self.render(exe)?;
+        if had.as_deref() == exe.to_str() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(dir).map_err(e)?;
+        let tmp = dir.join(format!(".{ID}.{}", std::process::id()));
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o644);
+        let mut f = o
+            .open(&tmp)
+            .map_err(|err| format!("{}: {err}", tmp.display()))?;
+        let put = f
+            .write_all(text.as_bytes())
+            .and_then(|()| f.sync_all())
+            .and_then(|()| std::fs::rename(&tmp, &file));
+        if put.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        put.map_err(e)
+    }
+}
+
+pub fn caffeinate(pid: u32) -> Vec<String> {
+    vec!["-i".into(), "-w".into(), pid.to_string()]
+}
+
+pub fn inhibit(cat: &Path) -> Vec<String> {
+    let (who, cat) = (format!("--who={PRODUCT}"), cat.display().to_string());
+    let why = "--why=A linked computer or a run is active";
+    ["--what=sleep", &who, why, "--mode=block", &cat]
+        .map(String::from)
+        .into()
+}
+
+pub fn awake(
+    held: &Mutex<Option<Child>>,
+    on: bool,
+    program: &Path,
+    args: &[String],
+    refused_within: Duration,
+) -> R<()> {
+    let mut held = held.lock().unwrap();
+    if let Some(child) = held.as_mut() {
+        child.kill().map_err(e)?;
+        child.wait().map_err(e)?;
+    }
+    held.take();
+    if !on {
+        return Ok(());
+    }
+    let name = program.file_name().unwrap_or_default().to_string_lossy();
+    let mut c = Command::new(program);
+    // stdout stays piped so a test can read the holder's first lines as the event that it started; the real holders
+    // print nothing.
+    c.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    sequence_core::process::hide_console(&mut c);
+    let mut child = c.spawn().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => {
+            format!("Keep awake needs {name}, which this computer does not have.")
+        }
+        _ => format!("{name}: {err}"),
+    })?;
+    let until = Instant::now() + refused_within;
+    // The exit check runs once more after the window: a holder that stopped during the last sleep is still a
+    // refusal, never a hold of a dead child.
+    loop {
+        if let Some(status) = child.try_wait().map_err(e)? {
+            return Err(format!(
+                "{name} stopped ({status}), so Keep awake is not held."
+            ));
+        }
+        if Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    held.replace(child);
+    Ok(())
+}
+
+pub fn lapsed(holder: &Mutex<Option<Child>>) -> Option<String> {
+    let mut holder = holder.lock().unwrap();
+    let ended = holder.as_mut()?.try_wait().transpose()?;
+    let status = ended.map_or_else(|err| err.to_string(), |status| status.to_string());
+    holder.take();
+    Some(format!(
+        "The keep-awake holder stopped ({status}), so Keep awake is not held."
+    ))
+}
+
+pub fn tick(os: &dyn Os, holder: &Mutex<Option<Child>>, held: &mut bool, want: bool) -> R<()> {
+    match lapsed(holder) {
+        Some(line) => hold(os, held, false).and(Err(line)),
+        None => hold(os, held, want),
+    }
+}
+
+/// Start at login on or off over `os`: on writes `"<exe>" --background`, off removes the value.
+pub fn set_login(os: &dyn Os, exe: &Path, on: bool) -> R<()> {
+    os.set_at_login(on.then_some(exe))
+}
+
+/// The hold rule: Keep awake is on, and a linked computer is connected or a run is active.
+pub fn needed(on: bool, link: bool, run: bool) -> bool {
+    on && (link || run)
+}
+
+/// Applies `want` to the power request, calling the OS only on a change. `held` is what the OS has.
+pub fn hold(os: &dyn Os, held: &mut bool, want: bool) -> R<()> {
+    if *held != want {
+        os.stay_awake(want)?;
+        *held = want;
+    }
+    Ok(())
+}
+
+/// What the watcher holds for: the Keep awake choice, a linked computer connected, a run active.
+fn want(live: &Live) -> bool {
+    let on = pref(&live.store);
+    let link = live.peers.get().is_some_and(|p| {
+        p.with_quiet(|m| Ok(m.device_list().devices.iter().any(|d| !d.this && d.online)))
+            .unwrap_or(false)
+    });
+    let run = !live.runs.lock().unwrap().is_empty();
+    needed(on, link, run)
+}
+
+/// The Keep awake choice (`Api::keep_awake` reads the same store the same way).
+fn pref(store: &Mutex<Store>) -> bool {
+    store
+        .lock()
+        .unwrap()
+        .kv(KEEP_AWAKE)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+
+/// The services' watcher: every [`TICK`] the power request is held exactly while needed; a refusal is one
+/// line once, not a stream.
+pub fn start(live: Arc<Live>) {
+    crate::rt::spawn(async move {
+        let os = system();
+        let (mut held, mut warned) = (false, false);
+        let mut every = tokio::time::interval(TICK);
+        loop {
+            every.tick().await;
+            let before = held;
+            match tick(os, &HOLDER, &mut held, want(&live)) {
+                Ok(()) => warned &= held != before,
+                Err(e) => {
+                    if !warned {
+                        eprintln!("keep awake: {e}");
+                    }
+                    warned = true;
+                }
+            }
+        }
+    });
+}
+
+impl Api {
+    /// Settings, Start at login: whether the login's Run value starts this app in the background.
+    pub fn start_at_login(&self) -> bool {
+        let found = system().at_login().ok().flatten();
+        found
+            .zip(std::env::current_exe().ok())
+            .is_some_and(|(found, exe)| names(&found, &exe))
+    }
+
+    /// On registers this exe with `--background` for the current user's login; off removes the entry.
+    pub fn start_at_login_set(&self, on: bool) -> R<()> {
+        set_login(system(), &std::env::current_exe().map_err(e)?, on)
+    }
+
+    /// Settings, Keep awake: the person's choice (the request itself is held only while the computer is needed).
+    pub fn keep_awake(&self) -> bool {
+        pref(&self.store)
+    }
+
+    pub fn keep_awake_set(&self, on: bool) -> R<()> {
+        self.store
+            .lock()
+            .unwrap()
+            .set_kv(KEEP_AWAKE, if on { "true" } else { "false" })
+            .map_err(e)
+    }
+}
+
+#[cfg(test)]
+mod tests;

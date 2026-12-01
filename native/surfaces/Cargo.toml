@@ -1,0 +1,22 @@
+[package]
+name = "nova-surfaces"
+description = "Heavy back ends of the coding surfaces, each behind a feature: a live terminal (alacritty_terminal) and the lazy child webview (wry)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nova_surfaces"
+
+[dependencies]
+gpui.workspace = true
+alacritty_terminal = { version = "0.26", default-features = false, optional = true }
+wry = { version = "0.57", default-features = false, features = ["os-webview"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
+[features]
+default = []
+# A live shell in the Terminal tab: alacritty_terminal's VT state and PTY (ConPTY on Windows).
+terminal = ["dep:alacritty_terminal"]
+# A WebView2 / WKWebView child created while a web surface is open and dropped when it closes.
+webview = ["dep:wry", "dep:raw-window-handle"]

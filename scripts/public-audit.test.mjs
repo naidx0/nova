@@ -1,0 +1,123 @@
+// scripts/public-audit.mjs: a planted secret fails the audit and is named; a clean tree passes; home paths, private
+// emails and internal notes are listed while test domains and placeholder homes are not. Untracked files are not read.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "public-audit.mjs");
+
+function repo(files) {
+  const dir = mkdtempSync(path.join(tmpdir(), "public-audit-"));
+  const git = (...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", windowsHide: true });
+  git("init", "-q");
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    writeFileSync(path.join(dir, f), text);
+    git("add", f);
+  }
+  return dir;
+}
+const audit = (dir) => {
+  const r = spawnSync(process.execPath, [SCRIPT, "--repo", dir, "--json"], { encoding: "utf8", windowsHide: true });
+  return { status: r.status, out: JSON.parse(r.stdout) };
+};
+
+test("a planted secret fails the audit and is named by file and line", () => {
+  // Built at run time, so this test file itself holds no key shape.
+  const key = "sk-ant-" + "api03-" + randomBytes(30).toString("base64url");
+  const dir = repo({ "src/a.rs": "fn main() {}\n", "src/config.rs": `const K: &str = "${key}";\n` });
+  try {
+    const { status, out } = audit(dir);
+    assert.equal(status, 1);
+    assert.deepEqual(out.secrets, [{ at: "src/config.rs:1", kind: "Anthropic key" }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a clean tree passes; placeholders and test domains are not listed", () => {
+  const dir = repo({ "README.md": "Install to /Users/you/Applications. Mail bot@example.com or x@users.noreply.github.com.\n" });
+  try {
+    const { status, out } = audit(dir);
+    assert.equal(status, 0);
+    assert.deepEqual([out.secrets, out.homePaths, out.emails, out.internal], [[], [], [], []]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("home paths, private emails and internal notes are listed, and untracked files are not read", () => {
+  const dir = repo({
+    // Built at run time, so this test file itself holds no home path.
+    "docs/a.md": `see ${"/Users/" + "dana"}/dev/x and ${"C:/Users/" + "dana"}/y\nmail person@gmail.com\n`,
+    "HANDOFF.md": "next step\n",
+    "docs/verify-reports/r1.md": "rating\n",
+  });
+  writeFileSync(path.join(dir, "untracked.rs"), `const K: &str = "${"gh" + "p_" + randomBytes(30).toString("hex").slice(0, 36)}";\n`);
+  try {
+    const { status, out } = audit(dir);
+    assert.equal(status, 0, "untracked secrets are not part of what would be pushed");
+    assert.deepEqual(out.homePaths, ["docs/a.md:1"]);
+    assert.deepEqual(out.emails, [{ at: "docs/a.md:2", email: "person@gmail.com" }]);
+    assert.deepEqual(out.internal.sort(), ["HANDOFF.md", "docs/verify-reports/r1.md"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a test fixture shaped like a key is counted, not failed; a real-looking PEM body still fails", () => {
+  const body = randomBytes(48).toString("base64");
+  const dir = repo({
+    "tests/redact.rs": [
+      `const A: &str = "${"sk-ant-" + "api03-abcdefghijklmnopqrstuvwxyz0123456789"}";`,
+      `const B: &str = "${"gh" + "p_" + "FAKE".repeat(9)}";`,
+      `const C: &str = "-----BEGIN RSA ${"PRIVATE"} KEY-----\\n{body}\\n-----END RSA PRIVATE KEY-----";`,
+    ].join("\n") + "\n",
+    "keys/id_rsa": `-----BEGIN RSA ${"PRIVATE"} KEY-----\n${body}\n-----END RSA PRIVATE KEY-----\n`,
+  });
+  try {
+    const { status, out } = audit(dir);
+    assert.equal(status, 1);
+    assert.equal(out.fixtures, 3);
+    assert.deepEqual(out.secrets, [{ at: "keys/id_rsa:1", kind: "private key block" }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("specimens and code are not notes; an agent file is a note unless it declares itself public", () => {
+  const dir = repo({
+    "tests/fixtures/brain/CLAUDE.md": "fixture\n",
+    "scripts/bench-tasks-team/t/solution/HANDOFF.md": "fixture\n",
+    "crates/daemon/tests/handoff_files.rs": "fn t() {}\n",
+    "scripts/ledger.mjs": "export {};\n",
+    "AGENTS.md": "<!-- audience: public -->\n# AGENTS.md\n",
+    "docs/AGENTS.md": "# private rules\n",
+    "docs/LEDGER.md": "rows\n",
+  });
+  try {
+    const { out } = audit(dir);
+    assert.deepEqual(out.internal.sort(), ["docs/AGENTS.md", "docs/LEDGER.md"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a source folder named home, a dot folder and the fixture names are not home paths", () => {
+  const dir = repo({
+    "a.rs": [
+      "// see native/scenes/src/pages/home/mod.rs",
+      'mkdir "$P/home/.local/bin"',
+      "let t = `${dir}/home/Applications/Nova.app`;",
+      'let p = "/Users/sam/x"; let q = "C:\\\\Users\\\\someone\\\\y"; let r = "/home/linuxbrew/.linuxbrew";',
+      'let s = "/Users/devuser/a /home/pcuser/b /Users/Alex/c /Users/owner/d";',
+    ].join("\n") + "\n",
+    "b.rs": `let leak = "${"/Users/" + "dana"}/x";\n`,
+  });
+  try {
+    const { out } = audit(dir);
+    assert.deepEqual(out.homePaths, ["b.rs:1"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the built-in agent profiles the core compiles are not notes; the rest of .claude is", () => {
+  const dir = repo({ ".claude/agents/council.md": "---\nname: council\n---\n", ".claude/skills/x/SKILL.md": "x\n", ".agents/skills/x/a.tsx": "export {};\n" });
+  try {
+    assert.deepEqual(audit(dir).out.internal.sort(), [".agents/skills/x/a.tsx", ".claude/skills/x/SKILL.md"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

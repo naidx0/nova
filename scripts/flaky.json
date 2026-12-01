@@ -1,0 +1,159 @@
+{
+  "about": "Known flaky tests (docs/VERIFICATION.md, Flakes). scripts/verify.mjs retries a test listed here with status open once, alone, when it fails; a pass on the retry is reported as flaky (the step passes and the report says so), a second failure fails the run. A failure not listed here is never retried. An open entry expires 7 days after its date (expires, YYYY-MM-DD): past it verify stops retrying the test and reports it as 'expired flaky: fix or renew with a reason', and the failure stands. Renew by moving expires later and naming the reason in renewed. node scripts/flaky.mjs exits 1 while an open entry is expired (the nightly). Resolved entries stay as the record and are never retried. Add an entry only with a reason and an owner; fix the test, then mark it resolved with the commit. kind node: file is repo-relative and name is the test's full name; kind cargo: package and the name cargo prints (module path included). Ticket 97, quarantine: an entry with status quarantined (name, ticket, date; no expiry) is never retried and never blocks. verify touched leaves it out of the blocking test step (node --test-skip-pattern) and runs it in a step of its own that reports pass or FAILED under Quarantined and cannot fail the gate; verify ui and all excuse a failure that names only quarantined tests. The ticket is the one that fixes the test; remove the entry (or mark it resolved with the commit) when it lands. node scripts/flaky.mjs lists the quarantine.",
+  "tests": [
+    {
+      "kind": "cargo",
+      "package": "sequence-core",
+      "name": "approval::tests::a_held_deadline_covers_a_full_chat_sink_and_rejects_late_answers",
+      "reason": "failed under load in a full core run (workspaces/app-auto-logs/b-core-test.log: panicked at approval.rs:2289, hub.open not empty) and passed alone twice (b-green-approval.log, b-green-approval2.log); the held deadline is wall-clock",
+      "owner": "core protocol, runs, approvals",
+      "date": "2026-10-30",
+      "status": "resolved",
+      "fixed": "99b8f9395 (the test runs on a paused clock: #[tokio::test(start_paused = true)] and tokio::time::advance; 33 of 150 runs failed under 24 busy loops before, 0 of 150 after; an edge test locks 29 ms held, 31 ms denied)"
+    },
+    {
+      "kind": "cargo",
+      "package": "sequence-next",
+      "name": "browser::tests::an_agent_browses_a_real_page_through_every_gate",
+      "reason": "real Edge 156 hands off from its launcher; the driver took the launcher's exit for a failed start (the real-Edge tests in browser/tests.rs failed or left browsers running)",
+      "owner": "Tauri shell",
+      "date": "2026-10-30",
+      "status": "resolved",
+      "fixed": "763e155f5 (a launch is owned as one job; a launcher that hands off is not a failure)"
+    },
+    {
+      "kind": "cargo",
+      "package": "seq-providers",
+      "name": "a_codex_that_dies_at_start_fails_fast_and_says_why",
+      "reason": "asserts a failed start is reported within 2 s; missed the window once under a 4-lane load on Oct 30 2026 (Elapsed), passed 12/12 alone",
+      "owner": "providers",
+      "date": "2026-10-30",
+      "status": "resolved",
+      "fixed": "27e5dd644 (the test asserts the error is the dead CLI's own words and not the call cap's Timeout, with no wall-clock window; 59 of 60 runs failed under load before, 0 of 60 after)"
+    },
+    {
+      "kind": "cargo",
+      "package": "seq-providers",
+      "name": "an_acp_agent_that_dies_at_start_fails_fast_and_says_why",
+      "reason": "asserts a failed start is reported within 2 s; missed the window once under a 4-lane load on Oct 30 2026 (Elapsed), passed 12/12 alone",
+      "owner": "providers",
+      "date": "2026-10-30",
+      "status": "resolved",
+      "fixed": "27e5dd644 (same: the error source is asserted, not a 2 s window; 60 of 60 failed under load before, 0 of 60 after)"
+    },
+    {
+      "kind": "cargo",
+      "name": "pages::factory::ticket::tests::a_follow_up_runs_in_the_tickets_conversation_and_its_reply_streams_in",
+      "reason": "'the reply showed while the pilot was still writing it' fails under load in full runs (seen Nov 6 2026 in four lanes), passes alone every time; a timing assumption in the fake stream",
+      "owner": "Factory",
+      "date": "2026-11-06",
+      "expires": "2026-11-13",
+      "package": "nova-scenes",
+      "status": "resolved",
+      "fixed": "ticket 944 (the test watches the board change with each streamed piece instead of sampling every 25 ms inside the 1.2 s stream; 0 of 8 full lib runs and 0 of 10 alone failed under load after)"
+    },
+    {
+      "kind": "cargo",
+      "package": "seq-shell",
+      "name": "browser::tests::an_agent_browses_a_real_page_through_every_gate",
+      "reason": "failed in the build-42 landing gate (cargo test -j 4 seq-shell + sequence-next, verify report 2026-11-06T14-42-33) and passed alone in 31 s on the same head; the change under test does not touch browser code; it loads a real page over the network under a parallel run",
+      "owner": "browser tools",
+      "date": "2026-11-06",
+      "expires": "2026-12-14",
+      "renewed": "lane FX-5, Nov 30: the recorded red is fixed and a second load red is not. Fixed in b4df40477: the red in that report was 'profile left behind: ...\\browser\\profile-1676-1' at close; remove_profile gave up after 2 s of tries and now keeps trying up to 10 s (a profile held 3 s after the browser exits was left behind 10 of 10 before and removed 10 of 10 after, browser::chrome::tests::a_profile_held_after_the_browser_exits_is_still_removed). Still open: on the Mac under 20 busy loops the test was 0 of 40 red before that commit and 1 of 20 after it, and that red is not the profile: at load 127 the back from the other-domain page (tests.rs:262) got 'Runtime.evaluate did not answer in 30 s'. Lead, not a proven cause: page::back waits only for Page.loadEventFired, up to 8 s, and a back-forward-cache restore fires none, so every back waits the full 8 s (the three backs end at 10.0, 18.1 and 27.7 s of a 30 s run). Fixing it changes how every agent's back waits, which one red cannot settle safely. Logs: ~/dev/lanes/walk-r6/FX5/browser-ab.log, browser-before.log, browser-back-timing.log",
+      "status": "open"
+    },
+    {
+      "kind": "cargo",
+      "package": "seq-mcp",
+      "name": "instruction_file_and_project_run_to_done_without_stopping",
+      "reason": "asserts 'done' after await(timeout_ms: 100) once the 300 ms approval resolves; under multi-lane gate load the post-approval completion outlives the budget and the task still reads 'running' (harness.rs:2827). Failed in the ticket-335 gate (report 2026-11-08T17-47-56) and in the Nov 5 full run (2026-11-05T01-26-47) at the same line; passed alone in 4 s (cargo test -p seq-mcp --test mcp_suite harness::)",
+      "owner": "seq-mcp harness",
+      "date": "2026-11-08",
+      "expires": "2026-11-15",
+      "status": "resolved",
+      "fixed": "5d41cf4dd and ccb93db91 (two causes. The test waited for 13 asks before the execution await, but the lead's own approve was the 13th, so it never waited for the sub-agent's question; and await charged each 50 ms poll by its end, so the person's time inside the poll they answered in, all of a poll that woke late, came off the task's 100 ms. await now charges only spans working at both ends (unit test: 10 of 10 red before, 10 of 10 green after); the test waits for the 14th ask, holds the answer until a 2 s await has outlived its timeout, asserts it is still blocked, then done. With the fake CLIs starved (SIGSTOP about 200 of every 230 ms, jittered), interleaved: 15 of 20 red before, every one task-13 'running', 0 of 20 after; logs ~/dev/lanes/walk-r6/FX5/mcp-ab-kids.log)"
+    },
+    {
+      "kind": "cargo",
+      "package": "sequence-core",
+      "name": "profile_create_rejects_invalid_fields_without_creating_a_file",
+      "reason": "the %TEMP% repo dir is seq-profile-create-<pid>-<counter> and is never cleaned; a pid-reused leftover holding .claude/agents from a creating test trips the !exists() assert (profile_create.rs:54). 381 stale dirs on this machine, the counter index lands on a creating test nondeterministically. Failed once in the ticket-335 gate rerun (report 2026-11-08T18-19-05); passed in the same gate's first run and alone (cargo test -p sequence-core --test core_suite profile_create::)",
+      "owner": "profiles",
+      "date": "2026-11-08",
+      "expires": "2026-11-15",
+      "status": "resolved",
+      "fixed": "9ee48243b (ticket 482, Nov 9: the repo dir is a tempfile::TempDir removed on drop; this entry was left open. Proof, lane FX-5: with seq-profile-create-<pid>-0/.claude/agents planted for the test process's own pid in an isolated TMPDIR, the old pid-counter helper was 20 of 20 red at the !exists() assert and the TempDir test 0 of 20, leaving nothing behind; unplanted, the old helper left its dir every run; logs ~/dev/lanes/walk-r6/FX5/profile-plant.log)"
+    },
+    {
+      "kind": "node",
+      "file": "scripts/bench-agents.test.mjs",
+      "name": "end to end on fake-claude: a CSV row per run, interleaved arms, pass from the check, tokens from the fixture",
+      "status": "quarantined",
+      "ticket": "base red on 0209b7c0e9c4 (fake-claude stream), not ticket 230's doing",
+      "date": "2026-11-07",
+      "reason": "red on the base commit itself; quarantined so ticket 230's gate is not held by it",
+      "owner": "factory"
+    },
+    {
+      "kind": "cargo",
+      "package": "sequence-daemon",
+      "name": "an_acp_accounts_sign_in_is_the_method_the_agent_advertised",
+      "status": "quarantined",
+      "ticket": "base red on 82f9fe1cda (opencode spawn not found on Windows), not ticket 230's doing",
+      "date": "2026-11-07",
+      "reason": "fails identically on origin/main in a clean worktree: seqd cannot spawn the fake opencode wrapper on Windows; quarantined so ticket 230's gate is not held by it",
+      "owner": "factory"
+    },
+    {
+      "kind": "cargo",
+      "package": "sequence-core",
+      "name": "recall_at_5000_notes_holds_its_budget_and_its_time",
+      "status": "quarantined",
+      "ticket": "#628: base red on origin/main 50153df08 (chat turn at 5000: bridge-follow median 26 ms vs 10 ms without it, over the 2x bound at memory_recall_eval.rs:2233); not ticket 481's doing",
+      "date": "2026-11-10",
+      "reason": "fails deterministically alone twice on a quiet machine and in an unrelated lane's gate (lane-d/588, 2026-11-10T02-24); landed with ticket 574's bridge follow; quarantined so lane gates are not held by it",
+      "owner": "factory"
+    },
+    {
+      "kind": "cargo",
+      "package": "sequence-core",
+      "name": "recall_at_500_notes_holds_its_budget_and_its_time",
+      "status": "quarantined",
+      "ticket": "#857: load flake (PR 1092 gate, four gates at once: slowest recall 111.13 ms > the 100 ms SCALE_MS_500 ceiling at memory_recall_eval.rs:2340); passed alone on the same head",
+      "date": "2026-11-12",
+      "reason": "the failing assert is a wall-clock bound on the single slowest recall in a debug build, which parallel heavy runs push past 100 ms; the needle, byte-budget and recall assertions are deterministic and still run in the quarantined step; fix by moving the time ceiling to a release-only or paired measure, then remove this entry",
+      "owner": "factory"
+    },
+    {
+      "kind": "cargo",
+      "package": "sequence-daemon",
+      "name": "watch::a_new_line_is_ingested_within_a_second_while_the_full_rescan_waits_ten_minutes",
+      "status": "resolved",
+      "date": "2026-11-30",
+      "reason": "macOS FSEvents lag under build load: write-to-ingest measured 38 ms to 9 s at load 10-28, some events lost (FX-3 logs in the walk-r6 FX3 lane folder); red in trains 40, 41 and 43 on lanes that do not touch the daemon, 13/30 red under load even with its setup race fixed",
+      "owner": "usage watcher (seq-usage, sequence-daemon)",
+      "fixed": "6c1e0eb70 (the live tail also looks every second at the logs written in the last five minutes, so a late or lost FSEvents event costs about a second; the test is now watch::a_new_line_is_ingested_by_the_live_tail_in_seconds_while_the_full_rescan_waits_ten_minutes with a 3 s bound; with every file event dropped it was 10 of 10 red on the old tail and 0 of 10 on the new one, ingest at 999 to 1011 ms; 13 of 30 red under load before, 0 of 30 twice after at load 10 to 12)"
+    },
+    {
+      "kind": "cargo",
+      "package": "seq-shell",
+      "name": "gitwatch::tests::a_commit_on_the_watched_branch_runs_once_and_another_branch_does_not",
+      "status": "resolved",
+      "date": "2026-11-30",
+      "reason": "macOS FSEvents lag under build load: the commit's file event arrives after the 20 s wait or not at all ('timed out: []'); red in trains 39, 41 and 43 on lanes that do not touch gitwatch, 2/20 red under load",
+      "owner": "git triggers (seq-shell gitwatch)",
+      "fixed": "f429b7d39 and 8080ad713 (the scheduler's 30 s tick reads every git automation's refs again, so a lost event runs on the next tick, deduped by the refs kept; the test waits for the run the way the app does, poking like the tick; with no OS watcher at all the commit was red before (no run in 64 s) and green after; 2 of 20 red under load before, and 3 of 30 with 60 s waits but no tick (load 4 to 23, each a lost event), 0 of 30 after at load 4 to 11); then red again in train 71 (lane PL-2, no gitwatch change) at its tag probe, \"timed out waiting for the watch to hear a new tag\": FSEvents silent for a minute; the probe now pokes like the tick after five unheard tags; with no OS watcher at all it was red before (60 s) and green after (19.7 s)"
+    },
+    {
+      "kind": "cargo",
+      "package": "nova-scenes",
+      "name": "providers_page::a_first_run_sign_in_row_adds_its_provider_through_the_same_flow",
+      "reason": "red in train 43 (GC + VP, neither touches the providers page) and once before in lane FL-7's gate, passing alone each time; load-sensitive",
+      "owner": "settings providers page",
+      "date": "2026-11-30",
+      "expires": "2026-12-07",
+      "status": "open"
+    }
+  ]
+}

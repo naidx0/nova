@@ -1,0 +1,208 @@
+use sequence_core::approval::Mode;
+use sequence_core::resume::{
+    resume_decision, Resumable, ResumeDecision, ResumeOffer, ResumeOrigin,
+};
+use sequence_core::store::Store;
+
+fn rec(agent: &str, account: &str, cwd: &str, sid: &str) -> Resumable {
+    Resumable {
+        agent: agent.into(),
+        account_id: account.into(),
+        cwd: cwd.into(),
+        config_id: "persona-a".into(),
+        session_id: sid.into(),
+    }
+}
+
+#[test]
+fn a_session_resumes_only_on_the_agent_account_and_folder_it_was_made_on() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "claude", None).unwrap();
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-1"))
+        .unwrap();
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/p", "persona-a")
+            .unwrap()
+            .as_deref(),
+        Some("sid-1")
+    );
+    // A switch of account, agent or folder never resumes the other one's session.
+    assert_eq!(
+        s.resume_for(t, "claude", "a2", "/p", "persona-a").unwrap(),
+        None
+    );
+    assert_eq!(
+        s.resume_for(t, "codex", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/q", "persona-a").unwrap(),
+        None
+    );
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/p", "persona-b").unwrap(),
+        None
+    );
+    // Another thread has its own record.
+    assert_eq!(
+        s.resume_for(t + 1, "claude", "a1", "/p", "persona-a")
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn clearing_forgets_the_session_and_an_empty_id_is_not_kept() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "claude", None).unwrap();
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-1"))
+        .unwrap();
+    s.clear_resume(t).unwrap();
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-1"))
+        .unwrap();
+    s.record_resume(t, &rec("claude", "a1", "/p", "")).unwrap();
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn taking_a_resume_consumes_it_even_when_the_identity_does_not_match() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "claude", None).unwrap();
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-1"))
+        .unwrap();
+    assert_eq!(
+        s.take_resume(t, "claude", "a1", "/p", "persona-b").unwrap(),
+        None
+    );
+    assert_eq!(
+        s.take_resume(t, "claude", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-2"))
+        .unwrap();
+    assert_eq!(
+        s.take_resume(t, "claude", "a1", "/p", "persona-a")
+            .unwrap()
+            .as_deref(),
+        Some("sid-2")
+    );
+    assert_eq!(
+        s.take_resume(t, "claude", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn disabling_resume_during_a_fresh_turn_cannot_reuse_an_older_session_after_reenable() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "codex", None).unwrap();
+    s.record_resume(t, &rec("codex", "a1", "/p", "sid-before-disable"))
+        .unwrap();
+
+    // Starting while disabled invalidates the prior record. The fresh turn is not recorded by
+    // the pump, so enabling the setting later must still start from packed history.
+    s.clear_resume(t).unwrap();
+    assert_eq!(
+        s.resume_for(t, "codex", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+    assert_eq!(
+        s.take_resume(t, "codex", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn legacy_records_without_a_configuration_fingerprint_are_consumed() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "codex", None).unwrap();
+    s.set_kv(&format!("resume.{t}"), "codex\ta1\t/p\tlegacy-session")
+        .unwrap();
+    assert_eq!(
+        s.take_resume(t, "codex", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+    assert_eq!(
+        s.resume_for(t, "codex", "a1", "/p", "persona-a").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_peer_asking_to_resume_is_always_a_held_prompt() {
+    for mode in [Mode::Ask, Mode::Auto, Mode::Skip] {
+        assert_eq!(
+            resume_decision(ResumeOrigin::Peer, mode),
+            ResumeDecision::HeldPrompt,
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn an_owner_in_ask_mode_is_asked() {
+    assert_eq!(
+        resume_decision(ResumeOrigin::Owner, Mode::Ask),
+        ResumeDecision::Ask
+    );
+}
+
+#[test]
+fn an_owner_in_auto_mode_runs() {
+    assert_eq!(
+        resume_decision(ResumeOrigin::Owner, Mode::Auto),
+        ResumeDecision::Run
+    );
+}
+
+#[test]
+fn an_owner_in_skip_mode_runs() {
+    assert_eq!(
+        resume_decision(ResumeOrigin::Owner, Mode::Skip),
+        ResumeDecision::Run
+    );
+}
+
+#[test]
+fn a_running_thread_has_no_resume_offer() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "claude", None).unwrap();
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-1"))
+        .unwrap();
+    s.set_status(t, "running").unwrap();
+    assert_eq!(s.resume_offer(t).unwrap(), None);
+}
+
+#[test]
+fn an_offer_does_not_consume_the_record() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("t", "claude", None).unwrap();
+    s.record_resume(t, &rec("claude", "a1", "/p", "sid-1"))
+        .unwrap();
+    assert_eq!(
+        s.resume_offer(t).unwrap(),
+        Some(ResumeOffer {
+            thread_id: t,
+            agent: "claude".into(),
+            cwd: "/p".into(),
+        })
+    );
+    assert_eq!(
+        s.resume_for(t, "claude", "a1", "/p", "persona-a")
+            .unwrap()
+            .as_deref(),
+        Some("sid-1")
+    );
+}

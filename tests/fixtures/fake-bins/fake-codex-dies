@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Fake `codex app-server` whose process ends mid-turn (ticket 985). It answers initialize, thread/start and turn/start,
+sends turn/started, then does what FAKE_END says:
+  exit  it exits 7 with no turn/completed.
+  wait  it writes its pid to FAKE_PID_FILE and waits to be killed.
+  slow  it stays alive, silent for FAKE_HOLD seconds, then completes the turn.
+FAKE_HOLDER (seconds): before ending, it starts a process of its own that inherits stdout and stderr and outlives it by
+that long, as a tool or MCP server a real app-server started does. The pipes then stay open after the app-server is gone.
+"""
+import json, os, subprocess, sys, time
+def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+end = os.environ.get("FAKE_END", "exit")
+for line in sys.stdin:
+    if not line.strip(): continue
+    m = json.loads(line); meth = m.get("method"); i = m.get("id")
+    if meth == "initialize": out({"id": i, "result": {"userAgent": "fake-codex-dies"}})
+    elif meth == "thread/start": out({"id": i, "result": {"thread": {"id": "thread_1"}}})
+    elif meth == "turn/start":
+        out({"id": i, "result": {"turn": {"id": "turn_1", "status": "inProgress"}}})
+        out({"method": "turn/started", "params": {"threadId": "thread_1", "turn": {"id": "turn_1", "status": "inProgress"}}})
+        out({"method": "item/agentMessage/delta", "params": {"delta": "working"}})
+        if end == "slow":
+            time.sleep(float(os.environ.get("FAKE_HOLD", "0")))
+            out({"method": "turn/completed", "params": {"turn": {"id": "turn_1", "status": "completed"}}})
+            continue
+        if os.environ.get("FAKE_HOLDER"):
+            subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(float(sys.argv[1]))", os.environ["FAKE_HOLDER"]])
+        if end == "exit": sys.stdout.flush(); os._exit(7)
+        with open(os.environ["FAKE_PID_FILE"] + ".tmp", "w") as f: f.write(str(os.getpid()))
+        os.replace(os.environ["FAKE_PID_FILE"] + ".tmp", os.environ["FAKE_PID_FILE"])
+    elif i is not None: out({"id": i, "error": {"code": -32601, "message": "unknown " + str(meth)}})

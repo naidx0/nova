@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Fake ssh for seq-shell tests (never a network call). Each call writes its argv, one argument per line, to
+FAKE_SSH_DIR/argv.<n>. A stdout file is printed once FAKE_SSH_DIR/ready exists, then one stdin line is saved to
+stdin.<n>; stderr and exit files shape the failure. With no stdout file the command exits at once."""
+import os
+import pathlib
+import sys
+import time
+
+d = pathlib.Path(os.environ["FAKE_SSH_DIR"])
+n = len(list(d.glob("argv.*")))
+(d / f"argv.{n}").write_text("\n".join(sys.argv[1:]) + "\n")
+out = d / "stdout"
+if out.exists():
+    while not (d / "ready").exists():
+        time.sleep(0.01)
+    sys.stdout.write(out.read_text())
+    sys.stdout.flush()
+    line = sys.stdin.readline()
+    if not line:
+        sys.exit(1)
+    (d / f"stdin.{n}").write_text(line)
+err = d / "stderr"
+if err.exists():
+    sys.stderr.write(err.read_text())
+    sys.stderr.flush()
+code = d / "exit"
+sys.exit(int(code.read_text().strip()) if code.exists() else 0)

@@ -1,0 +1,345 @@
+//! Naming a chat after its first turn with a cheap model (owner, wave 6). One short provider session on the agent's own
+//! CLI and account (the first account of that provider, never a rotation), in an empty folder so no project rules or files
+//! are read, asked the prompt of `sequence_core::naming`; its answer is cleaned into a title or dropped. Nothing here reads a
+//! credential: the CLI signs itself in.
+use crate::Api;
+use seq_providers::{AccountEnv, AgentEvent, SessionSpec};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// How long a title may take before the chat keeps its name (the person never waits on it: the UI asks in the background).
+pub const TITLE_WAIT: Duration = Duration::from_secs(25);
+
+/// Ask `program` (started with `args`, the cheap model's flags) for a title. `None` when the CLI cannot start, answers
+/// nothing usable within `wait`, or fails.
+pub async fn ask_title(
+    program: PathBuf,
+    account: AccountEnv,
+    args: Vec<String>,
+    prompt: &str,
+    wait: Duration,
+) -> Option<String> {
+    ask_raw(program, account, args, prompt, wait)
+        .await
+        .and_then(|t| sequence_core::naming::clean_title(&t))
+}
+
+/// The model's whole answer to the naming prompt (two lines: the name and the kind), or `None` when the CLI cannot start, fails or
+/// says nothing within `wait`.
+pub async fn ask_raw(
+    program: PathBuf,
+    account: AccountEnv,
+    args: Vec<String>,
+    prompt: &str,
+    wait: Duration,
+) -> Option<String> {
+    let dir = std::env::temp_dir().join("sequence-title");
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut s = seq_providers::open(title_spec(program, account, args, dir))
+        .await
+        .ok()?;
+    if s.prompt(prompt).await.is_err() {
+        s.close().await;
+        return None;
+    }
+    let mut text = String::new();
+    let read = async {
+        while let Some(ev) = s.events().recv().await {
+            match ev {
+                AgentEvent::Text { delta } => text.push_str(&delta),
+                AgentEvent::Done { .. } | AgentEvent::Exit { .. } => return true,
+                // Naming a chat never needs a tool: every request is denied at once.
+                AgentEvent::Approval { id, .. } => {
+                    let _ = s.respond(&id, seq_providers::Decision::Deny).await;
+                }
+                AgentEvent::Error { .. } => return false,
+                _ => {}
+            }
+        }
+        false
+    };
+    let ok = tokio::time::timeout(wait, read).await.unwrap_or(false);
+    s.close().await;
+    if !ok {
+        return None;
+    }
+    Some(text).filter(|t| !t.trim().is_empty())
+}
+
+/// The session a title is asked in: the cheap model's flags, an empty folder, and Sequence's strictest mode (security
+/// review of ux-w17, M3), so Codex runs on Sequence's approval policy and sandbox, never the person's own config.
+pub fn title_spec(
+    program: PathBuf,
+    account: AccountEnv,
+    args: Vec<String>,
+    dir: PathBuf,
+) -> SessionSpec {
+    let mut spec = SessionSpec::new(program, account);
+    spec.args = args;
+    spec.cwd = dir;
+    spec.permission = Some(sequence_core::approval::Mode::Ask);
+    spec
+}
+
+/// The cheap model for the connected agents and the flags it starts with: `(agent, args)`.
+pub fn title_run(available: &[String]) -> Option<(&'static str, Vec<String>)> {
+    let (agent, model, effort) = sequence_core::naming::title_model(available)?;
+    let args = sequence_core::providers::registry()
+        .provider(agent)
+        .map(|p| p.args(model, effort))
+        .unwrap_or_default();
+    Some((agent, args))
+}
+
+/// The store key of who names threads (Settings, Coding apps): an agent's id, or nothing for each thread's own agent.
+pub const NAMER: &str = "naming.agent";
+
+/// The cheap model a thread is named with and its flags: the person's pick (`picked`) when that agent names, else the
+/// thread's own agent (`own`) on its cheapest model, else the first connected agent of `available` that names.
+pub fn namer_run(
+    own: &str,
+    picked: Option<&str>,
+    available: &[String],
+) -> Option<(&'static str, Vec<String>)> {
+    let first = picked
+        .filter(|p| sequence_core::naming::title_model_for(p, &[]).is_some())
+        .unwrap_or(own);
+    let (agent, model, effort) = sequence_core::naming::title_model_for(first, available)?;
+    let args = sequence_core::providers::registry()
+        .provider(agent)
+        .map(|p| p.args(model, effort))
+        .unwrap_or_default();
+    Some((agent, args))
+}
+
+/// What `name_thread` answers: the chat's name (`null` for a greeting or when the model failed) and its kind, always one of
+/// `sequence_core::naming::TOPICS` (the model's second line, else the keywords).
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Named {
+    pub title: Option<String>,
+    pub topic: String,
+}
+
+impl Api {
+    /// `name_thread`: names thread `thread_id` after its first exchange (`prompt` and `reply`) out of the box: on the
+    /// agent the person picked in Settings, else the thread's own agent, on that agent's cheapest model, its CLI found
+    /// as the run engine finds it and signed in as the thread's own account (its pin). Never fails: with no agent that
+    /// names, no answer or a bad one, the title is `null` and the kind comes from the words.
+    pub async fn name_thread(&self, thread_id: i64, prompt: String, reply: String) -> Named {
+        let own = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| s.thread(thread_id).ok().flatten())
+            .map(|t| t.agent)
+            .unwrap_or_default();
+        let picked = self.thread_namer();
+        let raw = match self.live.get().cloned() {
+            Some(lv) => {
+                let mut available = vec![own.clone()];
+                available.extend(lv.cli_kinds());
+                match namer_run(&own, picked.as_deref(), &available)
+                    .and_then(|(agent, args)| Some((agent, args, lv.program_for(agent)?)))
+                {
+                    Some((agent, args, program)) => {
+                        let account = lv.account_for(thread_id, agent);
+                        let ask = sequence_core::naming::title_prompt(&prompt, &reply);
+                        let _active = crate::live::ACTIVE.begin(agent);
+                        ask_raw(program, account, args, &ask, TITLE_WAIT).await
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
+        let n = sequence_core::naming::parse_named(raw.as_deref().unwrap_or(""), &prompt, &reply);
+        Named {
+            title: n.title,
+            topic: n.topic.to_string(),
+        }
+    }
+
+    /// The agent the person picked to name threads ([`NAMER`]); `None` names each thread on its own agent.
+    pub fn thread_namer(&self) -> Option<String> {
+        let s = self.store.lock().ok()?;
+        s.kv(NAMER).ok().flatten().filter(|a| !a.trim().is_empty())
+    }
+
+    /// Picks the agent that names threads; `None` goes back to each thread's own agent.
+    pub fn set_thread_namer(&self, agent: Option<&str>) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .set_kv(NAMER, agent.unwrap_or(""))
+            .map_err(|e| e.to_string())
+    }
+
+    /// The agents on this computer that can name threads (a cheap model is known for them), in naming's order.
+    pub fn thread_namers(&self) -> Vec<String> {
+        let found = self.live.get().map(|lv| lv.cli_kinds()).unwrap_or_default();
+        sequence_core::naming::TITLE_MODELS
+            .iter()
+            .map(|(a, _, _)| a.to_string())
+            .filter(|a| found.contains(a))
+            .collect()
+    }
+
+    /// `thread_set_topic`: the person changes a chat's icon; it sticks (nothing changes it afterwards).
+    pub fn thread_set_topic(&self, thread_id: i64, topic: String) -> Result<bool, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .set_thread_topic(thread_id, &topic)
+            .map_err(|e| e.to_string())
+    }
+
+    /// `chat_set_topic`: the same for a group chat.
+    pub fn chat_set_topic(&self, chat_id: String, topic: String) -> Result<bool, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .set_chat_topic(&chat_id, &topic)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_claude() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins/fake-claude")
+            .with_extension(if cfg!(windows) { "cmd" } else { "" })
+    }
+
+    /// The first message was "hello, can you fix the login redirect on the settings page": the name is what the work is
+    /// about, from the cheap model (the fake Claude answers title requests from the request's words, and records its
+    /// flags), never "Hello".
+    #[tokio::test]
+    async fn a_cheap_model_names_the_chat_after_what_the_work_is_about() {
+        let dir = std::env::temp_dir().join(format!("seq-title-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let capture = dir.join("args.txt");
+        let (agent, args) = title_run(&["codex".into(), "claude".into()]).unwrap();
+        assert_eq!(
+            (agent, args.as_slice()),
+            (
+                "claude",
+                ["--model".to_string(), "haiku".to_string()].as_slice()
+            )
+        );
+        let account = AccountEnv {
+            provider: "claude".into(),
+            env: vec![(
+                "FAKE_ARG_CAPTURE".into(),
+                capture.to_string_lossy().into_owned(),
+            )]
+            .into(),
+            ..AccountEnv::default()
+        };
+        let prompt = sequence_core::naming::title_prompt(
+            "hello, can you fix the login redirect on the settings page",
+            "Sure. The redirect goes to /home because the guard reads a stale route.",
+        );
+        let got = ask_title(fake_claude(), account, args, &prompt, TITLE_WAIT).await;
+        assert_eq!(got.as_deref(), Some("Fix login redirect settings"));
+        let flags = std::fs::read_to_string(&capture).unwrap();
+        assert!(flags.lines().any(|l| l == "haiku"), "{flags}");
+        // A request that is only a greeting gets no name (the chat stays "New chat" until a later turn says more).
+        let account = AccountEnv {
+            provider: "claude".into(),
+            ..AccountEnv::default()
+        };
+        let greeting =
+            sequence_core::naming::title_prompt("hello", "Hi! What would you like to work on?");
+        assert_eq!(
+            ask_title(fake_claude(), account, vec![], &greeting, TITLE_WAIT).await,
+            None
+        );
+        // Nothing connected that names chats: no run at all.
+        assert!(title_run(&["gemini".into()]).is_none());
+    }
+
+    /// Wave 27: the same cheap-model run answers the name and the kind. The fake Claude answers with the name only (a model that leaves the
+    /// kind out), so the kind comes from the words: a chat about a bug is code, a greeting is a plain chat, and a failed run still has a kind.
+    #[tokio::test]
+    async fn the_naming_call_always_yields_a_kind_with_a_fallback_when_the_model_gives_none() {
+        let account = || AccountEnv {
+            provider: "claude".into(),
+            ..AccountEnv::default()
+        };
+        let req = "hello, can you fix the login redirect bug on the settings page";
+        let reply = "Sure. The redirect goes to /home because the guard reads a stale route.";
+        let prompt = sequence_core::naming::title_prompt(req, reply);
+        let raw = ask_raw(fake_claude(), account(), vec![], &prompt, TITLE_WAIT).await;
+        let n = sequence_core::naming::parse_named(raw.as_deref().unwrap_or(""), req, reply);
+        assert_eq!(n.title.as_deref(), Some("Fix login redirect bug"));
+        assert_eq!(n.topic, "code");
+        let greeting =
+            sequence_core::naming::title_prompt("hello", "Hi! What would you like to work on?");
+        let raw = ask_raw(fake_claude(), account(), vec![], &greeting, TITLE_WAIT).await;
+        let n = sequence_core::naming::parse_named(raw.as_deref().unwrap_or(""), "hello", "Hi!");
+        assert_eq!((n.title, n.topic), (None, "chat"));
+        // The CLI cannot start: no answer, still a kind.
+        let raw = ask_raw(
+            PathBuf::from("no-such-claude"),
+            account(),
+            vec![],
+            &prompt,
+            TITLE_WAIT,
+        )
+        .await;
+        assert!(raw.is_none());
+        assert_eq!(
+            sequence_core::naming::parse_named("", req, reply).topic,
+            "code"
+        );
+    }
+
+    /// Security review of ux-w17, M3: the title session runs under Sequence's strictest policy (Codex maps it onto
+    /// its own approval policy and sandbox instead of the person's config), and every approval it asks for is denied
+    /// at once: naming a chat never runs a tool, and never stalls to the timeout waiting for an answer.
+    #[tokio::test]
+    async fn the_title_session_runs_at_ask_and_every_approval_is_denied() {
+        let spec = title_spec(
+            fake_claude(),
+            AccountEnv::default(),
+            vec![],
+            std::env::temp_dir(),
+        );
+        assert_eq!(
+            spec.permission,
+            Some(sequence_core::approval::Mode::Ask),
+            "no permission policy: Codex would use the person's own config"
+        );
+        // The fake Claude asks to run `git fetch` when the request says "approve", then reports what it was told.
+        let account = AccountEnv {
+            provider: "claude".into(),
+            ..AccountEnv::default()
+        };
+        let prompt = sequence_core::naming::title_prompt(
+            "approve the deploy script fix",
+            "Run the deploy script now.",
+        );
+        let started = std::time::Instant::now();
+        let got = ask_raw(
+            fake_claude(),
+            account,
+            vec![],
+            &prompt,
+            Duration::from_secs(8),
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "the approval was left unanswered until the timeout"
+        );
+        // The fake's word on the denial is a later message of its answer: a paragraph of its own, so the title is the
+        // first line alone and no longer carries it.
+        let got = got.expect("an answer despite the tool request");
+        assert!(got.trim_end().ends_with("tool deny"), "denied: {got}");
+        let title = sequence_core::naming::clean_title(&got).expect("a title");
+        assert!(!title.contains("tool deny"), "{title}");
+    }
+}

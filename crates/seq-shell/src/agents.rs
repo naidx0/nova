@@ -1,0 +1,1240 @@
+//! Agent settings (Settings, Agents and onboarding): the permission mode chats start with, how Auto chooses, and the
+//! person's changes to Auto's table (`sequence_core::router`). Kept in `<data dir>/agent-settings.json`; the approval
+//! hub starts with the saved mode, and a change applies to the hub at once.
+use sequence_core::approval::Mode;
+use sequence_core::router::{self, AgentSettings, Route, Table};
+use serde::Serialize;
+use std::path::PathBuf;
+
+use crate::Api;
+
+type R<T> = Result<T, String>;
+
+pub fn settings_path() -> PathBuf {
+    crate::live::data_dir().join("agent-settings.json")
+}
+
+/// The settings plus the table Auto reads with them (the defaults with the person's cells first), for the editor.
+#[derive(Debug, Serialize)]
+pub struct AgentSettingsView {
+    #[serde(flatten)]
+    pub settings: AgentSettings,
+    pub effective: Table,
+    /// False on a first run (no settings file yet): the app opens setup.
+    pub saved: bool,
+}
+
+pub fn view(settings: AgentSettings, saved: bool) -> AgentSettingsView {
+    let effective = settings.effective_table();
+    AgentSettingsView {
+        settings,
+        effective,
+        saved,
+    }
+}
+
+impl Api {
+    pub async fn agent_settings_get() -> R<AgentSettingsView> {
+        crate::blocking(|| {
+            let path = settings_path();
+            Ok(view(router::load(&path), path.exists()))
+        })
+        .await
+    }
+
+    /// Store the settings (refused with a sentence when a cell is not valid; nothing is written then) and apply the
+    /// permission mode to the approval hub: the default for runs without their own mode, and attended runs in flight.
+    pub fn agent_settings_set(&self, settings: AgentSettings) -> R<AgentSettingsView> {
+        // `ui` (the rail width) is kept when the client sends none, and clamped on the way in.
+        let settings = settings.keep_ui(&router::load(&settings_path()));
+        router::save(&settings_path(), &settings)?;
+        self.hub.set_mode(settings.permission);
+        Ok(view(settings, true))
+    }
+}
+
+/// The environment pair that names this app to a Claude spawn; none for other agents or when switched off.
+pub fn entrypoint_env(agent: &str, settings: &AgentSettings) -> Option<(String, String)> {
+    let label = settings.claude_entrypoint().filter(|_| agent == "claude")?;
+    Some(("CLAUDE_CODE_ENTRYPOINT".into(), label.into()))
+}
+
+impl Api {
+    /// What Auto picks for this request: the task class, then the first connected agent of the class's row for the saved
+    /// mode. `available` is the connected agents in the app's order. None when nothing is connected.
+    pub fn auto_route(
+        prompt: String,
+        role: Option<String>,
+        available: Vec<String>,
+    ) -> Option<Route> {
+        let avail: Vec<&str> = available.iter().map(String::as_str).collect();
+        router::load(&settings_path()).decide(&prompt, role.as_deref(), &avail)
+    }
+}
+
+/// Settings > Agents, per agent (T69 to T71): the mode its turns run in, the agents it falls over to, a custom command run
+/// on its CLI, and a handoff of a thread to the next agent. Kept in the store's key-value table under `agent.mode.<kind>`
+/// and `agent.failover.<kind>`.
+pub fn mode_key(kind: &str) -> String {
+    format!("agent.mode.{kind}")
+}
+
+pub fn failover_key(kind: &str) -> String {
+    format!("agent.failover.{kind}")
+}
+
+/// The modes a person may pick for an agent, T3 Code's three: Full access (`skip`), Auto (`auto`), Accept edits (`edits`).
+/// Every agent's levels ([`levels_of`]) keep these under the same names.
+pub const MODES: [Mode; 3] = [Mode::Skip, Mode::Auto, Mode::Edits];
+
+pub use seq_providers::{
+    run_access, AccessLevel, ACCEPT_EDITS, AUTO, FULL_ACCESS, PLAN, READ_ONLY,
+};
+
+/// A mode's name as the API spells it.
+pub fn mode_name(m: Mode) -> &'static str {
+    match m {
+        Mode::Skip => "skip",
+        Mode::Auto => "auto",
+        Mode::Edits => "edits",
+        Mode::Ask => "ask",
+    }
+}
+
+/// Every level any agent has ([`seq_providers::access_levels`]).
+const LEVELS: [AccessLevel; 5] = [FULL_ACCESS, AUTO, ACCEPT_EDITS, PLAN, READ_ONLY];
+
+/// The level named `id` on any agent.
+pub fn level_named(id: &str) -> Option<&'static AccessLevel> {
+    LEVELS.iter().find(|l| l.id == id.trim())
+}
+
+/// The levels `kind`'s CLI has (T3 Code's `supportedRuntimeModes`; "it has to route properly to that agent's actual
+/// permission systems"), widest first: Claude Code adds Plan, Codex has its own three (Read only, no Accept edits), Pi
+/// has Full access alone, every ACP agent the three ([`seq_providers::access_levels`]).
+pub fn levels_of(kind: &str) -> &'static [AccessLevel] {
+    seq_providers::access_levels(kind)
+}
+
+/// `want` on `kind`: the same level where the agent has it, else the one whose mode is nearest; a tie goes to the one
+/// that lets less run unasked.
+pub fn nearest_level(want: &AccessLevel, kind: &str) -> &'static AccessLevel {
+    let levels = levels_of(kind);
+    let gap = |l: &AccessLevel| (l.mode.rank() as i8 - want.mode.rank() as i8).unsigned_abs();
+    levels
+        .iter()
+        .find(|l| l.id == want.id)
+        .or_else(|| levels.iter().min_by_key(|l| (gap(l), l.mode.rank())))
+        .unwrap_or(&FULL_ACCESS)
+}
+
+/// The level picked for `kind` (its model picker, Settings > Agents), which its chat turns run in; one saved before that
+/// the agent no longer has takes its nearest there. `None` follows the chat's own mode.
+pub fn saved_level(store: &sequence_core::Store, kind: &str) -> Option<&'static AccessLevel> {
+    let kept = level_named(&store.kv(&mode_key(kind)).ok().flatten()?)?;
+    Some(nearest_level(kept, kind))
+}
+
+/// The mode of the level picked for `kind` ([`saved_level`]); `None` follows the chat's own mode.
+pub fn saved_mode(store: &sequence_core::Store, kind: &str) -> Option<Mode> {
+    saved_level(store, kind).map(|l| l.mode)
+}
+
+/// The agents `kind` falls over to, in order (empty: none chosen).
+pub fn failover_chain(store: &sequence_core::Store, kind: &str) -> Vec<String> {
+    store
+        .kv(&failover_key(kind))
+        .ok()
+        .flatten()
+        .and_then(|v| crate::json_from_str::<Vec<String>>(&v).ok())
+        .unwrap_or_default()
+}
+
+/// A chain as saved: no blanks, not the agent itself, no repeats. No cap on its length (Max's walk, Nov 22: "it
+/// limited my failovers to four"): each agent is in it once, so it is as long as the agents there are.
+pub fn clean_chain(kind: &str, chain: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for k in chain.into_iter().map(|k| k.trim().to_string()) {
+        if !k.is_empty() && k != kind && !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// What a custom command printed.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CustomRun {
+    pub ok: bool,
+    pub output: String,
+}
+
+/// Run `command` on the CLI at `program` (the words after the program name) and capture what it prints.
+pub fn custom_command_on(program: &std::path::Path, command: &str) -> R<CustomRun> {
+    let args = seq_clis::agent::split_command(command);
+    if args.is_empty() {
+        return Err("Type a command to run".into());
+    }
+    let (ok, output) =
+        seq_clis::agent::run_capture(program, &args, std::time::Duration::from_secs(120))?;
+    Ok(CustomRun { ok, output })
+}
+
+/// The one line a failed update says: the last non-blank line of what it printed on stderr, else on stdout.
+fn last_line(err: &str, out: &str) -> String {
+    [err, out]
+        .iter()
+        .find_map(|s| s.lines().map(str::trim).rev().find(|l| !l.is_empty()))
+        .unwrap_or("The update did not finish")
+        .to_string()
+}
+
+/// Run a CLI's own update `command` in the background (no window), emitting `cli://update` `started`, then `done` with
+/// the version `program --version` reports afterwards (within `version_timeout`) or `failed` with the last line it
+/// printed. Returns the new version.
+pub fn cli_update_run(
+    name: &str,
+    program: &std::path::Path,
+    command: &str,
+    version_timeout: std::time::Duration,
+    emit: &mut dyn FnMut(serde_json::Value),
+) -> R<Option<String>> {
+    emit(serde_json::json!({ "name": name, "state": "started" }));
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("cmd");
+        c.arg("/c").raw_arg(command);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c").arg(command);
+        c
+    };
+    sequence_core::process::hide_console(&mut c);
+    let run = c
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not start the update: {e}"));
+    let failed = match run {
+        Ok(o) if o.status.success() => None,
+        Ok(o) => Some(last_line(
+            &String::from_utf8_lossy(&o.stderr),
+            &String::from_utf8_lossy(&o.stdout),
+        )),
+        Err(e) => Some(e),
+    };
+    if let Some(error) = failed {
+        emit(serde_json::json!({ "name": name, "state": "failed", "error": error }));
+        return Err(error);
+    }
+    let version = seq_clis::read_version_within(program, &[], version_timeout);
+    emit(serde_json::json!({ "name": name, "state": "done", "version": version }));
+    Ok(version)
+}
+
+impl Api {
+    /// Settings > Agents, "Update to X": the CLI's own update command (`seq_clis::update_hint`) runs in the background;
+    /// progress goes out on `cli://update` (`started`, `done` with the new version, `failed` with the reason).
+    pub async fn cli_update(&self, name: String) -> R<Option<String>> {
+        let command =
+            seq_clis::update_hint(&name).ok_or_else(|| format!("{name} has no update command"))?;
+        let program = self.program(&name)?;
+        let events = self.events.clone();
+        crate::rt::spawn_blocking(move || {
+            cli_update_run(
+                &name,
+                &program,
+                command,
+                seq_clis::VERSION_TIMEOUT,
+                &mut |v| events.emit("cli://update", v),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+/// The agent the thread's next turn runs on: the one a handoff named (taken once, so the turn after goes back to what
+/// the chat asks for), else `agent`.
+pub fn handed_to(store: &sequence_core::Store, thread_id: i64, agent: String) -> String {
+    let key = format!("thread.handoff.{thread_id}");
+    match store
+        .kv(&key)
+        .ok()
+        .flatten()
+        .filter(|t| !t.trim().is_empty())
+    {
+        Some(to) => {
+            let _ = store.set_kv(&key, "");
+            to
+        }
+        None => agent,
+    }
+}
+
+/// The row a handoff posts in the thread.
+pub fn handoff_row(to: &str) -> String {
+    format!("Handed off to {}", sequence_core::failover::agent_label(to))
+}
+
+fn installed(kind: &str) -> R<std::path::PathBuf> {
+    program_in(seq_clis::detect(), kind)
+}
+
+fn program_in(found: Vec<sequence_core::detect::DetectedCli>, kind: &str) -> R<std::path::PathBuf> {
+    found
+        .into_iter()
+        .find(|d| d.kind == kind)
+        .map(|d| d.path)
+        .ok_or_else(|| format!("{kind} is not installed"))
+}
+
+impl Api {
+    /// The levels `kind` may run at, by id ([`levels_of`]).
+    pub async fn agent_modes(&self, kind: String) -> R<Vec<String>> {
+        Ok(levels_of(&kind).iter().map(|l| l.id.to_string()).collect())
+    }
+
+    /// Where `kind`'s CLI is: the running app's detected list (fakes in tests), else this computer's PATH.
+    fn program(&self, kind: &str) -> R<std::path::PathBuf> {
+        match self.live.get() {
+            Some(l) => program_in(l.detected(), kind),
+            None => installed(kind),
+        }
+    }
+
+    pub fn agent_mode_get(&self, kind: String) -> R<Option<String>> {
+        self.store
+            .lock()
+            .unwrap()
+            .kv(&mode_key(&kind))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Save the level `kind`'s turns run at; `None` (or blank) follows the chat. Anything but one of the agent's own
+    /// levels ([`levels_of`]) is refused.
+    pub fn agent_mode_set(&self, kind: String, mode: Option<String>) -> R<Option<String>> {
+        let mode = mode.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        let levels = levels_of(&kind);
+        if let Some(m) = mode.as_deref().filter(|m| level_named(m).is_none()) {
+            let names: Vec<String> = levels
+                .iter()
+                .map(|l| format!("{} ({})", l.id, l.word))
+                .collect();
+            return Err(format!(
+                "\"{m}\" is not a mode here: choose {}.",
+                names.join(", ")
+            ));
+        }
+        if let Some(l) = mode
+            .as_deref()
+            .and_then(level_named)
+            .filter(|l| !levels.contains(l))
+        {
+            return Err(format!("{kind} cannot be held to {}.", l.word));
+        }
+        let s = self.store.lock().unwrap();
+        s.set_kv(&mode_key(&kind), mode.as_deref().unwrap_or(""))
+            .map_err(|e| e.to_string())?;
+        Ok(mode)
+    }
+
+    pub fn agent_failover_get(&self, kind: String) -> R<Vec<String>> {
+        Ok(failover_chain(&self.store.lock().unwrap(), &kind))
+    }
+
+    /// Save the agents `kind` falls over to when its usage runs out or its CLI is down (cleaned by [`clean_chain`]).
+    pub fn agent_failover_set(&self, kind: String, chain: Vec<String>) -> R<Vec<String>> {
+        let chain = clean_chain(&kind, chain);
+        let body = crate::json_to_string(&chain).map_err(|e| e.to_string())?;
+        self.store
+            .lock()
+            .unwrap()
+            .set_kv(&failover_key(&kind), &body)
+            .map_err(|e| e.to_string())?;
+        Ok(chain)
+    }
+
+    /// Custom command: run `command` on the agent's own CLI and return what it printed, for the output card.
+    pub async fn agent_custom_command(&self, kind: String, command: String) -> R<CustomRun> {
+        let program = self.program(&kind)?;
+        crate::rt::spawn_blocking(move || custom_command_on(&program, &command))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// Check an agent before it is added (OpenBot's Check, Nov 20): start `command args` in an empty folder, `initialize`
+    /// and one session with no MCP servers, then stop it. Err is why it is not an ACP agent, with what it printed (a CLI
+    /// started without its ACP switch asks a question and quits); Ok names it and its models, none when it needs a
+    /// sign-in first.
+    pub async fn agent_check_local(
+        command: String,
+        args: Vec<String>,
+    ) -> R<seq_providers::models::AcpCheck> {
+        let dir = std::env::temp_dir().join(format!(
+            "seq-agent-check-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let r = seq_providers::models::check_acp(
+            std::path::Path::new(command.trim()),
+            &args,
+            &dir,
+            &[],
+        )
+        .await
+        .map_err(|e| e.to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        r
+    }
+
+    /// The ACP registry's agents (Nov 20, OpenBot's install list): each entry that passes every rule, each id once
+    /// (`seq_providers::registry`). Err says the registry could not be read, in words.
+    pub async fn agent_registry() -> R<Vec<seq_providers::registry::RegistryAgent>> {
+        seq_providers::registry::parse(&registry_bytes().await?)
+    }
+
+    /// Add one agent from the ACP registry by its id: started through its npx or uvx runner on PATH, else the program
+    /// it ships for this computer, downloaded (at most 512 MB, https only), checked against the registry's sha256 when
+    /// it lists one, and unpacked under `<data>/agents/<id>/<version>`. Either way it is checked as an ACP agent first
+    /// (`agent_check_local`'s check: Err keeps what it printed, and nothing is saved or left behind), then saved as a
+    /// local agent under the registry's name. Returns its provider id and how its download was checked.
+    pub async fn agent_add_registry(id: String) -> R<RegistryAdded> {
+        let path = seq_clis::app_path();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path)
+            .filter(|d| !d.as_os_str().is_empty())
+            .collect();
+        let data = crate::live::data_dir();
+        let platform = seq_providers::registry::platform();
+        let fetch = async |url: String| {
+            seq_http_bridge::get_capped(&url, DOWNLOAD_MAX, std::time::Duration::from_secs(600))
+                .await
+                .map_err(|e| format!("Could not download the agent: {e}"))
+        };
+        let added = registry_add(
+            &registry_bytes().await?,
+            &id,
+            &dirs,
+            &data,
+            &platform,
+            fetch,
+        )
+        .await?;
+        sequence_core::providers::set_data_dir(&data);
+        Ok(added)
+    }
+
+    /// Add local agent (#1238): any ACP agent on this computer, started as `command` with `args` as its argv (no
+    /// shell). Saved in `<data dir>/agents.json` once [`sequence_core::providers::LocalAgent::check`] passes, and in the
+    /// agent list at once; returns its id. The error is the words the form shows.
+    pub fn agent_add_local(name: String, command: String, args: Vec<String>) -> R<String> {
+        use sequence_core::providers as p;
+        let agent = p::LocalAgent {
+            name,
+            command,
+            args,
+        };
+        let data = crate::live::data_dir();
+        let row = p::add_local_agent(p::builtin_registry(), &data, agent)?;
+        p::set_data_dir(&data);
+        Ok(row.id)
+    }
+
+    /// Handoff: the thread goes on with agent `to`; posts the handoff row and returns it.
+    pub fn thread_handoff(&self, thread_id: i64, to: String) -> R<String> {
+        let row = handoff_row(&to);
+        let s = self.store.lock().unwrap();
+        s.add_message(thread_id, "system", "handoff", &row)
+            .map_err(|e| e.to_string())?;
+        s.set_kv(&format!("thread.handoff.{thread_id}"), &to)
+            .map_err(|e| e.to_string())?;
+        Ok(row)
+    }
+}
+
+#[cfg(test)]
+mod agent_page_tests {
+    use super::*;
+    use sequence_core::approval::ApprovalHub;
+    use sequence_core::Store;
+    use std::sync::{Arc, Mutex};
+
+    fn api() -> Api {
+        Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub: ApprovalHub::new(sequence_core::approval::Mode::Ask).0,
+            socket: PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: Default::default(),
+        }
+    }
+
+    /// A fake CLI that prints its arguments, a script on this platform.
+    fn fake_cli(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("seq-agent-page-{tag}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        if cfg!(windows) {
+            let p = dir.join("fake.cmd");
+            std::fs::write(&p, "@echo off\r\necho ran %*\r\n").unwrap();
+            p
+        } else {
+            let p = dir.join("fake");
+            std::fs::write(&p, "#!/bin/sh\necho ran \"$@\"\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        }
+    }
+
+    #[test]
+    fn a_custom_command_runs_on_the_cli_and_returns_its_output() {
+        let run = custom_command_on(&fake_cli("custom"), "mcp list").unwrap();
+        assert!(run.ok, "{run:?}");
+        assert_eq!(run.output.trim(), "ran mcp list");
+        assert!(
+            custom_command_on(&fake_cli("blank"), "  ").is_err(),
+            "a blank command runs nothing"
+        );
+    }
+
+    #[test]
+    fn the_api_runs_a_custom_command_on_the_cli_it_finds() {
+        let a = api();
+        // No running back end here: the agent is looked up on PATH, and an agent that is not installed says so.
+        let r =
+            crate::rt::block_on(a.agent_custom_command("nosuchagent".into(), "mcp list".into()));
+        assert_eq!(r.unwrap_err(), "nosuchagent is not installed");
+        let found = vec![sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "Claude Code".into(),
+            path: fake_cli("found"),
+        }];
+        let path = program_in(found, "claude").unwrap();
+        assert_eq!(
+            custom_command_on(&path, "doctor").unwrap().output.trim(),
+            "ran doctor"
+        );
+    }
+
+    #[test]
+    fn a_handoff_posts_its_row_in_the_thread() {
+        let a = api();
+        let id = a
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let row = a.thread_handoff(id, "codex".into()).unwrap();
+        assert_eq!(row, "Handed off to Codex");
+        let msgs = a.store.lock().unwrap().messages(id, 0, 100).unwrap();
+        assert!(
+            msgs.iter().any(|m| m.body == row && m.kind == "handoff"),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn the_next_turn_after_a_handoff_runs_on_the_agent_it_named_once() {
+        let a = api();
+        let id = a
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let s = a.store.lock().unwrap();
+        assert_eq!(
+            handed_to(&s, id, "claude".into()),
+            "claude",
+            "no handoff, no change"
+        );
+        drop(s);
+        a.thread_handoff(id, "codex".into()).unwrap();
+        let s = a.store.lock().unwrap();
+        assert_eq!(handed_to(&s, id, "claude".into()), "codex");
+        assert_eq!(handed_to(&s, id, "claude".into()), "claude", "taken once");
+    }
+
+    #[test]
+    fn the_failover_chain_saves_cleaned_and_reads_back() {
+        let a = api();
+        let saved = a
+            .agent_failover_set(
+                "claude".into(),
+                ["codex", "claude", "codex", "", "gemini", "grok", "cursor"]
+                    .map(String::from)
+                    .to_vec(),
+            )
+            .unwrap();
+        // Cleaned (no blanks, not itself, once each) and never cut short: Cursor is the fourth after Claude (Max's walk,
+        // Nov 22: the old cap kept three).
+        assert_eq!(saved, ["codex", "gemini", "grok", "cursor"]);
+        assert_eq!(a.agent_failover_get("claude".into()).unwrap(), saved);
+        assert!(a.agent_failover_get("codex".into()).unwrap().is_empty());
+    }
+
+    /// Contract change ("when you're using that agent, it has to route properly to that agent's actual permission
+    /// systems"): an agent offers its CLI's own levels. Claude Code adds Plan; Codex has its three presets, Read only
+    /// and no Accept edits; Pi asks about no call, so the hub never sees one: Full access alone.
+    #[test]
+    fn each_agent_offers_its_clis_own_levels_and_a_pick_is_saved_for_its_turns() {
+        let a = api();
+        for (kind, levels) in [
+            ("claude", &["skip", "auto", "edits", "plan"][..]),
+            ("codex", &["skip", "auto", "read-only"][..]),
+            ("gemini", &["skip", "auto", "edits"][..]),
+            ("grok", &["skip", "auto", "edits"][..]),
+            ("pi", &["skip"][..]),
+        ] {
+            let offered = crate::rt::block_on(a.agent_modes(kind.into())).unwrap();
+            assert_eq!(offered, levels, "{kind}");
+        }
+        assert_eq!(
+            saved_mode(&a.store.lock().unwrap(), "claude"),
+            None,
+            "the chat's mode to start"
+        );
+        for (kind, name, level) in [("claude", "plan", PLAN), ("codex", "read-only", READ_ONLY)] {
+            a.agent_mode_set(kind.into(), Some(name.into())).unwrap();
+            let s = a.store.lock().unwrap();
+            assert_eq!(
+                (saved_level(&s, kind), saved_mode(&s, kind)),
+                (Some(&level), Some(Mode::Ask)),
+                "{kind}"
+            );
+        }
+        for (name, mode) in [
+            ("edits", Mode::Edits),
+            (" skip ", Mode::Skip),
+            ("auto", Mode::Auto),
+        ] {
+            let saved = a
+                .agent_mode_set("claude".into(), Some(name.into()))
+                .unwrap();
+            assert_eq!(saved.as_deref(), Some(name.trim()));
+            assert_eq!(
+                saved_mode(&a.store.lock().unwrap(), "claude"),
+                Some(mode),
+                "{name}"
+            );
+        }
+        a.agent_mode_set("claude".into(), None).unwrap();
+        assert_eq!(saved_mode(&a.store.lock().unwrap(), "claude"), None);
+    }
+
+    /// A CLI's own spelling is no level of ours (Plan is Claude Code's level since Max's call, so it is saved); one saved
+    /// before, or written past the setter, follows the chat.
+    #[test]
+    fn anything_but_a_level_is_refused_and_one_saved_before_follows_the_chat() {
+        let a = api();
+        for (kind, mode) in [
+            ("claude", "ask"),
+            ("claude", "acceptEdits"),
+            ("claude", "bypassPermissions"),
+            ("gemini", "yolo"),
+            ("codex", "never"),
+        ] {
+            let refused = a.agent_mode_set(kind.into(), Some(mode.into()));
+            assert!(refused.unwrap_err().contains("not a mode"), "{kind} {mode}");
+            let saved = a.agent_mode_get(kind.into()).unwrap();
+            assert_eq!(saved.filter(|m| !m.is_empty()), None, "{kind} {mode}");
+            let s = a.store.lock().unwrap();
+            s.set_kv(&mode_key(kind), mode).unwrap();
+            assert_eq!(saved_mode(&s, kind), None, "{kind} {mode}");
+            s.set_kv(&mode_key(kind), "").unwrap();
+        }
+    }
+
+    /// A level an agent's CLI lacks is refused for it, and nothing is saved.
+    #[test]
+    fn a_mode_the_agent_lacks_is_refused() {
+        let a = api();
+        for (kind, mode) in [
+            ("pi", "auto"),
+            ("pi", "edits"),
+            ("codex", "edits"),
+            ("codex", "plan"),
+            ("claude", "read-only"),
+            ("gemini", "plan"),
+        ] {
+            let refused = a
+                .agent_mode_set(kind.into(), Some(mode.into()))
+                .unwrap_err();
+            assert!(
+                refused.contains("cannot be held"),
+                "{kind} {mode}: {refused}"
+            );
+            assert_eq!(
+                saved_mode(&a.store.lock().unwrap(), kind),
+                None,
+                "{kind} {mode}"
+            );
+        }
+        assert_eq!(
+            a.agent_mode_set("pi".into(), Some("skip".into()))
+                .unwrap()
+                .as_deref(),
+            Some("skip")
+        );
+    }
+
+    /// Switching to an agent that lacks the level moves to its nearest, a tie to the one that lets less run unasked; a
+    /// level saved before that the agent no longer has is read as that nearest.
+    #[test]
+    fn a_switch_maps_the_mode_to_the_agents_nearest() {
+        for l in levels_of("claude") {
+            assert_eq!(
+                nearest_level(l, "claude"),
+                l,
+                "an agent that has it keeps it"
+            );
+            assert_eq!(
+                nearest_level(l, "pi"),
+                &FULL_ACCESS,
+                "Pi has Full access alone"
+            );
+        }
+        assert_eq!(
+            nearest_level(&PLAN, "codex"),
+            &READ_ONLY,
+            "Plan and Read only both ask"
+        );
+        assert_eq!(nearest_level(&READ_ONLY, "claude"), &PLAN);
+        assert_eq!(
+            nearest_level(&ACCEPT_EDITS, "codex"),
+            &READ_ONLY,
+            "a tie goes down"
+        );
+        assert_eq!(nearest_level(&PLAN, "gemini"), &ACCEPT_EDITS);
+        let a = api();
+        let s = a.store.lock().unwrap();
+        s.set_kv(&mode_key("codex"), "edits").unwrap();
+        assert_eq!(
+            saved_level(&s, "codex"),
+            Some(&READ_ONLY),
+            "Codex's Accept edits from before"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_carries_the_settings_flat_and_the_effective_table() {
+        let mut s = AgentSettings::default();
+        s.table.entry(router::AutoMode::Saves).or_default().insert(
+            router::TaskClass::Basic,
+            router::Target {
+                provider: "codex".into(),
+                model: "gpt-6-luna".into(),
+                effort: Some("low".into()),
+            },
+        );
+        let v = serde_json::to_value(view(s, false)).unwrap();
+        assert_eq!(v["saved"], false);
+        assert_eq!(v["permission"], "auto");
+        assert_eq!(v["auto_mode"], "saves");
+        assert_eq!(v["table"]["saves"]["basic"]["provider"], "codex");
+        assert_eq!(v["effective"]["saves"]["basic"][0]["provider"], "codex");
+        assert_eq!(v["effective"]["smart"]["3d"][0]["model"], "gpt-6-astra");
+    }
+
+    #[test]
+    fn only_a_claude_spawn_gets_the_entrypoint_and_off_removes_it() {
+        let on = AgentSettings::default();
+        let pair = (
+            "CLAUDE_CODE_ENTRYPOINT".to_string(),
+            "Sequence Nova".to_string(),
+        );
+        assert_eq!(entrypoint_env("claude", &on), Some(pair));
+        assert_eq!(entrypoint_env("codex", &on), None);
+        assert_eq!(entrypoint_env("gemini", &on), None);
+        let off = AgentSettings {
+            claude_entrypoint_label: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(entrypoint_env("claude", &off), None);
+    }
+
+    #[test]
+    fn claude_entrypoint_label_rejects_vendor_client_names() {
+        let dir = std::env::temp_dir().join(format!("seq-agents-label-{}", std::process::id()));
+        let path = dir.join("agent-settings.json");
+        let saved = AgentSettings {
+            claude_entrypoint_label: Some("Sequence Nova".into()),
+            ..Default::default()
+        };
+        router::save(&path, &saved).unwrap();
+        for label in [
+            "claude-vscode",
+            "claude-desktop",
+            "cli",
+            "sdk-cli",
+            "sdk-ts",
+            " CLAUDE-VSCODE ",
+        ] {
+            let rejected = AgentSettings {
+                claude_entrypoint_label: Some(label.into()),
+                ..saved.clone()
+            };
+            let error = router::save(&path, &rejected).unwrap_err();
+            assert!(error.contains("another Claude client"), "{error}");
+            assert_eq!(router::load(&path), saved);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A fake CLI whose `--version` reports 2.0.0 once its marker file exists (else 1.0.0).
+    fn versioned_cli(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("seq-cli-update-{tag}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let marker = dir.join("updated");
+        let _ = std::fs::remove_file(&marker);
+        let m = marker.to_string_lossy().into_owned();
+        let p = if cfg!(windows) {
+            let p = dir.join("fake.cmd");
+            std::fs::write(
+                &p,
+                format!("@echo off\r\nif exist \"{m}\" (echo 2.0.0) else (echo 1.0.0)\r\n"),
+            )
+            .unwrap();
+            p
+        } else {
+            let p = dir.join("fake");
+            std::fs::write(
+                &p,
+                format!("#!/bin/sh\nif [ -e '{m}' ]; then echo 2.0.0; else echo 1.0.0; fi\n"),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        };
+        (p, marker)
+    }
+
+    /// The `--version` deadline these tests give the fake: it answers at once, but a loaded machine can take seconds
+    /// to start a freshly written script, which the product's 3 s `VERSION_TIMEOUT` would count as no version.
+    const PATIENT: std::time::Duration = std::time::Duration::from_secs(120);
+
+    #[test]
+    fn an_update_emits_started_then_done_with_the_new_version() {
+        let (program, marker) = versioned_cli("ok");
+        assert_eq!(
+            seq_clis::read_version_within(&program, &[], PATIENT).as_deref(),
+            Some("1.0.0")
+        );
+        let cmd = if cfg!(windows) {
+            format!("echo x> \"{}\"", marker.display())
+        } else {
+            format!("touch '{}'", marker.display())
+        };
+        let mut seen = vec![];
+        let v = cli_update_run("claude", &program, &cmd, PATIENT, &mut |e| seen.push(e)).unwrap();
+        assert_eq!(v.as_deref(), Some("2.0.0"));
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert_eq!(
+            seen[0],
+            serde_json::json!({ "name": "claude", "state": "started" })
+        );
+        assert_eq!(
+            seen[1],
+            serde_json::json!({ "name": "claude", "state": "done", "version": "2.0.0" })
+        );
+    }
+
+    #[test]
+    fn a_failing_update_emits_failed_with_the_last_stderr_line() {
+        let (program, _) = versioned_cli("bad");
+        let cmd = if cfg!(windows) {
+            "(echo first 1>&2) & (echo network is down 1>&2) & exit /b 3"
+        } else {
+            "echo first >&2; echo network is down >&2; exit 3"
+        };
+        let mut seen = vec![];
+        let r = cli_update_run("claude", &program, cmd, PATIENT, &mut |e| seen.push(e));
+        assert_eq!(r.unwrap_err(), "network is down");
+        assert_eq!(seen[0]["state"], "started");
+        assert_eq!(
+            seen[1],
+            serde_json::json!({ "name": "claude", "state": "failed", "error": "network is down" })
+        );
+    }
+}
+
+async fn registry_bytes() -> R<Vec<u8>> {
+    use seq_providers::registry::{REGISTRY_MAX, REGISTRY_URL};
+    seq_http_bridge::get_capped(
+        REGISTRY_URL,
+        REGISTRY_MAX,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    .map_err(|e| format!("Could not get the list of coding apps: {e}"))
+}
+
+/// The most bytes an agent's download is read to.
+const DOWNLOAD_MAX: usize = 512 * 1024 * 1024;
+
+/// What [`Api::agent_add_registry`] added.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RegistryAdded {
+    /// Its provider id (`local-<name>`).
+    pub id: String,
+    /// `run`: it starts through npx or uvx; `checked`: downloaded and its sha256 matched; `unchecked`: downloaded,
+    /// and the registry lists no checksum for it.
+    pub source: &'static str,
+}
+
+/// [`Api::agent_add_registry`] on registry `bytes`: runners found on `dirs`, downloads for `platform` read with
+/// `fetch`, unpacked and saved under `data`.
+pub(crate) async fn registry_add(
+    bytes: &[u8],
+    id: &str,
+    dirs: &[PathBuf],
+    data: &std::path::Path,
+    platform: &str,
+    fetch: impl AsyncFn(String) -> R<Vec<u8>>,
+) -> R<RegistryAdded> {
+    use seq_providers::registry::{self as reg, Launch};
+    use sequence_core::providers as p;
+    let all = reg::parse(bytes)?;
+    let entry = all
+        .iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| format!("The ACP registry has no agent {id}."))?;
+    let (program, args, source, home) = match entry.launch(dirs, platform)? {
+        Launch::Run(program, args) => (program, args, "run", None),
+        Launch::Download(b) => {
+            let bytes = fetch(b.archive.clone()).await?;
+            let source = match reg::checksum_matches(&bytes, &b) {
+                Some(true) => "checked",
+                Some(false) => {
+                    return Err(
+                        "The download does not match the checksum the registry lists.".into(),
+                    )
+                }
+                None => "unchecked",
+            };
+            // The version names a folder: only letters, digits, `.`, `_`, `+` and `-`, never `.` or `..` alone.
+            let mut version: String = entry
+                .version
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || "._+-".contains(c) {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            if version.chars().all(|c| c == '.') {
+                version = "v".into();
+            }
+            let place = data.join("agents").join(&entry.id);
+            let home = place.join(&version);
+            let staging = place.join(format!("{version}.staging"));
+            let _ = std::fs::remove_dir_all(&staging);
+            std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+            let unpacked = reg::unpack(&bytes, &b, &staging);
+            let program = match unpacked {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&staging);
+                    return Err(e);
+                }
+            };
+            let rel = program
+                .strip_prefix(&staging)
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            (program, b.args.clone(), source, Some((staging, home, rel)))
+        }
+    };
+    let checked =
+        Api::agent_check_local(program.to_string_lossy().into_owned(), args.clone()).await;
+    let program = match (&home, checked) {
+        (Some((staging, _, _)), Err(e)) => {
+            let _ = std::fs::remove_dir_all(staging);
+            return Err(e);
+        }
+        (None, Err(e)) => return Err(e),
+        (Some((staging, home, rel)), Ok(_)) => {
+            let _ = std::fs::remove_dir_all(home);
+            std::fs::rename(staging, home).map_err(|e| e.to_string())?;
+            home.join(rel)
+        }
+        (None, Ok(_)) => program,
+    };
+    let agent = p::LocalAgent {
+        name: entry.name.clone(),
+        command: program.to_string_lossy().into_owned(),
+        args,
+    };
+    let saved = p::add_local_agent(p::builtin_registry(), data, agent);
+    let saved = match (saved, &home) {
+        (Ok(row), _) => row,
+        (Err(e), Some((_, home, _))) => {
+            let _ = std::fs::remove_dir_all(home);
+            return Err(e);
+        }
+        (Err(e), None) => return Err(e),
+    };
+    Ok(RegistryAdded {
+        id: saved.id,
+        source,
+    })
+}
+
+#[cfg(all(test, unix))]
+mod registry_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn fake(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins")
+            .join(name)
+    }
+
+    /// A program that starts the fake-bins agent `fake` with `env`, whatever it is asked for.
+    fn starter(fake_name: &str, env: &str) -> String {
+        format!(
+            "#!/bin/sh\n{env} exec python3 '{}'\n",
+            fake(fake_name).display()
+        )
+    }
+
+    /// A folder holding an `npx` that is [`starter`].
+    fn runner(root: &std::path::Path, tag: &str, fake_name: &str, env: &str) -> PathBuf {
+        let dir = root.join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let npx = dir.join("npx");
+        std::fs::write(&npx, starter(fake_name, env)).unwrap();
+        std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    }
+
+    /// A tar.gz holding `bin/agent`, a [`starter`], made with the system's tar.
+    fn archive(root: &std::path::Path, tag: &str, fake_name: &str, env: &str) -> Vec<u8> {
+        let src = root.join(format!("{tag}-src"));
+        std::fs::create_dir_all(src.join("bin")).unwrap();
+        let agent = src.join("bin/agent");
+        std::fs::write(&agent, starter(fake_name, env)).unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = root.join(format!("{tag}.tar.gz"));
+        let mut tar = std::process::Command::new("tar");
+        sequence_core::process::hide_console(&mut tar);
+        let ok = tar
+            .arg("-czf")
+            .arg(&out)
+            .arg("-C")
+            .arg(&src)
+            .arg("bin")
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        std::fs::read(out).unwrap()
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    }
+
+    fn registry(entries: serde_json::Value) -> Vec<u8> {
+        crate::json_to_vec(&serde_json::json!({ "agents": entries })).unwrap()
+    }
+
+    fn saved(data: &std::path::Path) -> serde_json::Value {
+        crate::json_from_slice(&std::fs::read(data.join("agents.json")).unwrap()).unwrap()
+    }
+
+    async fn no_fetch(url: String) -> R<Vec<u8>> {
+        Err(format!("nothing fetched: {url}"))
+    }
+
+    /// Nov 20: an agent from the ACP registry is checked before it is saved. One that answers is saved under the
+    /// registry's name, started through npx with its pinned package; one that asks a question and quits keeps its own
+    /// words and saves nothing; an id the registry does not list says so.
+    #[tokio::test]
+    async fn a_registry_agent_is_checked_before_it_is_saved() {
+        let root = std::env::temp_dir().join(format!("seq-registry-add-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let bytes = registry(serde_json::json!([{
+            "id": "good", "name": "Good Agent", "version": "1.0.0", "description": "",
+            "distribution": { "npx": { "package": "@example/good@1.0.0" } }
+        }]));
+        let asks = runner(&root, "asks", "fake-acp-dies", "FAKE_END=ask");
+        let e = registry_add(&bytes, "good", &[asks], &data, "test-os", no_fetch)
+            .await
+            .unwrap_err();
+        assert!(e.contains("Trust /work/project?"), "{e}");
+        assert!(!data.join("agents.json").exists(), "nothing saved");
+        let e = registry_add(&bytes, "other", &[], &data, "test-os", no_fetch)
+            .await
+            .unwrap_err();
+        assert!(e.contains("has no agent other"), "{e}");
+        let answers = runner(&root, "answers", "fake-acp", "");
+        let added = registry_add(
+            &bytes,
+            "good",
+            std::slice::from_ref(&answers),
+            &data,
+            "test-os",
+            no_fetch,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            added,
+            RegistryAdded {
+                id: "local-good-agent".into(),
+                source: "run"
+            }
+        );
+        let saved = saved(&data);
+        assert_eq!(saved[0]["name"], "Good Agent");
+        assert_eq!(
+            saved[0]["command"],
+            answers.join("npx").to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            saved[0]["args"],
+            serde_json::json!(["-y", "@example/good@1.0.0"])
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A downloaded agent (Devin, Goose, OpenCode ship one): with no runner on PATH the program for this computer is
+    /// fetched, checked against the registry's sha256 when it lists one, unpacked, checked as an ACP agent and saved
+    /// from its own folder. A wrong checksum, or a program that is no ACP agent, saves nothing and leaves no folder; a
+    /// download the registry lists no checksum for is installed and says so.
+    #[tokio::test]
+    async fn a_downloaded_agent_is_checksummed_unpacked_checked_and_saved() {
+        let root = std::env::temp_dir().join(format!("seq-registry-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let good = archive(&root, "good", "fake-acp", "");
+        let asks = archive(&root, "asks", "fake-acp-dies", "FAKE_END=ask");
+        let entry = |id: &str, sum: Option<String>| {
+            let mut bin = serde_json::json!({ "archive": format!("https://agents.example/{id}.tar.gz"), "cmd": "./bin/agent", "args": ["acp"] });
+            if let Some(sum) = sum {
+                bin["sha256"] = serde_json::json!(sum);
+            }
+            serde_json::json!({ "id": id, "name": format!("Agent {id}"), "version": "2.0.1", "description": "",
+                "distribution": { "binary": { "test-os": bin } } })
+        };
+        let bytes = registry(serde_json::json!([
+            entry("good", Some(sha(&good))),
+            entry("wrong", Some(sha(b"something else"))),
+            entry("asks", Some(sha(&asks))),
+            entry("plain", None),
+        ]));
+        let serve = |body: Vec<u8>| async move |_url: String| -> R<Vec<u8>> { Ok(body.clone()) };
+        let no_runner: [PathBuf; 0] = [];
+
+        let e = registry_add(
+            &bytes,
+            "wrong",
+            &no_runner,
+            &data,
+            "test-os",
+            serve(good.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("does not match the checksum"), "{e}");
+        let e = registry_add(
+            &bytes,
+            "asks",
+            &no_runner,
+            &data,
+            "test-os",
+            serve(asks.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("Trust /work/project?"), "{e}");
+        assert!(!data.join("agents.json").exists(), "nothing saved");
+        for id in ["wrong", "asks"] {
+            let left = std::fs::read_dir(data.join("agents").join(id))
+                .map(|d| d.count())
+                .unwrap_or(0);
+            assert_eq!(left, 0, "{id} left a folder behind");
+        }
+        let e = registry_add(
+            &bytes,
+            "good",
+            &no_runner,
+            &data,
+            "other-os",
+            serve(good.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            e.contains("no download for this computer (other-os)"),
+            "{e}"
+        );
+
+        let added = registry_add(
+            &bytes,
+            "good",
+            &no_runner,
+            &data,
+            "test-os",
+            serve(good.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            added,
+            RegistryAdded {
+                id: "local-agent-good".into(),
+                source: "checked"
+            }
+        );
+        let program = data.join("agents/good/2.0.1/bin/agent");
+        assert!(program.is_file());
+        assert!(!data.join("agents/good/2.0.1.staging").exists());
+        let saved = saved(&data);
+        assert_eq!(saved[0]["command"], program.to_string_lossy().as_ref());
+        assert_eq!(saved[0]["args"], serde_json::json!(["acp"]));
+
+        let added = registry_add(
+            &bytes,
+            "plain",
+            &no_runner,
+            &data,
+            "test-os",
+            serve(good.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(added.source, "unchecked");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

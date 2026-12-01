@@ -1,0 +1,77 @@
+<!-- audience: public -->
+# AGENTS.md: Nova
+
+Instructions for a coding agent (and the person running it) working in this repository. Read this file, then
+`docs/INDEX.md`, then `CONTRIBUTING.md`. **What to trust:** the code and its tests first, then this file. Every other doc
+is reference that may be stale: check it against the code, and fix a doc you find wrong in the same change.
+
+## Layout
+
+```
+crates/core           event protocol, runner, approvals (Ask/Auto/Skip), store, context packing
+crates/daemon         `seqd`: run, mcp-approve, mcp, accounts, usage, clis, demo
+crates/seq-providers  Session trait (prompt, steer, interrupt, respond, fork, close);
+                      drivers: claude.rs (stream-json), codex.rs (app-server), acp.rs (agent-client-protocol)
+crates/seq-accounts   accounts per provider, isolated config homes, thread pins, sign-in status
+crates/seq-usage      usage ingest, dedupe, limits, pricing, rollups
+crates/seq-clis       detect the agent CLIs, install method, latest version, update and rollback
+crates/seq-mcp        the MCP harness server
+crates/seq-peer       peer group chats: signed envelopes, sessions, files, end-to-end sealing, transports
+crates/seq-relay      `seq-relay`: a small self-hostable relay for peer chats (stores nothing)
+crates/seq-vault      this machine's own secrets in the OS credential store; never a file, no network
+crates/seq-guards     source scans that enforce the rules below
+native/               the app: the GPUI shell (`sequence`), its kit, scenes and data crates
+tests/fixtures        fake-agent, fake-bins/ (fake-claude, fake-codex, fake-acp), usage and http fixtures
+docs/CORE-API.md      the JSON shapes and command/event names the app codes against
+docs/CODEMAP.md       one line per crate, module and script
+```
+
+## Commands
+
+```
+sh scripts/setup-dev.sh                                                     # once per checkout
+node scripts/verify.mjs touched --base "$(git merge-base HEAD origin/main)" # the gate for your diff
+node scripts/verify.mjs test <package> [names]                              # one package's tests
+node --test scripts/<name>.test.mjs                                         # one script's tests
+cargo build --release -p sequence-daemon                                    # target/release/seqd
+cargo build --release --manifest-path native/Cargo.toml -p sequence         # the app
+cargo run --manifest-path native/Cargo.toml -p sequence                     # dev loop
+sequence --scene <id> --theme light|dark --shot <png>                       # render one screen (build with --features shot)
+```
+
+- Run the cheapest check that covers the diff; the touched gate decides what that is. `cargo test --workspace` is for
+  shared code.
+- `git push` runs the gate through the pre-push hook (`hk.pkl`). Read the bare exit code; green is exit 0.
+- Never `cargo fmt` under `native/`: it is hand-formatted and source-reading tests break. The hook formats the rest.
+
+## Hard rules
+
+1. **No secrets.** Never write a key, token or password into a file, commit, fixture, log or prompt. Secrets live in
+   environment variables or the OS credential store. `node scripts/public-audit.mjs` lists anything key-shaped.
+2. **Never skip the hooks.** No `--no-verify`, no `HK=0`.
+3. **A fix starts with a test that fails.** Write it, watch it fail, then fix. New behaviour comes with a test that
+   fails without it.
+4. **Never weaken a test.** Do not delete, skip, `#[ignore]` or loosen an assertion to pass. A wrong expectation is fixed
+   in its own commit with a comment saying why.
+5. **Fake binaries only.** Tests and captures never use a real `claude`, `codex`, account, token or network. Add
+   behaviour to `tests/fixtures/fake-bins/` instead. HTTP goes through `seq_clis::Http`; tests use an in-memory fake.
+6. **Vendor terms.** Plans attach only by spawning the vendor CLI. No code reads, parses, copies or sends a CLI's
+   credential files, keychain items or tokens; sign-in status comes from the CLI's own status command or a file's
+   existence (`crates/seq-guards/tests/tos_lint.rs`, `crates/seq-guards/tests/no_token_reads.rs`). One account per
+   run; no automatic rotation across accounts. Never rewrite a CLI's own config. Never run `sudo`.
+7. **Fail closed.** Unreachable UI or harness means deny. Unknown models are unpriced, never $0.
+8. **Contract first.** Backend JSON follows `docs/CORE-API.md`; change the doc and the code in the same commit (core
+   tests compile the doc).
+9. **Keep layers apart.** `core` and every `seq-*` crate stay free of the app shell.
+10. **Simplest thing that works.** Reuse before writing new; no abstraction, dependency, option or file the task did
+    not need. Comments only for a short "why".
+11. **UI work** follows `docs/UI-RULES.md` and the brand tokens in `docs/brand/concepts/good-company/tokens.json`.
+    Shoot every touched scene light and dark and look at both. No middle dot characters (U+00B7) in code, docs or
+    copy; separators render as a gap.
+12. **Real-app runs** use `SEQUENCE_DEBUG_PROFILE=<dir>` and an isolated `SEQUENCE_DATA`, never your own data.
+
+## Budgets
+
+`seqd` stays under 6 MiB (7 MiB on Windows MSVC), a hard gate (`node scripts/check-footprint.mjs`), with no network code
+(`crates/seq-guards/tests/guards.rs`). Idle app memory under 70 MB, demo delegation under 250 ms, usage summary under
+100 ms. Never slow a hot path to save bytes.

@@ -1,0 +1,123 @@
+/*
+ * The two small pages (install, join): the sign-in sheet of the book. A card on the sky: the day
+ * plate in light, the night plate in dark, following the system.
+ */
+.small {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: #bfe1ff url('/brand/sky-day.jpg') center / cover no-repeat fixed;
+}
+:root[data-mode='dark'] .small {
+  background-color: #0c0c0c;
+  background-image: url('/brand/sky-night.jpg');
+}
+.card {
+  width: 100%;
+  max-width: 480px;
+  display: grid;
+  gap: 16px;
+  padding: 32px;
+  border-radius: var(--r-card);
+  background: var(--ground);
+  color: var(--text);
+}
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.card-top .pilot {
+  width: 64px;
+  height: 64px;
+}
+.card h1 {
+  font: 500 clamp(32px, 8vw, 40px) / 1.05 var(--display);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.card p {
+  font: 400 15px/24px var(--read);
+  color: var(--text2);
+  text-wrap: pretty;
+}
+.card .fine {
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.card-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.working-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 14px/18px var(--read);
+  color: var(--text3);
+}
+.working-line[data-done='true'] {
+  color: var(--text);
+}
+.status {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r-field);
+  background: var(--grey);
+  font: 500 14px/18px var(--read);
+  color: var(--text);
+}
+.code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 56px;
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--r-field);
+  background: var(--grey);
+}
+.code-row code {
+  /* A code is read in one line, in groups of four. It shrinks before it breaks; the button drops under it. */
+  font: 500 clamp(14px, 4.2vw, 17px) / 22px var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.code-row .btn {
+  background: var(--selected);
+}
+.segments {
+  display: inline-flex;
+  justify-self: start;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--grey);
+}
+.segments button {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  font: 500 14px/18px var(--read);
+  color: var(--text2);
+}
+.segments button[aria-selected='true'] {
+  background: var(--ground);
+  color: var(--text);
+  font-weight: 600;
+}
+.back {
+  justify-self: start;
+  font: 500 14px/18px var(--read);
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border-radius: 4px;
+}

@@ -1,0 +1,63 @@
+{
+ "version": 1,
+ "params": {
+  "pix_t": 0.05,
+  "edge_t": 60.0,
+  "edge_tol_css": 1,
+  "ssim_win": 7,
+  "cell": 16
+ },
+ "noise_band": {
+  "scene": {
+   "pct_diff": 0.0023,
+   "ssim": 3e-05,
+   "edge_f1": 0.00018
+  },
+  "region": {
+   "pct_diff": 0.0057,
+   "ssim": 0.00014,
+   "edge_f1": 0.00041
+  },
+  "calibration": {
+   "measured": "2026-11-05T05:13:33Z",
+   "renders": [
+    "out/calib/web-1",
+    "out/calib/web-2",
+    "out/calib/web-3",
+    "out/calib/web-4",
+    "out/calib/web-5"
+   ],
+   "note": "scene 102 from the GPUI spike's web baseline (spike/web/index.html over http://127.0.0.1), headless Chrome 156 at 1440x900 @2x, five fresh browsers; all five byte-identical to each other and to spike/shots/web-102.png (sha256 43c1385b11b1e668). Scored inside the window with the OS masks. GPUI not measured: the spike exe has no shot feature and another lane holds its target dir.",
+   "scenes": [
+    "102"
+   ],
+   "byte_identical_scenes": 1,
+   "max_jitter": {
+    "scene": {
+     "pct_diff": 0.0,
+     "ssim": 0.0,
+     "edge_f1": 0.0
+    },
+    "region": {
+     "pct_diff": 0.0,
+     "ssim": 0.0,
+     "edge_f1": 0.0
+    }
+   },
+   "smallest_block_effect": {
+    "scene": {
+     "pct_diff": 0.0046,
+     "ssim": 7e-05,
+     "edge_f1": 0.00036
+    },
+    "region": {
+     "pct_diff": 0.0116,
+     "ssim": 0.00029,
+     "edge_f1": 0.00083
+    }
+   },
+   "rule": "band = max(3 x max jitter, half the smallest effect of a 20 x 20 px wrong-colour block)"
+  }
+ },
+ "scenes": {}
+}

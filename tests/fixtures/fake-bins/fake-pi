@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Fake `pi --mode rpc`: newline-delimited JSON commands and events. Handles new_session,
+get_state, get_available_models, prompt, abort, fork and extension_ui_response. Prompts stream
+text deltas, a usage-bearing message_end and agent_settled. `hold` stays open until abort,
+`crash` exits mid-turn, `rpc-error` rejects the command, and `fail` emits a protocol error."""
+import json, os, sys
+
+argv = sys.argv[1:]
+if os.environ.get("FAKE_ARG_CAPTURE"):
+    with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f:
+        f.write("\n".join(argv))
+    os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
+if os.environ.get("FAKE_TOKEN_PROBE"):  # written whole, then renamed into place: a reader never sees the file empty
+    _probe = os.environ["FAKE_TOKEN_PROBE"]
+    with open(_probe + ".tmp", "w") as _f: _f.write(str(any(k.lower() == "seq_run_token" for k in os.environ)))
+    os.replace(_probe + ".tmp", _probe)
+if "--version" in argv:
+    print("pi " + os.environ.get("FAKE_VERSION", "0.84.3"))
+    sys.exit(0)
+
+session = os.environ.get("FAKE_PI_SESSION", "/tmp/pi-session-1.jsonl")
+model = {"provider": "fake", "id": "fake-model", "contextWindow": 200000}
+thinking = "medium"
+forks = 0
+holding = False
+waiting_approval = False
+
+def capture(req):
+    path = os.environ.get("FAKE_PI_CAPTURE_RPC")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(req, separators=(",", ":")) + "\n")
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+def response(req, data=None, error=None):
+    obj = {"type": "response", "id": req.get("id"), "success": error is None}
+    if error is None:
+        obj["data"] = {} if data is None else data
+    else:
+        obj["error"] = error
+    out(obj)
+
+def event(obj):
+    out(obj)
+
+def state():
+    return {
+        "sessionFile": session,
+        "model": model,
+        "thinkingLevel": thinking,
+    }
+
+def stream_prompt(message):
+    event({"type": "agent_start"})
+    event({"type": "message_start", "message": {"role": "assistant"}})
+    if "think" in message:
+        event({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "contentIndex": 0, "delta": "thinking about it"}})
+    text = "pi got: " + message
+    cut = max(1, len(text) // 2)
+    event({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": text[:cut]}})
+    event({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": text[cut:]}})
+    if "tool" in message:
+        event({"type": "tool_execution_start", "toolCallId": "tool-1", "toolName": "bash", "title": "Run command", "args": {"command": "echo pi"}})
+        event({"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": "bash", "title": "Run command", "status": "completed", "exitCode": 0, "durationMs": 3})
+    event({"type": "message_end", "message": {"role": "assistant", "provider": "fake", "model": "fake-model", "usage": {"input": 11, "output": 7, "cacheRead": 2, "cacheWrite": 1, "reasoning": 3, "totalTokens": 21, "contextWindow": 200000}}})
+    event({"type": "agent_end"})
+    event({"type": "agent_settled"})
+
+for raw in sys.stdin:
+    if not raw.strip():
+        continue
+    try:
+        req = json.loads(raw)
+    except Exception:
+        continue
+    typ = req.get("type")
+    capture(req)
+    if typ == "new_session":
+        session = os.environ.get("FAKE_PI_SESSION", "/tmp/pi-session-1.jsonl")
+        response(req)
+    elif typ == "get_state":
+        response(req, state())
+    elif typ == "get_available_models":
+        models = [] if os.environ.get("FAKE_PI_NO_MODELS") else [
+            {"provider": "fake", "id": "fake-model", "name": "Fake Model", "contextWindow": 200000, "reasoning": True, "thinkingLevelMap": {"xhigh": "xhigh"}},
+            {"provider": "other", "id": "small", "name": "Other Small", "contextWindow": 32000, "reasoning": False},
+        ]
+        response(req, {"models": models})
+    elif typ == "set_model":
+        wanted = str(req.get("provider", "")) + "/" + str(req.get("modelId", ""))
+        if wanted in ["fake/fake-model", "other/small"]:
+            model = {"provider": req.get("provider"), "id": req.get("modelId"), "contextWindow": 200000 if wanted == "fake/fake-model" else 32000}
+            response(req, model)
+        else:
+            response(req, error="unknown fake pi model")
+    elif typ == "set_thinking_level":
+        if req.get("level") in ["off", "minimal", "low", "medium", "high", "xhigh", "max"]:
+            thinking = req.get("level")
+            response(req)
+        else:
+            response(req, error="unknown fake pi thinking level")
+    elif typ == "prompt":
+        message = str(req.get("message", ""))
+        if "rpc-error" in message:
+            response(req, error="fake pi command failure")
+        elif "crash" in message:
+            response(req)
+            event({"type": "agent_start"})
+            event({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "partial"}})
+            sys.stdout.flush()
+            os._exit(7)
+        else:
+            response(req)
+            if "fail" in message:
+                event({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "fake pi turn failed"}})
+                event({"type": "agent_settled"})
+            elif "hold" in message:
+                holding = True
+            elif "approve" in message:
+                waiting_approval = True
+                event({"type": "extension_ui_request", "id": "ui-1", "method": "confirm", "title": "Allow bash?", "message": "Run echo pi"})
+            else:
+                stream_prompt(message)
+    elif typ == "abort":
+        response(req)
+        if holding:
+            holding = False
+            event({"type": "agent_settled", "aborted": True})
+    elif typ == "fork":
+        forks += 1
+        base = session[:-6] if session.endswith(".jsonl") else session
+        session = base + "-fork-" + str(forks) + ".jsonl"
+        response(req)
+    elif typ == "extension_ui_response":
+        if waiting_approval:
+            waiting_approval = False
+            if req.get("confirmed") is True:
+                stream_prompt("approved action")
+            else:
+                event({"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "fake pi approval denied"}})
+                event({"type": "agent_settled"})
+    else:
+        response(req, error="unknown fake pi command " + str(typ))

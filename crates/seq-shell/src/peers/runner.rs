@@ -1,0 +1,204 @@
+//! How a peer prompt runs on this machine: the agent of the chat that was mentioned, in this machine's folder for
+//! the chat, with the settings of the person whose machine runs it (owner decision 2), never the sender's. Mode,
+//! model and effort come from the chat's settings for that agent; a model left to the app is Auto's pick for the
+//! request (the person's own router table, `agent-settings.json`), limited to that agent. The usage is this
+//! machine's, so it bills this person's plan (`billing_owner`: compute never moves).
+use super::machine::RunRequest;
+use sequence_core::approval::Mode;
+use sequence_core::router::AgentSettings;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPlan {
+    /// The provider to start (`claude`, `codex`, ...).
+    pub provider: String,
+    pub mode: Mode,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub folder: PathBuf,
+    /// What the agent is given: the shared-project rule (`workspace::sync_rule_file`), then the peer's words framed
+    /// as a peer's (or the person's own words).
+    pub prompt: String,
+    /// Who pays: always this machine's person.
+    pub billed_to: String,
+    /// The Pilot whose turn this is (`Turn::teammate`): its persona, model, tools and ceiling, under the peer seat.
+    pub teammate: Option<String>,
+}
+
+/// The words inside a peer frame (`<peer-message ...>` ... `</peer-message>`), for choosing a model; the agent still
+/// gets the whole frame.
+pub fn inner_text(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix("<peer-message") else {
+        return text;
+    };
+    let Some(start) = rest.find(">\n") else {
+        return text;
+    };
+    let body = &rest[start + 2..];
+    match body.rfind("\n</peer-message>") {
+        Some(end) => &body[..end],
+        None => text,
+    }
+}
+
+/// The run for a request, or why it cannot run here (fail closed: no folder, no agent).
+pub fn plan(req: &RunRequest, router: &AgentSettings) -> Result<RunPlan, String> {
+    let folder = req
+        .project
+        .clone()
+        .filter(|p| p.is_dir())
+        .ok_or("this chat has no project folder on this machine")?;
+    if req.provider.is_empty() {
+        return Err("the mentioned agent is not one this machine runs".into());
+    }
+    let s = &req.prompt.settings;
+    let (model, effort) = match &s.model {
+        Some(m) => (Some(m.clone()), s.effort.clone()),
+        None => {
+            let route = router.decide(inner_text(&req.prompt.text), None, &[req.provider.as_str()]);
+            match route.filter(|r| r.provider == req.provider) {
+                Some(r) => (r.model, s.effort.clone().or(r.effort)),
+                None => (None, s.effort.clone()),
+            }
+        }
+    };
+    Ok(RunPlan {
+        provider: req.provider.clone(),
+        mode: s.mode,
+        model,
+        effort,
+        folder,
+        prompt: format!(
+            "{}
+{}",
+            seq_peer::workspace::sync_rule_file(&req.fetch),
+            req.prompt.text
+        ),
+        billed_to: req.prompt.billed_to.clone(),
+        teammate: req.pilot.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_inside_a_peer_frame_choose_the_model_and_the_frame_is_kept() {
+        let id = seq_peer::id::Identity::from_seed(&[1; 32]).key();
+        let framed = seq_peer::prompt::frame_peer_text(
+            "Editor",
+            "Bo",
+            "bo",
+            &id,
+            "m1",
+            "Alex",
+            "fix the typo",
+        );
+        assert_eq!(inner_text(&framed), "fix the typo");
+        assert_eq!(inner_text("plain words"), "plain words");
+        assert_eq!(inner_text("<peer-message broken"), "<peer-message broken");
+    }
+
+    fn request(project: Option<PathBuf>, settings: seq_peer::RunSettings) -> RunRequest {
+        let id = seq_peer::id::Identity::from_seed(&[2; 32]).key();
+        RunRequest {
+            chat_id: "c1".into(),
+            run: "r1".into(),
+            provider: "claude".into(),
+            pilot: None,
+            prompt: seq_peer::PeerPrompt {
+                chat_id: "c1".into(),
+                message_id: "m1".into(),
+                agent: "claude".into(),
+                from: "bo".into(),
+                from_name: "Bo".into(),
+                from_key: id,
+                billed_to: "alex".into(),
+                text: seq_peer::prompt::frame_peer_text(
+                    "Editor",
+                    "Bo",
+                    "bo",
+                    &id,
+                    "m1",
+                    "Alex",
+                    "fix the typo",
+                ),
+                hops: 0,
+                own: false,
+                chain: vec!["bo".into()],
+                origin_unknown: false,
+                root_run: String::new(),
+                settings,
+            },
+            project,
+            fetch: seq_peer::workspace::FetchConfig::default(),
+            hosted: true,
+        }
+    }
+
+    #[test]
+    fn a_shared_pilots_request_plans_that_pilots_turn_and_any_other_agent_plans_none() {
+        let dir = std::env::temp_dir();
+        let mut req = request(Some(dir), seq_peer::RunSettings::default());
+        let router = AgentSettings::default();
+        assert_eq!(plan(&req, &router).unwrap().teammate, None);
+        req.pilot = Some("juniper".into());
+        assert_eq!(
+            plan(&req, &router).unwrap().teammate.as_deref(),
+            Some("juniper")
+        );
+    }
+
+    #[test]
+    fn a_run_uses_the_runners_settings_its_folder_and_starts_with_the_shared_project_rule() {
+        let dir = std::env::temp_dir();
+        let set = seq_peer::RunSettings {
+            mode: Mode::Auto,
+            model: Some("claude-sonnet-4-6".into()),
+            effort: Some("high".into()),
+        };
+        let p = plan(&request(Some(dir.clone()), set), &AgentSettings::default()).unwrap();
+        assert_eq!(
+            (p.model.as_deref(), p.effort.as_deref(), p.mode),
+            (Some("claude-sonnet-4-6"), Some("high"), Mode::Auto)
+        );
+        assert_eq!(p.folder, dir);
+        assert_eq!(p.billed_to, "alex");
+        assert!(p.prompt.starts_with("# Shared project"), "{}", p.prompt);
+        assert!(
+            p.prompt.ends_with("on this computer."),
+            "the peer's frame follows the rule"
+        );
+        // Fail closed: no folder here, no run (never the app's own folder).
+        let none = plan(
+            &request(None, seq_peer::RunSettings::default()),
+            &AgentSettings::default(),
+        );
+        assert!(none.is_err());
+        let gone = plan(
+            &request(
+                Some(dir.join("no-such-folder-here")),
+                seq_peer::RunSettings::default(),
+            ),
+            &AgentSettings::default(),
+        );
+        assert!(gone.is_err());
+        // A model left to the app is Auto's pick for that agent, never another provider's model.
+        let auto = plan(
+            &request(Some(dir), seq_peer::RunSettings::default()),
+            &AgentSettings::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            auto.mode,
+            Mode::Ask,
+            "the strict default until the owner sets one"
+        );
+        assert!(
+            auto.model.as_deref().is_none_or(|m| !m.starts_with("gpt")),
+            "{:?}",
+            auto.model
+        );
+    }
+}

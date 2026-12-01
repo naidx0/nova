@@ -1,0 +1,224 @@
+/* The comparison chart: marks against kinds of tool. */
+.fold-plus {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--plus, var(--grey));
+  transition: rotate 240ms var(--ease);
+}
+[aria-expanded='true'] > .fold-plus {
+  rotate: 45deg;
+}
+.cmp {
+  display: grid;
+}
+.cmp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(5, minmax(0, 0.5fr));
+  border-bottom: 1px solid var(--hair);
+}
+.cmp-head,
+.cmp-row:last-child {
+  border-bottom: 0;
+}
+.cmp-ask {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-height: 68px;
+  padding: 10px 16px 10px 0;
+}
+.cmp-toggle {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: var(--r-pill);
+  padding-right: 12px;
+  font: 500 clamp(17px, 1.4vw, 19px) / 1.3 var(--read);
+  letter-spacing: -0.01em;
+  text-align: left;
+}
+.cmp-more {
+  display: block;
+  max-width: 48ch;
+  padding: 0 0 6px 40px;
+  font: 400 15px/22px var(--read);
+  color: var(--text2);
+  animation: land 240ms var(--ease);
+}
+.cmp-more[hidden] {
+  display: none;
+}
+.cmp-cell {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+}
+.cmp-head .cmp-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  min-height: 76px;
+  font: 600 14px/18px var(--read);
+  color: var(--text2);
+  text-align: center;
+}
+.cmp-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.cmp-like {
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.cmp-nova {
+  background: var(--grey);
+}
+.cmp-head .cmp-nova {
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  color: var(--text);
+}
+.cmp-row:last-child .cmp-nova {
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+.cmp-row:not(.cmp-head):hover > .cmp-ask,
+.cmp-row:not(.cmp-head):hover > .cmp-cell:not(.cmp-nova) {
+  background: var(--sidebar);
+}
+.cmp-row > .cmp-ask {
+  transition: background-color 160ms ease;
+}
+.tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+.tick-yes {
+  background: var(--selected);
+  color: var(--text);
+}
+.cmp-nova .tick-yes {
+  background: var(--text);
+  color: var(--ground);
+}
+.tick-part {
+  width: 18px;
+  height: 18px;
+  box-shadow: inset 0 0 0 2px var(--text3);
+  background: linear-gradient(90deg, var(--text3) 50%, transparent 50%);
+}
+.tick-no {
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cmp[data-seen='false'] .cmp-row .cmp-nova .tick {
+    opacity: 0;
+  }
+  .cmp[data-seen='true'] .cmp-row .cmp-nova .tick {
+    animation: tick-in 420ms var(--ease) both;
+    animation-delay: calc(var(--i) * 80ms + 160ms);
+  }
+}
+@media (max-width: 640px) {
+  .cmp-like {
+    font-size: 10.5px;
+    line-height: 13px;
+  }
+  .cmp-row {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .cmp-head {
+    position: sticky;
+    top: 56px;
+    z-index: 2;
+    background: var(--ground);
+    border-bottom: 1px solid var(--hair);
+  }
+  .cmp-ask {
+    grid-column: 1 / -1;
+    min-height: 0;
+    padding: 16px 0 4px;
+  }
+  .cmp-head .cmp-ask {
+    display: none;
+  }
+  .cmp-cell {
+    padding: 8px 2px 16px;
+  }
+  .cmp-head .cmp-cell {
+    flex-direction: column;
+    gap: 4px;
+    min-height: 56px;
+    padding: 8px 2px;
+    font: 600 11px/14px var(--read);
+    overflow-wrap: anywhere;
+  }
+  .cmp-nova,
+  .cmp-head .cmp-nova,
+  .cmp-row:last-child .cmp-nova {
+    background: none;
+    border-radius: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky::before,
+  .hero-words,
+  .hero-line li,
+  .bubble,
+  .steps,
+  .ticket,
+  .mc-pop,
+  .tour-line,
+  .tour-did li,
+  .tour-bar .room,
+  .tour-receipt,
+  .tour-mark,
+  .plug-scene,
+  .plug-rows li,
+  .brain-sources li[data-in],
+  .brain-asks li[data-new='true'],
+  .dial-hub,
+  .swap,
+  .relay-words,
+  .relay-ask,
+  .hit,
+  .brain-none,
+  .layers-says,
+  .fold-says,
+  .cmp-more,
+  .badge-facts,
+  .step-screen .mark {
+    animation: none;
+  }
+}
+@keyframes land {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes tick-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "seq-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+autotests = false
+
+[[test]]
+name = "mcp_suite"
+path = "tests/mcp_suite.rs"
+
+[dependencies]
+async-trait = "0.1.92"
+futures = "0.3.34"
+getrandom = "0.4"
+rmcp = { version = "3.9", default-features = false, features = ["server", "client", "transport-io", "macros"] }
+seq-providers = { version = "0.2.0", path = "../seq-providers" }
+sequence-core = { version = "0.2.0", path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror = "2"
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
+[dev-dependencies]
+seq-providers = { path = "../seq-providers", features = ["test-support"] }
+jiff.workspace = true
+tempfile = "3"

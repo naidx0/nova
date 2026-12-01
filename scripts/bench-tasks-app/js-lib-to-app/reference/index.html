@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roman numerals</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; font: 16px/1.4 system-ui, sans-serif; background: #f6f7f9; color: #111; }
+  main { max-width: 420px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 16px; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; padding: 12px; font-size: 16px; border: 1px solid #c8ccd2; border-radius: 10px; }
+  button { padding: 12px 16px; font-size: 16px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; }
+  #out { margin-top: 20px; font-size: 28px; font-weight: 600; word-break: break-word; min-height: 1.4em; }
+  #out.error { font-size: 16px; font-weight: 400; color: #b42318; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Roman numerals</h1>
+  <form id="f">
+    <input id="n" inputmode="numeric" placeholder="A number, or a numeral" autocomplete="off" aria-label="Number or numeral">
+    <button type="submit">Convert</button>
+  </form>
+  <div id="out" aria-live="polite"></div>
+</main>
+<script type="module">
+  import { toRoman, fromRoman } from "/roman.js";
+  const out = document.getElementById("out");
+  document.getElementById("f").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = document.getElementById("n").value.trim();
+    out.className = "";
+    try {
+      out.textContent = /^\d+$/.test(raw) ? toRoman(Number(raw)) : String(fromRoman(raw));
+    } catch (err) {
+      out.className = "error";
+      out.textContent = err.message;
+    }
+  });
+</script>
+</body>
+</html>

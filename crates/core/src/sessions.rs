@@ -1,0 +1,609 @@
+//! A thread's coding sessions as rows, and a prompt to one by id (J1,
+//! docs/plans/PLAN-sessions-and-journeys.md). A session is a side thread of the
+//! lead's — a delegated task, a `thread_message` turn, a linked-computer task
+//! (`remote_tasks`) — so `rows` reads the threads with it as parent, and `prompt`
+//! reuses the durable `turn_queue` and the person's role in the thread's project.
+use crate::chatapi::ApiError;
+use crate::event::{AgentEvent, ExitTermination};
+use crate::members::Role;
+use crate::store::{Store, Thread};
+use crate::threadstatus::ThreadStatus;
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+use std::path::Path;
+
+/// `runs_on` for a session that runs here; a session on a linked computer names it instead.
+pub const RUNS_LOCAL: &str = "this computer";
+
+/// One coding session of a thread, as its sessions list shows it (J1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionRow {
+    pub id: i64,
+    pub title: String,
+    pub agent: String,
+    /// The model the session's last turn ran on ("" when none was recorded).
+    pub model: String,
+    /// `queued`, `running`, `waiting`, `done`, `failed` or `stopped`.
+    pub status: String,
+    /// What the session's own worktree changed against its merge base (0 without one).
+    pub files: u64,
+    pub plus: u64,
+    pub minus: u64,
+    /// The pull request the session's run opened (kept on a done session).
+    pub pr: Option<String>,
+    /// The pull request's last read state: `open`, `draft`, `merged` or `closed`; `None` before the first read.
+    pub pr_state: Option<String>,
+    /// The newest thing the session did, folded to one line of at most [`LATEST_MAX`] characters.
+    pub latest: String,
+    /// [`RUNS_LOCAL`], or the linked computer's name for a remote session.
+    pub runs_on: String,
+}
+
+/// What `prompt` did with a session prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PromptResult {
+    /// The session is working: the prompt waits in its durable queue for the turn to end.
+    pub queued: bool,
+}
+
+/// One line of a session's latest activity, at most this many characters.
+const LATEST_MAX: usize = 120;
+
+/// The sessions of `lead`: its side threads that are sessions (kind `chat`), oldest first.
+/// `data` is the app's data folder, needed only to read a session's worktree diff.
+pub fn rows(s: &Store, data: Option<&Path>, lead: i64) -> Result<Vec<SessionRow>, ApiError> {
+    let mut kids: Vec<Thread> = s
+        .threads()?
+        .into_iter()
+        .filter(|t| t.parent_id == Some(lead) && t.kind == "chat")
+        .collect();
+    crate::sort::by_key(&mut kids, |t| t.id);
+    Ok(kids.iter().map(|t| row_of(s, data, t)).collect())
+}
+
+/// Session `id` as its row, whoever its lead is; `None` when there is no such thread.
+pub fn row(s: &Store, data: Option<&Path>, id: i64) -> Option<SessionRow> {
+    let t = s.thread(id).ok().flatten()?;
+    Some(row_of(s, data, &t))
+}
+
+fn row_of(s: &Store, data: Option<&Path>, t: &Thread) -> SessionRow {
+    let (files, plus, minus) = diffstat(s, data, t.id);
+    SessionRow {
+        id: t.id,
+        title: t.title.clone(),
+        agent: t.agent.clone(),
+        model: crate::team::model_of(s, t.id).unwrap_or_default(),
+        status: status_of(s, t),
+        files,
+        plus,
+        minus,
+        pr: s.session_pr(t.id).ok().flatten(),
+        pr_state: s.session_pr_state(t.id).ok().flatten(),
+        latest: latest_of(s, t.id),
+        runs_on: runs_on_of(s, t.id),
+    }
+}
+
+/// A side thread's run in one word for the row that points at it (`queued`, `running`, `waiting`, `done`, `failed`,
+/// `stopped`), or `None` for a thread that has not run: idle with no turn ended.
+pub fn state(s: &Store, thread: i64) -> Option<String> {
+    let t = s.thread(thread).ok().flatten()?;
+    let idle = matches!(
+        ThreadStatus::parse(&t.status),
+        None | Some(ThreadStatus::Idle)
+    );
+    let ended = || {
+        s.conn
+            .query_row(
+                "SELECT 1 FROM messages WHERE thread_id=?1 AND kind='exit' LIMIT 1",
+                [thread],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    };
+    (!idle || ended()).then(|| status_of(s, &t))
+}
+
+/// The session's word for its run: the stored status while it works, else the last turn's persisted exit —
+/// `stopped` for a stop, `failed` for a nonzero or unexpected end, `done` for a clean one. With no exit yet
+/// the stored status is the word (`failed` or `done`); a newer turn's exit replaces the last one's word.
+fn status_of(s: &Store, t: &Thread) -> String {
+    let stored = ThreadStatus::parse(&t.status);
+    if let Some(working) = stored.filter(|st| {
+        matches!(
+            st,
+            ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting
+        )
+    }) {
+        return working.as_str().to_string();
+    }
+    let exit = s
+        .conn
+        .query_row(
+            "SELECT body FROM messages WHERE thread_id=?1 AND kind='exit' ORDER BY id DESC LIMIT 1",
+            [t.id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|body| crate::json_from_str::<AgentEvent>(&body).ok());
+    match exit {
+        Some(AgentEvent::Exit {
+            termination, code, ..
+        }) => match termination {
+            Some(ExitTermination::Stopped) => "stopped",
+            Some(ExitTermination::Unexpected) => "failed",
+            None if code.is_some_and(|c| c != 0) => "failed",
+            _ => "done",
+        },
+        _ if stored == Some(ThreadStatus::Failed) => "failed",
+        _ => "done",
+    }
+    .to_string()
+}
+
+/// The session's worktree diff against its merge base: files, added and removed lines (`0` without a worktree).
+fn diffstat(s: &Store, data: Option<&Path>, thread: i64) -> (u64, u64, u64) {
+    let Some(data) = data else { return (0, 0, 0) };
+    let Some((_, repo)) = s.thread_worktree(thread).ok().flatten() else {
+        return (0, 0, 0);
+    };
+    let wt = crate::worktree::open(data, Path::new(&repo), &thread.to_string());
+    let d = wt.ok().and_then(|wt| crate::worktree::diff(&wt, 0).ok());
+    let Some(d) = d else { return (0, 0, 0) };
+    (
+        d.files.len() as u64,
+        d.files.iter().filter_map(|f| f.added).sum(),
+        d.files.iter().filter_map(|f| f.removed).sum(),
+    )
+}
+
+/// The newest agent activity line (`text`, `step`, `error` or `done`): plumbing kinds and markers are not activity.
+fn latest_of(s: &Store, thread: i64) -> String {
+    let found = s
+        .conn
+        .query_row(
+            "SELECT kind, body FROM messages WHERE thread_id=?1 AND role='agent'
+             AND kind IN ('text','step','error','done') ORDER BY id DESC LIMIT 1",
+            [thread],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some((kind, body)) = found else {
+        return String::new();
+    };
+    let raw = match crate::json_from_str::<AgentEvent>(&body) {
+        Ok(ev) => ev.summary(),
+        Err(_) if kind == "text" => body,
+        Err(_) => String::new(),
+    };
+    fold(&raw)
+}
+
+/// One line: whitespace folded, capped at [`LATEST_MAX`] characters.
+fn fold(line: &str) -> String {
+    let one: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    one.chars().take(LATEST_MAX).collect()
+}
+
+/// Where the session runs: the linked computer of the teammate its thread is for, else here.
+fn runs_on_of(s: &Store, thread: i64) -> String {
+    s.thread_teammate(thread)
+        .and_then(|t| t.device)
+        .map(|d| d.name)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| RUNS_LOCAL.to_string())
+}
+
+/// A prompt to a session by id (`Api::session_prompt`). The session is one of the lead's side threads; anything else
+/// is `not_found`. A viewer in the thread's project cannot prompt. A working session's prompt goes on its durable
+/// queue (`queued`), recorded with who asked; an idle session's is its next turn (`!queued`) — the shell that
+/// resumes it stores the message with the author stamped. The prompt text itself is stored by the send.
+pub fn prompt(s: &Store, session_id: i64, text: &str, who: &str) -> Result<PromptResult, ApiError> {
+    let t = s
+        .thread(session_id)?
+        .filter(|t| t.parent_id.is_some() && t.kind == "chat")
+        .ok_or_else(|| ApiError::not_found(format!("There is no session {session_id}.")))?;
+    if text.trim().is_empty() {
+        return Err(ApiError::invalid("Write something to send."));
+    }
+    if s.role_in(t.project.as_deref(), who) == Role::Viewer {
+        return Err(ApiError::conflict(format!(
+            "{who} can read this project, not prompt it."
+        )));
+    }
+    if ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working) {
+        s.queue_add_as(session_id, text, Some(who))?;
+        return Ok(PromptResult { queued: true });
+    }
+    Ok(PromptResult { queued: false })
+}
+
+impl Store {
+    /// The pull request a session's run opened (J1). "" clears it.
+    pub fn set_session_pr(&self, thread_id: i64, url: &str) -> Result<(), ApiError> {
+        self.conn.execute(
+            "UPDATE threads SET pr=?2 WHERE id=?1",
+            params![thread_id, url.trim()],
+        )?;
+        Ok(())
+    }
+
+    /// The pull request a session's run opened, when it left one.
+    pub fn session_pr(&self, thread_id: i64) -> Result<Option<String>, ApiError> {
+        Ok(self
+            .conn
+            .query_row("SELECT pr FROM threads WHERE id=?1", [thread_id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten()
+            .filter(|u| !u.is_empty()))
+    }
+
+    /// The pull request's last read state (`open`, `draft`, `merged`, `closed`); `None` clears it, and it is `None`
+    /// until the first `gh pr view` lands — surfaces draw what they have, never a guess.
+    pub fn set_session_pr_state(
+        &self,
+        thread_id: i64,
+        state: Option<&str>,
+    ) -> Result<(), ApiError> {
+        self.conn.execute(
+            "UPDATE threads SET pr_state=?2 WHERE id=?1",
+            params![thread_id, state],
+        )?;
+        Ok(())
+    }
+
+    /// The pull request's last read state, when one was read.
+    pub fn session_pr_state(&self, thread_id: i64) -> Result<Option<String>, ApiError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT pr_state FROM threads WHERE id=?1",
+                [thread_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|s| !s.is_empty()))
+    }
+
+    /// The threads whose stored pull request is still in play (its last read was not `merged` or
+    /// `closed`), the set the app's `gh` poll re-reads.
+    pub fn pr_threads_open(&self) -> Result<Vec<i64>, ApiError> {
+        let mut st = self.conn.prepare(
+            "SELECT id FROM threads WHERE pr IS NOT NULL AND pr <> '' \
+             AND (pr_state IS NULL OR pr_state NOT IN ('merged', 'closed'))",
+        )?;
+        let rows = st
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{AgentEvent, ExitTermination};
+    use crate::store::Store;
+
+    /// A lead thread and one session of it, in a memory store.
+    fn lead_and_session(s: &Store) -> (i64, i64) {
+        let lead = s.create_thread("Lead", "codex", None).unwrap();
+        let side = s
+            .create_thread_as("Check it", "claude", Some(lead), "chat", None)
+            .unwrap();
+        (lead, side)
+    }
+
+    fn row_status(s: &Store, lead: i64, side: i64) -> String {
+        rows(s, None, lead)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == side)
+            .unwrap()
+            .status
+    }
+
+    #[test]
+    fn sessions_rows_come_from_the_leads_side_threads() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        let other = s.create_thread("Elsewhere", "codex", None).unwrap();
+        s.create_thread_as("Not this lead's", "claude", Some(other), "chat", None)
+            .unwrap();
+        s.create_thread_as("A member turn", "claude", Some(lead), "member", None)
+            .unwrap();
+        let list = rows(&s, None, lead).unwrap();
+        assert_eq!(list.len(), 1);
+        let r = &list[0];
+        assert_eq!(
+            (r.id, r.agent.as_str(), r.title.as_str()),
+            (side, "claude", "Check it")
+        );
+        assert_eq!(r.runs_on, RUNS_LOCAL);
+        assert_eq!(
+            (r.files, r.plus, r.minus),
+            (0, 0, 0),
+            "no worktree, no diff"
+        );
+        assert_eq!(r.pr, None);
+    }
+
+    #[test]
+    fn sessions_status_is_one_of_the_six_words() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        for (stored, word) in [
+            ("queued", "queued"),
+            ("running", "running"),
+            ("waiting", "waiting"),
+            ("done", "done"),
+            ("failed", "failed"),
+        ] {
+            s.set_status(side, stored).unwrap();
+            assert_eq!(row_status(&s, lead, side), word, "{stored}");
+        }
+        // A turn that ended stopped (its persisted exit) reads stopped while the thread says done.
+        s.set_status(side, "done").unwrap();
+        s.add_message(side, "user", "text", "do it").unwrap();
+        s.add_message(
+            side,
+            "agent",
+            "exit",
+            &crate::json_to_string(&AgentEvent::Exit {
+                code: Some(0),
+                duration_ms: 0,
+                stderr_tail: String::new(),
+                termination: Some(ExitTermination::Stopped),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(row_status(&s, lead, side), "stopped");
+        // A later turn that finished clears it: the run's last outcome is the word.
+        s.add_message(side, "user", "text", "again").unwrap();
+        s.add_message(
+            side,
+            "agent",
+            "exit",
+            &crate::json_to_string(&AgentEvent::Exit {
+                code: Some(0),
+                duration_ms: 0,
+                stderr_tail: String::new(),
+                termination: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(row_status(&s, lead, side), "done");
+    }
+
+    #[test]
+    fn sessions_a_remote_task_stopped_reads_stopped_and_names_the_computer() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Lead", "codex", None).unwrap();
+        let key = "a".repeat(64);
+        s.put_teammate(
+            &serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "agent": "claude",
+                "device": {"key": key, "name": "Studio Mac"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (side, task) = s
+            .create_remote_task(
+                "Check it",
+                "claude",
+                lead,
+                None,
+                "the prompt",
+                &serde_json::json!({"id": "studio"}).to_string(),
+            )
+            .unwrap();
+        s.bind_remote_task(&task, &key, "chat-1", "run-1", "msg-1")
+            .unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.id, side);
+        assert_eq!(r.status, "running", "a pending remote task's thread runs");
+        assert_eq!(r.runs_on, "Studio Mac");
+        s.finish_remote_task(&task, crate::store::RemoteTaskOutcome::Stopped, "halted")
+            .unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.status, "stopped");
+        assert_eq!(r.runs_on, "Studio Mac");
+    }
+
+    #[test]
+    fn sessions_latest_is_the_newest_activity_line_capped() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        let long = "word ".repeat(60);
+        s.add_message(side, "agent", "text", &long).unwrap();
+        s.add_message(
+            side,
+            "agent",
+            "model",
+            "{\"type\":\"model\",\"label\":\"x\"}",
+        )
+        .unwrap();
+        s.add_message(
+            side,
+            "agent",
+            "step",
+            &serde_json::json!({"type":"step","kind":"read","label":"Read","target":"src/lib.rs"})
+                .to_string(),
+        )
+        .unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.latest, "Read src/lib.rs");
+        // The markers and plumbing kinds are not activity: the long text is the line, folded.
+        s.add_message(side, "agent", "exit", "{}").unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.latest, "Read src/lib.rs");
+    }
+
+    #[test]
+    fn sessions_latest_folds_a_long_line_to_120() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        s.add_message(side, "agent", "text", &"word ".repeat(60))
+            .unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.latest.chars().count(), 120);
+        assert_eq!(r.latest.matches("  ").count(), 0, "whitespace folded");
+    }
+
+    #[test]
+    fn sessions_a_done_session_with_a_pr_keeps_it() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        s.set_status(side, "done").unwrap();
+        s.set_session_pr(side, "https://github.com/naidx0/codeforge/pull/42")
+            .unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.status, "done");
+        assert_eq!(
+            r.pr.as_deref(),
+            Some("https://github.com/naidx0/codeforge/pull/42")
+        );
+    }
+
+    /// `pr_threads_open` lists only the sessions whose request could still move: unset, open or draft reads;
+    /// merged and closed ones are settled and left to rest, a thread with no request at all never lists.
+    #[test]
+    fn sessions_pr_threads_open_lists_only_unsettled() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        let other = s
+            .create_thread_as("Other", "codex", Some(lead), "chat", None)
+            .unwrap();
+        assert!(s.pr_threads_open().unwrap().is_empty(), "no pr stored");
+        for (id, state) in [(side, None), (other, Some("merged"))] {
+            s.set_session_pr(id, "https://example.test/o/r/pull/9")
+                .unwrap();
+            s.set_session_pr_state(id, state).unwrap();
+        }
+        assert_eq!(
+            s.pr_threads_open().unwrap(),
+            vec![side],
+            "only the unsettled one re-reads"
+        );
+        s.set_session_pr_state(side, Some("closed")).unwrap();
+        assert!(s.pr_threads_open().unwrap().is_empty());
+    }
+
+    /// `pr_state` keeps the pull request's last read on the row: unset before the first read, written by each read,
+    /// cleared by `None` — never a guess in between.
+    #[test]
+    fn sessions_a_sessions_pr_state_round_trips() {
+        let s = Store::memory_db().unwrap();
+        let (lead, side) = lead_and_session(&s);
+        s.set_status(side, "done").unwrap();
+        assert_eq!(s.session_pr_state(side).unwrap(), None);
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.pr_state, None);
+
+        s.set_session_pr_state(side, Some("open")).unwrap();
+        assert_eq!(s.session_pr_state(side).unwrap().as_deref(), Some("open"));
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.pr_state.as_deref(), Some("open"));
+
+        s.set_session_pr_state(side, Some("merged")).unwrap();
+        let r = rows(&s, None, lead).unwrap().remove(0);
+        assert_eq!(r.pr_state.as_deref(), Some("merged"));
+
+        s.set_session_pr_state(side, None).unwrap();
+        assert_eq!(s.session_pr_state(side).unwrap(), None);
+    }
+
+    #[test]
+    fn sessions_prompt_to_a_working_session_queues_and_keeps_who() {
+        let s = Store::memory_db().unwrap();
+        let (_lead, side) = lead_and_session(&s);
+        s.set_status(side, "running").unwrap();
+        let res = prompt(&s, side, " also fix the typo ", "me").unwrap();
+        assert!(res.queued);
+        let q = s.queue_list(side).unwrap();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].text, "also fix the typo");
+        assert_eq!(s.prompt_who(q[0].id).unwrap().as_deref(), Some("me"));
+        // The message itself is written by the send that takes the item, with the author stamped on it.
+        assert!(s
+            .messages(side, 0, 10)
+            .unwrap()
+            .iter()
+            .all(|m| !(m.role == "user" && m.kind == "text")));
+    }
+
+    #[test]
+    fn sessions_prompt_to_an_idle_session_reports_next_turn() {
+        let s = Store::memory_db().unwrap();
+        let (_lead, side) = lead_and_session(&s);
+        for status in ["idle", "done", "failed"] {
+            s.set_status(side, status).unwrap();
+            let res = prompt(&s, side, "run it", "me").unwrap();
+            assert!(!res.queued, "{status}: the prompt is the next turn");
+        }
+        assert!(s.queue_list(side).unwrap().is_empty(), "nothing queued");
+        assert!(
+            s.messages(side, 0, 10).unwrap().is_empty(),
+            "nothing stored yet"
+        );
+    }
+
+    #[test]
+    fn sessions_a_viewer_cannot_prompt() {
+        let s = Store::memory_db().unwrap();
+        let project = "/tmp/seq-sessions-viewer";
+        s.ensure_owner(project, "me", "Me").unwrap();
+        let lb = crate::members::Loopback::default();
+        let inv = s
+            .invite(&lb, project, "me", "sam", crate::members::Role::Viewer)
+            .unwrap();
+        s.accept_invite(&lb, &inv.code, "sam", "Sam", &[]).unwrap();
+        let lead = s.create_thread("Lead", "codex", None).unwrap();
+        let side = s
+            .create_thread_as("Check it", "claude", Some(lead), "chat", Some(project))
+            .unwrap();
+        for status in ["running", "done"] {
+            s.set_status(side, status).unwrap();
+            let e = prompt(&s, side, "do it", "sam").unwrap_err();
+            assert_eq!(e.code, "conflict", "{status}");
+        }
+        assert!(
+            s.queue_list(side).unwrap().is_empty(),
+            "a refusal queues nothing"
+        );
+    }
+
+    #[test]
+    fn sessions_an_empty_prompt_is_refused() {
+        let s = Store::memory_db().unwrap();
+        let (_lead, side) = lead_and_session(&s);
+        for text in ["", "   ", " \n "] {
+            assert_eq!(prompt(&s, side, text, "me").unwrap_err().code, "invalid");
+        }
+    }
+
+    #[test]
+    fn sessions_an_unknown_session_is_an_error() {
+        let s = Store::memory_db().unwrap();
+        let (_lead, side) = lead_and_session(&s);
+        assert_eq!(prompt(&s, 4242, "x", "me").unwrap_err().code, "not_found");
+        // The lead itself is not a session: only its side threads are.
+        s.set_status(side, "running").unwrap();
+        let top = s.thread(side).unwrap().unwrap().parent_id.unwrap();
+        assert_eq!(prompt(&s, top, "x", "me").unwrap_err().code, "not_found");
+    }
+}

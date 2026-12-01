@@ -1,0 +1,17 @@
+# The site is one landing at / with /install and /join beside it. Cloudflare Pages pretty URLs serve
+# install.html at /install and 308 /install.html to /install.
+# Do not add /path /path.html 200 rewrites: those loop with pretty URLs.
+# Apex to www stays a dashboard DNS setting, not a Pages rewrite.
+#
+# Pages the site no longer has go to the front page. 302, not 301: a browser keeps a 301 for good,
+# and one of these addresses may get a page again. site/vercel.json carries the same list.
+/factory / 302
+/factory.html / 302
+/threads / 302
+/threads.html / 302
+/pointcast / 302
+/pointcast.html / 302
+/benchmarks / 302
+/benchmarks.html / 302
+/app / 302
+/app/* / 302

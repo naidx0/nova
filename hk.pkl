@@ -1,0 +1,52 @@
+// hk 2.13.0's Config.pkl, vendored (MIT, THIRD_PARTY_NOTICES.md) so the hooks never fetch it from GitHub.
+amends ".config/hk/Config.pkl"
+
+// Git hooks. A hook, not a line in AGENTS.md: agents skip steps.
+// pre-commit checks the staged Rust files' format. pre-push runs the lane gate itself (`verify touched`
+// against the branch point with origin/main, Rust tests included: no --defer-big), so nothing leaves the machine
+// unchecked. Green steps with unchanged inputs come from the gate's result cache.
+
+local rustfmt = new Step {
+  glob = List("**/*.rs")
+  // native/ is its own workspace, hand-formatted and kept out of fmt (native stays
+  // manual); formatting a staged native file rewrites the whole file and collides with every other native lane.
+  exclude = List("native/**", "target/**")
+  check = "rustfmt --edition 2021 --check {{files}}"
+  fix = "rustfmt --edition 2021 {{files}}"
+}
+
+// A push with no commit beyond origin/main (deleting a branch, from a checkout on main) carries nothing to check: the gate
+// would read the checkout's untracked files as the change.
+// The gate: preflight (the last red tests alone, then the small checks; ahead of every gate in the queue) and the whole
+// touched gate at once (verify.mjs push). A red preflight stops the touched gate, so it still costs a minute, not the suite.
+local gate = new Step {
+  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'gate: no commit beyond origin/main, nothing to check'; else b=\"$(git merge-base HEAD origin/main)\" && node scripts/verify.mjs push --base \"$b\"; fi"
+  exclusive = true
+  // POSIX sh on every machine: hk on Windows runs a step through cmd.exe, which cannot read `if [ ... ]` or `$(...)`.
+  shell = "sh -o errexit -c"
+}
+
+// A push whose new commits carry a co-author trailer, an agent attribution line or an agent author is refused
+// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are Max's. The commit-msg hook
+// (scripts/hooks/commit-msg, installed by setup-dev.sh) refuses one when it is made; this step stays as the backstop.
+local authorship = new Step {
+  check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'authorship: no commit beyond origin/main'; else node scripts/authorship.mjs check \"$(git merge-base HEAD origin/main)\"; fi"
+  // POSIX sh on every machine: hk on Windows runs a step through cmd.exe, which cannot read `if [ ... ]` or `$(...)`.
+  shell = "sh -o errexit -c"
+}
+
+hooks {
+  ["pre-commit"] {
+    // Check only, never stash: hk's stash is `git stash` (the stack every worktree shares) and a fix without it would
+    // stage unstaged hunks. A red check names the files; run the step's rustfmt on them and commit again.
+    fix = false
+    stash = "none"
+    steps { ["rustfmt"] = rustfmt }
+  }
+  ["pre-push"] {
+    steps {
+      ["authorship"] = authorship
+      ["gate"] = gate
+    }
+  }
+}

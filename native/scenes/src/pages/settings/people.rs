@@ -1,0 +1,1679 @@
+//! People (peer chats): the friend-code invite flow, the code a friend gave you, what waits for your yes, and the
+//! chats this machine is in. The peer node starts on the first read after the notice is accepted (`nova_data::peers`
+//! / `accept_peers`); until then the page is the notice alone.
+
+use gpui::prelude::FluentBuilder;
+use gpui::{div, AnyElement, App, AppContext, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
+use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
+use nova_data::{AppEvent, Peers};
+use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
+use nova_kit::overlays::{self, Toast};
+use nova_kit::typeface::{label, mono, Role};
+use nova_kit::{u, ActiveTheme};
+use nova_kit::units::{sp_4, sp_5, sp_6, sp_7, sp_8};
+use nova_shell::Route;
+
+use super::ui::{brand, line, row, open_section, status_dot};
+use super::navigate;
+
+/// The page's kept state: what it last read, the code it just made, the field for a friend's code.
+#[derive(Default)]
+pub struct State {
+    read: bool,
+    consent: bool,
+    people: nova_data::peers::People,
+    joins: Vec<Join>,
+    invitations: Vec<Invitation>,
+    chats: Vec<Chat>,
+    code: Option<Code>,
+    auto_accept: bool,
+    field: Option<Entity<TextField>>,
+    relay: Option<Relay>,
+    _follow: Option<Entity<Follow>>,
+}
+
+struct Follow;
+
+/// The Relay section's two fields: where the relay is, and a pasted card to add as a contact.
+#[derive(Clone)]
+struct Relay {
+    url: Entity<TextField>,
+    card: Entity<TextField>,
+}
+
+/// How wide a Relay field stands in its row.
+const RELAY_FIELD_W: f32 = 280.0;
+
+impl gpui::Global for State {}
+
+fn state(cx: &mut App) -> &mut State {
+    if !cx.has_global::<State>() {
+        let follow = nova_data::bus(cx).map(|bus| {
+            cx.new(|cx| {
+                cx.subscribe(&bus, |_, _, ev: &AppEvent, cx| {
+                    if peers::moves(&ev.topic) && cx.has_global::<State>() {
+                        cx.global_mut::<State>().read = false;
+                        cx.refresh_windows();
+                    }
+                })
+                .detach();
+                Follow
+            })
+        });
+        cx.set_global(State { _follow: follow, ..Default::default() });
+    }
+    cx.global_mut::<State>()
+}
+
+/// The node, started once the person has accepted the notice (this page is what asks for it).
+fn node(cx: &mut App) -> Option<Peers> {
+    nova_data::peers(cx)
+}
+
+/// The page's lists, read once and again on a peer event or after a page action.
+fn read(cx: &mut App) {
+    if state(cx).read {
+        return;
+    }
+    let (people, joins, invitations, chats, consent) = match node(cx) {
+        Some(p) => (
+            peers::people(&p),
+            peers::joins(&p),
+            peers::invitations(&p),
+            nova_data::data_dir(cx).map(|d| peers::chats(&d, &p)).unwrap_or_default(),
+            peers::consented(&p),
+        ),
+        None => Default::default(),
+    };
+    let s = state(cx);
+    s.read = true;
+    s.consent = consent;
+    s.people = people;
+    s.joins = joins;
+    s.invitations = invitations;
+    s.chats = chats;
+}
+
+fn forget(cx: &mut App) {
+    state(cx).read = false;
+    cx.refresh_windows();
+}
+
+/// The Relay fields, made once and seeded with the stored URL on the person's data (the sample has none).
+fn relay(cx: &mut App) -> Relay {
+    if let Some(r) = state(cx).relay.clone() {
+        return r;
+    }
+    let url = nova_data::api(cx).and_then(|a| a.relay_url().ok().flatten()).unwrap_or_default();
+    let field = |hint: &'static str, cx: &mut App| cx.new(|cx| TextField::new(hint, Role::BODY, cx));
+    let r = Relay { url: field("https://", cx), card: field("Paste a card", cx) };
+    r.url.update(cx, |f, cx| f.set_text(url, cx));
+    state(cx).relay = Some(r.clone());
+    r
+}
+
+fn bad(e: impl Into<SharedString>, detail: impl Into<SharedString>, cx: &mut App) {
+    overlays::toast(Toast::error(e).detail(detail), cx);
+}
+
+/// Save the relay URL (blank clears it). The core refuses anything but https or loopback, in a plain string.
+fn save_url(cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return };
+    let text = relay(cx).url.read(cx).text().trim().to_string();
+    match api.relay_set_url((!text.is_empty()).then_some(text)) {
+        Ok(()) => overlays::toast(Toast::done("Saved"), cx),
+        Err(e) => bad("Could not save the relay URL", e, cx),
+    }
+}
+
+/// Copy this person's card as compact JSON.
+fn copy_card(cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return };
+    match api.relay_card() {
+        Ok(card) => {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(card.to_string()));
+            overlays::toast(Toast::done("Copied"), cx);
+        }
+        Err(e) => bad("Could not make your card", e, cx),
+    }
+}
+
+/// Add the pasted card as a contact; the field clears on success.
+fn add_contact(cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return };
+    let field = relay(cx).card;
+    let text = field.read(cx).text().to_string();
+    let card = match crate::json_from_str(&text) {
+        Ok(c) => c,
+        Err(_) => return bad("Could not add the contact", "That is not a card.", cx),
+    };
+    match api.relay_add_contact(card) {
+        Ok(_) => {
+            field.update(cx, |f, cx| f.set_text("", cx));
+            overlays::toast(Toast::done("Contact added"), cx);
+        }
+        Err(e) => bad("Could not add the contact", e, cx),
+    }
+}
+
+/// Take what the relay holds. The request waits on the network, so it runs off the window's thread.
+fn check_relay(cx: &mut App) {
+    let Some(api) = nova_data::api(cx) else { return };
+    let job = cx.background_executor().spawn(async move { api.relay_poll() });
+    cx.spawn(async move |cx| {
+        let r = job.await;
+        cx.update(|cx| {
+            match r {
+                Ok(0) => overlays::toast(Toast::done("Nothing new"), cx),
+                Ok(n) => overlays::toast(Toast::done(format!("{n} new")), cx),
+                Err(e) => bad("Could not check the relay", e, cx),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// Relay: where it is, this person's card to hand over, a card to add, and a check for what waits.
+fn relay_section(cx: &mut App) -> Div {
+    let r = relay(cx);
+    let field = |f: &Entity<TextField>, sel: &'static str, cx: &App| div().debug_selector(move || sel.into()).flex_1().min_w_0().max_w(u(RELAY_FIELD_W)).child(nova_kit::controls::pill_host_h(f, None, nova_kit::units::sp_14, false, cx));
+    let pill = |id: &'static str, text: &'static str, f: fn(&mut App)| div().debug_selector(move || id.into()).flex_none().child(Button::setting(id, text, ButtonKind::Secondary).on_click(move |_, _, cx| f(cx)));
+    open_section("Relay", None, cx)
+        .debug_selector(|| "people-relay".into())
+        .child(row("relay-url", "Relay URL").flush().fill().right(field(&r.url, "relay-url-field", cx)).right(pill("relay-save", "Save", save_url)))
+        .child(row("relay-card", "My card").flush().right(pill("relay-copy", "Copy", copy_card)))
+        .child(row("relay-add", "Add contact").flush().fill().right(field(&r.card, "relay-add-field", cx)).right(pill("relay-add-go", "Add", add_contact)))
+        .child(row("relay-check", "Check relay").flush().right(pill("relay-poll", "Check", check_relay)).last(true))
+}
+
+fn fail(e: impl Into<String>, cx: &mut App) {
+    crate::pages::home::backend::fail(e, cx);
+}
+
+/// Join with a code at a door (805): its preview first, who made it and where it leads, in the kit's confirm sheet; the
+/// yes joins exactly that. `device` is the door: Settings > Devices links computers, People joins the rest, and a code
+/// for the other door is refused in one line. Each step travels to the maker's app (up to 30 s), so it runs on the
+/// seq-shell runtime and lands on the page.
+pub(crate) fn join(p: Peers, code: String, device: bool, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let job = nova_data::seq_shell::rt::spawn({
+        let p = p.clone();
+        async move { peers::preview(p, code).await }
+    });
+    cx.spawn(async move |cx| {
+        let r = job.await;
+        cx.update(|cx| match r {
+            Ok(Ok(seen)) if matches!(seen.leads, Leads::Device { .. }) != device => fail(if device { peers::NOT_A_DEVICE_CODE } else { peers::A_DEVICE_CODE }, cx),
+            Ok(Ok(seen)) => {
+                let _ = handle.update(cx, |_, w, cx| sheet(seen, move |seen, cx| answer(p.clone(), seen, device, cx), w, cx));
+            }
+            Ok(Err(e)) => fail(e, cx),
+            Err(e) => fail(e.to_string(), cx),
+        });
+    })
+    .detach();
+}
+
+/// A code's preview in a sheet: where it leads as the title, then whose key made it and the key itself ([`who_sheet`]),
+/// Cancel and Join. A computer's is the kit's confirm sheet with the pairing number the other computer shows, and Connect.
+fn sheet(seen: Preview, on_yes: impl Fn(Preview, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let title = match &seen.leads {
+        Leads::Friend => return friend_sheet(seen, on_yes, window, cx),
+        Leads::Chat(to) | Leads::Team(to) => format!("{} invites you to {to}", seen.maker),
+        Leads::Device { name, pair_number } => {
+            let (title, line) = (format!("Link this computer to {name}'s devices?"), pair_number.clone());
+            return overlays::context::confirm("devices-preview", title, Some(line.into()), "Connect", false, move |_, cx| on_yes(seen.clone(), cx), window, cx);
+        }
+    };
+    let (key, fingerprint) = (seen.key.clone(), seen.fingerprint.clone());
+    who_sheet("people-preview", title, &key, &fingerprint, "Join", move |_, cx| on_yes(seen.clone(), cx), window, cx);
+}
+
+/// Whose key this is (839), from the key and never from the name: the name saved here for a friend's key, then for a
+/// teammate's (someone in your workspace is no stranger), or no one at all, which is the caution (a stranger can pick
+/// any name, a friend's included).
+fn standing(key: &str, friends: &[Person], mates: &[Person]) -> (String, bool) {
+    let known = |ps: &[Person]| ps.iter().find(|f| !key.is_empty() && f.key == key).map(|f| f.name.clone());
+    match (known(friends), known(mates)) {
+        (Some(name), _) => (format!("Your friend {name}"), false),
+        (None, Some(name)) => (format!("In your workspace: {name}"), false),
+        (None, None) => (STRANGER.into(), true),
+    }
+}
+
+/// The caution's words, in the sheet and at the head of a Needs you row's line.
+const STRANGER: &str = "Not one of your friends";
+
+/// A key's fingerprint under its label, whole in a sheet and [`short`] on a row.
+fn key_line(fingerprint: &str) -> String {
+    format!("Key {fingerprint}")
+}
+
+/// The short key in the Add friend sheet's line: "Key" and the fingerprint's first two groups; the whole one is its
+/// tooltip.
+fn short_key(fingerprint: &str) -> String {
+    key_line(&fingerprint.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+}
+
+/// The standing line's colour: the kit's caution tone for a stranger, the quiet line for a friend.
+fn tone(caution: bool, t: &nova_kit::Theme) -> gpui::Hsla {
+    if caution { t.warn } else { t.text2 }
+}
+
+/// The kit's confirm sheet with one more line (839): the title, whose key asks ([`standing`], in its [`tone`]), the
+/// labelled key, Cancel and the action. Enter runs the action for a known key only: under the caution the action is a
+/// quiet pill and takes a click, so a stranger is never the default. Escape cancels. No fingerprint (an invitation
+/// saved before its key was kept), no key line.
+#[allow(clippy::too_many_arguments)]
+fn who_sheet(id: &'static str, title: String, key: &str, fingerprint: &str, action: &'static str, on_yes: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let people = &state(cx).people;
+    let ((who, caution), keyed, key) = (standing(key, &people.friends, &people.teammates), !fingerprint.is_empty(), key_line(fingerprint));
+    let yes: Answer = std::rc::Rc::new(on_yes);
+    let key_yes = yes.clone();
+    let o = overlays::Overlay::sheet(id, 160., dialog::NARROW, move |_, cx| {
+        let (t, yes) = (cx.theme(), yes.clone());
+        let (who_sel, key_sel) = (format!("{id}-{}:{who}", if caution { "caution" } else { "friend" }), format!("{id}-key:{key}"));
+        let cancel = nova_kit::controls::card::quiet(SharedString::from(format!("{id}-cancel")), "Cancel").on_click(|_, w, cx| overlays::close(w, cx));
+        let ok = Button::new(SharedString::from(format!("{id}-ok")), if caution { ButtonKind::Quiet } else { ButtonKind::Primary }).label(action).size(PillSize::Medium).on_click(move |_, w, cx| {
+            overlays::close(w, cx);
+            yes(w, cx)
+        });
+        let body = dialog::body()
+            .child(label(who.clone(), Role::SECONDARY, tone(caution, t)).debug_selector(move || who_sel))
+            .when(keyed, |d| d.child(label(key.clone(), Role::SECONDARY, t.text2).debug_selector(move || key_sel)));
+        let foot = dialog::foot(&format!("{id}-foot"), [(format!("{id}-cancel"), cancel)], Some((format!("{id}-ok"), ok)));
+        dialog::shell(id, title.clone(), None, body, foot, cx).into_any_element()
+    })
+    .on_key(move |ev, w, cx| {
+        let enter = ev.keystroke.key == "enter";
+        if enter && !caution {
+            overlays::close(w, cx);
+            key_yes(w, cx);
+        }
+        enter
+    });
+    overlays::open(o, window, cx);
+}
+
+/// "Ana Kim (@ana-kim)" as the GitHub preview names its maker: the name, and the login when there is one.
+fn name_and_login(maker: &str) -> (String, Option<String>) {
+    match maker.strip_suffix(')').and_then(|m| m.rsplit_once(" (@")) {
+        Some((name, login)) => (name.to_string(), Some(format!("@{login}"))),
+        None => (maker.to_string(), None),
+    }
+}
+
+/// Add friend's sheet, the kit's confirm dialog (`overlays::context::confirm`): the title with its close, the person
+/// (their face, name, and @login with the short key, whose tooltip is the whole key), and one Add at the card pill's
+/// size. Adding someone
+/// they chose is no warning, so there is no caution line; a key that is a friend already says so, quietly. Enter adds;
+/// Escape or the close cancels.
+fn friend_sheet(seen: Preview, on_yes: impl Fn(Preview, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    use nova_kit::overlays::tooltip::KitTooltip;
+    use nova_kit::units::{sp_3, sp_5};
+    const ID: &str = "people-preview";
+    let (name, login) = name_and_login(&seen.maker);
+    let name = nova_data::seq_shell::peers::views::isolate(&name).to_string();
+    let already = state(cx).people.friends.iter().any(|f| !seen.key.is_empty() && f.key == seen.key);
+    let sub = if already { Some("Already your friend".to_string()) } else { login };
+    let initials: String = name.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).take(2).collect::<String>().to_uppercase();
+    let fill = crate::people::fill(&seen.key);
+    let key = (!seen.fingerprint.is_empty()).then(|| (short_key(&seen.fingerprint), key_line(&seen.fingerprint)));
+    let yes: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx| on_yes(seen.clone(), cx));
+    let key_yes = yes.clone();
+    let o = overlays::Overlay::sheet(ID, 160., dialog::NARROW, move |_, cx| {
+        let (t, yes) = (cx.theme(), yes.clone());
+        let ok = Button::new(SharedString::from(format!("{ID}-ok")), ButtonKind::Primary).label("Add").size(PillSize::Medium).on_click(move |_, w, cx| {
+            overlays::close(w, cx);
+            yes(cx)
+        });
+        let key = key.clone().map(|(short, whole)| div().id(SharedString::from(format!("{ID}-key-tip"))).debug_selector(|| format!("{ID}-key")).kit_tooltip(whole).child(label(short, Role::SECONDARY, t.text2)));
+        let detail = (sub.is_some() || key.is_some()).then(|| {
+            div().flex().items_center().gap(u(sp_3)).children(sub.clone().map(|s| label(s, Role::SECONDARY, t.text2).debug_selector(|| format!("{ID}-login")))).children(key)
+        });
+        let who = nova_kit::controls::card::title_detail(label(name.clone(), Role::BODY, t.text1).debug_selector(|| format!("{ID}-name")), detail).min_w_0();
+        let person = div()
+            .flex()
+            .items_center()
+            .gap(u(sp_5))
+            .child(div().flex_none().debug_selector(|| format!("{ID}-avatar")).child(nova_kit::controls::avatar(initials.clone(), 36., fill)))
+            .child(who);
+        dialog::shell(ID, ADD_FRIEND, None, dialog::body().child(person), dialog::foot(&format!("{ID}-foot"), [], Some((format!("{ID}-ok"), ok))), cx).into_any_element()
+    })
+    .on_key(move |ev, w, cx| {
+        let enter = ev.keystroke.key == "enter";
+        if enter {
+            overlays::close(w, cx);
+            key_yes(cx);
+        }
+        enter
+    });
+    overlays::open(o, window, cx);
+}
+
+/// The scenes' previews (805): a workspace's on People, a computer's with its pairing number on Devices.
+pub fn sample_preview(device: bool, window: &mut Window, cx: &mut App) {
+    let leads = match device {
+        true => Leads::Device { name: "Studio".into(), pair_number: "8c41 07e2 d95a 3b16 f0c8 2e77".into() },
+        false => Leads::Team("Naid Labs".into()),
+    };
+    let seen = Preview { code: String::new(), maker: "Ana Kim".into(), key: String::new(), fingerprint: "3f2a 9c01 77de 0b4e 51aa c2f0".into(), leads, expires_at: 0 };
+    sheet(seen, |_, _| {}, window, cx);
+}
+
+/// The scenes' stranger's invitation with its sheet open (839): the caution, the inviter's key, the quiet Accept.
+pub fn sample_ask(window: &mut Window, cx: &mut App) {
+    stage_asks(cx);
+    let inv = state(cx).invitations[0].clone();
+    who_sheet("people-ask", invitation_words(&inv, &[], &[]).0, &inv.by_key, &peers::fingerprint(&inv.by_key), "Accept", |_, _| {}, window, cx);
+}
+
+/// The person's yes to a preview: the join's answer lands as a toast; a computer's name and pairing number stay on
+/// Devices while its yes waits.
+fn answer(p: Peers, seen: Preview, device: bool, cx: &mut App) {
+    let job = nova_data::seq_shell::rt::spawn({
+        let seen = seen.clone();
+        async move { peers::join_with_code(p, seen, device).await }
+    });
+    cx.spawn(async move |cx| {
+        let r = job.await;
+        cx.update(|cx| {
+            match r {
+                Ok(Ok(v)) => {
+                    let (reply, why) = peers::join_reply(&v);
+                    let why = why.as_str();
+                    let toast = match reply.as_str() {
+                        "accepted" => Some(Toast::done("You are in.")),
+                        "pending" => Some(Toast::done("Waiting for their yes.")),
+                        // A device's refusal is its row on Devices, in plain words (840).
+                        _ if device => None,
+                        _ => Some(Toast::error(peers::code_refusal(why))),
+                    };
+                    if let Some(toast) = toast {
+                        overlays::toast(toast, cx);
+                    }
+                    match (reply.as_str(), seen.leads) {
+                        ("accepted", _) => forget(cx),
+                        ("pending", Leads::Device { name, pair_number }) => super::where_::waiting_on(name, pair_number, seen.expires_at, cx),
+                        ("refused", Leads::Device { name, .. }) => super::where_::ended(peers::device_refusal(why, &name), name, cx),
+                        _ => {}
+                    }
+                }
+                Ok(Err(e)) => fail(e, cx),
+                Err(e) => fail(e.to_string(), cx),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// A person's row: their initials disc, name, status and fingerprint, with an optional action on the right.
+fn person_row(sel: String, f: &Person, right: Option<AnyElement>, cx: &App) -> AnyElement {
+    let initials = crate::chat::add::initials(&f.name);
+    let sub = person_sub(f);
+    let r = row(gpui::ElementId::Name(sel.clone().into()), f.name.clone()).flush()
+        .lead(nova_kit::marks::person_disc(initials, crate::people::fill(&f.key), 20., SharedString::from(format!("{sel}-lead"))), 15., 40.)
+        .role(Role::BODY)
+        .sub(sub)
+        .right(status_dot(f.online, cx))
+        .when_some(right, |r, e| r.right(e))
+        .last(true);
+    div().debug_selector(move || sel.clone()).child(r).into_any_element()
+}
+
+/// A person's second line: their status and fingerprint. Online is said once, by the row's right-hand mark
+/// ([`status_dot`]); "Offline" only when they are away with no status, where the mark shows nothing.
+fn person_sub(f: &Person) -> String {
+    let presence = match (f.online, f.status.as_str()) {
+        (_, s) if !s.is_empty() => Some(s),
+        (false, _) => Some("Offline"),
+        (true, _) => None,
+    };
+    let parts: Vec<&str> = presence.into_iter().chain((!f.fingerprint.is_empty()).then_some(f.fingerprint.as_str())).collect();
+    parts.join(", ")
+}
+
+/// What a friend's or teammate's row says to open your chat with them.
+pub const MESSAGE: &str = "Message";
+
+/// Open the chat that is only you and the person whose machine key is `key`; with none yet, start one: a chat hosted
+/// here under their name with them invited, where they show as invited until they accept.
+pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
+    let chat = crate::pages::chat::person_chat(key, cx).map(Ok).or_else(|| {
+        let (api, p) = (nova_data::api(cx)?, node(cx)?);
+        Some(peers::start_chat(&api, &p, key, name))
+    });
+    match chat {
+        Some(Ok(id)) => {
+            forget(cx);
+            navigate(Route::Channel(crate::chat::peer::key_of(&id).into()), window, cx)
+        }
+        Some(Err(e)) => fail(e, cx),
+        None => {}
+    }
+}
+
+fn message_button(sel: String, f: &Person) -> Div {
+    let (key, name) = (f.key.clone(), f.name.clone());
+    let id = gpui::ElementId::Name(sel.clone().into());
+    div().debug_selector(move || sel.clone()).child(Button::setting(id, MESSAGE, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| message(&key, &name, w, cx)))
+}
+
+/// The peer-chats notice until the person accepts it (the same words Devices shows).
+fn notice(cx: &App) -> Div {
+    let t = cx.theme();
+    let text = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, t.text2).whitespace_normal().flex_shrink(1.).debug_selector(|| "people-notice-text".into());
+    let accept = Button::decision("people-accept", "Accept", true).on_click(|_, w, cx| {
+        match nova_data::accept_peers(cx) {
+            Ok(_) => forget(cx),
+            Err(e) => fail(e, cx),
+        }
+        w.refresh();
+    });
+    div().px(u(sp_7)).py(u(sp_6)).flex().items_center().gap(u(sp_6)).child(div().flex_1().min_w_0().child(text)).child(div().flex_none().debug_selector(|| "people-accept".into()).child(accept))
+}
+
+/// A chat row: its title, host link state, chevron into the thread.
+fn chat_row(i: usize, c: &Chat, cx: &App) -> AnyElement {
+    let key = crate::chat::peer::key_of(&c.chat_id);
+    let sub = if c.role == "host" { format!("Hosted here, {}", c.link) } else { c.link.clone() };
+    div()
+        .debug_selector(move || format!("peer-chat-{i}"))
+        .child(
+            row(gpui::ElementId::Name(format!("peer-chat-row-{i}").into()), c.title.clone()).flush()
+                .lead(brand("laptop", 15., cx), 15., 40.)
+                .role(Role::BODY)
+                .sub(sub)
+                .chevron()
+                .last(true)
+                .on_click(move |_, w, cx| navigate(Route::Channel(key.clone().into()), w, cx)),
+        )
+        .into_any_element()
+}
+
+/// A row that asks for a yes, in People's Needs you and on Devices: two lines with the 28 px row pills (grok-ref section 5).
+pub const NEEDS_H: f32 = 56.0;
+
+/// A Needs-you row's answers left to right: the quiet Decline, then Accept at the right edge, filled for a known key
+/// and quiet for a stranger's (839).
+const ANSWERS: [(&str, &str, bool); 2] = [("no", "Decline", false), ("yes", "Accept", true)];
+
+/// A card narrower than this stacks an ask's age and pills under its two lines (839: People at 720 px), so the ask is
+/// read whole and both answers stay.
+const STACK_BELOW: f32 = 560.0;
+
+/// Where an ask's text starts, right of its 28 px disc; the stacked strip's age starts there too.
+const ASK_TEXT_X: f32 = 56.0;
+
+type Answer = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A fingerprint's first two groups ("3f2a 9c01 …"); the whole one is in the row's sheet.
+pub(super) fn short(fp: &str) -> String {
+    let g: Vec<&str> = fp.split_whitespace().collect();
+    if g.len() > 2 { format!("{} {} …", g[0], g[1]) } else { fp.to_string() }
+}
+
+/// A join's words: the whole ask and its line, whose key asks ([`standing`]) and the short key (the sheet has it whole).
+fn join_words(j: &Join, friends: &[Person], mates: &[Person]) -> (String, String) {
+    let ask = match &j.chat {
+        None => format!("{} wants to be your friend", j.name),
+        Some(_) => format!("{} wants to join {}", j.name, j.where_),
+    };
+    (ask, format!("{}. {}", standing(&j.key, friends, mates).0, key_line(&short(&j.fingerprint))))
+}
+
+/// An invitation's words: the whole ask and its line, which says whose key sent it (839), from the key and never from
+/// the name: the name saved here for a friend's key, or no friend at all (a stranger can pick any name, a friend's
+/// included; so can an invitation saved before the key was kept). PR 993's `standing` is this match: merge into it.
+fn invitation_words(inv: &Invitation, friends: &[Person], mates: &[Person]) -> (String, String) {
+    let who = standing(&inv.by_key, friends, mates).0;
+    (format!("{} invites you to {}", inv.by_name, inv.title), format!("{who}. Peer chat invitation"))
+}
+
+/// An ask's age ("12m") for the right of its row, on the detail line: the two-line block again with an empty title
+/// line, so it follows the row's lines at every text size (939).
+pub(super) fn age_cell(sel: &str, age: String, cx: &App) -> AnyElement {
+    let (t, at, said) = (cx.theme(), format!("{sel}-age"), format!("{sel}-age:{age}"));
+    let age = label(age, Role::META, t.text3).debug_selector(move || said);
+    nova_kit::controls::card::title_detail(label(" ", Role::BODY, t.text3), Some(div().debug_selector(move || at).child(age))).items_end().into_any_element()
+}
+
+/// One ask in Needs you: the whole ask as the title, one quiet line under it (a stranger's caution leads it in the
+/// caution tone, the rest stays quiet), Decline then Accept (quiet too for a stranger). A click on the row outside the
+/// pills opens the sheet that says whose `key` (and fingerprint) asks, a join's and an invitation's alike.
+#[allow(clippy::too_many_arguments)]
+fn ask_row(sel: String, who: &str, ask: String, detail: String, (key, fingerprint): (String, String), age: Option<String>, [no, yes]: [Answer; 2], last: bool, cx: &App) -> AnyElement {
+    let lead = nova_kit::marks::person_disc(crate::chat::add::initials(who), crate::people::fill(&key), 28., SharedString::from(format!("{sel}-lead")));
+    let mut r = row(gpui::ElementId::Name(format!("{sel}-row").into()), ask.clone()).flush().height(NEEDS_H).lead(lead, 16., ASK_TEXT_X).role(Role::BODY).last(last);
+    let stranger = detail.strip_prefix(STRANGER).and_then(|rest| rest.strip_prefix(". "));
+    r = match stranger {
+        Some(rest) => r.sub_lead(format!("{STRANGER}."), tone(true, cx.theme())).sub(rest.to_string()),
+        None => r.sub(detail.clone()),
+    };
+    let known = stranger.is_none();
+    let stacked = super::card_w(super::Sub::People) < STACK_BELOW;
+    let mut under: Vec<AnyElement> = Vec::new();
+    match age {
+        Some(age) if stacked => {
+            let (at, said) = (format!("{sel}-age"), format!("{sel}-age:{age}"));
+            under.push(div().debug_selector(move || at).child(label(age, Role::META, cx.theme().text3).debug_selector(move || said)).into_any_element());
+        }
+        Some(age) => r = r.right(age_cell(&sel, age, cx)),
+        None => {}
+    }
+    under.push(div().flex_1().into_any_element());
+    for ((end, text, main), f) in ANSWERS.into_iter().zip([no, yes.clone()]) {
+        let (id, main) = (format!("{sel}-{end}"), main && known);
+        let style = format!("{id}:{}", if main { "filled" } else { "quiet" });
+        let pill = Button::decision(gpui::ElementId::Name(id.clone().into()), text, main).in_list().on_click(move |_, w, cx| {
+            cx.stop_propagation();
+            f(w, cx)
+        });
+        let pill = div().debug_selector(move || id.clone()).child(div().debug_selector(move || style.clone()).child(pill));
+        if stacked {
+            under.push(pill.into_any_element());
+        } else {
+            r = r.right(pill);
+        }
+    }
+    let r = r.on_click(move |_, w, cx| {
+        let yes = yes.clone();
+        who_sheet("people-ask", ask.clone(), &key, &fingerprint, "Accept", move |w, cx| yes(w, cx), w, cx)
+    });
+    if !stacked {
+        return div().debug_selector(move || sel.clone()).child(r).into_any_element();
+    }
+    // Stacked: the two lines keep the row's width, the age and the pills sit on a strip under them, the rule under both.
+    let rule = (!last).then(|| div().mx(u(super::ui::RULE_INSET)).h(u(1.)).bg(cx.theme().hairline));
+    let strip = div().h(u(40.)).pb(u(sp_6)).pl(u(ASK_TEXT_X)).pr(u(super::ui::ROW_PAD)).flex().items_center().gap(u(sp_5)).children(under);
+    div().debug_selector(move || sel.clone()).child(r.last(true)).child(strip).children(rule).into_any_element()
+}
+
+/// Add friend: one field for "@login" (friends by GitHub name) or a code; Find previews either first (805).
+fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
+    let f = overlays::context::prompt("people-join-sheet", ADD_FRIEND, "@GitHub name or a code", "", "Find", move |code, w, cx| {
+        let github = code.trim_start().starts_with('@');
+        match &p {
+            Some(p) if github => find_github(p.clone(), code.to_string(), w, cx),
+            Some(p) => join(p.clone(), code.to_string(), false, w, cx),
+            None if github && nova_data::api(cx).is_none() => sample_github(code, w, cx),
+            None => return Err("Accept the peer chats notice first.".into()),
+        }
+        Ok(())
+    }, window, cx);
+    state(cx).field = Some(f);
+}
+
+/// The Friends header's way in, and its sheet's title.
+pub const ADD_FRIEND: &str = "Add friend";
+
+/// "@login": their public card from GitHub, its preview in the sheet that says whose key it is; "@login has not
+/// turned this on" when there is none. Nothing is sent before the sheet's yes.
+fn find_github(p: Peers, typed: String, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let job = nova_data::seq_shell::rt::spawn({
+        let p = p.clone();
+        async move { peers::preview_github(p, typed).await }
+    });
+    cx.spawn(async move |cx| {
+        let r = job.await;
+        cx.update(|cx| match r {
+            Ok(Ok(seen)) => {
+                let _ = handle.update(cx, |_, w, cx| sheet(seen, move |seen, cx| answer(p.clone(), seen, false, cx), w, cx));
+            }
+            Ok(Err(e)) => fail(e, cx),
+            Err(e) => fail(e.to_string(), cx),
+        });
+    })
+    .detach();
+}
+
+/// The scenes' GitHub name: "@ana-kim" has a card, any other has not turned it on.
+pub const SAMPLE_LOGIN: &str = "ana-kim";
+
+/// The scenes' Add friend by GitHub name (i-people-github, i-people-github-missing): the card's sheet, or the line.
+pub fn sample_github(typed: &str, window: &mut Window, cx: &mut App) {
+    let login = typed.trim().trim_start_matches('@');
+    if login != SAMPLE_LOGIN {
+        return fail(nova_data::seq_shell::peers::github_friend::not_on(login), cx);
+    }
+    let seen = Preview { code: String::new(), maker: format!("Ana Kim (@{SAMPLE_LOGIN})"), key: String::new(), fingerprint: "3f2a 9c01 77de 0b4e 51aa c2f0".into(), leads: Leads::Friend, expires_at: 0 };
+    sheet(seen, |_, _| {}, window, cx);
+}
+
+/// Create a code: Auto-accept (it applies to the code), then the code with Copy and until when.
+fn create_sheet(window: &mut Window, cx: &mut App) {
+    let o = overlays::Overlay::sheet("people-create-sheet", 160., dialog::WIDTH, |_, cx| create_body(cx).into_any_element());
+    overlays::open(o, window, cx);
+}
+
+fn create_body(cx: &mut App) -> Div {
+    let (auto_accept, code) = {
+        let s = state(cx);
+        (s.auto_accept, s.code.clone())
+    };
+    let t = cx.theme().clone();
+    let auto = Toggle::new("people-auto", auto_accept).on_change(|on, _, cx| {
+        state(cx).auto_accept = on;
+        cx.refresh_windows();
+    });
+    let create = Button::setting("people-create-code", if code.is_some() { "New code" } else { "Create" }, nova_kit::controls::ButtonKind::Primary).on_click(move |_, w, cx| {
+        match (nova_data::api(cx), node(cx)) {
+            (Some(api), Some(p)) => match peers::invite_friend(&api, &p, state(cx).auto_accept) {
+                Ok(c) => {
+                    state(cx).code = Some(c);
+                    cx.refresh_windows();
+                }
+                Err(e) => fail(e, cx),
+            },
+            _ => fail("Accept the peer chats notice first.", cx),
+        }
+        w.refresh();
+    });
+    let mut body = dialog::body()
+        .pb(u(dialog::PAD))
+        .child(line("people-auto-line", "Auto-accept", auto, false).flush())
+        .child(line("people-create-line", "One use, for a short while", div().debug_selector(|| "people-create-code".into()).child(create), code.is_none()).flush());
+    if let Some(c) = code {
+        let link = c.link.clone();
+        let copy = Button::setting("people-copy", "Copy", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+            overlays::toast(Toast::done("Copied"), cx);
+        });
+        let until = nova_data::local_time(c.expires_at).map(|(.., h, m)| crate::pages::home::platform::clock(h, m)).unwrap_or_default();
+        body = body.child(
+            row("people-code", c.code).flush()
+                .role(Role::BODY)
+                .sub(format!("One use, until {until}"))
+                .right(div().debug_selector(|| "people-code-link".into()).child(mono(c.link, 12., t.text2)))
+                .right(copy)
+                .last(true),
+        );
+    }
+    dialog::shell("people-create", "Create a code", Some("A code a friend types to join you.".into()), body, div(), cx)
+}
+
+/// The scenes' People with asks waiting (`people/asks`, no node): two friend joins and an invitation.
+fn stage_asks(cx: &mut App) {
+    let s = state(cx);
+    (s.read, s.consent) = (true, true);
+    let now = nova_data::now_ms();
+    // 839: Ana's key is a friend's, saved here as "Ana"; a friend is named Sam Ortiz, under another key than the one asking.
+    // Jordan's key is a real one (the curve's base point) and no friend's, so the invitation's sheet shows its fingerprint.
+    let join = |name: &str, fingerprint: &str, mins: i64| Join { request: name.into(), key: name.into(), name: name.into(), fingerprint: fingerprint.into(), chat: None, where_: "Friend code".into(), at: Some(now - mins * 60_000) };
+    let friend = |key: &str, name: &str| Person { key: key.into(), name: name.into(), online: false, status: String::new(), fingerprint: String::new() };
+    s.people.friends = vec![friend("Ana Kim", "Ana"), friend("sam", "Sam Ortiz")];
+    s.joins = vec![join("Ana Kim", "3f2a 9c01 77de 0b4e 51aa c2f0", 2), join("Sam Ortiz", "7f3a 91c2 0d5e 66b1 a0f4 18c3", 60)];
+    s.invitations = vec![Invitation { chat_id: "c1".into(), title: "focus room".into(), by_name: "Jordan Lee".into(), by_key: format!("58{}", "66".repeat(31)), expires_at: 0, at: Some(now - 5 * 60_000) }];
+}
+
+/// People: invite by code, join by code, what waits for you, friends, teammates and the chats themselves.
+pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
+    if arg == "asks" && node(cx).is_none() {
+        stage_asks(cx);
+    }
+    read(cx);
+    let (consent, joins, invitations, friends, mates, chats) = {
+        let s = state(cx);
+        (s.consent, s.joins.clone(), s.invitations.clone(), s.people.friends.clone(), s.people.teammates.clone(), s.chats.clone())
+    };
+    let p = node(cx);
+    let mut page = div().flex().flex_col().gap(u(sp_8));
+
+    // What waits for a yes leads the page, and only while something waits (grok-ref section 5).
+    let n = joins.len() + invitations.len();
+    if n > 0 {
+        let now = nova_data::now_ms();
+        let age = |at: Option<i64>| at.map(|at| peers::age(at, now));
+        let mut waiting = open_section("Needs you", None, cx).debug_selector(|| "people-needs".into());
+        let mut k = 0;
+        for (i, j) in joins.iter().enumerate() {
+            k += 1;
+            let answer = |yes: bool| -> Answer {
+                let r = j.request.clone();
+                std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+                    match node(cx).map(|p| peers::answer_join(&p, &r, yes)) {
+                        Some(Ok(_)) => forget(cx),
+                        Some(Err(e)) => fail(e, cx),
+                        None => {}
+                    }
+                    w.refresh();
+                })
+            };
+            let (ask, detail) = join_words(j, &friends, &mates);
+            waiting = waiting.child(ask_row(format!("join-{i}"), &j.name, ask, detail, (j.key.clone(), j.fingerprint.clone()), age(j.at), [answer(false), answer(true)], k == n, cx));
+        }
+        for (i, inv) in invitations.iter().enumerate() {
+            k += 1;
+            let (c1, c2) = (inv.chat_id.clone(), inv.chat_id.clone());
+            let yes: Answer = std::rc::Rc::new(move |w: &mut Window, cx: &mut App| match node(cx).map(|p| peers::answer_invitation(&p, &c1, true)) {
+                Some(Ok(_)) => navigate(Route::Channel(crate::chat::peer::key_of(&c1).into()), w, cx),
+                Some(Err(e)) => fail(e, cx),
+                None => w.refresh(),
+            });
+            let no: Answer = std::rc::Rc::new(move |w: &mut Window, cx: &mut App| match node(cx).map(|p| peers::answer_invitation(&p, &c2, false)) {
+                Some(Ok(_)) => forget(cx),
+                Some(Err(e)) => fail(e, cx),
+                None => w.refresh(),
+            });
+            let (ask, detail) = invitation_words(inv, &friends, &mates);
+            waiting = waiting.child(ask_row(format!("inv-{i}"), &inv.by_name, ask, detail, (inv.by_key.clone(), peers::fingerprint(&inv.by_key)), age(inv.at), [no, yes], k == n, cx));
+        }
+        page = page.child(waiting);
+    }
+
+    // Codes live in the Friends header: each opens its sheet (the Invite card is gone, grok-ref section 5).
+    let codes = div()
+        .debug_selector(|| "people-codes".into())
+        .flex()
+        .items_center()
+        .gap(u(sp_4))
+        .child(div().debug_selector(|| "people-join".into()).child(Button::setting("people-join", ADD_FRIEND, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| join_sheet(p.clone(), w, cx))))
+        .child(div().debug_selector(|| "people-create".into()).child(Button::setting("people-create", "Create a code", nova_kit::controls::ButtonKind::Secondary).on_click(|_, w, cx| create_sheet(w, cx))));
+    let mut friends_sec = open_section("Friends", Some(codes.into_any_element()), cx).debug_selector(|| "people-friends".into());
+    if !consent {
+        friends_sec = friends_sec.child(notice(cx));
+    }
+    for (i, f) in friends.iter().enumerate() {
+        let key = f.key.clone();
+        // Message is the row's pill; Remove stays quiet beside it, so a list of friends is not two walls of pills.
+        let remove = Button::quiet_text(gpui::ElementId::Name(format!("friend-remove-{i}").into()), "Remove").on_click(move |_, w, cx| {
+            match node(cx).map(|p| peers::unfriend(&p, &key)) {
+                Some(Ok(_)) => forget(cx),
+                Some(Err(e)) => fail(e, cx),
+                None => {}
+            }
+            w.refresh();
+        });
+        let right = div().flex().items_center().gap(u(sp_6)).child(div().debug_selector(move || format!("friend-remove-{i}")).child(remove)).child(message_button(format!("friend-message-{i}"), f));
+        friends_sec = friends_sec.child(person_row(format!("friend-{i}"), f, Some(right.into_any_element()), cx));
+    }
+    for (i, f) in mates.iter().enumerate() {
+        friends_sec = friends_sec.child(person_row(format!("mate-{i}"), f, Some(message_button(format!("mate-message-{i}"), f).into_any_element()), cx));
+    }
+    page = page.child(friends_sec).child(relay_section(cx));
+
+    // No friends or shared chats: Friends keeps its two codes, and Shared chats, with nothing to add, is not drawn (walk
+    // r6: no empty-state filler).
+    if chats.is_empty() {
+        return page;
+    }
+    let mut chats_sec = open_section("Shared chats", None, cx);
+    for (i, c) in chats.iter().enumerate() {
+        chats_sec = chats_sec.child(chat_row(i, c, cx));
+    }
+    page.child(chats_sec)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The whole People slice between machines in one process, with no internet: the app's node runs on the
+    //! in-memory network with an in-memory key (`nova_data::testing::mem_peers`), the friend is a plain `Machine`
+    //! beside it, and every frame travels on `MemNetwork` — never the OS credential store, never a socket.
+
+    use super::*;
+    use crate::Nova;
+    use gpui::TestAppContext;
+    use nova_data::seq_shell::peers::commands::now_ms;
+    use nova_data::seq_shell::peers::machine::{Machine, NetFactory};
+    use nova_data::seq_shell::peers::net::{MemNetwork, Net};
+    use nova_data::seq_shell::peers::testing::MemVault;
+    use nova_data::seq_shell::rt;
+    use nova_data::sequence_core::approval::Mode;
+    use nova_shell::Chrome;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const T0: i64 = 1_792_600_000_000;
+
+    /// A second computer on the same in-memory network: its own folder, its own key, already past the notice.
+    struct Other {
+        m: Machine,
+        _vault: Arc<MemVault>,
+        _dir: PathBuf,
+    }
+
+    fn other(net: &MemNetwork, root: &Path, name: &str) -> Other {
+        let dir = root.join(format!("{name}-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vault = Arc::new(MemVault::default());
+        let net = net.clone();
+        let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+        let mut m = Machine::open(&dir, &*vault, name, f, T0).expect("open");
+        m.acknowledge(T0).expect("consent");
+        Other { m, _vault: vault, _dir: dir }
+    }
+
+    /// A booted app whose peer node runs on `net` (an in-memory key, counted starts, no OS vault, no internet).
+    fn boot(cx: &mut TestAppContext, tag: &str, net: &MemNetwork) {
+        cx.executor().allow_parking();
+        let start = nova_data::testing::mem_peers(net, Arc::new(MemVault::default()), Arc::new(AtomicUsize::new(0)));
+        let booted = nova_data::testing::boot_temp_with(tag, start);
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+    }
+
+    /// Pump `other`'s machine until `done` says so, on a clock 50x real time so a 30 s redeem retry lands in ~600 ms
+    /// (our node pumps itself on its thread; its answer frames still arrive here on `pump`). At most 10 s real.
+    fn until(m: &mut Machine, what: &str, mut done: impl FnMut(&mut Machine) -> bool) {
+        let mut now = now_ms();
+        for _ in 0..1000 {
+            if done(m) {
+                return;
+            }
+            now += 500;
+            let _ = m.pump(now);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never happened: {what}");
+    }
+
+    /// Pump our node on a clock 50x real time (its pending re-asks wait on machine time, not the thread's now).
+    fn pump_ours(p: &Peers, now: i64) {
+        let _ = p.with(|m| m.pump(now));
+    }
+
+    /// Pump `other` on a thread while the test's main thread awaits an async command; the machine comes back.
+    fn pump_loop(mut m: Machine) -> (Arc<AtomicBool>, std::thread::JoinHandle<Machine>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        let handle = std::thread::spawn(move || {
+            while !s.load(Ordering::Relaxed) {
+                let _ = m.pump(now_ms());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            m
+        });
+        (stop, handle)
+    }
+
+    /// The whole friend flow as the page drives it: our code out, their join in, our one yes, friends both ways.
+    fn befriend(p: &Peers, other: &mut Other, cx: &mut TestAppContext) {
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let code = peers::invite_friend(&api, p, false).expect("make the code");
+        assert_eq!(code.link, format!("sequence://join/{}", code.code));
+        // The redeem waits on our machine answering: pump it (its own thread also runs, but not on this clock).
+        let ours = p.clone();
+        let joined = other
+            .m
+            .redeem_blocking(&code.code, true, now_ms(), move || {
+                let _ = ours.with(|m| m.pump(now_ms()));
+            })
+            .expect("redeem");
+        assert_eq!(joined["reply"], "pending", "{joined}");
+        until(&mut other.m, "their join asks us", |_| !peers::joins(p).is_empty());
+        let j = peers::joins(p).remove(0);
+        assert_eq!(j.name, "Bo");
+        assert_eq!(j.where_, "Friend code");
+        peers::answer_join(p, &j.request, true).expect("accept the join");
+        until(&mut other.m, "both sides friends", |m| {
+            peers::people(p).friends.len() == 1
+                && m.list_friends()["friends"].as_array().is_some_and(|f| f.len() == 1)
+        });
+    }
+
+    /// `other` hosts a chat, invites us, we accept, and `c1` has `text` in its messages.
+    fn invite_and_chat(p: &Peers, other: &mut Other, text: &str) {
+        let now = now_ms();
+        other.m.host_chat("c1", "Editor", None, &[], Mode::Auto, None, now).expect("host");
+        let ours: String = p.with(|m| Ok(m.key().to_hex())).unwrap();
+        other.m.invite_to_chat("c1", &ours, now).expect("invite a friend");
+        until(&mut other.m, "the invitation reaches us", |_| !peers::invitations(p).is_empty());
+        let inv = peers::invitations(p).remove(0);
+        assert_eq!((inv.chat_id.as_str(), inv.title.as_str()), ("c1", "Editor"));
+        peers::answer_invitation(p, "c1", true).expect("accept");
+        until(&mut other.m, "we are in the roster", |_| {
+            peers::members(p, "c1").iter().any(|(_, n)| n == "Max")
+        });
+        peers::send(p, "c1", text, vec![]).expect("send");
+        until(&mut other.m, "the message is on both machines", |m| {
+            peers::messages(p, "c1", 50).iter().any(|m| m.text == text)
+                && m.messages("c1", 50).map(|v| v.iter().any(|m| m["text"] == text)).unwrap_or(false)
+        });
+    }
+
+    #[gpui::test]
+    fn nothing_runs_until_the_notice_is_accepted(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "notice", &net);
+        cx.update(|cx| {
+            assert!(nova_data::peers(cx).is_none(), "no key read, no thread, no socket before the yes");
+        });
+        let p = cx.update(|cx| nova_data::accept_peers(cx).expect("the node starts on the yes"));
+        assert!(peers::consented(&p));
+        cx.update(|cx| {
+            read(cx);
+            let s = state(cx);
+            assert!(s.consent);
+            assert!(s.people.friends.is_empty() && s.chats.is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn a_friend_code_redeemed_ends_in_friends(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "friend", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo"), "Bo");
+        befriend(&p, &mut bo, cx);
+        assert_eq!(peers::people(&p).friends[0].name, "Bo");
+    }
+
+    /// A friend's Message starts the chat that is only the two of you (hosted here under their name, them invited) and
+    /// opens it; Message again opens that same chat and starts no second one; their yes makes them a member of it.
+    #[gpui::test]
+    fn message_starts_one_chat_with_a_friend_and_opens_it_again(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "message", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-message-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let key = bo.m.key().to_hex();
+        let dir = cx.update(|cx| nova_data::data_dir(cx).unwrap());
+        assert!(peers::chats(&dir, &p).is_empty());
+
+        let (nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        let pill = vcx.debug_bounds("friend-message-0").expect("the friend's Message");
+        vcx.simulate_click(pill.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let chat = vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).expect("the chat with Bo exists");
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Channel(crate::chat::peer::key_of(&chat).into()), "and it is open");
+        let chats = peers::chats(&dir, &p);
+        assert_eq!(chats.iter().map(|c| (c.title.as_str(), c.role.as_str())).collect::<Vec<_>>(), [("Bo", "host")]);
+        assert_eq!(peers::invited(&p, &chat).iter().map(|i| (i.name.clone(), i.key.clone())).collect::<Vec<_>>(), [("Bo".to_string(), key.clone())], "Bo is invited, not in");
+
+        // Again, from anywhere: the same chat, never a second one.
+        vcx.update(|w, cx| message(&key, "Bo", w, cx));
+        vcx.run_until_parked();
+        assert_eq!(peers::chats(&dir, &p).len(), 1);
+        assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()));
+
+        until(&mut bo.m, "the invitation reaches Bo", |m| !m.invitations_view().as_array().is_none_or(|i| i.is_empty()));
+        bo.m.accept_invite(&chat, true, None, now_ms()).expect("Bo says yes");
+        until(&mut bo.m, "Bo is in", |_| {
+            pump_ours(&p, now_ms());
+            peers::member_rows(&p, &chat).iter().any(|m| m.key == key)
+        });
+        assert!(peers::invited(&p, &chat).is_empty());
+        assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()), "still the one chat");
+    }
+
+    #[gpui::test]
+    fn joining_with_a_friends_code_runs_the_async_path(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "join", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo2"), "Bo");
+        let made = bo.m.create_invite("friend", None, false, None, now_ms()).expect("their code");
+        let (code, theirs) = (made["code"].as_str().unwrap().to_string(), bo.m.key().to_hex());
+        let Other { m, .. } = bo;
+        let (stop, handle) = pump_loop(m);
+        // The page's Join: the preview, then the join of what it showed (805), each awaited on the seq-shell runtime
+        // while both pumps run. A door joins only its own kind of code, before anything travels.
+        let seen = rt::block_on(peers::preview(p.clone(), code)).expect("the preview");
+        assert_eq!((seen.maker.as_str(), &seen.leads), ("Bo", &Leads::Friend));
+        assert_eq!(seen.key, theirs, "839: the preview carries the maker's key");
+        let device = Preview { leads: Leads::Device { name: "Bo".into(), pair_number: "0".into() }, ..seen.clone() };
+        assert_eq!(rt::block_on(peers::join_with_code(p.clone(), device, false)), Err(peers::A_DEVICE_CODE.to_string()));
+        assert_eq!(rt::block_on(peers::join_with_code(p.clone(), seen.clone(), true)), Err(peers::NOT_A_DEVICE_CODE.to_string()));
+        let r = rt::block_on(peers::join_with_code(p.clone(), seen, false));
+        stop.store(true, Ordering::Relaxed);
+        let mut m = handle.join().expect("the pump thread");
+        assert_eq!(r.expect("answered")["reply"], "pending");
+        let _ = m.pump(now_ms());
+        let req = m.pending_joins().remove(0)["request"].as_str().unwrap().to_string();
+        m.approve_join(&req, true, now_ms()).expect("their yes");
+        let mut now = now_ms();
+        for _ in 0..1000 {
+            if peers::people(&p).friends.len() == 1 {
+                break;
+            }
+            now += 500;
+            pump_ours(&p, now);
+            let _ = m.pump(now_ms());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(peers::people(&p).friends[0].name, "Bo");
+    }
+
+    #[gpui::test]
+    fn an_invitation_opens_a_peer_chat_and_its_messages(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "chat", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo3"), "Bo");
+        befriend(&p, &mut bo, cx);
+        invite_and_chat(&p, &mut bo, "hello from us");
+        // The sidebar's rows and the thread's route agree.
+        let chats = cx.update(|cx| peers::chats(&nova_data::data_dir(cx).unwrap(), &p));
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].title, "Editor");
+        assert_eq!(crate::chat::peer::key_of(&chats[0].chat_id), "peer:c1");
+        assert_eq!(crate::chat::peer::chat_of("peer:c1"), Some("c1"));
+    }
+
+    #[gpui::test]
+    fn the_people_page_lists_the_friend_and_the_chat(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "page", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo4"), "Bo");
+        befriend(&p, &mut bo, cx);
+        invite_and_chat(&p, &mut bo, "hi");
+        let (_nova, vcx) = cx.add_window_view(|_, _| {
+            Nova::new(Route::SettingsPage("people".into()), Chrome::Win)
+        });
+        assert!(vcx.debug_bounds("friend-0").is_some(), "the friend is a row");
+        assert!(vcx.debug_bounds("peer-chat-0").is_some(), "the chat is a row");
+        assert!(vcx.debug_bounds("people-create").is_some(), "the invite button");
+    }
+
+    /// Type `code` in the join field, click Join and draw until `done` (the preview's steps run on the seq-shell runtime
+    /// while `other` pumps on its thread). At most 10 s.
+    fn type_and_join(vcx: &mut gpui::VisualTestContext, code: &str, done: impl Fn(&mut gpui::VisualTestContext) -> bool) {
+        // Add friend (Friends header) opens the sheet; its Find previews the code or the GitHub name's card.
+        let b = vcx.debug_bounds("people-join").expect("the Add friend pill");
+        vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let field = vcx.update(|_, cx| state(cx).field.clone().expect("the sheet's code field"));
+        vcx.update(|_, cx| field.update(cx, |f, cx| f.set_text(code.to_string(), cx)));
+        let b = vcx.debug_bounds("people-join-sheet-ok").expect("the sheet's Join");
+        vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
+        for _ in 0..1000 {
+            vcx.run_until_parked();
+            if done(vcx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("Join never got there");
+    }
+
+    /// Add friend's sheet is the kit's confirm dialog: the title with its close, the person (their avatar, name, and
+    /// @login with the short key), and one Add friend at the card pill's size. Adding someone is never a
+    /// warning, so no caution line (it read as an error).
+    #[gpui::test]
+    fn the_add_friend_sheet_shows_the_person_and_no_caution(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &[], false);
+        vcx.update(|w, cx| sample_github(&format!("@{SAMPLE_LOGIN}"), w, cx));
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| overlays::is_open("people-preview", cx)), "the sheet is open");
+        for sel in ["people-preview-close", "people-preview-avatar", "people-preview-name", "people-preview-login", "people-preview-key", "people-preview-ok"] {
+            assert!(vcx.debug_bounds(sel).is_some(), "{sel}");
+        }
+        let caution: &'static str = Box::leak(format!("people-preview-caution:{STRANGER}").into_boxed_str());
+        assert!(vcx.debug_bounds(caution).is_none(), "no caution line");
+        let (face, name, login, key) = (vcx.debug_bounds("people-preview-avatar").unwrap(), vcx.debug_bounds("people-preview-name").unwrap(), vcx.debug_bounds("people-preview-login").unwrap(), vcx.debug_bounds("people-preview-key").unwrap());
+        assert!(name.left() > face.right(), "the name beside the face");
+        // Contract change, Max on the mono key line under the person: "three different types of text almost, which is
+        // a lot". Two styles: the name, then one secondary line with the @login and the short key; the whole key is
+        // the short key's tooltip.
+        assert!(key.top() == login.top() && key.size.height == login.size.height && key.left() > login.right(), "the short key shares the login's line and role: {login:?} {key:?}");
+        assert!(login.top() >= name.bottom() && key.top() < face.bottom(), "two lines, both beside the face, none under it: {face:?} {key:?}");
+        assert_eq!(short_key("3f2a 9c01 77de 0b4e 51aa c2f0"), "Key 3f2a 9c01", "the short key: its first two groups");
+        let ok = vcx.debug_bounds("people-preview-ok").unwrap();
+        assert_eq!(ok.size.height, gpui::px(nova_kit::controls::card::PILL_H), "the card pill");
+        assert!(ok.size.width >= gpui::px(96.), "at least 96 wide: {ok:?}");
+        vcx.simulate_click(ok.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(!vcx.update(|_, cx| overlays::is_open("people-preview", cx)), "Add friend closes it");
+    }
+
+    /// Add friend with "@login" (friends by GitHub name): their public card on a fake GitHub, its code's preview in the
+    /// sheet, nothing asked of them before the sheet's yes, then one friend ask that waits for theirs. A name with no
+    /// card says one line and opens nothing.
+    #[gpui::test]
+    fn add_friend_by_github_name_asks_and_waits_for_their_yes(cx: &mut TestAppContext) {
+        use nova_data::seq_shell::peers::github_friend::{not_on, Card, FILE};
+        use nova_data::seq_shell::peers::github_link::fake::FakeGitHub;
+        let net = MemNetwork::new();
+        boot(cx, "github-friend", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo-gh"), "Bo");
+        let made = bo.m.create_invite("friend", None, false, None, now_ms()).unwrap();
+        let card = Card { key: bo.m.key().to_hex(), name: "Bo".into(), code: made["code"].as_str().unwrap().into(), expires_at: now_ms() + 3_600_000 };
+        let gh = FakeGitHub::new(&[]);
+        gh.put_public("bo-gh", FILE, &nova_data::serde_json::to_string(&card).unwrap());
+        peers::use_github(Some((Arc::new(gh), String::new())));
+        let Other { m, .. } = bo;
+        let (stop, handle) = pump_loop(m);
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Win));
+        vcx.run_until_parked();
+
+        let toasts = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
+        let missing = not_on("sam-ortiz");
+        type_and_join(vcx, "@sam-ortiz", |vcx| toasts(vcx).iter().any(|t| t.as_ref() == missing));
+        assert!(!vcx.update(|_, cx| overlays::is_open("people-preview", cx)), "no card: no sheet");
+        type_and_join(vcx, "@bo-gh", |vcx| vcx.update(|_, cx| overlays::is_open("people-preview", cx)));
+        stop.store(true, Ordering::Relaxed);
+        let mut m = handle.join().expect("the pump thread");
+        let _ = m.pump(now_ms());
+        assert!(m.pending_joins().is_empty(), "nothing asks Bo before the sheet's yes");
+
+        let (stop, handle) = pump_loop(m);
+        let b = vcx.debug_bounds("people-preview-ok").expect("the sheet's yes");
+        vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
+        for _ in 0..1000 {
+            vcx.run_until_parked();
+            if toasts(vcx).iter().any(|t| t.as_ref() == "Waiting for their yes.") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, Ordering::Relaxed);
+        let mut m = handle.join().expect("the pump thread");
+        let _ = m.pump(now_ms());
+        let asks = m.pending_joins();
+        assert_eq!(asks.len(), 1, "the yes asks: {asks:?}");
+        assert_eq!((asks[0]["kind"].as_str(), asks[0]["name"].as_str()), (Some("friend"), Some("Max")), "a friend ask, the card's code");
+        assert!(peers::people(&p).friends.is_empty(), "not a friend before Bo's yes");
+        peers::use_github(None);
+    }
+
+    /// 805: People's Join shows the code's preview first, in the kit's confirm sheet, and nothing joins before the
+    /// sheet's yes; the yes joins exactly that. A device code is refused in one line pointing to Settings > Devices,
+    /// with no sheet and nothing asked of its maker.
+    #[gpui::test]
+    fn join_previews_the_code_first_and_refuses_a_device_code(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "preview", &net);
+        cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo6"), "Bo");
+        let friend = bo.m.create_invite("friend", None, false, None, now_ms()).unwrap()["code"].as_str().unwrap().to_string();
+        let device = bo.m.create_invite("invitation", Some(nova_data::serde_json::json!({ "into": "device" })), false, None, now_ms()).unwrap();
+        let device = device["code"].as_str().unwrap().to_string();
+        let Other { m, .. } = bo;
+        let (stop, handle) = pump_loop(m);
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Win));
+        vcx.run_until_parked();
+
+        let toasts = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
+        type_and_join(vcx, &device, |vcx| toasts(vcx).iter().any(|t| t.as_ref() == peers::A_DEVICE_CODE));
+        assert!(!vcx.update(|_, cx| overlays::is_open("people-preview", cx)), "a device code opens no preview here");
+        type_and_join(vcx, &friend, |vcx| vcx.update(|_, cx| overlays::is_open("people-preview", cx)));
+        stop.store(true, Ordering::Relaxed);
+        let mut m = handle.join().expect("the pump thread");
+        let _ = m.pump(now_ms());
+        assert!(m.pending_joins().is_empty(), "nothing asks Bo before the sheet's yes, nor for the device code");
+
+        let (stop, handle) = pump_loop(m);
+        let b = vcx.debug_bounds("people-preview-ok").expect("the sheet's Join");
+        vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
+        for _ in 0..1000 {
+            vcx.run_until_parked();
+            if toasts(vcx).iter().any(|t| t.as_ref() == "Waiting for their yes.") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, Ordering::Relaxed);
+        let mut m = handle.join().expect("the pump thread");
+        let _ = m.pump(now_ms());
+        let asks = m.pending_joins();
+        assert_eq!(asks.len(), 1, "the yes joins: {asks:?}");
+        assert_eq!((asks[0]["kind"].as_str(), asks[0]["name"].as_str()), (Some("friend"), Some("Max")), "the friend code the sheet showed");
+    }
+
+    #[gpui::test]
+    fn the_peer_thread_lists_the_chats_messages(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "thread", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let mut bo = other(&net, &std::env::temp_dir().join("nova-people-bo5"), "Bo");
+        befriend(&p, &mut bo, cx);
+        invite_and_chat(&p, &mut bo, "a note Bo should read");
+        let (_nova, vcx) = cx.add_window_view(|_, _| {
+            Nova::new(Route::Channel("peer:c1".into()), Chrome::Win)
+        });
+        assert!(vcx.debug_bounds("peer-msg-0").is_some(), "the message is drawn");
+        assert!(vcx.debug_bounds("peer-chat-send").is_some(), "the composer is drawn");
+        // Bo's reply lands as a peer://message event and the view re-reads.
+        bo.m.send("c1", "read it", &[], None, now_ms()).expect("Bo writes");
+        for _ in 0..1000 {
+            vcx.run_until_parked();
+            let _ = bo.m.pump(now_ms());
+            if vcx.debug_bounds("peer-msg-1").is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("Bo's message never drew");
+    }
+
+    /// Stage what waits (no node) and draw Settings > People at a desktop width.
+    fn people_with<'a>(cx: &'a mut TestAppContext, joins: &[&str], invite: bool) -> &'a mut gpui::VisualTestContext {
+        cx.update(nova_kit::theme::init);
+        cx.update(|cx| {
+            let s = state(cx);
+            (s.read, s.consent) = (true, true);
+            for n in joins {
+                s.joins.push(Join { request: (*n).into(), key: String::new(), name: (*n).into(), fingerprint: "7F3A 91C2 0D5E 66B1".into(), chat: None, where_: "Friend code".into(), at: None });
+            }
+            if invite {
+                s.invitations.push(Invitation { chat_id: "c1".into(), title: "focus room".into(), by_name: "Jordan Lee".into(), by_key: String::new(), expires_at: 0, at: None });
+            }
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        vcx
+    }
+
+    /// 1047: with the peer-chats notice up, at 720 px and at full width, Accept and the two code pills stay inside the
+    /// Friends card (the notice's words wrap instead of pushing Accept past the edge).
+    #[gpui::test]
+    fn the_notice_and_the_code_pills_stay_inside_the_card(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        cx.update(|cx| {
+            let s = state(cx);
+            (s.read, s.consent) = (true, false);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        for w in [nova_kit::units::WINDOW_MIN_W, 1404.] {
+            vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(1064.)));
+            vcx.run_until_parked();
+            // Contract change (open rows, Nov 22): Friends is an open section; its controls stay inside it.
+            let card = vcx.debug_bounds("people-friends").expect("the Friends section");
+            for el in ["people-accept", "people-join", "people-create"] {
+                let b = vcx.debug_bounds(el).unwrap_or_else(|| panic!("{el} drawn at {w}"));
+                assert!(b.right() <= card.right() && b.left() >= card.left(), "{el} at {w} px: {b:?} outside the card {card:?}");
+            }
+            let (text, accept) = (vcx.debug_bounds("people-notice-text").expect("the notice"), vcx.debug_bounds("people-accept").unwrap());
+            assert!(text.right() <= accept.left(), "at {w} px the notice ends before Accept: {text:?} vs {accept:?}");
+            if w < 1000. {
+                assert!(f32::from(text.size.height) > 24., "at {w} px the notice wraps onto more lines (nowrap paints past Accept): {text:?}");
+            }
+            let win = vcx.update(|window, _| window.viewport_size().width);
+            assert!(card.right() <= win, "the card fits the {w} px window");
+        }
+    }
+
+    fn sel(s: String) -> &'static str {
+        Box::leak(s.into_boxed_str())
+    }
+
+    /// People slice 2 (grok-ref section 5): Needs you leads the page; one 56 px row per ask whose title states the whole
+    /// ask, Decline then the filled Accept at the right edge; a click on the row (not its pills) opens the confirm sheet;
+    /// the Invite card is gone.
+    #[gpui::test]
+    fn needs_you_leads_with_one_clear_row_per_ask(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Priya Shah", "Alex Kim", "Sam Ortiz"], true);
+        let needs = vcx.debug_bounds("people-needs").expect("Needs you drawn");
+        let friends = vcx.debug_bounds("people-friends").expect("Friends drawn");
+        assert!(needs.top() < friends.top(), "Needs you is the first section");
+        assert!(vcx.debug_bounds("people-auto-line").is_none() && vcx.debug_bounds("people-create-line").is_none(), "no Invite card on the page");
+        assert_eq!(ANSWERS.last(), Some(&("yes", "Accept", true)), "the last answer is the filled Accept");
+        let mut pills = vec![];
+        for r in ["join-0", "join-1", "join-2", "inv-0"] {
+            let b = vcx.debug_bounds(sel(r.into())).unwrap_or_else(|| panic!("{r} drawn"));
+            assert!((f32::from(b.size.height) - NEEDS_H).abs() <= 1., "{r} is {} tall", f32::from(b.size.height));
+            let (yes, no) = (vcx.debug_bounds(sel(format!("{r}-yes"))).expect("Accept"), vcx.debug_bounds(sel(format!("{r}-no"))).expect("Decline"));
+            assert!(no.right() <= yes.left(), "{r}: Decline before Accept");
+            let edge = f32::from(b.right() - yes.right());
+            assert!((0. ..=16.).contains(&edge), "{r}: Accept {edge} px from the right edge");
+            assert!((f32::from(yes.size.height) - nova_kit::controls::PillSize::Small.height()).abs() <= 1., "{r}: the small row pill");
+            pills.push(yes);
+        }
+        for w in pills.windows(2) {
+            assert!(f32::from(w[1].top() - w[0].bottom()) >= 16., "neighbouring pills breathe");
+        }
+        let title = vcx.debug_bounds("join-0-row-title").expect("the ask");
+        // A pill answers and opens nothing; the row outside the pills opens the confirm sheet.
+        let no = vcx.debug_bounds("join-0-no").unwrap();
+        vcx.simulate_click(no.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(!vcx.update(|_, cx| overlays::is_open("people-ask", cx)), "Decline opens no sheet");
+        vcx.simulate_click(gpui::point(title.left() + gpui::px(4.), title.center().y), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| overlays::is_open("people-ask", cx)), "the row opens the confirm sheet");
+    }
+
+    /// 939: each ask says how long ago it came, at the right of its detail line before the pills; an ask whose record
+    /// carries no time says none.
+    #[gpui::test]
+    fn each_ask_says_how_long_ago_it_came(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Priya Shah", "Alex Kim", "Sam Ortiz"], false);
+        let now = nova_data::now_ms();
+        vcx.update(|w, cx| {
+            let s = state(cx);
+            (s.joins[0].at, s.joins[1].at) = (Some(now - 12 * 60_000 - 30_000), Some(now - 2 * 86_400_000 - 30_000));
+            w.refresh();
+        });
+        vcx.run_until_parked();
+        for (r, age) in [("join-0", "12m"), ("join-1", "2d")] {
+            let a = vcx.debug_bounds(sel(format!("{r}-age:{age}"))).unwrap_or_else(|| panic!("{r} says {age}"));
+            let (detail, no) = (vcx.debug_bounds(sel(format!("{r}-row-detail"))).expect("the detail line"), vcx.debug_bounds(sel(format!("{r}-no"))).expect("Decline"));
+            assert!(f32::from(a.center().y - detail.center().y).abs() <= 1., "{r}: the age sits on the detail line ({a:?} vs {detail:?})");
+            assert!(a.left() > detail.right() && a.right() <= no.left(), "{r}: right of the line, before the pills");
+            let row = vcx.debug_bounds(sel(r.into())).unwrap();
+            assert!((f32::from(row.size.height) - NEEDS_H).abs() <= 1., "{r} stays {NEEDS_H} tall");
+        }
+        assert!(vcx.debug_bounds("join-2-age").is_none(), "no time on the record, no age on the row");
+    }
+
+    /// A friend online reads "Online" once, in the row's right-hand mark; the second line keeps their status and key,
+    /// and says "Offline" only for one away with no status (the mark shows nothing then).
+    #[test]
+    fn a_friend_online_reads_online_once() {
+        let fp = "b166 1103 fcbb f446 d078 c209";
+        let p = |online: bool, status: &str| Person { key: "k".into(), name: "Sam".into(), online, status: status.into(), fingerprint: fp.into() };
+        assert_eq!(person_sub(&p(true, "available")), format!("available, {fp}"));
+        assert_eq!(person_sub(&p(true, "")), fp);
+        assert_eq!(person_sub(&p(false, "")), format!("Offline, {fp}"));
+        assert_eq!(person_sub(&p(false, "Away")), format!("Away, {fp}"));
+        assert_eq!(person_sub(&Person { fingerprint: String::new(), ..p(true, "") }), "");
+    }
+
+    fn alex() -> Person {
+        Person { key: "5e1f0a".into(), name: "Alex Kim".into(), online: false, status: String::new(), fingerprint: "3f2a 9c01 77de 0b4e 51aa c2f0".into() }
+    }
+
+    /// The row's title says the whole ask in plain words; its line says whose key asks, then the labelled short key.
+    /// 839: a friend's key reads as the name saved here whatever name the request carries; a friend's name on another
+    /// key is no friend.
+    #[test]
+    fn the_ask_reads_as_a_sentence() {
+        let friend = alex();
+        let j = Join { request: "r".into(), key: friend.key.clone(), name: "Ana Kim".into(), fingerprint: friend.fingerprint.clone(), chat: None, where_: "Friend code".into(), at: None };
+        let two: Vec<&str> = friend.fingerprint.split(' ').take(2).collect();
+        let key = format!("Key {} \u{2026}", two.join(" "));
+        assert_eq!(join_words(&j, std::slice::from_ref(&friend), &[]), ("Ana Kim wants to be your friend".to_string(), format!("Your friend {}. {key}", friend.name)));
+        let impostor = Join { key: format!("{}00", friend.key), name: friend.name.clone(), ..j.clone() };
+        assert_eq!(join_words(&impostor, std::slice::from_ref(&friend), &[]).1, format!("Not one of your friends. {key}"));
+        assert_eq!(standing("", &[Person { key: String::new(), ..friend }], &[]), ("Not one of your friends".to_string(), true), "no key is no one's");
+        assert_eq!(short("3f2a 9c01"), "3f2a 9c01");
+    }
+
+    /// 839: an invitation's line says whose key sent it. A friend's key reads as the name saved here, whatever name the
+    /// invitation gives; a friend's name on another key, or on no key (saved before the key was kept), is no friend.
+    #[test]
+    fn an_invitation_says_friend_or_not_from_its_key() {
+        let alex = Person { key: "ab12".into(), name: "Alex".into(), online: false, status: String::new(), fingerprint: String::new() };
+        let inv = |by_name: &str, by_key: &str| Invitation { chat_id: "c1".into(), title: "focus room".into(), by_name: by_name.into(), by_key: by_key.into(), expires_at: 0, at: None };
+        let words = |i: &Invitation| invitation_words(i, std::slice::from_ref(&alex), &[]);
+        assert_eq!(words(&inv("Al", "ab12")), ("Al invites you to focus room".to_string(), "Your friend Alex. Peer chat invitation".to_string()));
+        assert_eq!(words(&inv("Alex", "ff00")).1, "Not one of your friends. Peer chat invitation", "a friend's name, another key");
+        assert_eq!(words(&inv("Alex", "")).1, "Not one of your friends. Peer chat invitation", "no key kept");
+        assert_eq!(invitation_words(&inv("Alex", ""), &[Person { key: String::new(), ..alex.clone() }], &[]).1, "Not one of your friends. Peer chat invitation", "no key is no one's");
+    }
+
+    /// Alex is a saved friend; `name` asks to be one from `key` (Alex's fingerprint on screen either way). The row's
+    /// sheet, opened by a click on the row.
+    fn asked<'a>(cx: &'a mut TestAppContext, name: &str, key: String) -> &'a mut gpui::VisualTestContext {
+        let vcx = people_with(cx, &[name], false);
+        vcx.update(|w, cx| {
+            let (s, friend) = (state(cx), alex());
+            (s.joins[0].key, s.joins[0].fingerprint) = (key, friend.fingerprint.clone());
+            s.people.friends = vec![friend];
+            w.refresh();
+        });
+        vcx.run_until_parked();
+        let title = vcx.debug_bounds("join-0-row-title").expect("the ask");
+        vcx.simulate_click(gpui::point(title.left() + gpui::px(4.), title.center().y), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| overlays::is_open("people-ask", cx)), "the row opens its sheet");
+        vcx
+    }
+
+    /// 839: the sheet says whose key asks, from the key: a friend's key reads as the name saved here, not the name
+    /// the request carries, over the whole key under its label.
+    #[gpui::test]
+    fn a_friends_key_reads_as_the_name_saved_here(cx: &mut TestAppContext) {
+        let friend = alex();
+        let vcx = asked(cx, "Sasha", friend.key.clone());
+        assert!(vcx.debug_bounds(sel(format!("people-ask-friend:Your friend {}", friend.name))).is_some(), "the saved name");
+        assert!(vcx.debug_bounds(sel(format!("people-ask-key:Key {}", friend.fingerprint))).is_some(), "the key under its label");
+    }
+
+    /// 839, the impostor: a friend's name on a key that is not that friend's is "Not one of your friends", in the
+    /// kit's caution tone.
+    #[gpui::test]
+    fn a_friends_name_on_another_key_is_not_a_friend(cx: &mut TestAppContext) {
+        let friend = alex();
+        let vcx = asked(cx, &friend.name, format!("{}00", friend.key));
+        assert!(vcx.debug_bounds("people-ask-caution:Not one of your friends").is_some(), "no friend, by the key");
+        assert!(vcx.debug_bounds(sel(format!("people-ask-key:Key {}", friend.fingerprint))).is_some(), "the key under its label");
+        let t = vcx.update(|_, cx| cx.theme().clone());
+        assert!(tone(true, &t) == t.warn && tone(false, &t) != t.warn, "the caution is the kit's warn tone");
+    }
+
+    /// A sheet for `key` (Alex is a saved friend), then Enter: whether it is still open, and how often its action ran.
+    fn enter_on_a_sheet(cx: &mut TestAppContext, key: String) -> (bool, usize) {
+        let vcx = people_with(cx, &[], false);
+        let ran = std::rc::Rc::new(std::cell::Cell::new(0));
+        let n = ran.clone();
+        vcx.update(|w, cx| {
+            let friend = alex();
+            let fingerprint = friend.fingerprint.clone();
+            state(cx).people.friends = vec![friend];
+            who_sheet("people-ask", "Sasha wants to be your friend".into(), &key, &fingerprint, "Accept", move |_, _| n.set(n.get() + 1), w, cx);
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("people-ask-ok").is_some(), "the sheet drew its action");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        (vcx.update(|_, cx| overlays::is_open("people-ask", cx)), ran.get())
+    }
+
+    /// 839: under "Not one of your friends" Enter accepts nothing and the sheet stays; the person clicks the pill.
+    #[gpui::test]
+    fn enter_accepts_nothing_from_a_stranger(cx: &mut TestAppContext) {
+        assert_eq!(enter_on_a_sheet(cx, format!("{}00", alex().key)), (true, 0), "still open, nothing accepted");
+    }
+
+    /// The control: on a friend's sheet Enter accepts, once, and the sheet closes.
+    #[gpui::test]
+    fn enter_accepts_a_friend(cx: &mut TestAppContext) {
+        assert_eq!(enter_on_a_sheet(cx, alex().key), (false, 1));
+    }
+
+    /// 839: a row whose key is no friend's leads its line with the caution in the kit's warn tone, a join and an
+    /// invitation alike; a friend's row and a teammate's have no such part. The row is as tall either way.
+    #[gpui::test]
+    fn a_strangers_row_leads_with_the_caution(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Sasha"], true);
+        let caution = |sel: &str| format!("{sel}-row-detail-lead:Not one of your friends.");
+        let (join, inv) = (sel(caution("join-0")), sel(caution("inv-0")));
+        assert!(vcx.debug_bounds(join).is_some() && vcx.debug_bounds(inv).is_some(), "both strangers' rows say so");
+        let (lead, rest, tall) = (vcx.debug_bounds(join).unwrap(), vcx.debug_bounds("join-0-row-detail").expect("the key"), vcx.debug_bounds("join-0-row").unwrap().size.height);
+        assert!(lead.right() <= rest.left() && lead.top() == rest.top(), "the caution, then the key, on one line");
+        for (friends, mates) in [(vec![alex()], vec![]), (vec![], vec![alex()])] {
+            vcx.update(|w, cx| {
+                let s = state(cx);
+                (s.joins[0].key, s.invitations[0].by_key) = (alex().key, alex().key);
+                (s.people.friends, s.people.teammates) = (friends, mates);
+                w.refresh();
+            });
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds(join).is_none() && vcx.debug_bounds(inv).is_none(), "a known key has no caution");
+            assert_eq!(vcx.debug_bounds("join-0-row").unwrap().size.height, tall, "the row keeps its height");
+        }
+    }
+
+    /// Bo, a friend, invites us into a chat he hosts (a real node on each side); with `stranger` we then remove him
+    /// from our friends, and the invitation still waits. The invitation's row on People, its sheet opened by a click on
+    /// the row, then Enter: whether the sheet is still open, the invitations still waiting, and where the app is.
+    fn enter_on_an_invitation(cx: &mut TestAppContext, tag: &str, stranger: bool) -> (bool, usize, Route) {
+        let net = MemNetwork::new();
+        boot(cx, tag, &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-{tag}-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let (now, ours) = (now_ms(), p.with(|m| Ok(m.key().to_hex())).unwrap());
+        bo.m.host_chat("c1", "Editor", None, &[], Mode::Auto, None, now).expect("host");
+        bo.m.invite_to_chat("c1", &ours, now).expect("invite");
+        until(&mut bo.m, "the invitation reaches us", |_| !peers::invitations(&p).is_empty());
+        let (key, fingerprint) = (bo.m.key().to_hex(), bo.m.key().fingerprint());
+        assert_eq!(peers::invitations(&p)[0].by_key, key, "the invitation carries the inviter's key");
+        if stranger {
+            assert_eq!(peers::unfriend(&p, &key), Ok(true));
+        }
+        let (nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        let title = vcx.debug_bounds("inv-0-row-title").expect("the invitation's row");
+        vcx.simulate_click(gpui::point(title.left() + gpui::px(4.), title.center().y), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| overlays::is_open("people-ask", cx)), "the row opens its sheet");
+        let who = if stranger { "people-ask-caution:Not one of your friends" } else { "people-ask-friend:Your friend Bo" };
+        assert!(vcx.debug_bounds(who).is_some(), "the friend-or-not sheet says whose key invites");
+        assert!(vcx.debug_bounds(sel(format!("people-ask-key:Key {fingerprint}"))).is_some(), "the inviter's key under its label");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        (vcx.update(|_, cx| overlays::is_open("people-ask", cx)), peers::invitations(&p).len(), nova.read_with(vcx, |v, _| v.route.clone()))
+    }
+
+    /// 839: a stranger's invitation opens the friend-or-not sheet under the caution, and Enter accepts nothing: the
+    /// sheet stays, the invitation still waits and the app stays on People.
+    #[gpui::test]
+    fn enter_accepts_no_invitation_from_a_stranger(cx: &mut TestAppContext) {
+        // Contract change (ui-w20): People is a page of its own, so the app stays on that page.
+        assert_eq!(enter_on_an_invitation(cx, "inv-stranger", true), (true, 1, Route::Page("people".into())));
+    }
+
+    /// The control: a friend's invitation accepts on Enter, and the app opens the chat.
+    #[gpui::test]
+    fn enter_accepts_a_friends_invitation(cx: &mut TestAppContext) {
+        assert_eq!(enter_on_an_invitation(cx, "inv-friend", false), (false, 0, Route::Channel("peer:c1".into())));
+    }
+
+    /// 839: a stranger's row answers with two quiet pills (Accept is no default); a friend's and a teammate's Accept
+    /// stays the filled pill. Decline is quiet either way.
+    #[gpui::test]
+    fn a_strangers_accept_is_the_quiet_pill(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Sasha"], true);
+        let drawn = |vcx: &mut gpui::VisualTestContext, s: &str| vcx.debug_bounds(sel(s.into())).is_some();
+        for r in ["join-0", "inv-0"] {
+            assert!(drawn(vcx, &format!("{r}-yes:quiet")) && !drawn(vcx, &format!("{r}-yes:filled")), "{r}: a stranger's Accept is quiet");
+            assert!(drawn(vcx, &format!("{r}-no:quiet")), "{r}: Decline is quiet");
+        }
+        for (friends, mates) in [(vec![alex()], vec![]), (vec![], vec![alex()])] {
+            vcx.update(|w, cx| {
+                let s = state(cx);
+                (s.joins[0].key, s.invitations[0].by_key) = (alex().key, alex().key);
+                (s.people.friends, s.people.teammates) = (friends, mates);
+                w.refresh();
+            });
+            vcx.run_until_parked();
+            for r in ["join-0", "inv-0"] {
+                assert!(drawn(vcx, &format!("{r}-yes:filled")) && !drawn(vcx, &format!("{r}-yes:quiet")), "{r}: a known key's Accept is filled");
+                assert!(drawn(vcx, &format!("{r}-no:quiet")), "{r}: Decline is quiet");
+            }
+        }
+    }
+
+    /// 839: a teammate's key is no stranger's: "In your workspace: <name>" with no caution, from the key and never
+    /// from the name; a saved friend's name wins when the key is both.
+    #[test]
+    fn a_teammates_key_reads_as_in_your_workspace() {
+        let mate = alex();
+        assert_eq!(standing(&mate.key, &[], std::slice::from_ref(&mate)), ("In your workspace: Alex Kim".to_string(), false));
+        assert_eq!(standing(&format!("{}00", mate.key), &[], std::slice::from_ref(&mate)), ("Not one of your friends".to_string(), true), "a teammate's name on another key");
+        assert!(standing("", &[], &[Person { key: String::new(), ..mate.clone() }]).1, "no key is no one's");
+        assert_eq!(standing(&mate.key, &[Person { name: "Al".into(), ..mate.clone() }], std::slice::from_ref(&mate)).0, "Your friend Al");
+        let inv = Invitation { chat_id: "c1".into(), title: "focus room".into(), by_name: "Anyone".into(), by_key: mate.key.clone(), expires_at: 0, at: None };
+        assert_eq!(invitation_words(&inv, &[], std::slice::from_ref(&mate)).1, "In your workspace: Alex Kim. Peer chat invitation");
+    }
+
+    /// With nothing waiting, Needs you is not drawn at all.
+    #[gpui::test]
+    fn needs_you_is_absent_when_nothing_waits(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &[], false);
+        assert!(vcx.debug_bounds("people-friends").is_some(), "the page drew");
+        assert!(vcx.debug_bounds("people-needs").is_none(), "no Needs you while nothing waits");
+        assert!(vcx.debug_bounds("join-0").is_none() && vcx.debug_bounds("inv-0").is_none());
+    }
+
+    /// Create a code and Add friend are 28 px pills in the Friends header (48 px), and each opens its sheet;
+    /// Auto-accept lives in the create-code sheet.
+    #[gpui::test]
+    fn codes_sit_in_the_friends_header(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &[], false);
+        let friends = vcx.debug_bounds("people-friends").expect("Friends drawn");
+        for id in ["people-join", "people-create"] {
+            let b = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id} drawn"));
+            assert!(b.top() >= friends.top() && b.bottom() <= friends.top() + gpui::px(48.), "{id} sits in the Friends header");
+            assert!((f32::from(b.size.height) - nova_kit::controls::PillSize::Small.height()).abs() <= 1., "{id} is the small pill");
+        }
+        let (join, create) = (vcx.debug_bounds("people-join").unwrap(), vcx.debug_bounds("people-create").unwrap());
+        assert!(join.right() <= create.left(), "Add friend, then Create a code");
+        vcx.simulate_click(create.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| overlays::is_open("people-create-sheet", cx)), "Create a code opens its sheet");
+        assert!(vcx.debug_bounds("people-auto-line").is_some(), "Auto-accept is in the sheet");
+    }
+
+    /// 839 item 4: at the 720 px minimum window the page reflows instead of scrolling sideways. The header's two code
+    /// pills, each ask's age and pills and the friend's row lie inside the column and the window, no two of a group
+    /// overlap, and the answers sit under the ask's two lines, which keep the row's width.
+    #[gpui::test]
+    fn people_fits_at_720(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Priya Shah", "Alex Kim"], true);
+        let now = nova_data::now_ms();
+        vcx.update(|_, cx| {
+            let s = state(cx);
+            (s.joins[0].at, s.joins[1].at, s.invitations[0].at) = (Some(now - 12 * 60_000 - 30_000), Some(now - 2 * 86_400_000 - 30_000), Some(now - 5 * 60_000 - 30_000));
+            s.people.friends = vec![alex()];
+        });
+        vcx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_MIN_W), gpui::px(1064.)));
+        vcx.run_until_parked();
+        let column = vcx.debug_bounds("settings-column").expect("the page's column");
+        assert!(f32::from(column.right()) <= nova_kit::units::WINDOW_MIN_W, "the column ends inside the window: {column:?}");
+        let mut groups: Vec<Vec<&'static str>> = vec![vec!["people-join", "people-create"], vec!["friend-0"]];
+        for (r, age) in [("join-0", "12m"), ("join-1", "2d"), ("inv-0", "5m")] {
+            groups.push(vec![sel(format!("{r}-row-title")), sel(format!("{r}-row-detail")), sel(format!("{r}-age:{age}")), sel(format!("{r}-no")), sel(format!("{r}-yes"))]);
+            let (detail, no, row) = (vcx.debug_bounds(sel(format!("{r}-row-detail"))).unwrap(), vcx.debug_bounds(sel(format!("{r}-no"))).unwrap(), vcx.debug_bounds(sel(r.into())).unwrap());
+            assert!(no.top() >= detail.bottom(), "{r}: the pills sit under the two lines ({no:?} vs {detail:?})");
+            assert!(no.bottom() <= row.bottom(), "{r}: the pills are inside their row");
+        }
+        for g in &groups {
+            let b: Vec<_> = g.iter().map(|id| vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id} drawn"))).collect();
+            for (i, (id, x)) in g.iter().zip(&b).enumerate() {
+                assert!(x.size.width > gpui::px(0.) && x.left() >= column.left() && x.right() <= column.right(), "{id} lies inside the column: {x:?} in {column:?}");
+                for (other, y) in g.iter().zip(&b).skip(i + 1) {
+                    assert!(!x.intersects(y), "{id} and {other} overlap: {x:?} {y:?}");
+                }
+            }
+        }
+    }
+    /// The Relay section on the person's data: Save stores a good URL and says why for a bad one, leaving the stored
+    /// URL as it was.
+    #[gpui::test]
+    fn the_relay_url_saves_and_a_bad_one_is_refused(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("relay-url");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        let api = vcx.update(|_, cx| nova_data::api(cx).unwrap());
+        assert_eq!(api.relay_url().unwrap(), None);
+        let click = |vcx: &mut gpui::VisualTestContext, id: &'static str| {
+            let b = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id} drawn"));
+            vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
+            vcx.run_until_parked();
+        };
+        let field = vcx.update(|_, cx| relay(cx).url);
+        vcx.update(|_, cx| field.update(cx, |f, cx| f.set_text("https://relay.example.com", cx)));
+        click(vcx, "relay-save");
+        assert_eq!(api.relay_url().unwrap().as_deref(), Some("https://relay.example.com"));
+        vcx.update(|_, cx| field.update(cx, |f, cx| f.set_text("http://example.com", cx)));
+        click(vcx, "relay-save");
+        assert_eq!(api.relay_url().unwrap().as_deref(), Some("https://relay.example.com"), "http off this computer is refused");
+        let toasts = vcx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts_with_details());
+        assert!(toasts.iter().any(|t| t.contains("Could not save")), "{toasts:?}");
+    }
+}

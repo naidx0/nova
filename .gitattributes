@@ -1,0 +1,77 @@
+# Default: every file is text, stored LF and checked out LF on every platform.
+# Later lines win per attribute; binary payloads and Windows-only scripts are
+# excepted below, and native/scenes/fixtures/.gitattributes keeps its -text rule.
+* text=auto eol=lf
+
+# Windows-only scripts: LF in the repository, CRLF in the working tree.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary payloads: never normalize or diff as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.bmp binary
+*.webp binary
+*.avif binary
+*.heic binary
+*.tif binary
+*.tiff binary
+*.ico binary
+*.icns binary
+*.mp3 binary
+*.mp4 binary
+*.m4a binary
+*.mov binary
+*.webm binary
+*.wav binary
+*.ogg binary
+*.flac binary
+*.aac binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.bz2 binary
+*.xz binary
+*.7z binary
+*.rar binary
+*.jar binary
+*.war binary
+*.apk binary
+*.wasm binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.a binary
+*.o binary
+*.obj binary
+*.lib binary
+*.node binary
+*.pyc binary
+*.pyo binary
+*.class binary
+*.sqlite binary
+*.sqlite3 binary
+*.psd binary
+*.ai binary
+*.eps binary
+*.sketch binary
+*.fig binary
+
+# Fixture scripts run directly on Linux/macOS: keep LF and the exec bit.
+# Windows checkouts with core.autocrlf=true otherwise write CRLF shebangs (#!/usr/bin/env python3\r).
+tests/fixtures/fake-agent eol=lf
+tests/fixtures/fake-bins/* eol=lf
+tests/fixtures/fake-bins/*.cmd eol=crlf
+tests/fixtures/fake-agent.cmd eol=crlf
+*.sh eol=lf
+*.rs text eol=lf

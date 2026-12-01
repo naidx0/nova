@@ -1,0 +1,1629 @@
+//! The memory operation log (MEMORY-SYNC S5, no network). Every change to a note appends one operation in the same
+//! transaction as the change and its history row: the note's uid, this device's gap-free `seq`, a hybrid logical clock,
+//! the hash of the device's previous operation, and the note after the change with every place named by a portable id
+//! (a workspace's, chat's or Pilot's uid, a project's git remote). Folding a set of operations in (hlc, device) order
+//! gives the same tables on every device whatever order they arrived in ([`rebuild`]). A note kept on this device only
+//! logs to the `local` chain, which is never offered to another device.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+/// The chain of notes that never leave this device.
+const LOCAL: &str = "local";
+const HEAD_DOMAIN: &str = "seq-sync/v1/head\n";
+const PURGES: &str = "kind IN ('purged','erase')";
+
+/// One change to one note, as devices exchange it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemOp {
+    pub device: String,
+    pub seq: i64,
+    /// Milliseconds since 1970 shifted left 16 bits, plus a counter: later than every operation this device had seen.
+    pub hlc: i64,
+    pub uid: String,
+    /// The history op it records (create, edit, delete, restore, supersede, review, purged), touch (pin, topic or
+    /// aliases, no history row) or erase (a removed bot's note, history and all).
+    pub kind: String,
+    /// The hash of the text version it was made from (the note's newest create or edit); two edits of one parent are
+    /// a conflict ([`Store::mem_conflicts`]).
+    pub parent: String,
+    /// The note after the change in portable ids (JSON); cut to its history fields once the note is purged.
+    pub body: String,
+    pub body_hash: String,
+    pub prev_hash: String,
+    pub hash: String,
+}
+
+/// The newest operation of one device: what it signs when it sends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Head {
+    pub device: String,
+    pub seq: i64,
+    pub hash: String,
+}
+
+/// What [`Store::mem_provenance`] found for one note: its newest operation and whether the log proves the text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Provenance {
+    pub id: i64,
+    pub uid: String,
+    /// `verified`, `altered`, `broken` or `unlogged`.
+    pub state: &'static str,
+    /// Who wrote the newest version, and when (unix seconds).
+    pub by: String,
+    pub at: i64,
+    /// The harness's source tag (`run:<id>` for a Pilot's run note; empty for a person's own).
+    pub source: String,
+    /// The device chain and position of the newest operation, and its hash.
+    pub device: String,
+    pub seq: i64,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedHead {
+    pub head: Head,
+    /// The signer's ed25519 public key in hex: the machine key seq-vault keeps.
+    pub key: String,
+    pub sig: String,
+}
+
+impl Head {
+    fn message(&self) -> Vec<u8> {
+        format!("{HEAD_DOMAIN}{}\n{}\n{}", self.device, self.seq, self.hash).into_bytes()
+    }
+
+    /// Signed by this machine's key: `key` is its public half in hex, `sign` its signer (`seq_peer::id::Identity::sign`).
+    pub fn sign(self, key: &str, sign: impl FnOnce(&[u8]) -> [u8; 64]) -> SignedHead {
+        let sig = sign(&self.message())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        SignedHead {
+            head: self,
+            key: key.into(),
+            sig,
+        }
+    }
+}
+
+impl SignedHead {
+    /// Refuse a head signed by a key that is not `known` (a member of the device circle) or whose signature `check`
+    /// (`seq_peer::id::verify`) does not accept over this head.
+    pub fn verify(
+        &self,
+        known: impl Fn(&str) -> bool,
+        check: impl Fn(&str, &[u8], &[u8; 64]) -> bool,
+    ) -> Result<(), String> {
+        if !known(&self.key) {
+            return Err(format!(
+                "The head of device {} is signed by a key outside the circle.",
+                self.head.device
+            ));
+        }
+        match sig64(&self.sig) {
+            Some(sig) if check(&self.key, &self.head.message(), &sig) => Ok(()),
+            _ => Err(format!(
+                "The head of device {} does not match its signature.",
+                self.head.device
+            )),
+        }
+    }
+}
+
+/// A signature in hex, as [`Head::sign`] writes it; `None` when it is not 64 bytes of hex.
+pub(super) fn sig64(hex: &str) -> Option<[u8; 64]> {
+    (hex.len() == 128 && hex.is_ascii())
+        .then(|| {
+            (0..64)
+                .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+                .collect::<Option<Vec<u8>>>()
+        })
+        .flatten()
+        .and_then(|v| v.try_into().ok())
+}
+
+/// The note in an operation; every field defaults, so a purged note's cut body still reads.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Body {
+    owner_kind: String,
+    owner: String,
+    layer: String,
+    key: String,
+    home: Option<String>,
+    text: String,
+    kind: String,
+    source: String,
+    pinned: bool,
+    version: i64,
+    created_at: i64,
+    updated_at: i64,
+    valid_until: Option<i64>,
+    deleted_at: Option<i64>,
+    superseded_by: Option<String>,
+    reviewed: bool,
+    topic: String,
+    aliases: String,
+    origin: Origin,
+    local_only: bool,
+    by: String,
+    at: i64,
+    erase: bool,
+}
+
+/// A project folder's portable key: its git remote (host and path, no credentials, scheme, port or `.git`) and the path
+/// inside the repository after `#`, or with no remote a hash of the folder path (never the path itself).
+pub fn project_key(folder: &str) -> String {
+    let norm = |s: &str| {
+        s.trim()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
+    let path = std::path::Path::new(folder.trim());
+    for dir in path.ancestors() {
+        let dot = dir.join(".git");
+        let config = match std::fs::read_to_string(&dot) {
+            Ok(f) => {
+                let git = dir.join(f.trim().trim_start_matches("gitdir:").trim());
+                match std::fs::read_to_string(git.join("commondir")) {
+                    Ok(common) => git.join(common.trim()).join("config"),
+                    Err(_) => git.join("config"),
+                }
+            }
+            Err(_) if dot.is_dir() => dot.join("config"),
+            Err(_) => continue,
+        };
+        let text = std::fs::read_to_string(config).unwrap_or_default();
+        let mut origin = false;
+        let mut urls = vec![];
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                origin = line == "[remote \"origin\"]";
+            } else if let Some(u) = line.strip_prefix("url").map(str::trim_start) {
+                if let Some(u) = u.strip_prefix('=') {
+                    urls.push((!origin, u.trim().to_string()));
+                }
+            }
+        }
+        crate::sort::by_key(&mut urls, |u| u.0);
+        let Some(remote) = urls.first().and_then(|(_, u)| remote(u)) else {
+            break;
+        };
+        let inner = norm(&path.strip_prefix(dir).unwrap_or(path).to_string_lossy());
+        return match inner.is_empty() {
+            true => format!("git:{remote}"),
+            false => format!("git:{remote}#{inner}"),
+        };
+    }
+    format!(
+        "path:{}",
+        &crate::proof::sha256_hex(norm(folder).as_bytes())[..32]
+    )
+}
+
+/// `https://user@Host:443/Owner/Repo.git` and `git@host:owner/repo` alike as `host/owner/repo`.
+fn remote(url: &str) -> Option<String> {
+    let rest = match url.split_once("://") {
+        Some((_, r)) => r.to_string(),
+        None => url.replacen(':', "/", 1),
+    };
+    let (host, path) = rest.split_once('/')?;
+    let host = host.rsplit('@').next()?.split(':').next()?;
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}").to_lowercase())
+}
+
+/// The portable id of a local workspace, chat or Pilot (made on first use) or of a project's layer key.
+fn uid_of(c: &rusqlite::Connection, kind: &str, local: &str) -> rusqlite::Result<String> {
+    let get = || {
+        c.query_row(
+            "SELECT uid FROM sync_uids WHERE kind=?1 AND local=?2",
+            [kind, local],
+            |r| r.get(0),
+        )
+        .optional()
+    };
+    if let Some(u) = get()? {
+        return Ok(u);
+    }
+    let key = (kind == "project").then(|| project_key(local.trim_start_matches("project:")));
+    c.execute(
+        "INSERT INTO sync_uids(kind,local,uid) VALUES(?1,?2,IFNULL(?3,lower(hex(randomblob(16)))))",
+        params![kind, local, key],
+    )?;
+    get().map(Option::unwrap_or_default)
+}
+
+/// The local id a portable one names here; one this device does not know stays as it came.
+fn local_of(c: &rusqlite::Connection, kind: &str, uid: &str) -> rusqlite::Result<String> {
+    Ok(c.query_row(
+        "SELECT local FROM sync_uids WHERE kind=?1 AND uid=?2 ORDER BY local LIMIT 1",
+        [kind, uid],
+        |r| r.get(0),
+    )
+    .optional()?
+    .unwrap_or_else(|| uid.to_string()))
+}
+
+/// A chat message's portable body (`msg` ops): its thread's uid, the title and agent a first sighting materializes
+/// the thread with, then role, kind, text and time. Threads carry no op of their own yet; renames stay local.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct MsgBody {
+    thread: String,
+    title: String,
+    agent: String,
+    role: String,
+    kind: String,
+    body: String,
+    created_at: i64,
+}
+
+/// Record one message's `msg` operation inside the caller's transaction: a uid on the row (minted once) and the op,
+/// so the log carries this device's chats to the person's other computers as an append-only union (S10).
+pub(crate) fn msg_logged(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE messages SET uid=lower(hex(randomblob(16))) WHERE id=?1 AND (uid IS NULL OR uid='')",
+        [id],
+    )?;
+    let (uid, tid, role, kind, body, at): (String, i64, String, String, String, i64) = c
+        .query_row(
+            "SELECT uid, thread_id, role, kind, body, created_at FROM messages WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
+    let (title, agent): (String, String) = c
+        .query_row("SELECT title, agent FROM threads WHERE id=?1", [tid], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap_or_default();
+    append(
+        c,
+        &uid,
+        false,
+        "msg",
+        crate::json_to_string(&MsgBody {
+            thread: uid_of(c, "thread", &tid.to_string())?,
+            title,
+            agent,
+            role,
+            kind,
+            body,
+            created_at: at,
+        })
+        .unwrap_or_default(),
+    )
+}
+
+/// A `msg` operation for every message the log does not carry yet, oldest first: rows written before the log, or
+/// since this device's last offer, join its chain inside the caller's transaction. A store mid-migration runs this
+/// before version 46 adds the column; those rows join at the first offer instead.
+pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    if !c
+        .prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='uid'")?
+        .exists([])?
+    {
+        return Ok(());
+    }
+    // An imported thread's messages are read-only ([`crate::store::READ_ONLY`]): they keep uid NULL, so the
+    // sweep names only threads made here (a store older than `threads.imported` has none).
+    let sql = if c
+        .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='imported'")?
+        .exists([])?
+    {
+        "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL"
+    } else {
+        "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')"
+    };
+    // A reply still streaming (its thread's trailing text events) waits for the fold that joins it into one row
+    // ([`crate::store::Store`]'s `coalesce_reply`, run before the event that ends it): the log is append-only, so a
+    // piece logged and then folded away would come back on the next replay, glued after a later turn (P0, Nov 23 2026).
+    let sql = format!(
+        "{sql} AND NOT (m.role='agent' AND m.kind='text' AND json_valid(m.body) AND json_extract(m.body,'$.type')='text'
+         AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=m.thread_id
+                            AND NOT (x.role='agent' AND x.kind='text')),0)) ORDER BY m.id"
+    );
+    let ids: Vec<i64> = c
+        .prepare(&sql)?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        msg_logged(c, id)?;
+    }
+    Ok(())
+}
+
+/// The local thread id a `msg` body's thread names; a thread first seen here materializes with the title and agent
+/// its message carried, mapped to the uid so its later messages find it. A mapping whose row is gone is remade.
+fn thread_of(c: &rusqlite::Connection, m: &MsgBody) -> rusqlite::Result<i64> {
+    if let Ok(id) = local_of(c, "thread", &m.thread)?.parse::<i64>() {
+        let live = c
+            .prepare_cached("SELECT 1 FROM threads WHERE id=?1")?
+            .exists([id])?;
+        if live {
+            return Ok(id);
+        }
+        c.execute(
+            "DELETE FROM sync_uids WHERE kind='thread' AND uid=?1",
+            [&m.thread],
+        )?;
+    }
+    c.execute(
+        "INSERT INTO threads(title,agent,created_at,updated_at) VALUES(?1,?2,?3,?3)",
+        params![m.title, m.agent, m.created_at],
+    )?;
+    let id = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO sync_uids(kind,local,uid) VALUES('thread',?1,?2)",
+        params![id.to_string(), m.thread],
+    )?;
+    Ok(id)
+}
+
+/// The settings documents the log carries (`pref` ops), each with the fields one may hold: the person's
+/// preferences, not the machine's. Every `settings.main` key is classified portable or machine-bound
+/// ([`LOCAL_KEYS`]; a test keeps the split total over `settings::KEYS`). Everything else stays on this machine:
+/// `settings.setup` progress, `settings.workspace.<id>` overrides (the id is a local slug, workspaces do not
+/// sync yet), `sandboxes`, `pilots.defaults` and every other `app_kv` row — credentials, local paths, provider
+/// secrets and machine-bound values never enter the log.
+pub(crate) const SYNCED: [(&str, &[&str]); 3] = [
+    ("settings.main", &SYNCED_MAIN),
+    ("settings.notify", &NOTIFY_FIELDS),
+    ("settings.privacy", &PRIVACY_FIELDS),
+];
+
+/// Every `settings.main` key the log carries.
+const SYNCED_MAIN: [&str; 15] = [
+    "theme",
+    "accent",
+    "text_size",
+    "compact_sidebar",
+    "show_marks",
+    "restore_last",
+    "language",
+    "shortcuts",
+    "default_pilot",
+    "default_model",
+    "permission",
+    "daily_spend_limit",
+    "tools_enabled",
+    "confirm_thread_delete",
+    "confirm_thread_archive",
+];
+/// `settings.main` keys that name this machine: stripped from a patch before it is logged, and a remote operation
+/// can never touch them (not in `SYNCED_MAIN`, not writable by any op).
+pub(crate) const LOCAL_KEYS: [&str; 9] = [
+    "sandbox",
+    "source_control_hosts",
+    "commit_writing",
+    "writing_instructions",
+    "source_control_extra_hosts",
+    "local_runs",
+    "devices_enabled",
+    "worktrees_from_origin",
+    "worktree_branch_prefix",
+];
+const NOTIFY_FIELDS: [&str; 3] = ["routes", "digest", "quiet"];
+const PRIVACY_FIELDS: [&str; 4] = [
+    "delete_after_days",
+    "require_touch_id",
+    "crash_reports",
+    "usage_stats",
+];
+
+/// A settings change's portable body (`pref` ops): the `app_kv` document it patches and the patch the write
+/// applied; a null `patch` drops the document's synced fields (a reset), this machine's own keep it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PrefBody {
+    key: String,
+    patch: serde_json::Value,
+}
+
+/// Record one settings write inside the caller's transaction: the patch applied, minus the fields that name this
+/// machine. A write to a document the log does not carry, or a patch with nothing portable left, logs nothing.
+pub(crate) fn pref_logged(
+    c: &rusqlite::Connection,
+    key: &str,
+    patch: &serde_json::Value,
+) -> rusqlite::Result<()> {
+    if SYNCED.iter().all(|(k, _)| *k != key) {
+        return Ok(());
+    }
+    let patch = match patch {
+        serde_json::Value::Object(p) => {
+            let p: serde_json::Map<String, serde_json::Value> = p
+                .iter()
+                .filter(|(k, _)| !LOCAL_KEYS.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if p.is_empty() {
+                return Ok(());
+            }
+            serde_json::Value::Object(p)
+        }
+        p => p.clone(),
+    };
+    append(
+        c,
+        &uid_of(c, "pref", key)?,
+        false,
+        "pref",
+        crate::json_to_string(&PrefBody {
+            key: key.into(),
+            patch,
+        })
+        .unwrap_or_default(),
+    )
+}
+
+/// A `pref` operation for every synced document this store holds but the log does not carry yet — written before
+/// the log or imported — its current fields as the patch (the machine's own stripped). Like [`msg_pending`],
+/// inside the caller's transaction.
+pub(crate) fn pref_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    for (key, _) in SYNCED {
+        let logged = c
+            .prepare_cached(
+                "SELECT 1 FROM mem_ops WHERE uid=(SELECT uid FROM sync_uids WHERE kind='pref' AND local=?1)",
+            )?
+            .exists([key])?;
+        let doc: serde_json::Value = c
+            .query_row("SELECT value FROM app_kv WHERE key=?1", [key], |r| r.get(0))
+            .optional()?
+            .and_then(|v: String| crate::json_from_str(&v).ok())
+            .unwrap_or_default();
+        if !logged && doc.is_object() {
+            pref_logged(c, key, &doc)?;
+        }
+    }
+    Ok(())
+}
+
+/// What `app_kv` holds for `key` as a settings document (a JSON object; anything else reads as nothing).
+fn stored_doc(
+    c: &rusqlite::Connection,
+    key: &str,
+) -> rusqlite::Result<serde_json::Map<String, serde_json::Value>> {
+    Ok(
+        c.query_row("SELECT value FROM app_kv WHERE key=?1", [key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .and_then(|v| crate::json_from_str(&v).ok())
+        .unwrap_or_default(),
+    )
+}
+
+pub(super) fn device(c: &rusqlite::Connection) -> rusqlite::Result<String> {
+    c.execute(
+        "INSERT OR IGNORE INTO app_kv(key,value) VALUES('sync.device',lower(hex(randomblob(16))))",
+        [],
+    )?;
+    c.query_row(
+        "SELECT value FROM app_kv WHERE key='sync.device'",
+        [],
+        |r| r.get(0),
+    )
+}
+
+pub(super) fn op_hash(o: &MemOp) -> String {
+    let h = format!(
+        "seq-sync/v1/op\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        o.device, o.seq, o.hlc, o.uid, o.kind, o.parent, o.body_hash, o.prev_hash
+    );
+    crate::proof::sha256_hex(h.as_bytes())
+}
+
+/// The kind a Pilot's portable id is stored and synced under. It is protocol and stored data (the uid table, op bodies
+/// other devices hold), not a display word: it stays `captain` through the Captain -> Pilot rename.
+pub(crate) const PILOT_KIND: &str = "captain";
+
+/// A Pilot's portable body (`pilot` ops): its id and profile; no profile, it was removed. The last write of an id wins.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PilotBody {
+    id: String,
+    profile: Option<serde_json::Value>,
+}
+
+/// The profile fields that name this machine (where its runs go, the computer a stand-in runs on): never logged, and
+/// this machine's own stay when another computer's write lands.
+const PILOT_LOCAL: [&str; 2] = ["sandbox", "device"];
+
+/// Record one Pilot write (`Some`) or removal (`None`), like [`pref_logged`]. A device stand-in, a Pilot that runs on
+/// another computer, stays on this one.
+pub(crate) fn pilot_logged(
+    c: &rusqlite::Connection,
+    id: &str,
+    t: Option<&crate::teammates::Teammate>,
+) -> rusqlite::Result<()> {
+    let profile = match t {
+        Some(t) if t.device.is_some() => return Ok(()),
+        Some(t) => match serde_json::to_value(t) {
+            Ok(serde_json::Value::Object(mut p)) => {
+                p.retain(|k, _| !PILOT_LOCAL.contains(&k.as_str()));
+                Some(serde_json::Value::Object(p))
+            }
+            _ => return Ok(()),
+        },
+        None => None,
+    };
+    append(
+        c,
+        &uid_of(c, PILOT_KIND, id)?,
+        false,
+        "pilot",
+        crate::json_to_string(&PilotBody {
+            id: id.into(),
+            profile,
+        })
+        .unwrap_or_default(),
+    )
+}
+
+/// A `pilot` operation for every Pilot stored before the log, or by a migration, that it does not carry yet; like
+/// [`pref_pending`].
+pub(crate) fn pilot_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let rows: Vec<String> = c
+        .prepare_cached("SELECT profile FROM teammates")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for t in rows
+        .iter()
+        .filter_map(|j| crate::json_from_str::<crate::teammates::Teammate>(j).ok())
+    {
+        let logged = c
+            .prepare_cached(
+                "SELECT 1 FROM mem_ops WHERE kind='pilot' AND uid=(SELECT uid FROM sync_uids WHERE kind=?1 AND local=?2)",
+            )?
+            .exists([PILOT_KIND, &t.id])?;
+        if !logged {
+            pilot_logged(c, &t.id, Some(&t))?;
+        }
+    }
+    Ok(())
+}
+
+/// One `pilot` operation onto the teammates table. Only the newest of its uid lands, so a replay never brings back an
+/// old profile or lets go of a DM again; a device stand-in here, or a row this build cannot read, stays as it is.
+fn pilot_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
+    let newest: Option<String> = c
+        .prepare_cached(
+            "SELECT body FROM mem_ops WHERE uid=?1 AND kind='pilot' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
+        )?
+        .query_row([uid], |r| r.get(0))
+        .optional()?;
+    let p: PilotBody = crate::json_from_str(body).unwrap_or_default();
+    if newest.as_deref() != Some(body) || p.id.is_empty() {
+        return Ok(());
+    }
+    c.execute(
+        "INSERT OR IGNORE INTO sync_uids(kind,local,uid) VALUES(?1,?2,?3)",
+        params![PILOT_KIND, p.id, uid],
+    )?;
+    let row: Option<String> = c
+        .query_row("SELECT profile FROM teammates WHERE id=?1", [&p.id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let here = match row.map(|j| crate::json_from_str::<serde_json::Value>(&j)) {
+        Some(Err(_)) => return Ok(()),
+        Some(Ok(h)) if h.get("device").is_some_and(|d| !d.is_null()) => return Ok(()),
+        h => h.and_then(Result::ok),
+    };
+    match p.profile {
+        Some(serde_json::Value::Object(mut prof)) => {
+            for k in PILOT_LOCAL {
+                prof.remove(k);
+                if let Some(v) = here.as_ref().and_then(|h| h.get(k)) {
+                    prof.insert(k.into(), v.clone());
+                }
+            }
+            prof.insert("id".into(), p.id.into());
+            if let Ok(t) = serde_json::from_value(serde_json::Value::Object(prof)) {
+                crate::teammates::write_teammate(c, &t)?;
+            }
+        }
+        None => {
+            c.execute("DELETE FROM teammates WHERE id=?1", [&p.id])?;
+        }
+        Some(_) => {}
+    }
+    Ok(())
+}
+
+fn portable(c: &rusqlite::Connection, e: &MemEntry, by: &str, at: i64) -> rusqlite::Result<Body> {
+    let pilot = |id: &str| uid_of(c, PILOT_KIND, id);
+    let mut origin = e.origin.clone();
+    if origin.kind == "chat" && !origin.reference.is_empty() {
+        origin.reference = uid_of(c, "chat", &origin.reference)?;
+    }
+    Ok(Body {
+        owner_kind: e.owner.kind().into(),
+        owner: match &e.owner {
+            Who::Person(p) => p.clone(),
+            w => pilot(w.id())?,
+        },
+        layer: e.layer.as_str().into(),
+        key: match e.layer {
+            Layer::Person => e.key.clone(),
+            Layer::Bot => pilot(&e.key)?,
+            l => uid_of(c, l.as_str(), &e.key)?,
+        },
+        home: e
+            .home
+            .as_deref()
+            .map(|h| uid_of(c, "workspace", h))
+            .transpose()?,
+        text: e.text.clone(),
+        kind: e.kind.clone(),
+        source: e.source.clone(),
+        pinned: e.pinned,
+        version: e.version,
+        created_at: e.created_at,
+        updated_at: e.updated_at,
+        valid_until: e.valid_until,
+        deleted_at: e.deleted_at,
+        superseded_by: match e.superseded_by {
+            Some(id) => c
+                .query_row("SELECT uid FROM mem_entries WHERE id=?1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?,
+            None => None,
+        },
+        reviewed: e.reviewed,
+        topic: e.topic.clone(),
+        aliases: e.aliases.clone(),
+        origin,
+        local_only: e.local_only,
+        by: by.into(),
+        at,
+        erase: false,
+    })
+}
+
+/// Owner, layer key, home and origin of a body in this device's ids.
+type Placed = (String, String, Option<String>, Origin);
+
+fn local(c: &rusqlite::Connection, b: &Body) -> rusqlite::Result<Placed> {
+    let mut origin = b.origin.clone();
+    if origin.kind == "chat" && !origin.reference.is_empty() {
+        origin.reference = local_of(c, "chat", &origin.reference)?;
+    }
+    Ok((
+        match b.owner_kind.as_str() {
+            "person" => b.owner.clone(),
+            _ => local_of(c, PILOT_KIND, &b.owner)?,
+        },
+        match b.layer.as_str() {
+            "person" => b.key.clone(),
+            "bot" => local_of(c, PILOT_KIND, &b.key)?,
+            l => local_of(c, l, &b.key)?,
+        },
+        b.home
+            .as_deref()
+            .map(|h| local_of(c, "workspace", h))
+            .transpose()?,
+        origin,
+    ))
+}
+
+fn append(
+    c: &rusqlite::Connection,
+    uid: &str,
+    local_only: bool,
+    kind: &str,
+    body: String,
+) -> rusqlite::Result<()> {
+    // A local-only note's operations stay on this device, and so does the snapshot that folds them: never sent to a peer.
+    let device = if local_only { LOCAL.into() } else { device(c)? };
+    let (seq, prev_hash) = c
+        .query_row(
+            "SELECT seq, hash FROM mem_ops WHERE device=?1 ORDER BY seq DESC LIMIT 1",
+            [&device],
+            |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let last: i64 = c.query_row("SELECT IFNULL(max(hlc),0) FROM mem_ops", [], |r| r.get(0))?;
+    let parent = c
+        .query_row(
+            "SELECT hash FROM mem_ops WHERE uid=?1 AND kind IN ('create','edit') ORDER BY hlc DESC, device DESC LIMIT 1",
+            [uid],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let mut o = MemOp {
+        device,
+        seq: seq + 1,
+        hlc: (now() << 16).max(last + 1),
+        uid: uid.into(),
+        kind: kind.into(),
+        parent,
+        body_hash: crate::proof::sha256_hex(body.as_bytes()),
+        body,
+        prev_hash,
+        hash: String::new(),
+    };
+    o.hash = op_hash(&o);
+    insert(c, &o)
+}
+
+fn insert(c: &rusqlite::Connection, o: &MemOp) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO mem_ops(device,seq,hlc,uid,kind,parent,body,body_hash,prev_hash,hash) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![o.device, o.seq, o.hlc, o.uid, o.kind, o.parent, o.body, o.body_hash, o.prev_hash, o.hash],
+    )?;
+    Ok(())
+}
+
+/// A purged note's text leaves its earlier operations too: each keeps only what its history row needs, and the chain
+/// still verifies through `body_hash`.
+fn redact(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    c.execute_batch(&format!(
+        "UPDATE mem_ops SET body=json_object('version',json_extract(body,'$.version'),'by',json_extract(body,'$.by'),
+         'at',json_extract(body,'$.at')) WHERE json_type(body,'$.layer') IS NOT NULL AND NOT ({PURGES})
+         AND uid IN (SELECT uid FROM mem_ops WHERE {PURGES})"
+    ))?;
+    // A snapshot holds the purged note's text: it goes too.
+    super::snapshot::forget(c)
+}
+
+/// Record one change to entry `id` inside the caller's transaction: its history row (none for a touch or an erase) and
+/// its operation. `kind` is the history op; a purge or an erase is recorded before the row goes.
+pub(crate) fn log(
+    c: &rusqlite::Connection,
+    id: i64,
+    kind: &str,
+    by: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
+    let e = c.query_row(
+        &format!("SELECT {COLS} FROM mem_entries WHERE id=?1"),
+        [id],
+        row,
+    )?;
+    let gone = kind == "purged" || kind == "erase";
+    if kind != "touch" && kind != "erase" {
+        c.execute(
+            "INSERT INTO mem_history(entry_id,version,op,text,by,at) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![id, e.version, kind, if gone { "" } else { &e.text }, by, at],
+        )?;
+    }
+    let body = match gone {
+        true => {
+            serde_json::json!({"version": e.version, "by": by, "at": at, "erase": kind == "erase"})
+                .to_string()
+        }
+        false => crate::json_to_string(&portable(c, &e, by, at)?).unwrap_or_default(),
+    };
+    append(c, &e.uid, e.local_only, kind, body)?;
+    if gone {
+        redact(c)?;
+    }
+    Ok(())
+}
+
+/// Operations for history the log does not hold yet (`all`: a store from before the log; otherwise the notes an import
+/// added): one per history row, oldest first, each carrying its note as it is now with that row's text, version, author
+/// and time, so folding them gives the same tables. A purged note, whose row is gone (and whose id a later note may have
+/// taken), gets a fresh uid.
+pub(crate) fn synthesize(c: &rusqlite::Connection, all: bool) -> rusqlite::Result<()> {
+    let todo: HashSet<i64> = c
+        .prepare("SELECT id FROM mem_entries WHERE uid NOT IN (SELECT uid FROM mem_ops)")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    type Hist = (i64, i64, i64, String, String, String, i64);
+    let rows: Vec<Hist> = c
+        .prepare("SELECT id,entry_id,version,op,text,by,at FROM mem_history ORDER BY id")?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let last_purge: HashMap<i64, i64> = rows
+        .iter()
+        .filter(|h| h.3 == "purged")
+        .map(|h| (h.1, h.0))
+        .collect();
+    let mut past: HashMap<i64, String> = HashMap::new();
+    for (hid, id, version, op, text, by, at) in rows {
+        let e = match last_purge.get(&id) {
+            Some(p) if hid <= *p => None,
+            _ => c
+                .query_row(
+                    &format!("SELECT {COLS} FROM mem_entries WHERE id=?1"),
+                    [id],
+                    row,
+                )
+                .optional()?,
+        };
+        let (uid, local_only, mut b) = match e {
+            Some(e) if all || todo.contains(&id) => {
+                (e.uid.clone(), e.local_only, portable(c, &e, &by, at)?)
+            }
+            None if all => {
+                let fresh = c.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+                let uid = past.entry(id).or_insert(fresh).clone();
+                if op == "purged" {
+                    past.remove(&id);
+                }
+                (
+                    uid,
+                    false,
+                    Body {
+                        by: by.clone(),
+                        at,
+                        ..Body::default()
+                    },
+                )
+            }
+            _ => continue,
+        };
+        (b.text, b.version) = (text, version);
+        append(
+            c,
+            &uid,
+            local_only,
+            &op,
+            crate::json_to_string(&b).unwrap_or_default(),
+        )?;
+    }
+    let bare: Vec<MemEntry> = c
+        .prepare(&format!(
+            "SELECT {COLS} FROM mem_entries WHERE uid NOT IN (SELECT uid FROM mem_ops)"
+        ))?
+        .query_map([], row)?
+        .collect::<rusqlite::Result<_>>()?;
+    for e in bare.into_iter().filter(|e| all || todo.contains(&e.id)) {
+        let b =
+            crate::json_to_string(&portable(c, &e, "system", e.created_at)?).unwrap_or_default();
+        append(c, &e.uid, e.local_only, "create", b)?;
+    }
+    msg_pending(c)?;
+    pref_pending(c)?;
+    pilot_pending(c)?;
+    redact(c)
+}
+
+/// What folding carries from one operation to the next: the rows a rebuild started from (their local places and use
+/// counts, by uid), the ids given to notes (a purged one's too) and the purged notes. Folding `onto` the tables as they
+/// are, a note not in `ids` is looked up in the table.
+#[derive(Default)]
+struct Fold {
+    kept: HashMap<String, (i64, Placed)>,
+    ids: HashMap<String, i64>,
+    gone: HashSet<String>,
+    onto: bool,
+}
+
+impl Fold {
+    fn id(&self, c: &rusqlite::Connection, uid: &str) -> rusqlite::Result<Option<i64>> {
+        match self.ids.get(uid) {
+            Some(id) => Ok(Some(*id)),
+            None if self.onto => c
+                .prepare_cached("SELECT id FROM mem_entries WHERE uid=?1")?
+                .query_row([uid], |r| r.get(0))
+                .optional(),
+            None => Ok(None),
+        }
+    }
+
+    /// One operation onto the tables. A create takes the id SQLite would give (one past the largest row kept); text,
+    /// pin and the deleted mark go to the last writer, a supersede links the replacing note, and a purge absorbs
+    /// everything after it.
+    fn step(
+        &mut self,
+        c: &rusqlite::Connection,
+        uid: &str,
+        kind: &str,
+        body: &str,
+    ) -> rusqlite::Result<()> {
+        if self.gone.contains(uid) {
+            return Ok(());
+        }
+        if kind == "msg" {
+            let m: MsgBody = crate::json_from_str(body).unwrap_or_default();
+            let tid = thread_of(c, &m)?;
+            c.execute(
+                "INSERT OR IGNORE INTO messages(thread_id,role,kind,body,created_at,uid) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![tid, m.role, m.kind, m.body, m.created_at, uid],
+            )?;
+            return Ok(());
+        }
+        if kind == "pilot" {
+            return pilot_fold(c, uid, body);
+        }
+        if kind == "pref" {
+            let p: PrefBody = crate::json_from_str(body).unwrap_or_default();
+            let Some(fields) = SYNCED.iter().find(|(k, _)| *k == p.key).map(|(_, f)| *f) else {
+                return Ok(());
+            };
+            // The document shares this uid on every device, so a later write here keeps it.
+            c.execute(
+                "INSERT OR IGNORE INTO sync_uids(kind,local,uid) VALUES('pref',?1,?2)",
+                params![p.key, uid],
+            )?;
+            let mut doc = stored_doc(c, &p.key)?;
+            if doc.is_empty() {
+                // A whole-struct document starts from its defaults, as a local write does, so the stored value
+                // always parses; `settings.main` stores only what is set.
+                doc = match p.key.as_str() {
+                    "settings.notify" => {
+                        serde_json::to_value(crate::notify::NotifySettings::default())
+                            .ok()
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default()
+                    }
+                    "settings.privacy" => serde_json::to_value(crate::privacy::Privacy::default())
+                        .ok()
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default(),
+                    _ => doc,
+                };
+            }
+            match p.patch {
+                serde_json::Value::Object(patch) => {
+                    for (k, v) in patch {
+                        if !fields.contains(&k.as_str()) {
+                            continue;
+                        }
+                        match v {
+                            serde_json::Value::Null => {
+                                doc.remove(&k);
+                            }
+                            serde_json::Value::Object(pm) => {
+                                if let Some(d) = doc
+                                    .entry(k)
+                                    .or_insert_with(
+                                        || serde_json::Value::Object(Default::default()),
+                                    )
+                                    .as_object_mut()
+                                {
+                                    for (ek, ev) in pm {
+                                        match ev {
+                                            serde_json::Value::Null => {
+                                                d.remove(&ek);
+                                            }
+                                            ev => {
+                                                d.insert(ek, ev);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            v => {
+                                doc.insert(k, v);
+                            }
+                        }
+                    }
+                }
+                serde_json::Value::Null => {
+                    doc.retain(|k, _| LOCAL_KEYS.contains(&k.as_str()));
+                }
+                _ => return Ok(()),
+            }
+            match doc.is_empty() {
+                true => c.execute("DELETE FROM app_kv WHERE key=?1", [&p.key])?,
+                false => c.execute(
+                    "INSERT INTO app_kv(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![p.key, serde_json::Value::Object(doc).to_string()],
+                )?,
+            };
+            return Ok(());
+        }
+        let b: Body = crate::json_from_str(body).unwrap_or_default();
+        let id = match (self.id(c, uid)?, kind) {
+            (None, "create") => {
+                let id: i64 =
+                    c.query_row("SELECT IFNULL(max(id),0)+1 FROM mem_entries", [], |r| {
+                        r.get(0)
+                    })?;
+                let (uses, (owner, key, home, origin)) = match self.kept.remove(uid) {
+                    Some(k) => k,
+                    None => (0, local(c, &b)?),
+                };
+                c.execute(
+                    "INSERT INTO mem_entries(id,owner_kind,owner_id,layer,layer_key,home,text,kind,source,pinned,uses,version,created_at,updated_at,valid_until,deleted_at,reviewed,topic,aliases,uid,origin,local_only)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
+                    params![id, b.owner_kind, owner, b.layer, key, home, b.text, b.kind, b.source, b.pinned, uses, b.version,
+                        b.created_at, b.updated_at, b.valid_until, b.deleted_at, b.reviewed, b.topic, b.aliases, uid,
+                        origin.json(), b.local_only],
+                )?;
+                self.ids.insert(uid.to_string(), id);
+                id
+            }
+            (None, _) | (Some(_), "create") => return Ok(()),
+            (Some(id), k) => {
+                match k {
+                    "purged" | "erase" => {
+                        let sql = match b.erase {
+                            true => "DELETE FROM mem_history WHERE entry_id=?1",
+                            false => "UPDATE mem_history SET text='' WHERE entry_id=?1",
+                        };
+                        c.execute(sql, [id])?;
+                        c.execute("DELETE FROM mem_entries WHERE id=?1", [id])?;
+                        self.ids.insert(uid.to_string(), id);
+                        self.gone.insert(uid.to_string());
+                    }
+                    "touch" => {
+                        let origin = local(c, &b)?.3.json();
+                        c.execute(
+                            "UPDATE mem_entries SET updated_at=?2,pinned=?3,topic=?4,aliases=?5,origin=?6 WHERE id=?1",
+                            params![id, b.updated_at, b.pinned, b.topic, b.aliases, origin],
+                        )?;
+                    }
+                    "delete" | "restore" => {
+                        let at = b.deleted_at.filter(|_| k == "delete");
+                        c.execute(
+                            "UPDATE mem_entries SET deleted_at=?2 WHERE id=?1",
+                            params![id, at],
+                        )?;
+                    }
+                    "review" => {
+                        c.execute(
+                            "UPDATE mem_entries SET reviewed=?2, updated_at=?3 WHERE id=?1",
+                            params![id, b.reviewed, b.updated_at],
+                        )?;
+                    }
+                    "move" => {
+                        let (owner, key, home, _) = local(c, &b)?;
+                        c.execute(
+                            "UPDATE mem_entries SET owner_kind=?2, owner_id=?3, layer=?4, layer_key=?5, home=?6 WHERE id=?1",
+                            params![id, b.owner_kind, owner, b.layer, key, home],
+                        )?;
+                    }
+                    "supersede" => {
+                        let to = match &b.superseded_by {
+                            Some(u) => self.id(c, u)?,
+                            None => None,
+                        };
+                        c.execute(
+                            "UPDATE mem_entries SET superseded_by=?2 WHERE id=?1",
+                            params![id, to],
+                        )?;
+                    }
+                    _ => {
+                        c.execute(
+                            "UPDATE mem_entries SET text=?2, version=?3, updated_at=?4 WHERE id=?1",
+                            params![id, b.text, b.version, b.updated_at],
+                        )?;
+                    }
+                }
+                id
+            }
+        };
+        if kind != "touch" && kind != "erase" {
+            c.execute(
+                "INSERT INTO mem_history(entry_id,version,op,text,by,at) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    id,
+                    b.version,
+                    kind,
+                    if self.gone.contains(uid) { "" } else { &b.text },
+                    b.by,
+                    b.at
+                ],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Set once the tables are what [`rebuild`] makes of the log; a later operation then folds onto them alone. An import
+/// clears it (its rows keep the ids they came with).
+pub(crate) const FOLDED: &str = "sync.folded";
+
+/// The memory tables as the log makes them: every note's operations folded in (hlc, device) order ([`Fold::step`]), so
+/// a device that only wrote here rebuilds the tables it has. A note's local places and use count stay as this device
+/// had them.
+pub(crate) fn rebuild(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    rebuild_from(c, None).map(|_| ())
+}
+
+/// The log's order of folding.
+pub(super) const ORDER: &str = "ORDER BY hlc, device, seq";
+
+/// [`rebuild`], starting from the stored snapshot when `trust` accepts it ([`super::snapshot::usable`]): its tables, each
+/// note's local places and use count put back as this device has them, then only the operations after it. Returns how
+/// many operations were folded.
+pub(crate) fn rebuild_from(
+    c: &rusqlite::Connection,
+    trust: Option<&super::snapshot::Trust>,
+) -> rusqlite::Result<usize> {
+    #[cfg(test)]
+    REBUILDS.with(|n| n.set(n.get() + 1));
+    let mut f = Fold::default();
+    for r in c
+        .prepare(&format!("SELECT {COLS} FROM mem_entries"))?
+        .query_map([], row)?
+    {
+        let e = r?;
+        f.kept.insert(
+            e.uid,
+            (e.uses, (e.owner.id().into(), e.key, e.home, e.origin)),
+        );
+    }
+    let ops: Vec<(String, String, String, String)> = c
+        .prepare(&format!(
+            "SELECT uid, kind, body, hash FROM mem_ops {ORDER}"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let from = match trust {
+        Some(t) => {
+            let hashes: Vec<&str> = ops.iter().map(|o| o.3.as_str()).collect();
+            super::snapshot::usable(c, t, &hashes)?
+        }
+        None => None,
+    };
+    c.execute_batch("DELETE FROM mem_history; DELETE FROM mem_entries;")?;
+    let start = match from {
+        Some((n, state)) => {
+            super::snapshot::restore(c, &state)?;
+            let mut put = c.prepare_cached(
+                "UPDATE mem_entries SET uses=?2,owner_id=?3,layer_key=?4,home=?5,origin=?6 WHERE uid=?1",
+            )?;
+            for (uid, (uses, (owner, key, home, origin))) in &f.kept {
+                put.execute(params![uid, uses, owner, key, home, origin.json()])?;
+            }
+            f.onto = true;
+            f.gone = ops[..n]
+                .iter()
+                .filter(|o| o.1 == "purged" || o.1 == "erase")
+                .map(|o| o.0.clone())
+                .collect();
+            n
+        }
+        None => 0,
+    };
+    for (uid, kind, body, _) in &ops[start..] {
+        #[cfg(test)]
+        STEPS.with(|n| n.set(n.get() + 1));
+        f.step(c, uid, kind, body)?;
+    }
+    c.execute(
+        "INSERT OR REPLACE INTO app_kv(key,value) VALUES(?1,'1')",
+        [FOLDED],
+    )?;
+    Ok(ops.len() - start)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Full rebuilds on this thread (tests count them).
+    pub(crate) static REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Operations a rebuild folded on this thread (the snapshot tests count the tail).
+    pub(crate) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn op_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemOp> {
+    Ok(MemOp {
+        device: r.get(0)?,
+        seq: r.get(1)?,
+        hlc: r.get(2)?,
+        uid: r.get(3)?,
+        kind: r.get(4)?,
+        parent: r.get(5)?,
+        body: r.get(6)?,
+        body_hash: r.get(7)?,
+        prev_hash: r.get(8)?,
+        hash: r.get(9)?,
+    })
+}
+
+const OP_COLS: &str = "device,seq,hlc,uid,kind,parent,body,body_hash,prev_hash,hash";
+
+impl Store {
+    /// This device's id in the log (made on first use).
+    pub fn mem_device(&self) -> Result<String, String> {
+        device(&self.conn).map_err(db)
+    }
+
+    /// The portable id of a local `workspace`, `chat` or `pilot`, or the key of a `project` folder.
+    pub fn sync_uid(&self, kind: &str, local: &str) -> Result<String, String> {
+        // `pilot` is the new spelling; the stored and synced kind stays `captain` (see PILOT_KIND).
+        let kind = if kind == "pilot" { PILOT_KIND } else { kind };
+        let local = match kind {
+            "project" => crate::matememory::project_scope(Some(local)).ok_or("Name a folder.")?,
+            "workspace" | "chat" | "captain" => local.to_string(),
+            _ => return Err(format!("Nothing of kind {kind} has a portable id.")),
+        };
+        uid_of(&self.conn, kind, &local).map_err(db)
+    }
+
+    /// The highest `seq` held of each device (the `local` chain is never offered).
+    pub fn mem_vector(&self) -> Result<BTreeMap<String, i64>, String> {
+        let mut st = self
+            .conn
+            .prepare("SELECT device, max(seq) FROM mem_ops WHERE device!=?1 GROUP BY device")
+            .map_err(db)?;
+        let rows = st
+            .query_map([LOCAL], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
+    /// The operations of `device` after `after`, in `seq` order. Messages written since the last offer join the log
+    /// first, so a chat started here reaches the person's other computers on the next exchange.
+    pub fn mem_ops_since(&self, device: &str, after: i64) -> Result<Vec<MemOp>, String> {
+        msg_pending(&self.conn).map_err(db)?;
+        pref_pending(&self.conn).map_err(db)?;
+        pilot_pending(&self.conn).map_err(db)?;
+        let mut st = self
+            .conn
+            .prepare(&format!(
+                "SELECT {OP_COLS} FROM mem_ops WHERE device=?1 AND device!=?3 AND seq>?2 ORDER BY seq"
+            ))
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![device, after, LOCAL], op_row)
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
+    /// The newest operation held of each device's chain (never the `local` one): how far this device holds them, as a
+    /// removal from the device circle names it.
+    pub fn mem_heads(&self) -> Result<Vec<Head>, String> {
+        let mut st = self
+            .conn
+            .prepare("SELECT device, max(seq), hash FROM mem_ops WHERE device!=?1 GROUP BY device")
+            .map_err(db)?;
+        let rows = st
+            .query_map([LOCAL], |r| {
+                Ok(Head {
+                    device: r.get(0)?,
+                    seq: r.get(1)?,
+                    hash: r.get(2)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
+    /// This device's newest operation, to sign; `None` before its first.
+    pub fn mem_head(&self) -> Result<Option<Head>, String> {
+        let device = self.mem_device()?;
+        self.conn
+            .query_row(
+                "SELECT seq, hash FROM mem_ops WHERE device=?1 ORDER BY seq DESC LIMIT 1",
+                [&device],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map(|h| h.map(|(seq, hash)| Head { device, seq, hash }))
+            .map_err(db)
+    }
+
+    /// Take other devices' operations: each must match its hash and follow the one before it on its device; one already
+    /// held is skipped and a second operation at a held `seq` is refused. A body that does not match `body_hash` is taken
+    /// only when its note is purged (its text was cut), and a clock more than a day ahead of this one is not taken yet;
+    /// either way that device's chain stops there until it comes again.
+    /// New operations that all come after every one held fold onto the tables as they are; any other order rebuilds
+    /// them ([`rebuild`], the same tables either way). Returns how many were new; nothing is kept on an error.
+    pub fn mem_apply(&self, ops: &[MemOp]) -> Result<usize, String> {
+        self.apply_ops(ops, None)
+    }
+
+    /// [`Store::mem_apply`] whose rebuild starts from the stored snapshot when `trust` accepts it and folds only the
+    /// operations after it ([`rebuild_from`]); a snapshot it refuses is dropped and the whole log is replayed.
+    pub fn mem_apply_with(
+        &self,
+        ops: &[MemOp],
+        trust: &super::snapshot::Trust,
+    ) -> Result<usize, String> {
+        self.apply_ops(ops, Some(trust))
+    }
+
+    fn apply_ops(
+        &self,
+        ops: &[MemOp],
+        trust: Option<&super::snapshot::Trust>,
+    ) -> Result<usize, String> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let mut ops = ops.to_vec();
+        crate::sort::by(&mut ops, &|a, b| {
+            (&a.device, a.seq).cmp(&(&b.device, b.seq))
+        });
+        let cut: HashSet<&str> = ops
+            .iter()
+            .filter(|o| o.kind == "purged" || o.kind == "erase")
+            .map(|o| o.uid.as_str())
+            .collect();
+        // Notes purged before this call, and the newest operation folded so far.
+        let mut was_cut = HashSet::new();
+        for uid in ops.iter().map(|o| o.uid.as_str()).collect::<BTreeSet<_>>() {
+            let gone = tx
+                .prepare_cached(&format!("SELECT 1 FROM mem_ops WHERE uid=?1 AND {PURGES}"))
+                .and_then(|mut st| st.exists([uid]))
+                .map_err(db)?;
+            if gone {
+                was_cut.insert(uid.to_string());
+            }
+        }
+        let newest: Option<(i64, String, i64)> = tx
+            .query_row(
+                "SELECT hlc, device, seq FROM mem_ops WHERE hlc=(SELECT max(hlc) FROM mem_ops) ORDER BY device DESC, seq DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(db)?;
+        let (mut added, mut later) = (vec![], HashSet::new());
+        for o in &ops {
+            if later.contains(&o.device) {
+                continue;
+            }
+            let plain = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric());
+            let say = |what: &str| format!("Operation {} of device {} {what}.", o.seq, o.device);
+            if o.device == LOCAL
+                || [&o.device, &o.uid, &o.kind].iter().any(|s| s.is_empty())
+                || ![&o.device, &o.uid, &o.kind, &o.parent, &o.prev_hash]
+                    .into_iter()
+                    .all(plain)
+            {
+                return Err(say("is malformed"));
+            }
+            let purged = cut.contains(o.uid.as_str()) || was_cut.contains(&o.uid);
+            if op_hash(o) != o.hash {
+                return Err(say("does not match its hash"));
+            }
+            // A cut body is taken only with its note's purge, and a clock over a day ahead only once this one catches
+            // up (it would carry every later clock with it): until then this device's chain waits here.
+            if (crate::proof::sha256_hex(o.body.as_bytes()) != o.body_hash && !purged)
+                || o.hlc >> 16 > now() + 86_400_000
+            {
+                later.insert(o.device.clone());
+                continue;
+            }
+            let held = |seq: i64| {
+                tx.query_row(
+                    "SELECT hash FROM mem_ops WHERE device=?1 AND seq=?2",
+                    params![o.device, seq],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(db)
+            };
+            match held(o.seq)? {
+                Some(h) if h == o.hash => continue,
+                Some(_) => return Err(say("differs from the one held: refused")),
+                None => {}
+            }
+            let before = match o.seq {
+                1 => Some(String::new()),
+                n => held(n - 1)?,
+            };
+            if before.as_deref() != Some(o.prev_hash.as_str()) {
+                return Err(say("does not follow the one before it"));
+            }
+            insert(&tx, o).map_err(db)?;
+            added.push(o);
+        }
+        let purged = |o: &MemOp| cut.contains(o.uid.as_str()) || was_cut.contains(&o.uid);
+        if !added.is_empty() {
+            if added.iter().any(|o| purged(o)) {
+                redact(&tx).map_err(db)?;
+            }
+            let folded = tx
+                .query_row("SELECT 1 FROM app_kv WHERE key=?1", [FOLDED], |_| Ok(()))
+                .optional()
+                .map_err(db)?
+                .is_some();
+            crate::sort::by(&mut added, &|a, b| {
+                (a.hlc, &a.device, a.seq).cmp(&(b.hlc, &b.device, b.seq))
+            });
+            let after = |o: &MemOp| {
+                newest
+                    .as_ref()
+                    .is_none_or(|(h, d, s)| (o.hlc, &o.device, o.seq) > (*h, d, *s))
+            };
+            if folded && after(added[0]) {
+                let mut f = Fold {
+                    gone: was_cut.clone(),
+                    onto: true,
+                    ..Fold::default()
+                };
+                for o in &added {
+                    // A purged note's body folds as the log holds it now (cut), as the rebuild reads it.
+                    let body = match purged(o) {
+                        true => tx
+                            .query_row(
+                                "SELECT body FROM mem_ops WHERE device=?1 AND seq=?2",
+                                params![o.device, o.seq],
+                                |r| r.get(0),
+                            )
+                            .map_err(db)?,
+                        false => o.body.clone(),
+                    };
+                    f.step(&tx, &o.uid, &o.kind, &body).map_err(db)?;
+                }
+            } else {
+                rebuild_from(&tx, trust).map_err(db)?;
+            }
+        }
+        let n = added.len();
+        tx.commit().map_err(db)?;
+        if added.iter().any(|o| o.kind == "pref") {
+            // A settings document moved on another computer: the Settings page reads it again.
+            self.changed(crate::changes::Change::Settings { workspace: None });
+        }
+        if added.iter().any(|o| o.kind == "pilot") {
+            self.changed(crate::changes::Change::Pilots);
+        }
+        Ok(n)
+    }
+
+    /// Call `hook` after each commit on this connection that added or changed memory operations (a note changed here,
+    /// or operations taken from another device): the device sync's nudge, so it offers them without polling. It runs
+    /// inside the commit, so it only signals. One hook: a second call replaces the first. With the `sync` feature only.
+    /// `&mut` and the error are rusqlite's (0.41): a hook is set on a connection nobody else is using.
+    #[cfg(any(test, feature = "sync"))]
+    pub fn on_mem_ops(&mut self, hook: impl Fn() + Send + 'static) -> Result<(), String> {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let dirty = std::sync::Arc::new(AtomicBool::new(false));
+        let (seen, undone) = (dirty.clone(), dirty.clone());
+        self.conn
+            .update_hook(Some(
+                move |_: rusqlite::hooks::Action, _: &str, table: &str, _: i64| {
+                    if table == "mem_ops" {
+                        seen.store(true, Relaxed);
+                    }
+                },
+            ))
+            .map_err(db)?;
+        self.conn
+            .rollback_hook(Some(move || undone.store(false, Relaxed)))
+            .map_err(db)?;
+        self.conn
+            .commit_hook(Some(move || {
+                if dirty.swap(false, Relaxed) {
+                    hook();
+                }
+                false
+            }))
+            .map_err(db)
+    }
+
+    /// The tables again from the log ([`rebuild`]), in one transaction.
+    pub fn mem_rebuild(&self) -> Result<(), String> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(db)?;
+        rebuild(&tx).map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
+    /// Where each of `ids` came from and whether the log proves it: its newest operation (who wrote it, when, on which
+    /// device's chain), and a state. `verified`: that operation's body hashes to its `body_hash`, carries the note's text
+    /// as it is now, and every operation of its device up to it hashes right and follows the one before (seq gap-free,
+    /// `prev_hash` the previous `hash`). `altered`: the chain holds, but the text in the table is not the text it logged
+    /// (an edit that skipped the log). `broken`: a link at or before that operation fails. `unlogged`: no operation.
+    /// Each device's chain is walked once per call, headers only (the hash covers `body_hash`, not the body), so the
+    /// cost is one small hash per operation plus one body hash per note asked about.
+    pub fn mem_provenance(&self, ids: &[i64]) -> Result<Vec<Provenance>, String> {
+        let mut first_bad: HashMap<String, i64> = HashMap::new();
+        let mut out = vec![];
+        for &id in ids {
+            let Some((uid, text, source)) = self
+                .conn
+                .query_row(
+                    "SELECT uid, text, source FROM mem_entries WHERE id=?1",
+                    [id],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(db)?
+            else {
+                continue;
+            };
+            let op = self
+                .conn
+                .query_row(
+                    &format!("SELECT {OP_COLS} FROM mem_ops WHERE uid=?1 ORDER BY hlc DESC, device DESC LIMIT 1"),
+                    [&uid],
+                    op_row,
+                )
+                .optional()
+                .map_err(db)?;
+            let Some(op) = op else {
+                out.push(Provenance {
+                    id,
+                    uid,
+                    state: "unlogged",
+                    source,
+                    ..Provenance::default()
+                });
+                continue;
+            };
+            if !first_bad.contains_key(&op.device) {
+                let bad = self.chain_break(&op.device)?;
+                first_bad.insert(op.device.clone(), bad);
+            }
+            let body: Option<Body> = crate::json_from_str(&op.body).ok();
+            let state = if first_bad[&op.device] <= op.seq
+                || crate::proof::sha256_hex(op.body.as_bytes()) != op.body_hash
+            {
+                "broken"
+            } else if body.as_ref().is_some_and(|b| b.text == text) {
+                "verified"
+            } else {
+                "altered"
+            };
+            out.push(Provenance {
+                id,
+                uid,
+                state,
+                by: body.as_ref().map(|b| b.by.clone()).unwrap_or_default(),
+                at: body.as_ref().map_or(0, |b| b.at),
+                source,
+                device: op.device,
+                seq: op.seq,
+                hash: op.hash,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The first `seq` of `device`'s chain whose header does not hash to its `hash` or does not follow the one before
+    /// it; `i64::MAX` when the whole chain holds.
+    fn chain_break(&self, device: &str) -> Result<i64, String> {
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT device,seq,hlc,uid,kind,parent,'',body_hash,prev_hash,hash FROM mem_ops WHERE device=?1 ORDER BY seq",
+            )
+            .map_err(db)?;
+        let mut rows = st.query([device]).map_err(db)?;
+        let (mut want_seq, mut want_prev) = (1i64, String::new());
+        while let Some(r) = rows.next().map_err(db)? {
+            let o = op_row(r).map_err(db)?;
+            if o.seq != want_seq || o.prev_hash != want_prev || op_hash(&o) != o.hash {
+                return Ok(o.seq.min(want_seq));
+            }
+            want_seq += 1;
+            want_prev = o.hash;
+        }
+        Ok(i64::MAX)
+    }
+
+    /// The notes changed on two devices from one version (two edits of one parent), not purged: the card's "Changed
+    /// on two devices". The same on every device that holds the same operations.
+    pub fn mem_conflicts(&self) -> Result<Vec<String>, String> {
+        let mut st = self
+            .conn
+            .prepare(&format!(
+                "SELECT DISTINCT a.uid FROM mem_ops a JOIN mem_ops b ON b.uid=a.uid AND b.parent=a.parent AND b.hash>a.hash
+                 WHERE a.kind='edit' AND b.kind='edit' AND a.uid NOT IN (SELECT uid FROM mem_ops WHERE {PURGES})
+                 ORDER BY a.uid"
+            ))
+            .map_err(db)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "slack": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-slack"], "env": { "SLACK_BOT_TOKEN": "xoxb-fake-0000", "SLACK_TEAM_ID": "T0000FAKE" } },
+    "web": { "url": "http://example.com/mcp" }
+  }
+}

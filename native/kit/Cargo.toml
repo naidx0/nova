@@ -1,0 +1,36 @@
+[package]
+name = "nova-kit"
+description = "Tokens, type, motion, icons and controls of the Pilots front end"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+name = "nova_kit"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[dependencies]
+gpui.workspace = true
+anyhow.workspace = true
+unicode-segmentation = "1"
+# marks/body.rs: object body definitions (#1215), read with a size cap and serde_json's nesting limit.
+serde_json = "1"
+serde = "1"
+# text_field.rs: a secure field wipes every copy of a pasted key before it is freed (#883).
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+# platform.rs: the account's display name and the user's 12 or 24 hour clock.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authentication_Identity"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# tests/inter_weights.rs drives the macOS text system itself (the scene tests measure with the test one).
+# `runtime_shaders` as the app builds it: no Metal toolchain is needed to compile the crate.
+gpui_apple = { package = "gpui-pre-apple", version = "=0.3.11", features = ["font-kit", "runtime_shaders"] }

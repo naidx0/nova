@@ -1,0 +1,25 @@
+# The gate runs Rust tests under cargo-nextest (about 2x faster than `cargo test`: it runs test binaries in parallel
+# where cargo runs them one after another). No retries, no widened timeouts: a failing test fails the run.
+[profile.default]
+fail-fast = false
+retries = 0
+slow-timeout = { period = "60s" }
+# Load and scale tests run in the nightly (`verify rust`/`all` pass `--profile nightly`), not on every push: together they
+# were about 95 s of a 124 s PC crate step (Nov 28 2026). What each checks at scale has small tests that stay per push
+# (recall_at_500 runs recall_at_5000's code and assertions at 500 notes).
+# `verify test <pkg> <name>` passes --ignore-default-filter, so a named one still runs. Every name is locked to a real
+# test by seq-guards `nightly_tests_exist`.
+default-filter = 'not (test(=memory_recall_eval::recall_at_5000_notes_holds_its_budget_and_its_time) | test(=proofdb::tests::ten_thousand_step_reader_keeps_writer_mutex_wait_under_five_ms) | test(=proofdb::tests::ten_thousand_step_snapshot_preserves_order_and_reports_lock_time) | test(=corpus_scale::brute_force_search_at_company_size_stays_interactive) | test(=rev1142::rev_ten_thousand_row_delete_timing) | test(=search::tests::search_answers_in_under_50_ms_over_50k_messages))'
+
+[profile.nightly]
+default-filter = 'all()'
+
+# Timing-ratio tests measure wall time against a baseline, so they run alone: a parallel neighbour is noise to them,
+# not a reason to loosen the budget. `threads-required = "num-cpus"` takes the whole runner for the test.
+[[profile.default.overrides]]
+filter = 'test(recall_at_5000_notes_holds_its_budget_and_its_time)'
+threads-required = "num-cpus"
+
+[[profile.default.overrides]]
+filter = 'test(recall_at_500_notes_holds_its_budget_and_its_time) | test(search_answers_in_under_50_ms_over_50k_messages) | test(two_hundred_notes_each_way_one_at_a_time_sync_in_under_a_second) | test(a_token_line_is_checked_within_a_time_and_a_size)'
+threads-required = "num-cpus"

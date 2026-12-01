@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-10-21T12:04:00Z","sessionId":"s2","requestId":"r5","isSidechain":true,"agentId":"a1","message":{"id":"m5","model":"claude-sonnet-4-5","usage":{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}

@@ -1,0 +1,24 @@
+[package]
+name = "seq-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Device sync for the memory operation log (MEMORY-SYNC S7): version vectors, batches, signed heads and apply over any seq-peer transport. No network code of its own; not a dependency of seqd."
+
+# Only crates already in the workspace's tree (MEMORY-SYNC 6.7): the op log is sequence-core's, keys and transports
+# are seq-peer's.
+[dependencies]
+# `sync`: the store's hook that nudges the sync when the op log grows (the app's; seqd never links it).
+sequence-core = { path = "../core", features = ["sync"] }
+seq-peer = { path = "../seq-peer" }
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+# Two real endpoints on 127.0.0.1 with relays off (tests/iroh_sync_e2e.rs).
+seq-peer = { path = "../seq-peer", features = ["iroh"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+# The sync budget test reads its own thread's CPU time (src/tests.rs `thread_cpu`, issue 1252).
+libc = "0.2"
