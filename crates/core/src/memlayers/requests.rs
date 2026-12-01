@@ -102,7 +102,8 @@ impl Asker {
 }
 
 /// One request: who asked, their words, when, how many notes came back (and how many from memory sources), what found them,
-/// and whether it was a turn's recall (`turn`) or a search (`search`).
+/// and whether it was a turn's recall (`turn`), a search (`search`), or a Pilot's write: a new note (`write`), the same
+/// words kept again (`keep`), or a note that replaced older ones on its topic (`update`). A write names its note's uid.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub id: i64,
@@ -113,6 +114,19 @@ pub struct Request {
     pub remote: i64,
     pub kind: MatchKind,
     pub via: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Old stores: the request log's `note` column (a write's note uid), added on open.
+pub(crate) fn upgrade(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let has = conn
+        .prepare("SELECT 1 FROM pragma_table_info('mem_requests') WHERE name='note'")?
+        .exists([])?;
+    if !has {
+        conn.execute_batch("ALTER TABLE mem_requests ADD COLUMN note TEXT")?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -127,6 +141,20 @@ impl Store {
         kind: MatchKind,
         via: &str,
     ) -> Result<(), String> {
+        self.mem_log(asker, query, hits, remote, kind, via, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mem_log(
+        &self,
+        asker: &Asker,
+        query: &str,
+        hits: usize,
+        remote: usize,
+        kind: MatchKind,
+        via: &str,
+        note: Option<&str>,
+    ) -> Result<(), String> {
         let words: String = crate::proof::redact(query.trim())
             .chars()
             .take(REQUEST_WORDS_MAX)
@@ -134,8 +162,8 @@ impl Store {
         let at = now();
         self.conn
             .execute(
-                "INSERT INTO mem_requests(at,asker_kind,asker,query,hits,remote,kind,via) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![at, asker.kind, asker.id, words, hits as i64, remote as i64, kind.as_str(), via],
+                "INSERT INTO mem_requests(at,asker_kind,asker,query,hits,remote,kind,via,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![at, asker.kind, asker.id, words, hits as i64, remote as i64, kind.as_str(), via, note],
             )
             .map_err(db)?;
         self.conn
@@ -147,11 +175,51 @@ impl Store {
         Ok(())
     }
 
+    /// The newest note's id, before a write: a write that returns a note at or under it kept an old one
+    /// ([`Store::mem_log_write`]).
+    pub fn mem_last_id(&self) -> i64 {
+        self.conn
+            .query_row("SELECT IFNULL(max(id), 0) FROM mem_entries", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0)
+    }
+
+    /// A Pilot's (or a run's) write `e` from thread `thread_id`, in the log beside the reads: `keep` when the same words
+    /// were kept again (`e` is not newer than `before`, [`Store::mem_last_id`]), `update` when it replaced older notes on its topic, else `write`. A record for the page: the
+    /// write stands when it cannot be kept.
+    pub fn mem_log_write(&self, thread_id: i64, e: &MemEntry, before: i64) {
+        let (who, _) = self.mem_brain_seat(thread_id);
+        let pilot = self.mem_pilot_of_thread(thread_id);
+        let replaced = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM mem_entries WHERE superseded_by=?1)",
+                [e.id],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap_or(false);
+        let via = if e.id <= before {
+            "keep"
+        } else if replaced {
+            "update"
+        } else {
+            "write"
+        };
+        let words = if e.topic.is_empty() {
+            e.text.clone()
+        } else {
+            format!("{}: {}", e.topic, e.text)
+        };
+        let asker = Asker::of(&who, pilot.as_deref());
+        let _ = self.mem_log(&asker, &words, 1, 0, MatchKind::None, via, Some(&e.uid));
+    }
+
     /// The newest `limit` requests, newest first.
     pub fn mem_requests(&self, limit: usize) -> Result<Vec<Request>, String> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT id,at,asker_kind,asker,query,hits,remote,kind,via FROM mem_requests ORDER BY at DESC, id DESC LIMIT ?1")
+            .prepare_cached("SELECT id,at,asker_kind,asker,query,hits,remote,kind,via,note FROM mem_requests ORDER BY at DESC, id DESC LIMIT ?1")
             .map_err(db)?;
         let rows = st
             .query_map([limit as i64], |r| {
@@ -168,6 +236,7 @@ impl Store {
                     remote: r.get(6)?,
                     kind: serde_json::from_value(Value::String(kind)).unwrap_or(MatchKind::None),
                     via: r.get(8)?,
+                    note: r.get(9)?,
                 })
             })
             .map_err(db)?

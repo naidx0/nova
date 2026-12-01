@@ -238,7 +238,14 @@ fn github_rows(cx: &mut App) -> Div {
         let code = row("profile-github-code-row", p.user_code.clone()).flush().lead(div(), 0., 44.).role(Role::MONO).sub(format!("Enter it at {at}. It expires in {} minutes.", mins.max(1))).right(open);
         return rows.child(github.right(quiet("profile-github-cancel", "Cancel", super::github::app_cancel))).child(div().debug_selector(|| "profile-github-code".into()).child(code));
     }
-    let Some(false) = signed_in else { return rows.child(github) };
+    // While the first read is out the row says so, never a blank end (lane TOOLS, review of #13).
+    let Some(false) = signed_in else {
+        let checking = signed_in.is_none().then(|| div().debug_selector(|| "profile-github-checking".into()).child(meta("Checking", cx)));
+        return rows.child(match checking {
+            Some(c) => github.right(c),
+            None => github,
+        });
+    };
     let word = if starting { "Starting" } else if failed.is_some() { "Try again" } else { "Sign in" };
     let sign_in = div().debug_selector(|| "profile-github-sign-in".into()).child(Button::setting("profile-github-sign-in-btn", word, nova_kit::controls::ButtonKind::Secondary).on_click(|_, _, cx| super::github::app_start(cx)));
     let rows = rows.child(github.right(sign_in));
@@ -323,6 +330,21 @@ fn set_findable(on: bool, cx: &mut App) {
 }
 
 /// The provider accounts signed in: (brand, provider, who). The person's (`accounts_list`), else the sample's.
+/// An account's name on Profile: the provider's product name ("Claude") for an account named after its provider id
+/// ("claude", the default), else the name the person gave it.
+pub(crate) fn account_label(provider: &str, name: &str) -> String {
+    if name.is_empty() || name.eq_ignore_ascii_case(provider) {
+        // The account is the product signed in to ("Claude", "Codex", "Gemini"), so the coding app's registry name
+        // without its tool suffix ("Claude Code", "Gemini CLI"); the provider's own name when the registry lacks it.
+        match nova_data::sequence_core::providers::registry().provider(provider) {
+            Some(p) => p.name.trim_end_matches(" Code").trim_end_matches(" CLI").to_string(),
+            None => super::providers::provider_name(provider).to_string(),
+        }
+    } else {
+        name.to_string()
+    }
+}
+
 fn provider_accounts(cx: &mut App) -> Vec<(&'static str, String, String)> {
     let real = ui(cx).real.is_some();
     match nova_data::api(cx).filter(|_| real) {
@@ -332,7 +354,8 @@ fn provider_accounts(cx: &mut App) -> Vec<(&'static str, String, String)> {
             .into_iter()
             .flat_map(|p| {
                 let brand_key = nova_kit::logos::key(&p.provider).unwrap_or("more");
-                p.accounts.into_iter().map(move |a| (brand_key, a.name.clone(), a.identity.clone().unwrap_or_else(|| "Signed in".into())))
+                let provider = p.provider.clone();
+                p.accounts.into_iter().map(move |a| (brand_key, account_label(&provider, &a.name), a.identity.clone().unwrap_or_else(|| "Signed in".into())))
             })
             .collect(),
         None => data::providers().iter().filter(|p| p.signed_in).map(|p| (p.brand, p.name.to_string(), p.plan.to_string())).collect(),
@@ -1560,6 +1583,15 @@ mod tests {
         assert!(cx.update(|_, cx| cx.default_global::<Gh>().sample_hidden), "the switch turns it off");
         press(cx, "profile-github-sign-out");
         assert!(cx.debug_bounds("profile-github-sign-in").is_some() && cx.debug_bounds("profile-github-findable").is_none(), "signed out again");
+    }
+
+    /// Review of #13: an account named after its provider reads as the product ("Claude", never "claude"); a name the
+    /// person gave stays theirs.
+    #[test]
+    fn an_account_reads_as_its_product() {
+        assert_eq!(super::account_label("claude", "claude"), "Claude");
+        assert_eq!(super::account_label("codex", ""), "Codex");
+        assert_eq!(super::account_label("claude", "Work"), "Work");
     }
 
     /// Use takes the GitHub name as the person's name, once; it stays theirs to change. Not now changes nothing and

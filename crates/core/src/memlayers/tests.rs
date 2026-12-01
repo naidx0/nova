@@ -4628,3 +4628,83 @@ fn a_page_hit_says_whether_its_words_were_in_its_text_its_topic_or_its_aliases()
         "no query: nowhere"
     );
 }
+
+/// The request log shows what agents ask memory and what they add to it: a Pilot's write is in the request log beside its reads: who wrote, what, and the note it added, kept or
+/// changed (its uid, so the page links to it).
+#[test]
+fn a_pilots_memory_write_is_logged_with_the_note_it_added_or_changed() {
+    let (s, t, _) = turn_setup(&[]);
+    s.set_kv(&crate::teammates::dm_thread_key(t), "scout")
+        .unwrap();
+    let e = s
+        .mem_remember_scoped(
+            t,
+            "personal",
+            "deploy window",
+            "Deploys only on Tuesdays",
+            None,
+            "run-1",
+        )
+        .unwrap();
+    let rows = s.mem_requests(10).unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let w = &rows[0];
+    assert_eq!(
+        (w.via.as_str(), w.asker.kind.as_str(), w.asker.id.as_str()),
+        ("write", "pilot", "scout")
+    );
+    assert_eq!(w.note.as_deref(), Some(e.uid.as_str()));
+    assert_eq!(w.query, "deploy window: Deploys only on Tuesdays");
+    let same = s
+        .mem_remember_scoped(
+            t,
+            "personal",
+            "deploy window",
+            "Deploys only on Tuesdays",
+            None,
+            "run-2",
+        )
+        .unwrap();
+    assert_eq!(same.id, e.id);
+    assert_eq!(
+        s.mem_requests(1).unwrap()[0].via,
+        "keep",
+        "the same words: kept again"
+    );
+    let changed = s
+        .mem_remember_scoped(
+            t,
+            "personal",
+            "deploy window",
+            "Deploys on Tuesdays and Thursdays",
+            None,
+            "run-3",
+        )
+        .unwrap();
+    let last = &s.mem_requests(1).unwrap()[0];
+    assert_eq!(
+        (last.via.as_str(), last.note.as_deref()),
+        ("update", Some(changed.uid.as_str()))
+    );
+    // A read carries no note.
+    s.mem_recall_turn("deploys", 24_000, t, None).unwrap();
+    assert_eq!(s.mem_requests(1).unwrap()[0].note, None);
+}
+
+/// A store from before the write log gains the request log's `note` column on open, keeping its rows.
+#[test]
+fn an_old_request_log_gains_its_note_column() {
+    let s = Store::memory_db().unwrap();
+    let a = Asker {
+        kind: "pilot".into(),
+        id: "scout".into(),
+    };
+    s.conn
+        .execute_batch("ALTER TABLE mem_requests DROP COLUMN note")
+        .unwrap();
+    super::requests_upgrade(&s.conn).unwrap();
+    super::requests_upgrade(&s.conn).unwrap();
+    s.mem_log_request(&a, "after", 0, 0, MatchKind::None, "turn")
+        .unwrap();
+    assert_eq!(s.mem_requests(5).unwrap().len(), 1);
+}

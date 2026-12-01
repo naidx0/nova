@@ -39,6 +39,7 @@ pub mod limits_probe;
 pub mod live;
 pub mod login_pty;
 pub mod mcp_import;
+pub mod mem_repeats;
 pub mod memsources;
 pub mod naming;
 pub mod github_import;

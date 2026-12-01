@@ -329,6 +329,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/login_pty.rs` | Claude's sign-in on a terminal of its own (its prompt needs one): finds the paste-the-code prompt, takes the code the person pastes and never logs, stores or repeats it |
 | `crates/seq-shell/src/login_pty_windows.rs` | Claude's pasted-code sign-in through Windows ConPTY: hidden pipes, a pseudo-console process, output reading and handle cleanup |
 | `crates/seq-shell/src/mcp_import.rs` | read-only import of MCP servers from the Claude, Codex and Cursor config files |
+| `crates/seq-shell/src/mem_repeats.rs` | a Pilot's repeated memory search in one run answered from the first, with no second request row; any write forgets them |
 | `crates/seq-shell/src/memsources.rs` | asks the switched-on memory sources over MCP HTTP for a turn (a short wait, errors to stderr, secrets from the vault) and sends new notes to a source set to save |
 | `crates/seq-shell/src/naming.rs` | names a chat after its first turn with a cheap model, in an empty folder |
 | `crates/seq-shell/src/github_import.rs` | a GitHub repository into a workspace on the GitHub sign-in: the account's repositories, a clone with the sign-in for that run only, its memory note |
