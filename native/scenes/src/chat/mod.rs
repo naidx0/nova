@@ -72,6 +72,7 @@ pub mod search;
 pub mod send_to;
 mod send_to_tests;
 mod run_line_tests;
+mod run_thinking_tests;
 pub mod share;
 pub mod shots;
 pub mod stash;

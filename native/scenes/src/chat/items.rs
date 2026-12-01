@@ -3603,6 +3603,7 @@ fn staged_line(
     // The kit's label never shrinks on its own, so long words ran past the row and the window: they sit in a box that
     // shrinks to the row and are cut there with an ellipsis.
     let named = format!("{id}-words");
+    let chevron = format!("{id}-chevron");
     let words = div().flex_shrink(1.).min_w(px(0.)).child(words.overflow_hidden().text_ellipsis().debug_selector(move || named));
     let k = nova_kit::controls::turn_mix(gpui::ElementId::Name(format!("{id}-turn").into()), open, window, cx);
     div()
@@ -3616,7 +3617,7 @@ fn staged_line(
         .cursor_pointer()
         .on_hover(fade_listener(hs))
         .on_click(move |_, window, cx| on_click(window, cx))
-        .child(div().flex_none().child(nova_kit::icons::turned(
+        .child(div().flex_none().debug_selector(move || chevron).child(nova_kit::icons::turned(
             icon("chevron-right", WORK_CHEVRON, mix(t.text3, t.text1, h)),
             90. * k,
         )))
