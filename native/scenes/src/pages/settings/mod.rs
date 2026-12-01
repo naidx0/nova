@@ -27,7 +27,7 @@ pub mod memory;
 pub mod memory_note;
 pub mod picture;
 pub(crate) mod providers;
-pub use people::{sample_ask, sample_github, sample_preview};
+pub use people::{sample_ask, sample_github, sample_inbox, sample_preview};
 pub(crate) use account::github_now;
 pub use where_::{sample_confirm, sample_sandbox_add, sample_sandbox_setup};
 #[cfg(any(test, feature = "catalog"))]
