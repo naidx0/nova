@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cvss3Score, severityOf, gate } from "./audit-gate.mjs";
 import { failedSteps, summary } from "./ci-summary.mjs";
+import { RENDERED_ON } from "./pr-shots.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WF = path.join(ROOT, ".github", "workflows");
@@ -84,10 +85,78 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
   }
 });
 
-test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand", () => {
+test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, and the two shots workflows", () => {
   // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
-  assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml"]);
+  // shots.yml and shots-publish.yml make a pull request's screenshots; neither is a required check.
+  assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml", "shots-publish.yml", "shots.yml"]);
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
+});
+
+/** Whether a `permissions` value lets a token write. None given is the repository's default, which may. */
+const mayWrite = (perms) => perms === undefined || perms === "write-all" || (typeof perms === "object" && Object.values(perms).some((v) => v === "write"));
+
+test("shots: the workflow that runs a pull request's code only reads; the one job that writes never runs that code", () => {
+  // A fork's pull request must not be able to push, comment or read a secret. shots.yml builds and runs its code, so its
+  // token reads only and it hands its PNGs over as an artifact. shots-publish.yml runs after it, from the default
+  // branch, and is the only place a token may write.
+  assert.deepEqual([mayWrite(undefined), mayWrite("write-all"), mayWrite({ contents: "write" }), mayWrite({ contents: "read" }), mayWrite({}), mayWrite("read-all")], [true, true, true, false, false, false]);
+  const shots = loadPublic("shots.yml"), pub = loadPublic("shots-publish.yml");
+  const text = (f) => fs.readFileSync(PUB.get(f), "utf8");
+  // Every job of every workflow a pull request or a push starts: which may write?
+  const writers = ["ci.yml", "shots.yml", "shots-publish.yml"].flatMap((f) => {
+    const doc = loadPublic(f);
+    return Object.entries(doc.jobs).filter(([, j]) => mayWrite(j.permissions ?? doc.permissions)).map(([name]) => `${f} ${name}`);
+  });
+  assert.deepEqual(writers, ["shots-publish.yml publish"], "only the workflow_run job may write");
+  for (const f of ["ci.yml", "shots.yml", "shots-publish.yml"]) {
+    assert.doesNotMatch(text(f), /pull_request_target/, `${f}: never the event that hands a pull request a writing token`);
+    assert.doesNotMatch(text(f).replace(/secrets\.GITHUB_TOKEN/g, ""), /\bsecrets\./, `${f}: no secret`);
+  }
+
+  // shots.yml: on a pull request, also when its body is edited (the block) and when it closes (the ref is pruned).
+  assert.deepEqual(Object.keys(shots.on), ["pull_request"]);
+  assert.deepEqual([...shots.on.pull_request.types].sort(), ["closed", "edited", "opened", "reopened", "synchronize"]);
+  assert.deepEqual(shots.permissions, { contents: "read" });
+  for (const [name, j] of Object.entries(shots.jobs)) assert.equal(j.permissions, undefined, `shots.yml ${name}: the workflow's read-only token`);
+  const plan = shots.jobs.plan.steps.find((s) => s.id === "plan");
+  assert.match(String(shots.jobs.plan["runs-on"]), /ubuntu/);
+  assert.equal(plan.run, "node scripts/pr-shots.mjs plan");
+  assert.deepEqual(plan.env, { PR_BODY: "${{ github.event.pull_request.body }}", ACTION: "${{ github.event.action }}", BODY_EDITED: "${{ github.event.changes.body != null }}", OLD_BODY: "${{ github.event.changes.body.from }}" }, "the author's text goes through the environment");
+  const render = shots.jobs.render;
+  assert.equal(render.if, "needs.plan.outputs.render == 'true'", "no block, no Windows runner");
+  // The comment says where the shots were rendered: the runner and the words move together.
+  assert.match(String(render["runs-on"]), /windows/);
+  assert.match(RENDERED_ON, /Windows runner/);
+  assert.equal(render.concurrency["cancel-in-progress"], true);
+  assert.match(render.concurrency.group, /github\.event\.pull_request\.number/, "a new render replaces the one under way, per pull request");
+  assert.equal(shots.concurrency, undefined, "an edit that renders nothing must not cancel a render");
+  const runs = render.steps.map((s) => s.run ?? "").join("\n");
+  assert.match(runs, /cargo build --locked --manifest-path native\/Cargo\.toml -p sequence --features shot/);
+  assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
+  assert.equal(render.steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2);
+  // It restores caches and never saves one: a pull request's cache would crowd out main's.
+  assert.ok(!render.steps.some((s) => /actions\/cache\/save@|actions\/cache@/.test(s.uses ?? "")));
+  assert.equal(String(render.steps.find((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")).with["save-if"]), "false");
+  const upload = render.steps.find((s) => /actions\/upload-artifact@/.test(s.uses ?? ""));
+  assert.deepEqual([upload.with.name, upload.with.path], ["shots", "${{ runner.temp }}/shots"]);
+
+  // shots-publish.yml: after shots, from the default branch.
+  assert.deepEqual(pub.on, { workflow_run: { workflows: [shots.name], types: ["completed"] } });
+  assert.deepEqual(pub.permissions, {}, "nothing unless a job asks");
+  assert.deepEqual(Object.keys(pub.jobs), ["publish"]);
+  const job = pub.jobs.publish;
+  assert.deepEqual(job.permissions, { actions: "read", contents: "write", "pull-requests": "write" }, "the artifact, the ref and the comment: nothing more");
+  assert.equal(job.if, "github.event.workflow_run.event == 'pull_request'");
+  // It never checks out or runs the pull request's code: one checkout, of the default branch (no ref, no repository),
+  // of the one script, without leaving the token in the checkout; no other action; and what it runs is that script.
+  const uses = job.steps.filter((s) => s.uses);
+  assert.equal(uses.length, 1);
+  assert.match(uses[0].uses, /^actions\/checkout@/);
+  assert.deepEqual(uses[0].with, { "sparse-checkout": "scripts/pr-shots.mjs", "sparse-checkout-cone-mode": false, "persist-credentials": false });
+  const ran = job.steps.filter((s) => s.run).map((s) => s.run.trim());
+  assert.deepEqual(ran, ['gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name shots --dir "$RUNNER_TEMP/shots" || echo "no shots in that run"', 'node scripts/pr-shots.mjs publish "$RUNNER_TEMP/shots"']);
+  for (const s of job.steps) for (const v of Object.values(s.env ?? {})) assert.match(v, /^\$\{\{ github\.(token|repository|event\.workflow_run\.(id|head_sha|head_branch|head_repository\.owner\.login)) \}\}$/, `${s.name}: ${v}`);
+  assert.doesNotMatch(text("shots-publish.yml"), /cargo|npm |pip |\bsh |bash /, "it builds and installs nothing");
 });
 
 test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows and the secret scan; `checks` needs them all", () => {

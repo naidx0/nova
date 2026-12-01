@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+// CI only: a pull request's screenshots, made by CI instead of uploaded by hand.
+//
+//   node scripts/pr-shots.mjs plan                   reads the pull request's body ($PR_BODY) for a fenced `shots` block
+//   node scripts/pr-shots.mjs render <side> <dir>    renders the plan ($PLAN) with the app built in native/target/debug
+//   node scripts/pr-shots.mjs publish <dir>          stores the rendered PNGs and writes the pull request's one comment
+//
+// The pull request names what to shoot, one per line, in its "Before and after" section:
+//
+//     ```shots
+//     101
+//     i-onboarding-name
+//     tests/fixtures/shots/first-reply.txt
+//     ```
+//
+// A line is a scene id (what `sequence --scene` takes) or the path of a real-app script (the steps of
+// native/app/src/script.rs, a .txt file in the repository). CI renders each at the pull request's base and at its
+// head, light and dark, at the default window size. A script runs the real window in a throwaway profile with the
+// fake CLIs in shot mode (tests/fixtures/fake-bins), once per theme: CI sets the theme, so a script should not.
+//
+// Two workflows, so a fork is safe. `shots` runs on the pull request with a read-only token: it plans, renders and
+// uploads the PNGs as an artifact. `shots publish` runs after it, from the default branch: it never checks out or runs
+// the pull request's code, takes from the artifact only PNG files with the names this file gives them, commits them to
+// refs/shots/pr-<n> (a ref outside refs/heads: not in the branch list) and links them by that commit in the comment.
+// A pull request that closes without merging has its ref deleted; a merged one keeps its shots.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const MAX_SHOTS = 8;
+export const THEMES = ["light", "dark"];
+export const SIDES = ["base", "head"];
+export const MARKER = "<!-- pr-shots -->";
+/** Where CI renders, as the comment says it. The contract test holds the workflow's runner to it. */
+export const RENDERED_ON = "GitHub's Windows runner, with its software renderer";
+const SCENE = /^[A-Za-z0-9][A-Za-z0-9-]{0,39}$/;
+const SCRIPT = /^[A-Za-z0-9_][A-Za-z0-9_.\/-]{0,119}\.txt$/;
+/** The only files the publisher takes from an artifact: <shot>.<theme>.<side>.png. */
+export const FILE = /^([a-z0-9][a-z0-9-]{0,63})\.(light|dark)\.(base|head)\.png$/;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MAX_FILES = MAX_SHOTS * 6 * THEMES.length * SIDES.length;
+const MAX_BYTES = 8 << 20;
+
+/** The shots a pull request's body asks for: `{ shots: [{ kind: "scene", id } | { kind: "script", path }], errors }`.
+ *  Every fenced block marked `shots` counts; one inside an HTML comment (the template's example) does not. */
+export function parseShots(body) {
+  const shots = [], errors = [], seen = new Set();
+  const lines = String(body ?? "").replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).split(/\r?\n/);
+  let fence = null;
+  for (const [i, raw] of lines.entries()) {
+    if (!fence) {
+      const open = /^ {0,3}(`{3,}|~{3,})[ \t]*shots[ \t]*$/.exec(raw);
+      if (open) fence = { mark: open[1], line: i + 1 };
+      continue;
+    }
+    const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(raw);
+    if (close && close[1][0] === fence.mark[0] && close[1].length >= fence.mark.length) { fence = null; continue; }
+    const entry = raw.trim();
+    if (!entry || entry.startsWith("#")) continue;
+    const bad = (why) => errors.push(`line ${i + 1}: ${JSON.stringify(entry.slice(0, 60))} ${why}`);
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    if (SCENE.test(entry)) shots.push({ kind: "scene", id: entry });
+    else if (!SCRIPT.test(entry)) bad("is not a scene id or the path of a .txt script in the repository");
+    else if (entry.split("/").some((part) => part === ".." || part === "." || part === "")) bad("is not a plain path in the repository");
+    else shots.push({ kind: "script", path: entry });
+  }
+  if (fence) errors.push(`line ${fence.line}: the shots block is never closed`);
+  if (shots.length > MAX_SHOTS) errors.push(`${shots.length} shots: at most ${MAX_SHOTS} in one pull request`);
+  return { shots, errors };
+}
+
+/** A script's name in file names: its file name, lowercased, without `.txt`. */
+export const scriptName = (p) => path.posix.basename(p, ".txt").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "script";
+
+/** What `plan` decides for an event: `{ render, plan, errors }`. A closed pull request and an edit that left the
+ *  shots block as it was render nothing. `read(path)` gives a script's text, or null when the file is not there. */
+export function plan({ body, action, oldBody, read }) {
+  const { shots, errors } = parseShots(body);
+  for (const s of shots.filter((s) => s.kind === "script")) {
+    const text = read(s.path);
+    if (text === null) errors.push(`${s.path}: no such script in this pull request`);
+    else s.text = text;
+  }
+  const same = action === "edited" && (oldBody === null || JSON.stringify(parseShots(oldBody).shots) === JSON.stringify(parseShots(body).shots));
+  const render = errors.length === 0 && shots.length > 0 && action !== "closed" && !same;
+  return { render, plan: { shots }, errors };
+}
+
+const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, ...opts });
+
+/** Renders the plan with the app in `bin`: `<dir>/<shot>.<theme>.<side>.png`. Returns what failed. */
+export function render({ plan, side, dir, repo, bin, run = sh, log = console.log }) {
+  fs.mkdirSync(dir, { recursive: true });
+  const failed = [];
+  for (const s of plan.shots) {
+    for (const theme of THEMES) {
+      if (s.kind === "scene") {
+        const out = path.join(dir, `${s.id.toLowerCase()}.${theme}.${side}.png`);
+        const r = run(bin, ["--scene", s.id, "--theme", theme, "--chrome", "mac", "--shot", out], { cwd: repo, timeout: 180_000 });
+        if (r.status !== 0 || !fs.existsSync(out)) failed.push(`scene ${s.id} (${theme}): ${String(r.stderr || r.error || `exit ${r.status}`).trim().split("\n").pop()}`);
+        else log(`${path.basename(out)}`);
+        continue;
+      }
+      const world = fs.mkdtempSync(path.join(os.tmpdir(), "pr-shots-"));
+      try {
+        const env = scriptWorld({ world, repo, text: `theme ${theme}\nwait 300\n${s.text}\n`, base: process.env });
+        const r = run(bin, [], { cwd: repo, env, timeout: 240_000 });
+        const made = fs.readdirSync(path.join(world, "out")).filter((f) => f.endsWith(".png"));
+        if (r.status !== 0 || made.length === 0) failed.push(`script ${s.path} (${theme}): ${String(r.stderr || r.error || `exit ${r.status}`).trim().split("\n").pop() || "no shot"}`);
+        for (const f of made) {
+          const name = `${scriptName(s.path)}-${path.basename(f, ".png").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 64).replace(/-+$/, "");
+          fs.copyFileSync(path.join(world, "out", f), path.join(dir, `${name}.${theme}.${side}.png`));
+          log(`${name}.${theme}.${side}.png`);
+        }
+      } finally { fs.rmSync(world, { recursive: true, force: true, maxRetries: 3 }); }
+    }
+  }
+  return failed;
+}
+
+/** A throwaway profile for one scripted run of the real app, as tests/fixtures/README.md builds it: its own data, its
+ *  own home with the fake CLIs signed in, and a PATH that holds the fakes under the CLIs' names. Returns the env. */
+export function scriptWorld({ world, repo, text, base }) {
+  const win = process.platform === "win32";
+  const fwd = (p) => p.split(path.sep).join("/");
+  for (const d of ["bin", "data", "out", "home/.claude", "home/.codex", "Studio"]) fs.mkdirSync(path.join(world, d), { recursive: true });
+  for (const cli of ["claude", "codex"]) {
+    fs.writeFileSync(path.join(world, "home", `.${cli}`, ".signed-in"), "");
+    const fake = path.join(repo, "tests", "fixtures", "fake-bins", `fake-${cli}`);
+    if (win) fs.writeFileSync(path.join(world, "bin", `${cli}.cmd`), `@echo off\r\npython "${fwd(fake)}" %*\r\n`);
+    else fs.symlinkSync(fake, path.join(world, "bin", cli));
+  }
+  fs.writeFileSync(path.join(world, "data", "ui-settings.json"), '{"onboarded":true}');
+  fs.writeFileSync(path.join(world, "script.txt"), text);
+  const home = path.join(world, "home");
+  const python = sh(win ? "where" : "which", [win ? "python" : "python3"]).stdout.split(/\r?\n/)[0];
+  const system = win ? [path.join(base.SystemRoot ?? "C:\\Windows", "System32"), base.SystemRoot ?? "C:\\Windows"] : ["/usr/bin", "/bin"];
+  return {
+    ...base,
+    HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"),
+    PATH: [path.join(world, "bin"), python && path.dirname(python), ...system].filter(Boolean).join(path.delimiter),
+    FAKE_SHOT: "1",
+    SEQUENCE_DEBUG_PROFILE: fwd(world), SEQUENCE_DATA: fwd(path.join(world, "data")),
+    SEQUENCE_SCRIPT: fwd(path.join(world, "script.txt")), SEQUENCE_SCRIPT_OUT: fwd(path.join(world, "out")),
+  };
+}
+
+/** The PNGs of an artifact folder the publisher may store: top-level regular files, named as `render` names them,
+ *  that start as a PNG does and are no larger than a screenshot. Everything else is left where it is, unread. */
+export function validFiles(dir) {
+  let names = [];
+  try { names = fs.readdirSync(dir).sort(); } catch { return { files: [], skipped: [] }; }
+  const files = [], skipped = [];
+  for (const name of names) {
+    const p = path.join(dir, name);
+    const st = fs.lstatSync(p);
+    const ok = FILE.test(name) && st.isFile() && st.size > PNG.length && st.size <= MAX_BYTES && files.length < MAX_FILES && fs.readFileSync(p).subarray(0, PNG.length).equals(PNG);
+    (ok ? files : skipped).push(name);
+  }
+  return { files, skipped };
+}
+
+/** The comment: a before/after table per shot, light and dark, every image pinned to `commit`. */
+export function comment({ repo, commit, files, base, head }) {
+  const url = (f) => `https://raw.githubusercontent.com/${repo}/${commit}/${f}`;
+  const shots = [...new Set(files.map((f) => FILE.exec(f)[1]))].sort();
+  const cell = (shot, theme, side) => {
+    const f = `${shot}.${theme}.${side}.png`;
+    return files.includes(f) ? `![${shot}, ${theme}, ${side === "base" ? "before" : "after"}](${url(f)})` : side === "base" ? "not in the base" : "not rendered";
+  };
+  const out = [MARKER, "### Shots", "", `Rendered by CI on ${RENDERED_ON}, at the default window size. Before is \`${base}\`, after is this pull request at ${head.slice(0, 9)}.`];
+  for (const shot of shots) {
+    out.push("", `**${shot}**`, "", "| | Before | After |", "| --- | --- | --- |");
+    for (const theme of THEMES) out.push(`| ${theme === "light" ? "Light" : "Dark"} | ${cell(shot, theme, "base")} | ${cell(shot, theme, "head")} |`);
+  }
+  return out.join("\n") + "\n";
+}
+
+/** The publisher. `api(method, path, body)` calls GitHub and returns the parsed answer, or null for a 404 or 422.
+ *  Returns what it did, for the log and the tests. */
+export function publish({ api, repo, headSha, headOwner, headBranch, dir }) {
+  const pulls = api("GET", `repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${headOwner}:${headBranch}`)}&per_page=100`) ?? [];
+  const pr = pulls.find((p) => p.head?.sha === headSha);
+  if (!pr) return { did: "nothing", why: "no pull request is at this commit: a newer push publishes its own" };
+  const ref = `shots/pr-${pr.number}`;
+  if (pr.state === "closed") {
+    if (pr.merged_at) return { did: "nothing", why: `#${pr.number} merged: its shots stay` };
+    api("DELETE", `repos/${repo}/git/refs/${ref}`);
+    return { did: "pruned", ref: `refs/${ref}`, pr: pr.number };
+  }
+  const { files, skipped } = validFiles(dir);
+  if (!files.length) return { did: "nothing", why: "the run rendered nothing", skipped };
+  const tree = files.map((f) => ({
+    path: f, mode: "100644", type: "blob",
+    sha: api("POST", `repos/${repo}/git/blobs`, { encoding: "base64", content: fs.readFileSync(path.join(dir, f)).toString("base64") }).sha,
+  }));
+  const old = api("GET", `repos/${repo}/git/ref/${ref}`);
+  const parents = old?.object?.sha ? [old.object.sha] : [];
+  const made = api("POST", `repos/${repo}/git/commits`, { message: `Shots for #${pr.number} at ${headSha.slice(0, 9)}`, tree: api("POST", `repos/${repo}/git/trees`, { tree }).sha, parents });
+  if (parents.length) api("PATCH", `repos/${repo}/git/refs/${ref}`, { sha: made.sha });
+  else api("POST", `repos/${repo}/git/refs`, { ref: `refs/${ref}`, sha: made.sha });
+  const body = comment({ repo, commit: made.sha, files, base: pr.base.ref, head: headSha });
+  const mine = (api("GET", `repos/${repo}/issues/${pr.number}/comments?per_page=100`) ?? []).find((c) => String(c.body ?? "").startsWith(MARKER));
+  if (mine) api("PATCH", `repos/${repo}/issues/comments/${mine.id}`, { body });
+  else api("POST", `repos/${repo}/issues/${pr.number}/comments`, { body });
+  return { did: "published", ref: `refs/${ref}`, commit: made.sha, pr: pr.number, files, skipped, comment: mine ? "updated" : "created" };
+}
+
+/** GitHub through the `gh` CLI (on every runner), authenticated by $GH_TOKEN. */
+function gh(method, route, body) {
+  const args = ["api", "-X", method, route];
+  let input;
+  if (body !== undefined) { args.push("--input", "-"); input = JSON.stringify(body); }
+  const r = sh("gh", args, { input });
+  if (r.status !== 0) {
+    if (/HTTP 404|HTTP 422/.test(r.stderr)) return null;
+    throw new Error(`gh api ${method} ${route.split("?")[0]} failed: ${r.stderr.trim().split("\n").pop()}`);
+  }
+  return r.stdout.trim() ? JSON.parse(r.stdout) : {};
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [cmd, a, b] = process.argv.slice(2);
+  const env = process.env;
+  const output = (k, v) => { if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `${k}=${v}\n`); };
+  if (cmd === "plan") {
+    const read = (p) => { try { return fs.readFileSync(path.join(process.cwd(), p), "utf8"); } catch { return null; } };
+    const got = plan({ body: env.PR_BODY ?? "", action: env.ACTION ?? "", oldBody: env.BODY_EDITED === "true" ? env.OLD_BODY ?? "" : null, read });
+    for (const e of got.errors) console.error(`shots: ${e}`);
+    console.log(got.errors.length ? "the shots block has errors" : got.render ? `render: ${got.plan.shots.map((s) => s.id ?? s.path).join(", ")}` : "nothing to render");
+    output("render", got.render);
+    output("plan", JSON.stringify(got.plan));
+    process.exit(got.errors.length ? 1 : 0);
+  } else if (cmd === "render" && SIDES.includes(a) && b) {
+    const repo = process.cwd();
+    const bin = path.join(repo, "native", "target", "debug", process.platform === "win32" ? "sequence.exe" : "sequence");
+    const failed = render({ plan: JSON.parse(env.PLAN), side: a, dir: path.resolve(b), repo, bin });
+    for (const f of failed) console.log(`${a === "head" ? "failed" : "not in the base"}: ${f}`);
+    // The base may not have a scene this pull request adds: its column says so. The head must render everything.
+    process.exit(a === "head" && failed.length ? 1 : 0);
+  } else if (cmd === "publish" && a) {
+    const did = publish({ api: gh, repo: env.REPO, headSha: env.HEAD_SHA, headOwner: env.HEAD_OWNER, headBranch: env.HEAD_BRANCH, dir: path.resolve(a) });
+    console.log(JSON.stringify(did));
+  } else {
+    console.error("usage: node scripts/pr-shots.mjs plan | render base|head <dir> | publish <dir>");
+    process.exit(2);
+  }
+}
