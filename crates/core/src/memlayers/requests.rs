@@ -11,6 +11,8 @@ pub const REQUESTS_DAYS: i64 = 30;
 pub const REQUESTS_MAX: i64 = 1000;
 /// The most characters of a request's words kept.
 pub const REQUEST_WORDS_MAX: usize = 200;
+/// What a row from a Pilot's direct messages says it came from (its Pilot is the asker).
+pub const DM_PLACE: &str = "Direct message";
 /// The most notes a read's row names (its count stays whole).
 pub const REQUEST_NOTES_MAX: usize = 20;
 const DAY_MS: i64 = 86_400_000;
@@ -108,7 +110,8 @@ impl Asker {
 /// and whether it was a turn's recall (`turn`), a search (`search`), or a Pilot's write: a new note (`write`), the same
 /// words kept again (`keep`), or a note that replaced older ones on its topic (`update`). A write names its note's uid,
 /// a read the notes it gave (`notes`, the first [`REQUEST_NOTES_MAX`]). `thread` is the chat the action came from and
-/// `place` that chat's name as it stands now (none once the chat is deleted).
+/// `place` that chat's name as it stands now: a channel as `#name`, a Pilot's direct messages as [`DM_PLACE`] (none
+/// once the chat is deleted).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub id: i64,
@@ -319,7 +322,7 @@ impl Store {
     pub fn mem_requests(&self, limit: usize) -> Result<Vec<Request>, String> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
+            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title,t.kind,EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||r.thread AND k.value<>'') FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
             .map_err(db)?;
         let rows = st
             .query_map([limit as i64], |r| {
@@ -344,7 +347,15 @@ impl Store {
                         .split_whitespace()
                         .map(str::to_string)
                         .collect(),
-                    place: r.get::<_, Option<String>>(12)?.filter(|t| !t.is_empty()),
+                    place: r.get::<_, Option<String>>(12)?.and_then(|title| {
+                        let channel =
+                            r.get::<_, Option<String>>(13).ok()? == Some("project".into());
+                        match (r.get::<_, bool>(14).ok()?, channel) {
+                            (true, _) => Some(DM_PLACE.to_string()),
+                            (_, true) => Some(format!("#{}", title.trim_start_matches(['#', ' ']))),
+                            _ => Some(title).filter(|t| !t.is_empty()),
+                        }
+                    }),
                 })
             })
             .map_err(db)?

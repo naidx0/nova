@@ -1907,8 +1907,8 @@ pub type Finds = (Vec<(MemEntry, bool, MatchKind)>, MatchKind);
 pub(crate) type TurnCandidates = (Vec<(MemEntry, &'static str, bool)>, Fused);
 pub(crate) use requests::upgrade as requests_upgrade;
 pub use requests::{
-    Asker, MatchKind, Request, RequestNote, REQUESTS_DAYS, REQUESTS_MAX, REQUEST_NOTES_MAX,
-    REQUEST_WORDS_MAX,
+    Asker, MatchKind, Request, RequestNote, DM_PLACE, REQUESTS_DAYS, REQUESTS_MAX,
+    REQUEST_NOTES_MAX, REQUEST_WORDS_MAX,
 };
 
 #[cfg(test)]

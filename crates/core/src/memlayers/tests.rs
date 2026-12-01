@@ -4776,10 +4776,32 @@ fn a_request_says_which_chat_it_came_from_and_which_notes_it_read() {
     .unwrap();
     let plain = &s.mem_requests(1).unwrap()[0];
     assert_eq!((plain.thread, plain.place.as_deref()), (None, None));
+    // A channel reads as its name, a Pilot's direct messages as that.
+    let channel = s
+        .create_thread_as("site-launch", "claude", None, "project", None)
+        .unwrap();
+    s.mem_search_in(channel, &p("me"), &Place::default(), "lunch")
+        .unwrap();
+    assert_eq!(
+        s.mem_requests(1).unwrap()[0].place.as_deref(),
+        Some("#site-launch")
+    );
+    let dm = s
+        .create_thread_as("Scout", "claude", None, "chat", None)
+        .unwrap();
+    s.set_kv(&crate::teammates::dm_thread_key(dm), "scout")
+        .unwrap();
+    s.mem_search_in(dm, &p("me"), &Place::default(), "lunch")
+        .unwrap();
+    let from_dm = &s.mem_requests(1).unwrap()[0];
+    assert_eq!(
+        (from_dm.asker.id.as_str(), from_dm.place.as_deref()),
+        ("scout", Some(DM_PLACE))
+    );
     s.conn
         .execute("DELETE FROM threads WHERE id=?1", [t])
         .unwrap();
-    let gone = &s.mem_requests(2).unwrap()[1];
+    let gone = &s.mem_requests(4).unwrap()[3];
     assert_eq!((gone.thread, gone.place.as_deref()), (Some(t), None));
 }
 
