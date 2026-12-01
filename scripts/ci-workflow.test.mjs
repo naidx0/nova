@@ -146,6 +146,19 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     assert.ok(Number(d["timeout-minutes"]) <= (coldStart[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${coldStart[j] ?? 15}`);
     for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
   }
+  // The cached target dirs. main saves every run's, also a build that timed out, so the next run carries on from it. A pull
+  // request is served its own cache before main's, so it saves one only when what it restored was no finished build
+  // (ci-mtimes restore: dated is not true) and its own build passed: a half-built target saved by a cancelled first run
+  // would otherwise be all that pull request ever restores.
+  for (const j of ["rust", "rust-macos", "macos", "windows"]) {
+    const st = job(j).steps;
+    assert.equal(st.find((s) => /ci-mtimes\.mjs restore/.test(s.run ?? "")).id, "dates", `${j}: the restore step's answer`);
+    const build = st.find((s) => /--no-run/.test(s.run ?? ""));
+    assert.equal(build.id, "build");
+    assert.match(build.run, /--no-run\n.*ci-mtimes\.mjs stamp/s, `${j}: the stamp is written after the build, in the same step`);
+    const first = job(j).strategy ? "matrix.part == 1 && " : "";
+    assert.equal(st.find((s) => /actions\/cache\/save@/.test(s.uses ?? "")).if, `always() && ${first}(github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))`, `${j}: when the target is saved`);
+  }
   // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
   // other step counts, so a red there turns `checks` red.
   for (const [j, s] of Object.entries(doc.jobs).flatMap(([j, d]) => (d.steps ?? []).map((s) => [j, s]))) {

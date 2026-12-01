@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { restore, stamp, STAMP, OLD } from "./ci-mtimes.mjs";
 
 function repo() {
@@ -80,5 +81,25 @@ test("no stamp, a stamp that is not a commit, or a commit git cannot reach: noth
     assert.equal(restore(r.dir, r.target).kind, "unknown-commit");
     assert.equal(r.mtime("src/lib.rs"), before, "untouched");
     assert.equal(fs.existsSync(path.join(r.target, STAMP)), false);
+  } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("the restore command tells the workflow whether the target was a finished build: dated=true only with a stamp it could use", () => {
+  const r = repo();
+  try {
+    r.write("src/lib.rs", "x"); r.git("add", "-A"); r.git("commit", "-qm", "one");
+    const out = path.join(r.dir, "..", `${path.basename(r.dir)}.out`);
+    const script = fileURLToPath(new URL("./ci-mtimes.mjs", import.meta.url));
+    const said = (cmd) => {
+      fs.writeFileSync(out, "");
+      const p = spawnSync(process.execPath, [script, cmd, "native/target"], { cwd: r.dir, encoding: "utf8", windowsHide: true, env: { ...process.env, GITHUB_OUTPUT: out } });
+      assert.equal(p.status, 0, p.stderr);
+      return fs.readFileSync(out, "utf8");
+    };
+    assert.equal(said("restore"), "dated=false\n", "no target, or one a cancelled build left: this run's is worth saving");
+    assert.equal(said("stamp"), "", "only restore answers");
+    assert.equal(said("restore"), "dated=true\n", "a finished build's target");
+    assert.equal(said("restore"), "dated=false\n", "the stamp is used once: a build that fails next leaves none");
+    fs.rmSync(out, { force: true });
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
 });

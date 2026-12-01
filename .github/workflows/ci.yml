@@ -135,21 +135,25 @@ jobs:
             rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
             rust-${{ runner.os }}-
       - name: date the unchanged sources back
+        id: dates
         run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
       - name: build the tests
+        id: build
         run: |
           cargo nextest run --workspace --locked --no-run
           node scripts/ci-mtimes.mjs stamp target
       # A process per test, and .config/nextest.toml's tests that take the whole runner.
       - name: cargo test
         run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3 -E "not ($MACOS_TESTS)"
-      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # main keeps its cache current. A PR saves one only when the target it restored was none or unfinished (no stamp), and
+      # only after its own build passed: a PR is served its own cache before main's, so a half-built one saved by a
+      # cancelled first run would otherwise slow every later run of that PR.
       # All three parts build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -177,18 +181,20 @@ jobs:
             rust-macos-${{ hashFiles('Cargo.lock') }}-
             rust-macos-
       - name: date the unchanged sources back
+        id: dates
         run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
       - name: build the tests
+        id: build
         run: |
           cargo nextest run --locked -p seq-shell --no-run
           node scripts/ci-mtimes.mjs stamp target
       - name: cargo test
         run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
       - name: save the target dir
-        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -220,6 +226,7 @@ jobs:
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
       - name: date the unchanged sources back
+        id: dates
         run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
@@ -231,6 +238,7 @@ jobs:
       # dependencies turn on, so the test step rebuilt gpui and every crate above it (5m 53s). nextest builds the
       # `sequence` binary too (native/app's integration tests run it); the next line checks it is there.
       - name: build (the app and the test binaries)
+        id: build
         run: |
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -x native/target/debug/sequence
@@ -248,9 +256,11 @@ jobs:
       # A process per test (native/.config/nextest.toml): the motion tests read one clock.
       - name: tests (no GPU)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
-      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # main keeps its cache current. A PR saves one only when the target it restored was none or unfinished (no stamp), and
+      # only after its own build passed: a PR is served its own cache before main's, so a half-built one saved by a
+      # cancelled first run would otherwise slow every later run of that PR.
       - name: save the target dir
-        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: native/target
@@ -293,6 +303,7 @@ jobs:
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
       - name: date the unchanged sources back
+        id: dates
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
@@ -300,6 +311,7 @@ jobs:
           tool: cargo-nextest
       # One build for the app and the tests (see the macOS job).
       - name: build (the app and the test binaries)
+        id: build
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash
         run: |
@@ -325,10 +337,12 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
-      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # main keeps its cache current. A PR saves one only when the target it restored was none or unfinished (no stamp), and
+      # only after its own build passed: a PR is served its own cache before main's, so a half-built one saved by a
+      # cancelled first run would otherwise slow every later run of that PR.
       # Both halves build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target

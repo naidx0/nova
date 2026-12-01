@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // CI only: lets a cached cargo target dir skip the crates whose sources did not change.
 //
-//   node scripts/ci-mtimes.mjs restore <target-dir>   after the cache is restored, before the build
+//   node scripts/ci-mtimes.mjs restore <target-dir>   after the cache is restored, before the build; writes
+//                                                     dated=true|false to $GITHUB_OUTPUT
 //   node scripts/ci-mtimes.mjs stamp <target-dir>     after the build succeeded
 //
 // Cargo decides a local crate (a workspace member, a vendored path dependency) is stale when a file it read is newer than
@@ -149,5 +150,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       dated: `built from ${r.sha}: ${r.changed} files changed since, ${r.old} dated back`,
     }[r.kind];
     console.log(`${target}: ${say}`);
+    // false: the target is none, or one a build never finished (no stamp). The workflow saves this run's instead.
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `dated=${r.kind === "dated"}\n`);
   }
 }
