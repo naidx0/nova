@@ -4796,8 +4796,60 @@ and pages"));
             [data::Item::Message { error: Some(e), .. }] => assert!(!e.text.contains('|') && e.text.contains("another model"), "{}", e.text),
             other => panic!("{other:?}"),
         }
+        // Contract change: an error that is no limit no longer shows the CLI's own words either (the test below).
         match &run("API Error: 500 Internal server error")[..] {
-            [data::Item::Message { error: Some(e), .. }] => assert_eq!(e.text.as_ref(), "API Error: 500 Internal server error"),
+            [data::Item::Message { error: Some(e), .. }] => assert!(!e.text.contains("usage") && e.sign_in.is_none(), "control: a 500 is no limit: {}", e.text),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A failed turn's row showed the CLI's own text: a status line ("API Error: 500 Internal server error"), the first
+    /// line a crashed CLI left on stderr with its path, an agent's JSON. The row says what happened and what to do in
+    /// plain words, and the CLI's text stays whole in the row's detail, behind its disclosure. Each retry under it
+    /// reads the same way. Control: a line already written for a person is kept.
+    #[test]
+    fn a_failed_turn_says_what_happened_in_plain_words_and_keeps_the_raw_text_as_detail() {
+        let run = |messages: &[&str]| {
+            let mut b = real::Builder::new(false, Mark::Lead);
+            let mut items = vec![];
+            for m in messages {
+                b.event(&mut items, &serde_json::json!({"type":"error","message":m}), 10);
+            }
+            items
+        };
+        let crash = "Claude stopped unexpectedly: Error: ENOENT: no such file or directory, open 'C:\\Users\\dev\\AppData\\Local\\Temp\\settings-8f3a.json'\n    at Object.openSync (node:fs:573:18)";
+        let quota = r#"{"error":{"code":503,"status":"UNAVAILABLE","message":"The model is overloaded."}}"#;
+        for (raw, plain) in [
+            ("API Error: 500 Internal server error", "The model's service had a problem. Try again in a moment."),
+            ("unexpected status 500 Internal Server Error, url: https://api.example.com/v1/responses, request id: req_0123456789abcdef", "The model's service had a problem. Try again in a moment."),
+            ("API Error: 429 Rate limit reached for requests", "The model's service is busy right now. Try again in a moment."),
+            (crash, "Claude stopped unexpectedly. Try again."),
+            ("Codex stopped unexpectedly", "Codex stopped unexpectedly. Try again."),
+            ("Request exceeds the context window of this model", "The context is full. Send your message again and it carries on in a fresh session."),
+            ("error sending request for url (https://api.example.com/v1/messages): connection refused", "Couldn't reach the model's service. Check your connection and try again."),
+            (quota, "The reply stopped on an error. Try again."),
+            ("thread 'main' panicked at src/turn.rs:88:9", "The reply stopped on an error. Try again."),
+        ] {
+            match &run(&[raw])[..] {
+                [data::Item::Message { error: Some(e), .. }] => {
+                    assert_eq!(e.text.as_ref(), plain, "{raw}");
+                    assert_eq!(e.detail.as_ref(), raw, "the CLI's own text stays whole as the detail");
+                    for junk in ["Error:", "ENOENT", "://", "{", "req_", "\\", "500", "429", ".rs"] {
+                        assert!(!e.text.contains(junk), "no {junk:?} in the row: {}", e.text);
+                    }
+                }
+                other => panic!("{raw}: {other:?}"),
+            }
+        }
+        match &run(&["API Error: 500 Internal server error", crash])[..] {
+            [data::Item::Message { error: Some(e), .. }] => {
+                assert_eq!(e.attempts.len(), 1, "the second failure is an attempt under the first");
+                assert_eq!(e.attempts[0].text.as_ref(), "Claude stopped unexpectedly. Try again.", "an attempt reads plainly too");
+            }
+            other => panic!("{other:?}"),
+        }
+        match &run(&["This folder is read-only, so nothing was saved."])[..] {
+            [data::Item::Message { error: Some(e), .. }] => assert_eq!(e.text.as_ref(), "This folder is read-only, so nothing was saved.", "control: words for a person stay"),
             other => panic!("{other:?}"),
         }
     }
