@@ -1110,7 +1110,7 @@ pub fn render(
                         !ui.run_open(w.collapsed),
                         ui.coding,
                         ui.live.is_some(),
-                        view,
+                        &Track::of(view),
                         window,
                         cx,
                     ))
@@ -3270,7 +3270,7 @@ fn message(
                 !ui.run_open(w.collapsed),
                 ui.coding,
                 ui.live.is_some(),
-                view,
+                &Track::of(view),
                 window,
                 cx,
             )));
@@ -3647,6 +3647,65 @@ pub fn work_words(duration: &SharedString, steps: &[Step], collapsed: bool, live
     }
 }
 
+/// What a run's track asks of whoever draws it: which of its folds, groups and commands stand open, and what a press
+/// does. A thread's view answers from its own state ([`Track::of`]); any other surface (a people chat's agent reply)
+/// answers from its own, so the same track draws everywhere without a thread's view behind it.
+#[derive(Clone)]
+pub struct Track {
+    pub is: Rc<dyn Fn(TrackOpen, &App) -> bool>,
+    pub act: Rc<dyn Fn(TrackAct, &mut Window, &mut App)>,
+}
+
+/// An open state a track asks about: a fold or group opened, a running group shut by hand, a command shown whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackOpen {
+    Fold(usize, usize),
+    Shut(usize, usize),
+    Command(usize, usize),
+}
+
+/// A press on a track: its line (open or close the steps), a fold or group set open or shut, a command shown or hidden,
+/// a step that opens a file (`Ok`, its pane key) or a thread (`Err`, its id).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrackAct {
+    Run(usize),
+    Fold(usize, usize, bool),
+    Command(usize, usize),
+    Open(Result<String, i64>),
+}
+
+impl Track {
+    /// A thread's view's own track: its open sets and its toggles, as it always drew.
+    pub fn of(view: &Entity<ThreadView>) -> Self {
+        let (read, write) = (view.downgrade(), view.downgrade());
+        Track {
+            is: Rc::new(move |q, cx| {
+                read.upgrade().is_some_and(|v| {
+                    let v = v.read(cx);
+                    match q {
+                        TrackOpen::Fold(ix, from) => v.fold_open.contains(&(ix, from)),
+                        TrackOpen::Shut(ix, from) => v.fold_shut.contains(&(ix, from)),
+                        TrackOpen::Command(ix, k) => v.cmd_open.contains(&(ix, k)),
+                    }
+                })
+            }),
+            act: Rc::new(move |a, window, cx| match a {
+                TrackAct::Run(ix) => {
+                    write.update(cx, |v, cx| v.toggle_activity(ix, cx)).ok();
+                }
+                TrackAct::Fold(ix, from, open) => {
+                    write.update(cx, |v, cx| v.set_fold(ix, from, open, cx)).ok();
+                }
+                TrackAct::Command(ix, k) => {
+                    write.update(cx, |v, cx| v.toggle_command(ix, k, cx)).ok();
+                }
+                TrackAct::Open(Ok(key)) => open_link(Link::Chip(&key), &write, window, cx),
+                TrackAct::Open(Err(child)) => open_link(Link::Replies(Some(child)), &write, window, cx),
+            }),
+        }
+    }
+}
+
 /// A reply's work as one working line (BRAND.md 9): the running step shimmering, else "Worked for 14s"; the chevron
 /// opens its steps under it, one line each.
 #[allow(clippy::too_many_arguments)]
@@ -3657,12 +3716,12 @@ pub fn work_row(
     collapsed: bool,
     coding: bool,
     turn_live: bool,
-    view: &Entity<ThreadView>,
+    track: &Track,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = cx.theme().clone();
-    let v = view.clone();
+    let act = track.act.clone();
     let (words, live) = work_words(duration, steps, collapsed, turn_live);
     let line = staged_line(
         format!("work-row-{ix}"),
@@ -3670,7 +3729,7 @@ pub fn work_row(
         live,
         !collapsed,
         coding,
-        move |_, cx| v.update(cx, |v, cx| v.toggle_activity(ix, cx)),
+        move |window, cx| act(TrackAct::Run(ix), window, cx),
         window,
         cx,
     );
@@ -3682,7 +3741,7 @@ pub fn work_row(
     let rows = nova_kit::motion::present::fold(
         gpui::ElementId::Name(sel.clone().into()),
         !collapsed,
-        |window, cx| drop_rows(work_steps(ix, steps, coding, view, window, cx), &t).into_any_element(),
+        |window, cx| drop_rows(work_steps(ix, steps, coding, track, window, cx), &t).into_any_element(),
         window,
         cx,
     )
@@ -3694,38 +3753,37 @@ pub fn work_row(
 
 /// An open run's rows: each step with the screenshot it took under it, and steps in a row that drove the
 /// computer or the browser as one "Used the computer, 3 steps" row that opens on them.
-fn work_steps(ix: usize, steps: &[Step], coding: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     for piece in pieces(steps, coding) {
         let (head, r) = match piece {
             Piece::One(k) => {
-                out.push(shot_step(ix, k, &steps[k], coding, view, window, cx));
+                out.push(shot_step(ix, k, &steps[k], coding, track, window, cx));
                 continue;
             }
             Piece::Fold(d, r) => {
-                let open = view.read(cx).fold_open.contains(&(ix, r.start));
+                let open = (track.is)(TrackOpen::Fold(ix, r.start), cx);
                 let words = super::shots::fold_words(d, r.len());
                 let glyph = match d {
                     super::data::Drove::Computer => "monitor",
                     super::data::Drove::Browser => super::shots::BROWSER_GLYPH,
                 };
-                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, view, window, cx), Some(r).filter(|_| open))
+                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), Some(r).filter(|_| open))
             }
             // Max, Nov 30 (T3 Code, his 01 and 03): a coding run's tool steps in a row are one group row, "Ran 2
             // commands", closed until pressed; the group the run works in now stands open, so its command shows going.
             Piece::Group(r) => {
                 let going = r.clone().any(|k| steps[k].running);
-                let v = view.read(cx);
-                let open = v.fold_open.contains(&(ix, r.start)) || (going && !v.fold_shut.contains(&(ix, r.start)));
+                let open = (track.is)(TrackOpen::Fold(ix, r.start), cx) || (going && !(track.is)(TrackOpen::Shut(ix, r.start), cx));
                 let group = &steps[r.clone()];
-                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, view, window, cx), Some(r).filter(|_| open))
+                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), Some(r).filter(|_| open))
             }
         };
         let Some(r) = r else {
             out.push(head);
             continue;
         };
-        let rows: Vec<AnyElement> = r.map(|k| shot_step(ix, k, &steps[k], coding, view, window, cx)).collect();
+        let rows: Vec<AnyElement> = r.map(|k| shot_step(ix, k, &steps[k], coding, track, window, cx)).collect();
         let t = cx.theme().clone();
         out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(drop_rows(rows, &t)).into_any_element());
     }
@@ -3818,7 +3876,7 @@ const ROW_WASH_R: f32 = 6.0;
 /// The fold row (BRAND.md 16, a step row): what it drove and how many steps, or the running step's words shimmering,
 /// and a chevron that turns as it opens.
 #[allow(clippy::too_many_arguments)]
-fn fold_row(ix: usize, from: usize, kind: &'static str, glyph: &'static str, words: String, steps: &[Step], open: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn fold_row(ix: usize, from: usize, kind: &'static str, glyph: &'static str, words: String, steps: &[Step], open: bool, track: &Track, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let sel = format!("step-{kind}-{ix}-{from}");
     let id = gpui::ElementId::Name(sel.clone().into());
@@ -3834,7 +3892,7 @@ fn fold_row(ix: usize, from: usize, kind: &'static str, glyph: &'static str, wor
         }
     };
     let k = nova_kit::controls::turn_mix(gpui::ElementId::Name(format!("{sel}-turn").into()), open, window, cx);
-    let v = view.clone();
+    let act = track.act.clone();
     div()
         .id(id)
         .debug_selector(move || sel)
@@ -3846,7 +3904,7 @@ fn fold_row(ix: usize, from: usize, kind: &'static str, glyph: &'static str, wor
         .bg(mix(gpui::transparent_black(), t.hover, h))
         .cursor_pointer()
         .on_hover(fade_listener(hs))
-        .on_click(move |_, _, cx| v.update(cx, |v, cx| v.set_fold(ix, from, !open, cx)))
+        .on_click(move |_, window, cx| act(TrackAct::Fold(ix, from, !open), window, cx))
         .flex()
         .items_center()
         .child(div().w(u(STEP_GLYPH)).flex_none().flex().justify_center().child(nova_kit::controls::state_icon(glyph, STEP_GLYPH, t.text3, window, cx)))
@@ -3856,8 +3914,8 @@ fn fold_row(ix: usize, from: usize, kind: &'static str, glyph: &'static str, wor
 }
 
 /// One step's row, and its screenshot under it when it took one.
-fn shot_step(ix: usize, k: usize, s: &Step, coding: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let row = div().debug_selector(move || format!("step-row-{ix}-{k}")).flex().flex_col().min_w(px(0.)).child(step_row(s, coding, Some((ix, k, view)), window, cx));
+fn shot_step(ix: usize, k: usize, s: &Step, coding: bool, track: &Track, window: &mut Window, cx: &mut App) -> AnyElement {
+    let row = div().debug_selector(move || format!("step-row-{ix}-{k}")).flex().flex_col().min_w(px(0.)).child(step_row(s, coding, Some((ix, k, track)), window, cx));
     match super::shots::thumb_under(ix, k, s, window, cx) {
         Some(shot) => div().flex().flex_col().min_w(px(0.)).child(row).child(shot).into_any_element(),
         None => row.into_any_element(),
@@ -3899,7 +3957,7 @@ fn dm_work(
     cx: &mut App,
 ) -> AnyElement {
     // Max, Nov 27 12:55 walk (14.png, 16.png): the face is the turn's, on its live line; a run's row never wears one.
-    let row = work_row(ix, duration, steps, collapsed, ui.coding, ui.live.is_some(), view, window, cx);
+    let row = work_row(ix, duration, steps, collapsed, ui.coding, ui.live.is_some(), &Track::of(view), window, cx);
     match ui.live {
         Some((m, state)) if ui.pilot_chat && !ui.coding && !ui.turns => live_face_row(m, state, ix, row, view, window, cx),
         _ => row,
@@ -4195,23 +4253,23 @@ pub fn step_ink(failed: bool, t: &Theme) -> (gpui::Hsla, gpui::Hsla) {
 fn step_row(
     s: &Step,
     coding: bool,
-    at: Option<(usize, usize, &Entity<ThreadView>)>,
+    at: Option<(usize, usize, &Track)>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = cx.theme().clone();
     // Max, Nov 30 (T3 Code, his 01 and 03): in a coding thread a thought is its own row: streaming, it reads whole as
     // it comes; once said, one line with a chevron that opens it whole.
-    if let (Some((ix, k, view)), true) = (at, coding && s.glyph == THOUGHT) {
-        return thought_row(ix, k, s, view, window, cx);
+    if let (Some((ix, k, track)), true) = (at, coding && s.glyph == THOUGHT) {
+        return thought_row(ix, k, s, track, window, cx);
     }
     // A command reads as its plain words; a press on its row shows the command itself under it, whole and wrapping.
-    if let (Some((ix, k, view)), true) = (at, step_said(s) != s.text) {
+    if let (Some((ix, k, track)), true) = (at, step_said(s) != s.text) {
         let id = gpui::ElementId::Name(format!("step-press-{ix}-{k}").into());
         let hs = hover_state(id.clone(), window, cx);
         let h = hover_mix(&hs, window, cx);
-        let open = view.read(cx).cmd_open.contains(&(ix, k));
-        let v = view.clone();
+        let open = (track.is)(TrackOpen::Command(ix, k), cx);
+        let act = track.act.clone();
         let row = div()
             .id(id)
             .debug_selector(move || format!("step-press-{ix}-{k}"))
@@ -4222,7 +4280,7 @@ fn step_row(
             .bg(mix(gpui::transparent_black(), t.hover, h))
             .cursor_pointer()
             .on_hover(fade_listener(hs))
-            .on_click(move |_, _, cx| v.update(cx, |v, cx| v.toggle_command(ix, k, cx)))
+            .on_click(move |_, window, cx| act(TrackAct::Command(ix, k), window, cx))
             .flex()
             .items_center()
             .child(div().flex_1().min_w(px(0.)).child(step_row(s, coding, None, window, cx)))
@@ -4241,11 +4299,11 @@ fn step_row(
     }
     // A step that names a file, or opened a thread, is a row you press: it opens that in Nova.
     let go = coding.then(|| step_file(s)).flatten().map(Ok).or(s.opens.map(Err));
-    if let (Some((ix, k, view)), Some(go)) = (at, go) {
+    if let (Some((ix, k, track)), Some(go)) = (at, go) {
         let id = gpui::ElementId::Name(format!("step-open-{ix}-{k}").into());
         let hs = hover_state(id.clone(), window, cx);
         let h = hover_mix(&hs, window, cx);
-        let weak = view.downgrade();
+        let act = track.act.clone();
         return div()
             .id(id)
             .debug_selector({
@@ -4258,10 +4316,7 @@ fn step_row(
             .bg(mix(gpui::transparent_black(), t.hover, h))
             .cursor_pointer()
             .on_hover(fade_listener(hs))
-            .on_click(move |_, window, cx| match &go {
-                Ok(key) => open_link(Link::Chip(key), &weak, window, cx),
-                Err(child) => open_link(Link::Replies(Some(*child)), &weak, window, cx),
-            })
+            .on_click(move |_, window, cx| act(TrackAct::Open(go.clone()), window, cx))
             .child(step_row(s, coding, None, window, cx))
             .into_any_element();
     }
@@ -4356,14 +4411,14 @@ fn row_chevron(id: String, open: bool, h: f32, window: &mut Window, cx: &mut App
 /// the steps' text (Max, Nov 30 11:38: "just show the brain for thinking and then the text there"). While the agent
 /// still reasons the row shows its newest words, wrapping to [`THOUGHT_LINES`] at most with the oldest going over the
 /// top; said, it is one line cut with an ellipsis. Either way its chevron opens it whole in place.
-fn thought_row(ix: usize, k: usize, s: &Step, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn thought_row(ix: usize, k: usize, s: &Step, track: &Track, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let sel = format!("step-thought-{ix}-{k}");
     let id = gpui::ElementId::Name(sel.clone().into());
     let hs = hover_state(id.clone(), window, cx);
     let h = hover_mix(&hs, window, cx);
-    let open = view.read(cx).cmd_open.contains(&(ix, k));
-    let v = view.clone();
+    let open = (track.is)(TrackOpen::Command(ix, k), cx);
+    let act = track.act.clone();
     let ink = mix(t.text3, t.text2, h);
     let glyph = div()
         .debug_selector(move || format!("step-thought-glyph-{ix}-{k}"))
@@ -4406,7 +4461,7 @@ fn thought_row(ix: usize, k: usize, s: &Step, view: &Entity<ThreadView>, window:
         .bg(mix(gpui::transparent_black(), t.hover, h))
         .cursor_pointer()
         .on_hover(fade_listener(hs))
-        .on_click(move |_, _, cx| v.update(cx, |v, cx| v.toggle_command(ix, k, cx)))
+        .on_click(move |_, window, cx| act(TrackAct::Command(ix, k), window, cx))
         .flex()
         .items_start()
         .child(glyph)
@@ -4445,7 +4500,7 @@ fn activity(
     }
     // A coding thread's work is its working line alone: no Pilot face or name line (DECISIONS, the four surfaces).
     if (ui.coding || ui.turns) && !ui.nested {
-        return work_row(ix, duration, steps, !ui.run_open(collapsed), ui.coding, ui.live.is_some(), view, window, cx);
+        return work_row(ix, duration, steps, !ui.run_open(collapsed), ui.coding, ui.live.is_some(), &Track::of(view), window, cx);
     }
     // One message from the Pilot: its name and what it did, its own work row, then its words (owner, Nov 5 2026).
     let (size, col) = if ui.nested { (20., 31.) } else { (32., 47.) };
@@ -4468,7 +4523,7 @@ fn activity(
         !ui.run_open(collapsed),
         ui.coding,
         ui.live.is_some(),
-        view,
+        &Track::of(view),
         window,
         cx,
     )));

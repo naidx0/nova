@@ -147,6 +147,86 @@ pub struct RunShow {
     pub reason: String,
     /// The model the run reported (`session` events); "" before it says — never guessed.
     pub model: String,
+    /// When this machine first heard of the run and when its stream closed: its track says how long it worked.
+    pub started: Option<std::time::Instant>,
+    pub ended: Option<std::time::Instant>,
+}
+
+/// What a people chat's agent runs have open on their tracks (the Assistant's track keeps the same on its view).
+#[derive(Clone, Debug, Default)]
+pub struct TrackOpenState {
+    pub runs: HashSet<usize>,
+    pub folds: HashSet<(usize, usize)>,
+    pub shut: HashSet<(usize, usize)>,
+    pub commands: HashSet<(usize, usize)>,
+}
+
+impl TrackOpenState {
+    /// The track the chat's runs draw with: it answers from this state as it stood when the chat drew (the chat is
+    /// being drawn, so the view cannot be read then), and a press changes the view's own.
+    fn track(&self, view: gpui::WeakEntity<PeerView>) -> super::items::Track {
+        use super::items::{TrackAct, TrackOpen};
+        let now = self.clone();
+        super::items::Track {
+            is: std::rc::Rc::new(move |q, _| match q {
+                TrackOpen::Fold(ix, from) => now.folds.contains(&(ix, from)),
+                TrackOpen::Shut(ix, from) => now.shut.contains(&(ix, from)),
+                TrackOpen::Command(ix, k) => now.commands.contains(&(ix, k)),
+            }),
+            act: std::rc::Rc::new(move |a, _, cx| {
+                view.update(cx, |v, cx| {
+                    let flip = |set: &mut HashSet<(usize, usize)>, key| {
+                        if !set.remove(&key) {
+                            set.insert(key);
+                        }
+                    };
+                    match a {
+                        TrackAct::Run(ix) => {
+                            if !v.track.runs.remove(&ix) {
+                                v.track.runs.insert(ix);
+                            }
+                        }
+                        TrackAct::Fold(ix, from, open) => {
+                            if open {
+                                v.track.folds.insert((ix, from));
+                                v.track.shut.remove(&(ix, from));
+                            } else {
+                                v.track.folds.remove(&(ix, from));
+                                v.track.shut.insert((ix, from));
+                            }
+                        }
+                        TrackAct::Command(ix, k) => flip(&mut v.track.commands, (ix, k)),
+                        // A run on another machine names files and threads that are not here to open.
+                        TrackAct::Open(_) => {}
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }),
+        }
+    }
+}
+
+/// How long a run has worked, as its track says it ("14s", "1m 15s"): from its first batch here to its stream's end,
+/// or to now while it runs.
+pub fn run_duration(r: &RunShow) -> String {
+    let secs = r.started.map_or(0, |at| r.ended.unwrap_or_else(std::time::Instant::now).saturating_duration_since(at).as_secs());
+    super::items::worked_for(secs as u32)
+}
+
+/// A run's call line's glyph on its track, by the verb it starts with, as the Assistant's steps wear them.
+pub fn step_glyph(line: &str) -> &'static str {
+    let verb = line.split_whitespace().next().unwrap_or_default().to_lowercase();
+    super::real::glyph(match verb.as_str() {
+        "opened" if line.contains("://") => "web",
+        "read" | "opened" => "read",
+        "ran" => "term",
+        "searched" | "search" | "grep" | "found" => "search",
+        "edited" | "wrote" | "created" | "changed" => "edit",
+        "fetched" | "browsed" => "web",
+        "thought" => "think",
+        _ => "tool",
+    })
 }
 
 /// The card's line when a remote run's stream refused events mid-run: the first line of the message the runner's
@@ -156,8 +236,9 @@ const STREAM_BROKE: &str = "Some of this run's events could not reach the chat."
 /// One `peer://stream` (`reset` false) or `peer://stream_reset` (true: the events replace the run's) payload folded in.
 pub fn fold_stream(run: &mut RunShow, p: &Value, reset: bool) {
     if reset {
-        *run = RunShow { local: run.local, ..Default::default() };
+        *run = RunShow { local: run.local, started: run.started, ..Default::default() };
     }
+    run.started.get_or_insert_with(std::time::Instant::now);
     if let Some(agent) = p["agent"].as_str().filter(|a| !a.is_empty()) {
         run.agent = agent.into();
     }
@@ -212,6 +293,9 @@ pub fn fold_stream(run: &mut RunShow, p: &Value, reset: bool) {
         run.errors.push(STREAM_BROKE.into());
     }
     run.terminal |= p["terminal"].as_bool().unwrap_or(false);
+    if run.terminal && run.ended.is_none() {
+        run.ended = Some(std::time::Instant::now());
+    }
 }
 
 /// The card's one-word state: what the run is doing now, or how it ended.
@@ -646,6 +730,8 @@ pub struct PeerView {
     _opened: gpui::Subscription,
     /// The person's lately used emoji — they lead the picker (the dm picker's recent row).
     recent_reactions: Vec<SharedString>,
+    /// Each agent run's track: runs opened by a press, and folds, groups and commands opened in them, by run index.
+    pub track: TrackOpenState,
     /// The chat's box: the kit's one chat box (Nov 27 walk), its + the file dialog and its send this chat's.
     field: Entity<Composer>,
     _box_sub: gpui::Subscription,
@@ -782,7 +868,7 @@ impl PeerView {
             TextAreaEvent::Escape => this.close_search(cx),
             _ => this.run_search(cx),
         });
-        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
+        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
             v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ..Default::default() };
@@ -1875,7 +1961,12 @@ impl Render for PeerView {
             let state = run_state(r);
             // The run's last calls fold into one quiet line (r5: the stacked captions packed too
             // tight to read as a message).
-            let steps = r.steps.iter().rev().take(4).rev().cloned().collect::<Vec<_>>().join(", ");
+            // The run's calls fold under one working line, the Assistant's own track; its words stand below it.
+            let steps: Vec<super::data::Step> = r.steps.iter().map(|line| super::data::Step { glyph: step_glyph(line), text: line.clone().into(), meta: None, running: false, failed: false, opens: None, call: None }).collect();
+            let work = (!steps.is_empty()).then(|| {
+                let track = self.track.track(cx.weak_entity());
+                super::items::work_row(i, &run_duration(r).into(), &steps, !self.track.runs.contains(&i), false, !r.terminal, &track, window, cx)
+            });
             let apart = bubbles && !std::mem::take(&mut first);
             list = list.child(
                 div()
@@ -1911,10 +2002,10 @@ impl Render for PeerView {
                                     .debug_selector(move || format!("peer-run-called-{i}"))
                                     .into_any_element()
                             }))
-                            .children((!steps.is_empty()).then(|| label(steps, Role::META, t.text3).into_any_element()))
+                            .children(work)
                             // A reply that is only a reaction marker lands as a pill on the line it answered (the same
                             // path as a DM's), never as the marker's raw text on the row.
-                            .when(!r.terminal && !r.text.is_empty() && nova_data::sequence_core::groupchat::reaction_of(&r.text).is_none(), |d| d.child(label(r.text.clone(), Role::BODY, t.text1)))
+                            .when(!r.terminal && !r.text.is_empty() && nova_data::sequence_core::groupchat::reaction_of(&r.text).is_none(), |d| d.child(label(r.text.clone(), Role::BODY, t.text1).debug_selector(move || format!("peer-run-text-{i}"))))
                             .children(r.errors.iter().map(|e| label(e.clone(), Role::META, t.bad_text)))
                             .when(!r.reason.is_empty() && r.outcome != "finished", |d| d.child(label(r.reason.clone(), Role::META, t.text3))),
                     ),
@@ -3177,6 +3268,40 @@ mod tests {
             assert!(!b("peer-run-called-1"), "Ana called her own bot: no called-by line");
             assert!(!b("peer-run-owner-1"), "the chat owner's own bot carries no chip");
             assert!(!b("peer-run-model-1"), "a run that reported no model shows none");
+        }
+
+        /// An agent's reply in a people chat draws its work as the Assistant's track does: its calls fold under one
+        /// working line ("Working for", "Worked for"), shut until pressed, with the words it streams below the line
+        /// (they were one comma-joined caption over the answer).
+        #[gpui::test]
+        fn an_agent_reply_folds_its_steps_under_the_worked_for_track(cx: &mut TestAppContext) {
+            init(cx);
+            let mut s = call_card_fixture();
+            s.runs[1].1.steps = vec!["Read docs/notes.md".into()];
+            super::stage(s);
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let line = cx.debug_bounds("work-row-0").expect("the live run's working line");
+            assert!(cx.debug_bounds("step-row-0-0").is_none(), "its steps start folded");
+            let words = cx.debug_bounds("peer-run-text-0").expect("the words it streams");
+            assert!(words.top() >= line.bottom(), "the words stand below the line: {words:?} {line:?}");
+            assert!(cx.debug_bounds("work-row-1").is_some(), "the finished run keeps its Worked for line");
+            cx.simulate_click(line.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("step-row-0-0").is_some() && cx.debug_bounds("step-row-0-1").is_some(), "a press opens its steps, one row each");
+        }
+
+        #[test]
+        fn a_finished_run_says_how_long_it_worked() {
+            let t0 = std::time::Instant::now();
+            let r = RunShow { started: Some(t0), ended: Some(t0 + std::time::Duration::from_secs(75)), terminal: true, outcome: "finished".into(), ..Default::default() };
+            assert_eq!(run_duration(&r), "1m 15s");
+            assert_eq!(step_glyph("Read src/parser.rs"), "file");
+            assert_eq!(step_glyph("Ran cargo test"), "play");
+            assert_eq!(step_glyph("Searched for TODO"), "search");
+            assert_eq!(step_glyph("Called a tool"), "wrench");
         }
 
         /// Multiplayer: a member reads a shared thread here, so its lines are selectable like a thread's. The quote
