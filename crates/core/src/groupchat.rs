@@ -432,6 +432,20 @@ impl Store {
         Ok(id)
     }
 
+    /// The newest words member `who` said in thread `thread_id` after message `after`, as its kept run left them.
+    pub fn last_said_by(
+        &self,
+        thread_id: i64,
+        who: &str,
+        after: i64,
+    ) -> rusqlite::Result<Option<i64>> {
+        self.conn.query_row(
+            "SELECT MAX(id) FROM messages WHERE thread_id=?1 AND kind='text' AND author=?2 AND id>?3",
+            params![thread_id, who, after],
+            |r| r.get(0),
+        )
+    }
+
     /// The author (a member id) of each message of a thread that names one, oldest first.
     pub fn message_authors(&self, thread_id: i64) -> rusqlite::Result<Vec<(i64, String)>> {
         let mut s = self.conn.prepare_cached(
@@ -444,7 +458,8 @@ impl Store {
     /// The newest `limit` text messages of a thread with their authors, oldest first.
     pub fn transcript(&self, thread_id: i64, limit: i64) -> rusqlite::Result<Vec<Said>> {
         let mut s = self.conn.prepare_cached(
-            "SELECT id,role,author,body FROM (SELECT id,role,author,body FROM messages WHERE thread_id=?1 AND kind='text'
+            "SELECT id,role,author,CASE WHEN role='agent' AND json_valid(body) THEN COALESCE(json_extract(body,'$.delta'),body)
+             ELSE body END FROM (SELECT id,role,author,body FROM messages WHERE thread_id=?1 AND kind='text'
              ORDER BY id DESC LIMIT ?2) ORDER BY id",
         )?;
         let r = s.query_map(params![thread_id, limit], |r| {
@@ -1925,6 +1940,55 @@ pub trait MemberRunner {
     fn own_chat(&self, _s: &Store, _m: &ChatMember, _t: &Teammate) -> Option<i64> {
         None
     }
+
+    /// Whether the runner keeps a member's run (its words and steps, under its member id) in thread `thread_id` itself
+    /// as it goes, as a one-on-one turn does: then its reply is the words it kept, not one more row of its whole text.
+    fn keeps_run_here(&self, _s: &Store, _thread_id: i64) -> bool {
+        false
+    }
+}
+
+/// Whether a member's run in thread `id` is kept in that thread as it goes: a coding thread or the person's own chat,
+/// where a run's work stays inline (a room keeps it in the Pilot's own chat, [`MemberRunner::own_chat`]).
+pub fn keeps_run_inline(s: &Store, id: i64) -> bool {
+    s.thread(id).ok().flatten().is_some() && !routes_code(s, id, false)
+}
+
+/// Where a member's run that the runner keeps in `thread_id` itself starts: the thread's newest message before it.
+/// `None` when its run is kept elsewhere (`own`, a room) or not at all.
+fn kept_from(
+    s: &Store,
+    runner: &impl MemberRunner,
+    own: Option<i64>,
+    thread_id: i64,
+) -> Result<Step, TurnError> {
+    if own.is_some() || !runner.keeps_run_here(s, thread_id) {
+        return Ok(Step::Stored(-1));
+    }
+    let last: Option<i64> = s.conn.query_row(
+        "SELECT MAX(id) FROM messages WHERE thread_id=?1",
+        [thread_id],
+        |r| r.get(0),
+    )?;
+    Ok(Step::Stored(last.unwrap_or(0)))
+}
+
+/// A member's reply row: the words its run kept here after `from` ([`kept_from`]), else a new row of `body`.
+fn reply_row(
+    s: &Store,
+    thread_id: i64,
+    member: &str,
+    body: &str,
+    from: Option<i64>,
+) -> Result<i64, TurnError> {
+    if let Some(id) = from
+        .map(|f| s.last_said_by(thread_id, member, f))
+        .transpose()?
+        .flatten()
+    {
+        return Ok(id);
+    }
+    Ok(s.add_message_by(thread_id, "assistant", "text", body, Some(member))?)
 }
 
 /// A room: a channel (`project`) or a group chat of people and Pilots (`member`). A Pilot thinks and works in its own
@@ -2302,6 +2366,11 @@ where
         };
         let own = (own > 0).then_some(own);
         kept.extend(own.filter(|o| !kept.contains(o)));
+        let Step::Stored(kept_at) = with(&|s| kept_from(s, &runner, own, thread_id))? else {
+            unreachable!()
+        };
+        // Kept here as it goes (a coding thread): its reply is the words it kept after `kept_at`.
+        let here = (kept_at >= 0).then_some(kept_at);
         // A peer's answer to a Pilot that works in its own chat is kept there, never in the room.
         let kept_for = asker.as_ref().filter(|a| a.kept).map(|a| a.thread);
         // The handoff threads where the person wrote to this member since its last line there: its answer goes there too.
@@ -2394,11 +2463,11 @@ where
                 }
                 _ => {}
             }
-            if own.is_some() {
+            if own.is_some() || here.is_some() {
                 words.lock().unwrap().note(e);
-                if !reaches_room(e, asker.is_some()) {
-                    return;
-                }
+            }
+            if own.is_some() && !reaches_room(e, asker.is_some()) {
+                return;
             }
             on(&m, e);
         };
@@ -2437,7 +2506,8 @@ where
         let ended = ended.lock().unwrap().take();
         // In a room the post is the words the run ended on; everything it said is in its own chat.
         let full = body;
-        let body = match own {
+        // Kept here, the post is the same: the words before its steps are its work's, kept above them.
+        let body = match own.or(here) {
             Some(_) => Some(words.into_inner().unwrap().end())
                 .filter(|w| !w.is_empty())
                 .unwrap_or_else(|| full.clone()),
@@ -2543,8 +2613,7 @@ where
             let id = match kept_for {
                 Some(chat) => s.add_message_by(chat, "assistant", "text", &body, Some(&m.id))?,
                 None => {
-                    let id =
-                        s.add_message_by(thread_id, "assistant", "text", &body, Some(&m.id))?;
+                    let id = reply_row(s, thread_id, &m.id, &body, here)?;
                     s.note_said(thread_id, id, &m.name, &body);
                     keep_run(s, id, &runs, &m.id)?;
                     id
@@ -2675,6 +2744,11 @@ where
         };
         let own = (own > 0).then_some(own);
         kept.extend(own.filter(|o| !kept.contains(o)));
+        let Step::Stored(kept_at) = with(&|s| kept_from(s, &runner, own, thread_id))? else {
+            unreachable!()
+        };
+        // Kept here as it goes (a coding thread): its reply is the words it kept after `kept_at`.
+        let here = (kept_at >= 0).then_some(kept_at);
         let Step::Prompt(prompt) = with(&|s| {
             let history = s.transcript(thread_id, HISTORY_LINES)?;
             let project = s.thread(thread_id)?.and_then(|x| x.project);
@@ -2701,16 +2775,16 @@ where
         let words = std::sync::Mutex::new(Words::default());
         let body = runner
             .run(t, &prompt, &|e| {
-                if own.is_some() {
+                if own.is_some() || here.is_some() {
                     words.lock().unwrap().note(e);
-                    if !reaches_room(e, false) {
-                        return;
-                    }
+                }
+                if own.is_some() && !reaches_room(e, false) {
+                    return;
                 }
                 on(m, e)
             })
             .await?;
-        let body = match own {
+        let body = match own.or(here) {
             Some(_) => Some(words.into_inner().unwrap().end())
                 .filter(|w| !w.is_empty())
                 .unwrap_or(body),
@@ -2721,7 +2795,7 @@ where
             (_, None) => body,
         };
         let Step::Stored(id) = with(&|s| {
-            let id = s.add_message_by(thread_id, "assistant", "text", &body, Some(&m.id))?;
+            let id = reply_row(s, thread_id, &m.id, &body, here)?;
             s.note_said(thread_id, id, &m.name, &body);
             keep_run(s, id, &runs, &m.id)?;
             Ok(Step::Stored(id))
@@ -2783,6 +2857,40 @@ pub enum Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Pilot's run kept in a coding thread stores its words as streamed rows under its member id. The next turn's
+    /// history reads them as words under its name, never the stored event's JSON. Control: a plain reply row.
+    #[test]
+    fn a_kept_runs_words_read_as_words_in_the_history() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Fix login", "claude", None, "chat", Some("/tmp/repo"))
+            .unwrap();
+        let said = AgentEvent::Text {
+            delta: "Checking the form first.".into(),
+        };
+        s.keep_event_by(t, &said, Some("mate:atlas")).unwrap();
+        s.add_message_by(
+            t,
+            "assistant",
+            "text",
+            "The form is fixed.",
+            Some("mate:atlas"),
+        )
+        .unwrap();
+        let h = s.transcript(t, 10).unwrap();
+        let rows: Vec<(Option<&str>, &str)> = h
+            .iter()
+            .map(|x| (x.author.as_deref(), x.body.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Some("mate:atlas"), "Checking the form first."),
+                (Some("mate:atlas"), "The form is fixed.")
+            ]
+        );
+    }
 
     /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A channel, a group member's run,
     /// a Pilot's exchange and its own chat hand code changes off, as does a Pilot's run with no folder; a chat in a

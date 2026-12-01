@@ -5329,6 +5329,17 @@ impl Store {
     /// A Pilot's run kept in its own chat while it answers in a room: its words and steps as a direct turn stores them,
     /// with no notice, no status and no usage (the room's turn counts those once).
     pub fn keep_event(&self, thread_id: i64, ev: &AgentEvent) -> Result<Option<i64>> {
+        self.keep_event_by(thread_id, ev, None)
+    }
+
+    /// [`Store::keep_event`] under member `author`: a Pilot's run kept in the coding thread it answers in, so the
+    /// thread reads its words and steps as that Pilot's and folds them as a one-on-one turn's.
+    pub fn keep_event_by(
+        &self,
+        thread_id: i64,
+        ev: &AgentEvent,
+        author: Option<&str>,
+    ) -> Result<Option<i64>> {
         if ends_reply(ev) {
             self.fold_reply(thread_id, None);
         }
@@ -5346,7 +5357,14 @@ impl Store {
                     .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
                     .unwrap_or_default();
                 let body = crate::json_to_string(ev).unwrap_or_default();
-                self.add_message(thread_id, "agent", &kind, &body).map(Some)
+                let id = self.add_message(thread_id, "agent", &kind, &body)?;
+                if let Some(author) = author {
+                    self.conn.execute(
+                        "UPDATE messages SET author=?2 WHERE id=?1",
+                        params![id, author],
+                    )?;
+                }
+                Ok(Some(id))
             }
             AgentEvent::Artifact { .. } => self.record_event_id(thread_id, "", "", ev),
             _ => Ok(None),
