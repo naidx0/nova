@@ -680,3 +680,32 @@ fn all_pilots_sets_every_pilot_and_says_mixed_when_they_differ(cx: &mut TestAppC
         assert!(f32::from(last.bottom()) <= f32::from(fade.top()) + 0.5, "{what} is clear of the fade: {last:?} above {fade:?}");
     }
 }
+
+/// Requests shows what agents ask memory and what they add to it: a Pilot's write is a row of Requests beside its reads: who wrote, the note's words, added or changed;
+/// pressing it opens that note. The chart counts reads only.
+#[gpui::test]
+fn a_pilots_write_is_a_request_row_that_opens_its_note(cx: &mut TestAppContext) {
+    let api = boot(cx, "memory-page-writes");
+    let ws = northwind(&api);
+    let mira = hire(cx, &api, "Mira");
+    let thread = dm(&api, &mira, &ws, None);
+    let e = {
+        let s = api.store.lock().unwrap();
+        s.mem_remember_scoped(thread, "personal", "deploy window", "Deploys go out on Tuesdays.", None, "run-w1").unwrap();
+        s.mem_remember_scoped(thread, "personal", "deploy window", "Deploys go out on Tuesdays and Thursdays.", None, "run-w2").unwrap()
+    };
+    let reqs = api.store.lock().unwrap().mem_requests(10).unwrap();
+    assert_eq!(reqs.iter().map(|r| r.via.as_str()).collect::<Vec<_>>(), ["update", "write"], "{reqs:?}");
+    cx.update(|cx| show_part(3, cx));
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
+    let mut vcx = vcx.clone();
+    vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1200.)));
+    draw(&mut vcx);
+    let changed = &reqs[0];
+    assert!(drawn(&mut vcx, format!("memory-request-{}-wrote:update", changed.id)), "Mira changed a note");
+    assert!(drawn(&mut vcx, format!("memory-request-{}-wrote:write", reqs[1].id)), "Mira added a note");
+    click(&mut vcx, format!("memory-request-{}", changed.id).leak());
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("memory-item-card").is_some(), "the note opens");
+    assert_eq!(vcx.update(|_, cx| cx.global_mut::<Ui>().memory_note.clone()), Some(e.uid.clone()), "that note");
+}
