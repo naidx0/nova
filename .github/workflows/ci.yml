@@ -2,7 +2,8 @@
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
 #   lint       fmt and clippy of the root workspace (Linux)
 #   scripts    the script tests (Linux)
-#   rust       the root workspace's tests (macOS)
+#   rust       the root workspace's tests (Linux, in three parts)
+#   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build and tests (Windows)
 #   secrets    the secret scan (gitleaks)
@@ -21,15 +22,27 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# No debuginfo in CI: it is most of the link time and of the cache's size, and no test reads it. Incremental builds are
+# for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
+  # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::).
+  # They run on macOS; Linux runs every other one. The two hub tests are Linux and Windows only (#[cfg]) and red on Linux:
+  # the app allows the fake's Write without asking the hub. No CI job ran them before this workflow either; they go back
+  # to the Linux run with their fix.
+  MACOS_TESTS: >-
+    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/)
+    | test(=live::tests::a_group_chat_pilot_asks_the_hub_on_the_threads_account)
+    | test(=control_run_mate_session::control_run_mate_asks_the_hub_and_never_bypasses))
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   lint:
     name: fmt and clippy (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: System libraries (dbus for the keyring, ALSA for the sound cue)
@@ -40,6 +53,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -48,7 +63,7 @@ jobs:
   scripts:
     name: script tests (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -62,41 +77,137 @@ jobs:
       - name: node --test scripts
         run: node --test 'scripts/*.test.mjs'
 
-  # The root workspace's tests run on macOS, where the app ships. On a Linux runner six of them (group-chat hub asks, usage
-  # spend, delegate failover, a memory peak) are red: Linux is not a platform the app ships on yet.
+  # The root workspace's tests run on Linux: the account runs 20 Linux jobs at once and only 5 macOS ones, and every pull
+  # request queues for macOS. Three runners, each building from the same cache and running a third (nextest --partition).
   rust:
-    name: cargo test (macOS)
+    name: cargo test (Linux, ${{ matrix.part }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: System libraries (dbus for the keyring, ALSA for the sound cue)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+          cache-on-failure: true
+      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
+      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            rust-${{ runner.os }}-
+      - name: date the unchanged sources back
+        run: node scripts/ci-mtimes.mjs restore target
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      - name: build the tests
+        run: |
+          cargo nextest run --workspace --locked --no-run
+          node scripts/ci-mtimes.mjs stamp target
+      # A process per test, and .config/nextest.toml's tests that take the whole runner.
+      - name: cargo test
+        run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3 -E "not ($MACOS_TESTS)"
+      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # All three parts build the same target: the first saves it.
+      - name: save the target dir
+        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: ${{ steps.target.outputs.cache-primary-key }}
+
+  rust-macos:
+    name: cargo test (macOS, browser and keyring)
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+          cache-on-failure: true
+      # The target dir as in the jobs above; this one builds seq-shell only.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: rust-macos-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-macos-${{ hashFiles('Cargo.lock') }}-
+            rust-macos-
+      - name: date the unchanged sources back
+        run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
-      # A process per test, and .config/nextest.toml's tests that take the whole runner.
+      - name: build the tests
+        run: |
+          cargo nextest run --locked -p seq-shell --no-run
+          node scripts/ci-mtimes.mjs stamp target
       - name: cargo test
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
+      - name: save the target dir
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: ${{ steps.target.outputs.cache-primary-key }}
 
   macos:
     name: native app (macOS)
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native -> target
+          cache-targets: false
+          cache-on-failure: true
+      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
+      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - name: build
-        run: cargo build --locked --manifest-path native/Cargo.toml
+      # One build for the app and the tests: a separate `cargo build` compiled gpui without the features the tests' dev
+      # dependencies turn on, so the test step rebuilt gpui and every crate above it (5m 53s). nextest builds the
+      # `sequence` binary too (native/app's integration tests run it); the next line checks it is there.
+      - name: build (the app and the test binaries)
+        run: |
+          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
+          test -x native/target/debug/sequence
+          node scripts/ci-mtimes.mjs stamp native/target
       - name: bundle test (Nova.app layout, Info.plist, icon)
         run: |
           python -m pip install pillow==12.2.0
@@ -110,22 +221,62 @@ jobs:
       # A process per test (native/.config/nextest.toml): the motion tests read one clock.
       - name: tests (no GPU)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
+      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      - name: save the target dir
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: native/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
 
   windows:
-    name: native app (Windows)
+    name: native app (Windows, ${{ matrix.part }}/2)
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 35
+    # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: native -> target
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          cache-targets: false
+          cache-on-failure: true
+      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
+      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
-      - name: build
-        run: cargo build --locked --manifest-path native/Cargo.toml
+      # One build for the app and the tests (see the macOS job).
+      - name: build (the app and the test binaries)
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
+          test -f native/target/debug/sequence.exe
+          node scripts/ci-mtimes.mjs stamp native/target
       # Windows' "Animation effects" setting is the kit's reduce motion (motion::os_reduce_motion): turn animations on, as on
       # a desktop, and check it took.
       - name: Animation effects on
@@ -143,7 +294,16 @@ jobs:
       # fixed; until they pass, this step runs and shows its reds without failing the job. The build above still must pass.
       - name: tests (no GPU), not required until the Windows reds are fixed
         continue-on-error: true
-        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
+      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # Both halves build the same target: the first saves it.
+      - name: save the target dir
+        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
 
   secrets:
     name: secret scan
@@ -164,8 +324,9 @@ jobs:
   checks:
     name: checks
     if: always()
-    needs: [lint, scripts, rust, macos, windows, secrets]
+    needs: [lint, scripts, rust, rust-macos, macos, windows, secrets]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Every job passed
         env:

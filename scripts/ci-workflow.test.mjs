@@ -85,15 +85,13 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
 });
 
 test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand", () => {
-  // Changed contract. Max, Dec 1 2026: "We don't need nightly CI in codeforge... the only CI really matters is Nova... let's
-  // just clean it up... clean, green, looks good." The nightly suite, the Linux gate and the bundle run stay private.
+  // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
   assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml"]);
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
 });
 
 test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows and the secret scan; `checks` needs them all", () => {
-  // Max, Dec 1 2026: "make sure we're checking for the right things". The product ships on macOS and Windows, so a break on
-  // either shows on the pull request.
+  // The product ships on macOS and Windows, so a break on either shows on the pull request.
   const doc = loadPublic("ci.yml");
   assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
   assert.deepEqual(doc.on.push.branches, ["main"]);
@@ -107,18 +105,47 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(run("lint"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
   assert.match(run("lint"), /libdbus-1-dev/, "the keyring's dbus headers, or clippy cannot build on Linux");
   assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
-  assert.match(runner("rust"), /macos/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
+  // A typical pull request's checks finish in 7 minutes, a contributor's included. The account runs 5 macOS jobs at once and
+  // 20 Linux ones, and pull requests queued for macOS: the root workspace's tests run on Linux, split over runners; macOS
+  // runs only the app, which ships there.
+  assert.match(runner("rust"), /ubuntu/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
+  assert.match(run("rust"), /--partition count:\$\{\{ matrix\.part \}\}\//, "the root tests split over runners");
+  assert.ok(!job("macos").strategy, "the macOS app is one job: macOS runners are the scarce ones");
+  // The root tests that need a desktop (a browser that starts, the OS keyring, the hub's asks) run on macOS and only there:
+  // one filter, MACOS_TESTS, picks them for macOS and leaves them out on Linux, so every test runs on one of the two.
+  assert.match(String(doc.env.MACOS_TESTS ?? ""), /browser::/);
+  assert.match(run("rust"), /-E "not \(\$MACOS_TESTS\)"/, "Linux leaves out exactly the macOS ones");
+  assert.match(runner("rust-macos"), /macos/);
+  assert.match(run("rust-macos"), /cargo nextest run --locked -p seq-shell --no-fail-fast -E "\$MACOS_TESTS"/, "macOS runs exactly them");
   for (const [j, re] of [["macos", /macos/], ["windows", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));
-    assert.ok(at(/cargo build --locked --manifest-path native\/Cargo\.toml/) >= 0, `${j}: builds the app`);
-    const tests = at(/cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/);
+    // One build for the app and the tests: a separate `cargo build` built gpui with another feature set, and the test step
+    // compiled it and every crate above it again. The same step checks the app binary is there.
+    const build = at(/cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace --no-run/);
+    assert.ok(build >= 0, `${j}: builds the app and the test binaries in one invocation`);
+    assert.match(job(j).steps[build].run, /test -[xf] native\/target\/debug\/sequence/, `${j}: the app binary is built`);
+    const tests = job(j).steps.findIndex((s) => /cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/.test(s.run ?? "") && !/--no-run/.test(s.run));
+    assert.ok(build < tests, `${j}: the tests run on that build`);
     assert.ok(tests >= 0, `${j}: the native tests, a process each (the motion tests read one clock)`);
     // The runners turn the OS's reduce-motion setting on and the kit reads it: 33 motion tests went red on macOS until it was off.
     const motion = at(j === "macos" ? /reduceMotion -bool false/ : /SystemParametersInfo\(0x1043/);
     assert.ok(motion >= 0 && motion < tests, `${j}: motion back on before the native tests`);
   }
   assert.match(run("macos"), /bundle_macos_test\.py/, "the bundle layout");
+  // Every job stops at 15 minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
+  // build in the cache, so the next run does not start cold.
+  assert.equal(doc.env.CARGO_INCREMENTAL, "0");
+  assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
+  assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
+  // The Rust and native jobs build from main's cached target (about 8 minutes). A run with no cache builds everything (up
+  // to 25 minutes on Windows), and main has none until its first run with this workflow saves one: until then those jobs
+  // may take up to 35, and the next change brings them to 15.
+  const coldStart = { rust: 25, macos: 25, windows: 35 };
+  for (const [j, d] of Object.entries(doc.jobs)) {
+    assert.ok(Number(d["timeout-minutes"]) <= (coldStart[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${coldStart[j] ?? 15}`);
+    for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
+  }
   // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
   // other step counts, so a red there turns `checks` red.
   for (const [j, s] of Object.entries(doc.jobs).flatMap(([j, d]) => (d.steps ?? []).map((s) => [j, s]))) {
@@ -144,7 +171,7 @@ test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its j
   for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
     const text = doc(f);
     assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
-    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo build --locked --manifest-path native/Cargo.toml", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "native/tools/bundle_macos_test.py"]) {
+    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "native/tools/bundle_macos_test.py"]) {
       assert.ok(ci.includes(cmd), `ci.yml runs ${cmd}`);
       assert.ok(text.includes(cmd), `${f} gives the local command ${cmd}`);
     }

@@ -8455,7 +8455,7 @@ const NO_POLICY_REFUSED: &str =
 
 /// The `workspace` actions that read the person's chats (`dm::workspace_call`): only the person's own seat may call them.
 pub fn workspace_reads_chats(action: &str) -> bool {
-    matches!(action, "chats" | "search")
+    matches!(action, "chats" | "search" | "read" | "file")
 }
 
 /// The refusal `workspace` gives a chat-reading action outside the person's own seat.
@@ -8859,6 +8859,7 @@ mod tests {
     #[test]
     fn workspace_chats_and_search_need_the_persons_seat() {
         assert!(workspace_reads_chats("chats") && workspace_reads_chats("search"));
+        assert!(workspace_reads_chats("read") && workspace_reads_chats("file"));
         assert!(!workspace_reads_chats("usage") && !workspace_reads_chats("control"));
         let (hub, _asks) = ApprovalHub::new(Mode::Ask);
         hub.set_run_mode("mine", Mode::Ask);
@@ -8952,11 +8953,11 @@ mod tests {
                 run_id: run.into(),
                 depth: 0,
             };
-            for action in ["chats", "search"] {
+            for action in ["chats", "search", "read", "file"] {
                 let args = seq_mcp::WorkspaceArgs {
                     action: action.into(),
                     query: Some("x".into()),
-                    limit: None,
+                    ..Default::default()
                 };
                 let e = h.workspace(&caller, &args).await.unwrap_err().to_string();
                 assert!(

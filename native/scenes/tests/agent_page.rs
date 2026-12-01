@@ -405,7 +405,8 @@ fn a_cli_behind_the_latest_shows_the_pill_and_no_detail_line(cx: &mut TestAppCon
     assert!(has(&mut vcx, "agent-update-2"), "grok 0.4.1 is behind 0.5.0, with no floor (review 12: it took Gemini CLI's row, which is listed nowhere)");
     let (row, title) = (vcx.debug_bounds("agent-2").expect("grok's row"), vcx.debug_bounds("agent-2-title").expect("its name"));
     let detail = vcx.debug_bounds("agent-2-detail").expect("its version");
-    assert!((detail.center().y - title.center().y).abs() < gpui::px(1.) && row.size.height < gpui::px(56.), "on the name's line, no second line");
+    // Contract change: a one-line row is the kit's list-row height (56; it was 52, so "under 56" meant one line).
+    assert!((detail.center().y - title.center().y).abs() < gpui::px(1.) && row.size.height == gpui::px(nova_scenes::pages::settings::developer::AGENT_ROW), "on the name's line, no second line");
     assert!(!has(&mut vcx, "agent-3-detail") && !has(&mut vcx, "agent-update-3"), "opencode is not installed");
 }
 
