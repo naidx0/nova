@@ -44,7 +44,7 @@ is, and each runs the command beside it:
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
 | rust | macOS | `cargo nextest run --workspace --locked` |
-| macos | macOS | `cargo build --locked --manifest-path native/Cargo.toml`, `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
+| macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows | the same native build and tests |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
 

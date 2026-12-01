@@ -501,6 +501,8 @@ impl Nova {
         nova_shell::on_profile(crate::pages::foundations::usage_corner::open);
         nova_shell::on_avatar(crate::pages::foundations::picture_corner::open);
         nova_shell::on_computer(crate::computers::edit_thread_computer);
+        nova_shell::sidebar::on_add_friend(crate::pages::settings::people::add_friend);
+        nova_shell::sidebar::on_answer(crate::pages::settings::people::answer_request);
         crate::people::load_profile();
         let model = fixtures::sidebar();
         let collapsed = vec![false; nova_shell::sidebar::fold_keys(&model).len()];
@@ -1005,6 +1007,7 @@ impl Nova {
             }
             nova_data::Source::Real(api) => {
                 self.model = crate::real::sidebar(&api);
+                pages::settings::people::publish_requests(cx);
                 quiet_open(&mut self.model, &self.route, Some(&*api));
                 foundations::sidebar_menu::apply(&mut self.model, cx);
                 self.collapsed = folds(&self.model);
@@ -1067,6 +1070,7 @@ impl Nova {
                                     this.sidebar_dirty = false;
                                     if let Some(api) = nova_data::api(cx) {
                                         this.model = crate::real::sidebar(&api);
+                                        pages::settings::people::publish_requests(cx);
                                         quiet_open(&mut this.model, &this.route, Some(&*api));
                                         foundations::sidebar_menu::apply(&mut this.model, cx);
                                         this.collapsed = folds(&this.model);
