@@ -704,7 +704,22 @@ pub fn connect_with(
     Ok(c)
 }
 
-/// Connect on catalogue entry `id`, as Tools and a chat's Connect card ask for it ([`connect_with`]).
+/// Whether catalogue entry `id` is a service that reaches Pilots through the person's agent
+/// ([`crate::through_agents`]), not through a server of Nova's.
+fn comes_through_an_agent(id: Option<&str>) -> bool {
+    crate::through_agents::SERVICES
+        .iter()
+        .any(|s| Some(s.0) == id)
+}
+
+/// A row an older build installed for a service that now comes through the person's agent. Its server wants
+/// credential files Nova never writes and exits at once, so no run starts it.
+pub(crate) fn through_agent_row(c: &Connector) -> bool {
+    comes_through_an_agent(c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str()))
+}
+
+/// Connect on catalogue entry `id`, as Tools and a chat's Connect card ask for it ([`connect_with`]). A service that
+/// comes through the person's agent installs nothing here: the answer says where it connects.
 pub fn tools_connect(
     s: &sequence_core::Store,
     vault: &dyn cx::Secrets,
@@ -712,6 +727,12 @@ pub fn tools_connect(
     token: Option<&str>,
     github_app: bool,
 ) -> R<Connector> {
+    if comes_through_an_agent(Some(id)) {
+        let name = CATALOG.iter().find(|k| k.id == id).map_or(id, |k| k.name);
+        return Err(format!(
+            "{name} connects through your agent: use Connect on Tools."
+        ));
+    }
     connect_with(s, vault, id, token, PROVIDERS, github_app)
 }
 

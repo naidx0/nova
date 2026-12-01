@@ -3462,6 +3462,7 @@ impl Live {
             sequence_core::connectors::for_run(&all, agent, teammate.as_deref(), depth)
                 .into_iter()
                 .filter(|c| tools_enabled.get(&c.id).and_then(Value::as_bool) != Some(false))
+                .filter(|c| !crate::connectors::through_agent_row(c))
                 .map(|c| sequence_core::connectors::launch(c, &seqd, &socket, Some(run_id)))
                 .map(|mut l| {
                     if !sequence_core::toolsearch::searches_itself(agent) {
