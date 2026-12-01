@@ -343,12 +343,14 @@ rounds any height fully.
 
 ## 5. Row heights
 
-There is no shared row-height token yet: each list names its own. These are the ones in use. The brand book asks for
-32 for a one-line row in a menu or the sidebar, 48 for a one-line row elsewhere and 56 for two lines.
+A list of things you connect, install or pick draws the kit's one list row. Other lists still name a height of their
+own; these are the ones in use. The brand book asks for 32 for a one-line row in a menu or the sidebar, 48 for a
+one-line row elsewhere and 56 for two lines.
 
 <!-- check: consts -->
 | What | Value | Defined in | What it's for |
 |---|---|---|---|
+| List row | 56 | `native/kit/src/controls/item.rs` `ITEM_H` | The one row for a thing you connect, install or pick: `nova_kit::controls::ItemRow`. First run and Settings' Providers, Coding apps and Pilots draw it. |
 | Menu row | 32 | `native/kit/src/controls/menu.rs` `ROW_H` | Every menu and popover list. |
 | Pick list row | 28 | `native/kit/src/controls/pick_list.rs` `ROW` | A select's and a picker's list. |
 | Card option row | 36 | `native/kit/src/controls/card.rs` `ROW_H` | A choice inside a question card. |
@@ -357,8 +359,6 @@ There is no shared row-height token yet: each list names its own. These are the 
 | Sidebar two-line row | 56 | `native/shell/src/sidebar.rs` `TWO_LINE_H` | A Pilot, a person, a channel, a coding thread. |
 | Details row | 48 | `native/scenes/src/chat/details.rs` `ROW_H` | A row in the Details pane. |
 | Settings nav row | 34 | `native/scenes/src/pages/settings/mod.rs` `NAV_ROW` | A row in the Settings rail. |
-| Settings list row | 64 | `native/scenes/src/pages/settings/ui.rs` `LIST_ROW` | A list row with a face or a logo (Pilots). |
-| First-run row | 52 | `native/scenes/src/pages/foundations/first_run_view.rs` `ROW_H` | A row on a first-run step. |
 | Home row | 46 | `native/scenes/src/pages/home/ui.rs` `HOME_ROW_H` | A row in Home's lists. |
 | Home waiting row | 64 | `native/scenes/src/pages/home/waiting.rs` `ROW_H` | A row under Needs you. |
 | Automations row | 60 | `native/scenes/src/pages/automations/list.rs` `ROW_H` | A routine in its list. |
@@ -381,6 +381,8 @@ holds the list). There are no named sizes yet beyond these.
 | Status dot | 6 | `native/kit/src/controls/status.rs` `STATUS_DOT` | A state's dot. |
 | Signal dot | 6 | `native/kit/src/controls/tags.rs` `SIGNAL_DOT` | The "needs you" dot. |
 | Segment icon | 14 | `native/kit/src/controls/segmented.rs` `PICK_ICON` | An icon inside a segment. |
+| List row lead column | 24 | `native/kit/src/controls/item.rs` `LEAD` | The column a list row's logo, glyph or face is centred in, so every title starts at one edge. |
+| List row lead icon | 20 | `native/kit/src/controls/item.rs` `LEAD_ICON` | A logo or a glyph in that column: one size for every row. |
 | Sidebar nav icon slot | 16 | `native/shell/src/sidebar.rs` `NAV_ICON` | The slot a sidebar row's icon sits in. |
 | Sidebar nav glyph | 18 | `native/shell/src/sidebar.rs` `NAV_GLYPH` | The nav rows' own glyphs (New, Search, Home). |
 | Channel glyph | 16 | `native/shell/src/sidebar.rs` `CHANNEL_GLYPH` | A channel row's hash. |
@@ -585,6 +587,7 @@ may only shrink.
 | Space | `crates/seq-guards/tests/spacing_grid.rs` | A literal gap is a step of the `sp_*` scale. |
 | Space, heights | `crates/seq-guards/tests/scene_sizes.rs` | No new hand-set height or padding in a screen. |
 | Corners | `native/kit/tests/brand_corners.rs` | A card and a group of rows round as the brand book says. |
+| Rows | `crates/seq-guards/tests/row_parts.rs` | A list row's lead, done state and button are the kit's, not a screen's own. |
 | Icons | `native/kit/tests/brand_icons.rs` | Every icon is drawn at one of the six sizes. |
 | Motion | `native/kit/tests/brand_motion.rs` | No duration or curve is written outside `motion.rs`; nothing loops at rest. |
 | Motion | `crates/seq-guards/tests/duration_literals.rs` | A duration in the kit is a named constant. |
