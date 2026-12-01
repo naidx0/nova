@@ -817,13 +817,13 @@ pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person
 
 /// The computers that wait for this person's yes, as the inbox lists them: one that asked to link here
 /// ("dev:<request>") and one that said yes to this computer's ask and waits for this one's ("held:<request>"). Each
-/// leads with a computer's icon and says the number's first two groups to check on the other screen.
+/// leads with a computer's icon and says the whole number the other screen shows, to compare before the yes.
 pub fn device_requests(waiting: &[DeviceJoin], held: &[DeviceJoin]) -> Vec<nova_shell::sidebar::Request> {
     let ask = |tag: &str, d: &DeviceJoin, held: bool| {
-        let (text, number) = super::where_::ask_words(&d.name, &d.pair_number, held);
+        let (text, _) = super::where_::ask_words(&d.name, &d.pair_number, held);
         // Any kind but the default (a computer) is a served client: a server.
         let glyph = crate::computers::device_form(&d.name, d.kind != Default::default());
-        nova_shell::sidebar::Request { id: format!("{tag}:{}", d.request).into(), initials: SharedString::default(), fill: 0, text: text.into(), line: format!("Check that it shows {number}").into(), room: false, glyph: Some(glyph) }
+        nova_shell::sidebar::Request { id: format!("{tag}:{}", d.request).into(), initials: SharedString::default(), fill: 0, text: text.into(), line: format!("It shows {}", d.pair_number).into(), room: false, glyph: Some(glyph) }
     };
     held.iter().map(|d| ask("held", d, true)).chain(waiting.iter().map(|d| ask("dev", d, false))).collect()
 }

@@ -22,6 +22,8 @@ pub const TITLE: &str = "Add a computer";
 pub const ADDS: [(&str, &str, &str); 2] = [("devices-add-computer", "link", "Link a computer"), ("add-server", "server", "Link a server")];
 pub const JOIN_HINT: &str = "Code or sequence://join link";
 pub const SHOW_MINE: &str = "Show my code instead";
+/// What linking a computer means, in the sheet that asks for the yes.
+pub const LINK_MEANS: &str = "Linked computers can run Pilots on each other, on your plan.";
 pub const HOST_HINT: &str = "Host or alias";
 pub const LINK_SSH: &str = "Link over SSH";
 const SAMPLE_SSH_HOSTS: [&str; 2] = ["build-box", "studio"];
@@ -232,10 +234,14 @@ fn manual_fallback(line: String, cx: &mut App) -> Div {
         .child(div().flex().justify_end().child(sel("devices-add-copy".into(), copy)))
 }
 
-/// Before the peer-chats notice is accepted on this computer the sheet asks for that yes, in the notice's own words,
-/// and nothing else: Accept starts linking and the sheet goes on to its two ways, with no trip back to the page.
+/// Before the peer-chats notice is accepted on this computer the sheet asks for that yes and nothing else: what
+/// linking a computer means, then the notice itself, word for word (the yes is recorded against those words and turns
+/// peer chats on for the person's chats too). Accept starts linking and the sheet goes on to its two ways, with no
+/// trip back to the page.
 fn notice_card(api: Arc<nova_data::Api>, cx: &mut App) -> Div {
-    let words = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, cx.theme().text2).whitespace_normal();
+    let t = cx.theme();
+    let means = label(LINK_MEANS, Role::BODY, t.text1).whitespace_normal().debug_selector(|| format!("devices-add-means:{LINK_MEANS}"));
+    let words = label(format!("Linking turns on peer chats. {}", nova_data::seq_shell::peers::RISK_NOTICE), Role::SECONDARY, t.text2).whitespace_normal();
     let accept = Button::decision("devices-add-accept-go", "Accept", true).on_click(move |_, w, cx| {
         act(&api, Action::Accept, cx);
         let f = field(cx);
@@ -244,7 +250,7 @@ fn notice_card(api: Arc<nova_data::Api>, cx: &mut App) -> Div {
     });
     let cancel = Button::decision("devices-add-cancel", "Cancel", false).on_click(|_, w, cx| overlays::close(w, cx));
     let foot = kcard::decision_row_named("devices-add-foot", [("devices-add-accept".to_string(), accept), ("devices-add-cancel".to_string(), cancel)]);
-    let body = dialog::body().child(sel("devices-add-notice".into(), words));
+    let body = dialog::body().child(means).child(sel("devices-add-notice".into(), words));
     dialog::shell("devices-add", TITLE, None, body, div().flex_none().p(u(dialog::PAD)).child(foot), cx).debug_selector(|| "devices-add-card".into())
 }
 

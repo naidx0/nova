@@ -1323,7 +1323,8 @@ fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, win
             .flex_col()
             // A long name ends in an ellipsis on the second line, so the answers keep their place.
             .child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().line_clamp(2).text_ellipsis().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }))
-            .child(label(a.line.clone(), SUBLINE, t.text2).whitespace_nowrap().text_ellipsis());
+            // Never cut: a computer's ask says its pairing number here, and the person compares all of it.
+            .child(label(a.line.clone(), SUBLINE, t.text2).whitespace_normal().debug_selector({ let s = format!("sb-inbox-{i}-line"); move || s.clone() }));
         // The ask reads whole on its two lines; its answers sit on a strip under them, Accept at the right edge.
         let head = div()
             .flex()
