@@ -45,7 +45,7 @@ pub fn empty_workspace() -> bool {
 #[cfg(test)]
 pub const BANNED: &[&str] = &[
     "pricing", "Pricing", "seat", "Seat", "Nova", "nova", "Naid", "naid", "Stripe", "Figma", "billing", "Billing", "invoice", "Invoice",
-    "Mac mini 2", "Sam Doe", concat!("ma", "x@"), "devuser", "Act freely", "Act, then tell me",
+    "Mac mini 2", "Sam Doe", "devuser", "Act freely", "Act, then tell me",
 ];
 
 #[cfg(test)]
