@@ -856,7 +856,7 @@ pub fn view(id: &str, doc: &Doc, look: Look, cx: &App) -> Div {
     blocks(id, &doc.0, look, 0, cx)
 }
 
-/// One message as a preview's plain words (walk Dec 1, Max: "the markdown is raw"): its first line with words on it,
+/// One message as a preview's plain words, never raw Markdown: its first line with words on it,
 /// with no heading, quote or list lead, no emphasis, strike or code marks, and a link as its words. The one place a
 /// sidebar row, an inbox card or a notification turns Markdown into a line; `None` when nothing has words.
 pub fn preview(text: &str) -> Option<String> {
@@ -890,7 +890,7 @@ pub fn preview(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Walk Dec 1 (Max, shot 14: "**Thread audit:** The workspac..."): a preview is plain words.
+    /// A preview is plain words: no Markdown marks show in a row's line.
     #[test]
     fn a_preview_is_the_first_line_in_plain_words() {
         assert_eq!(preview("**Thread audit:** The workspace reports **0 threads**").as_deref(), Some("Thread audit: The workspace reports 0 threads"));

@@ -289,8 +289,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     let removed = workspace.as_ref().map(|w| crate::pages::foundations::workspace::removed(api, &w.id)).unwrap_or_default();
     // Only the current workspace's threads; a projectless one, or one no workspace links, lists under Personal only.
     let linked = |p: &String| workspace.as_ref().is_none_or(|w| w.projects.contains(p)) || (personal && !anywhere.contains(p));
-    // Walk Dec 1 (Max: "channels are workspace specific"): one in a folder no workspace links (a chat's default folder),
-    // or in none, lists in the workspace it was made in; one whose workspace this store no longer knows, under Personal.
+    // A thread in a folder no workspace links (a chat's default folder), or in none, lists in the workspace it was made
+    // in; one whose workspace this store no longer knows, under Personal.
     let homes = api.store.lock().ok().and_then(|s| s.thread_workspaces().ok()).unwrap_or_default();
     let shown = |t: &Thread| match t.project.as_ref().filter(|p| !p.is_empty() && anywhere.contains(*p)) {
         Some(p) => !removed.contains(p) && linked(p),
@@ -612,7 +612,7 @@ pub fn peer_row_in(api: &Api, c: nova_data::peers::Chat, unread: Option<u32>, sa
 
 /// A peer chat's Threads row: it opens the peer thread, `peer:<chat>`, with its unread count and its newest words.
 pub fn peer_row(c: nova_data::peers::Chat, unread: Option<u32>, said: Option<String>) -> Channel {
-    // The link being up is no work: a row shimmers only while a run works (shots 02 and 12, "infinite shimmer").
+    // The link being up is no work: a row shimmers only while a run works, so an idle chat never shimmers for ever.
     let line = said.as_deref().and_then(preview).map(|l| one_part(&l).into());
     Channel { key: crate::chat::peer::key_of(&c.chat_id).into(), name: c.title.into(), live: false, unread, kind: Kind::Chat, line, ..Default::default() }
 }
@@ -1350,11 +1350,10 @@ mod tests {
         assert_eq!(row, Some((Some(1), "Found three flaky tests.".to_string())), "the first line of the reply, not its stored JSON");
     }
 
-    /// Walk Dec 1 (Max, shot 14: "**Thread audit:** The workspac..."): a Pilot's row says its reply's first line as plain
-    /// words, never Markdown's marks.
+    /// A Pilot's row says its reply's first line as plain words, never Markdown's marks.
     #[test]
     fn a_pilots_row_says_its_reply_without_markdown_marks() {
-        let api = nova_data::testing::boot_temp("walk1201-pilot-md").api;
+        let api = nova_data::testing::boot_temp("pilot-row-md").api;
         let draft = nova_data::sequence_core::teammates::Draft { name: "Ada".into(), agent: "claude".into(), ..Default::default() };
         let mate = api.teammate_save(draft, None, None).unwrap();
         let id = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
@@ -1364,9 +1363,9 @@ mod tests {
         assert_eq!((d.status.as_ref(), d.latest.as_deref()), (want, Some(want)));
     }
 
-    /// Walk Dec 1 (Max, b/01: brain-storming under Channels and again under Threads, and Max Feinberg's DM under
-    /// Threads): one chat, one row. A thread's own chat (`n<id>`) is its thread's row (a chat with one friend is their
-    /// People row, on main since #9), and a friend's chat this machine joined lists under Personal only.
+    /// One chat, one row: a channel's chat never lists again under Threads, nor a direct chat with a friend. A thread's
+    /// own chat (`n<id>`) is its thread's row (a chat with one friend is their People row, on main since #9), and a
+    /// friend's chat this machine joined lists under Personal only.
     #[test]
     fn a_peer_chat_lists_once_in_its_own_place() {
         let local: std::collections::HashSet<i64> = [7].into();
@@ -1377,13 +1376,13 @@ mod tests {
         assert!(listed("n9", true), "a chat named for a thread this machine does not have is a joined chat");
     }
 
-    /// Walk Dec 1 (Max, shots 02 and 12: "No messages yet when there's obviously messages", "infinite shimmer"): a peer
-    /// chat's row says its newest words as plain words, and an online link is no work, so its line never shimmers.
+    /// A peer chat with messages never reads "No messages yet" and never shimmers while idle: its row says its newest
+    /// words as plain words, and an online link is no work, so its line never shimmers.
     #[test]
     fn a_peer_chats_row_says_its_newest_words_and_never_shimmers_for_its_link() {
-        let chat = |link: &str| nova_data::peers::Chat { chat_id: "c1".into(), title: "brain-storming".into(), role: "host".into(), link: link.into() };
+        let chat = |link: &str| nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: link.into() };
         let row = peer_row(chat("online"), Some(2), Some("**we can** brainstorm".into()));
-        assert_eq!((row.line.as_deref(), row.live, row.unread, row.name.as_ref()), (Some("we can brainstorm"), false, Some(2), "brain-storming"));
+        assert_eq!((row.line.as_deref(), row.live, row.unread, row.name.as_ref()), (Some("we can brainstorm"), false, Some(2), "planning"));
         assert_eq!(peer_row(chat("offline"), None, None).line, None, "nothing said: no line (the row says No messages yet)");
     }
 
