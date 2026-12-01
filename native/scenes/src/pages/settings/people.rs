@@ -201,7 +201,7 @@ fn advanced(cx: &mut App) -> Div {
         s.advanced = !s.advanced;
         w.refresh();
     });
-    let chevron = div().debug_selector(move || format!("people-advanced-chevron:{}", if open { "down" } else { "right" })).child(nova_kit::icons::turned(nova_kit::icons::icon("chevron-right", 10., ink), if open { 90. } else { 0. }));
+    let chevron = div().debug_selector(move || format!("people-advanced-chevron:{}", if open { "down" } else { "right" })).child(nova_kit::icons::turned(nova_kit::icons::icon("chevron-right", 12., ink), if open { 90. } else { 0. }));
     let line = div().debug_selector(|| "people-advanced".into()).flex().items_center().gap(u(sp_4)).child(toggle).child(chevron);
     let col = div().flex().flex_col().gap(u(sp_5)).child(line);
     if open { col.child(relay_section(cx)) } else { col }
@@ -761,7 +761,7 @@ fn share(cx: &mut App) -> Div {
         .flex()
         .items_center()
         .gap(u(sp_5))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(u(2.)).child(label("Or share a code", Role::BODY, t.text1)).child(words))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(u(nova_kit::units::sp_1)).child(label("Or share a code", Role::BODY, t.text1)).child(words))
         .child(div().flex_none().debug_selector(|| "people-create-code".into()).child(create));
     let mut col = div().flex().flex_col().gap(u(sp_4)).child(head).child(line("people-auto-line", "Let them in without asking", auto, code.is_none()).flush());
     if let Some(c) = code {
