@@ -44,7 +44,8 @@ fn list_rows_are_64_with_a_hairline_between_and_long_names_fit(cx: &mut TestAppC
     cx.update(|cx| cx.global_mut::<Ui>().reload());
     let (_nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("pilots".into()), Chrome::Mac));
     cx.run_until_parked();
-    assert_eq!(LIST_ROW_HEIGHT, 64.0);
+    // Contract change: every Settings list shares the kit's row height (was 64 here).
+    assert_eq!(LIST_ROW_HEIGHT, nova_kit::controls::ITEM_H);
     let slugs: Vec<String> = cx.update(|_, cx| cx.global::<Ui>().real.as_ref().unwrap().lists.details.iter().map(|d| d.id.clone()).collect());
     let mut rows = vec![];
     for s in &slugs {

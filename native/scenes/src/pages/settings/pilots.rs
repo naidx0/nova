@@ -1091,14 +1091,16 @@ mod hire_words_tests {
         assert!(split.contains("kcard::quiet(id, words)") && split.contains("kcard::primary(\"split-create\""), "the 508 card's choices are the card's pills");
     }
 
-    /// T23 (owner: "a lot more spacing"), spacing-2: the Pilots list rows are roomier than the Agents rows (52 against
-    /// 40), the mark sits at the card padding with a 16 px gap before the name, and sections keep the Agents page's
-    /// gap, now the spacing direction's 40 (grok-ref 7a). Agents' own numbers are read from developer.rs, not copied.
+    /// Contract change: the Pilots list and the Coding apps list are one list row, the kit's (they were 64 and 52, so two
+    /// lists a page apart read as two systems): one height, the Pilot's 24 px face in the kit's lead column at the row's
+    /// inset, and the name where every list row's title starts. Sections keep the Agents page's gap. Agents' own
+    /// numbers are read from developer.rs, not copied.
     #[test]
-    fn the_pilots_list_has_the_agents_pages_room_or_more() {
+    fn the_pilots_list_is_the_agents_pages_row() {
         use super::super::ui::{CARD_GAP, LIST_PAD, LIST_ROW, LIST_TITLE_X};
-        assert!(LIST_ROW >= super::super::developer::AGENT_ROW + 12., "Pilots row {LIST_ROW} vs Agents {}", super::super::developer::AGENT_ROW);
-        assert!(LIST_PAD >= 20. && LIST_TITLE_X - LIST_PAD == 24. + 16., "a 24 px mark, then a 16 px gap");
+        use nova_kit::controls::{item::ITEM_PAD, ITEM_H, ITEM_TEXT_X, LEAD};
+        assert_eq!((LIST_ROW, super::super::developer::AGENT_ROW), (ITEM_H, ITEM_H), "one row height");
+        assert!(LIST_PAD == ITEM_PAD && LIST_TITLE_X == ITEM_TEXT_X && LEAD == 24., "a 24 px face in the lead column, then the name");
         assert_eq!(CARD_GAP, super::super::ui::SECTION_GAP, "sections are the Agents page's gap apart");
         assert_eq!(CARD_GAP, 32., "the section gap (owner, Nov 17: reason-ref/09-settings, was 40)");
         let src = include_str!("pilots.rs");
