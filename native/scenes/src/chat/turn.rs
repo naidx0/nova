@@ -668,7 +668,7 @@ impl ThreadView {
         if existing.is_some() && self.name_after.is_none() {
             // A channel keeps the name it was given (walk r5): only a chat or a coding thread names itself again.
             let title = api.store.lock().ok().and_then(|s| s.thread(id).ok().flatten()).filter(|t| t.kind != "project").map(|t| t.title);
-            // Walk Dec 1 (b/08): named from the real ask now, on the cheap namer, not when its turn ends; the run can take
+            // Named from the real ask now, on the cheap namer, not when its turn ends; the run can take
             // minutes and the thread read "hi" all the while.
             if let Some(title) = title.filter(|t| super::naming::names_again(t, &text)) {
                 self.name_thread(api.clone(), id, text.clone(), String::new(), title, cx);
@@ -2253,8 +2253,8 @@ mod tests {
         assert!(!shown.to_lowercase().contains("plan"), "the box never asks for a plan: {shown}");
     }
 
-    /// Walk Dec 1 (b/05, b/08): a thread that began with "hi" still read "hi" all through the run of the real ask that
-    /// followed ("it shouldn't just say hi as the name"): a greeting's thread was named again only when that turn ended.
+    /// A thread that began with "hi" still read "hi" all through the run of the real ask that followed: a greeting's
+    /// thread was named again only when that turn ended.
     /// It is named from the real ask as soon as it is sent, by the cheap namer, while the turn still runs (fake-claude
     /// holds it). Control: the turn is still running when the name lands.
     #[cfg(unix)]
@@ -2302,8 +2302,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// Walk Dec 1 (b/06): a coding thread New started with Devin added labelled Devin's first reply "Assitant" (the
-    /// person's other Pilot) and the next one "Devin". Every reply is labelled with the Pilot that wrote it, live and as
+    /// A coding thread New started with Atlas added labelled Atlas's first reply "Scout" (the person's other Pilot)
+    /// and the next one "Atlas". Every reply is labelled with the Pilot that wrote it, live and as
     /// stored. Control: the person has another Pilot, made first.
     #[gpui::test]
     fn every_reply_in_a_new_thread_is_labelled_with_the_pilot_that_wrote_it(cx: &mut TestAppContext) {
@@ -2311,14 +2311,14 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_added("label-pilot"), cx));
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
-        for (id, name) in [("assistant", "Assitant"), ("devin", "Devin")] {
+        for (id, name) in [("scout", "Scout"), ("atlas", "Atlas")] {
             let t: nova_data::sequence_core::teammates::Teammate = serde_json::from_value(serde_json::json!({ "id": id, "name": name, "agent": "claude" })).unwrap();
             api.store.lock().unwrap().put_teammate(&t).unwrap();
         }
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
         cx.run_until_parked();
-        let devin = cx.update(|_, cx| super::super::add::candidates(&[], cx)).into_iter().flat_map(|(_, l)| l).find(|c| c.member.name == "Devin").expect("Devin is offered");
-        view.update(cx, |v, cx| v.add_member(devin, cx));
+        let atlas = cx.update(|_, cx| super::super::add::candidates(&[], cx)).into_iter().flat_map(|(_, l)| l).find(|c| c.member.name == "Atlas").expect("Atlas is offered");
+        view.update(cx, |v, cx| v.add_member(atlas, cx));
         let names = |items: &[Item]| -> Vec<String> {
             items.iter().filter_map(|i| match i {
                 Item::Message { who: Who::Pilot(m), .. } => Some(m.name().to_string()),
@@ -2336,10 +2336,10 @@ mod tests {
             wait(cx, &view, |v| v.turn.is_idle());
         }
         let live = view.read_with(cx, |v, _| names(&v.model.items));
-        assert!(!live.is_empty() && live.iter().all(|n| n == "Devin"), "live: {live:?}");
+        assert!(!live.is_empty() && live.iter().all(|n| n == "Atlas"), "live: {live:?}");
         let key = view.read_with(cx, |v, _| v.model.key.clone());
         let stored = names(&cx.update(|_, cx| data::source(cx).thread(&key)).items);
-        assert!(!stored.is_empty() && stored.iter().all(|n| n == "Devin"), "stored: {stored:?}");
+        assert!(!stored.is_empty() && stored.iter().all(|n| n == "Atlas"), "stored: {stored:?}");
     }
 
     /// Runs the foreground until `done` holds (the fake CLI answers on its own process), at most 60 s.

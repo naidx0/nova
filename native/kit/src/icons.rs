@@ -251,7 +251,7 @@ pub fn custom(m: Mark) -> Option<crate::marks::MarkSpec> {
 }
 
 /// The person's pilots, as the store names them: (id, name, look). Names are leaked once per pilot, so `Mark::name`
-/// stays `&'static str`. One list for the process (walk Dec 1, b/06): a mark made off the UI thread (a thread's rows read
+/// stays `&'static str`. One list for the process: a mark made off the UI thread (a thread's rows read
 /// in the background) names the same pilot on it.
 type Roster = Vec<(String, &'static str, crate::marks::MarkSpec)>;
 static ROSTER: std::sync::Mutex<Roster> = std::sync::Mutex::new(Vec::new());
@@ -556,24 +556,24 @@ pub fn face_tile(face: AnyElement, size: f32, _ink: Hsla, _surface: Hsla, _t: &T
 mod tests {
     use super::*;
 
-    /// Walk Dec 1 (b/06): a coding thread's finished reply, read again off the UI thread, was labelled with another
-    /// Pilot ("Assitant" over Devin's words): the roster was per thread, so the worker's `Mark::Pilot(0)` was Devin there
+    /// A coding thread's finished reply, read again off the UI thread, was labelled with another Pilot (Scout over
+    /// Atlas's words): the roster was per thread, so the worker's `Mark::Pilot(0)` was Atlas there
     /// and the person's first Pilot on the UI thread. A mark names the same Pilot on every thread. Control: the two
     /// threads register their Pilots in opposite orders.
     #[test]
     fn a_pilots_mark_names_the_same_pilot_on_every_thread() {
         let spec = crate::marks::MarkSpec::from_seed(7);
-        let mine = pilot("walk-assistant", "Assitant", spec);
+        let mine = pilot("scout", "Scout", spec);
         let theirs = std::thread::spawn(move || {
-            let devin = pilot("walk-devin", "Devin", spec);
-            let _ = pilot("walk-assistant", "Assitant", spec);
-            devin
+            let atlas = pilot("atlas", "Atlas", spec);
+            let _ = pilot("scout", "Scout", spec);
+            atlas
         })
         .join()
         .unwrap();
-        assert_eq!(mine.name(), "Assitant", "control");
-        assert_eq!(theirs.name(), "Devin", "the worker's mark reads Devin here too");
-        assert_eq!(pilot_id(theirs).as_deref(), Some("walk-devin"));
+        assert_eq!(mine.name(), "Scout", "control");
+        assert_eq!(theirs.name(), "Atlas", "the worker's mark reads Atlas here too");
+        assert_eq!(pilot_id(theirs).as_deref(), Some("atlas"));
     }
 
     /// C5 (Nov 22): a Pilot's face says who it is under the pointer, so a body never has to explain itself: its name
