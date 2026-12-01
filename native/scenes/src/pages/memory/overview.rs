@@ -30,10 +30,10 @@ pub const LATEST: usize = 5;
 pub const REQUESTS_SHOWN: usize = 100;
 /// The table's columns from the card's inner edge: When is the row's title, then Pilot, Action, Notes and Where, which
 /// has the room left to the card's other inner edge.
-const PILOT_X: f32 = 128.0;
-const ACTION_X: f32 = 284.0;
-const NOTES_X: f32 = 380.0;
-const WHERE_X: f32 = 652.0;
+const PILOT_X: f32 = 176.0;
+const ACTION_X: f32 = 320.0;
+const NOTES_X: f32 = 408.0;
+const WHERE_X: f32 = 668.0;
 const WHERE_W: f32 = crate::pages::home::COLUMN - 2. * ROW_PAD - WHERE_X;
 /// The filters' first choices: no filter.
 const ALL_PILOTS: &str = "All Pilots";
@@ -151,6 +151,29 @@ pub fn where_word(r: &Request) -> &str {
     }
 }
 
+/// A row's When: the day and the time on the person's clock, since an audit reads by time and several rows share a
+/// day: "Today, 12:00", "29 Nov, 12:00", and the year only when it is not this one ("29 Dec 2025, 12:00").
+pub fn when_word(ms: i64, now: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (Some(t), Some(n)) = (nova_data::local_time(ms), nova_data::local_time(now)) else { return String::new() };
+    let clock = nova_kit::platform::clock(t.3, t.4);
+    let day = format!("{} {}", t.2, MONTHS[(t.1.clamp(1, 12) - 1) as usize]);
+    match ((t.0, t.1, t.2) == (n.0, n.1, n.2), t.0 == n.0) {
+        (true, _) => format!("Today, {clock}"),
+        (false, true) => format!("{day}, {clock}"),
+        (false, false) => format!("{day} {}, {clock}", t.0),
+    }
+}
+
+/// The time the page reads its requests' times against: now, or the sample's day (a render's never moves).
+fn requests_now(cx: &mut App) -> i64 {
+    if ui(cx).real.is_some() {
+        nova_data::now_ms()
+    } else {
+        sample_end()
+    }
+}
+
 /// The rows the filters leave: one asker's (`who`), one action's (`via`, the log's word), or both; none is every row.
 pub fn filtered<'a>(reqs: &'a [Request], who: Option<&Asker>, via: Option<&str>) -> Vec<&'a Request> {
     reqs.iter().filter(|r| who.is_none_or(|a| *a == r.asker) && via.is_none_or(|v| v == r.via)).collect()
@@ -204,7 +227,7 @@ pub fn requests(cx: &mut App) -> Vec<Request> {
 /// The sample's requests, at fixed times before the sample's day, each from one of the sample's chats and naming the
 /// sample notes it read.
 fn sample_requests() -> Vec<Request> {
-    let end = jiff::civil::date(2026, 11, 29).at(15, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0);
+    let end = sample_end();
     let said: [(&str, &str, &str, i64, i64, MatchKind); 8] = [
         ("scout", "deploy checklist for the web app", "turn", 3, 1, MatchKind::Both),
         ("atlas", "how do we name release branches", "search", 2, 0, MatchKind::Keyword),
@@ -233,8 +256,13 @@ fn sample_requests() -> Vec<Request> {
     all.push(wrote(200, "scout", "write", 2, 30 * 60_000));
     all.push(wrote(SAMPLE_CHANGE, "atlas", "update", 3, 3 * 3_600_000));
     // Newest first, as the store gives them.
-    all.sort_by_key(|r| std::cmp::Reverse((r.at, r.id)));
+    nova_data::sequence_core::sort::by_key(&mut all, |r| std::cmp::Reverse((r.at, r.id)));
     all
+}
+
+/// The sample's day: the time its newest request was made.
+fn sample_end() -> i64 {
+    jiff::civil::date(2026, 11, 29).at(15, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0)
 }
 
 /// The sample's change (its id), and the words it replaced.
@@ -438,7 +466,7 @@ pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyEle
         None => (vec![], false),
     };
     let (_, reading, _) = personal_access(v.told, v.access);
-    let now = if ui(cx).real.is_some() { nova_data::now_ms() } else { reqs.first().map_or(0, |r| r.at) };
+    let now = requests_now(cx);
     let figures = counts(v.mine, v.shared, &reqs, now, reading);
     let stats = div().debug_selector(|| "memory-stats".into()).flex().flex_wrap().gap(u(STAT_GAP)).children((0..STATS.len()).map(|i| stat(i, figures[i], cx)));
     let searches: Vec<Request> = reqs.iter().filter(|r| r.via == "search").cloned().collect();
@@ -456,7 +484,7 @@ fn filters(reqs: &[Request], who: Option<&Asker>, via: Option<&'static str>, cx:
             askers.push((asker_name(r, cx), r.asker.clone()));
         }
     }
-    askers.sort_by(|a, b| a.0.cmp(&b.0));
+    nova_data::sequence_core::sort::by_key(&mut askers, |a| a.0.clone());
     let shown = who.and_then(|w| askers.iter().find(|(_, a)| a == w)).map_or(ALL_PILOTS.into(), |(n, _)| n.clone());
     let names = std::iter::once(SharedString::from(ALL_PILOTS)).chain(askers.iter().map(|(n, _)| n.clone())).collect();
     let by_pilot = choice_of("memory-requests-pilot", shown, names).tall().on_pick(move |name, w, cx| {
@@ -501,6 +529,7 @@ pub fn requests_part(cx: &mut App) -> (String, Option<AnyElement>, Div) {
         return (count, tools, sec.child(row("memory-requests-none", none).flush().role(Role::BODY).title_color(t.text3)));
     }
     sec = sec.child(table_head(&[(0., "When"), (PILOT_X, "Pilot"), (ACTION_X, "Action"), (NOTES_X, "Notes"), (WHERE_X, "Where")], cx).mx(u(ROW_PAD)));
+    let now = requests_now(cx);
     // A cell's words end in an ellipsis at its column's edge.
     let fit = |l: Div| clip_line(l, 0.).w_auto().flex_shrink(1.).min_w_0();
     for r in shown.into_iter().take(REQUESTS_SHOWN) {
@@ -512,7 +541,7 @@ pub fn requests_part(cx: &mut App) -> (String, Option<AnyElement>, Div) {
         let place = clip_line(label(where_word(r).to_string(), Role::BODY, t.text2), WHERE_W);
         let open = r.clone();
         sec = sec.child(
-            row(format!("memory-request-{}", r.id), real::when(r.at))
+            row(format!("memory-request-{}", r.id), when_word(r.at, now))
                 .flush()
                 .role(Role::BODY)
                 .title_color(t.text2)
@@ -544,6 +573,7 @@ pub fn open_sample_request(window: &mut Window, cx: &mut App) {
 fn request_sheet(r: &Request, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let notes = request_notes(r, cx);
+    let now = requests_now(cx);
     let wrote = is_write(&r.via);
     // Words that may run past one line wrap in the fact's column.
     let said = |s: String, ink| label(s, Role::SECONDARY, ink).whitespace_normal().flex_1().min_w_0();
@@ -565,8 +595,7 @@ fn request_sheet(r: &Request, cx: &mut App) -> AnyElement {
         .flex_col()
         .gap(u(sp_4))
         .child(fact("memory-request-pilot", "Pilot", pilot, cx))
-        // To the minute here; the table's When is the app's short form.
-        .child(fact("memory-request-when", "When", label(crate::pages::home::backend::stamp(r.at, nova_data::now_ms()), Role::SECONDARY, t.text1), cx))
+        .child(fact("memory-request-when", "When", label(when_word(r.at, now), Role::SECONDARY, t.text1), cx))
         .child(fact("memory-request-where", "Where", place, cx));
     if !wrote {
         let words = if r.query.is_empty() { "No words".to_string() } else { r.query.clone() };
@@ -728,6 +757,18 @@ mod tests {
         let mut w = req(0, "update");
         (w.query, w.hits) = ("deploy window: Deploys go out on Tuesdays.".into(), 1);
         assert_eq!((action_word(&w.via), notes_word(&w)), ("Changed", "deploy window: Deploys go out on Tuesdays.".to_string()));
+    }
+
+    /// When says the day and the time on the person's clock: Today for today, the year only when it is another one.
+    #[test]
+    fn when_says_the_day_and_the_time() {
+        let ms = |y: i16, mo: i8, d: i8, h: i8, m: i8| jiff::civil::date(y, mo, d).at(h, m, 0, 0).to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp().as_millisecond();
+        let now = ms(2026, 11, 29, 15, 0);
+        let clock = nova_kit::platform::clock;
+        assert_eq!(when_word(ms(2026, 11, 29, 9, 5), now), format!("Today, {}", clock(9, 5)));
+        assert_eq!(when_word(ms(2026, 11, 28, 23, 59), now), format!("28 Nov, {}", clock(23, 59)), "yesterday is a date");
+        assert_eq!(when_word(ms(2025, 12, 31, 12, 0), now), format!("31 Dec 2025, {}", clock(12, 0)), "another year says so");
+        assert_ne!(when_word(ms(2026, 11, 29, 9, 5), now), when_word(ms(2026, 11, 29, 9, 6), now), "two rows of one day read apart");
     }
 
     /// The filters narrow the rows to one Pilot's, one action's, or both; none is every row.

@@ -38,7 +38,7 @@ use super::Page;
 mod graph;
 mod overview;
 pub use graph::{cluster_of, depth, dot_size, layout, tilt, Cluster, Dot, GRAPH_H, GRAPH_MAX};
-pub use overview::{access_line, counts, hits_word, kind_word, open_access, per_day, sources_line, LATEST, STATS};
+pub use overview::{access_line, counts, hits_word, kind_word, open_access, per_day, sources_line, when_word, LATEST, STATS};
 
 /// The search field's key, and what the page says when the words are in no note.
 pub const SEARCH: &str = "memory";

@@ -17,7 +17,7 @@ use nova_data::sequence_core::memlayers::Access;
 use nova_data::sequence_core::teammates::{dm_thread_key, Draft};
 use nova_data::sequence_core::workspaces::LinkKind;
 use nova_data::Api;
-use nova_scenes::pages::memory::{reach, show_part, will_see};
+use nova_scenes::pages::memory::{reach, show_part, when_word, will_see};
 use nova_scenes::pages::settings::real::{self, NoteRow};
 use nova_scenes::pages::settings::state::{self, Ui};
 use nova_scenes::Nova;
@@ -763,6 +763,14 @@ fn requests_are_an_audit_table_with_details_and_filters(cx: &mut TestAppContext)
             assert!(cell.right() <= card.right(), "request {} column {k} stays in the card: {cell:?} in {card:?}", r.id);
         }
         assert!(drawn(&mut vcx, format!("memory-request-{}-action:{}", r.id, r.via)), "its action");
+        // When is the day and the time: the row draws exactly those words, whole, before the Pilot column.
+        let said = when_word(r.at, nova_data::now_ms());
+        let (_, _, _, h, m) = nova_data::local_time(r.at).unwrap();
+        assert_eq!(said, format!("Today, {}", nova_kit::platform::clock(h, m)), "request {}", r.id);
+        let when = at(&mut vcx, format!("memory-request-{}-title-label", r.id));
+        let whole = vcx.update(|w, _| nova_kit::typeface::text_width(&said, nova_kit::typeface::Role::BODY, w));
+        assert!((f32::from(when.size.width) - whole).abs() <= 1.0, "request {}: When draws {said:?} whole: {} of {whole}", r.id, f32::from(when.size.width));
+        assert!(when.right() < heads[0], "request {}: When ends before the Pilot column", r.id);
     }
     // A read's details: the words asked, what found the notes, and the note it read, which opens.
     click(&mut vcx, format!("memory-request-{}", search.id).leak());
