@@ -1332,6 +1332,43 @@ mod tests {
         browser::stage_now(None);
     }
 
+    /// Max (Dec 1, Nova 0.2.1): "it only let me configure a claude model for my first assistant when setting it up on
+    /// onboarding". The model step's menu offered only the providers Nova already held a signed-in account for, so Codex,
+    /// left at Sign in on the first step (its CLI's own login is adopted only on that press), was not there. Max: "i dont
+    /// mind not having them authed right away we want them to choose if they want to use those tools". So the menu
+    /// offers every provider the run offers, signed in or not; a model from one not signed in is kept, and that
+    /// provider's own sign-in row comes up on this step, so the person signs in there and carries on.
+    #[gpui::test]
+    fn the_model_step_offers_every_provider_and_a_signed_out_pick_brings_its_sign_in(cx: &mut gpui::TestAppContext) {
+        let (api, vcx) = walk(cx, "first-run-models");
+        api.accounts_use_default("claude", "claude", DEFAULT_MODEL).unwrap();
+        redraw(vcx);
+        while now(&api).at != Some(Step::Model) {
+            click(vcx, "first-next:on");
+        }
+        assert_eq!(now(&api).picked, ["claude"], "control: Codex was left signed out on the first step");
+        click(vcx, "first-model");
+        assert!(vcx.update(|_, cx| nova_kit::overlays::open_id(cx)).is_some(), "the model menu opened");
+        // The rail lists the providers the open menu's picker does not hold off (`ModelMenu::offered`).
+        let offered = vcx.update(|_, cx| {
+            let providers = super::super::composer::model_providers(nova_kit::ActiveTheme::theme(cx).text1);
+            let picker = super::super::composer::shared_picker(cx);
+            let picker = picker.read(cx);
+            providers.iter().filter(|p| !p.agent.is_empty() && !picker.is_off(p)).map(|p| p.agent.to_string()).collect::<Vec<_>>()
+        });
+        for id in ["claude", "codex"] {
+            assert!(offered.iter().any(|a| a == id), "{id} is offered in the menu: {offered:?}");
+        }
+        vcx.update(|w, cx| nova_kit::overlays::close_all(w, cx));
+        assert!(!drawn(vcx, "first-sign-in-codex".into()), "control: no sign-in row before a Codex model is picked");
+        let gpt = models("codex").first().map(|(id, _)| id.clone()).expect("the registry has Codex models");
+        vcx.update(|_, cx| (super::view::on().model)("codex".into(), gpt.clone(), cx));
+        redraw(vcx);
+        let run = now(&api);
+        assert_eq!((run.at, run.default.as_deref(), run.model.as_deref()), (Some(Step::Model), Some("codex"), Some(gpt.as_str())), "the pick is kept, on this step");
+        assert!(drawn(vcx, "first-sign-in-codex".into()), "Codex's own sign-in comes up on the model step");
+    }
+
     /// Max (Dec 1, Nova 0.2.1): "for the chrome setup on onboarding it does[n't] work or let you copy that link". The
     /// row said "Turn on remote debugging in Chrome" and never showed where. Now, while their Chrome's switch is off,
     /// the row shows the address itself as text they can select, with Copy, which puts it on the clipboard and says

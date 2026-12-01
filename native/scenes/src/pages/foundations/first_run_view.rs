@@ -469,7 +469,7 @@ fn controls(at: Step, run: &Run, night: bool, window: &mut Window, cx: &mut App)
         Step::You => pilot_form::framed("first-name", name_field(run, cx), cx).into_any_element(),
         Step::Pilot => pilot_step(run, cx),
         Step::Look => look_step(run, window, cx),
-        Step::Model => model_step(run, window, cx),
+        Step::Model => model_step(run, night, window, cx),
         Step::Folder => folder(run, night, cx),
         Step::Computer => computer(night, window, cx),
         Step::Ready => ready(run, night, cx),
@@ -587,14 +587,35 @@ fn look_step(run: &Run, window: &mut Window, cx: &mut App) -> AnyElement {
     centred(vec![face, looks, colours])
 }
 
-/// Its model, then the access the model's provider offers (each provider's CLI has its own modes).
-fn model_step(run: &Run, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The providers the model step's menu offers whether or not they are signed in: every one the run lists here (on this
+/// computer, once the coding apps are checked), never one the first run leaves out.
+fn model_offer(run: &Run, cx: &mut App) -> Vec<Found> {
+    let installed: Option<Vec<String>> = clis::clis(cx).filter(|e| e.read(cx).checked).map(|e| e.read(cx).list.iter().filter(|c| c.installed()).map(|c| c.kind.clone()).collect());
+    run.providers.iter().filter(|p| !NOT_OFFERED.contains(&p.provider.as_str()) && installed.as_ref().is_none_or(|i| i.contains(&p.provider) || p.found)).cloned().collect()
+}
+
+/// Its model, then the access the model's provider offers (each provider's CLI has its own modes). The menu offers every
+/// provider the run lists (Max, Dec 1: "we want them to choose if they want to use those tools"); a model from one not
+/// signed in yet brings that provider's own sign-in row onto this step, so the person signs in here and carries on.
+fn model_step(run: &Run, night: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let (s, on) = (shape(run, cx), on());
+    let offer = model_offer(run, cx);
     let offered = run.default.as_deref().map_or_else(|| MODES.to_vec(), |p| super::provider_modes(p, cx));
     let mode = super::mode_kept(run.mode.as_deref(), &offered);
-    let model = pilot_form::model_select("first", s.agent.clone(), s.model.clone(), on.model.clone(), window, cx);
+    // Nothing signed in on the first step: the menu still opens, on the first provider offered.
+    let agent = s.agent.clone().or_else(|| offer.first().map(|p| (p.provider.clone(), p.name.clone())));
+    let kinds = std::rc::Rc::new(offer.iter().map(|p| p.provider.clone()).collect());
+    let model = pilot_form::model_select("first", agent, s.model.clone(), Some(kinds), on.model.clone(), window, cx);
     let access = pilot_form::access_pills("first", &offered, Some(mode), on.mode.clone(), true, window, cx).into_any_element();
-    centred(vec![model, access])
+    let mut parts = vec![model];
+    let held = accounts(cx);
+    if let Some(p) = run.default.as_ref().and_then(|d| run.providers.iter().find(|p| &p.provider == d)).filter(|p| !added(&p.provider, &held, cx)) {
+        let row = sign_in_row(p, &held, window, cx);
+        let t = cx.theme().clone();
+        parts.push(group("first-model-sign-in", vec![row], night, &t).into_any_element());
+    }
+    parts.push(access);
+    centred(parts)
 }
 
 /// The folder step: the folder the Pilot works in (the default until another is chosen), and Change, the OS's picker.
