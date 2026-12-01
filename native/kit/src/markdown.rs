@@ -856,9 +856,50 @@ pub fn view(id: &str, doc: &Doc, look: Look, cx: &App) -> Div {
     blocks(id, &doc.0, look, 0, cx)
 }
 
+/// One message as a preview's plain words, never raw Markdown: its first line with words on it,
+/// with no heading, quote or list lead, no emphasis, strike or code marks, and a link as its words. The one place a
+/// sidebar row, an inbox card or a notification turns Markdown into a line; `None` when nothing has words.
+pub fn preview(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| l.chars().any(char::is_alphanumeric))?;
+    let line = line.trim_start_matches(['#', '>', ' ']);
+    let line = ["- [ ] ", "- [x] ", "- ", "* ", "+ "].iter().find_map(|p| line.strip_prefix(p)).unwrap_or(line);
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while !rest.is_empty() {
+        // A link or an image, [words](where): its words.
+        let at = rest.trim_start_matches('!');
+        if let Some(inner) = at.strip_prefix('[') {
+            if let Some((words, after)) = inner.split_once("](") {
+                if let Some((_, tail)) = after.split_once(')').filter(|_| !words.contains('[')) {
+                    out.push_str(words);
+                    rest = tail;
+                    continue;
+                }
+            }
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    let out = out.replace("**", "").replace("__", "").replace("~~", "").replace('`', "");
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!out.is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A preview is plain words: no Markdown marks show in a row's line.
+    #[test]
+    fn a_preview_is_the_first_line_in_plain_words() {
+        assert_eq!(preview("**Thread audit:** The workspace reports **0 threads**").as_deref(), Some("Thread audit: The workspace reports 0 threads"));
+        assert_eq!(preview("\n---\n## Plan\nmore").as_deref(), Some("Plan"), "a rule is passed over, a heading loses its marks");
+        assert_eq!(preview("- read `main.rs` and [the doc](https://x.y/z) ~~now~~").as_deref(), Some("read main.rs and the doc now"));
+        assert_eq!(preview("> __quoted__ ![shot](a.png)").as_deref(), Some("quoted shot"));
+        assert_eq!(preview("snake_case stays and 2 * 3 too").as_deref(), Some("snake_case stays and 2 * 3 too"));
+        assert_eq!(preview("  \n---\n"), None);
+    }
 
     /// Walk r4, 18:54 03 ("the way you highlight text here is a little bit ugly"): inline code's fill is a faint wash of
     /// ink, one quiet step off whatever it sits on (the page or a bubble), never the solid pill-grey block.
