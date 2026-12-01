@@ -158,3 +158,5 @@ Open Settings from the gear at the bottom of the sidebar.
 ## Where your data lives
 
 Chats, notes and settings are kept in a local database on your computer, and your sign-ins stay with each CLI. To remove it all, see [INSTALL.md](INSTALL.md#start-over-or-uninstall).
+
+<!-- A docs-only change, to show which checks it runs. -->
