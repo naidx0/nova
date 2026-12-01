@@ -326,14 +326,14 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         let asks = if from.is_some() { asking.contains(&t.id) } else { needs.contains(&t.id) };
         let fails = if from.is_some() { t.status == "failed" } else { failed.contains(&t.id) };
         let line = if kind.is_code() {
-            // Walk r2, P5: with no branch of its own it says its newest answer, as a chat does (its tile already shows the
-            // project); before one, the project. The row parts a line at SEP, so an answer's own stays
-            // one part.
+            // Its folder, then its branch, else its newest answer as a chat says it. The row parts a line at SEP, so an
+            // answer's own stays one part.
             let said = || replies.get(&t.id).and_then(|r| preview(r)).map(|l| one_part(&l));
-            let at = t.worktree.as_ref().map(|w| w.branch.clone()).or_else(said).or(project.clone());
+            let at = t.worktree.as_ref().map(|w| w.branch.clone()).or_else(said).filter(|a| Some(a) != project.as_ref());
             let state = nova_shell::SessionStatus::from_thread(&t.status, asks).map(|s| s.word().to_string());
             let on = places.elsewhere(t.id).map(String::from);
-            Some(on.into_iter().chain(at).chain(state).collect::<Vec<_>>().join(nova_kit::typeface::SEP))
+            // The folder it works in leads the line, quiet like the rest of it, so every coding row says where it works.
+            Some(on.into_iter().chain(project.clone()).chain(at).chain(state).collect::<Vec<_>>().join(nova_kit::typeface::SEP))
         } else {
             chat_line(t, replies.get(&t.id).map(String::as_str))
         };
@@ -902,7 +902,10 @@ mod tests {
         };
         let m = sidebar(&api);
         let th = m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(code)).expect("its row");
-        assert_eq!(th.line.as_deref(), Some(format!("seq/{code}{}Failed", nova_kit::typeface::SEP).as_str()), "the branch, then the state, a gap apart");
+        // Contract change: the folder leads a coding thread's line.
+        let folder_name = std::path::Path::new(&folder).file_name().unwrap().to_string_lossy().into_owned();
+        let sep = nova_kit::typeface::SEP;
+        assert_eq!(th.line.as_deref(), Some(format!("{folder_name}{sep}seq/{code}{sep}Failed").as_str()), "the folder, the branch, then the state, a gap apart");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -942,7 +945,7 @@ mod tests {
         let project = dir.file_name().unwrap().to_str();
         let (ch, th) = (&m.sections[0].channels[0], &m.sections[1].channels[0]);
         assert_eq!((ch.kind, ch.project.as_deref(), ch.from.as_deref(), ch.line.as_deref()), (Kind::Channel, project, None, None));
-        assert_eq!((th.kind, th.project.as_deref(), th.from.as_deref(), th.line.as_deref()), (Kind::Code, project, Some(lead_key.as_str()), Some(format!("seq/{code}").as_str())), "its branch is the worktree's");
+        assert_eq!((th.kind, th.project.as_deref(), th.from.as_deref(), th.line.as_deref()), (Kind::Code, project, Some(lead_key.as_str()), Some(format!("{}{}seq/{code}", project.unwrap(), nova_kit::typeface::SEP).as_str())), "its folder, then its branch, the worktree's");
         assert_eq!(th.route(), Route::Thread(lead_key.clone().into(), code_key.clone().into()), "it opens as the channel's thread");
         assert_eq!(m.lit(&th.route()).as_deref(), Some(code_key.as_str()), "and its own row lights, not the channel's");
         // Without a worktree of its own it is a side thread again.
@@ -1046,15 +1049,15 @@ mod tests {
         assert_eq!(row(said).line.as_deref(), Some("Norwegian is the better value."));
         assert_eq!(row(busy).line.as_deref(), Some("Working"));
         assert_eq!(row(old).kind, Kind::Code, "a thread in a folder is a coding thread");
-        // Walk r2, P5: a coding thread with no branch of its own said its project's name under its title, which the
-        // row's tile already shows. It says its newest answer, as a chat does; before one, the project.
+        // A coding thread's line leads with its folder (contract change: the folder shows on every coding row), then its
+        // newest answer, as a chat says it; before one, the folder alone.
         let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(row(old).line.as_deref(), Some(folder.as_str()), "nothing said yet");
         let reply = serde_json::json!({"type": "text", "delta": "Tests pass, 3 files changed.\nMore."}).to_string();
         api.store.lock().unwrap().add_message(old, "agent", "text", &reply).unwrap();
         let m = sidebar(&api);
         let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
-        assert_eq!(row(old).line.as_deref(), Some("Tests pass, 3 files changed."), "one part: a comma is no part");
+        assert_eq!(row(old).line.as_deref(), Some(format!("{folder}{}Tests pass, 3 files changed.", nova_kit::typeface::SEP).as_str()), "the folder, then the answer, one part: a comma is no part");
         // Owner, walk Nov 29 16:22, shot 29 ("look at how it loads in. That is just so bugged"): an imported session is
         // a chat, and its reply's commas cut the line into dotted shreds ("R... ...and..."). A chat's line is one part too.
         let imported = serde_json::json!({"type": "text", "delta": "Read the logs, the stack and the config, then fix it.\nMore."}).to_string();
@@ -1348,6 +1351,29 @@ mod tests {
         api.store.lock().unwrap().add_message(id, "user", "text", "thanks").unwrap();
         let row = sidebar(&api).direct.into_iter().find(|d| d.key.as_ref() == mate.id).map(|d| (d.unread, d.status.to_string()));
         assert_eq!(row, Some((Some(1), "Found three flaky tests.".to_string())), "the first line of the reply, not its stored JSON");
+    }
+
+    /// A coding thread's row names the folder it works in, first on its second line, before its reply or branch, so
+    /// the working folder shows on every coding row. Control: a thread with no folder names none.
+    #[test]
+    fn a_coding_threads_row_names_its_folder_before_its_reply() {
+        use crate::pages::foundations::workspace;
+        let api = nova_data::testing::boot_temp("sidebar-folder-line").api;
+        let root = nova_data::testing::TestDir::new(format!("sidebar-folder-line-{}", std::process::id()));
+        let folder = root.join("pricing-site");
+        std::fs::create_dir_all(&folder).unwrap();
+        let code = api.create_thread("Fix the header".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+        let loose = api.create_thread("Loose".into(), "claude".into(), None, None, None).unwrap();
+        for id in [code, loose] {
+            api.store.lock().unwrap().add_message(id, "agent", "text", "Moved the **logo** left.").unwrap();
+        }
+        let personal = api.workspaces_list(None).unwrap().into_iter().find(|w| w.personal).unwrap().id;
+        workspace::keep_current(&api, &personal).unwrap();
+        let rows: Vec<Channel> = sidebar(&api).sections.into_iter().flat_map(|s| s.channels).collect();
+        let line = |id: i64| rows.iter().find(|c| c.key.as_ref() == thread_key(id)).and_then(|c| c.line.clone()).map(|l| l.to_string());
+        let sep = nova_kit::typeface::SEP;
+        assert_eq!(line(code), Some(format!("pricing-site{sep}Moved the logo left.")), "the folder, then the reply");
+        assert!(line(loose).is_some_and(|l| !l.contains("pricing-site")), "control: no folder, none named: {:?}", line(loose));
     }
 
     /// A Pilot's row says its reply's first line as plain words, never Markdown's marks.
