@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS mem_vec(uid TEXT NOT NULL, model TEXT NOT NULL, dim I
 -- Who asked memory what (requests.rs): bounded by age and count.
 CREATE TABLE IF NOT EXISTS mem_requests(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, asker_kind TEXT NOT NULL, asker TEXT NOT NULL, query TEXT NOT NULL,
-  hits INTEGER NOT NULL, remote INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, via TEXT NOT NULL, note TEXT);
+  hits INTEGER NOT NULL, remote INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, via TEXT NOT NULL, note TEXT,
+  thread INTEGER, notes TEXT);
 CREATE INDEX IF NOT EXISTS mem_requests_at ON mem_requests(at);
 "#;
 
@@ -1585,10 +1586,13 @@ impl Store {
     }
 
     /// [`Store::mem_search_page`] for a Pilot's (or a person's) memory search, kept in the request log
-    /// ([`Store::mem_requests`]) under `asker`: its words, how many notes came back and what found them.
+    /// ([`Store::mem_requests`]) under `asker`: its words, the notes that came back, what found them and the chat
+    /// (`thread`) it was run from.
+    #[allow(clippy::too_many_arguments)]
     pub fn mem_search_as(
         &self,
         asker: &Asker,
+        thread: Option<i64>,
         who: &Who,
         place: &Place,
         query: &str,
@@ -1597,7 +1601,8 @@ impl Store {
     ) -> Result<Vec<(MemEntry, bool)>, String> {
         let (found, kind) = self.mem_find(who, place, query, keep, limit)?;
         // The log is a record for the page: a search still answers when it cannot be kept.
-        let _ = self.mem_log_request(asker, query, found.len(), 0, kind, "search");
+        let uids: Vec<String> = found.iter().map(|(e, ..)| e.uid.clone()).collect();
+        let _ = self.mem_log_request(asker, thread, query, &uids, 0, kind, "search");
         Ok(found.into_iter().map(|(e, u, _)| (e, u)).collect())
     }
 
@@ -1901,7 +1906,10 @@ pub type Finds = (Vec<(MemEntry, bool, MatchKind)>, MatchKind);
 /// ranking that found them.
 pub(crate) type TurnCandidates = (Vec<(MemEntry, &'static str, bool)>, Fused);
 pub(crate) use requests::upgrade as requests_upgrade;
-pub use requests::{Asker, MatchKind, Request, REQUESTS_DAYS, REQUESTS_MAX, REQUEST_WORDS_MAX};
+pub use requests::{
+    Asker, MatchKind, Request, RequestNote, REQUESTS_DAYS, REQUESTS_MAX, REQUEST_NOTES_MAX,
+    REQUEST_WORDS_MAX,
+};
 
 #[cfg(test)]
 mod tests;

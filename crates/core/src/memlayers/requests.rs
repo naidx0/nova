@@ -1,7 +1,8 @@
 //! Who asked memory what: one row per turn's recall and per memory search a Pilot runs ([`Store::mem_requests`]), the
 //! Memory page's Requests and its Overview counts. Bounded: rows older than [`REQUESTS_DAYS`] go, and at most
-//! [`REQUESTS_MAX`] stay. The words are the asker's, redacted and cut as a note's would be. Also here: a note's use
-//! count when the person opens it.
+//! [`REQUESTS_MAX`] stay. The words are the asker's, redacted and cut as a note's would be. A row also says which chat
+//! it came from and which notes it read, so the page can show what each action touched
+//! ([`Store::mem_request_notes`]). Also here: a note's use count when the person opens it.
 use super::*;
 
 /// How long a request row is kept.
@@ -10,6 +11,8 @@ pub const REQUESTS_DAYS: i64 = 30;
 pub const REQUESTS_MAX: i64 = 1000;
 /// The most characters of a request's words kept.
 pub const REQUEST_WORDS_MAX: usize = 200;
+/// The most notes a read's row names (its count stays whole).
+pub const REQUEST_NOTES_MAX: usize = 20;
 const DAY_MS: i64 = 86_400_000;
 
 /// Which channel found a hit, or a request's hits: the words (bm25 over FTS5), the meaning (cosine over vectors), or
@@ -103,7 +106,9 @@ impl Asker {
 
 /// One request: who asked, their words, when, how many notes came back (and how many from memory sources), what found them,
 /// and whether it was a turn's recall (`turn`), a search (`search`), or a Pilot's write: a new note (`write`), the same
-/// words kept again (`keep`), or a note that replaced older ones on its topic (`update`). A write names its note's uid.
+/// words kept again (`keep`), or a note that replaced older ones on its topic (`update`). A write names its note's uid,
+/// a read the notes it gave (`notes`, the first [`REQUEST_NOTES_MAX`]). `thread` is the chat the action came from and
+/// `place` that chat's name as it stands now (none once the chat is deleted).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub id: i64,
@@ -116,44 +121,82 @@ pub struct Request {
     pub via: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
-/// Old stores: the request log's `note` column (a write's note uid), added on open.
+/// One note a request read or wrote, as it stands now: `gone` once it was forgotten or replaced, and for a change
+/// (`update`) the words it replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestNote {
+    pub uid: String,
+    pub topic: String,
+    pub text: String,
+    pub gone: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+}
+
+/// Old stores: the request log's `note` column (a write's note uid), and its `thread` and `notes` columns (the chat a
+/// row came from, the notes a read gave), added on open.
 pub(crate) fn upgrade(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    let has = conn
-        .prepare("SELECT 1 FROM pragma_table_info('mem_requests') WHERE name='note'")?
-        .exists([])?;
-    if !has {
-        conn.execute_batch("ALTER TABLE mem_requests ADD COLUMN note TEXT")?;
+    for (name, kind) in [("note", "TEXT"), ("thread", "INTEGER"), ("notes", "TEXT")] {
+        let has = conn
+            .prepare("SELECT 1 FROM pragma_table_info('mem_requests') WHERE name=?1")?
+            .exists([name])?;
+        if !has {
+            conn.execute_batch(&format!(
+                "ALTER TABLE mem_requests ADD COLUMN {name} {kind}"
+            ))?;
+        }
     }
     Ok(())
 }
 
 impl Store {
-    /// Keep one request ([`Request`]) and prune past [`REQUESTS_DAYS`] and [`REQUESTS_MAX`]. The words are redacted
-    /// and cut to [`REQUEST_WORDS_MAX`] characters.
+    /// Keep one read ([`Request`]) and prune past [`REQUESTS_DAYS`] and [`REQUESTS_MAX`]: `found` is every note it
+    /// gave, by uid (the row counts them all and names the first [`REQUEST_NOTES_MAX`]), `thread` the chat it came
+    /// from. The words are redacted and cut to [`REQUEST_WORDS_MAX`] characters.
+    #[allow(clippy::too_many_arguments)]
     pub fn mem_log_request(
         &self,
         asker: &Asker,
+        thread: Option<i64>,
         query: &str,
-        hits: usize,
+        found: &[String],
         remote: usize,
         kind: MatchKind,
         via: &str,
     ) -> Result<(), String> {
-        self.mem_log(asker, query, hits, remote, kind, via, None)
+        let named = &found[..found.len().min(REQUEST_NOTES_MAX)];
+        let notes = (!named.is_empty()).then(|| named.join(" "));
+        self.mem_log(
+            asker,
+            thread,
+            query,
+            (found.len(), remote),
+            kind,
+            via,
+            (None, notes.as_deref()),
+        )
     }
 
+    /// One row: `hits` is the notes it gave and how many of them memory sources added, `touched` a write's note and a
+    /// read's notes.
     #[allow(clippy::too_many_arguments)]
     fn mem_log(
         &self,
         asker: &Asker,
+        thread: Option<i64>,
         query: &str,
-        hits: usize,
-        remote: usize,
+        (hits, remote): (usize, usize),
         kind: MatchKind,
         via: &str,
-        note: Option<&str>,
+        (note, notes): (Option<&str>, Option<&str>),
     ) -> Result<(), String> {
         let words: String = crate::proof::redact(query.trim())
             .chars()
@@ -162,8 +205,8 @@ impl Store {
         let at = now();
         self.conn
             .execute(
-                "INSERT INTO mem_requests(at,asker_kind,asker,query,hits,remote,kind,via,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![at, asker.kind, asker.id, words, hits as i64, remote as i64, kind.as_str(), via, note],
+                "INSERT INTO mem_requests(at,asker_kind,asker,query,hits,remote,kind,via,note,thread,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![at, asker.kind, asker.id, words, hits as i64, remote as i64, kind.as_str(), via, note, thread, notes],
             )
             .map_err(db)?;
         self.conn
@@ -212,14 +255,71 @@ impl Store {
             format!("{}: {}", e.topic, e.text)
         };
         let asker = Asker::of(&who, pilot.as_deref());
-        let _ = self.mem_log(&asker, &words, 1, 0, MatchKind::None, via, Some(&e.uid));
+        let _ = self.mem_log(
+            &asker,
+            Some(thread_id),
+            &words,
+            (1, 0),
+            MatchKind::None,
+            via,
+            (Some(&e.uid), None),
+        );
+    }
+
+    /// The notes request `id` read or wrote, as `by` sees them now ([`RequestNote`]): a write's note (with the words
+    /// a change replaced), a read's notes in the order they were given. A note purged since, or one the page does not
+    /// show `by`, is left out.
+    pub fn mem_request_notes(&self, by: &str, id: i64) -> Result<Vec<RequestNote>, String> {
+        let row: Option<(String, Option<String>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT via, note, notes FROM mem_requests WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(db)?;
+        let Some((via, note, notes)) = row else {
+            return Ok(vec![]);
+        };
+        let notes = notes.unwrap_or_default();
+        let mut out = Vec::new();
+        for uid in note
+            .iter()
+            .map(String::as_str)
+            .chain(notes.split_whitespace())
+        {
+            let Some(e) = self.mem_by_uid(uid)?.filter(|e| self.page_shows(by, e)) else {
+                continue;
+            };
+            let before = if via == "update" {
+                self.conn
+                    .query_row(
+                        "SELECT text FROM mem_entries WHERE superseded_by=?1 ORDER BY id DESC LIMIT 1",
+                        [e.id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(db)?
+            } else {
+                None
+            };
+            out.push(RequestNote {
+                uid: uid.to_string(),
+                gone: e.deleted_at.is_some() || e.superseded_by.is_some(),
+                topic: e.topic,
+                text: e.text,
+                before,
+            });
+        }
+        Ok(out)
     }
 
     /// The newest `limit` requests, newest first.
     pub fn mem_requests(&self, limit: usize) -> Result<Vec<Request>, String> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT id,at,asker_kind,asker,query,hits,remote,kind,via,note FROM mem_requests ORDER BY at DESC, id DESC LIMIT ?1")
+            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
             .map_err(db)?;
         let rows = st
             .query_map([limit as i64], |r| {
@@ -237,6 +337,14 @@ impl Store {
                     kind: serde_json::from_value(Value::String(kind)).unwrap_or(MatchKind::None),
                     via: r.get(8)?,
                     note: r.get(9)?,
+                    thread: r.get(10)?,
+                    notes: r
+                        .get::<_, Option<String>>(11)?
+                        .unwrap_or_default()
+                        .split_whitespace()
+                        .map(str::to_string)
+                        .collect(),
+                    place: r.get::<_, Option<String>>(12)?.filter(|t| !t.is_empty()),
                 })
             })
             .map_err(db)?

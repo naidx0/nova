@@ -4287,7 +4287,15 @@ fn a_turns_recall_and_a_pilots_search_are_logged_with_who_and_what_found_them() 
         id: "scout".into(),
     };
     let found = s
-        .mem_search_as(&asker, &p("me"), &Place::default(), "lunch", |_| true, 10)
+        .mem_search_as(
+            &asker,
+            None,
+            &p("me"),
+            &Place::default(),
+            "lunch",
+            |_| true,
+            10,
+        )
         .unwrap();
     assert_eq!(found.len(), 1);
     let rows = s.mem_requests(10).unwrap();
@@ -4314,8 +4322,16 @@ fn a_turns_recall_and_a_pilots_search_are_logged_with_who_and_what_found_them() 
         ("search", "scout", "lunch")
     );
     assert_eq!((search.hits, search.kind), (1, MatchKind::Keyword));
-    s.mem_search_as(&asker, &p("me"), &Place::default(), "zebra", |_| true, 10)
-        .unwrap();
+    s.mem_search_as(
+        &asker,
+        None,
+        &p("me"),
+        &Place::default(),
+        "zebra",
+        |_| true,
+        10,
+    )
+    .unwrap();
     assert_eq!(
         (
             s.mem_requests(1).unwrap()[0].hits,
@@ -4345,6 +4361,7 @@ fn a_search_found_by_meaning_is_logged_as_vector() {
     let found = s
         .mem_search_as(
             &asker,
+            None,
             &p("ann"),
             &Place::workspace(&w),
             "how does the website ship",
@@ -4364,7 +4381,7 @@ fn the_request_log_is_pruned_by_age_and_count_and_redacts_its_words() {
         kind: "person".into(),
         id: "me".into(),
     };
-    s.mem_log_request(&a, "old words", 0, 0, MatchKind::None, "turn")
+    s.mem_log_request(&a, None, "old words", &[], 0, MatchKind::None, "turn")
         .unwrap();
     s.conn
         .execute(
@@ -4373,7 +4390,7 @@ fn the_request_log_is_pruned_by_age_and_count_and_redacts_its_words() {
         )
         .unwrap();
     for i in 0..REQUESTS_MAX + 5 {
-        s.mem_log_request(&a, &format!("q{i}"), 0, 0, MatchKind::None, "turn")
+        s.mem_log_request(&a, None, &format!("q{i}"), &[], 0, MatchKind::None, "turn")
             .unwrap();
     }
     let all = s.mem_requests(usize::MAX).unwrap();
@@ -4390,8 +4407,9 @@ fn the_request_log_is_pruned_by_age_and_count_and_redacts_its_words() {
     let key = format!("sk-ant-api03-{}", "x".repeat(40));
     s.mem_log_request(
         &a,
+        None,
         &format!("use {key} please {}", "y".repeat(400)),
-        0,
+        &[],
         0,
         MatchKind::None,
         "turn",
@@ -4704,7 +4722,185 @@ fn an_old_request_log_gains_its_note_column() {
         .unwrap();
     super::requests_upgrade(&s.conn).unwrap();
     super::requests_upgrade(&s.conn).unwrap();
-    s.mem_log_request(&a, "after", 0, 0, MatchKind::None, "turn")
+    s.mem_log_request(&a, None, "after", &[], 0, MatchKind::None, "turn")
         .unwrap();
     assert_eq!(s.mem_requests(5).unwrap().len(), 1);
+}
+
+/// The request log is an audit trail: each row says which chat the action came from (its thread and the chat's name)
+/// and which notes a read gave, by uid.
+#[test]
+fn a_request_says_which_chat_it_came_from_and_which_notes_it_read() {
+    let (s, t, ids) = turn_setup(&["Deploys go through Vercel", "Lunch is at noon"]);
+    let uid = |id: i64| s.mem_entry(id).unwrap().unwrap().uid;
+    s.mem_recall_turn("how do vercel deploys work", 24_000, t, None)
+        .unwrap();
+    let turn = &s.mem_requests(1).unwrap()[0];
+    assert_eq!(
+        (turn.thread, turn.place.as_deref()),
+        (Some(t), Some("Chat")),
+        "{turn:?}"
+    );
+    assert_eq!(turn.notes, vec![uid(ids[0])], "the note its words found");
+    let found = s
+        .mem_search_in(t, &p("me"), &Place::default(), "lunch")
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    let search = &s.mem_requests(1).unwrap()[0];
+    assert_eq!(
+        (search.via.as_str(), search.thread, search.notes.clone()),
+        ("search", Some(t), vec![uid(ids[1])])
+    );
+    let e = s
+        .mem_remember_scoped(t, "personal", "standup", "Standup is at ten", None, "run-1")
+        .unwrap();
+    let write = &s.mem_requests(1).unwrap()[0];
+    assert_eq!(
+        (write.via.as_str(), write.thread, write.note.as_deref()),
+        ("write", Some(t), Some(e.uid.as_str()))
+    );
+    // A search with no chat behind it (the page's own) names none; a chat since deleted keeps its id, not its name.
+    let asker = Asker {
+        kind: "person".into(),
+        id: "me".into(),
+    };
+    s.mem_search_as(
+        &asker,
+        None,
+        &p("me"),
+        &Place::default(),
+        "lunch",
+        |_| true,
+        10,
+    )
+    .unwrap();
+    let plain = &s.mem_requests(1).unwrap()[0];
+    assert_eq!((plain.thread, plain.place.as_deref()), (None, None));
+    s.conn
+        .execute("DELETE FROM threads WHERE id=?1", [t])
+        .unwrap();
+    let gone = &s.mem_requests(2).unwrap()[1];
+    assert_eq!((gone.thread, gone.place.as_deref()), (Some(t), None));
+}
+
+/// A read that gave many notes keeps the first [`REQUEST_NOTES_MAX`] uids; its count stays whole.
+#[test]
+fn a_request_keeps_a_bounded_list_of_the_notes_it_read() {
+    let texts: Vec<String> = (0..REQUEST_NOTES_MAX + 3)
+        .map(|i| format!("Deploy rule number {i}"))
+        .collect();
+    let (s, t, _) = turn_setup(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    s.mem_search_in(t, &p("me"), &Place::default(), "deploy rule")
+        .unwrap();
+    let r = &s.mem_requests(1).unwrap()[0];
+    assert_eq!(r.hits as usize, REQUEST_NOTES_MAX + 3);
+    assert_eq!(r.notes.len(), REQUEST_NOTES_MAX);
+}
+
+/// A row's details: the notes it read or wrote as they stand now (a note since forgotten says so), and for a change
+/// the words it replaced.
+#[test]
+fn a_requests_details_are_its_notes_and_a_changes_before_and_after() {
+    let (s, t, ids) = turn_setup(&["Lunch is at noon"]);
+    s.mem_search_in(t, &p("me"), &Place::default(), "lunch")
+        .unwrap();
+    let read = s.mem_requests(1).unwrap()[0].id;
+    let notes = s.mem_request_notes("me", read).unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        (
+            notes[0].text.as_str(),
+            notes[0].gone,
+            notes[0].before.clone()
+        ),
+        ("Lunch is at noon", false, None)
+    );
+    s.mem_forget(&p("me"), &Place::default(), ids[0]).unwrap();
+    assert!(
+        s.mem_request_notes("me", read).unwrap()[0].gone,
+        "forgotten since"
+    );
+    s.mem_remember_scoped(
+        t,
+        "personal",
+        "deploy window",
+        "Deploys only on Tuesdays",
+        None,
+        "run-1",
+    )
+    .unwrap();
+    let added = s.mem_requests(1).unwrap()[0].id;
+    let changed = s
+        .mem_remember_scoped(
+            t,
+            "personal",
+            "deploy window",
+            "Deploys on Tuesdays and Thursdays",
+            None,
+            "run-2",
+        )
+        .unwrap();
+    let update = s.mem_requests(1).unwrap()[0].id;
+    let d = s.mem_request_notes("me", update).unwrap();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        (d[0].uid.as_str(), d[0].topic.as_str(), d[0].text.as_str()),
+        (
+            changed.uid.as_str(),
+            "deploy window",
+            "Deploys on Tuesdays and Thursdays"
+        )
+    );
+    assert_eq!(d[0].before.as_deref(), Some("Deploys only on Tuesdays"));
+    let first = s.mem_request_notes("me", added).unwrap();
+    assert_eq!(
+        (
+            first[0].text.as_str(),
+            first[0].gone,
+            first[0].before.clone()
+        ),
+        ("Deploys only on Tuesdays", true, None),
+        "the note the first write added was replaced since"
+    );
+    assert!(
+        s.mem_request_notes("me", -1).unwrap().is_empty(),
+        "no such row"
+    );
+}
+
+/// A store from before the audit columns gains the request log's `thread` and `notes` columns on open, keeping its
+/// rows.
+#[test]
+fn an_old_request_log_gains_its_thread_and_notes_columns() {
+    let s = Store::memory_db().unwrap();
+    let a = Asker {
+        kind: "pilot".into(),
+        id: "scout".into(),
+    };
+    s.mem_log_request(&a, None, "before", &[], 0, MatchKind::None, "turn")
+        .unwrap();
+    s.conn
+        .execute_batch(
+            "ALTER TABLE mem_requests DROP COLUMN thread; ALTER TABLE mem_requests DROP COLUMN notes",
+        )
+        .unwrap();
+    super::requests_upgrade(&s.conn).unwrap();
+    super::requests_upgrade(&s.conn).unwrap();
+    s.mem_log_request(
+        &a,
+        Some(7),
+        "after",
+        &["u1".to_string()],
+        0,
+        MatchKind::None,
+        "turn",
+    )
+    .unwrap();
+    let rows = s.mem_requests(5).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (rows[0].thread, rows[0].notes.clone()),
+        (Some(7), vec!["u1".to_string()])
+    );
+    assert_eq!((rows[1].thread, rows[1].notes.is_empty()), (None, true));
 }
