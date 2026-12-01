@@ -2,7 +2,7 @@
 //! header (left 2.5 outside it, touching its bottom). Top block 65 (avatar 32 at 16; name 14/500
 //! and email 12 text-3 at 58; secondary "Settings" 16 from the right); divider; "Switch to";
 //! workspace rows 44 (avatar 24, name 13/500, role 12 text-3; check on the current one, which
-//! takes `--hover`, the shortcut on the others); divider; "New workspace" and "Invite people".
+//! takes `--hover`, the shortcut on the others); divider; "New workspace", "Invite people" and "Customise".
 //! Keys: up and down, enter, and Ctrl/Cmd+1..3 switch directly.
 
 use gpui::prelude::FluentBuilder;
@@ -31,6 +31,8 @@ const SWITCHER_LABEL_PAD_T: f32 = 14.;
 const SWITCHER_LIST_PAD_X: f32 = 6.;
 
 pub const ID: &str = "workspaces";
+/// The Customise sheet's first tab, which the menu's Customise row opens.
+pub const CUSTOMISE: &str = "plugins";
 pub const WIDTH: f32 = 290.0;
 /// The sidebar's workspace header (logo tile, name, chevron), in layer CSS px.
 /// The workspace switcher in the sidebar's title row (kit `platform::title_row_on`).
@@ -51,7 +53,7 @@ impl Switcher {
         Self { list: workspaces(), current, highlighted: None }
     }
     fn rows(&self) -> usize {
-        self.list.len() + 2
+        self.list.len() + 3
     }
     /// What row `i` does.
     pub fn act(&self, i: usize) -> Option<Act> {
@@ -61,6 +63,8 @@ impl Switcher {
             // New workspace makes one; Invite people goes where the workspace's people are.
             i if i == n => Some(Act::NewWorkspace),
             i if i == n + 1 => Some(Act::Go(Route::SettingsPage("access".into()))),
+            // Customise was hard to reach from its hidden section links; it opens from the workspace's menu.
+            i if i == n + 2 => Some(Act::Go(Route::Page(CUSTOMISE.into()))),
             _ => None,
         }
     }
@@ -209,7 +213,7 @@ impl Render for Panel {
         col = col.child(rows).child(divider(11., 5.));
         let n = list.len();
         let mut actions = div().px(u(SWITCHER_LIST_PAD_X)).pb(u(sp_3)).flex().flex_col();
-        for (j, (g, text)) in [("plus", "New workspace"), ("users", "Invite people")].into_iter().enumerate() {
+        for (j, (g, text)) in [("plus", "New workspace"), ("users", "Invite people"), ("sparkle", crate::pages::customize::TITLE)].into_iter().enumerate() {
             actions = actions.child(
                 row(n + j, 32., window, cx)
                     .child(div().absolute().left(u(11.)).top_0().h_full().flex().items_center().child(glyph(g, 14., t.text1)))
@@ -239,7 +243,10 @@ mod tests {
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Switch(1))));
             s.key(&key("up"), cx);
             s.key(&key("up"), cx);
-            assert_eq!(s.highlighted, Some(4), "wraps onto Invite people");
+            // Customise is the menu's last row, so up from the top wraps onto it.
+            assert_eq!(s.highlighted, Some(5), "wraps onto Customise");
+            assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::Page("plugins".into())))), "Customise opens its sheet");
+            s.key(&key("up"), cx);
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::SettingsPage("access".into())))), "Invite people opens Access");
             s.key(&key("up"), cx);
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::NewWorkspace)), "New workspace makes one, never Settings > General");

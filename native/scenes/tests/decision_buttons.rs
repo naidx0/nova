@@ -305,13 +305,15 @@ fn ask_rows(cx: &mut TestAppContext, (slug, row, yes, no): (&str, &'static str, 
     assert!(n.right() <= y.left(), "{row}: Decline before the filled answer");
     let edge = f32::from(r.right() - y.right());
     assert!((0. ..=16.).contains(&edge), "{row}: the filled answer is {edge} px from the right edge");
+    // Contract change: an
+    // ask's age sits on its buttons' centre line, before them, here as on People.
     if slug == "devices/wait" {
-        let (age, detail) = (vcx.debug_bounds("device-wait-0-age:2m").expect("the waiting computer's age"), vcx.debug_bounds("device-wait-0-detail").expect("the detail line"));
-        assert!(f32::from(age.center().y - detail.center().y).abs() <= 1. && age.right() <= n.left(), "the age sits on the detail line before the buttons");
+        let age = vcx.debug_bounds("device-wait-0-age:2m").expect("the waiting computer's age");
+        assert!(f32::from(age.center().y - n.center().y).abs() <= 1. && age.right() <= n.left(), "the age sits on the buttons' centre line before them");
     } else {
         // 964: the held yes says its age the same way.
-        let (age, detail) = (vcx.debug_bounds("device-held-0-age:2m").expect("the held yes's age"), vcx.debug_bounds("device-held-0-detail").expect("the detail line"));
-        assert!(f32::from(age.center().y - detail.center().y).abs() <= 1. && age.right() <= n.left(), "the held age sits on the detail line before the buttons");
+        let age = vcx.debug_bounds("device-held-0-age:2m").expect("the held yes's age");
+        assert!(f32::from(age.center().y - n.center().y).abs() <= 1. && age.right() <= n.left(), "the held age sits on the buttons' centre line before them");
     }
 }
 

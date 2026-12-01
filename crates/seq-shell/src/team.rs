@@ -422,7 +422,18 @@ impl SessionRunner<'_> {
         let (stop, stopped) = tokio::sync::oneshot::channel();
         self.api.runs.register(run_id, self.thread, stop);
         let (id, ask) = (run_id.to_string(), prompt.to_string());
-        let drive = lv.drive_outcome(session, agent, self.thread, id, ask, None, tx, stopped);
+        // Failover reaches a chat's agent as it does a one-to-one turn: with it on for the folder, a limit moves the reply
+        // to the next agent.
+        let failover_on = self
+            .api
+            .store
+            .lock()
+            .unwrap()
+            .failover_enabled(&crate::project_key(self.folder.clone()))
+            .unwrap_or(false);
+        let failover =
+            failover_on.then(|| lv.failover(self.thread, vec![], vec![], prompt.to_string()));
+        let drive = lv.drive_outcome(session, agent, self.thread, id, ask, failover, tx, stopped);
         tokio::pin!(drive);
         // The reply's records, as a one-to-one turn keeps them: its usage under its session, and how it ended.
         let (mut session, mut model) = (String::new(), String::new());
@@ -445,6 +456,23 @@ impl SessionRunner<'_> {
                 _ => None,
             };
             let ev = signed.as_ref().unwrap_or(ev);
+            // The move is said in the thread, where it stays: the agent that stopped, why, and who carries on.
+            if let sequence_core::AgentEvent::Failover { to, note, .. } = ev {
+                let line = if note.trim().is_empty() {
+                    crate::agents::handoff_row(to)
+                } else {
+                    note.clone()
+                };
+                let kept = self.api.store.lock().unwrap().add_message(
+                    self.thread,
+                    "system",
+                    "system",
+                    &line,
+                );
+                if let Err(x) = kept {
+                    eprintln!("[team] {agent}: the failover line was not kept: {x}");
+                }
+            }
             if let Some(own) = own {
                 if let Err(x) = self.api.store.lock().unwrap().keep_event(own, ev) {
                     eprintln!(

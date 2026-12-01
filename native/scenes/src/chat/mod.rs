@@ -63,6 +63,7 @@ mod walkr6_gb2_tests;
 mod walkr6_lr_tests;
 mod walkr6_lr2_tests;
 mod walkr6_ny_tests;
+mod workspace_chats_tests;
 pub mod obs;
 pub mod r4_scene;
 pub mod gb_scene;
@@ -4769,6 +4770,34 @@ and pages"));
         }
         match &run("Let me check the login first.")[..] {
             [data::Item::Message { body, error: Some(_), .. }] => assert!(!body.is_empty(), "its own words stay"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The weekly limit used to read as the CLI's raw words ("You've hit your weekly limit" and a middle
+    /// dot) on a banner with Retry, a toast beside it. It is one notice that says what happened, when it resets and
+    /// what to do, with its Retry (no sign-in). Control: an error that is no limit keeps its own words.
+    #[test]
+    fn a_used_up_plan_is_one_notice_that_says_what_to_do() {
+        let run = |message: &str| {
+            let mut b = real::Builder::new(false, Mark::Lead);
+            let mut items = vec![];
+            b.event(&mut items, &serde_json::json!({"type":"error","message":message}), 10);
+            items
+        };
+        match &run("You've hit your weekly limit \u{00b7} resets Dec 3, 7am (America/Toronto)")[..] {
+            [data::Item::Message { error: Some(e), .. }] => {
+                assert_eq!(e.text.as_ref(), "Out of usage: the weekly limit resets Dec 3, 7am (America/Toronto). Pick another model below to go on now, or retry then.");
+                assert!(e.sign_in.is_none(), "its action is Retry");
+            }
+            other => panic!("one message with its notice: {other:?}"),
+        }
+        match &run("Claude AI usage limit reached|1764770400")[..] {
+            [data::Item::Message { error: Some(e), .. }] => assert!(!e.text.contains('|') && e.text.contains("another model"), "{}", e.text),
+            other => panic!("{other:?}"),
+        }
+        match &run("API Error: 500 Internal server error")[..] {
+            [data::Item::Message { error: Some(e), .. }] => assert_eq!(e.text.as_ref(), "API Error: 500 Internal server error"),
             other => panic!("{other:?}"),
         }
     }
