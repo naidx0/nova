@@ -119,6 +119,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     assert.ok(motion >= 0 && motion < tests, `${j}: motion back on before the native tests`);
   }
   assert.match(run("macos"), /bundle_macos_test\.py/, "the bundle layout");
+  // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
+  // other step counts, so a red there turns `checks` red.
+  for (const [j, s] of Object.entries(doc.jobs).flatMap(([j, d]) => (d.steps ?? []).map((s) => [j, s]))) {
+    if (!s["continue-on-error"]) continue;
+    assert.ok(j === "windows" && /cargo nextest run --locked --manifest-path native\/Cargo\.toml/.test(s.run ?? ""), `${j}: "${s.name}" may not continue on error`);
+  }
   const scan = job("secrets").steps.find((s) => /gitleaks\/gitleaks-action@/.test(s.uses ?? ""));
   assert.ok(scan, "a secret scan");
   // gitleaks-action runs 8.24.3 by default, which ignores [[allowlists]] (a run of it found all 22 fixtures); 8.26 and later read them.
