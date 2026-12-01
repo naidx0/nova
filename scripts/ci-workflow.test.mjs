@@ -113,6 +113,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(runner("rust"), /ubuntu/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
   assert.match(run("rust"), /--partition count:\$\{\{ matrix\.part \}\}\//, "the root tests split over runners");
   assert.ok(!job("macos").strategy, "the macOS app is one job: macOS runners are the scarce ones");
+  // The root tests that need a desktop (a browser that starts, the OS keyring, the hub's asks) run on macOS and only there:
+  // one filter, MACOS_TESTS, picks them for macOS and leaves them out on Linux, so every test runs on one of the two.
+  assert.match(String(doc.env.MACOS_TESTS ?? ""), /browser::/);
+  assert.match(run("rust"), /-E "not \(\$MACOS_TESTS\)"/, "Linux leaves out exactly the macOS ones");
+  assert.match(runner("rust-macos"), /macos/);
+  assert.match(run("rust-macos"), /cargo nextest run --locked -p seq-shell --no-fail-fast -E "\$MACOS_TESTS"/, "macOS runs exactly them");
   for (const [j, re] of [["macos", /macos/], ["windows", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));

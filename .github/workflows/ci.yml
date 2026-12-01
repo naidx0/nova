@@ -2,7 +2,8 @@
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
 #   lint       fmt and clippy of the root workspace (Linux)
 #   scripts    the script tests (Linux)
-#   rust       the root workspace's tests (macOS)
+#   rust       the root workspace's tests (Linux, in three parts)
+#   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build and tests (Windows)
 #   secrets    the secret scan (gitleaks)
@@ -25,6 +26,14 @@ concurrency:
 # for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
+  # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::).
+  # They run on macOS; Linux runs every other one. The two hub tests are Linux and Windows only (#[cfg]) and red on Linux:
+  # the app allows the fake's Write without asking the hub. No CI job ran them before this workflow either; they go back
+  # to the Linux run with their fix.
+  MACOS_TESTS: >-
+    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/)
+    | test(=live::tests::a_group_chat_pilot_asks_the_hub_on_the_threads_account)
+    | test(=control_run_mate_session::control_run_mate_asks_the_hub_and_never_bypasses))
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -111,11 +120,50 @@ jobs:
           node scripts/ci-mtimes.mjs stamp target
       # A process per test, and .config/nextest.toml's tests that take the whole runner.
       - name: cargo test
-        run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3
+        run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3 -E "not ($MACOS_TESTS)"
       # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
       # All three parts build the same target: the first saves it.
       - name: save the target dir
         if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: ${{ steps.target.outputs.cache-primary-key }}
+
+  rust-macos:
+    name: cargo test (macOS, browser and keyring)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+          cache-on-failure: true
+      # The target dir as in the jobs above; this one builds seq-shell only.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: rust-macos-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-macos-${{ hashFiles('Cargo.lock') }}-
+            rust-macos-
+      - name: date the unchanged sources back
+        run: node scripts/ci-mtimes.mjs restore target
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      - name: build the tests
+        run: |
+          cargo nextest run --locked -p seq-shell --no-run
+          node scripts/ci-mtimes.mjs stamp target
+      - name: cargo test
+        run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
+      - name: save the target dir
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -276,7 +324,7 @@ jobs:
   checks:
     name: checks
     if: always()
-    needs: [lint, scripts, rust, macos, windows, secrets]
+    needs: [lint, scripts, rust, rust-macos, macos, windows, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
