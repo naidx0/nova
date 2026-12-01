@@ -48,7 +48,7 @@ impl Drop for Tmp {
 /// every other test reads `current_schema_version()`.
 /// Changed contract, newest first:
 /// - 50 adds threads.settled_at and threads.color, and the thread_unsettle trigger (still-open S1).
-/// - 49 adds projects.style, a project tile filled or plain (review 10, R10d).
+/// - 49 adds projects.style, a project tile filled or plain.
 /// - 48 adds projects.icon and projects.color, the look a person picks for a project (plan section 14, P1).
 /// - 47 adds threads.pr_state, the pull request's last read state.
 /// - 46 adds messages.uid, the portable id the sync log carries (S10).

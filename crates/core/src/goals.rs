@@ -225,7 +225,7 @@ impl Store {
         Ok(closed.map(|(g, _)| g))
     }
 
-    /// What a turn in the thread is told of its goal (review 6: "make sure the goal is really wired in the back end"): the
+    /// What a turn in the thread is told of its goal (the goal is wired into the back end, not only drawn): the
     /// active goal's title and its steps with who has each and how far it is, as a paragraph ahead of the request.
     /// `None` without one: a paused or closed goal, or an agent's plan standing in for one, says nothing.
     pub fn goal_note(&self, thread_id: i64) -> Option<String> {

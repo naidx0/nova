@@ -82,9 +82,13 @@ const BEFORE_OK: [&str; 12] = [
     "Extra, ",
 ];
 /// A quoted "Max" is a plan or a level when its line says so.
-const QUOTED_OK: [&str; 9] = [
+const QUOTED_OK: [&str; 13] = [
     "plan",
-    "some(\"max",
+    ".account",
+    "\"max\") =>",
+    "subscriptiontype",
+    "signin::",
+    "\"claude\"",
     "\"high\"",
     "\"extra\"",
     "=> \"max\"",
@@ -347,6 +351,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("s.add_chat_member(\"g1\", &ChatMember::person(\"me\", \"{m}\"))"),
         format!("let home = machine(hub, 1, \"{m}\");"),
         format!("{m} and Tom each bring a Pilot"),
+        format!("assert_eq!(s.asker_of(t).unwrap().as_deref(), Some(\"{m}\"));"),
         format!("\"identity\": \"{}@example.com\"", m.to_lowercase()),
         format!("a mention of @{}:researcher", m.to_lowercase()),
         "the zzPrivateControl workspace".to_string(),
@@ -360,6 +365,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("assert_eq!(row.plan.as_deref(), Some(\"{m}\"));"),
         format!("pub const EFFORTS: [&str; 4] = [\"Low\", \"Medium\", \"High\", \"{m}\"];"),
         format!("\"max\" => \"{m}\","),
+        format!("Some(\"max\") => Some(\"{m}\".into()),"),
         format!("ready(\"{m} plan\")"),
         format!("Some(\"Claude {m} Subscription\")"),
         format!("Set-Cookie: who=signed-in; {m}-Age=3600"),

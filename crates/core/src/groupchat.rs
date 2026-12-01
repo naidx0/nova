@@ -153,7 +153,7 @@ pub fn answer_of(body: &str) -> Option<Answer> {
 }
 
 /// Whether an output line is one path: a single word, or a line that starts as a path does (`/`, `~`, `./`, a drive).
-/// Max's walk, Nov 27 17:39 (21.png): prose ("Not checked: the running app") was taken for a file and drawn as code.
+/// Prose ("Not checked: the running app") must not be taken for a file and drawn as code.
 fn is_path(o: &str) -> bool {
     let rooted = o.starts_with(['/', '~', '\\'])
         || o.starts_with("./")
@@ -459,8 +459,8 @@ impl Store {
     }
 
     /// The files a thread's runs, and its sub-threads' runs, edited that were there before them (their "Edited"
-    /// steps). Each one's artifact is the pane's and the Changes view's, never a chip in the chat (Max, Nov 30 10:05:
-    /// "I don't think we need any diff in the chat at all"); a sub-thread's report copies its artifacts up.
+    /// steps). Each one's artifact is the pane's and the Changes view's, never a chip in the chat (no diff
+    /// belongs in the chat); a sub-thread's report copies its artifacts up.
     pub fn edited_files(&self, thread_id: i64) -> rusqlite::Result<Vec<String>> {
         let mut s = self.conn.prepare_cached(
             "SELECT DISTINCT json_extract(body,'$.target') FROM messages \
@@ -2278,7 +2278,7 @@ where
         called.into_iter().map(|(m, t)| (m, t, None)).collect();
     let mut seen: Vec<String> = queue.iter().map(|(m, _, _)| m.id.clone()).collect();
     // The agents the person called on: the one that hands work on reports back once its peers are done (the golden
-    // fixture's reporter rule: one Max-facing reporter, the workers report sideways to it).
+    // fixture's reporter rule: one person-facing reporter, the workers report sideways to it).
     let reporters: Vec<(ChatMember, Teammate)> = queue
         .iter()
         .map(|(m, t, _)| (m.clone(), t.clone()))
@@ -2476,7 +2476,7 @@ where
         }
         // A reaction instead of an answer goes on the person's line under the Pilot's member id; nothing is posted
         // and nothing is handed on.
-        // A marker beside prose (Max, Nov 25 walk: "[[react:working]]I can see...") is never stored or shown: the
+        // A marker beside prose ("[[react:working]]I can see...") is never stored or shown: the
         // reaction goes on the person's line and the prose is the post.
         let (body, emoji) = match strip_reactions(&body) {
             (clean, Some(emoji)) => (clean.trim().to_string(), Some(emoji)),
@@ -2784,7 +2784,7 @@ pub enum Step {
 mod tests {
     use super::*;
 
-    /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A channel, a group member's run,
+    /// Coding tasks route to coding threads wherever they start: a channel, a group member's run,
     /// a Pilot's exchange and its own chat hand code changes off, as does a Pilot's run with no folder; a chat in a
     /// project folder (a coding thread) and the person's own chat keep every tool.
     #[test]
@@ -2848,7 +2848,7 @@ mod tests {
     }
 
     /// T59: only an asked plan plans; a plain mention of a coding agent does not.
-    /// P1: Max and Tom each bring a Pilot called Researcher. `@max:researcher` calls Max's only; plain
+    /// P1: Ana and Tom each bring a Pilot called Researcher. `@ana:researcher` calls Ana's only; plain
     /// `@researcher` still calls both (control); `@Researcher:` with a space after is punctuation, not an owner.
     #[test]
     fn an_owner_qualified_mention_calls_only_that_persons_pilot() {
@@ -2869,30 +2869,30 @@ mod tests {
             )
         };
         let agents = vec![
-            (agent("m-max", "max"), mate("r1")),
+            (agent("m-ana", "ana"), mate("r1")),
             (agent("m-tom", "tom"), mate("r2")),
         ];
         assert_eq!(
-            callees(&agents, "@max:researcher dig into churn", &[]),
-            ["m-max"]
+            callees(&agents, "@ana:researcher dig into churn", &[]),
+            ["m-ana"]
         );
         assert_eq!(callees(&agents, "@Tom:Researcher too", &[]), ["m-tom"]);
         assert_eq!(
             callees(&agents, "@researcher dig in", &[]),
-            ["m-max", "m-tom"]
+            ["m-ana", "m-tom"]
         );
         assert_eq!(
             callees(&agents, "@Researcher: dig in", &[]),
-            ["m-max", "m-tom"]
+            ["m-ana", "m-tom"]
         );
         assert!(
-            !mentions("@max:researcher", "max"),
-            "the owner part is not a call on Max"
+            !mentions("@ana:researcher", "ana"),
+            "the owner part is not a call on Ana"
         );
         let names = vec!["Researcher".to_string()];
-        assert_eq!(unmatched_mention("@max:researcher go", &names), None);
+        assert_eq!(unmatched_mention("@ana:researcher go", &names), None);
         assert_eq!(
-            unmatched_mention("@max:nobody go", &names).as_deref(),
+            unmatched_mention("@ana:nobody go", &names).as_deref(),
             Some("nobody")
         );
     }
@@ -3208,7 +3208,7 @@ Signup form shipped; copy review open."
             s.put_teammate(&t).unwrap();
         }
         let t = s.create_thread("launch", "claude", None).unwrap();
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         s.add_thread_teammate(t, "ux", "me").unwrap();
         s.add_thread_teammate(t, "xa", "me").unwrap();
         let fake = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -3325,7 +3325,7 @@ Signup form shipped; copy review open."
             s.put_teammate(&t).unwrap();
         }
         let t = s.create_thread("launch", "claude", None).unwrap();
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         s.add_thread_teammate(t, "ux", "me").unwrap();
         s.add_thread_teammate(t, "xa", "me").unwrap();
         let fake = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -3521,7 +3521,7 @@ Signup form shipped; copy review open."
         assert_eq!(a.next.as_deref(), Some("point the main site at it."));
     }
 
-    /// Max, Nov 25 walk (27.png, 28.png): "[[react:working]]I can see the project folder" was printed. A marker is
+    /// "[[react:working]]I can see the project folder" must not be printed as written. A marker is
     /// taken out wherever it stands and its emoji kept; text that only looks like one stays as written.
     #[test]
     fn a_reaction_marker_beside_prose_is_stripped() {
@@ -3698,7 +3698,7 @@ Signup form shipped; copy review open."
         assert_eq!(r[0].kind, "text", "a question gets an answer");
     }
 
-    /// The owner's walkthrough (Nov 5 2026, image-7): a channel with only him in it; "@wreb" names no one, "@wren"
+    /// A channel with only the person in it: "@wreb" names no one, "@wren"
     /// brings Wren in (one joined line) and she answers, "@Bot" and "@Friendly Beast" bring theirs, "@Codex" the agent.
     /// A Pilot already in, or no mention, brings no one.
     #[tokio::test]
@@ -3802,7 +3802,7 @@ Signup form shipped; copy review open."
         }
         let t = s.create_thread("team", "claude", None).unwrap();
         let chat = chat_id_of(t);
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         for id in ["ada", "bo", "cy"] {
             s.add_thread_teammate(t, id, "me").unwrap().unwrap();
         }
@@ -3871,7 +3871,7 @@ Signup form shipped; copy review open."
         }
         let t = s.create_thread("notes", "claude", None).unwrap();
         let chat = chat_id_of(t);
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         for id in ["ada", "bo"] {
             s.add_thread_teammate(t, id, "me").unwrap().unwrap();
         }
@@ -3951,7 +3951,7 @@ Signup form shipped; copy review open."
         }
         let t = s.create_thread("notes", "claude", None).unwrap();
         let chat = chat_id_of(t);
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         for id in ["ada", "bo", "cy"] {
             s.add_thread_teammate(t, id, "me").unwrap().unwrap();
         }
@@ -4022,13 +4022,13 @@ Signup form shipped; copy review open."
         s.add_message(t, "user", "text", "Add a signup form")
             .unwrap();
         assert_eq!(s.asker_of(t).unwrap().as_deref(), Some("me"));
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         s.add_thread_person(t, "priya", "Priya Shah").unwrap();
         s.add_message_by(t, "user", "text", "And pricing", Some("me"))
             .unwrap();
         s.add_message_by(t, "assistant", "text", "On it", Some("mate:ada"))
             .unwrap();
-        assert_eq!(s.asker_of(t).unwrap().as_deref(), Some("Max"));
+        assert_eq!(s.asker_of(t).unwrap().as_deref(), Some("Ana"));
         s.add_message_by(t, "user", "text", "Three tiers", Some("priya"))
             .unwrap();
         assert_eq!(s.asker_of(t).unwrap().as_deref(), Some("Priya Shah"));
@@ -4127,7 +4127,7 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// Owner, Nov 5 2026: an agent's work lands in the chat as something anyone can open. Walk r2, finding 8: a page
+    /// An agent's work lands in the chat as something anyone can open. A page
     /// made again is listed again, so the reply that made it has its chip.
     #[test]
     fn a_threads_products_are_its_artifacts_by_version_oldest_first() {
@@ -4229,7 +4229,7 @@ Signup form shipped; copy review open."
         assert!(prompt.contains("Do not guess the project"), "{prompt}");
     }
 
-    /// Max, Nov 30: a provider "when you call them they ask which model we want to run them on". A handed-off coding
+    /// A provider asks which model to run on when it is called. A handed-off coding
     /// thread and a room's member start on the same pick: the model named, else the person's default for that agent,
     /// else none, and the card asks.
     #[test]

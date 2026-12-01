@@ -634,7 +634,7 @@ const SAME_TEXT_KEEPS_TIME: &str =
 const SAME_TEXT_KEEPS_ALIASES: &str =
     "aliases=CASE WHEN body=excluded.body THEN aliases ELSE '' END";
 
-/// Who archived a thread. Walk r4 (lane RB): a finished sub-thread was archived with no one asking, so every archive
+/// Who archived a thread. A finished sub-thread could be archived with no one asking, so every archive
 /// now says who did it, in the store (`archive_log`, [`Store::archive_sources`]) and on the app's `thread://archived`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchiveSource {
@@ -1021,7 +1021,7 @@ const HISTORY_COLS: &str =
 /// so it has no version of its own.
 /// 50: `threads.settled_at` and `threads.color` (still-open S1, T3 Code's settled threads): when the person settled a
 ///    thread (a message from them unsettles it, by trigger) and the colour it wears (a `project_look` colour name).
-/// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job (walk 1255).
+/// 51: a stored Lead profile with the demo preset job is rewritten to the generic Lead job.
 pub(crate) const SCHEMA_VERSION: i64 = 51;
 
 /// Schema 42: `threads.imported` is the key of the past session a thread was imported from (`claude:<session id>`;
@@ -1865,7 +1865,7 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if !has("projects", "color")? {
             conn.execute_batch("ALTER TABLE projects ADD COLUMN color TEXT")?;
         }
-        // Version 49: the tile's style (review 10, Max: "they don't have to choose a coloured background"): 'plain' draws
+        // Version 49: the tile's style (a coloured background is optional): 'plain' draws
         // the glyph in the colour on no fill; NULL is the filled tile.
         if !has("projects", "style")? {
             conn.execute_batch("ALTER TABLE projects ADD COLUMN style TEXT")?;
@@ -7408,7 +7408,7 @@ mod tests {
         assert!(s.has_other_non_dm_thread(Some(ch2)).unwrap());
     }
 
-    /// Max, Nov 30 21:58, on the coding thread's panel: "I'm not seeing stuff like contacts" (context). The thread keeps
+    /// The coding thread's panel shows its context. The thread keeps
     /// how full its context was at the last usage that said so, through either event path, so a thread opened after
     /// its run still shows it; a usage with no window keeps what was there, and a thread with none has none.
     #[test]

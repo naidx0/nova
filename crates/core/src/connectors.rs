@@ -2261,7 +2261,7 @@ mod tests {
         );
     }
 
-    /// #783 review 3: a profile secret named like the item the sign-in keeps its refresh token in would be read back
+    /// A profile secret named like the item the sign-in keeps its refresh token in would be read back
     /// from the store and sent to the server as a header. Refused in any case (Windows' store ignores case), in either
     /// place; the sign-in header itself stays allowed (a pasted key).
     #[test]

@@ -251,7 +251,7 @@ fn a_project_look_is_kept_and_an_old_store_keeps_its_projects() {
     );
 }
 
-/// Review 10 (schema 49): a store from version 48 gains the style column with every project filled; Plain is kept and
+/// Schema 49: a store from version 48 gains the style column with every project filled; Plain is kept and
 /// survives a reopen, the look reads it, and Filled goes back to NULL. A project that is not there is `false`.
 #[test]
 fn a_project_style_is_kept_and_an_old_store_starts_filled() {

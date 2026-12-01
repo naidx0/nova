@@ -318,7 +318,7 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The Pilot that did the work when the thread ran as another Pilot (`delegate` with a teammate): `{id, name}`,
-    /// so the asking thread says who reported (walk r4, 47).
+    /// so the asking thread says who reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pilot: Option<serde_json::Value>,
     /// The newest version of each page or document the thread published, as copied into the parent (its version there).
@@ -776,7 +776,7 @@ pub fn report_to_parent_with_settlement_error(
 mod report_tests {
     use super::*;
 
-    /// Walk r4, 47 (Max: "Agent to agent communication is one of the biggest things I'm looking for"): a Pilot that
+    /// Agent to agent communication: a Pilot that
     /// asked another Pilot gets that Pilot's report back in its thread, saying who did the work; a plain sub-thread's
     /// report names no Pilot.
     #[test]

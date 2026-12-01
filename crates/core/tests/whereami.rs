@@ -251,7 +251,7 @@ fn every_guide_tool_is_served_by_the_harness() {
     assert!(!served.iter().any(|s| s == "page_open"));
 }
 
-/// Owner's walk, Nov 28 (34): a Pilot's page came out in a serif, cream design of its own. Every page a Pilot makes
+/// A Pilot's page must not come out in a serif, cream design of its own. Every page a Pilot makes
 /// follows the brand: the notice every run reads says a page wears Nova's look and brings no fonts or colours of its
 /// own, and `show` help says the same, a design the person or the project asked for still winning.
 #[test]
@@ -279,7 +279,7 @@ fn a_pilots_pages_keep_novas_look_unless_another_was_asked_for() {
     );
 }
 
-/// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A Pilot's own chat is told in one
+/// Coding tasks route to coding threads wherever they start: a Pilot's own chat is told in one
 /// plain line that code changes go to a coding thread through delegate; a coding thread is not.
 #[test]
 fn a_pilots_own_chat_is_told_code_changes_go_to_a_coding_thread_and_a_coding_thread_is_not() {
@@ -308,8 +308,8 @@ fn a_pilots_own_chat_is_told_code_changes_go_to_a_coding_thread_and_a_coding_thr
     assert!(!tools_block(&work, &tools).contains("never change it"));
 }
 
-/// Max, Nov 30 21:58, on "Fixed the typo... The work is in a coding thread." in a channel: "I shouldn't be seeing a
-/// work at all in channels". The card under the answer already says where the work is, so a Pilot that hands code
+/// "Fixed the typo... The work is in a coding thread." does not belong in a channel: the handoff is not narrated
+/// there. The card under the answer already says where the work is, so a Pilot that hands code
 /// off is told to answer with what changed and never narrate the handoff; a coding thread is told nothing of it.
 #[test]
 fn a_pilot_that_hands_code_off_answers_without_narrating_the_handoff() {

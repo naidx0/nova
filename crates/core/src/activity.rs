@@ -432,7 +432,7 @@ mod tests {
         let t = s.create_thread("chat", "claude", None).unwrap();
         s.add_message(t, "user", "text", "my question").unwrap();
         s.add_thread_person(t, "me", "Sam Doe").unwrap();
-        s.add_message_by(t, "user", "text", "@max note to self", Some("me"))
+        s.add_message_by(t, "user", "text", "@ana note to self", Some("me"))
             .unwrap();
         s.add_message_by(t, "user", "text", "kim says hi", Some("kim"))
             .unwrap();
@@ -440,7 +440,7 @@ mod tests {
         let feed = s.activity_feed(50).unwrap();
         assert!(
             feed.iter()
-                .all(|i| !["my question", "@max note to self"].contains(&i.snippet.as_str())),
+                .all(|i| !["my question", "@ana note to self"].contains(&i.snippet.as_str())),
             "the person's own words never appear: {feed:?}"
         );
         assert_eq!(feed.len(), 2);
