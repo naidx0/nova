@@ -203,7 +203,8 @@ fn agent_rows_are_one_line_and_add_agent_opens_the_local_agent_form(cx: &mut Tes
     let route = |cx: &mut VisualTestContext| cx.update(|_, cx| nova.read(cx).route.clone());
     let first = cx.debug_bounds("agent-row-0").expect("the first agent row");
     assert_eq!(f32::from(first.size.height), nova_scenes::pages::settings::developer::AGENT_ROW, "one line");
-    assert_eq!(nova_scenes::pages::settings::developer::AGENT_ROW, 52.0);
+    // Contract change: every Settings list shares the kit's row height (was 52 here).
+    assert_eq!(nova_scenes::pages::settings::developer::AGENT_ROW, nova_kit::controls::ITEM_H);
     let add = cx.debug_bounds("add-agent").expect("Add agent");
     cx.simulate_click(add.center(), Modifiers::none());
     cx.run_until_parked();

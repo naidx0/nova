@@ -18,11 +18,12 @@ use nova_kit::{u, ActiveTheme};
 
 /// The list's width: a logo, a name with its version, a two-line status and the switch (T3 gives it about a third).
 pub const LIST_W: f32 = 272.0;
-/// A list item's inset, all round: spread out, not condensed.
-const ITEM_PAD_X: f32 = sp_8;
-const ITEM_PAD_Y: f32 = sp_6;
-/// The logo's box in a list item and in the detail's head.
+/// A list item's side inset: the kit's list row's.
+const ITEM_PAD_X: f32 = nova_kit::controls::item::ITEM_PAD;
+/// The logo's box in the detail's head and the add dialog's tiles.
 const LOGO: f32 = 20.0;
+/// A list item's lead column: the kit's list row's, so a provider's name starts where every list row's title does.
+const LEAD: f32 = nova_kit::controls::LEAD;
 /// The detail's inset from the divider and the card's edge.
 pub const DETAIL_PAD: f32 = sp_12;
 /// A field row's inset top and bottom: two lines of words and a 32 control breathe.
@@ -174,32 +175,37 @@ pub fn item(it: Item, on_select: impl Fn(&mut Window, &mut App) + 'static, last:
         let ssel = format!("{}-status:{s}", it.id);
         // BRAND 2: no status dot; a state that needs the person reads in the warning ink instead (audit r1 607).
         let ink = if it.warn { t.bad_text } else { (STATE_RANK.1)(&t) };
-        line = line.child(div().debug_selector(move || ssel).flex_none().max_w_full().overflow_hidden().child(clip_line(nova_kit::typeface::parted(s, STATE_RANK.0, ink), 0.).w_auto()));
+        // A state that needs the person is a glyph and its words, as every list row's state is; never a bare word.
+        let glyph = it.warn.then(|| {
+            let gsel = format!("{}-status-glyph", it.id);
+            div().debug_selector(move || gsel).flex_none().child(icon("alert-circle", nova_kit::controls::STATUS_GLYPH, ink))
+        });
+        line = line.child(div().debug_selector(move || ssel).flex_none().max_w_full().overflow_hidden().flex().items_center().gap(u(sp_2)).children(glyph).child(clip_line(nova_kit::typeface::parted(s, STATE_RANK.0, ink), 0.).w_auto()));
     }
     if let Some(v) = it.version {
         let vsel = format!("{}-version:{v}", it.id);
         line = line.child(clip_line(version(v, cx), 0.).w_auto().min_w_0().flex_shrink(1.).debug_selector(move || vsel));
     }
     words = words.child(line);
-    let (sel, state) = (it.id.clone(), format!("{}:{}", it.id, if it.selected { "selected" } else { "rest" }));
+    let (sel, state, lead_sel) = (it.id.clone(), format!("{}:{}", it.id, if it.selected { "selected" } else { "rest" }), format!("{}-lead", it.id));
     // The fill follows the card's rounded corners where the row meets them (it was square).
     let wash = nova_kit::controls::edge_wash(format!("{}-wash", it.id), fill);
     div()
         .id(eid)
         .debug_selector(move || sel)
         .relative()
+        .h(u(nova_kit::controls::ITEM_H))
         .px(u(ITEM_PAD_X))
-        .py(u(ITEM_PAD_Y))
         .flex()
-        .items_start()
-        .gap(u(sp_6))
+        .items_center()
+        .gap(u(nova_kit::controls::item::ITEM_GAP))
         .when_border(!last, &t)
         .cursor_pointer()
         .on_hover(row_fade_listener(hs))
         .on_click(move |_, w, cx| on_select(w, cx))
         .child(wash)
         .child(div().debug_selector(move || state).absolute().top_0().left_0().size(u(1.)))
-        .child(div().flex_none().size(u(LOGO)).flex().items_center().justify_center().child(it.lead))
+        .child(div().debug_selector(move || lead_sel).flex_none().w(u(LEAD)).flex().items_center().justify_center().child(it.lead))
         .child(words)
         .children(it.right.map(|r| div().flex_none().child(r)))
 }
@@ -230,13 +236,13 @@ pub fn add_item(id: &'static str, text: &'static str, on_click: impl Fn(&mut Win
         .px(u(ITEM_PAD_X))
         .flex()
         .items_center()
-        .gap(u(sp_6))
+        .gap(u(nova_kit::controls::item::ITEM_GAP))
         .border_t(hair(1.))
         .border_color(t.hairline)
         .cursor_pointer()
         .on_hover(fade_listener(hs))
         .on_click(move |_, w, cx| on_click(w, cx))
-        .child(div().size(u(LOGO)).flex().items_center().justify_center().child(icon("plus", 14., ink)))
+        .child(div().flex_none().w(u(LEAD)).flex().items_center().justify_center().child(icon("plus", 14., ink)))
         .child(label(text, ACTION_RANK.0, ink))
 }
 

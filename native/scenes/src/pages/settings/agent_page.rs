@@ -671,7 +671,7 @@ pub fn cli_modes_card(cx: &mut App) -> Option<Div> {
         });
         card = card.child(
             row(ElementId::Name(format!("cli-mode-row-{ix}").into()), me.name.clone()).flush()
-                .lead(brand(&me.kind, super::developer::AGENT_LOGO, cx), 16., super::developer::AGENT_TITLE_X)
+                .lead(brand(&me.kind, super::developer::AGENT_LOGO, cx), super::developer::AGENT_LOGO_X, super::developer::AGENT_TITLE_X)
                 .role(Role::BODY)
                 .height(super::developer::AGENT_ROW)
                 .right(div().debug_selector(move || sel.clone()).child(pick))

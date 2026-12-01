@@ -147,13 +147,12 @@ pub(super) fn local_models_card(cx: &mut App) -> Div {
     card
 }
 
-/// Agent rows are one line each, 52 tall. Contract change (rows in a section card get
-/// enough spacing, and the Plugins list reads clearer): they were 40
-/// (condensed); the newer call wins.
-pub const AGENT_ROW: f32 = 52.0;
-/// An agent's logo, and where its name starts: 16 in from the card, the logo, then 12.
-pub const AGENT_LOGO: f32 = 18.0;
-pub const AGENT_TITLE_X: f32 = 16.0 + AGENT_LOGO + 12.0;
+/// Agent rows are one line each, the kit's list-row height, as every Settings list's rows are.
+pub const AGENT_ROW: f32 = nova_kit::controls::ITEM_H;
+/// An agent's logo at the kit's row icon size, centred in its lead column, and where its name starts: the kit row's.
+pub const AGENT_LOGO: f32 = nova_kit::controls::LEAD_ICON;
+pub const AGENT_LOGO_X: f32 = nova_kit::controls::item::ITEM_PAD + (nova_kit::controls::LEAD - AGENT_LOGO) / 2.0;
+pub const AGENT_TITLE_X: f32 = nova_kit::controls::ITEM_TEXT_X;
 /// Where an agent's version starts: the column every Settings list shares.
 pub const AGENT_VERSION_X: f32 = super::ui::DETAIL_X;
 
@@ -392,7 +391,7 @@ fn real_agents_card(list: Vec<Cli>, latest: &[(String, String)], loading: bool, 
     for (i, a) in list.iter().enumerate() {
         let Some(a) = coding_app(a) else { continue };
         let a = &a;
-        let mut r = row(ElementId::Name(format!("agent-{i}").into()), a.name.clone()).flush().lead(brand(&a.kind, AGENT_LOGO, cx), 16., AGENT_TITLE_X).role(Role::BODY).height(AGENT_ROW);
+        let mut r = row(ElementId::Name(format!("agent-{i}").into()), a.name.clone()).flush().lead(brand(&a.kind, AGENT_LOGO, cx), AGENT_LOGO_X, AGENT_TITLE_X).role(nova_kit::controls::item::ITEM_TITLE).height(AGENT_ROW);
         let line = clis::provider_line(a, latest.iter().find(|(k, _)| *k == a.kind).map(|(_, v)| v.as_str()));
         let signing = super::acp_auth::run_of(&a.kind, cx);
         let failed = match &signing {
