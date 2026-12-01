@@ -29,7 +29,7 @@ filter has to recolour. The shapes themselves are never redrawn.
 | stripe.svg | Stripe | simple-icons@16.38.0 `stripe` |
 | vercel.svg | Vercel | simple-icons@16.38.0 `vercel` |
 | cloudflare.svg | Cloudflare | simple-icons@16.38.0 `cloudflare` |
-| granola.svg | Granola | the spiral out of the wordmark on granola.ai's own home page (read November 19 2026), cut out by itself and not redrawn; its own 341 grid |
+| granola.svg | Granola | the spiral out of the wordmark on granola.ai's own home page, cut out by itself and not redrawn; its own 341 grid |
 | postgresql.svg | Postgres | simple-icons@16.38.0 `postgresql` |
 
 simple-icons is CC0-1.0; @lobehub/icons-static-svg is MIT. Granola's mark is in neither set, so it

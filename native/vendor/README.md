@@ -29,7 +29,7 @@ invalidated on every vsync costs 1.15 % + 0.41 %, so nothing above the platform 
 implements `frame_waker` itself (check `gpui_windows/src/platform.rs`, `begin_vsync_thread`). The patch is
 the one commit after the vendoring: `git log -p -- native/vendor/gpui-pre-windows/src`.
 
-### Paths antialiased by supersampling (Nov 5)
+### Paths antialiased by supersampling
 
 **What changes.** `directx_renderer.rs`, `shaders.hlsl`: paths (captain marks, charts) rasterize into a
 texture twice the window's size on each axis and are sampled down 2:1 as they are copied to the window (a
@@ -46,7 +46,7 @@ around Scout's mark; 27 after). Locked by `app/tests/path_antialiasing.rs` (`--f
 **Dropping it.** Keep it while the owner's GPU resolves MSAA this way; upstream's MSAA path is the only
 other change to undo (`git log -p -- native/vendor/gpui-pre-windows/src/shaders.hlsl`).
 
-### The composition tree behind child windows (Nov 6)
+### The composition tree behind child windows
 
 **What changes.** `directx_renderer.rs`: `CreateTargetForHwnd(hwnd, false)` instead of `true`. With `true` GPUI's
 DirectComposition visual tree is composed on top of the window's child windows, so the lazy child webview (WebView2) was
@@ -76,7 +76,7 @@ webp stay because gpui-pre's own source names `image::codecs::gif::GifDecoder` a
 clipboard's CF_DIB read (gpui-pre-windows) produces a BMP the app must decode. On macOS and iOS no code
 path can hand the decoder a BMP (a non-png-family input fails closed, like tiff and exr), so gpui-pre
 moves `bmp` to an additive `[target.'cfg(windows)'.dependencies.image]` table and the macOS crates drop
-it; that keeps its decoder tables out of the app binary (Nov 21 2026). A tiff, exr and friends now fail closed at decode time
+it; that keeps its decoder tables out of the app binary. A tiff, exr and friends now fail closed at decode time
 (`image::ImageError::Unsupported`); an SVG with an embedded raster renders its vectors and logs a
 warning, which is resvg's own `raster-images`-off path.
 
@@ -84,7 +84,7 @@ warning, which is resvg's own `raster-images`-off path.
 trim is one section in `Cargo.toml` (`git log -p -- native/vendor/gpui-pre/Cargo.toml`), locked by
 `crates/seq-guards/tests/native_image_codecs.rs`.
 
-### Every debug selector a test frame drew (Nov 11)
+### Every debug selector a test frame drew
 
 **What changes.** `src/app/test_context.rs`: `VisualTestContext::debug_selectors()` lists every debug
 selector the last frame drew with its bounds, a name drawn more than once listed each time (the frame's
@@ -97,7 +97,7 @@ without missing the second of two switches that share a name.
 
 **Dropping it.** Delete the method and its callers' loops (`native/scenes/tests/menu_anchor.rs`).
 
-### Whether anything was drawn over a hitbox (Nov 11)
+### Whether anything was drawn over a hitbox
 
 **What changes.** `src/window.rs`: `Hitbox::is_covered(window)` says whether, in the last frame drawn, the
 hitbox was missing, cut by its content mask, or under part of a hitbox inserted after it that blocks the
@@ -121,7 +121,7 @@ not a list of them.
 **Dropping it.** Delete the method and its caller (`Placed::uncover` in
 `native/scenes/src/pages/home/waiting.rs`), or replace it with an upstream equivalent.
 
-### Whether typed text has a taker (Nov 27)
+### Whether typed text has a taker
 
 **What changes.** `src/window.rs`: `Window::has_focused_text_input()`, true when the last frame registered an input
 handler for the focused element (upstream already keeps that id for the platform's text services).
@@ -133,7 +133,7 @@ those were lost. The rule is now "no focused text input", which this tells. Lock
 
 **Dropping it.** When upstream exposes the focused text input itself.
 
-### Element bounds by selector in a real window (Nov 28)
+### Element bounds by selector in a real window
 
 **What changes.** `src/window.rs`: `Window::debug_bounds(selector)`, behind `test-support`, the bounds the last frame
 recorded for a `debug_selector` (what `VisualTestContext::debug_bounds` reads in tests).
@@ -143,7 +143,7 @@ their selector in the real window, never with the OS pointer. Shipped builds hav
 
 **Dropping it.** When upstream exposes the rendered frame's debug bounds on `Window`.
 
-### Where each picture painted (Nov 30)
+### Where each picture painted
 
 **What changes.** `src/window.rs`: `Window::painted_images()`, behind `test-support`, the bounds and corner radii of
 every image (polychrome sprite) in the last frame's scene, beside `painted_quads`.
@@ -154,23 +154,23 @@ initials' circle at their bounds in each place it shows. Shipped builds have no 
 
 **Dropping it.** When upstream exposes the rendered frame's sprites on `Window`.
 
-### A gradient's stops as painted (Nov 30)
+### A gradient's stops as painted
 
 **What changes.** `src/color.rs`: `Background::gradient_stops()`, the two stops of a linear gradient (none for a solid
 fill), each carrying the opacity its element was drawn under; upstream keeps them private.
 
-**Why.** Walk r6 (MO): a cut popover's fold band is a gradient; `native/kit/src/overlays/layer.rs`
+**Why.** A cut popover's fold band is a gradient; `native/kit/src/overlays/layer.rs`
 (`a_cut_popovers_fold_band_fades_and_scales_with_it`) reads its painted quad to check it fades with the popover.
 
 **Dropping it.** When upstream exposes a gradient's stops.
 
-### A deferred draw inside another paints over it (Nov 30)
+### A deferred draw inside another paints over it
 
 **What changes.** `src/window.rs`: while the deferred draws prepaint, `Window::defer_draw` gives a draw deferred inside
 one at least that one's priority. Upstream paints all deferred draws by priority alone, so a nested one at the default
 priority 0 painted under a parent deferred at a higher one.
 
-**Why.** FL-2 (walk r6): the overlay layer is now a deferred draw at `overlays::PRIORITY`, over every popover a page
+**Why.** FL-2: the overlay layer is now a deferred draw at `overlays::PRIORITY`, over every popover a page
 defers (hover cards, reaction pickers, held tooltips). A menu's submenu is deferred inside it and must still paint over
 the menu. Locked by `the_layer_paints_over_the_pages_own_popovers_and_tells_the_page_it_opens` in
 `native/kit/src/overlays/layer.rs`.
@@ -178,7 +178,7 @@ the menu. Locked by `the_layer_paints_over_the_pages_own_popovers_and_tells_the_
 **Dropping it.** When upstream orders nested deferred draws over their parent, or give every nested draw its parent's
 priority by hand.
 
-### A tooltip draws only while its control is uncovered (Nov 30)
+### A tooltip draws only while its control is uncovered
 
 **What changes.** `src/window.rs` and `src/elements/div.rs`: a tooltip request names the hitbox of the control it
 belongs to that frame (`Window::set_tooltip_owner`), and `prepaint_tooltip` skips it while that hitbox is not hovered at
@@ -186,13 +186,13 @@ the pointer in the frame being drawn (an overlay opened over the control). It st
 control is uncovered. Upstream keeps a tooltip while the pointer is inside its control's bounds, covered or not, and
 draws it over everything.
 
-**Why.** FL-2 (walk r6): a tooltip showing as a dialog, the search palette or a menu opened stood over the overlay until
+**Why.** FL-2: a tooltip showing as a dialog, the search palette or a menu opened stood over the overlay until
 the pointer left its control. Locked by `a_tooltip_goes_as_an_overlay_opens_over_it` in
 `native/kit/src/overlays/tooltip.rs`.
 
 **Dropping it.** When upstream tooltips respect what covers their control.
 
-### No regex: the emoji presentation table (Nov 19)
+### No regex: the emoji presentation table
 
 **What changes.** `src/svg_renderer.rs`: `is_emoji_presentation` looks the character up in `EMOJI_PRESENTATION`,
 80 sorted ranges, instead of matching `\p{Emoji_Presentation}` with the `regex` crate, and `Cargo.toml` drops the
@@ -249,7 +249,7 @@ macOS, as it already did on Windows; PNG and JPEG decode on both (the app's own 
 **Dropping it.** Remove the two `[patch.crates-io]` entries and these folders. Locked by
 `crates/seq-guards/tests/native_image_codecs.rs`.
 
-### A variable font draws each weight (Nov 13)
+### A variable font draws each weight
 
 **What changes.** `gpui-pre-apple/src/text_system.rs`: a family of one face that carries a `wght` axis (the
 embedded Inter, Cascadia Mono) gets one CoreText instance per requested weight (`weight_instance`: a copy of the
@@ -267,7 +267,7 @@ test, so the gate's native step runs it. This crate is not a member: its own tes
 
 **Dropping it.** When upstream's `gpui_apple` instantiates variation axes itself: the test still has to pass.
 
-### Path textures cover the paths, not the window (Nov 24)
+### Path textures cover the paths, not the window
 
 **What changes.** `gpui-pre-apple/src/metal_renderer.rs` and `shaders.metal`: each path batch rasterizes into a texture
 placed at the batch's on-screen rect (`path_window`: the union of its clipped bounds, out to whole pixels). The vertices
@@ -276,15 +276,15 @@ from a float4 in the `AtlasTextureSize` slot. The texture (and its memoryless MS
 needed (`ensure_path_textures`). A resize drops it. A frame with no paths on screen allocates none.
 
 **Why.** Upstream allocates a full-window BGRA texture at the first resize and keeps it: 2808 x 1728 at 2x is 19.4 MB,
-for a usage ring a few dozen pixels wide. Each path batch also cleared that whole texture. Onboarded release app at rest
-(Nov 24, M5): physical footprint went from 83.4 to 63.8 MB, and "Owned physical footprint (unmapped) (graphics)" from
+for a usage ring a few dozen pixels wide. Each path batch also cleared that whole texture. Onboarded release app at rest:
+ physical footprint went from 83.4 to 63.8 MB, and "Owned physical footprint (unmapped) (graphics)" from
 22 MB to 2.2 MB. All 606 scene shots (303 per theme) match the old renderer pixel for pixel. Locked by
 `native/app/tests/path_texture_footprint.rs` (the real app at rest, read through `footprint`; it fails at 22,528 KB
 without this change).
 
 **Dropping it.** When upstream sizes path textures to their content: the test still has to pass.
 
-### A click gives GPUI's view the keys back (Nov 27)
+### A click gives GPUI's view the keys back
 
 **What changes.** `gpui-pre-macos/src/window.rs`: the `GPUIView` class answers `acceptsFirstResponder` with YES, so a
 click in it makes it the window's first responder again.
@@ -307,7 +307,7 @@ shaped run; DirectWrite sets the range's size and records the glyph run's em siz
 The line is as tall as its runs at their sizes (a smaller run does not move the baseline). `paint_line` rasterizes
 each run's glyphs at its own size. Wrapping and hit testing already read shaped glyph positions, so they follow.
 
-**Why.** BRAND sets inline code in mono 13 inside message text at 15 (review 15 #7); GPUI had one size per line, so
+**Why.** BRAND sets inline code in mono 13 inside message text at 15; GPUI had one size per line, so
 inline code drew at 15. `nova_kit::markdown::inline` sets the code highlight's size (`inline_code_size`). Locked by
 `native/kit/tests/inline_code_size.rs` (shape, baseline, ink height, wrap, selection, macOS) and
 `a_run_with_its_own_size_shapes_at_it_on_the_lines_baseline` in `gpui-pre-windows/src/direct_write.rs`.
@@ -324,7 +324,7 @@ files are kept as they are (minus the registry's `Cargo.lock`), with the change 
 (`INFINITE`) instead of 100 ms, still alertable so the completion routines fire. Every command already releases the
 semaphore except `configure`, which now does too (it waits for the loop's answer, so without the wake it would block).
 
-**Why.** Idle wakeups. Release app at rest on a throwaway profile, Nov 25 2026, this PC: the `notify-rs windows loop`
+**Why.** Idle wakeups. Release app at rest on a throwaway profile, on Windows: the `notify-rs windows loop`
 thread woke 9.97 times a second, the app's largest waker after the GPU driver's own thread. Locked by
 `native/app/tests/idle_watcher.rs` (the loop's thread spends no cycles over 500 ms at rest; it fails on the
 unpatched crate).
@@ -332,7 +332,7 @@ unpatched crate).
 **Dropping it.** Remove the `[patch.crates-io]` entry and this folder once upstream's Windows loop no longer polls
 (check `src/windows.rs`, `ReadDirectoryChangesServer::run`).
 
-### Continuous corners (Nov 28 2026)
+### Continuous corners
 
 **What changes.** `gpui-pre-apple/src/shaders.metal` and `gpui-pre-windows/src/shaders.hlsl`: the quad fragment and
 `quad_sdf` (rounded images, shadow clips) draw each rounded corner as Apple's continuous corner (a squircle) instead of
@@ -340,7 +340,7 @@ a circular arc: the curve runs `(1 + s)` radii along each edge as a superellipse
 with Figma's corner smoothing `s` = 60%, cut back as a corner nears half its shape (`min(half) / r - 1`), so circles and
 capsules stay exactly round. Dashed borders and the shadow's own blur keep the arc.
 
-**Why.** The owner (walk r4, Nov 28): "Apple ... don't use regular rounding ... the curve isn't a regular curve". In the
+**Why.** Apple doesn't use regular rounding: the curve isn't a regular curve. In the
 shader every card, menu, chat box, button and tile takes it with no extra draw call or path; only corner pixels pay a
 few `pow`s. Guard: `native/kit/tests/continuous_corners.rs`.
 

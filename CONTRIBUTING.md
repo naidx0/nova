@@ -19,7 +19,9 @@ sh scripts/setup-dev.sh        # macOS and Linux; Windows: scripts/setup-windows
 ```
 
 It makes a project-local Python venv for the script tests, builds `seqd` once and installs the git hooks (`hk.pkl`).
-Build and run commands are in `README.md` and `RUN.md`.
+Build and run commands are in `README.md`. You need Rust through rustup (stable, 1.90 or newer), Node 20 or newer and
+Python 3.10 or newer. On Windows the setup script installs them; keep the checkout out of OneDrive, whose sync locks
+`target`.
 
 ## Make the change
 
@@ -65,10 +67,9 @@ Read the exit code. A gate is green only at exit 0.
 
 ## Code of conduct
 
-This project follows the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
-Be kind, assume good faith, keep feedback about the work. Report a problem to the maintainers through a private GitHub
-security advisory on this repository or by opening an issue that asks for a private contact.
+This project follows the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md). Be kind, assume good faith, keep feedback about
+the work.
 
 ## Security
 
-Found a vulnerability? Do not open a public issue. Use GitHub's private vulnerability reporting on this repository.
+Found a vulnerability? Don't open a public issue: see [SECURITY.md](SECURITY.md).

@@ -227,7 +227,7 @@ export function Hello() {
         await say(
           my,
           about === 'get'
-            ? 'Nova is still being built, one native app for your computer. The install page says where each build stands.'
+            ? 'Nova runs on a Mac or a Windows PC. The install page has the one line to paste.'
             : about === 'pilot'
               ? 'A Pilot is an AI teammate with one job, a badge, and a person it answers to.'
               : about === 'private'

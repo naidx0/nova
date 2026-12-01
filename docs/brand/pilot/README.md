@@ -1,17 +1,17 @@
-> **Nov 16 2026:** the logo slots of this package (the default mark, tile and platform icons that `scripts/make-icon.py` installs) now carry the locked Nova owl from `docs/brand/nova`. The thinking and searching faces, and the in-app Pilot marks, are unchanged.
+> The logo slots of this package (the default mark, tile and platform icons that `scripts/make-icon.py` installs) now carry the locked Nova owl from `docs/brand/nova`. The thinking and searching faces, and the in-app Pilot marks, are unchanged.
 
 # Sequence Pilot — approved brand package (handoff)
 
 This repo's install path, motion, and platform testing notes: [REPO.md](REPO.md). Replacement inventory: [INVENTORY.md](INVENTORY.md).
 
-Packaged 2026-11-06 from the approved art in `research-personality-proposals` (Max approved: A regular as main, B think for thinking, C listen for searching). The geometry, palette and material are not changed. This folder is assets only. App and website code is not part of it.
+Packaged 2026-11-06 from the approved art in `research-personality-proposals`. The geometry, palette and material are not changed. This folder is assets only. App and website code is not part of it.
 
 ## Canonical state mapping (use only these three as product states)
 | App state | Source art | Folder | Notes |
 |---|---|---|---|
 | **DEFAULT** (app icon, favicon, navbar, idle, listening) | A-listen | `states/default/` | The main icon everywhere (download, dock/home screen, website). |
 | **THINKING** | B-think | `states/thinking/` | In-app thinking indicator. |
-| **SEARCHING** | C-listen | `states/searching/` | In-app searching indicator. Max said C reads a bit "mad" and might later suit a fail or long-loop state. That is **not** mapped here; do not map it to failure on your own. |
+| **SEARCHING** | C-listen | `states/searching/` | In-app searching indicator. C reads a bit "mad" and might later suit a fail or long-loop state. That is **not** mapped here; do not map it to failure on your own. |
 
 `extras/` has all six eye options (A/B/C × listen/think) as tile and mark SVG plus PNG at 32/64/256/1024. They are optional and are not canonical states. `extras/C-listen` is the same art as SEARCHING, and `extras/B-think` is the same art as THINKING.
 
@@ -32,7 +32,7 @@ Packaged 2026-11-06 from the approved art in `research-personality-proposals` (M
 - **128–1024**: rendered from the master vector geometry (2× supersampled, then downsampled).
 - **64, 48**: separate small geometry drawn at that size, with slice widths/gaps set in pixels and vector eyes.
 - **32, 24, 16**: separate small geometry with **pixel-placed eyes** (each eye is a hand-specified bitmap placed on the pixel grid). Do **not** produce these sizes by scaling down the 1024 PNG. Use the files as they are.
-- 16/32/64 tiles are pixel-identical to the small assets Max already reviewed. **24 and 48 are new in this package.** They follow the same rules but Max has not reviewed them on their own.
+- 16/32/64 tiles are pixel-identical to the small assets already reviewed. **24 and 48 are new in this package.** They follow the same rules but have not been reviewed on their own.
 - Eye containment (minimum distance from eye to the slice edge, in px) is in `validation-build.json`. Tile 16px: 0.72px on every state. Tile 24: ≥0.9. Tile 32: ≥1.21. 48/64: ≥1.14. At 16px the face is necessarily very simplified (a few pixels per eye).
 
 ## Platform outputs (`platform/`)

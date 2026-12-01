@@ -123,7 +123,7 @@ test('three typefaces, served from this origin, used only through the three toke
 /** The only addresses outside this origin the pages may name, and why. Nothing is loaded from any of them. */
 const OUTSIDE = {
   'https://www.trysequence.app/': 'the canonical address and the link-preview picture (www: the bare domain answers with a redirect)',
-  'https://github.com/naidx0': 'the footer’s GitHub link',
+  'https://github.com/naidx0/nova': 'the public repository: the top bar and footer link, and on /install its releases and install guide',
 };
 
 test('nothing is loaded from another origin, and every outside link is a known one', () => {

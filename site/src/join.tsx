@@ -95,13 +95,13 @@ function Join() {
       </div>
       {state === 'missing' && (
         <div id="missing" style={{ display: 'grid', gap: 16 }}>
-          <p>You need the app to join, and it is not ready to download yet. The install page says where each build stands.</p>
+          <p>You need the app to join. Install it, then open this link again.</p>
           <div className="card-acts">
             <button id="retry" type="button" className="btn btn-fill btn-decides" onClick={attempt}>
               Open again
             </button>
             <a className="btn btn-line" href="/install">
-              See the install page
+              Get Nova
             </a>
           </div>
           <p className="fine">Already installed? In Nova, choose Join with a code in the workspace menu and paste the code above.</p>

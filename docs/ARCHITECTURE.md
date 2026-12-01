@@ -38,10 +38,10 @@ shots/                  screenshots and pixel diffs
 ```
 
 Invariants, stated as absences (each has a test or a build rule that fails when it breaks):
-- `core` and every `seq-*` crate have no dependency on the app shell (AGENTS.md rule 7). `seqd` links no network crate (`crates/seq-guards/tests/guards.rs`).
+- `core` and every `seq-*` crate have no dependency on the app shell (AGENTS.md, hard rule 9). `seqd` links no network crate (`crates/seq-guards/tests/guards.rs`).
 - No code opens credential or token files, and this machine's secrets are never written to a file (`no_token_reads.rs`, `seq-vault`).
 - No approval is decided outside `ApprovalHub` in `core/approval.rs`; the drivers only forward the question and the answer.
-- No account is chosen or rotated automatically: accounts switch only when the person says so (AGENTS.md rule 4).
+- No account is chosen or rotated automatically: accounts switch only when the person says so (AGENTS.md, hard rule 6).
 
 The shell is deliberately thin about decisions. Everything that matters is in `core` so the daemon, the app and tests share one implementation, and agents keep running without the window (`seqd run ...`).
 
@@ -76,7 +76,6 @@ These purposes follow each module's opening comment. The first table covers the 
 | `bots.rs` | Runs scheduled proactive bots and approval-gated proposals. |
 | `bots/outward.rs` | Prepares outward cleanup steps for human approval. |
 | `bots/sources.rs` | Read-only sources from GitHub and Nova threads. |
-| `bots/tests.rs` | unclear |
 
 | Module | Purpose |
 |---|---|
@@ -148,7 +147,7 @@ Transport to the UI: a channel of `AgentEvent`s per run (ordered, no global even
 
 Modes: **Ask** (anything not read-only asks), **Auto** (default: reads, edits and known-safe commands run; network, unknown commands and destructive actions ask), **Skip** (everything runs, but delete, push, send and similar still stop). Shift+Tab cycles in the composer.
 
-Every tool call is classified (`Read`, `Edit`, `SafeTerm`, `Term`, `Web`, `Destructive`, `Control` for computer use, `Connector` for the person's own MCP servers) and the mode decides Allow or Ask. `docs/ARCH-permissions-and-memory.md` is the detailed account, with the known gaps. "Always allow" stores a rule keyed by tool plus the first two words of one plain command (it answers that command with other arguments), else the exact command the card showed (a command with more in it, or one that runs code or sends data); it never applies to destructive commands. The hub fails closed: an unreachable UI means deny.
+Every tool call is classified (`Read`, `Edit`, `SafeTerm`, `Term`, `Web`, `Destructive`, `Control` for computer use, `Connector` for the person's own MCP servers) and the mode decides Allow or Ask. `crates/core/src/approval.rs` holds the classes and the rules. "Always allow" stores a rule keyed by tool plus the first two words of one plain command (it answers that command with other arguments), else the exact command the card showed (a command with more in it, or one that runs code or sends data); it never applies to destructive commands. The hub fails closed: an unreachable UI means deny.
 
 Three paths reach the same `ApprovalHub`:
 
@@ -172,8 +171,8 @@ usage(agent, day, runs, input_tokens, output_tokens, cache_read_tokens, cache_cr
 ```
 
 - `parent_id` is for side threads (delegation, `team.rs`). Messages are paged by keyset (`id > after_id`), matching the virtualized list.
-- Notes (the `memory` table) are harness-owned. Any agent can write one (a `memory` event or the `memory` tool) and a turn is given only the notes it may see: its project's, its chat's, and the global ones. `scope` is a label, not an access rule. How visibility works: `docs/ARCH-permissions-and-memory.md` part 2.
-- A second, layered memory store (`mem_entries` and friends, `memlayers.rs`) holds what bots remember; chat turns do not read it yet (same document, 2.7 and 2.8).
+- Notes (the `memory` table) are harness-owned. Any agent can write one (a `memory` event or the `memory` tool) and a turn is given only the notes it may see: its project's, its chat's, and the global ones. `scope` is a label, not an access rule.
+- A second, layered memory store (`mem_entries` and friends, `memlayers.rs`) holds what bots remember; chat turns do not read it yet.
 - Usage counters are per agent per day, the basis for the usage home. The rest of the tables (artifacts, approval rules, workspaces, teammates, tickets, proof steps, bots) are created in `store.rs` and the modules that own them.
 
 ## Context handling
