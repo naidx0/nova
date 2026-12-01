@@ -594,7 +594,7 @@ pub fn view(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx:
                 // A grey card (BRAND "Card": fill, corners 20, no line); it was a white card with a hairline.
                 .rounded(u(nova_kit::units::radius::CARD))
                 .bg(t.fill)
-                // Walk r3 TX: at Large in a narrow pane the words wrap and the button keeps its size inside the card.
+                // At Large in a narrow pane the words wrap and the button keeps its size inside the card.
                 .child(label(action.clone(), Role::SECONDARY, t.text2).whitespace_normal().flex_shrink(1.).min_w_0())
                 .child(acts.flex_none()),
         );

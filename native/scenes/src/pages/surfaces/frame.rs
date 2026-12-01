@@ -26,7 +26,7 @@ const DETAILS_TOGGLE_INSET: f32 = sp_4;
 /// Chat column width, and the pane's left edge in the body (TOKENS 3: chat 430 + hairline), until the divider is moved.
 pub const CHAT_W: f32 = 429.0;
 
-/// Review 8 (Nov 20 2026, "dragging a file pane's divider is fluid and locks at 33, 40, 50, 66 and 75% of the screen"):
+/// Dragging a file pane's divider is fluid and locks at 33, 40, 50, 66 and 75% of the screen:
 /// the shares of the page's width (the room beside the sidebar) the divider between the chat and the pane rests on.
 pub const SNAPS: [f32; 5] = [0.33, 0.40, 0.50, 0.66, 0.75];
 /// While it is dragged, the divider follows the pointer and locks onto a share within this many px of it.
@@ -73,14 +73,14 @@ thread_local! {
 #[derive(Clone, Copy, Default)]
 struct Head {
     /// Where the first right-hand button began (`None` before it was drawn): the pane's tabs keep their words only
-    /// where they end clear of it, on either chrome. Max, Nov 30 13:09 (a quarter-wide pane drew its tabs a frame
+    /// where they end clear of it, on either chrome. A quarter-wide pane drew its tabs a frame
     /// late, a wide box round its one page): held as the distance from the page's right edge, where the buttons
     /// stand, so it holds the moment the pane's width changes.
     buttons_from_right: Option<f32>,
     /// The right-hand buttons' width, and the tabs' width as icons alone: the pane is never narrower than its header needs.
     buttons_w: f32,
     tabs_icons_w: f32,
-    /// Review 13 §3: "Open in" at its icon alone (the header short of room), and its width with its words and without
+    /// "Open in" at its icon alone (the header short of room), and its width with its words and without
     /// on the last frames they were drawn, so the tabs' fit counts the room its words would take back.
     open_in_icon: bool,
     open_in_w: (f32, f32),
@@ -121,7 +121,7 @@ fn slide_in(window: &Window, cx: &App) {
 }
 
 /// The pane is sliding in. Its Preview shows the pane's ground until it settles: a web view made on the slide's first
-/// frame stalled it, so a coding thread's first page arrived with no motion and jumped (owner's walk, Nov 28).
+/// frame stalled it, so a coding thread's first page arrived with no motion and jumped.
 pub fn pane_sliding() -> bool {
     SLIDING_IN.with(|s| s.get())
 }
@@ -171,7 +171,7 @@ pub fn pull(share: f32, page_w: f32) -> f32 {
 /// The widest the pane opens before it is dragged, never three quarters of a wide page: room for its four tabs and the
 /// header's buttons; a wider page gives the rest to the chat.
 pub const PANE_REST: f32 = 840.0;
-/// Max, Nov 30 11:38 ("when you open stuff like changes ... it usually takes up almost like 60 of the page"): the share
+/// A pane opened on Changes and the like usually took about 60% of the page; this is the share
 /// of the page the pane first opens at. The chat keeps the larger part, since the run being read is the work; the
 /// pane still holds a diff's code and its tabs with their words on a laptop.
 pub const PANE_SHARE: f32 = 0.40;
@@ -259,8 +259,8 @@ pub fn pane_covers(window: &Window, cx: &App) -> bool {
 }
 
 /// Lets go of the divider: it stays where it was let go; it only locks onto a share within [`SNAP_PULL`] while held.
-/// Max, Nov 30 11:38 ("make sure you actually save whatever ... if they want to keep it at 25 we keep opening it at
-/// 25"): where it was let go is saved for every thread.
+/// The width the person leaves it at is kept (left at 25, it opens at 25 again): where it was let go is saved for
+/// every thread.
 fn settle(cx: &mut App) {
     if DIVIDER_HELD.with(|h| h.replace(false)) {
         if let Some(s) = cx.try_global::<PaneSplit>().and_then(|p| p.0) {
@@ -269,7 +269,7 @@ fn settle(cx: &mut App) {
     }
 }
 
-/// Max, 17:39 walk (11: more room where the chat and the panel meet the divider): the panel's tabs stand the kit's 24
+/// More room where the chat and the panel meet the divider: the panel's tabs stand the kit's 24
 /// off the divider (16 before), as the chat beside it does (`BESIDE_GUTTER`).
 pub const TABS_LEFT: f32 = nova_kit::units::sp_12;
 
@@ -279,7 +279,7 @@ fn split(chat: gpui::Div, pane: gpui::Div, window: &mut Window, cx: &mut App) ->
     slide_in(window, cx);
     let target = chat_w(window, cx);
     let w = drawn_w(target, window, cx);
-    // Too narrow for both (walk r4): the pane alone, its back arrow the switch to the chat; no zero-wide chat column and
+    // Too narrow for both: the pane alone, its back arrow the switch to the chat; no zero-wide chat column and
     // no divider left standing on the page's edge.
     if target <= 0.0 && w <= 0.5 {
         return div().size_full().relative().flex().flex_row().child(pane);
@@ -369,8 +369,8 @@ pub fn close_shown(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// Opens the Changes pane beside the thread this window draws, as the + menu's Changes does (Max, Nov 30 10:05: the
-/// thread's panel shows "what plus minus changes"); `false` when the window draws no pane.
+/// Opens the Changes pane beside the thread this window draws, as the + menu's Changes does (the thread's panel
+/// shows the plus and minus changes); `false` when the window draws no pane.
 pub fn show_changes(window: &mut Window, cx: &mut App) -> bool {
     let shown = SHOWN.with_borrow(|m| m.get(&window.window_handle()).and_then(|st| st.upgrade()));
     let Some(st) = shown else { return false };
@@ -397,7 +397,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
         None if sample && thread != channel => Some(super::origin::Origin::sample()),
         None => None,
     };
-    // A coding session's title is Reason's (walk-r2 lane L, Reason 03): its mark and plain words on the bar's left,
+    // A coding session's title is Reason's (Reason 03): its mark and plain words on the bar's left,
     // inside the chat column beside an open pane.
     let within = open.then(|| chat_w(window, cx));
     // The icon the person gave the thread, else its project's tile (plan section 14), else where it runs (owner, Nov 30
@@ -411,7 +411,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     };
     // Covered by its pane (under COVER_BELOW) the chat has no column for its name: the pane's tabs take the header.
     let title = if open && pane_covers(window, cx) { HeaderTitle::Custom(div().into_any_element()) } else { title };
-    // Walk r4 (19: "I should be able to interact with that and rename it"): a stored thread's title renames in place.
+    // A stored thread's title can be interacted with: it renames in place.
     let from = st.read(cx).real.as_ref().and_then(|r| r.from.map(|l| (l, r.channel.clone(), r.computer.clone())));
     let title = match (title, &real) {
         // A Pilot's own DM keeps its name: the Pilot is renamed in Details.
@@ -424,7 +424,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     let column: AnyElement = match &real {
         // A sample channel's own file: its own chat stays beside the pane, not the reference transcript.
         _ if sample && thread == channel => crate::chat::channel(channel, window, cx).body,
-        // The sample coding thread is drawn by the same chat view as a person's (owner, Nov 19 review 5: what is
+        // The sample coding thread is drawn by the same chat view as a person's (what is
         // reviewed is what runs; the hand-drawn reference transcript is gone).
         _ if sample => {
             crate::chat::coding(thread, origin.clone(), open, cx);
@@ -456,7 +456,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
         // Before the pane is built, so it knows it is sliding in.
         slide_in(window, cx);
         let pane = pane(st, ws, window, cx);
-        // Owner, Nov 19 review 1: where the thread runs (computer, channel, branch, state) reads under the chat box,
+        // Where the thread runs (computer, channel, branch, state) reads under the chat box,
         // not in a bar over the chat.
         let chat = div().h_full().flex().flex_col().child(div().flex_1().min_h(px(0.)).relative().child(column));
         let side = div()
@@ -471,7 +471,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
             // The tabs sit in the header row; the hairline continues up through it, as beside Details.
             .child(div().absolute().left(-hair(0.5)).top(u(-HEADER_H - 1.)).w(hair(0.5)).h(u(HEADER_H)).bg(t.hairline))
             .child(tabs(st, ws, window, cx))
-            // The chat's Details toggle at its column's top right, as on every chat (Nov 27 walk); the chat column
+            // The chat's Details toggle at its column's top right, as on every chat; the chat column
             // clips, so it hangs off the pane's left edge.
             .children(key.as_deref().filter(|_| !pane_covers(window, cx)).map(|k| {
                 div()
@@ -486,7 +486,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
                     .gap(u(4.))
                     .child(crate::chat::more_button(&crate::chat::thread(k, cx)))
                     .child({
-                        // One side panel at a time (Max on r6, 22:03): Details here puts the panel away.
+                        // One side panel at a time: Details here puts the panel away.
                         let st = st.clone();
                         crate::chat::details_instead(&crate::chat::thread(k, cx), move |w, cx| update(&st, w, cx, |s| s.open = false))
                     })
@@ -496,7 +496,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
         split(chat, side, window, cx).into_any_element()
     } else if (real.is_some() && !sample) || (sample && real.is_none() && thread != channel) {
         // Minimised, the thread gets the whole body back, as on its own page (T88: it kept the 429 column); the sample
-        // thread too, so what is reviewed is what runs (review 5) and its column is the coding thread's 800.
+        // thread too, so what is reviewed is what runs and its column is the coding thread's 800.
         div().size_full().relative().debug_selector(|| "pane-closed-chat".into()).child(column).into_any_element()
     } else {
         div().size_full().flex().justify_center().child(div().w(u(CHAT_W)).h_full().relative().child(column)).into_any_element()
@@ -513,8 +513,8 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
         crate::chat::workspace(k, crate::chat::view::WorkspaceFacts { diff, pr }, cx);
     }
     let right = header_right(st, open, key.as_deref(), window, cx);
-    // The code pane shut, a page or Details beside the thread takes the bar's right end with its head (owner's walk,
-    // Nov 28, 40): the bar's buttons stand left of it, over the chat, as in a DM.
+    // The code pane shut, a page or Details beside the thread takes the bar's right end with its head: the bar's
+    // buttons stand left of it, over the chat, as in a DM.
     let lifted = match key.as_deref().filter(|_| !open) {
         Some(k) => {
             let v = crate::chat::thread(k, cx);
@@ -527,7 +527,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     Page { title, right: Some(right), body }
 }
 
-/// A stored thread's title in the top bar (walk r4, 19): its mark and words as Reason draws them, on a quiet hover wash;
+/// A stored thread's title in the top bar: its mark and words as Reason draws them, on a quiet hover wash;
 /// pressed, the words become a one-line field right there (Return keeps the name, Escape leaves). `from`: the thread it
 /// came from (its id), its name and the other computer it runs on, when that thread is listed.
 #[allow(clippy::too_many_arguments)]
@@ -623,8 +623,8 @@ fn open_from(lead: i64, window: &mut Window, cx: &mut App) {
 const TITLE_HIT_H: f32 = 28.0;
 const TITLE_FIELD_W: f32 = 320.0;
 
-/// A thread at work says so at its top right (walk r4, 18:54 01: "It doesn't really show where it's working, top right
-/// or anything"): its words shimmer, as a working thread's row does; no sky eyes stand in for it.
+/// A thread at work says so at its top right (nothing showed it was working there): its words shimmer, as a working
+/// thread's row does; no sky eyes stand in for it.
 fn working_word(st: &Entity<PaneState>, window: &mut Window, cx: &App) -> Option<AnyElement> {
     let working = st.read(cx).real.as_ref().is_some_and(|r| r.origin.status == Some(nova_shell::SessionStatus::Working));
     working.then(|| {
@@ -679,7 +679,7 @@ fn tabs(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
         (Tab::Preview, "Preview".into(), None),
     ]);
     // Good Company BRAND.md 16: the panel's tabs are Changes, Files, Terminal, Preview, in that order, then the browser.
-    // Max, 17:39 walk (08, 09: Browser hid in More while there was room): it stands in the row whenever the row fits
+    // Browser hid in More while there was room: it stands in the row whenever the row fits
     // with "Open in" in words, and is the first to leave for More when it does not (never while it is open or browsing).
     let gap = super::widgets::PANE_TABS_GAP;
     let (page_w, page_left) = page_span(window);
@@ -717,7 +717,7 @@ fn tabs(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
             more.push((w, text));
         }
     }
-    // Walk-r2 lane L (owner, Nov 28, LAYOUT.md call 6: tabs carry words, with room): short of room for every word, the
+    // LAYOUT.md call 6 (tabs carry words, with room): short of room for every word, the
     // last tabs go to More, one at a time (never the open one), before any tab falls back to its icon.
     while items.len() > 1 && row_left + row_w(&items, true, true, window) + TABS_CLEAR > ends_at {
         // The browser a Pilot drives stays in the row while it runs.
@@ -727,15 +727,15 @@ fn tabs(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
     }
     // The words fit where the row, laid out with them, ends clear of the header's first button (last frame's).
     let natural = row_w(&items, !more.is_empty(), true, window);
-    // Review 13 §3: no cut words in the header. Short of room, "Open in" goes to its icon first (after the project,
+    // No cut words in the header. Short of room, "Open in" goes to its icon first (after the project,
     // before the branch and the model under the box), then the tabs go to theirs; the fit is taken with "Open in"'s
     // words back, so the two never trade places frame to frame.
     let open_in_icon = row_left + natural + TABS_CLEAR > ends_at - back;
     if set_head(window, |h| h.open_in_icon = open_in_icon) {
         redraw_page(window, cx);
     }
-    // Max, Nov 30 13:09 ("if it's just a one page just you know show that one page in the icon and then you know three
-    // dots"): a row down to the open page alone is its icon (and count) in a tight chip, then More.
+    // One page alone shows as its icon, then the three dots: a row down to the open page alone is its icon (and
+    // count) in a tight chip, then More.
     let alone = items.len() == 1 && !more.is_empty();
     let words = !alone && row_left + natural + TABS_CLEAR <= ends_at;
     let icons = row_w(&items, !more.is_empty(), false, window);
@@ -760,7 +760,7 @@ fn tabs(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
         .items_center()
         .gap(u(gap))
         .occlude();
-    // Walk r3 (owner, Nov 28: the tab highlight "still jumps"): the open tab's fill is one highlight that travels to the
+    // The tab highlight jumped: the open tab's fill is one highlight that travels to the
     // picked tab and morphs into its size as it lands (`motion::morph`, the sidebar's selection), under the tabs.
     // The open tab's box as the layout placed it last frame (text widths round there), else as measured here.
     let key = format!("pane-tabs-{:?}", window.window_handle().window_id());
@@ -879,7 +879,7 @@ fn header_right(st: &Entity<PaneState>, open: bool, key: Option<&str>, window: &
             .children(working)
             .children(key.map(|k| crate::chat::more_button(&crate::chat::thread(k, cx))))
             .children(key.map(|k| crate::chat::pane_toggle(&crate::chat::thread(k, cx))))
-            // Max on r6, 22:03: three buttons with distinct jobs; the </> reopen is gone, the + opens a panel.
+            // Three buttons with distinct jobs; the </> reopen is gone, the + opens a panel.
             .child(super::panels::plus(&st, nova_kit::overlays::Align::End, window, cx))
             .into_any_element();
     }
@@ -902,7 +902,7 @@ fn header_right(st: &Entity<PaneState>, open: bool, key: Option<&str>, window: &
     let at = slot.clone();
     let apps = super::open_in::apps(cx);
     let lead = apps.first().map_or("external", |a| a.icon);
-    // Max (Nov 24 screenshot): "Open in" was a square outlined box beside the filled Merge pill. It is the family's
+    // "Open in" was a square outlined box beside the filled Merge pill. It is the family's
     // quiet pill now, as History and Ship are: same height, same outline; Merge stays the area's one filled button.
     let measure = gpui::canvas(
         move |b, window, _| {
@@ -1090,7 +1090,7 @@ fn pane(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
 pub fn dm_browser(name: &str, st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> Page {
     let t = cx.theme().clone();
     // The chat lane's own direct thread, on the sample and on a person's data alike: what a review sees is what runs
-    // (review 5, Nov 19). The scene stages the moment (`Moment::Browser212`).
+    // The scene stages the moment (`Moment::Browser212`).
     let dm = crate::chat::dm(name, window, cx);
     let column: AnyElement = dm.body;
     let win = nova_shell::chrome::active(cx) == Chrome::Win;
@@ -1108,7 +1108,7 @@ pub fn dm_browser(name: &str, st: &Entity<PaneState>, window: &mut Window, cx: &
     Page { title: over_chat(dm.title, chat_w(window, cx)), right: None, body: body.into_any_element() }
 }
 
-/// Review 8 (Nov 20 2026, "beside the browser, the lead thread's top bar must not disappear"): the browser reaches up
+/// Beside the browser, the lead thread's top bar must not disappear: the browser reaches up
 /// into the header row, so the DM's own top bar (a Pilot's pill that opens Details) centres over the chat column, not
 /// the page. It was a plain name centred on the page, under the browser's toolbar.
 pub fn over_chat(title: HeaderTitle, chat_w: f32) -> HeaderTitle {
@@ -1135,7 +1135,7 @@ mod tests {
 
     use super::*;
 
-    /// Review 8: the five shares, the pull within 12 px, and both sides kept at 320 or more.
+    /// The five shares, the pull within 12 px, and both sides kept at 320 or more.
     #[test]
     fn the_divider_snaps_to_its_shares_and_keeps_both_sides() {
         assert_eq!(SNAPS, [0.33, 0.40, 0.50, 0.66, 0.75]);
@@ -1145,7 +1145,7 @@ mod tests {
         let page = 1200.0;
         assert_eq!(pull(0.5 + 11.0 / page, page), 0.5, "within the pull it locks");
         assert_eq!(pull(0.5 + 13.0 / page, page), 0.5 + 13.0 / page, "past it, under the pointer");
-        // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): it first opens
+        // Contract change (the pane usually takes up about 60% of the page): it first opens
         // at 40% of the page, where it took all but the chat's 429.
         assert_eq!(chat_w_at(None, page), page - PANE_SHARE * page);
         // A wide page (a full screen beside the sidebar) opens the pane at its reading width, never three quarters.
@@ -1157,7 +1157,7 @@ mod tests {
         assert_eq!(chat_w_at(Some(0.5), 500.0), 250.0, "a page narrower than both leasts splits as asked");
     }
 
-    /// B5 (owner's walk, Nov 28: a coding thread's first page "bugs out", no motion): the Preview's web view was made on
+    /// B5 (a coding thread's first page glitched, with no motion): the Preview's web view was made on
     /// the frame the pane began to slide in, which stalled that frame so the slide was over before the next. The pane
     /// slides in on its ground and the Preview comes once it has settled.
     #[gpui::test]
@@ -1237,7 +1237,7 @@ mod cta_tests {
     }
 }
 
-/// Walk r3 (owner, Nov 28: "whatever's open or in use, it shows"): Terminal stands in the row while it is open or a
+/// Whatever is open or in use shows: Terminal stands in the row while it is open or a
 /// shell runs or ran in it, Preview while it is open or a page is loaded; otherwise each waits under More. The sample
 /// thread has both. Every other tab stands (the browser has its own rule in [`tabs`]).
 pub(crate) fn in_use(s: &PaneState, which: Tab) -> bool {

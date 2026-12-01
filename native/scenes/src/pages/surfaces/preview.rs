@@ -300,7 +300,7 @@ fn real(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement
         // A Page is drawn natively, with no web view.
         (None, Page::Doc(title, v)) => super::doc::view(title, v, &doc_ctx(st, cx), cx),
         // The web view is a native child that takes every press over it: it stands clear of the divider's grab strip
-        // (owner's walk, Nov 28, 34: "hard to actually move the page"). `preview-web` is its place, the same whether the
+        // (the page was hard to move). `preview-web` is its place, the same whether the
         // view opened or said why it could not (a test window hosts none).
         (None, _) => div()
             .size_full()

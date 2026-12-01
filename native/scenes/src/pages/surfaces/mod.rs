@@ -195,7 +195,7 @@ pub fn go(route: Route, window: &mut Window, cx: &mut App) {
 /// The route of a reference scene: a surface key on the fixture thread, except the browser
 /// beside the Lead DM (212, key `dm/browser`) and the canvas on # site-launch (213).
 pub fn scene_route(key: &str) -> Route {
-    // A scene that wants walk r6's run panel drafts stages them after this; every other coding scene draws without
+    // A scene that wants the run panel drafts stages them after this; every other coding scene draws without
     // (the run details, the header's + menu open, the Browser panel's fake).
     crate::chat::obs::stage(None);
     panels::unstage();
@@ -593,13 +593,13 @@ fn state(route: &Route, window: &mut Window, cx: &mut App) -> Entity<PaneState> 
         cx,
         move |_, cx| {
             let mut s = PaneState::with(open, matches!(source, nova_data::Source::Sample));
-            // Walk r6's run panel drafts show the thread as a stored one opens: its whole chat, the work pane shut.
+            // The run panel drafts show the thread as a stored one opens: its whole chat, the work pane shut.
             s.open &= crate::chat::obs::staged().is_none();
             s.focus = Some(cx.focus_handle());
             if let (nova_data::Source::Real(api), Some(id)) = (source, thread) {
                 s.real = real::Real::open(api, id);
-                // Walk r4 (18: "shouldn't default to this kind of view where it's like a 75-25 split", "shouldn't
-                // default to changes"): a stored sub-thread opens as its whole chat, the work panel shut and one press
+                // No default 75-25 split and no default to Changes: a stored sub-thread opens as its whole chat, the
+                // work panel shut and one press
                 // away; a pane key (a file, the preview) still opens its pane.
                 if s.real.is_some() && !keyed {
                     s.open = false;
@@ -614,7 +614,7 @@ fn state(route: &Route, window: &mut Window, cx: &mut App) -> Entity<PaneState> 
                 }
                 real::refresh(&mut s, cx);
             }
-            // Max on r5: a thread opens its pane as the person left it from the header's +; a pane key still opens
+            // A thread opens its pane as the person left it from the header's +; a pane key still opens
             // what it names.
             if !keyed {
                 if let Some(choice) = panel_key.as_deref().and_then(panels::stored) {
@@ -879,11 +879,11 @@ mod tests {
         let (nova, vcx) = cx.add_window_view(|_, _| {
             crate::Nova::new(thread_route(&Open::Changes), nova_shell::Chrome::Mac)
         });
-        // Contract change (Max, 17:39 walk, 08 and 09: Browser hid in More while there was room): it stands in the row
+        // Contract change (Browser hid in More while there was room): it stands in the row
         // wherever its icon fits, the least window too.
         vcx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_MIN_W), gpui::px(nova_kit::units::WINDOW_H)));
         vcx.run_until_parked();
-        // Contract change (walk-r2 lane L, owner Nov 28, LAYOUT.md call 6: "I don't like how it's just doing the icons ... it looks too condensed"): tabs carry their words, and short of room the last go to More rather than to icons; the
+        // Contract change (LAYOUT.md call 6: icons alone looked too condensed): tabs carry their words, and short of room the last go to More rather than to icons; the
         // browser is in the row or under More, never gone.
         assert!(
             vcx.debug_bounds("pane-tab-Browser").is_some()
@@ -913,8 +913,8 @@ mod tests {
             vcx.debug_bounds("pane-tab-Changes").is_some(),
             "the person's pane keeps its tabs"
         );
-        // Contract change (17:39 walk, 08 and 09): the Pilot's browser reaches real data, its tab in the row there too.
-        // Contract change (walk-r2 lane L, owner Nov 28, LAYOUT.md call 6): tabs keep their words, so in the least
+        // Contract change: the Pilot's browser reaches real data, its tab in the row there too.
+        // Contract change (LAYOUT.md call 6): tabs keep their words, so in the least
         // window the browser may wait under More before it runs; it is reached, and never as Desktop.
         assert!(
             (vcx.debug_bounds("pane-tab-More").is_some() || vcx.debug_bounds("pane-tab-Browser").is_some())
@@ -946,7 +946,7 @@ mod tests {
         assert!(vcx.debug_bounds("pane-tab-Browser").is_some() && vcx.debug_bounds("pane-tab-Browser-icon").is_some(), "open, it stands in the row with its icon");
     }
 
-    /// Max, 17:39 walk (11): more room where the chat and the panel meet the divider: the box and the rows stand 24 in
+    /// More room where the chat and the panel meet the divider: the box and the rows stand 24 in
     /// from it on the chat's side, the panel's tabs 24 off it on the other.
     #[gpui::test]
     fn the_chat_and_the_panel_stand_clear_of_the_divider(cx: &mut gpui::TestAppContext) {
@@ -965,15 +965,15 @@ mod tests {
         assert!(f32::from(tabs.left() - chat.right()) >= gutter, "the tabs clear of the divider: {tabs:?} after {chat:?}");
     }
 
-    /// Max, 17:39 walk (08: the row cramped while there was room; 09: Browser hidden in More with no icon in a tight
-    /// menu): at the full window every tab stands in the row, the kit's gap apart, Browser last; short of room the tabs
+    /// The row was cramped while there was room, and Browser hid in More with no icon in a tight
+    /// menu: at the full window every tab stands in the row, the kit's gap apart, Browser last; short of room the tabs
     /// go to their icons and Browser stays.
     #[gpui::test]
     fn the_browser_tab_stands_in_the_row_when_it_fits(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
         cx.executor().allow_parking();
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(thread_route(&Open::Changes), nova_shell::Chrome::Mac));
-        // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane first opens at
+        // Contract change (the pane usually takes up about 60% of the page): the pane first opens at
         // 40% of the page, where the tabs short of room go under More; this test is about the tab row with the room the pane
         // had, so the pane is widened to it first.
         let at = |vcx: &mut gpui::VisualTestContext, w: f32| {
@@ -988,15 +988,15 @@ mod tests {
                 vcx.update(|window, cx| window.draw(cx).clear(cx));
             }
         };
-        // Contract change (walk-r2 lane L, owner Nov 28, LAYOUT.md call 6: "I don't like how it's just doing the icons ... it looks too condensed"): every tab in the row is its word alone, the kit's gap apart; short of room the last tabs go
+        // Contract change (LAYOUT.md call 6: icons alone looked too condensed): every tab in the row is its word alone, the kit's gap apart; short of room the last tabs go
         // to More (whose menu rows keep their icons), never to bare icons.
         for w in [nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_MIN_W] {
             at(vcx, w);
             assert!(vcx.debug_bounds("pane-tab-Browser").is_some() || vcx.debug_bounds("pane-tab-More").is_some(), "{w}: the browser in the row or under More");
-            // Contract change (owner's third walk, Nov 28: "icons with the text is what I meant"): a tab in the row wears
+            // Contract change (icons with the text): a tab in the row wears
             // its icon and its word.
-            // Contract change (Max, Nov 30 13:09: "if it's just a one page just you know show that one page in the icon
-            // and then you know three dots"): a row down to its open page alone is that page's icon, then More.
+            // Contract change (one page alone shows as its icon, then the three dots): a row down to its open page
+            // alone is that page's icon, then More.
             let names = ["Changes", "Files", "Terminal", "Preview", "Browser"];
             let shown = names.iter().filter(|n| vcx.debug_bounds(format!("pane-tab-{n}").leak()).is_some()).count();
             for name in names {
@@ -1027,7 +1027,7 @@ mod tests {
             crate::Nova::new(thread_route(&Open::Changes), nova_shell::Chrome::Mac)
         });
         vcx.run_until_parked();
-        // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane
+        // Contract change (the pane usually takes up about 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
         vcx.update(|window, cx| super::widen_pane(window, cx));

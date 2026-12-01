@@ -1,4 +1,4 @@
-//! Guardrails in Settings (Review 10's workspace controls; docs/sidebar-clean-plan.md had them as an edge): Main's
+//! Guardrails in Settings (the workspace controls; docs/sidebar-clean-plan.md had them as an edge): Main's
 //! "Ask before" card, the four actions that still ask in Full access once turned on. Permissions, the spend limit
 //! and parallel runs were already in Settings; the guardrails were only on Needs you. They are one global set
 //! (`guardrails_get` and `guardrails_set`), so only Main draws them, as it draws Permissions; Needs you's Controls card

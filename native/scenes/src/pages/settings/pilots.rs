@@ -92,7 +92,7 @@ pub fn list(_window: &mut Window, cx: &mut App) -> Div {
                 .on_click(go(format!("pilots/{}", c.slug))),
         );
     }
-    // Max's walk (Nov 22, 10.png): the page shows the Pilots as they are; there are no defaults for new ones (a new
+    // The page shows the Pilots as they are; there are no defaults for new ones (a new
     // Pilot asks its mode, and its model is picked in its DM).
     column("Pilots", None, cx).child(super::ui::lead(yours))
 }
@@ -109,7 +109,7 @@ fn agent_brand(word: &str) -> &'static str {
 /// The agents the sample's Failover rows chain (the person's own chains come from `agent_failover_get`).
 fn sample_chain(kind: &str) -> Vec<String> {
     match kind {
-        // Review 12: Gemini CLI is listed nowhere, so no sample chain holds it.
+        // Gemini CLI is listed nowhere, so no sample chain holds it.
         "claude" => vec!["codex".into(), "grok".into()],
         "codex" => vec!["claude".into()],
         _ => Vec::new(),
@@ -316,7 +316,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
             refused(e, cx);
         })
     };
-    // Open rows (Max, Nov 22): the Pilot's face, name and actions sit on the page with a hairline under them, no card.
+    // Open rows: the Pilot's face, name and actions sit on the page with a hairline under them, no card.
     let head = div()
         .debug_selector(|| "pilot-head".into())
         .h(u(100.))
@@ -362,8 +362,8 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
             let behavior = open_section("Model and behaviour", None, cx)
                 .child(line("cap-role", "Role", field("cap-role", &c.slug, "role", if d.role.is_empty() { "None".into() } else { d.role.clone() }, real::role_names()), false).flush())
                 .child(line("cap-model", "Model", model_row(&c.slug, &d.agent, &d.model, cx), false).flush())
-                // Failovers and handoffs are set in one place, Models > Agents (Max's walk, Nov 22: "Agents vs Pilots
-                // overlap"); the row says the chain and opens it.
+                // Failovers and handoffs are set in one place, Models > Agents (Agents and Pilots must not
+                // overlap); the row says the chain and opens it.
                 .child(line("cap-failover", "Failover", meta(failover_text(&real::agent_name(&d.agent), cx), cx), false).flush().chevron().on_click(go("agents".to_string())))
                 .child(line("cap-effort", "Effort", field("cap-effort", &c.slug, "effort", d.effort.clone(), efforts), false).flush())
                 .child(line("cap-permission", "Permissions", field("cap-permission", &c.slug, "permission", d.permission.clone(), perms), false).flush())
@@ -414,7 +414,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
         area => open_section("Instructions", Some(edit.into_any_element()), cx).child(div().py(u(12.)).child(match area {
             Some(a) => a.into_any_element(),
             None => div()
-                // Reading text at the message role (walk-r2 lane R: Reason's 14 / 20; was a hand-set 14 on 22).
+                // Reading text at the message role (Reason's 14 / 20; was a hand-set 14 on 22).
                 .text_size(u(Role::MESSAGE.size))
                 .line_height(u(nova_kit::typeface::line_of(Role::MESSAGE)))
                 .text_color(t.text1)
@@ -466,7 +466,7 @@ const SAMPLE_TOOLS: [&str; 24] = [
 ];
 
 /// A capability row's value (Tools, Skills): `none` for an empty list, else three names and a count, so the row fits
-/// its card (W2, Max's walkthrough, Nov 21 2026: the whole list ran past the card's edge).
+/// its card (W2: the whole list ran past the card's edge).
 pub fn cap_line(list: &[String], none: &str) -> String {
     if list.is_empty() {
         none.to_string()
@@ -476,7 +476,7 @@ pub fn cap_line(list: &[String], none: &str) -> String {
 }
 
 /// The parts of a Pilot's page, one shown at a time: how it runs (model, autonomy, computer), what it keeps, and last
-/// what it does and its instructions. Nov 25 walk: the page opens on How it runs, where it opened on About.
+/// what it does and its instructions. The page opens on How it runs, where it opened on About.
 pub const DETAIL_TABS: [&str; 3] = ["How it runs", "Memory and tools", "Instructions"];
 
 /// The part of the Pilot page open now (it stays as the person moves between Pilots).
@@ -508,7 +508,7 @@ pub fn tab_from_route(slug: &str, cx: &mut App) {
     }
     cx.global_mut::<TabRoute>().0 = slug.to_string();
     let part = slug.splitn(3, '/').nth(2).unwrap_or("");
-    // A link without a part opens the first, How it runs (Nov 25 walk), whichever part the last Pilot was left on.
+    // A link without a part opens the first, How it runs, whichever part the last Pilot was left on.
     show_detail_tab(TAB_LINKS.iter().position(|w| *w == part).unwrap_or(0), cx);
 }
 
@@ -520,7 +520,7 @@ fn does_card(key: &str, name: &str, cx: &mut App) -> Option<Div> {
     let grid = crate::chat::bot_cards::open_list(key, name, &data, redraw, cx)?;
     let t = cx.theme();
     let title = crate::chat::bot_cards::title(name);
-    // Open rows (Max, Nov 22): the same quiet head and hairline as every other section, the parts flush under it.
+    // Open rows: the same quiet head and hairline as every other section, the parts flush under it.
     let _ = t;
     Some(open_section(title, None, cx).debug_selector(|| "cap-does".into()).child(grid))
 }
@@ -555,11 +555,11 @@ fn remove_card(slug: &SharedString, name: &SharedString, cx: &mut App) -> Div {
     open_section("Delete", None, cx).child(line("cap-remove", "Delete this Pilot", div().debug_selector(|| "remove-pilot".into()).child(button), true).flush())
 }
 
-/// The Model row's control: the kit's control height (32, Nov 25 walk) and its side padding.
+/// The Model row's control: the kit's control height (32) and its side padding.
 const MODEL_ROW_H: f32 = nova_kit::controls::card::PILL_H;
 const MODEL_ROW_PAD: f32 = 10.;
 
-/// The Pilot's one Model row (Max's walk, Nov 22: no "Runs on"): its provider and model, opened in the app's one model
+/// The Pilot's one Model row (no "Runs on"): its provider and model, opened in the app's one model
 /// picker; a pick changes both, through the same save as the DM's picker.
 fn model_row(slug: &SharedString, agent: &str, model: &SharedString, cx: &mut App) -> AnyElement {
     use crate::pages::foundations::composer::OnPick;
@@ -584,7 +584,7 @@ pub(super) fn model_chip(sel: String, agent: &str, model: SharedString, on_pick:
 }
 
 /// [`model_chip`] that also names its effort `level` (an id; the model's recommended one when unset) in third text, as
-/// the chat box's tail does, and opens the menu with that level checked (owner, Nov 28 walk: "effort level doesn't even let me choose").
+/// the chat box's tail does, and opens the menu with that level checked (the effort level must be choosable).
 pub(super) fn model_chip_at(sel: String, agent: &str, model: SharedString, level: Option<SharedString>, on_pick: crate::pages::foundations::composer::OnPick, cx: &mut App) -> AnyElement {
     use crate::pages::foundations::model_menu;
     use nova_kit::overlays::Placement;
@@ -707,7 +707,7 @@ pub fn stage_gallery(w: &mut Window, cx: &mut App) {
     });
 }
 
-/// Stages Lead's mark editor with the Book body and colour swatch `colour` picked (Nov 27 walk shots).
+/// Stages Lead's mark editor with the Book body and colour swatch `colour` picked (for shots).
 pub fn stage_swatch(colour: usize, w: &mut Window, cx: &mut App) {
     update(w, cx, |s| {
         s.mark = MarkEditor::for_mark(s.mark_of("researcher"));
@@ -1124,7 +1124,7 @@ mod setup_chat_tests {
         vcx
     }
 
-    /// Walk r6, gap 5 (AU on 627: "the Pilot's lines have no bubbles and the box is labelled 'Reply'. It looks like a
+    /// The Pilot's lines had no bubbles and the box was labelled "Reply" ("It looks like a
     /// different product from the DM next to it"; DECISIONS: "One box on every chat surface", "No mic"): Set up with a
     /// Pilot is the Pilot's DM. Its lines are the DM's grey bubbles on the left with no face beside them, the person's
     /// line is their bubble on the right, and the box is the kit composer a DM draws, with no mic.
@@ -1145,8 +1145,8 @@ mod setup_chat_tests {
         vcx.update(|w, _| w.remove_window());
     }
 
-    /// Walk r6, gap 10 (COMMON rule 12, Max 18:00: "People aren't stupid. They can interpret things... minimal friction
-    /// for their interfaces." No empty-state filler, no explaining line that does not change what the person does): the
+    /// COMMON rule 12 (people can interpret things; minimal friction for their interfaces.
+    /// No empty-state filler, no explaining line that does not change what the person does): the
     /// Pilots page has no tagline under its title, and an empty Instructions or Pilots list shows its add action alone.
     #[gpui::test]
     fn the_pilots_pages_draw_no_filler(cx: &mut TestAppContext) {

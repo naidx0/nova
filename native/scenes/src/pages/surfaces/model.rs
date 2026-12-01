@@ -1,5 +1,5 @@
-//! 3D models in the pane (Max, Nov 22 2026: "the preview pane should render video, 3D, data, side by side with the
-//! chat"). A glb or glTF file is read here with no new dependency: the default scene's meshes (triangle primitives, node
+//! 3D models in the pane (the preview pane renders video, 3D and data, side by side with the
+//! chat). A glb or glTF file is read here with no new dependency: the default scene's meshes (triangle primitives, node
 //! transforms applied), flat-shaded with a z-buffer into an image in the theme's accent, and turned by dragging.
 //! Bounded: at most `MAX_TRIS` triangles are drawn, every accessor is range-checked, and a bad file is a notice.
 

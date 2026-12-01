@@ -1,4 +1,4 @@
-//! The work pane's panels by name (Max on r5: "you should be able to click the plus and choose which ones you want"):
+//! The work pane's panels by name (click the plus and choose which ones you want):
 //! the header's + lists them, a pick opens the pane beside the chat on it (T3 Code's right panel, MIT, T3 Tools Inc.:
 //! its + adds a surface and shows it), a pick of the one showing shuts it, and each thread keeps its choice.
 
@@ -47,8 +47,7 @@ impl Panel {
         }
     }
 
-    /// The pane tab's own glyph; Code wears the kit's braces (Max on r6: "i don't like the code icon there for that
-    /// word", of the file with brackets).
+    /// The pane tab's own glyph; Code wears the kit's braces (the file with brackets did not fit that word).
     pub fn glyph(self) -> &'static str {
         match self {
             Panel::Code => "braces",
@@ -196,7 +195,7 @@ fn menu(st: &Entity<PaneState>, anchor: nova_kit::overlays::Rect, align: nova_ki
 /// The +'s name, on hover.
 pub const NAME: &str = "Add panel";
 
-/// The header's + (Max on r6: three buttons with distinct jobs, this one "Add panel"): it lists the panels by name (T3
+/// The header's + (three buttons with distinct jobs, this one "Add panel"): it lists the panels by name (T3
 /// Code's "Add panel surface"), its menu hung from its `align` edge.
 pub fn plus(st: &Entity<PaneState>, align: nova_kit::overlays::Align, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     use gpui::prelude::FluentBuilder;

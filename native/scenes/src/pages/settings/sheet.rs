@@ -24,11 +24,10 @@ use nova_kit::motion::present::Push;
 
 /// The card's least inset from each window edge on a small window; on a larger one it stops at [`MAX_W`] x [`MAX_H`].
 pub const EDGE: f32 = 24.;
-/// The card's size on a roomy window: a desktop settings window (walk 23:21, "it's so ridiculously hyper small now";
-/// the call: "roughly 860-960 wide and 600-720 tall, clamped to the window minus a margin"). Owner, walk Nov 29 17:13:
-/// "Settings, I can't really tell if it got bigger": the 960 card held a 671 column whatever the rows' cap; 1120 holds
-/// the 800 rows beside the rail, still a clear step inside the default window.
-/// The coordinator's call on that walk: about 88% of the window, capped near 1600.
+/// The card's size on a roomy window: a desktop settings window (it was far too small; roughly 860-960 wide and
+/// 600-720 tall, clamped to the window minus a margin). A bigger card did not read as bigger: the 960 card held a 671
+/// column whatever the rows' cap; 1120 holds the 800 rows beside the rail, still a clear step inside the default
+/// window. About 88% of the window, capped near 1600.
 pub const MAX_W: f32 = 1600.;
 /// The card's share of the window, each way.
 pub const SHARE: f32 = 0.88;
@@ -96,7 +95,7 @@ pub fn open_for(route: &Route, current: &Route, window: &mut Window, cx: &mut Ap
         _ => return false,
     };
     if cx.try_global::<Sheet>().is_some() {
-        // Walk r6 (owner, Nov 29: "it's just snap frame... no motion"): a page switch pushes the new page in from the
+        // No snap frame without motion: a page switch pushes the new page in from the
         // side it is reached from (docs/brand/MOTION.md); the rail stays.
         let s = cx.default_global::<Sheet>();
         if s.0 != slug {
@@ -176,7 +175,7 @@ fn sheet(window: &mut Window, cx: &mut App) -> Div {
                 .h_full()
                 .flex()
                 .flex_col()
-                // Reason 06 (walk-r2 lane L): the rail is the page's own ground, a hairline between it and the page (was
+                // Reason 06: the rail is the page's own ground, a hairline between it and the page (was
                 // the sidebar's grey, a grey box down the card's side).
                 .bg(t.bg)
                 .rounded_tl(u(corner))
@@ -256,8 +255,8 @@ mod tests {
         e.dur / 4
     }
 
-    /// Walk r6 (owner, Nov 29: "when I click from the model picker to click settings it's just snap frame... no
-    /// motion"). Rewritten from the Nov 27 veil test, whose pane only faded in place: a move between pages inside the open
+    /// Going from the model picker to Settings was a snap frame with no motion.
+    /// Rewritten from the Nov 27 veil test, whose pane only faded in place: a move between pages inside the open
     /// sheet pushes the new page in from the side it is reached from (down the rail from the right, up it from the left)
     /// on `ease::PUSH`, while the rail is drawn still in every frame; under reduced motion it is in place at once.
     #[gpui::test]
@@ -290,7 +289,7 @@ mod tests {
         set_virtual_now(None);
     }
 
-    /// Walk r6 (owner, Nov 29: "it's just snap frame... no motion... it's very important how screens should open up"):
+    /// A snap frame with no motion is wrong; how screens open up matters:
     /// Settings opens as a sheet that rises into place as it fades in (`ease::SHEET_IN`, 240 ms on the iOS sheet curve;
     /// it was a 120 ms fade in place) and closes by dropping away as it fades (`ease::SHEET_OUT`). Reduced motion: it
     /// is in place on its first frame.
