@@ -88,7 +88,7 @@ fn a_sub_threads_title_renames_in_place(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     draw(vcx);
     assert!(vcx.debug_bounds("header-session-rename").is_some(), "the title is a field now");
-    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
     vcx.simulate_input("Docs map");
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();

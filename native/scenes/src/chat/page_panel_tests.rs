@@ -418,7 +418,8 @@ fn a_page_file_chip_opens_beside_a_pilot_dm_and_a_channel(cx: &mut TestAppContex
         assert_eq!(nova.read_with(vcx, |n, _| n.route.clone()), start, "{key}: the conversation stays");
         let p = view.read_with(vcx, |v, _| v.page_panel.clone()).unwrap_or_else(|| panic!("{key}: the page beside {start:?}"));
         assert!(p.html.is_some(), "{key}: drawn as the page");
-        let file = key.rsplit('/').next().unwrap().to_string();
+        // The file's name: a Windows path in the key is written with back slashes, so it is not the text after the last '/'.
+        let file = std::path::Path::new(key.strip_prefix("file/").unwrap()).file_name().unwrap().to_string_lossy().into_owned();
         let stored = api.store.lock().unwrap().artifacts(id).unwrap().iter().any(|a| a.kind == "html" && a.key.ends_with(&file));
         assert_eq!(stored, kept, "{key}: kept as the artifact snapshot");
         vcx.update(|w, _| w.remove_window());
