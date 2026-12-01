@@ -820,8 +820,7 @@ fn thread_entries(
         out.push(pin_item(nova, Route::Channel(key.clone()), pinned));
         let (nova2, key2) = (nova.clone(), key.clone());
         out.push(MenuEntry::Item(item("icon", "image", "Change icon").on_select(move |w, cx| open_icons(nova2.clone(), key2.clone(), at, w, cx))));
-        // A peer chat settles and deletes as a thread does (walk Dec 1, Max: "Can't settle these threads, I can pin it,
-        // but that's about it").
+        // A peer chat settles and deletes as a thread does.
         if crate::chat::peer::chat_of(&key).is_some() {
             out.push(MenuEntry::Divider);
             out.extend(settle_delete(nova, api, key, title, settled));
@@ -1027,7 +1026,7 @@ fn delete(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, cx:
             }
             reload(nova, api, cx);
         }
-        // A peer chat (walk Dec 1, Max: "I can't delete these threads"): ended for everyone when hosted here, else left.
+        // A peer chat: ended for everyone when hosted here, else left.
         (Some(api), None) if peer.is_some() => {
             let gone = nova_data::peers(cx).ok_or_else(|| "Chats with people are off.".to_string()).and_then(|p| nova_data::peers::delete_chat(api, &p, peer.as_deref().unwrap_or_default()));
             if !say(gone, cx) {

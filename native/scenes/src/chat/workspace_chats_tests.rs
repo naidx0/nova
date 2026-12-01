@@ -73,14 +73,14 @@ fn a_channel_made_in_personal_stays_in_personal(cx: &mut TestAppContext) {
     assert!(!listed(&api).contains(&thread_key(id)), "Studio does not list Personal's channel");
 }
 
-/// F (Max, walk 3: "you click it, and it still comes back after... three seconds later"; the rows were peer chats,
-/// whose key is no thread id, so Settle changed only the drawn row and the next rebuild brought it back): a peer
-/// chat's settle is kept in the store, its rebuilt row reads settled, and Restore takes the mark away.
+/// A settle sticks. A peer chat's key is no thread id, so Settle once changed only the drawn row and the next rebuild
+/// brought it back a few seconds later. A peer chat's settle is kept in the store, its rebuilt row reads settled, and
+/// Restore takes the mark away.
 #[test]
 fn a_peer_chats_settle_is_kept_across_rebuilds() {
     use crate::pages::foundations::sidebar_menu::settle_store;
-    let api = nova_data::testing::boot_temp("walk1201-peer-settle").api;
-    let chat = || nova_data::peers::Chat { chat_id: "c1".into(), title: "brain-storming".into(), role: "host".into(), link: "online".into() };
+    let api = nova_data::testing::boot_temp("peer-settle").api;
+    let chat = || nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: "online".into() };
     settle_store(&api, "peer:c1", true).unwrap();
     assert!(crate::real::peer_row_in(&api, chat(), None, None).settled(), "the rebuilt row reads settled");
     settle_store(&api, "peer:c1", false).unwrap();

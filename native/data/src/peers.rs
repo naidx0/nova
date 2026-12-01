@@ -998,8 +998,8 @@ fn settled_key(chat_id: &str) -> String {
     format!("peer.{chat_id}.settled")
 }
 
-/// When the person settled peer chat `chat_id` (ms), kept in the app's store as a thread's is (walk Dec 1, Max: "you
-/// click it, and it still comes back after"); `None` while it is not settled.
+/// When the person settled peer chat `chat_id` (ms), kept in the app's store as a thread's is, so a
+/// settle survives the sidebar's rebuilds; `None` while it is not settled.
 pub fn settled_at(app: &Api, chat_id: &str) -> Option<i64> {
     app.store.lock().ok()?.kv(&settled_key(chat_id)).ok().flatten().and_then(|v| v.parse().ok())
 }
