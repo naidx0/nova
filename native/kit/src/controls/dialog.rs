@@ -62,7 +62,7 @@ pub fn head(id: &str, title: impl Into<SharedString>, line: Option<SharedString>
         .flex()
         .flex_col()
         .gap(u(sp_2))
-        .child(label(title.into(), TITLE, t.text1).debug_selector(move || tsel))
+        .child(label(title.into(), TITLE, t.text1).whitespace_normal().debug_selector(move || tsel))
         .children(line.map(|l| label(l, Role::SECONDARY, t.text2).whitespace_normal().debug_selector(move || lsel)));
     let hsel = format!("{id}-head");
     div().relative().flex_none().pt(u(PAD)).pl(u(PAD)).pr(u(CLOSE + CLOSE_INSET + sp_4)).debug_selector(move || hsel).child(words)

@@ -5,6 +5,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
+use nova_data::seq_shell::peers::devices::DeviceJoin;
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
 use nova_kit::overlays::{self, Toast};
@@ -242,12 +243,18 @@ fn sheet(seen: Preview, on_yes: impl Fn(Preview, &mut App) + 'static, window: &m
         Leads::Friend => return friend_sheet(seen, on_yes, window, cx),
         Leads::Chat(to) | Leads::Team(to) => format!("{} invites you to {to}", seen.maker),
         Leads::Device { name, pair_number } => {
-            let (title, line) = (format!("Link this computer to {name}'s devices?"), pair_number.clone());
-            return overlays::context::confirm("devices-preview", title, Some(line.into()), "Connect", false, move |_, cx| on_yes(seen.clone(), cx), window, cx);
+            let (title, line) = device_preview_words(name, pair_number);
+            // Over the Settings sheet, not in its place: the yes lands back on Devices, where the wait is shown.
+            return overlays::context::confirm_over("devices-preview", title, Some(line.into()), "Link", false, move |_, cx| on_yes(seen.clone(), cx), window, cx);
         }
     };
     let (key, fingerprint) = (seen.key.clone(), seen.fingerprint.clone());
     who_sheet("people-preview", title, &key, &fingerprint, "Join", move |_, cx| on_yes(seen.clone(), cx), window, cx);
+}
+
+/// A computer's preview in words: which computer this one links to, and the number that computer will show.
+pub(super) fn device_preview_words(name: &str, number: &str) -> (String, String) {
+    (format!("Link to {name}?"), format!("It will show {number}."))
 }
 
 /// Whose key this is (839), from the key and never from the name: the name saved here for a friend's key, then for a
@@ -413,6 +420,8 @@ fn answer(p: Peers, seen: Preview, device: bool, cx: &mut App) {
                     let why = why.as_str();
                     let toast = match reply.as_str() {
                         "accepted" => Some(Toast::done("You are in.")),
+                        // A computer's wait is its row on Devices, which stays open under the sheet.
+                        "pending" if device => None,
                         "pending" => Some(Toast::done("Waiting for their yes.")),
                         // A device's refusal is its row on Devices, in plain words (840).
                         _ if device => None,
@@ -797,13 +806,26 @@ pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person
     let initials = |n: &str| SharedString::from(crate::chat::add::initials(n));
     let joins = joins.iter().filter(|j| !(j.chat.is_none() && !j.key.is_empty() && friends.iter().any(|f| f.key == j.key))).map(|j| {
         let (text, line) = join_words(j);
-        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into(), room: false }
+        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into(), room: false, glyph: None }
     });
     let invitations = invitations.iter().map(|inv| {
         let (text, line) = invitation_words(inv);
-        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into(), room: true }
+        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into(), room: true, glyph: None }
     });
     joins.chain(invitations).collect()
+}
+
+/// The computers that wait for this person's yes, as the inbox lists them: one that asked to link here
+/// ("dev:<request>") and one that said yes to this computer's ask and waits for this one's ("held:<request>"). Each
+/// leads with a computer's icon and says the number's first two groups to check on the other screen.
+pub fn device_requests(waiting: &[DeviceJoin], held: &[DeviceJoin]) -> Vec<nova_shell::sidebar::Request> {
+    let ask = |tag: &str, d: &DeviceJoin, held: bool| {
+        let (text, number) = super::where_::ask_words(&d.name, &d.pair_number, held);
+        // Any kind but the default (a computer) is a served client: a server.
+        let glyph = crate::computers::device_form(&d.name, d.kind != Default::default());
+        nova_shell::sidebar::Request { id: format!("{tag}:{}", d.request).into(), initials: SharedString::default(), fill: 0, text: text.into(), line: format!("Check that it shows {number}").into(), room: false, glyph: Some(glyph) }
+    };
+    held.iter().map(|d| ask("held", d, true)).chain(waiting.iter().map(|d| ask("dev", d, false))).collect()
 }
 
 /// Lists what waits for the sidebar's inbox: the node's asks, or the scenes' staged ones while no node runs.
@@ -812,7 +834,10 @@ pub fn publish_requests(cx: &mut App) {
         Some(p) => {
             let people = peers::people(&p);
             let joins = settle_known(Some(&p), peers::joins(&p), &people.friends);
-            requests_of(&joins, &peers::invitations(&p), &people.friends, &people.teammates)
+            // Computers first: a device code lasts minutes, a friend's ask a day.
+            let mut list = nova_data::api(cx).and_then(|api| api.devices_list().ok()).map(|l| device_requests(&l.waiting, &l.confirm)).unwrap_or_default();
+            list.extend(requests_of(&joins, &peers::invitations(&p), &people.friends, &people.teammates));
+            list
         }
         None => {
             let s = state(cx);
@@ -832,6 +857,14 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
         return publish_requests(cx);
     };
     let done = match id.split_once(':') {
+        // A computer's ask is answered as its row on Devices answers it; a refusal there is its own toast.
+        Some((tag @ ("dev" | "held"), r)) => {
+            if let Some(api) = nova_data::api(cx) {
+                let what = if tag == "dev" { super::where_::Action::Answer(r.into(), yes) } else { super::where_::Action::Confirm(r.into(), yes) };
+                super::where_::act(&api, what, cx);
+            }
+            Ok(())
+        }
         Some(("join", r)) => peers::answer_join(&p, r, yes),
         Some(("inv", chat)) => peers::answer_invitation(&p, chat, yes).map(|_| {
             if yes {

@@ -1113,6 +1113,8 @@ pub struct Request {
     pub line: SharedString,
     /// A room invitation: it leads with the room's small icon, as People's row does, not the inviter's disc.
     pub room: bool,
+    /// A computer asking to link: it leads with that computer's icon, bare.
+    pub glyph: Option<&'static str>,
 }
 
 /// What waits for the person's yes now, as the app last listed it.
@@ -1327,7 +1329,10 @@ fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, win
             .flex()
             .items_start()
             .gap(u(10.))
-            .child(div().flex_none().child(if a.room {
+            .child(div().flex_none().child(if let Some(glyph) = a.glyph {
+                let sel = format!("sb-inbox-{i}-computer");
+                div().debug_selector(move || sel).size(u(28.)).flex().items_center().justify_center().child(icon(glyph, 16., t.text2))
+            } else if a.room {
                 let sel = format!("sb-inbox-{i}-room");
                 div().debug_selector(move || sel).size(u(28.)).rounded_full().bg(t.fill).flex().items_center().justify_center().child(icon("hashtag", 16., t.text2))
             } else {

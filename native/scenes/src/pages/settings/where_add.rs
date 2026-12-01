@@ -14,7 +14,7 @@ use nova_kit::typeface::{label, mono, styled, Role};
 use nova_kit::units::{sp_2, sp_5, sp_6};
 use nova_kit::{u, ActiveTheme};
 
-use super::where_::{act, link_over_ssh, node_base, pairing, sel, server_line, Action, SshLink, SAMPLE_CODE};
+use super::where_::{act, consent, link_over_ssh, node_base, pairing, sel, server_line, Action, SshLink, SAMPLE_CODE};
 
 pub(super) const SHEET: &str = "devices-add-sheet";
 pub const TITLE: &str = "Add a computer";
@@ -232,9 +232,28 @@ fn manual_fallback(line: String, cx: &mut App) -> Div {
         .child(div().flex().justify_end().child(sel("devices-add-copy".into(), copy)))
 }
 
+/// Before the peer-chats notice is accepted on this computer the sheet asks for that yes, in the notice's own words,
+/// and nothing else: Accept starts linking and the sheet goes on to its two ways, with no trip back to the page.
+fn notice_card(api: Arc<nova_data::Api>, cx: &mut App) -> Div {
+    let words = label(nova_data::seq_shell::peers::RISK_NOTICE, Role::SECONDARY, cx.theme().text2).whitespace_normal();
+    let accept = Button::decision("devices-add-accept-go", "Accept", true).on_click(move |_, w, cx| {
+        act(&api, Action::Accept, cx);
+        let f = field(cx);
+        w.focus(&f.focus_handle(cx), cx);
+        w.refresh();
+    });
+    let cancel = Button::decision("devices-add-cancel", "Cancel", false).on_click(|_, w, cx| overlays::close(w, cx));
+    let foot = kcard::decision_row_named("devices-add-foot", [("devices-add-accept".to_string(), accept), ("devices-add-cancel".to_string(), cancel)]);
+    let body = dialog::body().child(sel("devices-add-notice".into(), words));
+    dialog::shell("devices-add", TITLE, None, body, div().flex_none().p(u(dialog::PAD)).child(foot), cx).debug_selector(|| "devices-add-card".into())
+}
+
 fn card(window: &mut Window, cx: &mut App) -> Div {
     let server = SERVER.with(|s| s.get());
     let api = nova_data::api(cx);
+    if let Some(api) = api.clone().filter(|api| !consent(api, cx)) {
+        return notice_card(api, cx);
+    }
     let tiles = ADDS.iter().enumerate().map(|(i, &(id, glyph, name))| {
         let on = server == (i == 1);
         let lead = nova_kit::icons::icon(glyph, 16., cx.theme().text1).into_any_element();

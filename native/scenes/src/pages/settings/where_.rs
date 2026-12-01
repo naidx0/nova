@@ -573,6 +573,12 @@ pub(super) fn device_list(api: &Api, cx: &mut App) -> DeviceList {
     pairing(cx).list.clone().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![] })
 }
 
+/// Whether the peer-chats notice is accepted on this computer, as the page last read it: linking runs on peer chats.
+pub(super) fn consent(api: &Api, cx: &mut App) -> bool {
+    device_list(api, cx);
+    pairing(cx).consent
+}
+
 /// The linked computers the store knows (each one's pilot), listed even while peer chats are off.
 fn stored_devices(api: &Api) -> Vec<DeviceRow> {
     let mates = api.store.lock().map(|s| s.teammates().unwrap_or_default()).unwrap_or_default();
@@ -1128,7 +1134,7 @@ fn joining_words(name: &str, number: &str) -> String {
 /// An ask row's words (939): the whole ask as its title and the pairing number's first two groups as its line, the
 /// glance both screens share; its one Link answers at once (walk r6, owner: "I'm going to have to click allow, link,
 /// allow to all six groups").
-fn ask_words(name: &str, number: &str, held: bool) -> (String, String) {
+pub(super) fn ask_words(name: &str, number: &str, held: bool) -> (String, String) {
     let ask = if held { "is ready to link" } else { "wants to link" };
     (format!("{name} {ask} to this computer"), super::people::short(number))
 }
@@ -1360,15 +1366,12 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         None if arg == "read_held" => vec![HeldReadRow { req: "read-sample".into(), device: "studio".into(), scope: "brain", thread: None, at: now - 120_000 }],
         None => vec![],
     };
-    // When each waiting computer asked (939): its code's redemption carries the time (`peers::joins`); the scenes'
-    // sample asked two minutes ago. A held yes carries its own time (`DeviceJoin.at`, 964), which its row reads.
+    // When each waiting computer asked (939): its request carries the time (`DeviceJoin.at`); the scenes' sample asked
+    // two minutes ago. A held yes carries its own time too (964), which its row reads.
     let asked_at: Vec<Option<i64>> = match (&api, waiting.is_empty()) {
         (_, true) => vec![],
         (None, _) => vec![Some(now - 120_000)],
-        (Some(_), _) => {
-            let joins = nova_data::peers(cx).map(|p| nova_data::peers::joins(&p)).unwrap_or_default();
-            waiting.iter().map(|w| joins.iter().find(|j| j.request == w.request).and_then(|j| j.at)).collect()
-        }
+        (Some(_), _) => waiting.iter().map(|w| w.at).collect(),
     };
     let (code, for_server, consent) = match &api {
         Some(_) => {
@@ -1856,10 +1859,16 @@ mod devices_tests {
         assert!(live.peers.get().is_none() && !peer_dir.exists(), "no node, no peer store");
         assert_eq!(rows(cx).len(), 1, "this computer");
         assert!(cx.debug_bounds("device-none").is_none(), "no line says there are no others");
-        add(cx, "add-device");
-        for gone in ["pairing", "pair-qr", "pair-phone"] {
-            assert!(cx.debug_bounds(gone).is_none(), "{gone}: Connect waits for the notice");
+        // Contract change (Add before the notice): the sheet no longer closes with an error toast; it asks for the
+        // notice's yes itself and offers no way to link before it (`add_before_the_notice_asks_for_it_in_the_sheet`).
+        click(cx, ADD);
+        placed(cx);
+        for gone in ["add-device", "pair-code-field", "pairing", "pair-qr", "pair-phone"] {
+            assert!(cx.debug_bounds(gone).is_none(), "{gone}: linking waits for the notice");
         }
+        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(|_, cx| overlays::settle(cx));
+        placed(cx);
         assert_eq!(starts.load(Ordering::SeqCst), 0);
 
         click(cx, "pair-accept");
@@ -2721,6 +2730,21 @@ mod devices_tests {
         assert_eq!(ask_words("Studio", SAMPLE_NUMBER, false), ("Studio wants to link to this computer".to_string(), short.clone()));
         assert_eq!(ask_words("Studio", SAMPLE_NUMBER, true), ("Studio is ready to link to this computer".to_string(), short));
         assert_eq!(confirm_words("Studio", SAMPLE_NUMBER).1.split(' ').filter(|g| g.len() == 4).count(), 6, "the sheet of either row shows all six");
+    }
+
+    /// The inbox lists a computer's ask as a computer: its icon leads and the line says the number's first two groups
+    /// to check, a held yes first. A code's preview names the computer and says where the number shows.
+    #[test]
+    fn a_computers_ask_leads_with_its_icon_and_the_preview_says_where_the_number_shows() {
+        use super::super::people::{device_preview_words, device_requests};
+        let ask = |request: &str, name: &str| DeviceJoin { request: request.into(), name: name.into(), pair_number: SAMPLE_NUMBER.into(), kind: Default::default(), at: None };
+        let listed = device_requests(&[ask("r1", "Ana's MacBook Air")], &[ask("r2", "Studio")]);
+        let line = format!("Check that it shows {}", super::super::people::short(SAMPLE_NUMBER));
+        assert_eq!(
+            listed.iter().map(|r| (r.id.as_ref(), r.text.as_ref(), r.line.as_ref(), r.glyph)).collect::<Vec<_>>(),
+            [("held:r2", "Studio is ready to link to this computer", line.as_str(), Some("monitor")), ("dev:r1", "Ana's MacBook Air wants to link to this computer", line.as_str(), Some("laptop"))]
+        );
+        assert_eq!(device_preview_words("Studio", SAMPLE_NUMBER), ("Link to Studio?".to_string(), format!("It will show {SAMPLE_NUMBER}.")));
     }
 
     /// PR 962, 967: the waiting row's line is the pairing number's first two groups (all six are in the sheet Allow
