@@ -477,6 +477,27 @@ impl Store {
             .optional()?)
     }
 
+    /// Every thread's workspace (`threads.workspace`), by thread id: the sidebar lists a thread with no project only in
+    /// its own workspace.
+    pub fn thread_workspaces(&self) -> R<std::collections::HashMap<i64, String>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, workspace FROM threads WHERE workspace IS NOT NULL")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Places thread `thread` in workspace `workspace` (walk Dec 1, Max: "channels are workspace specific"): a thread
+    /// made with no project belongs to the workspace it was made in, not to Personal. A workspace this store does not
+    /// know changes nothing.
+    pub fn set_thread_workspace(&self, thread: i64, workspace: &str) -> R<()> {
+        self.conn.execute(
+            "UPDATE threads SET workspace=?2 WHERE id=?1 AND EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
+            params![thread, workspace],
+        )?;
+        Ok(())
+    }
+
     /// The best role `person` holds over the workspaces linking `repo`; `None`: no access.
     pub fn repo_access(&self, repo: &str, person: &str) -> R<Option<Role>> {
         let mut best = None;
@@ -642,6 +663,29 @@ mod tests {
             "the store's owner, not the literal me"
         );
         drop(s);
+    }
+
+    /// Walk Dec 1 (Max: "channels are workspace specific"): a thread placed in a workspace reads it back, among every
+    /// thread's; a workspace the store does not know moves nothing.
+    #[test]
+    fn a_thread_is_placed_in_the_workspace_it_was_made_in() {
+        let s = Store::memory_db().unwrap();
+        let shoko = s.create_workspace("Shoko", "me").unwrap().id;
+        let personal = s.personal_workspace().unwrap();
+        let t = s.create_thread("brain-storming", "claude", None).unwrap();
+        assert_eq!(
+            s.thread_workspaces().unwrap().get(&t),
+            Some(&personal),
+            "made with no project: Personal"
+        );
+        s.set_thread_workspace(t, &shoko).unwrap();
+        assert_eq!(s.thread_workspaces().unwrap().get(&t), Some(&shoko));
+        s.set_thread_workspace(t, "gone").unwrap();
+        assert_eq!(
+            s.thread_workspace(t).unwrap().as_deref(),
+            Some(shoko.as_str()),
+            "an unknown workspace moves nothing"
+        );
     }
 
     /// The run path reads a thread's workspace off the row the insert trigger keeps: a thread in a linked project

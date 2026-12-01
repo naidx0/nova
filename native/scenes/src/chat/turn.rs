@@ -451,6 +451,12 @@ impl ThreadView {
         if codes {
             let _ = api.thread_set_topic(id, "code".into());
         }
+        // Walk Dec 1 (Max: "channels are workspace specific"): one with no folder belongs to the workspace it was made in.
+        if r.parent.is_none() && api.store.lock().ok()?.thread(id).ok().flatten().is_some_and(|t| t.project.as_deref().is_none_or(str::is_empty)) {
+            if let Some(ws) = crate::pages::foundations::workspace::current_id(api) {
+                let _ = api.store.lock().ok()?.set_thread_workspace(id, &ws);
+            }
+        }
         // A New worktree from another branch: set before the first turn makes the worktree.
         if let (Some(true), Some(base)) = (worktree, self.new_base.clone()) {
             if let Err(e) = api.thread_set_worktree_base(id, Some(base)) {
