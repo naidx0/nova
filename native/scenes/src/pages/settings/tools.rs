@@ -416,6 +416,8 @@ fn catalogue(cx: &mut App) -> Vec<CatalogRow> {
 pub fn connector_line(k: &Known) -> String {
     let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
     let auth = match k.auth {
+        // GitHub signs in with Nova's GitHub App (Settings > GitHub); a token is the Advanced route only.
+        Auth::Token if k.id == nova_data::seq_shell::connectors::GITHUB => "Sign in",
         Auth::Token => "Token",
         Auth::OAuth => "Sign in",
     };
@@ -522,6 +524,15 @@ fn renew_line(id: &'static str, why: &str, cx: &App) -> Div {
 }
 
 fn connect_clicked(k: &'static Known, window: &mut Window, cx: &mut App) {
+    // Max's walk, Dec 1: "already connected it, but ... add a token". GitHub connects on Nova's GitHub sign-in: signed
+    // in, Connect installs it at once; signed out (or in the scenes), it opens that sign-in, never a token field.
+    if k.id == nova_data::seq_shell::connectors::GITHUB {
+        match ui(cx).real.as_ref().map(|r| r.api.tools_connect(k.id.to_string(), None)) {
+            Some(Ok(_)) => update(window, cx, |s| s.reload()),
+            _ => super::navigate(nova_shell::Route::SettingsPage("github".into()), window, cx),
+        }
+        return;
+    }
     if k.auth == Auth::OAuth {
         // Owner, walk Nov 29 16:22: "why can't we just sign in... make it easy, one-click setups". An HTTP server
         // signs in through its own sign-in (MCP authorization, the client registered for us): Connect installs it
@@ -1930,6 +1941,24 @@ mod tests {
         click(cx, "connector-connect-notion");
         assert!(cx.debug_bounds("connector-notion-token").is_some(), "Notion takes a token");
         assert!(cx.debug_bounds("connector-notion-not-yet").is_some(), "and says plainly there is no one-click sign-in yet");
+    }
+
+    /// Max's walk, Dec 1 (lane TOOLS 1): "already connected it, but ... add a token". GitHub signs in with Nova's GitHub
+    /// App: Connect on a GitHub row that is not connected opens that sign-in (Settings > GitHub), never a token field,
+    /// and the row says it signs in.
+    #[gpui::test]
+    fn connect_on_github_opens_the_github_sign_in_not_a_token_field(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let (nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
+        cx.update(|_, cx| super::set_sample("github", nova_data::seq_shell::connectors::ToolState::Available, cx));
+        cx.run_until_parked();
+        let k = nova_data::seq_shell::connectors::CATALOG.iter().find(|k| k.id == "github").unwrap();
+        assert!(super::connector_line(k).ends_with("| Sign in"), "{}", super::connector_line(k));
+        let connect = cx.debug_bounds("connector-connect-github").expect("GitHub offers Connect");
+        cx.simulate_click(connect.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("connector-github-token").is_none(), "no token field");
+        assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::Route::SettingsPage("github".into()), "the GitHub sign-in");
     }
 
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
