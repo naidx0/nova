@@ -2018,7 +2018,11 @@ fn drain(p: Option<impl std::io::Read + Send + 'static>) -> std::sync::mpsc::Rec
     rx
 }
 
-/// Run a status command with a 5 s cap: (success, stdout + stderr). `None` when it cannot be run.
+/// How long a CLI's own status command may take: a cold start on Windows (the CLI's runtime read through the virus
+/// scan) takes seconds, and a read cut short falls back to the login file, which some sign-ins never write.
+const STATUS_CAP: Duration = Duration::from_secs(15);
+
+/// Run a status command with a [`STATUS_CAP`] cap: (success, stdout + stderr). `None` when it cannot be run.
 fn run_status(program: &Path, args: &[&str], env: &[(String, String)]) -> Option<(bool, String)> {
     let mut cmd = command(program, args, env);
     sequence_core::process::hide_console(&mut cmd);
@@ -2040,7 +2044,7 @@ fn run_status(program: &Path, args: &[&str], env: &[(String, String)]) -> Option
             ));
             return Some((s.success(), text));
         }
-        if start.elapsed() > Duration::from_secs(5) {
+        if start.elapsed() > STATUS_CAP {
             let _ = child.kill();
             let _ = child.wait(); // reap it: a killed child nobody waits for stays a zombie
             return None;
