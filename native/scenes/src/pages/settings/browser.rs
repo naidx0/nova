@@ -436,7 +436,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     let mut address = None;
     if now.available || now.yours.is_some() {
         if let Some(y) = now.yours.as_ref().filter(|y| now.choice == "yours" && needs_address(y, now.attached)) {
-            address = Some(div().pb(nova_kit::u(nova_kit::units::sp_4)).child(self::address("browser", y, cx)));
+            address = Some(div().px(nova_kit::u(super::ui::ROW_PAD)).pb(nova_kit::u(nova_kit::units::sp_4)).child(self::address("browser", y, cx)));
         }
         access = access.right(browser_select("browser-choice", &now));
         // Their Chrome chosen and not yet attached: the hint says what to do, and the row carries the way to do it.
@@ -616,7 +616,10 @@ mod tests {
         };
         vcx.update(|_, cx| nova_kit::selectable::forget_painted(cx));
         draw(vcx);
-        assert!(vcx.debug_bounds("browser-address").is_some(), "the address shows");
+        let line = vcx.debug_bounds("browser-address").expect("the address shows");
+        let card = vcx.debug_bounds("table-Pilot access-top").expect("its card");
+        let room = gpui::px(super::super::ui::ROW_PAD - 0.5);
+        assert!(line.left() >= card.left() + room && line.right() <= card.right() - room, "inside its card with the rows' inset: {line:?} in {card:?}");
         let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
         assert!(painted.iter().any(|(k, _)| k.as_ref() == "browser-address"), "selectable: {painted:?}");
         let copy = vcx.debug_bounds("browser-address-copy").expect("Copy beside it");
