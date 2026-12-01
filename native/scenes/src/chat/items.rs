@@ -3596,14 +3596,17 @@ fn staged_line(
     let says = format!("{id}-says-{stage}");
     let swept = sweep.is_some().then(|| format!("{id}-sweep"));
     let marks = [Some(says), swept].into_iter().flatten().map(|sel| div().absolute().size_0().debug_selector(move || sel));
+    let named = format!("{id}-words");
     let words: AnyElement = match live {
         true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|p| (p, stage.chars().count())), window, cx)
             .min_w(px(0.))
             .text_ellipsis()
+            .debug_selector(move || named)
             .into_any_element(),
         false => label(words, WORK_ROLE, mix(t.text3, t.text2, h))
             .min_w(px(0.))
             .text_ellipsis()
+            .debug_selector(move || named)
             .into_any_element(),
     };
     let k = nova_kit::controls::turn_mix(gpui::ElementId::Name(format!("{id}-turn").into()), open, window, cx);
@@ -8008,7 +8011,8 @@ fn thinking(
                         .child(
                             label(s.clone(), Role::SECONDARY, t.text2)
                                 .min_w(px(0.))
-                                .text_ellipsis(),
+                                .text_ellipsis()
+                                .debug_selector(move || format!("thinking-sub-words-{i}")),
                         )
                         .into_any_element()
                 }),
