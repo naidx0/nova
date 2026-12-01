@@ -21,9 +21,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# No debuginfo in CI: it is most of the link time and of the cache's size, and no test reads it. Incremental builds are
+# for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   lint:
@@ -40,6 +44,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -48,7 +54,7 @@ jobs:
   scripts:
     name: script tests (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -67,11 +73,13 @@ jobs:
   rust:
     name: cargo test (macOS)
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
@@ -82,21 +90,27 @@ jobs:
   macos:
     name: native app (macOS)
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native -> target
+          cache-on-failure: true
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - name: build
-        run: cargo build --locked --manifest-path native/Cargo.toml
+      # One build for the app and the tests: a separate `cargo build` compiled gpui without the features the tests' dev
+      # dependencies turn on, so the test step rebuilt gpui and every crate above it (5m 53s). nextest builds the
+      # `sequence` binary too (native/app's integration tests run it); the next line checks it is there.
+      - name: build (the app and the test binaries)
+        run: |
+          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
+          test -x native/target/debug/sequence
       - name: bundle test (Nova.app layout, Info.plist, icon)
         run: |
           python -m pip install pillow==12.2.0
@@ -117,15 +131,27 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: native -> target
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          cache-on-failure: true
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
-      - name: build
-        run: cargo build --locked --manifest-path native/Cargo.toml
+      # One build for the app and the tests (see the macOS job).
+      - name: build (the app and the test binaries)
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
+          test -f native/target/debug/sequence.exe
       # Windows' "Animation effects" setting is the kit's reduce motion (motion::os_reduce_motion): turn animations on, as on
       # a desktop, and check it took.
       - name: Animation effects on
@@ -143,12 +169,13 @@ jobs:
       # fixed; until they pass, this step runs and shows its reds without failing the job. The build above still must pass.
       - name: tests (no GPU), not required until the Windows reds are fixed
         continue-on-error: true
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast
 
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

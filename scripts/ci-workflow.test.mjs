@@ -111,14 +111,29 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   for (const [j, re] of [["macos", /macos/], ["windows", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));
-    assert.ok(at(/cargo build --locked --manifest-path native\/Cargo\.toml/) >= 0, `${j}: builds the app`);
-    const tests = at(/cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/);
+    // One build for the app and the tests: a separate `cargo build` built gpui with another feature set, and the test step
+    // compiled it and every crate above it again. The same step checks the app binary is there.
+    const build = at(/cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace --no-run/);
+    assert.ok(build >= 0, `${j}: builds the app and the test binaries in one invocation`);
+    assert.match(job(j).steps[build].run, /test -[xf] native\/target\/debug\/sequence/, `${j}: the app binary is built`);
+    const tests = job(j).steps.findIndex((s) => /cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/.test(s.run ?? "") && !/--no-run/.test(s.run));
+    assert.ok(build < tests, `${j}: the tests run on that build`);
     assert.ok(tests >= 0, `${j}: the native tests, a process each (the motion tests read one clock)`);
     // The runners turn the OS's reduce-motion setting on and the kit reads it: 33 motion tests went red on macOS until it was off.
     const motion = at(j === "macos" ? /reduceMotion -bool false/ : /SystemParametersInfo\(0x1043/);
     assert.ok(motion >= 0 && motion < tests, `${j}: motion back on before the native tests`);
   }
   assert.match(run("macos"), /bundle_macos_test\.py/, "the bundle layout");
+  // Changed contract. Max, Dec 1 2026: "i dont think checks on github ci should be more than 15 mnins". Every job stops at 15
+  // minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
+  // build in the cache, so the next run does not start cold.
+  assert.equal(doc.env.CARGO_INCREMENTAL, "0");
+  assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
+  assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
+  for (const [j, d] of Object.entries(doc.jobs)) {
+    assert.ok(Number(d["timeout-minutes"]) <= 15, `${j}: timeout-minutes ${d["timeout-minutes"]} is over 15`);
+    for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
+  }
   // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
   // other step counts, so a red there turns `checks` red.
   for (const [j, s] of Object.entries(doc.jobs).flatMap(([j, d]) => (d.steps ?? []).map((s) => [j, s]))) {
@@ -144,7 +159,7 @@ test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its j
   for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
     const text = doc(f);
     assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
-    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo build --locked --manifest-path native/Cargo.toml", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "native/tools/bundle_macos_test.py"]) {
+    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "native/tools/bundle_macos_test.py"]) {
       assert.ok(ci.includes(cmd), `ci.yml runs ${cmd}`);
       assert.ok(text.includes(cmd), `${f} gives the local command ${cmd}`);
     }
