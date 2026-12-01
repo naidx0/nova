@@ -161,7 +161,7 @@ fn walk_ref(lower: &str) -> bool {
     false
 }
 
-/// Whether `lower` cites a shot file ("21.png", "107d.png", "shots/06") or a numbered review ("Review 14").
+/// Whether `lower` cites a shot file ("21.png", "07b.png", "shots/06") or a numbered review ("Review 14").
 fn shot_or_review(lower: &str) -> bool {
     let b = lower.as_bytes();
     let mut from = 0;
@@ -181,7 +181,8 @@ fn shot_or_review(lower: &str) -> bool {
         let lead = |c: u8| word_char(c) || b"-/.".contains(&c);
         // A screenshot's own default name ("Screen Shot 1.png") is sample data.
         let named = lower[..start].ends_with("shot ");
-        if (1..=3).contains(&digits) && (start == 0 || !lead(b[start - 1])) && !named {
+        // A scene's own render ("102.png") has three digits; a cited shot has one or two.
+        if (1..=2).contains(&digits) && (start == 0 || !lead(b[start - 1])) && !named {
             return true;
         }
     }
@@ -346,7 +347,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("/// Walk r4, 33 ({m}: \"the row is tight\")"),
         "/// the stray backtick is not drawn (21.png)".to_string(),
         "/// beside the pane (owner, walk r6: \"make it smaller\")".to_string(),
-        "/// a person's line with a link (shots/06 and 107d.png)".to_string(),
+        "/// a person's line with a link (shots/06 and 07b.png)".to_string(),
         "// Review 14 sweep: the status in plain words".to_string(),
         "mod walkr2_b_tests;".to_string(),
         "/// Nov 26 walk: the Ask box is too narrow".to_string(),
@@ -379,6 +380,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         "--shot light.png and dark.png".to_string(),
         "`web/icon-192.png`, spike/shots/web-102.png and shots/core-*.txt".to_string(),
         "tmp-shots/".to_string(),
+        "Image::save(d / \"102.png\") and (102.png, 102-win-dark.png)".to_string(),
         "share(\"Screen Shot 1.png\", \"image/png\")".to_string(),
         format!("line(\"a-parallel\", \"{m} parallel runs\")"),
         format!("acp(\"Devin {m}\", \"Devin\")"),

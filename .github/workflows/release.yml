@@ -44,7 +44,7 @@ jobs:
         run: |
           cargo build --locked --release --target ${{ matrix.triple }} -p sequence-daemon
           cargo build --locked --release --manifest-path native/Cargo.toml --target ${{ matrix.triple }} -p sequence
-      # The app size against 24 MiB, reported only (scripts/check-footprint.mjs --app; Max, Nov 24 2026: performance
+      # The app size against 24 MiB, reported only (scripts/check-footprint.mjs --app: performance
       # over size). Node is preinstalled on the macOS runner image.
       - name: App size report (macOS)
         if: matrix.triple == 'aarch64-apple-darwin'

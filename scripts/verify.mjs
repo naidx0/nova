@@ -1877,7 +1877,7 @@ export function scrubGitEnv(env) {
  * `touched --defer-big`, so an ad-hoc test run never queues a push gate behind it and never waits behind one.
  */
 export const POOLS = { heavy: { prefix: "slot", queue: "queue", slots: () => Number(process.env.VERIFY_SLOTS ?? 2) || 2 }, light: { prefix: "light", queue: "queue-light", slots: () => Number(process.env.VERIFY_LIGHT_SLOTS ?? Math.max(2, Math.floor(os.availableParallelism() / 3))) || 2 } };
-/** The PC's lane workers in the one light line (Max, Nov 28 2026: "Use the PC"): 4 on its 16 cores, 2 while a gate runs there. */
+/** The PC's lane workers in the one light line (the PC takes its share): 4 on its 16 cores, 2 while a gate runs there. */
 export const PC_WORKERS = () => Number(process.env.VERIFY_PC_WORKERS ?? 4) || 0;
 /** The cargo jobs a light-pool job runs with: two of them share the machine with a gate. */
 export const LIGHT_JOBS = "3";
@@ -1938,8 +1938,8 @@ export function lightPriority({ mode, names = [], cmd = null, env = process.env,
   return mode === "test" ? 1 : 2;
 }
 
-/** Whether a touched gate goes to the second runner (scripts/remote-gate.mjs): "go", or why not. The PC comes first (Max, Nov 21
- *  2026: heat the PC, keep the Mac fast): every eligible gate goes out, even with the Mac's slot free. It gates here when the tree is
+/** Whether a touched gate goes to the second runner (scripts/remote-gate.mjs): "go", or why not. The PC comes first (load the PC, keep
+ *  the Mac fast): every eligible gate goes out, even with the Mac's slot free. It gates here when the tree is
  *  dirty, a native path changed, another gate from here is already out, or the runner does not answer. */
 export function remoteDecision({ cfg, clean, refusal, outHeld, up }) {
   if (!cfg) return "no second runner configured (~/dev/.heavy/remote.json)";

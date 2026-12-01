@@ -19,7 +19,7 @@ export const STEPS = ["friend", "approve", "chat out", "chat back", "relay-only"
 const STEP_MS = 150_000;
 
 /** The person each end is: the maker of the code and the friend who joins with it. */
-export const PEOPLE = { maker: "Max", joiner: "Sam" };
+export const PEOPLE = { maker: "Ana", joiner: "Sam" };
 
 async function friends(node) {
   return (await node.ask({ cmd: "friends" })).friends ?? [];
