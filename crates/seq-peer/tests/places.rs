@@ -442,7 +442,10 @@ fn a_disguised_path_or_a_bad_repo_is_refused() {
         ),
         ("C:/dev/../etc".into(), vec![file("ok.rs", true, w.now)]),
         // An absolute repo root names the sender's home folder and user, and means nothing on another machine.
-        ("C:/Users/devuser/app".into(), vec![file("ok.rs", true, w.now)]),
+        (
+            "C:/Users/devuser/app".into(),
+            vec![file("ok.rs", true, w.now)],
+        ),
         ("/home/devuser/app".into(), vec![file("ok.rs", true, w.now)]),
         (
             "codeforge".into(),

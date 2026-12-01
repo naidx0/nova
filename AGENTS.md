@@ -32,9 +32,12 @@ docs/CODEMAP.md       one line per crate, module and script
 
 ```
 sh scripts/setup-dev.sh                                                     # once per checkout
-node scripts/verify.mjs touched --base "$(git merge-base HEAD origin/main)" # the gate for your diff
+node scripts/verify.mjs touched --base "$(git merge-base HEAD origin/main)" --defer-big  # the gate for your diff
+node scripts/verify.mjs preflight --base "$(git merge-base HEAD origin/main)"           # the gate before a PR
 node scripts/verify.mjs test <package> [names]                              # one package's tests
-node --test scripts/<name>.test.mjs                                         # one script's tests
+node scripts/verify.mjs slot -- <cmd>                                       # a heavy command, one at a time
+node --test scripts/verify.test.mjs                                         # one script's tests
+node scripts/check-footprint.mjs --app                                      # size budgets (seqd without --app)
 cargo build --release -p sequence-daemon                                    # target/release/seqd
 cargo build --release --manifest-path native/Cargo.toml -p sequence         # the app
 cargo run --manifest-path native/Cargo.toml -p sequence                     # dev loop

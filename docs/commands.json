@@ -12,8 +12,7 @@
   "gate": {
     "touched": "node scripts/verify.mjs touched --base \"$(git merge-base HEAD origin/main)\" --defer-big",
     "preflight": "node scripts/verify.mjs preflight --base \"$(git merge-base HEAD origin/main)\"",
-    "slot": "node scripts/verify.mjs slot -- <cmd>",
-    "policy": "docs/VERIFICATION.md"
+    "slot": "node scripts/verify.mjs slot -- <cmd>"
   },
   "footprint": {
     "seqd": "node scripts/check-footprint.mjs",

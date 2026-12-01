@@ -1,7 +1,7 @@
 # Release, run by hand (releases are published with scripts/release.mjs, so a tag starts nothing): build the native app (sequence, GPUI) and seqd for Windows and macOS, pack each pair
 # into an archive with a checksum, build seq-node (the windowless server) for Linux and macOS with install-node.sh, and
 # attach the archives to a GitHub release. Linux stays build-in-progress (the site
-# says so); native-macos.yml also makes the unsigned SequenceNova.app bundle.
+# says so); native-macos.yml also makes the unsigned Nova.app bundle.
 # Nothing here signs anything (docs/SIGNING.md). Run by hand with workflow_dispatch to get the archives as artifacts only.
 name: release
 

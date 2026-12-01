@@ -1,4 +1,4 @@
-# The native app (GPUI, native/) on macOS: build the release app on Apple Silicon, bundle SequenceNova.app (unsigned,
+# The native app (GPUI, native/) on macOS: build the release app on Apple Silicon, bundle Nova.app (unsigned,
 # native/tools/bundle_macos.py) and upload it zipped as an artifact, then run the native tests (none need a GPU).
 # Run by hand only. Nothing here signs or notarises (docs/SIGNING.md: signing needs the owner).
 name: native-macos
@@ -16,7 +16,7 @@ env:
 
 jobs:
   app:
-    name: SequenceNova.app (aarch64-apple-darwin)
+    name: Nova.app (aarch64-apple-darwin)
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -40,14 +40,14 @@ jobs:
         run: |
           python native/tools/bundle_macos_test.py
           python native/tools/bundle_macos.py --binary native/target/release/sequence --seqd target/release/seqd --out dist-native
-          file dist-native/SequenceNova.app/Contents/MacOS/seqd | grep -q arm64
-          plutil -lint dist-native/SequenceNova.app/Contents/Info.plist
-          file dist-native/SequenceNova.app/Contents/MacOS/sequence | grep -q arm64
-          ditto -c -k --keepParent dist-native/SequenceNova.app dist-native/SequenceNova-aarch64-apple-darwin.zip
+          file dist-native/Nova.app/Contents/MacOS/seqd | grep -q arm64
+          plutil -lint dist-native/Nova.app/Contents/Info.plist
+          file dist-native/Nova.app/Contents/MacOS/sequence | grep -q arm64
+          ditto -c -k --keepParent dist-native/Nova.app dist-native/Nova-aarch64-apple-darwin.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: SequenceNova-aarch64-apple-darwin
-          path: dist-native/SequenceNova-aarch64-apple-darwin.zip
+          name: Nova-aarch64-apple-darwin
+          path: dist-native/Nova-aarch64-apple-darwin.zip
       # Last, so a failing test still leaves the app to download; the job turns red either way.
       - name: Native tests (no GPU)
         run: cargo test --locked --manifest-path native/Cargo.toml
