@@ -1390,6 +1390,11 @@ mod tests {
         let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
         assert!(painted.iter().any(|(k, _)| k.as_ref() == "first-chrome-address"), "as text the person can select: {painted:?}");
         assert!(drawn(vcx, "first-chrome-address-copy".into()) && !drawn(vcx, "first-chrome-address-copied".into()), "with Copy");
+        // The same small button as Connect beside it: words only, so the shorter word is the smaller button.
+        let (copy, connect) = (vcx.debug_bounds("first-chrome-address-copy").unwrap(), vcx.debug_bounds("first-chrome-connect").unwrap());
+        assert_eq!(copy.size.height, connect.size.height, "Copy is Connect's height");
+        // A leading glyph would add its 16 and the 8 after it: Copy would be as wide as Connect.
+        assert!(f32::from(connect.size.width - copy.size.width) >= 12., "Copy reads smaller than Connect: {copy:?} beside {connect:?}");
         click(vcx, "first-chrome-address-copy");
         assert_eq!(vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some(url), "Copy puts the address on the clipboard");
         assert!(drawn(vcx, "first-chrome-address-copied".into()), "and says Copied");
