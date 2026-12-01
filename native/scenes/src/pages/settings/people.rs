@@ -419,20 +419,32 @@ fn person_row(sel: String, f: &Person, right: Option<AnyElement>, cx: &App) -> A
         .sub(sub)
         .right(status_dot(f.online, cx))
         .when_some(right, |r, e| r.right(e))
-        .last(true);
+        .last(true)
+        .on_click({
+            let f = f.clone();
+            move |_, w, cx| details(&f, w, cx)
+        });
     div().debug_selector(move || sel.clone()).child(r).into_any_element()
 }
 
-/// A person's second line: their status and fingerprint. Online is said once, by the row's right-hand mark
-/// ([`status_dot`]); "Offline" only when they are away with no status, where the mark shows nothing.
+/// A person's second line: their status in words. Online is said once, by the row's right-hand mark
+/// ([`status_dot`]); "Offline" only when they are away with no status, where the mark shows nothing. Their key's
+/// fingerprint is never on the row (walk Dec 1, 09.png); the row's details sheet has it ([`details`]).
 fn person_sub(f: &Person) -> String {
-    let presence = match (f.online, f.status.as_str()) {
-        (_, s) if !s.is_empty() => Some(s),
-        (false, _) => Some("Offline"),
-        (true, _) => None,
-    };
-    let parts: Vec<&str> = presence.into_iter().chain((!f.fingerprint.is_empty()).then_some(f.fingerprint.as_str())).collect();
-    parts.join(", ")
+    match (f.online, f.status.trim()) {
+        (_, s) if !s.is_empty() => {
+            let mut c = s.chars();
+            c.next().map(|h| h.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+        (false, _) => "Offline".into(),
+        (true, _) => String::new(),
+    }
+}
+
+/// A person's details, where their key is checked: whose key it is and the whole fingerprint, and Message.
+fn details(f: &Person, window: &mut Window, cx: &mut App) {
+    let (key, name) = (f.key.clone(), f.name.clone());
+    who_sheet("person-details", f.name.clone(), &f.key, &f.fingerprint, MESSAGE, move |w, cx| message(&key, &name, w, cx), window, cx);
 }
 
 /// What a friend's or teammate's row says to open your chat with them.
@@ -448,7 +460,8 @@ pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
     match chat {
         Some(Ok(id)) => {
             forget(cx);
-            navigate(Route::Channel(crate::chat::peer::key_of(&id).into()), window, cx)
+            // The chat lives with the person (walk Dec 1): their People row opens it and lights.
+            navigate(Route::Dm(crate::real::person_key(key).into()), window, cx)
         }
         Some(Err(e)) => fail(e, cx),
         None => {}
@@ -458,7 +471,10 @@ pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
 fn message_button(sel: String, f: &Person) -> Div {
     let (key, name) = (f.key.clone(), f.name.clone());
     let id = gpui::ElementId::Name(sel.clone().into());
-    div().debug_selector(move || sel.clone()).child(Button::setting(id, MESSAGE, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| message(&key, &name, w, cx)))
+    div().debug_selector(move || sel.clone()).child(Button::setting(id, MESSAGE, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| {
+        cx.stop_propagation();
+        message(&key, &name, w, cx)
+    }))
 }
 
 /// The peer-chats notice until the person accepts it (the same words Devices shows).
@@ -606,6 +622,12 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
     state(cx).field = Some(f);
 }
 
+/// Add friend from anywhere (the sidebar's People, a Personal invite): its sheet over the page that is open.
+pub fn add_friend(window: &mut Window, cx: &mut App) {
+    let p = node(cx);
+    join_sheet(p, window, cx);
+}
+
 /// The Friends header's way in, and its sheet's title.
 pub const ADD_FRIEND: &str = "Add friend";
 
@@ -720,6 +742,11 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         (s.consent, s.joins.clone(), s.invitations.clone(), s.people.friends.clone(), s.people.teammates.clone(), s.chats.clone())
     };
     let p = node(cx);
+    // A chat that is only you and a friend is theirs: their row's Message opens it, so it is not a shared chat here.
+    let chats: Vec<Chat> = match &p {
+        Some(p) => chats.into_iter().filter(|c| peers::dm_partner(p, c).is_none_or(|k| !friends.iter().any(|f| f.key == k))).collect(),
+        None => chats,
+    };
     let mut page = div().flex().flex_col().gap(u(sp_8));
 
     // What waits for a yes leads the page, and only while something waits (grok-ref section 5).
@@ -780,6 +807,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         let key = f.key.clone();
         // Message is the row's pill; Remove stays quiet beside it, so a list of friends is not two walls of pills.
         let remove = Button::quiet_text(gpui::ElementId::Name(format!("friend-remove-{i}").into()), "Remove").on_click(move |_, w, cx| {
+            cx.stop_propagation();
             match node(cx).map(|p| peers::unfriend(&p, &key)) {
                 Some(Ok(_)) => forget(cx),
                 Some(Err(e)) => fail(e, cx),
@@ -986,7 +1014,8 @@ mod tests {
         vcx.simulate_click(pill.center(), gpui::Modifiers::none());
         vcx.run_until_parked();
         let chat = vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).expect("the chat with Bo exists");
-        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Channel(crate::chat::peer::key_of(&chat).into()), "and it is open");
+        // Walk Dec 1: it opens on the friend's own row, the chat living with the person, not as a thread.
+        assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "and it is open, on Bo's row");
         let chats = peers::chats(&dir, &p);
         assert_eq!(chats.iter().map(|c| (c.title.as_str(), c.role.as_str())).collect::<Vec<_>>(), [("Bo", "host")]);
         assert_eq!(peers::invited(&p, &chat).iter().map(|i| (i.name.clone(), i.key.clone())).collect::<Vec<_>>(), [("Bo".to_string(), key.clone())], "Bo is invited, not in");
@@ -1005,6 +1034,33 @@ mod tests {
         });
         assert!(peers::invited(&p, &chat).is_empty());
         assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()), "still the one chat");
+    }
+
+    /// Walk Dec 1 (02, 07, 08.png): messaging a friend listed a thread named after them under Threads, beside their
+    /// People row. The chat with a friend lives on that row alone: no Threads row, no Shared chats row; a group chat
+    /// still lists as a thread.
+    #[gpui::test]
+    fn a_friends_chat_lives_on_their_row_not_in_threads(cx: &mut TestAppContext) {
+        let net = MemNetwork::new();
+        boot(cx, "dm-row", &net);
+        let p = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+        let root = nova_data::testing::TestDir::new(format!("nova-people-dmrow-{}", std::process::id()));
+        let mut bo = other(&net, root.path(), "Bo");
+        befriend(&p, &mut bo, cx);
+        let key = bo.m.key().to_hex();
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let chat = peers::start_chat(&api, &p, &key, "Bo").expect("the chat with Bo");
+        invite_and_chat(&p, &mut bo, "a group chat");
+        let m = crate::real::sidebar(&api);
+        let threads: Vec<String> = m.sections.iter().flat_map(|s| &s.channels).map(|c| c.key.to_string()).collect();
+        assert!(!threads.contains(&crate::chat::peer::key_of(&chat)), "no thread for the chat with Bo: {threads:?}");
+        assert!(threads.contains(&crate::chat::peer::key_of("c1")), "the group chat is still a thread: {threads:?}");
+        assert!(m.direct.iter().any(|d| d.key.as_ref() == crate::real::person_key(&key)), "Bo's row is there");
+        let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("people".into()), Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("peer-chat-0").is_some(), "the group chat is a shared chat");
+        assert!(vcx.debug_bounds("peer-chat-1").is_none(), "the chat with Bo is not");
     }
 
     #[gpui::test]
@@ -1360,16 +1416,17 @@ mod tests {
         assert!(vcx.debug_bounds("join-2-age").is_none(), "no time on the record, no age on the row");
     }
 
-    /// A friend online reads "Online" once, in the row's right-hand mark; the second line keeps their status and key,
-    /// and says "Offline" only for one away with no status (the mark shows nothing then).
+    /// A friend online reads "Online" once, in the row's right-hand mark; the second line keeps their status in words
+    /// and says "Offline" only for one away with no status (the mark shows nothing then). Walk Dec 1 (09.png): the key's
+    /// fingerprint never shows on the row ("available, 61af 93bf ..."); it lives in the row's details sheet.
     #[test]
     fn a_friend_online_reads_online_once() {
         let fp = "b166 1103 fcbb f446 d078 c209";
         let p = |online: bool, status: &str| Person { key: "k".into(), name: "Sam".into(), online, status: status.into(), fingerprint: fp.into() };
-        assert_eq!(person_sub(&p(true, "available")), format!("available, {fp}"));
-        assert_eq!(person_sub(&p(true, "")), fp);
-        assert_eq!(person_sub(&p(false, "")), format!("Offline, {fp}"));
-        assert_eq!(person_sub(&p(false, "Away")), format!("Away, {fp}"));
+        assert_eq!(person_sub(&p(true, "available")), "Available");
+        assert_eq!(person_sub(&p(true, "")), "");
+        assert_eq!(person_sub(&p(false, "")), "Offline");
+        assert_eq!(person_sub(&p(false, "Away")), "Away");
         assert_eq!(person_sub(&Person { fingerprint: String::new(), ..p(true, "") }), "");
     }
 

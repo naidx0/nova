@@ -142,7 +142,8 @@ pub fn refs_not_made(doc: &nova_kit::markdown::Doc, made: &[gpui::SharedString])
 /// The chip of a file an agent wrote, when it is a product.
 pub fn file_chip(path: &str) -> Option<DocChip> {
     let (glyph, kind) = kind_of(path)?;
-    let path = path.replace('\\', "/");
+    // Windows' verbatim prefix (`\\?\`) goes first: with forward slashes it would read as a share named `?`.
+    let path = nova_data::seq_clis::strip_verbatim(Path::new(path)).to_string_lossy().replace('\\', "/");
     Some(DocChip {
         glyph,
         name: file_name(&path).to_string().into(),
@@ -234,10 +235,12 @@ pub fn target(key: &str, folder: Option<&Path>) -> Target {
     };
     let p = Path::new(path);
     let (inside, abs) = match (p.is_absolute(), folder) {
-        (true, Some(f)) => match p.strip_prefix(f) {
+        // Either side may carry Windows' verbatim prefix (a folder `canonicalize` resolved): compared without it, and a
+        // file inside is named under the folder as the thread spells it.
+        (true, Some(f)) => match nova_data::seq_clis::strip_verbatim(p).strip_prefix(nova_data::seq_clis::strip_verbatim(f)) {
             Ok(rel) => (
                 Some(rel.to_string_lossy().replace('\\', "/")),
-                p.to_path_buf(),
+                rel.components().fold(f.to_path_buf(), |a, c| a.join(c)),
             ),
             Err(_) => (None, p.to_path_buf()),
         },
@@ -425,6 +428,21 @@ mod tests {
 
     /// Walk r2, finding 8: a page published again in a later reply had no chip there. Each reply that publishes
     /// carries the chip; one reply still shows a page once.
+    /// Windows CI (Dec 1): a run in a folder spelled with the verbatim prefix (`\\?\C:\...`, as `canonicalize` gives it)
+    /// wrote a page whose card opened in the system app: the prefix's back slashes became `//?/`, which names a share.
+    #[test]
+    fn a_page_in_a_verbatim_folder_is_still_its_preview() {
+        let chip = file_chip(r"\\?\C:\work\site\index.html").expect("a page chip");
+        assert_eq!(chip.open.as_ref(), "file/C:/work/site/index.html", "no `//?/` share in the key");
+        if cfg!(windows) {
+            let verbatim = Path::new(r"\\?\C:\work\site");
+            assert_eq!(target(&chip.open, Some(verbatim)), Target::Page(verbatim.join("index.html")), "in the folder: Preview");
+            let plain = Path::new(r"C:\work\site");
+            assert_eq!(target(r"file/\\?\C:\work\site\out\a.html", Some(plain)), Target::Page(plain.join("out").join("a.html")));
+            assert_eq!(target(r"file/C:\elsewhere\a.html", Some(verbatim)), Target::System(r"C:\elsewhere\a.html".into()), "outside: the system app");
+        }
+    }
+
     #[test]
     fn a_reply_that_publishes_a_page_again_carries_its_chip() {
         use crate::chat::data::{Item, Who};

@@ -51,6 +51,8 @@ if a[:2] == ["auth", "status"]:
     extra = os.path.join(d, ".fake-status.json")  # test fixture: extra fields real `auth status` prints
     if ok and os.path.exists(extra): st.update(json.load(open(extra)))
     if os.path.exists(os.path.join(d, ".fake-expired")): st["error"] = "OAuth token expired"
+    slow = os.path.join(d, ".fake-status-ms")  # test fixture: a status that takes this long (a cold start on Windows)
+    if os.path.exists(slow): import time; time.sleep(int(open(slow).read()) / 1000)
     print(json.dumps(st, indent=2)); sys.exit(0 if ok else 1)
 # The CLI's own sign-in and sign-out (`claude auth login`, `claude auth logout`). The browser step is simulated: the signed-in
 # marker appears in CLAUDE_CONFIG_DIR. FAKE_LOGIN_HOLD: seconds the sign-in takes; FAKE_LOGIN_FAIL: it is cancelled (exit 1).

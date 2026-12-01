@@ -159,7 +159,7 @@ fn new_pilot_steps_through_its_questions_and_create_adds_the_pilot(cx: &mut Test
     // the name is typed and Create Pilot makes it.
     let name = cx.debug_bounds("describe-pilot-name").expect("the name field");
     cx.simulate_click(name.center(), Modifiers::none());
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
     cx.simulate_input("Marlow");
     cx.run_until_parked();
     assert!(cx.debug_bounds("describe-foot").is_some(), "the form has its foot");

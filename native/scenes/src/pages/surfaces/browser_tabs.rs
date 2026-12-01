@@ -1486,7 +1486,7 @@ mod tests {
     fn the_tab_keys_work_while_the_panel_holds_the_keyboard(cx: &mut TestAppContext) {
         let vcx = scene(cx, "ob-tabs-3");
         click(vcx, "browser-tab-1");
-        vcx.simulate_keystrokes("cmd-t");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-t" } else { "ctrl-t" });
         settle(vcx);
         assert_eq!((count(vcx), open_one(vcx)), (4, Some(3)), "Cmd+T opens a tab");
         vcx.simulate_keystrokes("ctrl-tab");
@@ -1496,7 +1496,7 @@ mod tests {
         settle(vcx);
         assert_eq!(open_one(vcx), Some(3), "Shift steps back");
         click(vcx, &format!("composer-{}-box", super::super::SAMPLE_THREAD));
-        vcx.simulate_keystrokes("cmd-t");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-t" } else { "ctrl-t" });
         settle(vcx);
         assert_eq!(count(vcx), 4, "control: with the chat box holding the keyboard, Cmd+T is not the panel's");
     }

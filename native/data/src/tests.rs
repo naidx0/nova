@@ -681,7 +681,9 @@ fn the_default_folder_has_a_neutral_name() {
     let path = super::default_folder_path().expect("a home has a Documents folder");
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
     assert_eq!(path.parent(), dirs::document_dir().as_deref(), "it sits in Documents");
-    assert!(path.starts_with(&*home), "under the person's home: {}", path.display());
+    // Windows reads Documents from its known folders, never from HOME: there the person's home is their profile folder.
+    let home = if cfg!(windows) { dirs::home_dir().expect("a profile folder") } else { home.to_path_buf() };
+    assert!(path.starts_with(&home), "under the person's home: {}", path.display());
     assert!(!name.is_empty(), "it has a name");
     assert!(!name.contains(sequence_core::brand::PRODUCT) && !name.contains("Sequence"), "no product name: {name}");
 }

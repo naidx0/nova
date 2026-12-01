@@ -27,6 +27,9 @@ mod mcp_auth;
 #[path = "oauth.rs"]
 mod oauth;
 
+#[path = "open_race.rs"]
+mod open_race;
+
 #[path = "pool.rs"]
 mod pool;
 
