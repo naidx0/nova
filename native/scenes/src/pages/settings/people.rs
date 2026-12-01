@@ -1871,6 +1871,34 @@ mod tests {
         assert!(vcx.debug_bounds("sb-inbox-0-face").is_some(), "a person's ask leads with their disc");
     }
 
+    /// A computer's ask shows the whole pairing number in the inbox, all six groups: the person compares it with the
+    /// other screen, so it is never shortened or cut. Its line wraps if it has to, stays inside the card and sits above
+    /// the answers. Checked at the default window and sidebar width.
+    #[gpui::test]
+    fn a_computers_ask_shows_the_whole_number_in_the_inbox(cx: &mut TestAppContext) {
+        const NUMBER: &str = "3f2a 9c01 77de 0b4e 51aa c2f0";
+        let vcx = people_with(cx, &[], false);
+        let ask = |request: &str, name: &str| DeviceJoin { request: request.into(), name: name.into(), pair_number: NUMBER.into(), kind: Default::default(), at: None };
+        let listed = device_requests(&[ask("r1", "Ana's MacBook Air")], &[ask("r2", "Studio")]);
+        for r in &listed {
+            assert!(r.line.contains(NUMBER), "all six groups are in the ask's line: {:?}", r.line);
+        }
+        vcx.update(|_, cx| nova_shell::sidebar::set_requests(listed, cx));
+        vcx.run_until_parked();
+        let words = vcx.debug_bounds("sb-working-words").expect("the needs-you line");
+        vcx.simulate_click(words.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        for i in 0..2 {
+            let mut at = |part: &str| vcx.debug_bounds(Box::leak(format!("sb-inbox-{i}{part}").into_boxed_str())).unwrap_or_else(|| panic!("sb-inbox-{i}{part} is drawn"));
+            let (card, text, line, yes) = (at(""), at("-text"), at("-line"), at("-yes"));
+            assert!(line.left() >= card.left() && line.right() <= card.right(), "the number's line is inside the card: {line:?} in {card:?}");
+            assert!(line.left() == text.left() && line.right() <= text.right() + gpui::px(0.5), "and no wider than the ask above it: {line:?} vs {text:?}");
+            assert!(line.bottom() <= yes.top(), "above the answers: {line:?} vs {yes:?}");
+        }
+    }
+
     /// A friend's key asking to be a friend is
     /// settled, not listed; on a node it is answered yes. Another key under a friend's name still asks.
     #[test]

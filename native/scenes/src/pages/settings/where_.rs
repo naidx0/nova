@@ -2542,6 +2542,7 @@ mod devices_tests {
         click(cx, ADD);
         placed(cx);
         assert!(cx.debug_bounds("devices-add-accept").is_some(), "the sheet asks for the notice's yes");
+        assert!(cx.debug_bounds("devices-add-means:Linked computers can run Pilots on each other, on your plan.").is_some(), "and says first what linking a computer means");
         assert!(cx.debug_bounds("pair-code-field").is_none() && cx.debug_bounds("add-device").is_none(), "and offers no way to link before it");
         assert_eq!(starts.load(Ordering::SeqCst), 0, "nothing starts before the yes");
         click(cx, "devices-add-accept");
@@ -2739,7 +2740,8 @@ mod devices_tests {
         use super::super::people::{device_preview_words, device_requests};
         let ask = |request: &str, name: &str| DeviceJoin { request: request.into(), name: name.into(), pair_number: SAMPLE_NUMBER.into(), kind: Default::default(), at: None };
         let listed = device_requests(&[ask("r1", "Ana's MacBook Air")], &[ask("r2", "Studio")]);
-        let line = format!("Check that it shows {}", super::super::people::short(SAMPLE_NUMBER));
+        // The whole number, never its first two groups: the person compares it with the other screen.
+        let line = format!("It shows {SAMPLE_NUMBER}");
         assert_eq!(
             listed.iter().map(|r| (r.id.as_ref(), r.text.as_ref(), r.line.as_ref(), r.glyph)).collect::<Vec<_>>(),
             [("held:r2", "Studio is ready to link to this computer", line.as_str(), Some("monitor")), ("dev:r1", "Ana's MacBook Air wants to link to this computer", line.as_str(), Some("laptop"))]
