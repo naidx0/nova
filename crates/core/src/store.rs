@@ -1160,6 +1160,7 @@ fn init(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA)?;
     repair_search_mark(conn)?;
     conn.execute_batch(crate::memlayers::SCHEMA)?;
+    crate::memlayers::requests_upgrade(conn)?;
     conn.execute_batch(crate::memlayers::DREAM_SCHEMA)?;
     crate::memlayers::dream_migrate(conn)?;
     conn.execute_batch(BOTS_SCHEMA)?;

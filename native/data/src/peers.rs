@@ -984,6 +984,32 @@ pub fn dm_partner(p: &Peers, chat: &Chat) -> Option<String> {
     (!key.is_empty() && (named(&name) || named(&me))).then_some(key)
 }
 
+/// Delete a chat from the sidebar (`peer_delete_chat`): the host ends it for everyone, a member leaves it; it lists no
+/// more here. Its settled mark goes with it.
+pub fn delete_chat(app: &Api, p: &Peers, chat_id: &str) -> R<()> {
+    commands::peer_delete_chat(p, chat_id.into())?;
+    if let Ok(s) = app.store.lock() {
+        let _ = s.set_kv(&settled_key(chat_id), "");
+    }
+    Ok(())
+}
+
+fn settled_key(chat_id: &str) -> String {
+    format!("peer.{chat_id}.settled")
+}
+
+/// When the person settled peer chat `chat_id` (ms), kept in the app's store as a thread's is, so a
+/// settle survives the sidebar's rebuilds; `None` while it is not settled.
+pub fn settled_at(app: &Api, chat_id: &str) -> Option<i64> {
+    app.store.lock().ok()?.kv(&settled_key(chat_id)).ok().flatten().and_then(|v| v.parse().ok())
+}
+
+/// Settle peer chat `chat_id` at `at` (ms), or restore it (`None`).
+pub fn set_settled(app: &Api, chat_id: &str, at: Option<i64>) -> R<()> {
+    let s = app.store.lock().map_err(|_| "the store is busy".to_string())?;
+    s.set_kv(&settled_key(chat_id), &at.map(|a| a.to_string()).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
 fn seen_key(chat_id: &str) -> String {
     format!("peer.{chat_id}.seen")
 }
@@ -1012,12 +1038,25 @@ pub fn unread(app: &Api, db: &PeerDb, me: &str, chat_id: &str) -> Option<u32> {
     (n > 0).then_some(n as u32)
 }
 
-/// [`chats`] each with its [`unread`] count, all read on one open of the peer store.
-pub fn chats_with_unread(app: &Api, data_dir: &Path, p: &Peers) -> Vec<(Chat, Option<u32>)> {
+/// A chat's newest words for its sidebar line, as stored: the first line with words of its newest message
+/// or side thread, whoever wrote it. Reactions, files and items that are not JSON are passed over.
+pub fn last_said(db: &PeerDb, chat_id: &str) -> Option<String> {
+    let items = db.history(chat_id, LAST_SAID_ROWS).ok()?;
+    items.iter().rev().filter_map(|i| crate::json_from_str::<Value>(i).ok()).find_map(|m| {
+        let words = matches!(m["kind"].as_str(), Some("message" | "thread")) && m["msg"]["type"].as_str() != Some("reaction");
+        m["text"].as_str().filter(|_| words)?.lines().map(str::trim).find(|l| l.chars().any(char::is_alphanumeric)).map(str::to_string)
+    })
+}
+
+/// How many of a chat's newest history items [`last_said`] looks through for words.
+const LAST_SAID_ROWS: i64 = 50;
+
+/// [`chats`] each with its [`unread`] count and [`last_said`] line, all read on one open of the peer store.
+pub fn chats_with_unread(app: &Api, data_dir: &Path, p: &Peers) -> Vec<(Chat, Option<u32>, Option<String>)> {
     let path = data_dir.join("peers").join("peers.db");
     let Some(db) = path.is_file().then(|| PeerDb::open(&path).ok()).flatten() else { return Vec::new() };
     let me = p.with(|m| Ok(m.me().person_id.clone())).unwrap_or_default();
-    chat_rows(&db, p).into_iter().map(|c| (c.clone(), unread(app, &db, &me, &c.chat_id))).collect()
+    chat_rows(&db, p).into_iter().map(|c| (c.clone(), unread(app, &db, &me, &c.chat_id), last_said(&db, &c.chat_id))).collect()
 }
 
 /// The topics a people surface or peer thread re-reads on.
@@ -1071,6 +1110,21 @@ mod tests {
         assert!(mark_seen(&app, "c1", 307));
         assert_eq!(unread(&app, &db, "max", "c1"), None, "read up to the newest: None, not Some(0)");
         assert_eq!(unread(&app, &db, "max", "c2"), None, "a chat with nothing kept");
+    }
+
+    /// A chat with messages never reads "No messages yet": a peer chat's sidebar line is its newest words, whoever said
+    /// them; reactions, files and junk are passed over; a chat with none has no line.
+    #[test]
+    fn a_peer_chats_line_is_its_newest_words() {
+        let (_app, _root, mut db) = chat_with("said", 2);
+        assert_eq!(last_said(&db, "c1").as_deref(), Some("m2"));
+        add(&mut db, 3, "reaction", "ana");
+        add(&mut db, 4, "artifact", "bo");
+        db.write(|t| t.append_history("c1", &[(5, json!({ "kind": "message", "host_seq": 5, "from": "bo", "msg": { "type": "reaction" } }).to_string()), (6, "not json".into())])).unwrap();
+        assert_eq!(last_said(&db, "c1").as_deref(), Some("m2"), "a reaction, a file and junk are no words");
+        db.write(|t| t.append_history("c1", &[(7, json!({ "kind": "message", "host_seq": 7, "from": "ana", "text": "  \n**we can** brainstorm\nmore" }).to_string())])).unwrap();
+        assert_eq!(last_said(&db, "c1").as_deref(), Some("**we can** brainstorm"), "my own words count; the first line with words");
+        assert_eq!(last_said(&db, "c2"), None, "a chat with nothing kept has no line");
     }
 
     /// 1236: the count stops at [`UNREAD_CAP`] (the row reads "99+"), counted in one query.
