@@ -2538,7 +2538,8 @@ each name letters, digits, `-` and `_` (at most 64), unique, with a value; heade
 
 **Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's, and an agent's own entry in
 `providers` over `all_agents` (Tools' Connect and its switch set both; an agent the row has no entry for follows
-`all_agents`, and a row left on for exactly claude, codex and gemini by an older build counts as every agent); a delegated run (depth above 0) gets a
+`all_agents`). Once per store, where the app opens it (`connectors::flip_old_agents`, app_kv
+`connectors.all_agents_flipped`), a row an older build left on for exactly claude, codex and gemini gets `all_agents`; a delegated run (depth above 0) gets a
 connector only when `subagents` is on (the lean sub-agent profile loads no user connectors by default); a new connector is
 enabled for nobody (never auto-trusted).
 
