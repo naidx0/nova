@@ -47,6 +47,21 @@ pub trait Reacts: Sized + 'static {
     }
 }
 
+/// The reply buttons a hovered line offers: none, all the view has (Reply, Reply in thread, Send to, Copy, read from the
+/// view), or Reply in thread alone (a people chat's group line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replies {
+    Off,
+    All,
+    Thread,
+}
+
+impl From<bool> for Replies {
+    fn from(all: bool) -> Self {
+        if all { Replies::All } else { Replies::Off }
+    }
+}
+
 /// The message whose words were copied last, and when: its button shows a check for [`COPIED_MS`] (T3 Code).
 pub const COPIED_MS: u64 = nova_kit::motion::feedback::COPIED_HOLD.as_millis() as u64;
 thread_local! {
@@ -314,13 +329,15 @@ pub fn affordance<V: Reacts>(
     ix: usize,
     h: f32,
     left: bool,
-    reply: bool,
+    reply: impl Into<Replies>,
     react: bool,
     picker: Option<(&[SharedString], f32)>,
     view: &Entity<V>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    let replies = reply.into();
+    let reply = replies == Replies::All;
     let picker = picker.filter(|_| react);
     let open = picker.is_some();
     let h = if open { 1.0 } else { h };
@@ -386,7 +403,13 @@ pub fn affordance<V: Reacts>(
             .child(icon("corner-down-right", ACTION_GLYPH, mix(t.text3, t.text1, rh)))
     });
     // S1: Reply in thread opens the message's thread beside the conversation (Slack).
-    let thread_button = (reply && view.read(cx).threads()).then(|| {
+    // A view drawing its own lines (it is mid-update) says Thread itself: it cannot be read here.
+    let threads = match replies {
+        Replies::All => view.read(cx).threads(),
+        Replies::Thread => true,
+        Replies::Off => false,
+    };
+    let thread_button = threads.then(|| {
         let id = gpui::ElementId::Name(format!("thread-reply-{ix}").into());
         let hs = hover_state(id.clone(), window, cx);
         let th = hover_mix(&hs, window, cx);

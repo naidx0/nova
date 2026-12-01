@@ -57,6 +57,7 @@ mod walkr6_fl3_tests;
 mod walkr6_gb_tests;
 mod walkr6_at_tests;
 mod walkr6_rt_tests;
+mod chatpage_tests;
 mod walkr6_ct_tests;
 mod walkr6_cx_tests;
 mod walkr6_gb2_tests;
