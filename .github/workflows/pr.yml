@@ -1,5 +1,5 @@
-# The pull request check of the public repository: fmt, clippy and the tests of the root workspace on Linux, the script tests,
-# and the native app (GPUI, native/) built and tested on macOS. Public repositories run GitHub Actions free, so this runs on
+# The pull request check of the public repository: fmt and clippy of the root workspace on Linux, its tests on macOS, the
+# script tests, and the native app (GPUI, native/) built and tested on macOS. Public repositories run GitHub Actions free, so this runs on
 # every pull request and every push to main. Fake binaries only (tests/fixtures): no real CLI, account or network in tests.
 # The heavier runs stay manual: ci.yml (the nightly suite), ci-linux.yml and native-macos.yml (the app bundle).
 name: pr
@@ -21,32 +21,41 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  rust:
-    name: rust (fmt, clippy, tests)
+  lint:
+    name: fmt and clippy (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: System libraries (dbus for the keyring, ALSA for the sound cue, a Secret Service for the tests)
+      - name: System libraries (dbus for the keyring, ALSA for the sound cue)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config gnome-keyring
+          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The browser tests start Chrome, whose sandbox needs unprivileged user namespaces (Ubuntu 24.04 restricts them through
-      # AppArmor); the keyring tests need a Secret Service, so they run in a D-Bus session with an unlocked gnome-keyring.
+
+  # The root workspace's tests run on macOS, where the app ships and the private gate runs them. On Linux eight of them
+  # (warm sessions, a CPU-timing and a memory-peak test) are red: the nightly's Linux job keeps that visible.
+  rust:
+    name: cargo test (macOS)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      # nextest, as the private gate runs them: a process per test, and .config/nextest.toml's whole-runner tests.
       - name: cargo test
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          dbus-run-session -- sh -c 'printf "" | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo test --workspace --locked --no-fail-fast'
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
   scripts:
     name: script tests
@@ -75,17 +84,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: build
         run: cargo build --locked --manifest-path native/Cargo.toml
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      # A process per test (native/.config/nextest.toml): the motion tests read one clock and fail when threads share it.
       - name: tests (no GPU)
-        run: cargo test --locked --manifest-path native/Cargo.toml --no-fail-fast
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
 
   # The one check to require in branch protection: green when every job above is.
   checks:
     name: checks
     if: always()
-    needs: [rust, scripts, native]
+    needs: [lint, rust, scripts, native]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

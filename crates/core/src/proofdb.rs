@@ -838,10 +838,10 @@ mod tests {
                 .s
                 .record_event_id(self.t, self.agent, "d1", &ev)
                 .unwrap();
-            // The app hides this computer's folders with the peers scrubber; the home folder here is C:\Users\dev.
+            // The app hides this computer's folders with the peers scrubber; the home folder here is C:\Users\sam.
             if let Some(r) = id.and_then(|m| {
                 StepRecord::of(self.t, m, self.agent, self.model, &ev, |o| {
-                    o.replace("C:\\Users\\dev", "~")
+                    o.replace("C:\\Users\\sam", "~")
                 })
             }) {
                 self.s.add_step_proof(&r).unwrap();
@@ -923,9 +923,9 @@ mod tests {
         }
     }
 
-    const FAIL_OUT: &str = "   Compiling clamp v0.1.0 (C:\\Users\\dev\\code\\clamp)\n    Finished test profile in 3.91s\n     Running unittests src\\lib.rs\n\nrunning 2 tests\ntest tests::inside ... ok\ntest tests::above_upper ... FAILED\n\nfailures:\n\n---- tests::above_upper stdout ----\nassertion `left == right` failed\n  left: 0\n right: 3\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n";
-    const PASS_OUT: &str = "   Compiling clamp v0.1.0 (C:\\Users\\dev\\code\\clamp)\n    Finished test profile in 3.47s\n     Running unittests src\\lib.rs\n\nrunning 3 tests\ntest tests::inside ... ok\ntest tests::above_upper ... ok\ntest tests::below_lower ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
-    const CLIPPY_OUT: &str = "    Checking clamp v0.1.0 (C:\\Users\\dev\\code\\clamp)\n    Finished dev profile in 8.84s\n";
+    const FAIL_OUT: &str = "   Compiling clamp v0.1.0 (C:\\Users\\sam\\code\\clamp)\n    Finished test profile in 3.91s\n     Running unittests src\\lib.rs\n\nrunning 2 tests\ntest tests::inside ... ok\ntest tests::above_upper ... FAILED\n\nfailures:\n\n---- tests::above_upper stdout ----\nassertion `left == right` failed\n  left: 0\n right: 3\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n";
+    const PASS_OUT: &str = "   Compiling clamp v0.1.0 (C:\\Users\\sam\\code\\clamp)\n    Finished test profile in 3.47s\n     Running unittests src\\lib.rs\n\nrunning 3 tests\ntest tests::inside ... ok\ntest tests::above_upper ... ok\ntest tests::below_lower ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    const CLIPPY_OUT: &str = "    Checking clamp v0.1.0 (C:\\Users\\sam\\code\\clamp)\n    Finished dev profile in 8.84s\n";
 
     /// The stories the Trace page shows (tests/fixtures/trace-fixture.json), recorded as the app
     /// records a run and read back through the store: what the page draws is what these commands return. A lead fixes a
@@ -1097,7 +1097,7 @@ mod tests {
         assert_eq!(row("f:CHANGELOG.md"), ("unverified", 1, 2));
         assert_eq!(row("f:src/limits.rs"), ("failed", 3, 4));
         assert!(
-            !json.contains("C:\\\\Users\\\\dev"),
+            !json.contains("C:\\\\Users\\\\sam"),
             "the kept outputs are scrubbed"
         );
         let path = concat!(

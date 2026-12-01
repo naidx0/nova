@@ -49,5 +49,9 @@ jobs:
           name: Nova-aarch64-apple-darwin
           path: dist-native/Nova-aarch64-apple-darwin.zip
       # Last, so a failing test still leaves the app to download; the job turns red either way.
+      - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
+        with:
+          tool: cargo-nextest
+      # A process per test (native/.config/nextest.toml): the motion tests read one clock and fail when threads share it.
       - name: Native tests (no GPU)
-        run: cargo test --locked --manifest-path native/Cargo.toml
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast

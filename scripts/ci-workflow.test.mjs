@@ -150,6 +150,10 @@ test("native-macos.yml checks and zips the app bundle_macos.py makes", () => {
   const named = [...text.matchAll(/dist-native\/([\w.-]+\.app)\b/g)].map((m) => m[1]);
   assert.ok(named.length >= 3, "the bundle step reads the app");
   for (const n of named) assert.equal(n, app, `native-macos.yml reads dist-native/${n}, bundle_macos.py writes ${app}`);
+  // cargo test runs the native tests as threads of one process; the motion tests then share a clock and 50 of them went red.
+  const tests = load(wfPath("native-macos.yml")).jobs.app.steps.map((s) => s.run ?? "").join("\n");
+  assert.match(tests, /cargo nextest run --locked --manifest-path native\/Cargo\.toml/);
+  assert.doesNotMatch(tests, /cargo test [^\n]*native\/Cargo\.toml/);
 });
 
 test("the public pull request check: on every pull request and push to main, fmt, clippy, tests, scripts and the native app, one required job", () => {
@@ -160,13 +164,14 @@ test("the public pull request check: on every pull request and push to main, fmt
   assert.deepEqual(doc.on.push.branches, ["main"]);
   assert.deepEqual(doc.permissions, { contents: "read" });
   const run = (job) => doc.jobs[job].steps.map((s) => s.run ?? "").join("\n");
-  assert.match(run("rust"), /cargo fmt --all -- --check/);
-  assert.match(run("rust"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
-  assert.match(run("rust"), /cargo test --workspace --locked/);
-  assert.match(run("rust"), /libdbus-1-dev/, "keyring's dbus headers, or clippy cannot build on Linux");
+  assert.match(run("lint"), /cargo fmt --all -- --check/);
+  assert.match(run("lint"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
+  assert.match(run("lint"), /libdbus-1-dev/, "keyring's dbus headers, or clippy cannot build on Linux");
+  assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test, as the private gate runs them");
   assert.match(run("scripts"), /node --test scripts\/\*\.test\.mjs/); assert.match(run("scripts"), /pyyaml/);
-  assert.match(run("native"), /--manifest-path native\/Cargo\.toml/);
-  for (const job of ["rust", "native"]) assert.ok(doc.jobs[job].steps.some((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")), `${job} caches with rust-cache`);
+  assert.match(run("native"), /cargo build --locked --manifest-path native\/Cargo\.toml/);
+  assert.match(run("native"), /cargo nextest run --locked --manifest-path native\/Cargo\.toml/, "the motion tests need a process each");
+  for (const job of ["lint", "rust", "native"]) assert.ok(doc.jobs[job].steps.some((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")), `${job} caches with rust-cache`);
   const others = Object.keys(doc.jobs).filter((j) => j !== "checks");
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), others.sort(), "the required job waits on every other job");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, not skipped");

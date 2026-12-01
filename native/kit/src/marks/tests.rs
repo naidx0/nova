@@ -683,7 +683,7 @@ fn palette_is_vibrant() {
 
 #[test]
 fn initials_read_like_names() {
-    assert_eq!(initials("Sam Doe"), "MN");
+    assert_eq!(initials("Sam Doe"), "SD");
     assert_eq!(initials("Priya Shah"), "PS");
     assert_eq!(initials("Jordan"), "JO");
     assert_eq!(initials("jordan.lee@example.com"), "JL");
