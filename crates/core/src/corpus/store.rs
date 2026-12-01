@@ -354,6 +354,8 @@ mod tests {
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         });
+        // The put must wait out its busy timeout, as crates/core/tests/fold_lock.rs does for the fold.
+        // wait: a real SQLite write lock, held by another connection while the put reads and then wants to write.
         std::thread::sleep(std::time::Duration::from_millis(300));
         other.execute_batch("COMMIT").unwrap();
         put.join()
