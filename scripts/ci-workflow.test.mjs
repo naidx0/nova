@@ -107,7 +107,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(run("lint"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
   assert.match(run("lint"), /libdbus-1-dev/, "the keyring's dbus headers, or clippy cannot build on Linux");
   assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
-  assert.match(runner("rust"), /macos/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
+  // Changed contract. Max, Dec 1 2026: "making sure our checks are five, seven minutes max... especially for people who want
+  // to also contribute". The account runs 5 macOS jobs at once and 20 Linux ones, and pull requests queued for macOS: the root
+  // workspace's tests run on Linux, split over runners; macOS runs only the app, which ships there.
+  assert.match(runner("rust"), /ubuntu/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
+  assert.match(run("rust"), /--partition count:\$\{\{ matrix\.part \}\}\//, "the root tests split over runners");
+  assert.ok(!job("macos").strategy, "the macOS app is one job: macOS runners are the scarce ones");
   for (const [j, re] of [["macos", /macos/], ["windows", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));

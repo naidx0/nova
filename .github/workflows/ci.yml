@@ -68,19 +68,22 @@ jobs:
       - name: node --test scripts
         run: node --test 'scripts/*.test.mjs'
 
-  # The root workspace's tests run on macOS, where the app ships. On a Linux runner six of them (group-chat hub asks, usage
-  # spend, delegate failover, a memory peak) are red: Linux is not a platform the app ships on yet.
+  # The root workspace's tests run on Linux: the account runs 20 Linux jobs at once and only 5 macOS ones, and every pull
+  # request queues for macOS. Three runners, each building from the same cache and running a third (nextest --partition).
   rust:
-    name: cargo test (macOS, ${{ matrix.part }}/2)
-    runs-on: macos-15
+    name: cargo test (Linux, ${{ matrix.part }}/3)
+    runs-on: ubuntu-latest
     timeout-minutes: 25
-    # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: System libraries (dbus for the keyring, ALSA for the sound cue)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -108,9 +111,9 @@ jobs:
           node scripts/ci-mtimes.mjs stamp target
       # A process per test, and .config/nextest.toml's tests that take the whole runner.
       - name: cargo test
-        run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/2
+        run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3
       # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
-      # Both halves build the same target: the first saves it.
+      # All three parts build the same target: the first saves it.
       - name: save the target dir
         if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -119,14 +122,9 @@ jobs:
           key: ${{ steps.target.outputs.cache-primary-key }}
 
   macos:
-    name: native app (macOS, ${{ matrix.part }}/2)
+    name: native app (macOS)
     runs-on: macos-15
     timeout-minutes: 25
-    # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -174,11 +172,10 @@ jobs:
           test "$(defaults read com.apple.universalaccess reduceMotion)" = 0
       # A process per test (native/.config/nextest.toml): the motion tests read one clock.
       - name: tests (no GPU)
-        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast --partition count:${{ matrix.part }}/2
+        run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
       # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
-      # Both halves build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: native/target
