@@ -148,6 +148,86 @@ pub struct RunShow {
     pub reason: String,
     /// The model the run reported (`session` events); "" before it says — never guessed.
     pub model: String,
+    /// When this machine first heard of the run and when its stream closed: its track says how long it worked.
+    pub started: Option<std::time::Instant>,
+    pub ended: Option<std::time::Instant>,
+}
+
+/// What a people chat's agent runs have open on their tracks (the Assistant's track keeps the same on its view).
+#[derive(Clone, Debug, Default)]
+pub struct TrackOpenState {
+    pub runs: HashSet<usize>,
+    pub folds: HashSet<(usize, usize)>,
+    pub shut: HashSet<(usize, usize)>,
+    pub commands: HashSet<(usize, usize)>,
+}
+
+impl TrackOpenState {
+    /// The track the chat's runs draw with: it answers from this state as it stood when the chat drew (the chat is
+    /// being drawn, so the view cannot be read then), and a press changes the view's own.
+    fn track(&self, view: gpui::WeakEntity<PeerView>) -> super::items::Track {
+        use super::items::{TrackAct, TrackOpen};
+        let now = self.clone();
+        super::items::Track {
+            is: std::rc::Rc::new(move |q, _| match q {
+                TrackOpen::Fold(ix, from) => now.folds.contains(&(ix, from)),
+                TrackOpen::Shut(ix, from) => now.shut.contains(&(ix, from)),
+                TrackOpen::Command(ix, k) => now.commands.contains(&(ix, k)),
+            }),
+            act: std::rc::Rc::new(move |a, _, cx| {
+                view.update(cx, |v, cx| {
+                    let flip = |set: &mut HashSet<(usize, usize)>, key| {
+                        if !set.remove(&key) {
+                            set.insert(key);
+                        }
+                    };
+                    match a {
+                        TrackAct::Run(ix) => {
+                            if !v.track.runs.remove(&ix) {
+                                v.track.runs.insert(ix);
+                            }
+                        }
+                        TrackAct::Fold(ix, from, open) => {
+                            if open {
+                                v.track.folds.insert((ix, from));
+                                v.track.shut.remove(&(ix, from));
+                            } else {
+                                v.track.folds.remove(&(ix, from));
+                                v.track.shut.insert((ix, from));
+                            }
+                        }
+                        TrackAct::Command(ix, k) => flip(&mut v.track.commands, (ix, k)),
+                        // A run on another machine names files and threads that are not here to open.
+                        TrackAct::Open(_) => {}
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }),
+        }
+    }
+}
+
+/// How long a run has worked, as its track says it ("14s", "1m 15s"): from its first batch here to its stream's end,
+/// or to now while it runs.
+pub fn run_duration(r: &RunShow) -> String {
+    let secs = r.started.map_or(0, |at| r.ended.unwrap_or_else(std::time::Instant::now).saturating_duration_since(at).as_secs());
+    super::items::worked_for(secs as u32)
+}
+
+/// A run's call line's glyph on its track, by the verb it starts with, as the Assistant's steps wear them.
+pub fn step_glyph(line: &str) -> &'static str {
+    let verb = line.split_whitespace().next().unwrap_or_default().to_lowercase();
+    super::real::glyph(match verb.as_str() {
+        "opened" if line.contains("://") => "web",
+        "read" | "opened" => "read",
+        "ran" => "term",
+        "searched" | "search" | "grep" | "found" => "search",
+        "edited" | "wrote" | "created" | "changed" => "edit",
+        "fetched" | "browsed" => "web",
+        "thought" => "think",
+        _ => "tool",
+    })
 }
 
 /// The card's line when a remote run's stream refused events mid-run: the first line of the message the runner's
@@ -157,8 +237,9 @@ const STREAM_BROKE: &str = "Some of this run's events could not reach the chat."
 /// One `peer://stream` (`reset` false) or `peer://stream_reset` (true: the events replace the run's) payload folded in.
 pub fn fold_stream(run: &mut RunShow, p: &Value, reset: bool) {
     if reset {
-        *run = RunShow { local: run.local, ..Default::default() };
+        *run = RunShow { local: run.local, started: run.started, ..Default::default() };
     }
+    run.started.get_or_insert_with(std::time::Instant::now);
     if let Some(agent) = p["agent"].as_str().filter(|a| !a.is_empty()) {
         run.agent = agent.into();
     }
@@ -213,6 +294,9 @@ pub fn fold_stream(run: &mut RunShow, p: &Value, reset: bool) {
         run.errors.push(STREAM_BROKE.into());
     }
     run.terminal |= p["terminal"].as_bool().unwrap_or(false);
+    if run.terminal && run.ended.is_none() {
+        run.ended = Some(std::time::Instant::now());
+    }
 }
 
 /// The card's one-word state: what the run is doing now, or how it ended.
@@ -604,6 +688,25 @@ pub fn member_name(m: &Member) -> String {
     m.name.clone()
 }
 
+/// What a mention chip says for the name a line matched (a member's own word or their display name).
+pub fn mention_shown(members: &[Member], name: &str) -> String {
+    members.iter().find(|m| m.name.eq_ignore_ascii_case(name) || member_name(m).eq_ignore_ascii_case(name)).map_or_else(|| name.to_string(), member_name)
+}
+
+/// The entry each finished run answered with: its agent's first line after the prompt that called it (the run id's
+/// middle part is that prompt's seq). Its card is drawn over that line, so an agent's reply reads header, work, answer.
+pub fn run_answers(runs: &[(String, RunShow)], entries: &[Entry], members: &[Member]) -> HashMap<usize, usize> {
+    let mut out = HashMap::new();
+    for (ri, (rid, r)) in runs.iter().enumerate().filter(|(_, (_, r))| r.terminal) {
+        let Some(seq) = rid.split('-').nth(1).and_then(|n| n.parse::<i64>().ok()) else { continue };
+        let Some(agent) = members.iter().find(|m| m.kind == "agent" && (m.id == r.agent || m.agent == r.agent || m.name == r.agent)) else { continue };
+        if let Some(ei) = entries.iter().position(|e| matches!(e, Entry::Message { from, host_seq, .. } if *from == agent.id && *host_seq > seq)) {
+            out.entry(ei).or_insert(ri);
+        }
+    }
+    out
+}
+
 /// What the chat calls the agent a run, card or held prompt names by `id` (its member id, provider or name): the
 /// member's display name, as its messages are signed, so one chat never says "codex" on one line and "Codex" on the
 /// next. An agent not on the roster yet reads by its provider's name; an unknown id stays as it is.
@@ -747,6 +850,8 @@ pub struct PeerView {
     _opened: gpui::Subscription,
     /// The person's lately used emoji — they lead the picker (the dm picker's recent row).
     recent_reactions: Vec<SharedString>,
+    /// Each agent run's track: runs opened by a press, and folds, groups and commands opened in them, by run index.
+    pub track: TrackOpenState,
     /// The chat's box: the kit's one chat box (Nov 27 walk), its + the file dialog and its send this chat's.
     pub(super) field: Entity<Composer>,
     _box_sub: gpui::Subscription,
@@ -883,7 +988,7 @@ impl PeerView {
             TextAreaEvent::Escape => this.close_search(cx),
             _ => this.run_search(cx),
         });
-        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
+        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), track: TrackOpenState::default(), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
             v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ..Default::default() };
@@ -1001,7 +1106,7 @@ impl PeerView {
         let mut row = nova_kit::typeface::styled(role, t.text1).flex_initial().min_w_0().flex().flex_wrap().items_center();
         for s in &spans {
             match s {
-                Span::Mention { name, .. } => row = row.child(super::refs::mention_chip(i, name, t)),
+                Span::Mention { name, .. } => row = row.child(super::refs::mention_chip(i, &mention_shown(&self.members, name).into(), t)),
                 Span::Text(x) => {
                     for (li, line) in x.split('\n').enumerate() {
                         if li > 0 {
@@ -1493,6 +1598,83 @@ impl PeerView {
     }
 
     /// Who `from` reads as (a member id to its name).
+    /// One agent run as a line in the chat: its logo in the gutter, a header (name, model, owner chip, state, who
+    /// called it), its work folded on the Assistant's track and, while it runs, the words it streams.
+    fn run_card(&self, i: usize, apart: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = cx.theme().clone();
+        let (rid, r) = (&self.runs[i].0, &self.runs[i].1);
+            let member = self.members.iter().find(|m| m.kind == "agent" && (m.id == r.agent || m.agent == r.agent || m.name == r.agent));
+            let (name, agent) = (agent_name(&self.members, &r.agent), member.map_or_else(|| r.agent.clone(), |m| m.agent.clone()));
+            // The run reads as a line in the thread like a person's post (owner, Nov 16 2026, the
+            // shared-channel look): provider logo in the avatar gutter, name with its model and the
+            // owner chip, the caller's line and the run's steps as its body — no card around it.
+            let logo = nova_kit::logos::logo(&agent, 18., &t)
+                .map(|l| div().flex_none().size(u(18.)).child(l).into_any_element())
+                .unwrap_or_else(|| crate::chat::items::mark_on(crate::real::agent_mark(&agent), 18., t.bg, &t));
+            let owner_chip = member
+                .filter(|m| m.owner_chip)
+                .map(|m| {
+                    let owner = m.owner_name.clone();
+                    div()
+                        .id(gpui::ElementId::Name(format!("peer-run-owner-{i}").into()))
+                        .debug_selector(move || format!("peer-run-owner-{i}"))
+                        .tooltip(nova_kit::overlays::Tooltip::text(format!("owned by {owner}")))
+                        .child(nova_kit::marks::paint::person_disc(crate::chat::add::initials(&m.owner_name), crate::people::fill(self.members.iter().find(|o| o.id == m.owner).map_or(m.owner_name.as_str(), crate::people::member_key)), 14., format!("peer-run-owner-mark-{i}")))
+                });
+            let called = called_by(rid, member, &self.members);
+            let state = run_state(r);
+            // The run's last calls fold into one quiet line (r5: the stacked captions packed too
+            // tight to read as a message).
+            // The run's calls fold under one working line, the Assistant's own track; its words stand below it.
+            let steps: Vec<super::data::Step> = r.steps.iter().map(|line| super::data::Step { glyph: step_glyph(line), text: line.clone().into(), meta: None, running: false, failed: false, opens: None, call: None }).collect();
+            let work = (!steps.is_empty()).then(|| {
+                let track = self.track.track(cx.weak_entity());
+                super::items::work_row(i, &run_duration(r).into(), &steps, !self.track.runs.contains(&i), false, !r.terminal, &track, window, cx)
+            });
+                div()
+                    .when(apart, |d| d.mt(u(super::items::TURN_GAP)))
+                    .debug_selector(move || format!("peer-run-{i}"))
+                    .w_full()
+                    .flex()
+                    .gap(u(10.))
+                    .child(div().w(u(24.)).flex().justify_center().child(logo))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
+                            .gap(u(sp_2))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(u(6.))
+                                    .child(label(name, Role::NAME, t.text1))
+                                    .children((!r.model.is_empty()).then(|| {
+                                        label(r.model.clone(), Role::META, t.text3)
+                                            .debug_selector(move || format!("peer-run-model-{i}"))
+                                            .into_any_element()
+                                    }))
+                                    .children(owner_chip)
+                                    .child(label(state, Role::META, t.text3))
+                                    // Who called it is a quiet word on the header, not a line between it and the work.
+                                    .children(called.map(|who| {
+                                        label(format!("called by {who}"), Role::META, t.text3)
+                                            .debug_selector(move || format!("peer-run-called-{i}"))
+                                            .into_any_element()
+                                    })),
+                            )
+                            .children(work)
+                            // A reply that is only a reaction marker lands as a pill on the line it answered (the same
+                            // path as a DM's), never as the marker's raw text on the row.
+                            .when(!r.terminal && !r.text.is_empty() && nova_data::sequence_core::groupchat::reaction_of(&r.text).is_none(), |d| d.child(label(r.text.clone(), Role::BODY, t.text1).debug_selector(move || format!("peer-run-text-{i}"))))
+                            .children(r.errors.iter().map(|e| label(e.clone(), Role::META, t.bad_text)))
+                            .when(!r.reason.is_empty() && r.outcome != "finished", |d| d.child(label(r.reason.clone(), Role::META, t.text3))),
+                    )
+            .into_any_element()
+    }
+
     fn name_of(&self, from: &str) -> SharedString {
         self.members
             .iter()
@@ -1833,6 +2015,7 @@ impl Render for PeerView {
             lines.get(usize::try_from(at).ok()?)?.1
         };
         let last_line = lines.last().map(|(k, _)| *k);
+        let answers = run_answers(&self.runs, &self.entries, &self.members);
         let mut first = true;
         for (i, e) in shown.iter().enumerate() {
             if matches!(e, Entry::Reaction { .. }) || attached.contains(&i) {
@@ -1846,7 +2029,7 @@ impl Render for PeerView {
             let picker = (self.reacting == Some(i) || leaving.is_some()).then(|| (self.recent_reactions.clone(), leaving.unwrap_or(1.0)));
             let row = match e {
                 Entry::Message { from, text, at, .. } if bubbles => {
-                    let said = Said { mine: from == me_id, head: near(i, -1) != Some(from.as_str()), tail: near(i, 1) != Some(from.as_str()), last: last_line == Some(i) };
+                    let said = Said { mine: from == me_id, head: near(i, -1) != Some(from.as_str()) && !answers.contains_key(&i), tail: near(i, 1) != Some(from.as_str()), last: last_line == Some(i) };
                     let who = self.name_of(from);
                     let member = self.members.iter().find(|m| m.id == *from);
                     let rid = gpui::ElementId::Name(format!("peer-msg-row-{i}").into());
@@ -2021,6 +2204,9 @@ impl Render for PeerView {
             };
             first = false;
             let row = if self.jump == Some(e.host_seq()) { div().relative().debug_selector(|| "peer-jump".into()).child(row).child(self.jump_slot.probe()).into_any_element() } else { row };
+            if let Some(&ri) = answers.get(&i) {
+                list = list.child(self.run_card(ri, bubbles, window, cx));
+            }
             list = list.child(row);
         }
 
@@ -2083,74 +2269,9 @@ impl Render for PeerView {
 
         // Live runs (`peer://stream`): a card per run the chat can see, folded to its state, its last calls and its
         // streamed text; the answer it ends with lands as the agent's own message in the list above.
-        for (i, (rid, r)) in self.runs.iter().enumerate() {
-            let member = self.members.iter().find(|m| m.kind == "agent" && (m.id == r.agent || m.agent == r.agent || m.name == r.agent));
-            let (name, agent) = (agent_name(&self.members, &r.agent), member.map_or_else(|| r.agent.clone(), |m| m.agent.clone()));
-            // The run reads as a line in the thread like a person's post (owner, Nov 16 2026, the
-            // shared-channel look): provider logo in the avatar gutter, name with its model and the
-            // owner chip, the caller's line and the run's steps as its body — no card around it.
-            let logo = nova_kit::logos::logo(&agent, 18., &t)
-                .map(|l| div().flex_none().size(u(18.)).child(l).into_any_element())
-                .unwrap_or_else(|| crate::chat::items::mark_on(crate::real::agent_mark(&agent), 18., t.bg, &t));
-            let owner_chip = member
-                .filter(|m| m.owner_chip)
-                .map(|m| {
-                    let owner = m.owner_name.clone();
-                    div()
-                        .id(gpui::ElementId::Name(format!("peer-run-owner-{i}").into()))
-                        .debug_selector(move || format!("peer-run-owner-{i}"))
-                        .tooltip(nova_kit::overlays::Tooltip::text(format!("owned by {owner}")))
-                        .child(nova_kit::marks::paint::person_disc(crate::chat::add::initials(&m.owner_name), crate::people::fill(self.members.iter().find(|o| o.id == m.owner).map_or(m.owner_name.as_str(), crate::people::member_key)), 14., format!("peer-run-owner-mark-{i}")))
-                });
-            let called = called_by(rid, member, &self.members);
-            let state = run_state(r);
-            // The run's last calls fold into one quiet line (r5: the stacked captions packed too
-            // tight to read as a message).
-            let steps = r.steps.iter().rev().take(4).rev().cloned().collect::<Vec<_>>().join(", ");
+        for i in (0..self.runs.len()).filter(|i| !answers.values().any(|r| r == i)) {
             let apart = bubbles && !std::mem::take(&mut first);
-            list = list.child(
-                div()
-                    .when(apart, |d| d.mt(u(super::items::TURN_GAP)))
-                    .debug_selector(move || format!("peer-run-{i}"))
-                    .w_full()
-                    .flex()
-                    .gap(u(10.))
-                    .child(div().w(u(24.)).flex().justify_center().child(logo))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
-                            .gap(u(sp_2))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(u(6.))
-                                    .child(label(name, Role::NAME, t.text1))
-                                    .children((!r.model.is_empty()).then(|| {
-                                        label(r.model.clone(), Role::META, t.text3)
-                                            .debug_selector(move || format!("peer-run-model-{i}"))
-                                            .into_any_element()
-                                    }))
-                                    .children(owner_chip)
-                                    .child(label(state, Role::META, t.text3))
-                                    // Who called it is a quiet word on the header, not a line between it and the work.
-                                    .children(called.map(|who| {
-                                        label(format!("called by {who}"), Role::META, t.text3)
-                                            .debug_selector(move || format!("peer-run-called-{i}"))
-                                            .into_any_element()
-                                    })),
-                            )
-                            .children((!steps.is_empty()).then(|| label(steps, Role::META, t.text3).into_any_element()))
-                            // A reply that is only a reaction marker lands as a pill on the line it answered (the same
-                            // path as a DM's), never as the marker's raw text on the row.
-                            .when(!r.terminal && !r.text.is_empty() && nova_data::sequence_core::groupchat::reaction_of(&r.text).is_none(), |d| d.child(label(r.text.clone(), Role::BODY, t.text1)))
-                            .children(r.errors.iter().map(|e| label(e.clone(), Role::META, t.bad_text)))
-                            .when(!r.reason.is_empty() && r.outcome != "finished", |d| d.child(label(r.reason.clone(), Role::META, t.text3))),
-                    ),
-            );
+            list = list.child(self.run_card(i, apart, window, cx));
         }
 
         // Prompts held for this person's yes (the host's "Run on my plan" cards).
@@ -2407,6 +2528,24 @@ pub fn call_card_fixture() -> Staged {
         refusals: vec![],
         ..Default::default()
     }
+}
+
+/// Scene `peer-shared-hosted`: a shared chat hosted here where people call agents as a Slack thread reads. A question
+/// and its short answer, then a second agent at work on its track, called by someone who does not own it.
+pub fn agent_call_fixture() -> Staged {
+    let mut s = call_card_fixture();
+    s.title = "Upload limit";
+    s.role = "host";
+    s.entries = vec![
+        Entry::Message { host_seq: 4, from: "ana".into(), text: "@Codex why do uploads over 2 MB fail?".into(), msg: "prompt".into(), at: 0 },
+        Entry::Message { host_seq: 5, from: "codex".into(), text: "The upload handler reads the body into one 2 MB buffer and drops the rest. Streaming it to disk fixes it; the change is in upload.rs.".into(), msg: "text".into(), at: 0 },
+        Entry::Message { host_seq: 6, from: "bo".into(), text: "@Claude does the help page still say 2 MB?".into(), msg: "prompt".into(), at: 0 },
+    ];
+    s.runs = vec![(
+        "bb00bb00-6-claude".into(),
+        RunShow { agent: "claude".into(), steps: vec!["Read docs/help/uploads.md".into(), "Searched for 2 MB".into()], text: "Yes, in two places: the limits table and the FAQ.".into(), ..Default::default() },
+    )];
+    s
 }
 
 /// Scene `peer-contacts`: the chat hosted here, with one friend invited and not in yet, and two more who can be.
@@ -3133,11 +3272,13 @@ mod tests {
             let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             cx.run_until_parked();
             cx.update(|w, cx| w.draw(cx).clear(cx));
-            let bubble = cx.debug_bounds("peer-bubble-2").expect("the last bubble");
-            let run0 = cx.debug_bounds("peer-run-0").expect("the first run");
-            let run1 = cx.debug_bounds("peer-run-1").expect("the second run");
+            // Contract change: a finished run's card leads its answer (run 1 over bubble 2), so it keeps the gap from the
+            // bubble above it; the live run stays at the foot, under the last bubble.
+            let (above, last) = (cx.debug_bounds("peer-bubble-1").expect("Bo's bubble"), cx.debug_bounds("peer-bubble-2").expect("the last bubble"));
+            let run0 = cx.debug_bounds("peer-run-0").expect("the live run");
+            let run1 = cx.debug_bounds("peer-run-1").expect("the finished run");
             let want = crate::chat::items::TURN_GAP;
-            for (what, gap) in [("under the last bubble", f32::from(run0.top() - bubble.bottom())), ("between runs", f32::from(run1.top() - run0.bottom()))] {
+            for (what, gap) in [("under the last bubble", f32::from(run0.top() - last.bottom())), ("a finished run's card under the bubble before it", f32::from(run1.top() - above.bottom()))] {
                 assert!(gap >= want - 0.5, "{what}: {gap}, want at least {want}");
             }
         }
@@ -3394,6 +3535,40 @@ mod tests {
             assert!(!b("peer-run-called-1"), "Ana called her own bot: no called-by line");
             assert!(!b("peer-run-owner-1"), "the chat owner's own bot carries no chip");
             assert!(!b("peer-run-model-1"), "a run that reported no model shows none");
+        }
+
+        /// An agent's reply in a people chat draws its work as the Assistant's track does: its calls fold under one
+        /// working line ("Working for", "Worked for"), shut until pressed, with the words it streams below the line
+        /// (they were one comma-joined caption over the answer).
+        #[gpui::test]
+        fn an_agent_reply_folds_its_steps_under_the_worked_for_track(cx: &mut TestAppContext) {
+            init(cx);
+            let mut s = call_card_fixture();
+            s.runs[1].1.steps = vec!["Read docs/notes.md".into()];
+            super::stage(s);
+            let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let line = cx.debug_bounds("work-row-0").expect("the live run's working line");
+            assert!(cx.debug_bounds("step-row-0-0").is_none(), "its steps start folded");
+            let words = cx.debug_bounds("peer-run-text-0").expect("the words it streams");
+            assert!(words.top() >= line.bottom(), "the words stand below the line: {words:?} {line:?}");
+            assert!(cx.debug_bounds("work-row-1").is_some(), "the finished run keeps its Worked for line");
+            cx.simulate_click(line.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("step-row-0-0").is_some() && cx.debug_bounds("step-row-0-1").is_some(), "a press opens its steps, one row each");
+        }
+
+        #[test]
+        fn a_finished_run_says_how_long_it_worked() {
+            let t0 = std::time::Instant::now();
+            let r = RunShow { started: Some(t0), ended: Some(t0 + std::time::Duration::from_secs(75)), terminal: true, outcome: "finished".into(), ..Default::default() };
+            assert_eq!(run_duration(&r), "1m 15s");
+            assert_eq!(step_glyph("Read src/parser.rs"), "file");
+            assert_eq!(step_glyph("Ran cargo test"), "play");
+            assert_eq!(step_glyph("Searched for TODO"), "search");
+            assert_eq!(step_glyph("Called a tool"), "wrench");
         }
 
         /// Multiplayer: a member reads a shared thread here, so its lines are selectable like a thread's. The quote
@@ -4804,7 +4979,8 @@ mod tests {
             let (_view, vcx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             vcx.run_until_parked();
             vcx.update(|window, cx| window.draw(cx).clear(cx));
-            assert!(inside(vcx, "mention-chip-2-Claude", "peer-bubble-2"), "the mention in its bubble");
+            // Contract change: the chip names the member as the chat does everywhere ("Claude Code", not "Claude").
+            assert!(inside(vcx, "mention-chip-2-Claude Code", "peer-bubble-2"), "the mention in its bubble");
             assert!(vcx.debug_bounds("mention-chip-0-Priya").is_none() && vcx.debug_bounds("peer-bubble-0").is_some(), "control: a line naming no one");
             // A shared thread's chat draws rows, not bubbles: its mentions read the same.
             super::stage(super::call_card_fixture());

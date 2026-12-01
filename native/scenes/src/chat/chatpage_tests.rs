@@ -313,3 +313,33 @@ fn called_by_sits_on_the_runs_header_line(cx: &mut TestAppContext) {
     assert!(called.center().y > model.top() && called.center().y < model.bottom(), "on the header's line: {called:?} beside {model:?}");
     assert!(called.left() > model.right(), "after the model: {called:?} {model:?}");
 }
+
+/// An agent's reply reads top-down: its header (name, state, who called it) and its folded work, then its answer. A
+/// finished run's card was drawn at the foot of the chat, under the answer it led to.
+#[gpui::test]
+fn a_finished_runs_card_sits_above_its_answer(cx: &mut TestAppContext) {
+    init(cx);
+    let mut s = peer::call_card_fixture();
+    s.runs[1].1.steps = vec!["Read docs/notes.md".into()];
+    peer::stage(s);
+    let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    // Entry 2 is claude's answer to Bo's prompt (seq 5); run 1 is that call.
+    let card = cx.debug_bounds("peer-run-1").expect("the finished run's card");
+    let answer = cx.debug_bounds("peer-msg-2").expect("its answer");
+    assert!(card.bottom() <= answer.top() + gpui::px(1.), "the card leads its answer: {card:?} over {answer:?}");
+    let live = cx.debug_bounds("peer-run-0").expect("the live run");
+    assert!(live.top() >= answer.bottom(), "a run still going stays at the foot: {live:?}");
+}
+
+/// A mention chip names the member as the chat names them everywhere: "@Claude" (the member's own word) reads
+/// "Claude Code", never the raw "claude".
+#[test]
+fn a_mention_chip_shows_the_display_name() {
+    let s = peer::call_card_fixture();
+    assert_eq!(peer::mention_shown(&s.members, "claude"), "Claude Code");
+    assert_eq!(peer::mention_shown(&s.members, "Codex"), "Codex");
+    assert_eq!(peer::mention_shown(&s.members, "Bo"), "Bo");
+    assert_eq!(peer::mention_shown(&s.members, "someone"), "someone");
+}

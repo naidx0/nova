@@ -872,14 +872,13 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // A shared chat hosted on this machine: no Hosted here or member strip; its People and search at the top right.
+    // A shared chat hosted on this machine where people call agents: no Hosted here or member strip, each agent by
+    // its display name, its work on the Worked for track.
     Scene {
         id: "p10",
         name: "peer-shared-hosted",
         route: || {
-            let mut s = crate::chat::peer::call_card_fixture();
-            s.role = "host";
-            crate::chat::peer::stage(s);
+            crate::chat::peer::stage(crate::chat::peer::agent_call_fixture());
             Route::Channel("peer:n7".into())
         },
         width: WINDOW_W,
@@ -2817,6 +2816,19 @@ pub const SCENES: &[Scene] = &[
         name: "settings-memory-note",
         route: || {
             crate::pages::memory::stage_note();
+            nova_shell::sidebar::memory()
+        },
+        width: WINDOW_W,
+        height: 964.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // Requests: who asked memory what, and the notes Pilots added or changed.
+    Scene {
+        id: "613r",
+        name: "settings-memory-requests",
+        route: || {
+            crate::pages::memory::stage_requests();
             nova_shell::sidebar::memory()
         },
         width: WINDOW_W,
