@@ -738,17 +738,33 @@ impl Accounts {
     pub fn open(data_dir: impl Into<PathBuf>, user_home: impl Into<PathBuf>) -> Result<Self> {
         let data_dir = data_dir.into();
         std::fs::create_dir_all(&data_dir)?;
-        let db = Connection::open(data_dir.join("accounts.db"))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-        db.execute_batch(SCHEMA)?;
-        let has_created: bool = db
+        let mut db = Connection::open(data_dir.join("accounts.db"))?;
+        // Several openers can meet on a fresh file (the usage watcher and Settings at boot): each waits its turn, and the
+        // schema and its migrations run under one write lock, so a column is never read as missing by two of them.
+        db.busy_timeout(Duration::from_secs(10))?;
+        // The switch to WAL on a fresh file answers "locked" at once, without the busy wait, while another opener holds
+        // it: it is tried again until the same deadline.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;") {
+                Err(rusqlite::Error::SqliteFailure(e, _))
+                    if e.code == rusqlite::ErrorCode::DatabaseBusy && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                r => break r?,
+            }
+        }
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(SCHEMA)?;
+        let has_created: bool = tx
             .prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='created_at'")?
             .exists([])?;
         if !has_created {
-            db.execute_batch(
+            tx.execute_batch(
                 "ALTER TABLE accounts ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
             )?;
-            db.execute_batch("UPDATE accounts SET created_at=rowid WHERE created_at=0")?;
+            tx.execute_batch("UPDATE accounts SET created_at=rowid WHERE created_at=0")?;
         }
         for col in [
             "identity",
@@ -761,19 +777,20 @@ impl Accounts {
             "wire_api",
             "brought",
         ] {
-            let has: bool = db
+            let has: bool = tx
                 .prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name=?1")?
                 .exists([col])?;
             if !has {
-                db.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col} TEXT"))?;
+                tx.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col} TEXT"))?;
             }
         }
-        let has: bool = db
+        let has: bool = tx
             .prepare("SELECT 1 FROM pragma_table_info('account_state') WHERE name='last_state'")?
             .exists([])?;
         if !has {
-            db.execute_batch("ALTER TABLE account_state ADD COLUMN last_state TEXT")?;
+            tx.execute_batch("ALTER TABLE account_state ADD COLUMN last_state TEXT")?;
         }
+        tx.commit()?;
         Ok(Accounts {
             db,
             data_dir,
