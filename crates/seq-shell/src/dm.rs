@@ -18,7 +18,7 @@ fn e<E: std::fmt::Display>(x: E) -> String {
 }
 
 /// Told to the teammate at the top of every DM turn, after its persona: what this place is and what it can do here.
-pub const DM_NOTE: &str = "This is a direct message with the person. Answer about the workspace from the workspace tool (search, control, usage, chats). To remember something the person asks you to keep, call teammate_memory with action add (scope global), and action list to recall it. Use delegate with title, prompt and optional agent/model/effort when the person asks you to start coding work, then await its result. Nothing else here changes files or chats.";
+pub const DM_NOTE: &str = "This is a direct message with the person. Answer about the workspace from the workspace tool: search, control, usage, chats (the person's chats, channels and group chats), read (one chat's messages and files, by chat_id) and file (a file in a chat's folder or one it made, by chat_id and path). When the work needs a folder no chat here works in, ask the person which folder, or offer to delegate a thread that clones the repo, rather than stopping. To remember something the person asks you to keep, call teammate_memory with action add (scope global), and action list to recall it. Use delegate with title, prompt and optional agent/model/effort when the person asks you to start coding work, then await its result. Nothing else here changes files or chats.";
 
 fn dm_key(mate: &str) -> String {
     format!("teammate.{mate}.dm")
@@ -191,8 +191,10 @@ pub fn workspace_call(
         "control" => control(store, limit),
         "usage" => usage_view(usage, now),
         "chats" => chats(store, ctx, limit),
+        "read" => read(store, a),
+        "file" => file(store, a),
         x => Err(format!(
-            "workspace has no action {x:?}: use search, control, usage or chats"
+            "workspace has no action {x:?}: use search, control, usage, chats, read or file"
         )),
     }
 }
@@ -360,49 +362,199 @@ fn usage_view(usage: Option<&Mutex<seq_usage::Usage>>, now: i64) -> Result<Value
     }))
 }
 
-/// The chats the teammate is in: its own side threads (it was asked there, or its routine ran), group chats it is a member
-/// of, and chats where the person talked to it directly. Each says whether it is running.
+/// What a chat is, in the words the sidebar uses: a channel (an orchestrator session), a group chat (more than one person),
+/// a coding thread (it works in a folder) or a chat.
+fn kind_word(s: &Store, t: &Thread) -> &'static str {
+    let people = s
+        .chat_members(&sequence_core::groupchat::chat_id_of(t.id))
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| m.kind == sequence_core::group::MemberKind::Person)
+        .count();
+    if t.kind == "project" {
+        "channel"
+    } else if people > 1 {
+        "group chat"
+    } else if t.project.is_some() {
+        "coding thread"
+    } else {
+        "chat"
+    }
+}
+
+/// The person's chats, newest first (Walk Dec 1: "its chats list came back empty" when the teammate was in none): every
+/// top-level chat but the DMs, and the side threads the teammate is in, each with its kind, whether it is running, and
+/// how the teammate is in it when it is.
 fn chats(store: &Mutex<Store>, ctx: &DmCtx, limit: usize) -> Result<Value, String> {
     let all = threads(store)?;
     let tag = format!("\"tm:{}\"", ctx.teammate);
     let s = store.lock().unwrap();
     let mut rows: Vec<Value> = vec![];
-    let mut running = 0usize;
+    let (mut total, mut running) = (0usize, 0usize);
     for (i, t) in all.iter().enumerate() {
+        let live = in_progress(&t.status);
+        running += usize::from(live);
         let how = if s
             .thread_teammate(t.id)
             .is_some_and(|m| m.id == ctx.teammate)
         {
-            "its own thread"
+            Some("its own thread")
         } else if s
             .thread_teammates(t.id)
             .is_ok_and(|v| v.iter().any(|(_, m)| m.id == ctx.teammate))
         {
-            "member"
+            Some("member")
         } else if i < SCAN_THREADS
             && s.messages(t.id, 0, 500)
                 .unwrap_or_default()
                 .iter()
                 .any(|m| m.kind == "who" && m.body.contains(&tag))
         {
-            "asked directly"
+            Some("asked directly")
         } else {
-            continue;
+            None
         };
-        let live = in_progress(&t.status);
-        running += usize::from(live);
-        if rows.len() < limit {
-            let mut v = chat_view(t);
-            v["how"] = Value::from(how);
-            v["running"] = Value::from(live);
-            rows.push(v);
+        // A side thread is listed only when it is the teammate's own (or it is in it): the rest belong to their chat.
+        if t.parent_id.is_some() && how.is_none() {
+            continue;
         }
+        total += 1;
+        if rows.len() >= limit {
+            continue;
+        }
+        let mut v = chat_view(t);
+        v["kind"] = Value::from(kind_word(&s, t));
+        v["running"] = Value::from(live);
+        if let Some(how) = how {
+            v["how"] = Value::from(how);
+        }
+        if let Some(p) = &t.preview {
+            v["last"] = Value::from(clip(p, 160));
+        }
+        rows.push(v);
     }
     Ok(json!({
-        "summary": format!("In {} chats, {running} running", rows.len()),
+        "summary": format!("{total} chats, {running} running"),
+        "total": total,
         "chats": rows,
         "running": running,
     }))
+}
+
+/// The chat `a.chat_id` names (never a DM: those are read in their own thread).
+fn chat_of(s: &Store, a: &WorkspaceArgs, what: &str) -> Result<Thread, String> {
+    let id = a
+        .chat_id
+        .ok_or_else(|| format!("workspace {what} needs chat_id: from chats or search"))?;
+    let t = s
+        .thread(id)
+        .map_err(e)?
+        .filter(|t| teammate_of(s, t.id).is_none())
+        .ok_or_else(|| format!("there is no chat {id}"))?;
+    Ok(t)
+}
+
+/// One chat's newest messages, its files (artifacts) and the folder it works in, so the teammate can answer from it.
+fn read(store: &Mutex<Store>, a: &WorkspaceArgs) -> Result<Value, String> {
+    let s = store.lock().unwrap();
+    let t = chat_of(&s, a, "read")?;
+    let mut v = sequence_core::mychats::call(
+        &s,
+        None,
+        &sequence_core::mychats::Ask {
+            scope: None,
+            action: "read".into(),
+            query: None,
+            chat_id: Some(t.id),
+            limit: a.limit,
+        },
+    )?;
+    v["kind"] = Value::from(kind_word(&s, &t));
+    let files: Vec<Value> = s
+        .artifacts_meta(t.id)
+        .map_err(e)?
+        .into_iter()
+        .map(|m| json!({ "title": m.title, "path": m.path, "kind": m.kind }))
+        .collect();
+    v["files"] = Value::from(files);
+    if t.project.is_some() {
+        v["note"] =
+            Value::from("Read a file in this chat's folder with action file, chat_id and path.");
+    }
+    Ok(v)
+}
+
+/// Most bytes `file` returns.
+const MAX_FILE: usize = 100_000;
+
+/// A file of one chat: an artifact it made (by key, path or title), else a file under the chat's folder. A path that
+/// leaves the folder (absolute, `..`, or a link out of it) is refused.
+fn file(store: &Mutex<Store>, a: &WorkspaceArgs) -> Result<Value, String> {
+    let want = a
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or("workspace file needs path: a file in the chat's folder, or a file the chat made")?;
+    let (t, made) = {
+        let s = store.lock().unwrap();
+        let t = chat_of(&s, a, "file")?;
+        let made = s.artifacts(t.id).map_err(e)?;
+        (t, made)
+    };
+    let source = format!("chat {} \"{}\"", t.id, clip(&t.title, 160));
+    if let Some(m) = made
+        .iter()
+        .rev()
+        .find(|m| m.key == want || m.path == want || m.title == want)
+    {
+        let (text, cut) = cut(&m.content);
+        return Ok(
+            json!({ "source": source, "path": m.path, "text": text, "truncated": cut || m.truncated }),
+        );
+    }
+    let Some(root) = t.project.as_deref() else {
+        return Err(format!(
+            "{source} made no file {want:?} and works in no folder"
+        ));
+    };
+    let rel = Path::new(want);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            !matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(format!(
+            "{want:?} is outside the chat's folder: give a path inside it"
+        ));
+    }
+    let root =
+        std::fs::canonicalize(root).map_err(|_| format!("the folder of {source} is gone"))?;
+    let path = std::fs::canonicalize(root.join(rel))
+        .map_err(|_| format!("{source} has no file {want:?} in its folder"))?;
+    if !path.starts_with(&root) || !path.is_file() {
+        return Err(format!("{want:?} is not a file in the chat's folder"));
+    }
+    let bytes = std::fs::read(&path).map_err(e)?;
+    let (text, cut) = cut(&String::from_utf8_lossy(&bytes));
+    Ok(
+        json!({ "source": source, "path": want, "folder": folder_name(&root.to_string_lossy()), "text": text, "truncated": cut }),
+    )
+}
+
+/// At most [`MAX_FILE`] bytes of `s`, cut on a character boundary, and whether it was cut.
+fn cut(s: &str) -> (String, bool) {
+    if s.len() <= MAX_FILE {
+        return (s.to_string(), false);
+    }
+    let mut n = MAX_FILE;
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    (s[..n].to_string(), true)
 }
 
 #[cfg(test)]
@@ -494,7 +646,7 @@ mod tests {
         WorkspaceArgs {
             action: action.into(),
             query: query.map(String::from),
-            limit: None,
+            ..Default::default()
         }
     }
 
@@ -690,34 +842,111 @@ mod tests {
         assert_eq!(u["tokens"], 1_500, "{u}");
         assert_eq!(u["by_provider"][0]["provider"], "claude");
 
+        // Every chat of the person's, and the side threads the teammate is in; how it is in one when it is.
         let ch = call("chats", None);
-        let mine: Vec<(&str, &str, bool)> = ch["chats"]
+        let rows: Vec<(&str, Option<&str>, bool)> = ch["chats"]
             .as_array()
             .unwrap()
             .iter()
             .map(|x| {
                 (
                     x["title"].as_str().unwrap(),
-                    x["how"].as_str().unwrap(),
+                    x["how"].as_str(),
                     x["running"].as_bool().unwrap(),
                 )
             })
             .collect();
-        assert!(mine.contains(&("Check CI", "its own thread", true)), "{ch}");
-        assert!(
-            mine.contains(&("Release notes", "asked directly", false)),
-            "{ch}"
-        );
-        assert_eq!(
-            mine.len(),
-            2,
-            "not the chats it is not in, and not its DM: {ch}"
-        );
-        assert_eq!(ch["summary"], "In 2 chats, 1 running");
+        for want in [
+            ("Check CI", Some("its own thread"), true),
+            ("Release notes", Some("asked directly"), false),
+            ("Plan the launch", None, true),
+            ("Fix the login bug", None, false),
+        ] {
+            assert!(rows.contains(&want), "{want:?} in {ch}");
+        }
+        assert_eq!(rows.len(), 4, "not its DM: {ch}");
+        assert_eq!(ch["summary"], "4 chats, 2 running");
 
         // No usage database on this computer: said plainly, not an error.
         let none = workspace_call(&store, None, &ctx, &args("usage", None), now).unwrap();
         assert!(none["note"].as_str().unwrap().contains("No usage"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Walk Dec 1 (03, 04, c/05): asked to read the person's threads, the Assistant said "its chats list came back
+    /// empty"; asked to bring a thread's doc, "I can't retrieve the document itself". `chats` lists the person's chats,
+    /// channels and group chats among them (never a DM or a side thread), `read` gives one chat's messages, and `file`
+    /// a file in that chat's folder (model-factory.md), never one outside it.
+    #[test]
+    fn the_dm_reads_the_persons_chats_and_a_chats_messages_and_files() {
+        let (store, ctx, dir) = world();
+        let (launch, group) = {
+            let s = store.lock().unwrap();
+            let c = s
+                .create_thread_as("brain-storming", "claude", None, "project", None)
+                .unwrap();
+            s.add_message(c, "user", "text", "Ideas for the grid")
+                .unwrap();
+            let g = s
+                .create_thread_as("Max Feinberg", "claude", None, "chat", None)
+                .unwrap();
+            let chat = s.ensure_thread_chat(g).unwrap();
+            for (id, name) in [("me", "Max"), ("maxf", "Max Feinberg")] {
+                s.add_chat_member(&chat, &sequence_core::group::ChatMember::person(id, name))
+                    .unwrap();
+            }
+            s.add_message(g, "user", "text", "See you at the review")
+                .unwrap();
+            let launch = s
+                .threads()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.title == "Plan the launch")
+                .unwrap()
+                .id;
+            (launch, g)
+        };
+        std::fs::write(dir.join("model-factory.md"), "# Model factory\nGrid notes").unwrap();
+        let call = |a: WorkspaceArgs| workspace_call(&store, None, &ctx, &a, 0);
+        let ch = call(args("chats", None)).unwrap();
+        let rows: Vec<(&str, &str)> = ch["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x["title"].as_str().unwrap(), x["kind"].as_str().unwrap()))
+            .collect();
+        for want in [
+            ("brain-storming", "channel"),
+            ("Max Feinberg", "group chat"),
+            ("Plan the launch", "coding thread"),
+            ("Fix the login bug", "chat"),
+        ] {
+            assert!(rows.contains(&want), "{want:?} in {ch}");
+        }
+        assert!(!rows.iter().any(|r| r.0 == "Juniper"), "never a DM: {ch}");
+        let read = call(WorkspaceArgs {
+            chat_id: Some(group),
+            ..args("read", None)
+        })
+        .unwrap();
+        assert!(read.to_string().contains("See you at the review"), "{read}");
+        let file = |path: &str| {
+            call(WorkspaceArgs {
+                chat_id: Some(launch),
+                path: Some(path.into()),
+                ..args("file", None)
+            })
+        };
+        let doc = file("model-factory.md").unwrap();
+        assert!(
+            doc["text"].as_str().unwrap().contains("Grid notes"),
+            "{doc}"
+        );
+        assert!(
+            file("../outside.md").is_err(),
+            "never outside the chat's folder"
+        );
+        assert!(file("/etc/hosts").is_err(), "never an absolute path");
         let _ = std::fs::remove_dir_all(dir);
     }
 
