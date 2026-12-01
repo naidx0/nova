@@ -130,8 +130,12 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
   assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
   assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
+  // The Rust and native jobs build from main's cached target (about 8 minutes). A run with no cache builds everything (up
+  // to 25 minutes on Windows), and main has none until its first run with this workflow saves one: until then those jobs
+  // may take up to 35, and the next change brings them to 15.
+  const coldStart = { rust: 25, macos: 25, windows: 35 };
   for (const [j, d] of Object.entries(doc.jobs)) {
-    assert.ok(Number(d["timeout-minutes"]) <= 15, `${j}: timeout-minutes ${d["timeout-minutes"]} is over 15`);
+    assert.ok(Number(d["timeout-minutes"]) <= (coldStart[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${coldStart[j] ?? 15}`);
     for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
   }
   // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every

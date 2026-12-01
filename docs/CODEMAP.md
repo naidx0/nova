@@ -398,6 +398,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/bench/` | lean-ness bench (lean.ps1, lean-mac.sh) and nova-bench (nova.mjs): one report and baseline for app, seqd, Pilot context, routines, relay, agent loop, turn and devices |
 | `scripts/br-own-browser-check.mjs` | the owner's read-only check of Your Chrome: attaches to his running Chrome with his Allow, opens its own windows to two signed-in sites, reads each title and first post's author and text, shoots each, passes when both are signed in, closes only its own |
 | `scripts/check-footprint.mjs` | fails when the release seqd binary is over its size budget |
+| `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back the sources cargo checks that are unchanged since, so a restored target rebuilds only the changed crates |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
 | `scripts/codemap.mjs` | lists the tree's crates, modules, UI files and scripts and keeps docs/CODEMAP.md in step |
 | `scripts/core-captures.sh` | runs seqd's JSON subcommands against fixtures and saves shots/core-*.txt |

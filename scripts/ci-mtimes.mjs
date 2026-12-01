@@ -80,34 +80,45 @@ export function cargoInputs(repo, target, tracked) {
     const m = pkg && /^\s*name\s*=\s*"([^"]+)"/m.exec(pkg[1]);
     if (m) pkgDir.set(m[1], path.posix.dirname(f));
   }
-  const walk = (dir, depth) => {
+  // Cargo's two layouts: deps/*.d and build/<pkg>-<hash>/output, or (cargo 1.100's build-dir layout)
+  // build/<pkg>/<hash>/out/*.d and build/<pkg>/<hash>/run/stdout.
+  const scriptOutput = (p) => {
+    const dir = path.dirname(p), name = path.basename(p);
+    if (name === "output" && path.basename(path.dirname(dir)) === "build") return path.basename(dir).replace(/-[0-9a-f]{16}$/, "");
+    if (name === "stdout" && path.basename(dir) === "run") return path.basename(path.dirname(path.dirname(dir)));
+    return null;
+  };
+  const walk = (dir) => {
     let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of ents) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (depth < 4 && e.name !== "out" && e.name !== "incremental" && e.name !== ".fingerprint") walk(p, depth + 1); continue; }
+      if (e.isDirectory()) { if (!["incremental", ".fingerprint", "fingerprint"].includes(e.name)) walk(p); continue; }
       if (e.name.endsWith(".d")) {
         for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
           const at = line.search(/:(\s|$)/);
           if (at < 0) continue;
           for (const dep of line.slice(at + 1).trim().split(/(?<!\\) +/).filter(Boolean)) {
-            const r = rel(path.resolve(repo, dep.replace(/\\ /g, " ")));
+            const r = rel(path.resolve(ws, dep.replace(/\\ /g, " ")));
             if (r && tracked.has(r)) out.add(r);
           }
         }
-      } else if (e.name === "output" && path.basename(path.dirname(dir)) === "build") {
-        const pkg = path.basename(dir).replace(/-[0-9a-f]{16}$/, "");
-        const base = pkgDir.has(pkg) ? path.join(repo, pkgDir.get(pkg)) : null;
-        for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
-          const m = /^cargo::?rerun-if-changed=(.+)$/.exec(line.trim());
-          if (!m) continue;
-          const abs = path.isAbsolute(m[1]) ? m[1] : base && path.join(base, m[1]);
-          const r = abs && rel(path.resolve(abs));
-          if (r) addTree(r);
-        }
+        continue;
+      }
+      const pkg = scriptOutput(p);
+      if (pkg === null) continue;
+      const base = pkgDir.has(pkg) ? path.join(repo, pkgDir.get(pkg)) : null;
+      for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+        const m = /^cargo::?rerun-if-changed=(.+)$/.exec(line.trim());
+        if (!m) continue;
+        const abs = path.isAbsolute(m[1]) ? m[1] : base && path.join(base, m[1]);
+        const r = abs && rel(path.resolve(abs));
+        if (r) addTree(r);
       }
     }
   };
-  walk(target, 0);
+  // rustc writes deps/*.d relative to the folder cargo ran it in: the workspace root, which holds the target dir.
+  const ws = path.dirname(target);
+  walk(target);
   return out;
 }
 

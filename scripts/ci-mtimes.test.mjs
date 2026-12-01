@@ -18,7 +18,7 @@ function repo() {
   };
   git("init", "-q");
   const write = (f, s) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); };
-  return { dir, git, write, target: path.join(dir, "target"), mtime: (f) => fs.statSync(path.join(dir, f)).mtimeMs };
+  return { dir, git, write, target: path.join(dir, "native", "target"), mtime: (f) => fs.statSync(path.join(dir, f)).mtimeMs };
 }
 
 // A target dir as cargo leaves it: dep-info naming each crate's sources, and a build script's rerun-if-changed output.
@@ -27,16 +27,23 @@ function cargoTarget(r) {
   const deps = path.join(r.target, "debug", "deps");
   fs.mkdirSync(deps, { recursive: true });
   fs.writeFileSync(path.join(deps, "a-0123456789abcdef.d"), `${path.join(deps, "liba.rlib")}: ${abs("crates/a/src/lib.rs")} ${abs("crates/a/src/my mod.rs")} /registry/serde/src/lib.rs\n\n${abs("crates/a/src/lib.rs")}:\n`);
-  fs.writeFileSync(path.join(deps, "b-0123456789abcdef.d"), `${path.join(deps, "libb.rlib")}: ${abs("crates/b/src/lib.rs")} ${abs("crates/c/src/lib.rs")}\n`);
-  const run = path.join(r.target, "debug", "build", "gpui-fedcba9876543210");
+  // cargo 1.100's build-dir layout: build/<pkg>/<hash>/out/*.d, paths relative to the workspace root (native/, as in nova).
+  const out = path.join(r.target, "debug", "build", "b", "0123456789abcdef", "out");
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, "b-0123456789abcdef.d"), `${path.join(out, "b.rlib")}: ../crates/b/src/lib.rs ../crates/b/src/util.rs ../crates/c/src/lib.rs\n`);
+  // A build script's output in both layouts.
+  const old = path.join(r.target, "debug", "build", "gpui-fedcba9876543210");
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, "output"), "cargo:rerun-if-changed=build.rs\ncargo:rustc-cfg=x\n");
+  const run = path.join(r.target, "debug", "build", "gpui", "fedcba9876543210", "run");
   fs.mkdirSync(run, { recursive: true });
-  fs.writeFileSync(path.join(run, "output"), "cargo:rerun-if-changed=build.rs\ncargo::rerun-if-changed=shaders\ncargo:rustc-cfg=x\n");
+  fs.writeFileSync(path.join(run, "stdout"), "cargo::rerun-if-changed=shaders\n");
 }
 
 test("what cargo checks and the built commit shares with HEAD is dated back; changed files are new; nothing else is touched", () => {
   const r = repo();
   try {
-    r.write("crates/a/src/lib.rs", "a"); r.write("crates/a/src/my mod.rs", "m"); r.write("crates/b/src/lib.rs", "b");
+    r.write("crates/a/src/lib.rs", "a"); r.write("crates/a/src/my mod.rs", "m"); r.write("crates/b/src/lib.rs", "b"); r.write("crates/b/src/util.rs", "u");
     r.write("vendor/gpui/Cargo.toml", '[package]\nname = "gpui"\nauthors = ["x"]\n\n[dependencies]\nname = "not this"\n');
     r.write("vendor/gpui/build.rs", "fn main() {}"); r.write("vendor/gpui/shaders/sub/blit.metal", "s");
     r.write("tests/fixtures/habits/week/log.jsonl", "{}"); // read by a test at runtime, by its mtime
@@ -49,7 +56,7 @@ test("what cargo checks and the built commit shares with HEAD is dated back; cha
     const now = new Date();
     const got = restore(r.dir, r.target, now);
     assert.equal(got.kind, "dated");
-    for (const f of ["crates/a/src/lib.rs", "crates/a/src/my mod.rs", "vendor/gpui/build.rs", "vendor/gpui/shaders/sub/blit.metal", "vendor/gpui/shaders"]) {
+    for (const f of ["crates/a/src/lib.rs", "crates/a/src/my mod.rs", "crates/b/src/util.rs", "vendor/gpui/build.rs", "vendor/gpui/shaders/sub/blit.metal", "vendor/gpui/shaders"]) {
       assert.equal(r.mtime(f), OLD.getTime(), `${f} is dated back`);
     }
     for (const f of ["crates/b/src/lib.rs", "crates/c/src/lib.rs", "vendor/gpui/shaders/sub/new.metal", "vendor/gpui/shaders/sub"]) {
