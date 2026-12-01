@@ -431,7 +431,8 @@ impl SessionRunner<'_> {
             .unwrap()
             .failover_enabled(&crate::project_key(self.folder.clone()))
             .unwrap_or(false);
-        let failover = failover_on.then(|| lv.failover(self.thread, vec![], vec![], prompt.to_string()));
+        let failover =
+            failover_on.then(|| lv.failover(self.thread, vec![], vec![], prompt.to_string()));
         let drive = lv.drive_outcome(session, agent, self.thread, id, ask, failover, tx, stopped);
         tokio::pin!(drive);
         // The reply's records, as a one-to-one turn keeps them: its usage under its session, and how it ended.
@@ -462,7 +463,12 @@ impl SessionRunner<'_> {
                 } else {
                     note.clone()
                 };
-                let kept = self.api.store.lock().unwrap().add_message(self.thread, "system", "system", &line);
+                let kept = self.api.store.lock().unwrap().add_message(
+                    self.thread,
+                    "system",
+                    "system",
+                    &line,
+                );
                 if let Err(x) = kept {
                     eprintln!("[team] {agent}: the failover line was not kept: {x}");
                 }

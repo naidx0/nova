@@ -676,8 +676,12 @@ async fn a_limited_turn_fails_over_to_the_next_provider_inside_one_turn() {
 /// Codex, and the thread keeps a line saying so. Control: the limit text is one `is_limit_message` reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_agents_limit_fails_over_to_the_next_agent_and_says_so_in_the_thread() {
-    const WEEKLY: &str = "You've hit your weekly limit \u{00b7} resets Dec 3, 7am (America/Toronto)";
-    assert!(sequence_core::failover::is_limit_message(WEEKLY), "control: a limit");
+    const WEEKLY: &str =
+        "You've hit your weekly limit \u{00b7} resets Dec 3, 7am (America/Toronto)";
+    assert!(
+        sequence_core::failover::is_limit_message(WEEKLY),
+        "control: a limit"
+    );
     let dir = scratch("seq-chat-failover");
     std::fs::create_dir_all(dir.join("project")).unwrap();
     let project = canonical(&dir.join("project"));
@@ -713,8 +717,11 @@ async fn a_chat_agents_limit_fails_over_to_the_next_agent_and_says_so_in_the_thr
             )
             .unwrap();
         let chat = s.ensure_thread_chat(t).unwrap();
-        s.add_chat_member(&chat, &sequence_core::group::ChatMember::person("me", "Max"))
-            .unwrap();
+        s.add_chat_member(
+            &chat,
+            &sequence_core::group::ChatMember::person("me", "Max"),
+        )
+        .unwrap();
         s.add_chat_member(
             &chat,
             &sequence_core::group::ChatMember::agent(
