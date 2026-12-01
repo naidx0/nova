@@ -139,6 +139,10 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     std::env::set_var("USERPROFILE", &home);
     std::env::remove_var("CODEX_HOME");
     std::env::set_var("SEQUENCE_DATA", &data);
+    // A profile has its Documents: Windows' default Documents is `%USERPROFILE%\Documents`, and it is not there for a
+    // throwaway home, so the chat had no default folder (`default_folder`) and the send's turn was refused (the Windows
+    // runner; a Documents moved elsewhere, as to OneDrive, hid it).
+    std::fs::create_dir_all(home.join("Documents")).unwrap();
     stored::enable_for_this_test();
     let api = booted.api.clone();
     // Onboarding's Pilot and its DM, with the Pilot's words in it and none of the person's: a thread, no message sent.
