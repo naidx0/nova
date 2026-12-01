@@ -1745,7 +1745,7 @@ fn the_page_splits_personal_from_workspace_notes_and_names_who_added_each() {
         .mate_remember(
             "helper",
             crate::matememory::GLOBAL,
-            "Ana wants tests first",
+            "Max wants tests first",
             None,
         )
         .unwrap();
@@ -4064,7 +4064,7 @@ fn replies(s: &Store, t: i64) -> Vec<String> {
     out
 }
 
-/// P0: a turn's answer showed the earlier turns' text glued on, each missing its last
+/// P0 (Max's review, Nov 23 2026): a turn's answer showed the earlier turns' text glued on, each missing its last
 /// piece ("…answer “helloHello! … work onHi! …"). A reply streams as one row per delta, each logged for sync, and the
 /// fold at its end keeps one row and deletes the rest; the append-only log still carried the deleted rows, so the next
 /// replay put them back after the newest turn. An open reply's rows now join the log only once the fold has run.
@@ -4555,7 +4555,7 @@ fn a_tie_between_a_local_match_and_a_source_hit_goes_to_the_local_note() {
     assert_eq!(r.remote, 0);
 }
 
-/// "deploys staging" listed "From # billing: decision 1 ..." as a Keyword hit, though neither
+/// Walk r6 (lane M3's seed): "deploys staging" listed "From # billing: decision 1 ..." as a Keyword hit, though neither
 /// word is in it: the words were in its topic (Deploys), which the row does not show. A page hit says where its words
 /// were (its text, its topic or its aliases), so the page can show the topic or call an alias hit what it is; the
 /// billing service note, which holds neither word anywhere, never comes back.

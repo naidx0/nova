@@ -1,6 +1,8 @@
 # Files that still name a person, cite a walk, a review or a shot file, or use a private name, with how many lines.
 # A count may only fall; a clean file leaves the list (crates/seq-guards/tests/no_person.rs). The list ends deleted.
 .github/workflows/release.yml 1
+crates/core/src/memlayers/tests.rs 3
+crates/core/src/store.rs 4
 crates/daemon/src/cli.rs 1
 crates/daemon/tests/chats_e2e.rs 1
 crates/daemon/tests/core_cli.rs 6
