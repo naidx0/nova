@@ -6309,7 +6309,11 @@ impl AppHarness {
         if layers.is_empty() {
             return Ok(vec![]);
         }
-        let v = {
+        let repeat = crate::mem_repeats::key(&caller.run_id, scope, query, limit);
+        let kept = lock_reads().get(&repeat, std::time::Instant::now());
+        let v = if let Some(kept) = kept {
+            Ok(kept)
+        } else {
             let s = self.0.store.lock().unwrap();
             let (who, place) = s.mem_brain_seat(thread.unwrap_or(-1));
             let pilot = s.mem_pilot_of_thread(thread.unwrap_or(-1));
@@ -6352,6 +6356,9 @@ impl AppHarness {
             })
             .map_err(HarnessError::Failed)
         };
+        if let Ok(found) = &v {
+            lock_reads().put(repeat, std::time::Instant::now(), found.clone());
+        }
         let hub = &self.0.hub;
         let detail = match scope {
             Some(sc) => format!("search {query:?} (scope {sc}: this chat, its project, global)"),
@@ -6370,6 +6377,14 @@ impl AppHarness {
         .await;
         v
     }
+}
+
+/// Memory searches answered in this process, for a run's repeat of one (`mem_repeats`).
+static READS: std::sync::LazyLock<Mutex<crate::mem_repeats::Repeats<Vec<MemoryEntry>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn lock_reads() -> std::sync::MutexGuard<'static, crate::mem_repeats::Repeats<Vec<MemoryEntry>>> {
+    READS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Which of `browser` and `computer` a run lists, and whether it may ask for the rest (`request_tools`): a tool is listed
@@ -7607,6 +7622,8 @@ impl Harness for AppHarness {
 
     async fn memory_write(&self, caller: &Caller, e: MemoryEntry) -> Result<(), HarnessError> {
         let caller = &self.at(caller);
+        // A search after a write reads the store again (`mem_repeats`).
+        lock_reads().clear();
         let agent = caller.run_id.clone();
         // D4: a note an agent writes is tagged with the calling thread's project, its chat and the thread itself. An agent
         // writes only there (ticket 6.3: a project it named won, so a run could write into another project's memory, which
@@ -7628,7 +7645,8 @@ impl Harness for AppHarness {
                 source: format!("run:{}", caller.run_id),
                 ..Default::default()
             };
-            return s
+            let before = s.mem_last_id();
+            let kept = s
                 .mem_remember(
                     &sequence_core::memlayers::Who::Bot(bot),
                     &sequence_core::memlayers::Place::default(),
@@ -7636,8 +7654,9 @@ impl Harness for AppHarness {
                     &text,
                     &opts,
                 )
-                .map(|_| ())
-                .map_err(HarnessError::Failed);
+                .map_err(HarnessError::Failed)?;
+            s.mem_log_write(thread, &kept, before);
+            return Ok(());
         }
         if matches!(e.scope.as_str(), "workspace" | "team") {
             // The workspace layer of `mem_entries` is the team's shared brain: the note reaches every
@@ -7662,7 +7681,8 @@ impl Harness for AppHarness {
                 aliases: e.aliases.clone().unwrap_or_default(),
                 ..Default::default()
             };
-            return s
+            let before = s.mem_last_id();
+            let kept = s
                 .mem_remember(
                     &who,
                     &place,
@@ -7670,8 +7690,9 @@ impl Harness for AppHarness {
                     &text,
                     &opts,
                 )
-                .map(|_| ())
-                .map_err(HarnessError::Failed);
+                .map_err(HarnessError::Failed)?;
+            s.mem_log_write(thread, &kept, before);
+            return Ok(());
         }
         let tags = s
             .memory_tags_for_thread(thread)
@@ -7807,6 +7828,7 @@ impl Harness for AppHarness {
                 .filter_map(|k| k.strip_prefix("tool.").map(str::to_string))
                 .collect();
             if !keys.is_empty() {
+                let github_app = crate::github_app::here::signed_in();
                 let found = {
                     let s = self.0.store.lock().unwrap();
                     keys.into_iter()
@@ -7815,6 +7837,7 @@ impl Harness for AppHarness {
                                 &s,
                                 &crate::connectors::Vault,
                                 &id,
+                                github_app,
                             )
                             .map(|found| (id, found))
                         })
@@ -18429,6 +18452,48 @@ for line in sys.stdin:
         for run in runs {
             crate::teammates::unbind_run(run);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Repeated memory searches are asked once. A Pilot that searches memory again with
+    /// the same words in the same run gets the same answer with no second search or request row; a write in between
+    /// makes the next search read the store again.
+    #[tokio::test]
+    async fn a_repeated_memory_search_in_one_run_is_asked_once() {
+        let dir = scratch("memread-repeat");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let t = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Chat", "claude", None)
+            .unwrap();
+        live.runs.lock().unwrap().insert("rp-mine".into(), t);
+        live.hub.set_run_mode("rp-mine", Mode::Ask);
+        let h = AppHarness(live.clone());
+        let at = Caller {
+            run_id: "rp-mine".into(),
+            depth: 0,
+        };
+        h.memory_write(&at, mem_entry("deploy", None))
+            .await
+            .unwrap();
+        let searches = || {
+            let s = live.store.lock().unwrap();
+            let all = s.mem_requests(50).unwrap();
+            all.iter().filter(|r| r.via == "search").count()
+        };
+        let a = h.memory_read(&at, "deploy", 10).await.unwrap();
+        let b = h.memory_read(&at, "Deploy ", 10).await.unwrap();
+        assert_eq!(a, b);
+        assert_eq!(searches(), 1, "the repeat was not asked again");
+        h.memory_write(&at, mem_entry("deploy rollback", None))
+            .await
+            .unwrap();
+        let c = h.memory_read(&at, "deploy", 10).await.unwrap();
+        assert_eq!(searches(), 2, "after a write the store is read again");
+        assert_eq!(c.len(), 2, "{c:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -1081,6 +1081,7 @@ impl ThreadView {
             ids,
             level: None,
             access,
+            offer: None,
         }
     }
 

@@ -90,6 +90,52 @@ pub fn waiting(y: &Yours) -> String {
     }
 }
 
+thread_local! {
+    /// The address line whose Copy was last pressed, and when: it says Copied for a moment.
+    static COPIED_AT: std::cell::RefCell<Option<(&'static str, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether their browser's switch page should be shown: it is there and does not listen yet.
+pub fn needs_address(y: &Yours, attached: bool) -> bool {
+    !y.listening && !attached
+}
+
+/// The page where the person turns remote debugging on, as text they can select, with Copy beside it (it says Copied
+/// for a moment). Chrome accepts the address only typed or pasted into its own address bar, so the person always has
+/// it in hand, whatever the open did (Max, Dec 1: the first run "doesn't ... let you copy that link"). `prefix` names
+/// the line's selectors: `<prefix>-address`, `-copy`, `-copied`.
+pub fn address(prefix: &'static str, y: &Yours, cx: &mut App) -> AnyElement {
+    use nova_kit::typeface::Role;
+    use nova_kit::{u, ActiveTheme};
+    let t = cx.theme().clone();
+    let hold = nova_kit::motion::feedback::COPIED_HOLD;
+    let done = COPIED_AT.with(|c| c.borrow().is_some_and(|(p, at)| p == prefix && at.elapsed() < hold));
+    let url = y.switch_url.clone();
+    let key = format!("{prefix}-address");
+    let text = nova_kit::typeface::styled(Role { mono: true, ..Role::SECONDARY }, t.text2).child(nova_kit::selectable::selectable(key.clone(), gpui::StyledText::new(url.clone())));
+    let (words, glyph, sel) = if done { ("Copied", "check", format!("{prefix}-address-copied")) } else { ("Copy", "copy", format!("{prefix}-address-copy")) };
+    let copy = Button::setting(ElementId::Name(format!("{prefix}-address-copy").into()), words, ButtonKind::Secondary).icon(glyph).on_click(move |_, window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
+        COPIED_AT.with(|c| *c.borrow_mut() = Some((prefix, std::time::Instant::now())));
+        window.refresh();
+        let w = window.window_handle();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(hold + std::time::Duration::from_millis(50)).await;
+            let _ = w.update(cx, |_, window, _| window.refresh());
+        })
+        .detach();
+    });
+    div()
+        .debug_selector(move || key.clone())
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(nova_kit::units::sp_3))
+        .child(div().flex_1().min_w_0().child(text))
+        .child(div().debug_selector(move || sel.clone()).flex_none().child(copy))
+        .into_any_element()
+}
+
 fn real_now() -> Now {
     use nova_data::seq_shell::browser::{attach, chrome::ChromeDriver};
     let yours = match attach::detect() {
@@ -387,7 +433,11 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     let busy = attaching(cx);
     let switch = row("browser-on", "Let Pilots use the browser").flush().right(browser_switch("browser-switch", cx));
     let mut access = row("browser-access", "Browser").flush();
+    let mut address = None;
     if now.available || now.yours.is_some() {
+        if let Some(y) = now.yours.as_ref().filter(|y| now.choice == "yours" && needs_address(y, now.attached)) {
+            address = Some(div().px(nova_kit::u(super::ui::ROW_PAD)).pb(nova_kit::u(nova_kit::units::sp_4)).child(self::address("browser", y, cx)));
+        }
         access = access.right(browser_select("browser-choice", &now));
         // Their Chrome chosen and not yet attached: the hint says what to do, and the row carries the way to do it.
         let pending = now.yours.as_ref().filter(|_| now.choice == "yours" && !now.attached && !busy.busy);
@@ -400,7 +450,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     } else {
         access = access.right(meta(NO_BROWSER, cx).debug_selector(|| "browser-none".into()));
     }
-    head(window, cx).child(super::ui::lead(open_section("Pilot access", None, cx).child(switch).child(access)))
+    head(window, cx).child(super::ui::lead(open_section("Pilot access", None, cx).child(switch).child(access).children(address)))
 }
 
 #[cfg(test)]
@@ -548,6 +598,38 @@ mod tests {
         assert!(vcx.update(|_, cx| browser_now(cx).attached), "the person allowed: attached");
         assert!(vcx.debug_bounds("browser-access-detail").is_none() && vcx.debug_bounds("browser-open-chrome").is_none(), "connected in the same window: no hint, no action");
         stage_yours();
+    }
+
+    /// Max (Dec 1, Nova 0.2.1): the remote debugging page's address was never shown and could not be copied. Settings >
+    /// Browser shares the first run's attach, so its row shows the address too while their Chrome is chosen with its
+    /// switch off: selectable, with Copy, which puts it on the clipboard and says Copied. Attached: no address (control).
+    #[gpui::test]
+    fn the_browser_row_shows_the_switch_address_with_copy(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        stage_waiting();
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools/browser".into()), nova_shell::Chrome::Mac));
+        vcx.run_until_parked();
+        let draw = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|w, _| w.refresh());
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        vcx.update(|_, cx| nova_kit::selectable::forget_painted(cx));
+        draw(vcx);
+        let line = vcx.debug_bounds("browser-address").expect("the address shows");
+        let card = vcx.debug_bounds("table-Pilot access-top").expect("its card");
+        let room = gpui::px(super::super::ui::ROW_PAD - 0.5);
+        assert!(line.left() >= card.left() + room && line.right() <= card.right() - room, "inside its card with the rows' inset: {line:?} in {card:?}");
+        let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
+        assert!(painted.iter().any(|(k, _)| k.as_ref() == "browser-address"), "selectable: {painted:?}");
+        let copy = vcx.debug_bounds("browser-address-copy").expect("Copy beside it");
+        vcx.simulate_click(copy.center(), gpui::Modifiers::none());
+        draw(vcx);
+        assert_eq!(vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some("chrome://inspect/#remote-debugging"));
+        assert!(vcx.debug_bounds("browser-address-copied").is_some(), "Copied");
+        stage_yours();
+        draw(vcx);
+        assert!(vcx.debug_bounds("browser-address").is_none(), "control: attached, no address");
     }
 
     /// Contract change (the coordinator: "Browser should be listed in Settings > Tools as a tool, like the Computer row:
