@@ -93,6 +93,14 @@ impl CorpusStore {
         Ok(CorpusStore { conn })
     }
 
+    /// A transaction that holds the write lock from its start. A deferred one reads on the snapshot it began with, and
+    /// SQLite refuses to turn that read into a write once another connection has written: "database is locked" at once,
+    /// past the busy timeout. Taking the lock first waits for the other write and reads what it wrote.
+    fn write_tx(&mut self) -> Result<rusqlite::Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    }
+
     pub fn memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
@@ -202,7 +210,7 @@ impl CorpusStore {
             doc.acl.as_str()
         };
         let h = hash(doc, acl);
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let old: Option<(i64, String)> = tx
             .query_row(
                 "SELECT id, hash FROM corpus_doc WHERE source_id=?1 AND ext_id=?2",
@@ -246,7 +254,7 @@ impl CorpusStore {
     /// Remove every document of `source` whose external id is not in `keep` (a source that lists everything it holds
     /// each pull: what it no longer lists is gone). Returns how many.
     pub fn drop_missing(&mut self, source_id: i64, keep: &[String]) -> Result<usize> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         let all: Vec<(i64, String)> = {
             let mut s = tx.prepare("SELECT id, ext_id FROM corpus_doc WHERE source_id=?1")?;
             let rows = s.query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -285,7 +293,7 @@ impl CorpusStore {
             return Ok(0);
         };
         let mut n = 0;
-        let tx = self.conn.transaction()?;
+        let tx = self.write_tx()?;
         for ((id, _), v) in rows.iter().zip(vecs) {
             let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
             tx.execute(
@@ -315,6 +323,43 @@ fn purge_chunks(tx: &rusqlite::Transaction, doc_id: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::CorpusStore;
+
+    /// A write that reads first (put_doc asks whether the document is stored already) while another connection writes:
+    /// it waits for that write, as the busy timeout says, instead of failing "database is locked" at once. Red before:
+    /// a deferred transaction read on the old snapshot, and SQLite refuses to turn a stale read into a write.
+    #[test]
+    fn a_put_that_reads_first_waits_for_another_connections_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corpus.db");
+        let mut store = CorpusStore::open(&path).unwrap();
+        let source = store.source("folder", "docs", "", "").unwrap();
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "BEGIN IMMEDIATE; CREATE TABLE elsewhere(x); INSERT INTO elsewhere VALUES(1);",
+            )
+            .unwrap();
+        let put = std::thread::spawn(move || {
+            let doc = super::Document {
+                ext_id: "a".into(),
+                title: "Refund policy".into(),
+                author: String::new(),
+                ts: 0,
+                url: String::new(),
+                acl: String::new(),
+                text: "Refunds are paid within five days.".into(),
+            };
+            store
+                .put_doc(&source, &doc)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        other.execute_batch("COMMIT").unwrap();
+        put.join()
+            .unwrap()
+            .expect("the put waits for the other write");
+    }
 
     /// The parallel case (a full nextest run, the app's answer thread and its sync thread): two connections opening one
     /// fresh store at the same moment both get it; neither fails "database is locked" on the WAL switch.
