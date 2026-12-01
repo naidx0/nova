@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 /// The agents Settings shows a switch and a total for, when the UI does not name them.
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
 
+/// What GitHub's row and its server say while Nova's GitHub sign-in is not kept.
+pub const GITHUB_SIGN_IN: &str = "Sign in with GitHub in Settings > Profile to connect it.";
+
 /// The env flag that lets the accounts' init-line records mark catalogue rows "Through Claude" (#568):
 /// off for everyone until the owner has done one real sign-in through Claude Code, which a fake CLI
 /// cannot prove.
@@ -341,25 +344,29 @@ const CATALOG_FIELD: &str = "catalog";
 /// The connector a `tool.<id>` setting card names, by connector id or catalogue id. A catalogue entry not installed
 /// yet is returned as the row it would install as, so a Connect card can name it without changing the store. `needs`
 /// is true while it has no connector row or a secret its sign-in needs is absent.
+/// `github_app`: Nova's GitHub sign-in is kept, which is GitHub's way in.
 pub fn connector_for_setting(
     s: &sequence_core::Store,
     vault: &dyn cx::Secrets,
     id: &str,
+    github_app: bool,
 ) -> Option<(Connector, bool)> {
     let all = s.connectors().ok()?;
-    if let Some(c) = all.iter().find(|c| c.id == id).cloned() {
-        let missing = c
-            .secrets
+    let missing = |c: &Connector| {
+        if by_github_app(c) {
+            return !github_app;
+        }
+        c.secrets
             .iter()
-            .any(|k| vault.get(&c.id, &k.key).ok().flatten().is_none());
-        return Some((c, missing));
+            .any(|k| vault.get(&c.id, &k.key).ok().flatten().is_none())
+    };
+    if let Some(c) = all.iter().find(|c| c.id == id).cloned() {
+        let m = missing(&c);
+        return Some((c, m));
     }
     if let Some(c) = installed(&all, id) {
-        let missing = c
-            .secrets
-            .iter()
-            .any(|k| vault.get(&c.id, &k.key).ok().flatten().is_none());
-        return Some((c, missing));
+        let m = missing(&c);
+        return Some((c, m));
     }
     let k = CATALOG.iter().find(|k| k.id == id)?;
     let d = Draft {
@@ -376,7 +383,7 @@ pub fn connector_for_setting(
     }];
     c.extra.insert(CATALOG_FIELD.into(), id.into());
     declare_memory(&mut c, k);
-    Some((c, true))
+    Some((c, !(id == GITHUB && github_app)))
 }
 
 /// A catalogue entry that is a memory source says so on its connector (`sequence_core::memsource::FIELD`), saving
@@ -422,7 +429,35 @@ pub fn catalog(
     path: &str,
 ) -> R<Vec<CatalogRow>> {
     let all = google_rows_moved(s, vault, s.connectors().map_err(e)?)?;
-    catalog_from(&all, vault, brought, path)
+    catalog_from(&all, vault, brought, path, false)
+}
+
+/// The catalogue entry Nova's own GitHub sign-in (`github_app`, Settings > Profile) connects with no token of its own.
+pub const GITHUB: &str = "github";
+/// Set when the person removed the GitHub row while signed in to GitHub, so the sign-in does not bring it back.
+const GITHUB_REMOVED: &str = "tools.github.removed";
+
+/// A GitHub row that signs in with Nova's GitHub App: it keeps no secret, and the app's bridge sends the sign-in's live
+/// token ([`header_secrets`]). A pasted token (Advanced) gives the row its own `Authorization` secret instead.
+fn by_github_app(c: &Connector) -> bool {
+    c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str()) == Some(GITHUB) && c.secrets.is_empty()
+}
+
+/// Max's walk, Dec 1: "already connected it, but ... add a token". A Nova GitHub sign-in counts in Tools: while
+/// `signed_in`, the GitHub row is installed on the sign-in (no token) unless the person removed it; the installed row,
+/// if this call made one.
+pub fn github_by_app(
+    s: &sequence_core::Store,
+    vault: &dyn cx::Secrets,
+    signed_in: bool,
+    agents: &[&str],
+) -> R<Option<Connector>> {
+    let all = s.connectors().map_err(e)?;
+    if !signed_in || installed(&all, GITHUB).is_some() || s.kv(GITHUB_REMOVED).map_err(e)?.is_some()
+    {
+        return Ok(None);
+    }
+    connect_with(s, vault, GITHUB, None, agents, true).map(Some)
 }
 
 fn catalog_from(
@@ -430,6 +465,7 @@ fn catalog_from(
     vault: &dyn cx::Secrets,
     brought: &[(String, cx::BroughtServer)],
     _path: &str,
+    github_app: bool,
 ) -> R<Vec<CatalogRow>> {
     CATALOG
         .iter()
@@ -439,7 +475,7 @@ fn catalog_from(
                 None => ToolState::Available,
                 Some(c) => {
                     // #720: a kept 401 means its token no longer opens the server.
-                    let mut have = kept_401(c).is_none();
+                    let mut have = kept_401(c).is_none() && (github_app || !by_github_app(c));
                     for x in &c.secrets {
                         have &= vault.get(&c.id, &x.key)?.is_some();
                     }
@@ -576,12 +612,29 @@ pub fn connect(
     token: Option<&str>,
     agents: &[&str],
 ) -> R<Connector> {
+    connect_with(s, vault, id, token, agents, false)
+}
+
+/// [`connect`], where `github_app` says Nova's GitHub sign-in is kept: GitHub then connects on it with no token
+/// ([`by_github_app`]); signed out, Connect on GitHub says to sign in.
+pub fn connect_with(
+    s: &sequence_core::Store,
+    vault: &dyn cx::Secrets,
+    id: &str,
+    token: Option<&str>,
+    agents: &[&str],
+    github_app: bool,
+) -> R<Connector> {
     let k = CATALOG
         .iter()
         .find(|k| k.id == id)
         .ok_or("That tool is not in the catalogue.")?;
     let token = token.map(str::trim).filter(|t| !t.is_empty());
-    if k.auth == Auth::Token && token.is_none() {
+    let on_app = id == GITHUB && token.is_none();
+    if on_app && !github_app {
+        return Err(GITHUB_SIGN_IN.into());
+    }
+    if k.auth == Auth::Token && token.is_none() && !on_app {
         return Err(format!("Paste a {} token to connect it.", k.name));
     }
     // #1051: a Google entry's token comes only from Nova's own Google sign-in (`seq_accounts::oauth::google`), which
@@ -612,10 +665,23 @@ pub fn connect(
             }];
             c.extra.insert(CATALOG_FIELD.into(), id.into());
             declare_memory(&mut c, k);
+            if on_app {
+                c.secrets.clear();
+            }
             c
         }
     };
+    if id == GITHUB {
+        s.delete_kv(GITHUB_REMOVED).map_err(e)?;
+    }
     if let Some(t) = token {
+        // A row on the GitHub sign-in takes the pasted token as its own from now on.
+        if c.secrets.is_empty() {
+            c.secrets = vec![cx::SecretKey {
+                key: k.secret.into(),
+                place: k.place,
+            }];
+        }
         // A pasted token replaces a sign-in's: the sign-in's refresh token goes too, or a refresh would bring that
         // account back over the pasted one.
         if k.secret == cx::OAUTH_KEY {
@@ -640,6 +706,9 @@ pub fn connect(
 
 /// Remove catalogue entry `id`'s connector and its token: the removed connector's id, if there was one.
 pub fn forget(s: &sequence_core::Store, vault: &dyn cx::Secrets, id: &str) -> R<Option<String>> {
+    if id == GITHUB {
+        s.set_kv(GITHUB_REMOVED, "1").map_err(e)?;
+    }
     match installed(&s.connectors().map_err(e)?, id) {
         Some(c) => Ok(remove(s, vault, &c.id)?.then_some(c.id)),
         None => Ok(None),
@@ -655,14 +724,22 @@ impl Api {
     /// the accounts' init-line records reach the catalogue only with the guard on, so a "Through
     /// Claude" state can never be drawn before the owner has run one real sign-in.
     pub(crate) fn tools_catalog_gated(&self, through_claude: bool) -> R<Vec<CatalogRow>> {
-        // Release the store lock before disk/keychain/`gh auth status` I/O so background refreshes never block the UI.
-        let all = {
+        // The keychain read stays outside the store lock so background refreshes never block the UI.
+        let github_app = crate::github_app::here::signed_in();
+        let (all, made) = {
             let s = self.store.lock().unwrap();
-            google_rows_moved(&s, &Vault, s.connectors().map_err(e)?)?
+            let made = github_by_app(&s, &Vault, github_app, PROVIDERS)?;
+            (
+                google_rows_moved(&s, &Vault, s.connectors().map_err(e)?)?,
+                made,
+            )
         };
+        if made.is_some() {
+            changed(self);
+        }
         let brought = self.brought(through_claude);
         let path = seq_clis::app_path();
-        catalog_from(&all, &Vault, &brought, &path)
+        catalog_from(&all, &Vault, &brought, &path, github_app)
     }
 
     /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
@@ -695,12 +772,14 @@ impl Api {
     }
 
     pub fn tools_connect(&self, id: String, token: Option<String>) -> R<Connector> {
-        let c = connect(
+        let github_app = id == GITHUB && crate::github_app::here::signed_in();
+        let c = connect_with(
             &self.store.lock().unwrap(),
             &Vault,
             &id,
             token.as_deref(),
             PROVIDERS,
+            github_app,
         )?;
         changed(self);
         Ok(c)
@@ -836,6 +915,18 @@ fn header_secrets(
     vault: &dyn seq_vault::Store,
     c: &Connector,
 ) -> Result<Vec<(String, String)>, String> {
+    if by_github_app(c) {
+        let gh = crate::github_app::token(
+            vault,
+            &oauth::CurlExchange,
+            &crate::github_app::client_id(),
+            crate::github_app::now_ms(),
+        );
+        return match gh {
+            Some(t) => Ok(vec![("Authorization".into(), format!("Bearer {t}"))]),
+            None => Err(GITHUB_SIGN_IN.into()),
+        };
+    }
     c.secrets
         .iter()
         .filter(|s| s.place == cx::Place::Header)
@@ -867,7 +958,12 @@ fn headers_now(
     c: &Connector,
 ) -> Result<Vec<(String, String)>, String> {
     let s = lock(store);
-    header_secrets(vault, &still(&s, c)?)
+    let now = still(&s, c)?;
+    // The GitHub sign-in's token is no connector's own, and renewing it goes to github.com: not under the store lock.
+    if by_github_app(&now) {
+        drop(s);
+    }
+    header_secrets(vault, &now)
 }
 
 /// [`headers_now`] from the OS credential store: the headers of a wrapper's new bridge (`live.rs` `connector_http`).
@@ -4565,6 +4661,10 @@ mod sign_in_tests {
 #[cfg(test)]
 #[path = "connectors_rev1253_tests.rs"]
 mod rev1253;
+
+#[cfg(test)]
+#[path = "connectors_github_app_tests.rs"]
+mod github_app_tests;
 
 #[cfg(test)]
 #[path = "connectors_rev1259_tests.rs"]

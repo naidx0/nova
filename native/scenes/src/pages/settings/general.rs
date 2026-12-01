@@ -85,6 +85,8 @@ const SK_MAIN_PAD: f32 = SK_PAD + 4.0;
 const THEME_CARD_R: f32 = 12.0;
 /// The tile is its border and the face: no padding between them, or the face floats in blank space (owner, Nov 17).
 const THEME_CARD_BORDER: f32 = 1.0;
+/// How far a tile's focus ring draws outside the tile; its card keeps this much more room.
+pub const THEME_RING_OUT: f32 = 2.0;
 pub const SK_FACE_R: f32 = THEME_CARD_R - THEME_CARD_BORDER;
 
 /// A skeleton of the app in `t`'s tokens, filling its box: widths are shares of the box, so a tile of any width draws it.
@@ -159,7 +161,7 @@ pub(super) fn theme_tiles(window: &mut Window, cx: &mut App) -> Div {
             .border(u(THEME_CARD_BORDER))
             .border_color(if picked { t.text1 } else { mix(t.border_card, t.border_strong, h) })
             .on_hover(fade_listener(hs))
-            .map(|d| KeyRing::new(&ElementId::Name(sel.clone()), None, window, cx).on(d, THEME_CARD_R, u(2.), &t))
+            .map(|d| KeyRing::new(&ElementId::Name(sel.clone()), None, window, cx).on(d, THEME_CARD_R, u(THEME_RING_OUT), &t))
             .on_click(move |_, w, cx| {
                 choose_theme(choice, w, cx);
                 if let Some(e) = super::state::save(super::data::MAIN, "theme", super::data::Val::Text(choice.word().into()), cx) {

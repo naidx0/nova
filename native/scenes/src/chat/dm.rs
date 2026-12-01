@@ -323,6 +323,7 @@ pub fn model_picker(view: &Entity<ThreadView>, cx: &App) -> (SharedString, crate
         ids: thread_ids(&view.read(cx).model),
         level: thread_level(view.read(cx), cx).map(|l| l.id),
         access: None,
+        offer: None,
     };
     (if ro.default { SharedString::default() } else { ro.model }, on_pick, hooks)
 }

@@ -385,6 +385,10 @@ fn read_usage(b: &Back, now: i64) -> UsageData {
 }
 
 fn show_usage((series, models): UsageData, cx: &mut App) {
+    // Home's state exists once Home has opened; until then Home reads all of this itself when it opens.
+    if !cx.has_global::<HomeState>() {
+        return;
+    }
     let s = cx.global_mut::<HomeState>();
     s.series = series;
     s.by_model = models;
@@ -400,6 +404,9 @@ fn reload_plans(b: &Back, cx: &mut App) {
     cx.spawn(async move |cx| {
         let (plans, limits) = read.await;
         cx.update(|cx| {
+            if !cx.has_global::<HomeState>() {
+                return;
+            }
             let s = cx.global_mut::<HomeState>();
             s.plans = plans;
             s.limits = limits;
@@ -411,6 +418,11 @@ fn reload_plans(b: &Back, cx: &mut App) {
 
 /// The plan limits changed (`usage://limits`, a limits probe is done): read them again, in the background.
 pub fn plans_changed(cx: &mut App) {
+    // Before Home has opened there is no copy to refresh: Home reads the plans when it opens (Max, Dec 1 2026: the
+    // usage corner's Use crashed 0.2.1 on Windows with "no state of type ...HomeState exists").
+    if !cx.has_global::<HomeState>() {
+        return;
+    }
     if let Some(b) = backend::back(cx) {
         reload_plans(&b, cx);
     }
