@@ -1356,6 +1356,26 @@ impl Machine {
         Ok(json!({ "seq": seq }))
     }
 
+    /// Delete a chat from this machine's list (the sidebar's Delete): the host ends it for everyone (`Delete`), a member
+    /// leaves it (`Leave`); either way it is forgotten here and lists no more.
+    pub fn delete_chat(&mut self, chat_id: &str, now: i64) -> R<Value> {
+        if self.hosted(chat_id).is_some() {
+            self.with_host(chat_id, |s, _| s.local_op(MemberOp::Delete, now))?
+                .map_err(refusal_text)?;
+        } else if self.joined_session(chat_id).is_some() {
+            // Gone from this machine either way: a host that is away hears the leave when it next can, or not at all.
+            if self
+                .with_member(chat_id, |s| s.send_op(MemberOp::Leave, now))
+                .is_ok()
+            {
+                // Sent before the chat's link is dropped with it below.
+                let _ = self.pump(now);
+            }
+        }
+        self.forget_chat(chat_id)?;
+        Ok(json!({ "deleted": chat_id }))
+    }
+
     /// Share one of this person's Pilots into a chat: an agent member that bills this person and carries the Pilot's
     /// card. Its id is the Pilot's id and this person's, so two people's Pilots of one name stay two members.
     pub fn share_pilot(
@@ -2336,6 +2356,56 @@ mod tests {
         t.b.acknowledge(T0).unwrap();
         t.friends();
         t
+    }
+
+    /// Walk Dec 1 (Max: "I can't delete these threads... I can pin it, but that's about it"): a chat deletes from its
+    /// row. A member's delete leaves the chat (the host's roster loses them) and forgets it here; the host's delete
+    /// ends it for everyone and forgets it here. Neither lists the chat again.
+    #[test]
+    fn a_chat_deletes_for_a_member_by_leaving_and_for_its_host_for_everyone() {
+        let mut t = two();
+        let listed = |m: &Machine| {
+            m.db.chats()
+                .unwrap()
+                .into_iter()
+                .map(|c| c.chat_id)
+                .collect::<Vec<_>>()
+        };
+        for chat in ["c2", "c3"] {
+            t.a.host_chat(chat, "Docs", None, &[], Mode::Ask, None, t.now)
+                .unwrap();
+            let kb = t.b.key().to_hex();
+            t.a.invite_to_chat(chat, &kb, t.now).unwrap();
+            t.until("Bo gets the invitation", |t| {
+                t.b.invitations.iter().any(|i| i.chat_id == chat)
+            });
+            let now = t.now;
+            t.b.accept_invite(chat, true, None, now).unwrap();
+            t.until("Bo is in", |t| {
+                t.a.members(chat)
+                    .is_ok_and(|m| m.iter().any(|p| p["id"] == "bo"))
+            });
+        }
+        let now = t.now;
+        t.b.delete_chat("c2", now).unwrap();
+        assert!(
+            !listed(&t.b).contains(&"c2".to_string()),
+            "gone from Bo's list"
+        );
+        t.until("Alex's roster loses Bo", |t| {
+            t.a.members("c2")
+                .is_ok_and(|m| !m.iter().any(|p| p["id"] == "bo"))
+        });
+        let now = t.now;
+        t.a.delete_chat("c3", now).unwrap();
+        assert!(
+            !listed(&t.a).contains(&"c3".to_string()),
+            "gone from Alex's list"
+        );
+        assert!(
+            listed(&t.a).contains(&"c2".to_string()),
+            "control: the other chat stays"
+        );
     }
 
     /// Guest links (Nov 24): the member list marks a person this machine does not trust as a guest. A friend is not

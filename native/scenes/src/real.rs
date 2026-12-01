@@ -489,7 +489,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         })
         .unwrap_or_default()
         .into_iter()
-        .map(|(c, unread, said)| peer_row(c, unread, said))
+        .map(|(c, unread, said)| peer_row_in(api, c, unread, said))
         .collect();
     // A chat with a friend's Pilot is a chat: it lists with the threads.
     threads.extend(peer_chats);
@@ -602,6 +602,12 @@ pub fn note_opened(model: &mut SidebarModel, route: &Route) {
 pub fn peer_listed(chat: &str, local: &std::collections::HashSet<i64>, personal: bool) -> bool {
     let own = chat.strip_prefix('n').and_then(|n| n.parse::<i64>().ok()).is_some_and(|id| local.contains(&id));
     !own && personal
+}
+
+/// [`peer_row`] with the person's own marks on it from the store: settled.
+pub fn peer_row_in(api: &Api, c: nova_data::peers::Chat, unread: Option<u32>, said: Option<String>) -> Channel {
+    let settled_at = nova_data::peers::settled_at(api, &c.chat_id);
+    Channel { settled_at, ..peer_row(c, unread, said) }
 }
 
 /// A peer chat's Threads row: it opens the peer thread, `peer:<chat>`, with its unread count and its newest words.

@@ -984,6 +984,32 @@ pub fn dm_partner(p: &Peers, chat: &Chat) -> Option<String> {
     (!key.is_empty() && (named(&name) || named(&me))).then_some(key)
 }
 
+/// Delete a chat from the sidebar (`peer_delete_chat`): the host ends it for everyone, a member leaves it; it lists no
+/// more here. Its settled mark goes with it.
+pub fn delete_chat(app: &Api, p: &Peers, chat_id: &str) -> R<()> {
+    commands::peer_delete_chat(p, chat_id.into())?;
+    if let Ok(s) = app.store.lock() {
+        let _ = s.set_kv(&settled_key(chat_id), "");
+    }
+    Ok(())
+}
+
+fn settled_key(chat_id: &str) -> String {
+    format!("peer.{chat_id}.settled")
+}
+
+/// When the person settled peer chat `chat_id` (ms), kept in the app's store as a thread's is (walk Dec 1, Max: "you
+/// click it, and it still comes back after"); `None` while it is not settled.
+pub fn settled_at(app: &Api, chat_id: &str) -> Option<i64> {
+    app.store.lock().ok()?.kv(&settled_key(chat_id)).ok().flatten().and_then(|v| v.parse().ok())
+}
+
+/// Settle peer chat `chat_id` at `at` (ms), or restore it (`None`).
+pub fn set_settled(app: &Api, chat_id: &str, at: Option<i64>) -> R<()> {
+    let s = app.store.lock().map_err(|_| "the store is busy".to_string())?;
+    s.set_kv(&settled_key(chat_id), &at.map(|a| a.to_string()).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
 fn seen_key(chat_id: &str) -> String {
     format!("peer.{chat_id}.seen")
 }
