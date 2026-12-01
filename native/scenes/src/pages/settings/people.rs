@@ -754,7 +754,7 @@ fn share(cx: &mut App) -> Div {
         w.refresh();
     });
     let said = format!("people-share-words:{SHARE_WORDS}");
-    let words = div().debug_selector(move || said).child(label(SHARE_WORDS, Role::META, t.text2));
+    let words = label(SHARE_WORDS, Role::META, t.text2).whitespace_normal().debug_selector(move || said);
     let head = div()
         .debug_selector(|| "people-share-line".into())
         .pt(u(sp_6))
@@ -763,7 +763,15 @@ fn share(cx: &mut App) -> Div {
         .gap(u(sp_5))
         .child(div().flex_1().min_w_0().flex().flex_col().gap(u(nova_kit::units::sp_1)).child(label("Or share a code", Role::BODY, t.text1)).child(words))
         .child(div().flex_none().debug_selector(|| "people-create-code".into()).child(create));
-    let mut col = div().flex().flex_col().gap(u(sp_4)).child(head).child(line("people-auto-line", "Let them in without asking", auto, code.is_none()).flush());
+    // On the share words' edge, as one block with them (a settings row would inset it).
+    let auto_line = div()
+        .debug_selector(|| "people-auto-line".into())
+        .flex()
+        .items_center()
+        .gap(u(sp_5))
+        .child(div().flex_1().min_w_0().child(label("Let them in without asking", Role::BODY, t.text1).debug_selector(|| "people-auto-line-title".into())))
+        .child(div().flex_none().child(auto));
+    let mut col = div().flex().flex_col().gap(u(sp_5)).child(head).child(auto_line);
     if let Some(c) = code {
         let link = c.link.clone();
         let copy = Button::setting("people-copy", "Copy", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, _, cx| {
@@ -1961,8 +1969,10 @@ mod tests {
             let b = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id} in the sheet"));
             assert!(b.left() >= sheet.left() && b.right() <= sheet.right() && b.bottom() <= sheet.bottom(), "{id} inside the sheet: {b:?} {sheet:?}");
         }
-        let said = vcx.debug_bounds(sel(format!("people-share-words:{SHARE_WORDS}")));
-        assert!(said.is_some(), "the share line says what the code does");
+        let said = vcx.debug_bounds(sel(format!("people-share-words:{SHARE_WORDS}"))).expect("the share line says what the code does");
+        let (create, field) = (vcx.debug_bounds("people-create-code").unwrap(), vcx.debug_bounds("people-auto-line-title").expect("Auto-accept's words"));
+        assert!(said.right() <= create.left() && said.right() <= sheet.right(), "the words wrap before Create a code: {said:?} {create:?}");
+        assert!((f32::from(field.left()) - f32::from(said.left())).abs() < 0.5, "Auto-accept's words start on the share words' edge: {field:?} {said:?}");
         assert!(SHARE_WORDS.contains("once") && SHARE_WORDS.contains("24 hours"), "{SHARE_WORDS}");
     }
 
