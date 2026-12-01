@@ -35,7 +35,7 @@ fn click(cx: &mut VisualTestContext, sel: &'static str) {
 }
 
 #[gpui::test]
-fn list_rows_are_64_with_a_hairline_between_and_long_names_fit(cx: &mut TestAppContext) {
+fn list_rows_are_the_kit_row_with_no_hairline_between_and_long_names_fit(cx: &mut TestAppContext) {
     let api = boot(cx, "rev1108-list");
     let long = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
     for n in ["Ada", "Bo", long] {
@@ -44,7 +44,8 @@ fn list_rows_are_64_with_a_hairline_between_and_long_names_fit(cx: &mut TestAppC
     cx.update(|cx| cx.global_mut::<Ui>().reload());
     let (_nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("pilots".into()), Chrome::Mac));
     cx.run_until_parked();
-    assert_eq!(LIST_ROW_HEIGHT, 64.0);
+    // Contract change: every Settings list shares the kit's row height (was 64 here).
+    assert_eq!(LIST_ROW_HEIGHT, nova_kit::controls::ITEM_H);
     let slugs: Vec<String> = cx.update(|_, cx| cx.global::<Ui>().real.as_ref().unwrap().lists.details.iter().map(|d| d.id.clone()).collect());
     let mut rows = vec![];
     for s in &slugs {
@@ -59,9 +60,9 @@ fn list_rows_are_64_with_a_hairline_between_and_long_names_fit(cx: &mut TestAppC
     for (i, (s, b)) in rows.iter().enumerate() {
         let h = f32::from(b.size.height);
         let rule = cx.debug_bounds(Box::leak(format!("pilot-{s}-rule").into_boxed_str()));
-        // Contract change (Max, Nov 27 walk: "look at their settings, look how clean it is... match it thing for
-        // thing"; reason-ref/09-settings): the list is one group card, every row a full 64 and no line between them.
-        assert_eq!(h, 64.0, "row {s}");
+        // The list is one group card, no line between its rows. Contract change: every row is the kit's list-row
+        // height (was 64), as every Settings list's rows are.
+        assert_eq!(h, nova_kit::controls::ITEM_H, "row {s}");
         assert!(rule.is_none(), "no hairline under {s} inside the group card");
         if i + 1 < n {
             assert_eq!(rows[i + 1].1.top(), b.bottom(), "no gap under {s}");

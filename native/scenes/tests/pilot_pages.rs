@@ -27,16 +27,17 @@ fn route(nova: &gpui::Entity<Nova>, cx: &mut VisualTestContext) -> Route {
     cx.update(|_, cx| nova.read(cx).route.clone())
 }
 
-/// Row height and gap, measured: each Pilot row stands 64 px tall (it was 52), and the rows touch (a hairline, no
-/// gap) so the list reads as one roomy card.
+/// Row height and gap, measured: each Pilot row stands the kit's list-row height, and the rows touch (a hairline, no
+/// gap) so the list reads as one card. Contract change: the rows were 64, taller than every other Settings list; every
+/// list now shares one row height (56), so a page of lists reads as one system.
 #[gpui::test]
-fn the_pilots_list_rows_are_64_tall_with_a_hairline_between(cx: &mut TestAppContext) {
+fn the_pilots_list_rows_are_the_kit_row_with_a_hairline_between(cx: &mut TestAppContext) {
     let (_nova, cx) = open(cx, "pilots");
     let slugs: Vec<String> = cx.update(|_, cx| cx.global::<Ui>().pilots().into_iter().map(|c| c.slug.to_string()).collect());
     assert!(slugs.len() >= 2, "the sample list has rows: {slugs:?}");
     let rows: Vec<_> = slugs.iter().map(|s| cx.debug_bounds(Box::leak(format!("pilot-{s}").into_boxed_str())).expect("a Pilot row")).collect();
-    assert_eq!(LIST_ROW_HEIGHT, 64.0);
-    assert_eq!(f32::from(rows[0].size.height), 64.0, "a row is 64 px tall");
+    assert_eq!(LIST_ROW_HEIGHT, nova_kit::controls::ITEM_H);
+    assert_eq!(f32::from(rows[0].size.height), nova_kit::controls::ITEM_H, "a row is the kit's list-row height");
     assert_eq!(f32::from(rows[1].top() - rows[0].bottom()), 0.0, "rows touch: the gap is the hairline inside the row");
 }
 
