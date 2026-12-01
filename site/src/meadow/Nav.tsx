@@ -28,7 +28,10 @@ export function Nav() {
         <a href="#compare">Compare</a>
       </nav>
       <div className="mw-nav-end">
-        <a className="btn btn-line btn-sm mw-nav-join" href="/join">
+        <a className="mw-nav-gh" href="https://github.com/naidx0/nova" aria-label="Nova on GitHub">
+          <span className="gh-mark" aria-hidden="true" />
+        </a>
+        <a className="btn btn-line btn-sm mw-nav-join" href="/install">
           Join a team
         </a>
         <a className="btn btn-fill btn-sm" href="/install">

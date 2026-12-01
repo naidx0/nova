@@ -23,6 +23,28 @@ const { ROWS, COLUMNS } = await load('@/landing/Compare');
 const { OFFERS, MODES, JOBS, SOURCES } = await load('@/hello/script');
 const CODE = '7ZK4M2Q9XT3HB6NP';
 
+/*
+ * The download contract, rewritten when Nova 0.2 shipped on naidx0/nova. Max: "when it's ready, just
+ * routing the website to actually take you to the GitHub and just you know giving the one-click installs
+ * and etc." So /install, and only /install, prints the commands and links the downloads; every other page
+ * sends a visitor there.
+ */
+const REPO = 'https://github.com/naidx0/nova';
+const COMMANDS = {
+  mac: 'curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install.sh | sh',
+  win: 'irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex',
+};
+const ZIPS = {
+  mac: 'https://github.com/naidx0/nova/releases/latest/download/Nova-aarch64-apple-darwin.zip',
+  win: 'https://github.com/naidx0/nova/releases/latest/download/Nova-x86_64-pc-windows-msvc.zip',
+};
+const LINKS = { repo: REPO, notes: `${REPO}/releases/latest`, guide: `${REPO}/blob/main/docs/INSTALL.md` };
+const UA = {
+  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  win: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  phone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+};
+
 let browser;
 let site;
 before(async () => {
@@ -38,8 +60,8 @@ after(async () => {
 });
 
 /** Opens `route` and collects what went wrong while it was open. A browser refusing the app link is not the page's fault. */
-async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light' } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme });
+async function open(route, { width = 1280, height = 800, reducedMotion = 'reduce', colorScheme = 'light', userAgent, permissions } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion, colorScheme, ...(userAgent ? { userAgent } : {}), ...(permissions ? { permissions } : {}) });
   const page = await ctx.newPage();
   const problems = [];
   const requests = [];
@@ -523,6 +545,10 @@ test('the page ends on what stays yours and one way in', { skip }, async () => {
     assert.equal(await page.locator('.mw-closing .wordmark, .mw-closing .wordmark-live').count(), 0);
     assert.equal(await page.locator('.mw-footer .wordmark').count(), 1);
     assert.deepEqual((await page.locator('.mw-nav-links a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))), ['#company', '#brain', '#compare']);
+    // The top bar's end: GitHub by its mark, then the two ways in, both to /install.
+    assert.deepEqual(await page.locator('.mw-nav-end a').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), [REPO, '/install', '/install']);
+    assert.equal(await page.getAttribute('.mw-nav-gh', 'aria-label'), 'Nova on GitHub');
+    assert.equal(await page.locator('.mw-nav-gh .gh-mark').count(), 1);
     // The top bar: nothing behind it at the top; once the page moves, what passes under it is blurred. No shadow.
     const band = () => page.evaluate(() => { const b = getComputedStyle(document.querySelector('.mw-nav'), '::before'); return [b.opacity, b.backdropFilter, b.boxShadow]; });
     assert.equal((await band())[0], '0');
@@ -543,7 +569,8 @@ test('the page ends on what stays yours and one way in', { skip }, async () => {
     assert.equal(await recruits.nth(1).getAttribute('aria-pressed'), 'false', 'a hire can be undone');
     // The footer: the name and three links, the company is not shown twice. It credits nobody's software.
     assert.equal(await page.locator('.mw-footer .pilot').count(), 0);
-    assert.deepEqual(await page.locator('.mw-footer-links a').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), ['/install', '/join', 'https://github.com/naidx0']);
+    assert.deepEqual(await page.locator('.mw-footer-links a').evaluateAll((as) => as.map((a) => a.getAttribute('href'))), ['/install', '/join', REPO]);
+    assert.equal(await page.locator('.mw-footer-links a[href="' + REPO + '"] .gh-mark').count(), 1, 'the footer shows GitHub by its mark and name');
     assert.doesNotMatch(await page.innerText('.mw-footer'), /open-bot-avatar|drawn/i);
     assert.match(await page.innerText('.mw-footer'), /logos belong to their owners/);
   } finally {
@@ -628,7 +655,7 @@ test('every link goes somewhere: a chapter that exists, a page that answers, or 
     for (const href of new Set(links)) {
       if (href.startsWith('#')) assert.equal(await page.locator(`[id="${href.slice(1)}"]`).count(), 1, `${href} has no target`);
       else if (href.startsWith('/')) pages.add(href);
-      else assert.equal(href, 'https://github.com/naidx0', `unknown outside link ${href}`);
+      else assert.equal(href, REPO, `unknown outside link ${href}`);
     }
     assert.ok(pages.has('/install') && pages.has('/join'), 'the landing links to both small pages');
     for (const p of pages) {
@@ -643,8 +670,26 @@ test('every link goes somewhere: a chapter that exists, a page that answers, or 
   }
 });
 
-test('no page shouts, and no page offers a download that does not exist', { skip }, async () => {
+/** What is wrong with /install as it stands for `os`: the command, the .zip and the three GitHub links against the exact addresses. */
+async function installFaults(page, os) {
+  const faults = [];
+  const command = (await page.textContent('#command')).trim();
+  if (command !== COMMANDS[os]) faults.push(`${os} command: ${command}`);
+  const zip = await page.getAttribute('#zip', 'href');
+  if (zip !== ZIPS[os]) faults.push(`${os} zip: ${zip}`);
+  for (const [id, want] of Object.entries(LINKS)) {
+    const href = await page.getAttribute(`#${id}`, 'href');
+    if (href !== want) faults.push(`${id}: ${href}`);
+  }
+  for (const href of await page.locator('a[href^="http"]').evaluateAll((as) => as.map((a) => a.href))) {
+    if (!(href === REPO || href.startsWith(`${REPO}/`))) faults.push(`not on naidx0/nova: ${href}`);
+  }
+  return faults;
+}
+
+test('no page shouts, and only /install prints a command or links a download', { skip }, async () => {
   assert.deepEqual(shouts('Good company.\nIt works!\nPlain words.'), ['It works!'], 'the check does catch a shout');
+  const DOWNLOADS = 'a[download], a[href$=".dmg"], a[href$=".exe"], a[href$=".msi"], a[href$=".zip"], a[href$=".AppImage"], a[href$=".deb"], a[href*="/releases"]';
   for (const route of ['/', '/install', `/join#${CODE}`, '/join#nope']) {
     const { page, close } = await open(route);
     try {
@@ -652,27 +697,86 @@ test('no page shouts, and no page offers a download that does not exist', { skip
       const text = await page.evaluate(() => document.body.innerText);
       assert.ok(text.length > 60, `${route} has words on it`);
       assert.deepEqual(shouts(text), [], `${route} shouts`);
-      const offers = await page.locator('a[download], a[href$=".dmg"], a[href$=".exe"], a[href$=".msi"], a[href$=".zip"], a[href$=".AppImage"], a[href$=".deb"], a[href*="/releases"]').count();
-      assert.equal(offers, 0, `${route} offers a download`);
-      assert.doesNotMatch(text, /curl |\| sh|irm |brew install/, `${route} prints an install command`);
+      if (route === '/install') continue;
+      assert.equal(await page.locator(DOWNLOADS).count(), 0, `${route} links a download: it should send people to /install`);
+      assert.doesNotMatch(text, /curl |\| sh|irm |brew install/, `${route} prints an install command: it should send people to /install`);
     } finally {
       await close();
     }
   }
 });
 
-test('/install says where each build stands, for each computer', { skip }, async () => {
-  const { page, problems, close } = await open('/install');
-  try {
-    const tabs = page.locator('[data-install] [role="tab"]');
-    assert.equal(await tabs.count(), 3);
-    assert.equal(await page.locator('[role="tab"][aria-selected="true"]').count(), 1, 'one computer is chosen on arrival');
-    for (const tab of await tabs.all()) {
-      await tab.click();
-      assert.equal(await tab.getAttribute('aria-selected'), 'true');
-      assert.equal((await page.textContent('.status')).trim(), `The ${(await tab.textContent()).trim()} build is in progress.`);
+test('/install: this computer first, the other one tap away, each with its exact command, its .zip and the links to naidx0/nova', { skip }, async () => {
+  for (const [ua, first] of [['mac', 'mac'], ['win', 'win']]) {
+    const { page, problems, close } = await open('/install', { userAgent: UA[ua] });
+    try {
+      assert.equal(await page.title(), 'Get Nova');
+      const tabs = page.locator('[data-install] [role="tab"]');
+      assert.deepEqual(await tabs.evaluateAll((ts) => ts.map((t) => t.dataset.os)), first === 'win' ? ['win', 'mac'] : ['mac', 'win'], `${ua} is listed first`);
+      assert.equal(await page.getAttribute('[role="tab"][aria-selected="true"]', 'data-os'), first, `${ua} is chosen on arrival`);
+      assert.equal(await page.locator('#elsewhere').count(), 0, 'a computer that runs Nova is not told where it runs');
+      for (const os of ['mac', 'win']) {
+        await page.click(`[role="tab"][data-os="${os}"]`);
+        assert.deepEqual(await installFaults(page, os), [], os);
+        assert.match(await page.textContent('#needs'), os === 'mac' ? /Apple silicon/ : /Windows 10 or 11, x64/);
+        assert.match(await page.textContent('#shell'), os === 'mac' ? /Terminal/ : /PowerShell/);
+      }
+      assert.match(await page.innerText('.get-zip'), /first open asks once/);
+      assert.equal(await page.locator('#repo .gh-mark').count(), 1, 'GitHub is shown by its mark');
+      assert.deepEqual(problems, []);
+    } finally {
+      await close();
     }
-    assert.deepEqual(problems, []);
+  }
+});
+
+test('/install: the check catches a wrong address', { skip }, async () => {
+  const { page, close } = await open('/install', { userAgent: UA.mac });
+  try {
+    assert.deepEqual(await installFaults(page, 'mac'), []);
+    // Plant a command from the wrong repository, a .zip for the wrong computer, and a link off naidx0/nova.
+    await page.evaluate(() => {
+      document.querySelector('#command').textContent = 'curl -fsSL https://github.com/naidx0/codeforge/releases/latest/download/install.sh | sh';
+      document.querySelector('#zip').setAttribute('href', 'https://github.com/naidx0/nova/releases/latest/download/Nova-x86_64-pc-windows-msvc.zip');
+      document.querySelector('#notes').setAttribute('href', 'https://github.com/naidx0/sequence/releases/latest');
+    });
+    const faults = await installFaults(page, 'mac');
+    assert.equal(faults.filter((f) => /^mac command: .*codeforge/.test(f)).length, 1, faults.join('\n'));
+    assert.equal(faults.filter((f) => /^mac zip: .*windows/.test(f)).length, 1, faults.join('\n'));
+    assert.equal(faults.filter((f) => /^notes: /.test(f)).length, 1, faults.join('\n'));
+    assert.equal(faults.filter((f) => /^not on naidx0\/nova: .*sequence/.test(f)).length, 1, faults.join('\n'));
+  } finally {
+    await close();
+  }
+});
+
+test('/install: Copy puts the command on the clipboard and says Copied', { skip }, async () => {
+  for (const os of ['mac', 'win']) {
+    const { page, problems, close } = await open('/install', { userAgent: UA[os], permissions: ['clipboard-read', 'clipboard-write'] });
+    try {
+      assert.equal((await page.innerText('#copy')).trim(), 'Copy');
+      await page.click('#copy');
+      await page.waitForFunction(() => document.querySelector('#copy').innerText.trim() === 'Copied');
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), COMMANDS[os], `${os}: the clipboard holds the command`);
+      // Copied goes back to Copy, so a second press reads as a second copy.
+      await page.waitForFunction(() => document.querySelector('#copy').innerText.trim() === 'Copy', null, { timeout: 4000 });
+      assert.deepEqual(problems, []);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('/install on a phone shows the commands too, and says Nova runs on a Mac or PC', { skip }, async () => {
+  const { page, close } = await open('/install', { width: 390, height: 844, userAgent: UA.phone });
+  try {
+    assert.match(await page.textContent('#elsewhere'), /runs on a Mac or a Windows PC/);
+    assert.ok(await page.locator('#command').isVisible());
+    assert.deepEqual(await installFaults(page, 'mac'), []);
+    await page.click('[role="tab"][data-os="win"]');
+    assert.deepEqual(await installFaults(page, 'win'), []);
+    const box = await page.locator('.command').boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390, `the command box fits the phone: ${JSON.stringify(box)}`);
   } finally {
     await close();
   }

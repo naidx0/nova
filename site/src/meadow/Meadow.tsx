@@ -154,7 +154,10 @@ export function Footer({ dark, onMode }: { dark: boolean; onMode: () => void }) 
         <nav className='mw-footer-links' aria-label='Site'>
           <a href='/install'>Install</a>
           <a href='/join'>Join with an invite</a>
-          <a href='https://github.com/naidx0'>GitHub</a>
+          <a href='https://github.com/naidx0/nova' className='mw-footer-gh'>
+            <span className='gh-mark' aria-hidden='true' />
+            GitHub
+          </a>
           <button type='button' className='nv-tool' onClick={onMode} aria-label={dark ? 'Switch to light' : 'Switch to dark'}>
             <Icon name={dark ? 'sun' : 'moon'} size={18} />
           </button>

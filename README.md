@@ -1,13 +1,39 @@
-# Nova
+<p align="center">
+  <img src="docs/images/nova-icon.png" width="96" height="96" alt="Nova">
+</p>
 
-Nova is a desktop app where AI Pilots (Claude Code, Codex or any ACP agent) work in your projects next to the people you
-work with. It runs on your own subscriptions and your own computers. Pilots ask before they touch what matters, keep a
-memory you can read, and hand work to each other in threads and channels.
+<h1 align="center">Nova</h1>
 
-![A coding thread in Nova: the conversation on the left, the diff on the right](docs/nova-thread.png#gh-light-mode-only)
-![A coding thread in Nova: the conversation on the left, the diff on the right](docs/nova-thread-dark.png#gh-dark-mode-only)
+<p align="center">
+  A desktop app where AI Pilots (Claude Code, Codex and other coding agents) work in your projects, next to the people
+  you work with, on your own plans and your own computers.
+</p>
 
-Native on macOS (Apple silicon) and Windows (x86_64): a GPUI app over a Rust core. Linux desktop builds come later.
+<p align="center">
+  <a href="https://github.com/naidx0/nova/releases/latest/download/Nova-aarch64-apple-darwin.zip"><img src="https://img.shields.io/badge/Download_for_macOS-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+  <a href="https://github.com/naidx0/nova/releases/latest/download/Nova-x86_64-pc-windows-msvc.zip"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
+  <a href="https://www.trysequence.app/install"><img src="https://img.shields.io/badge/trysequence.app-5E5CE6?style=for-the-badge" alt="trysequence.app"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/naidx0/nova/releases/latest"><img src="https://img.shields.io/github/v/release/naidx0/nova?label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+</p>
+
+![A coding thread in Nova: the conversation on the left, the diff on the right](docs/images/thread.png#gh-light-mode-only)
+![A coding thread in Nova: the conversation on the left, the diff on the right](docs/images/thread-dark.png#gh-dark-mode-only)
+
+## What it does
+
+- **Coding threads.** Point a Pilot at a folder, watch it work, and review its diff beside the conversation.
+- **Channels.** Pilots and people in one conversation. Mention a Pilot with `@` and it picks up the work.
+- **Approvals.** Pilots ask before they touch what matters. You approve, decline or always allow.
+- **Memory.** Pilots keep notes you can read, pin and forget.
+- **Your computers and friends.** Link your other computers and invite friends into a chat. Their prompts wait for
+  your yes.
+
+![A channel with two people and three Pilots](docs/images/channel.png#gh-light-mode-only)
+![A channel with two people and three Pilots](docs/images/channel-dark.png#gh-dark-mode-only)
 
 ## Install
 
@@ -23,30 +49,47 @@ Windows (PowerShell):
 irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
 ```
 
-Both check the download's SHA-256 before installing, need no admin rights, and open Nova on its first-run screens.
-Nova updates itself from the same releases. To download by hand, start over, or uninstall, see
-[docs/INSTALL.md](docs/INSTALL.md). What is in 0.2.0: [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md).
+Both check the download's SHA-256, need no admin rights, and open Nova on its first-run screens. Nova updates itself.
+To download by hand, start over or uninstall, see [docs/INSTALL.md](docs/INSTALL.md).
+
+## Your first 5 minutes
+
+1. Pick a provider. Nova runs the agent CLI you already use (Claude Code, Codex and others) and signs in through the
+   CLI's own login. No CLI yet? Nova installs it, or opens its install page.
+2. Press **Continue**. Nova makes your first Pilot and opens a chat with it. **Try a demo** shows a sample thread
+   with nothing running.
+3. Start a thread from **New** in the sidebar, choose a project folder, and ask for a change.
+4. Answer the approval cards as they come, and read the diff in the **Changes** pane.
+
+The full tour, with screenshots: [docs/USING.md](docs/USING.md).
+
+## Built with
+
+- **Rust** for the core, the `seqd` daemon and the app.
+- **GPUI** for the native UI.
+- **SQLite** for threads, notes and usage, on your machine.
+- **Your agents:** Claude Code, Codex and any [ACP](https://agentclientprotocol.com) agent (Gemini through
+  Antigravity, Grok, Cursor's agent and more), each on its own CLI and your own plan.
+- Runs on **macOS** (Apple silicon) and **Windows** (x64).
 
 ## Build from source
 
-You need Rust through rustup (stable, tested with 1.99), Node 20 or newer and Python 3.10 or newer. On Linux, the
-system packages in `RUN.md`.
+You need Rust through rustup (stable, 1.90 or newer), Node 20 or newer and Python 3.10 or newer.
 
 ```sh
-sh scripts/setup-dev.sh                                               # once: dev venv, git hooks, seqd for the script tests
+sh scripts/setup-dev.sh                                               # once: dev venv, git hooks, seqd
 cargo build --release -p sequence-daemon                              # target/release/seqd
-cargo build --release --manifest-path native/Cargo.toml -p sequence   # the app
-cargo run --manifest-path native/Cargo.toml -p sequence               # dev loop
+cargo run --manifest-path native/Cargo.toml -p sequence               # the app
 ```
 
 On Windows, `powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1` installs the toolchain and builds both.
 
-## Where to go next
+## Learn more
 
-- [docs/INSTALL.md](docs/INSTALL.md): every way to install, update and uninstall.
-- `CONTRIBUTING.md`: how to make a change and get it merged.
-- `AGENTS.md`: the repo map, commands and rules, written for you and your coding agent.
-- `docs/INDEX.md`: every doc in this repo, one line each.
+- [docs/USING.md](docs/USING.md): how to use Nova.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to make a change and get it merged.
+- [AGENTS.md](AGENTS.md): the repo map, commands and rules, for you and your coding agent.
+- [docs/INDEX.md](docs/INDEX.md): every doc in this repo.
 
 ## License
 

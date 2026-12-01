@@ -37,7 +37,7 @@ Running it again installs the newest version over the old one and keeps your dat
    - **Mac:** drag `Nova.app` into Applications.
    - **Windows:** move the folder somewhere permanent and open `sequence.exe`.
 
-The builds aren't signed yet ([SIGNING.md](SIGNING.md)), so the first open asks once:
+The builds aren't signed yet, so the first open asks once:
 
 - **Mac:** macOS says it can't check Nova for malicious software. Click Done. Then open System Settings > Privacy & Security,
   scroll down to the message about Nova and click **Open Anyway**.

@@ -38,7 +38,7 @@ Theme switch: `data-theme="dark"` on `<html>`. Light is the default.
 | `--purple` (Sequence purple) | `#8E4EC6` | `#8E4EC6` | memory, Sequence mark, merged status, Auto provider |
 | `--material` | `rgba(255,255,255,.7)` | `rgba(28,28,31,.7)` | glass (capture bar and live macOS floating menus and popovers, see §4) |
 
-### 1.1a Palette (owner, Oct 29 2026: decisions D5 and D6)
+### 1.1a Palette
 
 - **Blue, black and white.** The interface is ink on paper: light mode is black (`--text`) on white (`--bg`), dark mode flips it,
   white on black. Every surface, line and text token has a light and a dark value and the dark one is the flip; nothing keeps a

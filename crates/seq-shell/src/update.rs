@@ -749,6 +749,45 @@ mod tests {
     }
 
     #[test]
+    fn a_person_two_releases_behind_is_offered_the_newest_one() {
+        // "if you skip two updates you could update to the most up-to-date one": the feed's order does not matter,
+        // the newest release above the running one is offered, and its alert shows even after Later on an older one.
+        let d = tmp("skip");
+        let a = zip(&d, "023");
+        let s = sha(&std::fs::read(&a).unwrap());
+        let (m021, m022, m023) = (
+            manifest(&d, "0.2.1", &a, &s),
+            manifest(&d, "0.2.2", &a, &s),
+            manifest(&d, "0.2.3", &a, &s),
+        );
+        let feed = list(
+            &d,
+            &[
+                ("v0.2.2", vec![("nova.json", m022)]),
+                ("v0.2.3", vec![("nova.json", m023)]),
+                ("v0.2.1", vec![("nova.json", m021)]),
+            ],
+        );
+        for current in ["0.2.0", "0.2.1", "0.2.2"] {
+            let r = check_against(&feed, current)
+                .unwrap()
+                .expect("a newer release");
+            assert_eq!(
+                r.version, "0.2.3",
+                "from {current}, the newest release is offered"
+            );
+        }
+        assert!(
+            check_against(&feed, "0.2.3").unwrap().is_none(),
+            "the newest is up to date"
+        );
+        assert!(
+            should_alert("0.2.3", Some("0.2.1")),
+            "Later on 0.2.1 does not hide 0.2.3"
+        );
+    }
+
+    #[test]
     fn a_nova_release_is_found_and_an_old_sequence_release_is_ignored() {
         let d = tmp("found");
         let a = zip(&d, "021");

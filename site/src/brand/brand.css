@@ -395,3 +395,13 @@ button.mark,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* GitHub's own mark, one flat shape in the colour of the words beside it. */
+.gh-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: url('/logos/github.svg') center / contain no-repeat;
+  mask: url('/logos/github.svg') center / contain no-repeat;
+}

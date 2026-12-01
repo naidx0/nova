@@ -2,8 +2,10 @@
 # AGENTS.md: Nova
 
 Instructions for a coding agent (and the person running it) working in this repository. Read this file, then
-`docs/INDEX.md`, then `CONTRIBUTING.md`. **What to trust:** the code and its tests first, then this file. Every other doc
-is reference that may be stale: check it against the code, and fix a doc you find wrong in the same change.
+`docs/INDEX.md`, then `CONTRIBUTING.md`; `docs/USING.md` says what the app does for the person using it.
+
+**What to trust:** the code and its tests first, then this file. Every other doc is reference that may be stale: check
+it against the code, and fix a doc you find wrong in the same change.
 
 ## Layout
 
@@ -65,7 +67,8 @@ sequence --scene <id> --theme light|dark --shot <png>                       # re
 9. **Keep layers apart.** `core` and every `seq-*` crate stay free of the app shell.
 10. **Simplest thing that works.** Reuse before writing new; no abstraction, dependency, option or file the task did
     not need. Comments only for a short "why".
-11. **UI work** follows `docs/UI-RULES.md` and the brand tokens in `docs/brand/concepts/good-company/tokens.json`.
+11. **UI work** follows the brand book, `docs/brand/concepts/good-company/BRAND.md`, and its tokens in
+    `docs/brand/concepts/good-company/tokens.json`.
     Shoot every touched scene light and dark and look at both. No middle dot characters (U+00B7) in code, docs or
     copy; separators render as a gap.
 12. **Real-app runs** use `SEQUENCE_DEBUG_PROFILE=<dir>` and an isolated `SEQUENCE_DATA`, never your own data.
