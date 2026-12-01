@@ -154,6 +154,12 @@ test("native-macos.yml checks and zips the app bundle_macos.py makes", () => {
   const tests = load(wfPath("native-macos.yml")).jobs.app.steps.map((s) => s.run ?? "").join("\n");
   assert.match(tests, /cargo nextest run --locked --manifest-path native\/Cargo\.toml/);
   assert.doesNotMatch(tests, /cargo test [^\n]*native\/Cargo\.toml/);
+  // The macOS runner image has Reduce motion on, which the kit reads: 33 motion tests went red until it was turned off.
+  for (const f of ["native-macos.yml", "pr.yml"]) {
+    const job = Object.values(load(wfPath(f)).jobs).find((j) => j.steps.some((s) => /nextest run[^\n]*native\/Cargo\.toml/.test(s.run ?? "")));
+    const at = (re) => job.steps.findIndex((s) => re.test(s.run ?? ""));
+    assert.ok(at(/reduceMotion -bool false/) >= 0 && at(/reduceMotion -bool false/) < at(/nextest run[^\n]*native/), `${f}: Reduce motion off before the native tests`);
+  }
 });
 
 test("the public pull request check: on every pull request and push to main, fmt, clippy, tests, scripts and the native app, one required job", () => {

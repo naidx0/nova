@@ -89,6 +89,12 @@ jobs:
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
+      # The runner image turns Reduce motion on; the kit reads it (motion::os_reduce_motion), so the motion tests would
+      # see every animation land at once.
+      - name: Reduce motion off
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          test "$(defaults read com.apple.universalaccess reduceMotion)" = 0
       # A process per test (native/.config/nextest.toml): the motion tests read one clock and fail when threads share it.
       - name: tests (no GPU)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
