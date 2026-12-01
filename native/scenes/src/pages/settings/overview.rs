@@ -11,7 +11,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     let profile = open_section("Profile", None, cx).child(super::account::me_row("overview-me", window, cx));
     // The tiles keep a row's inset inside the card, outside their 2 px picked and key rings: flush, its border drew over
     // their edges and rings (Max, Dec 1).
-    let tiles = gpui::div().p(nova_kit::u(super::ui::ROW_PAD + 2.)).child(super::general::theme_tiles(window, cx));
+    let tiles = gpui::div().p(nova_kit::u(super::ui::ROW_PAD + super::general::THEME_RING_OUT)).child(super::general::theme_tiles(window, cx));
     let look = open_section("Appearance", None, cx).child(tiles);
     // A page wears its nav row's name (nav_titles); Reason's "Welcome, Kite." would be a second name for it.
     column("Overview", None, cx).child(lead(profile)).child(gap(CARD_GAP, look))
