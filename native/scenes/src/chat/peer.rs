@@ -1641,6 +1641,9 @@ impl PeerView {
                     .child(
                         div()
                             .flex_1()
+                            // The column takes the card's width, never its contents': at the smallest window with
+                            // Large text the work row and the header otherwise push it past the card's edge.
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
@@ -1648,6 +1651,7 @@ impl PeerView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(u(6.))
                                     .child(label(name, Role::NAME, t.text1))
