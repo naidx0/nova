@@ -1,21 +1,21 @@
-//! The one list row for a thing you connect, install or pick (a provider, a coding app, a permission, a tool, a device),
-//! and the square tile its icon sits in.
+//! The one list row for a thing you connect, install or pick (a provider, a coding app, a permission, a tool, a device).
 //!
-//! Every such list draws the same row, so they read as one system: 56 high, content 16 in, a 32 lead then 12, a title
-//! (14/600) and one line under it (12/400, second text), and one end. Apps, providers and places sit in a square
-//! [`tile`]; people and Pilots are their own face ([`Lead::Face`]); one list never mixes the two kinds of thing. The end is one
-//! of: a state ([`End::Status`], a glyph and a word, no fill), work under way ([`End::Busy`], a spinner and a word),
-//! small buttons ([`End::Buttons`], always the 28 row size), a control such as a toggle or a chevron, or nothing.
+//! Every such list draws the same row, so they read as one system: 56 high, content 16 in, a lead column 24 wide then
+//! 12, a title (14/600) and one line under it (12/400, second text), and one end. The lead floats on the row's own
+//! ground with no tile, border or fill of its own: an app's logo or a glyph at one size ([`logo_lead`], [`glyph_lead`]),
+//! or a person's or a Pilot's face ([`Lead::Face`]), always in the same column, so every title starts at one x. The end
+//! is one of: a state ([`End::Status`], a glyph and a word, no fill), work under way ([`End::Busy`], a spinner and a
+//! word), small buttons ([`End::Buttons`], always the 28 row size), a control such as a toggle or a chevron, or nothing.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{div, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window};
+use gpui::{div, AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window};
 
 use super::spinner::spinner;
 use super::{Button, PillSize, StatusMark};
 use crate::icons::icon;
 use crate::theme::{ActiveTheme, Theme};
 use crate::typeface::{label, Role};
-use crate::units::{hair, sp_1, sp_3, sp_4, sp_6, sp_8, u};
+use crate::units::{sp_1, sp_3, sp_4, sp_6, sp_8, u};
 
 /// A row's height when nothing hangs under it.
 pub const ITEM_H: f32 = 56.0;
@@ -23,54 +23,37 @@ pub const ITEM_H: f32 = 56.0;
 pub const ITEM_PAD: f32 = sp_8;
 /// Between the lead, the words and the end.
 pub const ITEM_GAP: f32 = sp_6;
-/// The lead: a tile's side, a face's diameter.
-pub const TILE: f32 = 32.0;
-/// A logo or glyph inside its tile.
-pub const TILE_ICON: f32 = 20.0;
-/// A tile's corners: a rounded square, never a circle.
-pub const TILE_RADIUS: f32 = 8.0;
-/// Where anything under the row's line starts: under the title, past the lead.
-pub const ITEM_TEXT_X: f32 = ITEM_PAD + TILE + ITEM_GAP;
+/// The lead column's width: every logo, glyph and face is centred in it.
+pub const LEAD: f32 = 24.0;
+/// A logo or glyph in the lead column: one size for every row.
+pub const LEAD_ICON: f32 = 20.0;
+/// Where the title, and anything under the row's line, starts: past the lead.
+pub const ITEM_TEXT_X: f32 = ITEM_PAD + LEAD + ITEM_GAP;
 /// The title and the line under it.
 pub const ITEM_TITLE: Role = Role::ITEM_NAME;
 pub const ITEM_LINE: Role = Role::META;
 /// The spinner beside a busy end's word.
 const BUSY_SPINNER: f32 = 14.0;
 
-/// The square tile an app's, a provider's or a place's icon sits in: one size, one hairline, the ground's fill.
-pub fn tile(content: impl IntoElement, t: &Theme) -> Div {
-    div()
-        .flex_none()
-        .size(u(TILE))
-        .rounded(u(TILE_RADIUS))
-        .bg(t.bg)
-        .border(hair(1.))
-        .border_color(t.border_card)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(content)
+/// What leads a row: drawn bare, centred in the lead column.
+pub enum Lead {
+    /// An app's, a provider's or a place's logo or glyph at [`LEAD_ICON`].
+    Icon(AnyElement),
+    /// A person or a Pilot: their face, at most [`LEAD`] across, which draws its own circle or its own shape.
+    Face(AnyElement),
 }
 
-/// A tile holding `name`'s logo, or `fallback`'s glyph when there is no logo for it.
-pub fn logo_tile(name: &str, fallback: &'static str, t: &Theme) -> Div {
-    match crate::logos::logo(name, TILE_ICON, t) {
-        Some(logo) => tile(logo, t),
-        None => glyph_tile(fallback, t),
+/// `name`'s logo, or `fallback`'s glyph when there is no logo for it.
+pub fn logo_lead(name: &str, fallback: &'static str, t: &Theme) -> Lead {
+    match crate::logos::logo(name, LEAD_ICON, t) {
+        Some(logo) => Lead::Icon(logo.into_any_element()),
+        None => glyph_lead(fallback, t),
     }
 }
 
-/// A tile holding a glyph in second text.
-pub fn glyph_tile(name: &'static str, t: &Theme) -> Div {
-    tile(icon(name, TILE_ICON, t.text2), t)
-}
-
-/// What leads a row.
-pub enum Lead {
-    /// An app, a provider or a place: a [`tile`].
-    Tile(Div),
-    /// A person or a Pilot: their face [`TILE`] across, which draws its own circle (an avatar) or its own shape (a Pilot).
-    Face(AnyElement),
+/// A glyph in second text.
+pub fn glyph_lead(name: &'static str, t: &Theme) -> Lead {
+    Lead::Icon(icon(name, LEAD_ICON, t.text2).into_any_element())
 }
 
 /// What ends a row.
@@ -133,9 +116,9 @@ impl RenderOnce for ItemRow {
         let t = cx.theme().clone();
         let sel = self.sel;
         let lead = match self.lead {
-            Lead::Tile(d) => d.into_any_element(),
-            Lead::Face(f) => div().flex_none().size(u(TILE)).flex().items_center().justify_center().child(f).into_any_element(),
+            Lead::Icon(e) | Lead::Face(e) => e,
         };
+        let lead = div().flex_none().w(u(LEAD)).flex().items_center().justify_center().child(lead);
         let (title_sel, line_sel) = (format!("{sel}-title"), format!("{sel}-line"));
         let end_sel = self.end_sel.unwrap_or_else(|| format!("{sel}-end"));
         let words = div()

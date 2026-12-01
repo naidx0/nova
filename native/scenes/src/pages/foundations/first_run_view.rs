@@ -6,7 +6,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{div, img, AnyElement, App, AppContext, ElementId, Entity, FocusHandle, Focusable, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, WindowControlArea};
 use nova_kit::controls::item::ITEM_LINE;
-use nova_kit::controls::{card, glyph_tile, logo_tile, tile, Button, ButtonKind, End, ItemRow, Lead, StatusMark, TextField, TILE_ICON};
+use nova_kit::controls::{card, glyph_lead, logo_lead, Button, ButtonKind, End, ItemRow, Lead, StatusMark, TextField, LEAD_ICON};
 use nova_kit::glass;
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, mono, parted, Role};
@@ -617,7 +617,7 @@ fn folder(run: &Run, night: bool, cx: &mut App) -> AnyElement {
     let place = std::path::Path::new(&path).parent().map(|p| crate::pages::settings::memory::tilde(p, &home)).filter(|p| !p.is_empty());
     let change = Button::setting("first-folder-change-btn", "Change", ButtonKind::Secondary).on_click(|_, _, cx| choose_folder(cx));
     let sel = format!("first-folder:{}", if run.folder.is_some() { "chosen" } else { "default" });
-    let row = ItemRow::new(sel, Lead::Tile(glyph_tile("folder", &t)), name).end_named("first-folder-change", End::Buttons(vec![change]));
+    let row = ItemRow::new(sel, glyph_lead("folder", &t), name).end_named("first-folder-change", End::Buttons(vec![change]));
     let row = glass_row(match place {
         Some(p) => row.line(p, &t),
         None => row,
@@ -678,7 +678,7 @@ fn grant_row(g: Grant, missing: bool, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let (name, url) = crate::pages::settings::tools::grant_link(g);
     let slug = name.to_lowercase().replace(' ', "-");
-    let lead = Lead::Tile(glyph_tile(if g == Grant::Accessibility { "pointer" } else { "monitor" }, &t));
+    let lead = glyph_lead(if g == Grant::Accessibility { "pointer" } else { "monitor" }, &t);
     let opened = cx.try_global::<Opened>().is_some_and(|o| o.0.contains(&g));
     let (end_sel, end) = if !missing {
         done(format!("first-grant-{slug}-done"), "Allowed")
@@ -706,7 +706,7 @@ fn github_row(cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let (signed_in, user) = crate::pages::settings::github_now(cx);
     let (starting, waiting, failed) = github::app_flow(cx);
-    let lead = || Lead::Tile(logo_tile("GitHub", "git-branch", &t));
+    let lead = || logo_lead("GitHub", "git-branch", &t);
     if signed_in == Some(true) {
         let (sel, end) = done("first-github-done".into(), "Signed in");
         let row = ItemRow::new("first-github:done", lead(), "GitHub").end_named(sel, end);
@@ -755,7 +755,7 @@ fn chrome_row(name: &str, is_done: bool, line: Option<String>, busy: bool, addre
         let go = Button::setting(ElementId::Name("first-chrome-connect".into()), "Connect", ButtonKind::Secondary).on_click(|_, w, cx| crate::pages::settings::browser::use_yours(w, cx));
         ("first-chrome-connect".into(), End::Buttons(vec![go]))
     };
-    let mut row = ItemRow::new(format!("first-chrome:{state}"), Lead::Tile(glyph_tile("globe", &t)), format!("Your {name}")).end_named(end_sel, end);
+    let mut row = ItemRow::new(format!("first-chrome:{state}"), glyph_lead("globe", &t), format!("Your {name}")).end_named(end_sel, end);
     if let Some(l) = line.filter(|_| !is_done) {
         row = row.line(l, &t);
     }
@@ -771,9 +771,9 @@ fn ready(run: &Run, night: bool, cx: &mut App) -> AnyElement {
     let mut rows = vec![];
     for p in run.providers.iter().filter(|p| run.picked.contains(&p.provider)) {
         let (sel, end) = done(format!("first-ready-{}-done", p.provider), "Signed in");
-        rows.push(glass_row(ItemRow::new(format!("first-ready-{}", p.provider), Lead::Tile(logo_tile(&p.name, "terminal", &t)), p.name.clone()).end_named(sel, end)));
+        rows.push(glass_row(ItemRow::new(format!("first-ready-{}", p.provider), logo_lead(&p.name, "terminal", &t), p.name.clone()).end_named(sel, end)));
     }
-    rows.push(glass_row(ItemRow::new("first-ready-name", Lead::Tile(glyph_tile("user", &t)), "Name").line(run.name.clone().unwrap_or_default(), &t)));
+    rows.push(glass_row(ItemRow::new("first-ready-name", glyph_lead("user", &t), "Name").line(run.name.clone().unwrap_or_default(), &t)));
     let agent = run.default.clone().unwrap_or_default();
     let model = run.model.clone().unwrap_or_else(|| super::DEFAULT_MODEL.into());
     let word = super::models(&agent).into_iter().find(|(m, _)| *m == model).map_or(model, |(_, l)| l);
@@ -782,11 +782,11 @@ fn ready(run: &Run, night: bool, cx: &mut App) -> AnyElement {
         Some(m) => format!("{word}{}{}", nova_kit::typeface::SEP, m.1),
         None => word,
     };
-    // The Pilot's own face in a tile, so this list of what was set up keeps one kind of lead.
-    let pilot = Lead::Tile(tile(face(run, TILE_ICON, t.bg, cx), &t));
+    // The Pilot's own face at the icons' size, in their column.
+    let pilot = Lead::Face(face(run, LEAD_ICON, t.bg, cx));
     rows.push(glass_row(ItemRow::new("first-ready-pilot", pilot, run.pilot.clone().unwrap_or_default()).line_el(parted(runs, ITEM_LINE, t.text2))));
     let folder = run.folder.as_deref().map_or_else(|| nova_data::DEFAULT_FOLDER_NAME.to_string(), folder_name);
-    rows.push(glass_row(ItemRow::new("first-ready-folder", Lead::Tile(glyph_tile("folder", &t)), "Folder").line(folder, &t)));
+    rows.push(glass_row(ItemRow::new("first-ready-folder", glyph_lead("folder", &t), "Folder").line(folder, &t)));
     group("first-ready-rows", rows, night, &t).into_any_element()
 }
 
@@ -859,7 +859,7 @@ fn other_app(i: usize, c: &clis::Cli, run: &Run, held: &[Accounts], loading: boo
     }
     let t = cx.theme().clone();
     let named = if nova_kit::logos::key(&c.name).is_some() { c.name.as_str() } else { c.kind.as_str() };
-    let lead = Lead::Tile(logo_tile(named, "terminal", &t));
+    let lead = logo_lead(named, "terminal", &t);
     let ends = crate::pages::settings::developer::setup_ends(i, c, loading, Vec::new(), window, cx);
     let row = ItemRow::new(sel, lead, c.name.clone());
     let row = if ends.is_empty() && c.installed() {
@@ -877,7 +877,7 @@ fn other_app(i: usize, c: &clis::Cli, run: &Run, held: &[Accounts], loading: boo
 fn more_row(cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let on = cx.try_global::<OtherApps>().is_some_and(|o| o.more);
-    let row = ItemRow::new("first-other-more-row", Lead::Tile(glyph_tile("settings", &t)), "More in Settings");
+    let row = ItemRow::new("first-other-more-row", glyph_lead("settings", &t), "More in Settings");
     let row = if on {
         let (s, end) = done("first-other-more-on".into(), "Opens after setup");
         row.end_named(s, end)
@@ -895,7 +895,7 @@ fn more_row(cx: &mut App) -> gpui::Div {
 fn other_row(open: bool, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let end = End::Control(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text3).into_any_element());
-    let row = ItemRow::new(format!("first-sign-in-other:{}", if open { "open" } else { "closed" }), Lead::Tile(glyph_tile("plus", &t)), "Other").end(end);
+    let row = ItemRow::new(format!("first-sign-in-other:{}", if open { "open" } else { "closed" }), glyph_lead("plus", &t), "Other").end(end);
     div().child(div().debug_selector(|| "first-sign-in-other".into()).id("first-sign-in-other").cursor_pointer().on_click(|_, _, cx| {
             let o = cx.default_global::<OtherApps>();
             o.open = !o.open;
@@ -981,7 +981,7 @@ pub(super) fn sign_in_row(p: &Found, accounts: &[Accounts], _window: &mut Window
         (s, End::Buttons(vec![go]))
     };
 
-    let mut item = ItemRow::new(sel, Lead::Tile(logo_tile(&p.name, "terminal", &t)), p.name.clone()).end_named(end_sel, end);
+    let mut item = ItemRow::new(sel, logo_lead(&p.name, "terminal", &t), p.name.clone()).end_named(end_sel, end);
     if let Some((text, colour)) = status {
         item = item.line_el(parted(text, ITEM_LINE, colour));
     }

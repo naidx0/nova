@@ -1,8 +1,8 @@
 //! A list row's parts come from the kit's item row (`nova_kit::controls::item`), never from a screen's own: its lead is
-//! the kit's tile (`logo_tile`, `glyph_tile`, `tile`) or a face, its done state the kit's status mark (a check and a
-//! word), and a button at its end the row size. So in `native/scenes/src` each of these is one offender:
+//! the kit's (`logo_lead`, `glyph_lead`: one icon size in one column) or a face, its done state the kit's status mark (a
+//! check and a word), and a button at its end the row size. So in `native/scenes/src` each of these is one offender:
 //!
-//! - `logos::logo(`: a logo drawn bare, outside a tile;
+//! - `logos::logo(`: a logo sized and placed by the screen, outside the kit's lead column;
 //! - a `check` icon in the done colour (`icon("check"` with `t.ok` on one line): a bare check with no word;
 //! - an outline `Button::setting(` made `.large()` on one line: a row's button at the dialog size.
 //!
@@ -107,7 +107,7 @@ fn problems(found: &BTreeMap<String, usize>, allow: &BTreeMap<String, usize>) ->
     for (path, &n) in found {
         let a = allow.get(path).copied().unwrap_or(0);
         if n > a {
-            out.push(format!("{path}: {n} hand-made row parts, {a} allowed (use the kit's ItemRow: logo_tile, End::Status, End::Buttons)"));
+            out.push(format!("{path}: {n} hand-made row parts, {a} allowed (use the kit's ItemRow: logo_lead, End::Status, End::Buttons)"));
         } else if n < a {
             out.push(format!(
                 "{path}: down to {n}, lower its line in {ALLOW} from {a} to {n}"
@@ -144,9 +144,9 @@ fn the_row_parts_scan_finds_each_planted_part() {
         "a dialog-size row button"
     );
     assert_eq!(
-        count("let lead = Lead::Tile(logo_tile(&p.name, \"terminal\", &t));"),
+        count("let lead = logo_lead(&p.name, \"terminal\", &t);"),
         0,
-        "the kit's tile"
+        "the kit's lead"
     );
     assert_eq!(
         count("row.end(End::Status(StatusMark::ok(\"x\", \"Signed in\")))"),
