@@ -72,6 +72,26 @@ pub fn short_error(message: &str) -> String {
     format!("{}\u{2026}", cut.trim_end_matches([',', ';', ':', '.', ' ']))
 }
 
+/// Walk Dec 1 (shot 13): a used-up plan says what happened and what to do in one line, beside its Retry: which limit,
+/// when it resets (the CLI's own words for the time), and that another model goes on now. `None` for any other error.
+pub fn limit_line(message: &str) -> Option<String> {
+    use nova_data::sequence_core::failover::is_limit_message;
+    let line = message.lines().map(str::trim).find(|l| is_limit_message(l))?;
+    let lower = line.to_lowercase();
+    let which = ["weekly", "session", "5-hour", "opus", "sonnet"].into_iter().find(|k| lower.contains(&format!("{k} limit")));
+    let limit = which.map_or("its usage limit".to_string(), |k| format!("the {k} limit"));
+    // "... resets Dec 3, 7am (America/Toronto)": the words after "resets", never an epoch (Claude's "reached|1764...").
+    let when = line
+        .char_indices()
+        .find(|(i, _)| line[*i..].to_lowercase().starts_with("resets "))
+        .map(|(i, _)| line[i + "resets ".len()..].trim().trim_end_matches('.').to_string())
+        .filter(|w| !w.is_empty() && !w.contains('|'));
+    Some(match when {
+        Some(when) => format!("Out of usage: {limit} resets {when}. Pick another model below to go on now, or retry then."),
+        None => format!("Out of usage: {limit} is used up. Pick another model below to go on now, or retry later."),
+    })
+}
+
 /// The seconds a [`nova_kit::platform::duration`] string says ("45s", "4m 12s", "1h 5m"); 0 for anything else.
 fn duration_secs(d: &str) -> u32 {
     d.split_whitespace()
@@ -1045,7 +1065,7 @@ impl Builder {
                 // whose words only repeat the error's raw detail ("Not logged in, please run /login") is that notice.
                 // Walk r2 item 2: a lost sign-in says so plainly and offers Sign in; the provider's words stay folded.
                 let sign_in = nova_data::seq_shell::turn::signed_out("", &s("message"));
-                let text = sign_in.as_deref().map_or_else(|| short_error(&s("message")), nova_data::seq_shell::turn::signed_out_line);
+                let text = sign_in.as_deref().map_or_else(|| limit_line(&s("message")).unwrap_or_else(|| short_error(&s("message"))), nova_data::seq_shell::turn::signed_out_line);
                 let info = ErrorInfo { text: text.into(), detail: s("message").into(), attempts: vec![], sign_in: sign_in.map(Into::into) };
                 match Self::last_reply(items) {
                     Some(Item::Message { error: e @ None, body, .. }) => {
