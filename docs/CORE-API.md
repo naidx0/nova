@@ -2505,6 +2505,7 @@ Service with the same attributes); the profile keeps their names.
   "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "url": "",
   "secrets": [{ "key": "GITHUB_TOKEN", "place": "env" }],                              // place: "env" | "header" (http only)
   "providers": { "claude": true, "codex": false }, "teammates": { "ada": false }, "subagents": false,
+  "all_agents": true,                                                                  // absent when off
   "created_at": 1792600000000, "tool_count": 26, "tools": ["create_issue", "..."], "tools_bytes": 8123,
   "tools_tokens": 2031, "checked_at": 1792600000000, "last_error": null }
 // ConnectorsView (connectors_list)
@@ -2517,7 +2518,7 @@ Service with the same attributes); the profile keeps their names.
 | `connectors_list` | `{ providers? }` (agent ids; default claude, codex, gemini) | `ConnectorsView` |
 | `connector_add` | `{ draft: { name, kind, command, args, url }, secrets?: [{ key, place, value }] }` | `Connector` (enabled for nobody; its tools are counted right after) |
 | `connector_remove` | `{ id }` | `bool`; its secrets are deleted from the credential store |
-| `connector_set` | `{ id, who, on? }`: `who` an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
+| `connector_set` | `{ id, who, on? }`: `who` `agents` (every agent), an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
@@ -2535,7 +2536,9 @@ Event `connectors://changed` after every change. Checks (core `validate`, mirror
 1 to 40 characters, unique; a stdio command; an `https://` URL (or `http://localhost`, `127.0.0.1`, `[::1]`); at most 16 secrets,
 each name letters, digits, `-` and `_` (at most 64), unique, with a value; headers only for HTTP.
 
-**Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's; a delegated run (depth above 0) gets a
+**Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's, and an agent's own entry in
+`providers` over `all_agents` (Tools' Connect and its switch set both; an agent the row has no entry for follows
+`all_agents`, and a row left on for exactly claude, codex and gemini by an older build counts as every agent); a delegated run (depth above 0) gets a
 connector only when `subagents` is on (the lean sub-agent profile loads no user connectors by default); a new connector is
 enabled for nobody (never auto-trusted).
 

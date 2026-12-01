@@ -603,8 +603,8 @@ fn google_rows_moved(
     Ok(all)
 }
 
-/// Install catalogue entry `id` as a connector switched on for `agents` (every Pilot's CLI gets it), or give an
-/// installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
+/// Install catalogue entry `id` as a connector switched on for every agent (every Pilot's CLI gets it; `agents` names
+/// more), or give an installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
 pub fn connect(
     s: &sequence_core::Store,
     vault: &dyn cx::Secrets,
@@ -697,6 +697,8 @@ pub fn connect_with(
             give_bridges(&c, &h);
         }
     }
+    // Connect is for every Pilot's agent, not only the ones `agents` names.
+    cx::switch_agents(&mut c, true);
     for a in agents {
         c.providers.insert(a.to_string(), true);
     }

@@ -107,6 +107,10 @@ pub struct Connector {
     /// Per teammate, over the provider switch: a teammate's runs follow this when it is set.
     #[serde(default)]
     pub teammates: BTreeMap<String, bool>,
+    /// On for every agent (Tools' Connect and its switch), one the registry gains later too. An agent's own entry in
+    /// `providers` still wins. Off is not written.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all_agents: bool,
     /// Delegated runs (depth above 0) get it too. Off: the lean sub-agent profile loads no connectors.
     #[serde(default)]
     pub subagents: bool,
@@ -344,6 +348,7 @@ pub fn validate(
             .collect(),
         providers: BTreeMap::new(),
         teammates: BTreeMap::new(),
+        all_agents: false,
         subagents: false,
         created_at: now(),
         tool_count: None,
@@ -813,8 +818,35 @@ pub fn remove_reporting(
     Ok(Some(left))
 }
 
-/// Switch a connector for a provider, a teammate (`who` = `teammate:<id>`, `value` None clears it) or sub-agents
-/// (`who` = `subagents`).
+/// What a row was switched on for before a switch meant every agent: three names that stood for all of them (the
+/// third is not an agent a person can pick). A row on for exactly these is on for every agent.
+const OLD_AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
+
+/// Whether `c` is on for an agent it has no entry for.
+fn every_agent(c: &Connector) -> bool {
+    c.all_agents
+        || (c.providers.len() == OLD_AGENTS.len()
+            && OLD_AGENTS
+                .iter()
+                .all(|a| c.providers.get(*a) == Some(&true)))
+}
+
+/// Tools' Connect and its switch: `c` on or off for every agent. On names each agent the registry knows (what Settings
+/// lists) and keeps the flag, so one added later follows; off covers every agent the row names, an import's too.
+pub fn switch_agents(c: &mut Connector, on: bool) {
+    c.all_agents = on;
+    if on {
+        for p in &crate::providers::registry().providers {
+            c.providers.insert(p.id.clone(), true);
+        }
+    }
+    for v in c.providers.values_mut() {
+        *v = on;
+    }
+}
+
+/// Switch a connector for every agent (`who` = `agents`), one provider, a teammate (`who` = `teammate:<id>`, `value`
+/// None clears it) or sub-agents (`who` = `subagents`).
 pub fn set_enabled(
     store: &Store,
     id: &str,
@@ -827,6 +859,8 @@ pub fn set_enabled(
         .ok_or("That connector is gone.")?;
     if who == "subagents" {
         c.subagents = value.unwrap_or(false);
+    } else if who == "agents" {
+        switch_agents(&mut c, value.unwrap_or(false));
     } else if let Some(t) = who.strip_prefix("teammate:") {
         match value {
             Some(v) => c.teammates.insert(t.into(), v),
@@ -879,7 +913,7 @@ pub fn record_tools(
 }
 
 /// Whether a run gets this connector: a teammate's own switch wins over the provider's; a delegated run gets it only
-/// when the connector allows sub-agents.
+/// when the connector allows sub-agents. An agent the row has no entry for follows its every-agent switch.
 pub fn enabled_for(c: &Connector, provider: &str, teammate: Option<&str>, depth: u32) -> bool {
     if depth > 0 && !c.subagents {
         return false;
@@ -887,7 +921,10 @@ pub fn enabled_for(c: &Connector, provider: &str, teammate: Option<&str>, depth:
     if let Some(v) = teammate.and_then(|t| c.teammates.get(t)) {
         return *v;
     }
-    c.providers.get(provider).copied().unwrap_or(false)
+    c.providers
+        .get(provider)
+        .copied()
+        .unwrap_or_else(|| every_agent(c))
 }
 
 pub fn for_run<'a>(
