@@ -19617,6 +19617,73 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
+    /// Why the test above gets no question: a fresh profile has "Pilots decide" on (`PilotDefaults::default`), so
+    /// `apply_setup` marks Ada's run as on its own, and the hub answers her write itself and logs "approved on its own"
+    /// under her mark instead of raising a card.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_pilot_on_a_fresh_profile_approves_on_its_own_and_logs_it() {
+        let mut g = group_fake("group-on-its-own", Mode::Ask, "claude");
+        assert!(pilots_decide(&g.live.store.lock().unwrap()));
+        let (heard, turn) = group_reply(&g, "@Ada write the file");
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        assert!(
+            replies[0].body.contains("call 0 Write: allow"),
+            "{replies:?}"
+        );
+        assert!(g.questions.try_recv().is_err(), "no card");
+        let logged = heard.lock().unwrap().iter().any(|(m, e)| {
+            m == "mate:ada"
+                && serde_json::to_value(e)
+                    .is_ok_and(|v| v["label"] == sequence_core::approval::ON_ITS_OWN)
+        });
+        assert!(logged, "the group view hears the row under Ada's mark");
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// With the switch off, the same write is the person's question.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_pilot_asks_the_hub_once_pilots_do_not_decide() {
+        let mut g = group_fake("group-ask-first", Mode::Ask, "claude");
+        {
+            let s = g.live.store.lock().unwrap();
+            let mut d = s.pilot_defaults().unwrap();
+            d.permission = Some(sequence_core::pilots::Permission::AskFirst);
+            s.set_pilot_defaults(&d).unwrap();
+            assert!(!pilots_decide(&s));
+        }
+        let (_heard, mut turn) = group_reply(&g, "@Ada write the file");
+        let questions = &mut g.questions;
+        let asked = async {
+            tokio::select! {
+                q = questions.recv() => q.expect("the hub's question"),
+                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}"),
+            }
+        };
+        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+            .await
+            .expect("a question in 60 s");
+        assert_eq!(q.tool, "Write", "{q:?}");
+        g.live
+            .hub
+            .respond(&q.id, sequence_core::approval::Decision::Allow);
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        assert!(
+            replies[0].body.contains("call 0 Write: allow"),
+            "{replies:?}"
+        );
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
     /// #547: in Skip the hub decides (Skip allows the write without a question); the CLI is never handed
     /// `bypassPermissions`. Red before: `with_permission` put `--permission-mode bypassPermissions` on the argv.
     #[cfg(any(windows, target_os = "linux"))]

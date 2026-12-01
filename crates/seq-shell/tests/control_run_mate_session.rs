@@ -227,3 +227,45 @@ async fn control_run_mate_asks_the_hub_and_never_bypasses() {
     assert!(last["error"].is_string(), "{last}");
     let _ = std::fs::remove_dir_all(&t.dir);
 }
+
+/// Why the test above gets no question: a fresh profile has "Pilots decide" on
+/// (`PilotDefaults::default`), so the task's run approves on its own. With the switch off, the same
+/// task's write is the person's question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_task_asks_the_hub_once_pilots_do_not_decide() {
+    let mut t = task_app("ask-first", Mode::Ask, true);
+    {
+        let s = t.api.store.lock().unwrap();
+        assert!(seq_shell::live::pilots_decide(&s), "a fresh profile");
+        let mut d = s.pilot_defaults().unwrap();
+        d.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        s.set_pilot_defaults(&d).unwrap();
+        assert!(!seq_shell::live::pilots_decide(&s));
+    }
+    let mut task = run(&t);
+    let questions = &mut t.questions;
+    let asked = async {
+        tokio::select! {
+            q = questions.recv() => q.expect("the hub's question"),
+            r = &mut task => panic!("the task ended without asking the hub: {r:?}"),
+        }
+    };
+    let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+        .await
+        .expect("a question in 60 s");
+    assert_eq!(q.tool, "Write", "{q:?}");
+    t.api.hub.respond(&q.id, Decision::Allow);
+    let ran = tokio::time::timeout(std::time::Duration::from_secs(60), task)
+        .await
+        .expect("the task ended")
+        .unwrap()
+        .unwrap();
+    assert!(
+        ran["reply"]["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("call 0 Write: allow"),
+        "{ran}"
+    );
+    let _ = std::fs::remove_dir_all(&t.dir);
+}
