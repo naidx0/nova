@@ -90,7 +90,7 @@ test("the public repository's CI is one workflow, ci.yml, beside release.yml, wh
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
 });
 
-test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows and the secret scan; `checks` needs them all", () => {
+test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows (when the change reaches it) and the secret scan; `checks` needs them all", () => {
   // The product ships on macOS and Windows, so a break on either shows on the pull request.
   const doc = loadPublic("ci.yml");
   assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
@@ -161,6 +161,25 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   const others = Object.keys(doc.jobs).filter((j) => j !== "checks");
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), others.sort(), "the one required job waits on every other job");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
+  // A pull request that reaches nothing the native app builds or reads skips the native jobs, and only those: the jobs
+  // that build native/Cargo.toml. The changes job decides (scripts/ci-changes.mjs, from the pull request's own diff), a
+  // push to main runs everything, and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
+  const native = others.filter((j) => /--manifest-path native\/Cargo\.toml/.test(run(j)));
+  assert.deepEqual(native.sort(), ["macos", "windows"]);
+  for (const j of others) {
+    assert.equal(job(j).if, native.includes(j) ? "needs.changes.outputs.native == 'true'" : undefined, `${j}: only the native jobs may be skipped`);
+    if (native.includes(j)) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
+  }
+  assert.match(runner("changes"), /ubuntu/);
+  assert.equal(job("changes").outputs.native, "${{ steps.native.outputs.native }}");
+  const diff = job("changes").steps.find((s) => s.id === "native");
+  assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs native HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs native; fi/, "the merge commit against its first parent, main; any other event runs everything");
+  assert.equal(diff.env.EVENT, "${{ github.event_name }}");
+  assert.equal(job("changes").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2, "the merge commit and its parents");
+  const verdict = job("checks").steps.find((s) => s.run);
+  assert.equal(verdict.run.trim(), "node scripts/ci-changes.mjs verdict");
+  assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
+  assert.deepEqual(verdict.env.SKIPPABLE.split(" ").sort(), native.sort(), "the verdict may take a skip for exactly the native jobs");
   const text = fs.readFileSync(PUB.get("ci.yml"), "utf8");
   for (const bad of [/action-gh-release/, /gh release/, /signtool/i, /contents:\s*write/, /npm publish/, /cargo publish/]) assert.doesNotMatch(text, bad, `ci.yml never signs or publishes (${bad})`);
 });

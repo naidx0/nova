@@ -41,12 +41,19 @@ is, and each runs the command beside it:
 
 | Job | Runs on | Command |
 |---|---|---|
+| changes | Linux | `node scripts/ci-changes.mjs native <base> <head>`: does the change reach the native app |
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
-| rust | macOS | `cargo nextest run --workspace --locked` |
+| rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
+| rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
-| windows | Windows | the same native build and tests |
+| windows | Windows, in two parts | the same native build and tests |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
+
+The two native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
+that is the `native/` folder, the crates it links, the files its sources name (icons, fixtures, the brand book) and the
+workflows. `scripts/ci-changes.mjs` derives the list from the tree, and `checks` still has to be green. A push to `main`
+runs every job.
 
 Run the lines that cover your change before you push; `cargo install cargo-nextest` once if you have not. While you
 work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test

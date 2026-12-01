@@ -1,5 +1,6 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
+#   changes    whether the pull request reaches the native app (scripts/ci-changes.mjs); the two native jobs run only then
 #   lint       fmt and clippy of the root workspace (Linux)
 #   scripts    the script tests (Linux)
 #   rust       the root workspace's tests (Linux, in three parts)
@@ -39,6 +40,26 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
+  # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
+  # two native jobs: they are the long ones, and macOS runners the scarce ones. A push to main runs everything.
+  changes:
+    name: what the change reaches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.native.outputs.native }}
+    steps:
+      # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: does it reach the native app
+        id: native
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then node scripts/ci-changes.mjs native HEAD^1 HEAD; else node scripts/ci-changes.mjs native; fi
+
   lint:
     name: fmt and clippy (Linux)
     runs-on: ubuntu-latest
@@ -171,6 +192,8 @@ jobs:
 
   macos:
     name: native app (macOS)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -231,6 +254,8 @@ jobs:
 
   windows:
     name: native app (Windows, ${{ matrix.part }}/2)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
@@ -320,17 +345,21 @@ jobs:
           # 8.26 or later: the action's default (8.24.3) ignores the [[allowlists]] in .gitleaks.toml.
           GITLEAKS_VERSION: "8.30.1"
 
-  # The one check to require in branch protection: green when every job above is.
+  # The one check to require in branch protection: green when every job above is. A native job may be skipped instead,
+  # and only when the changes job passed and said the pull request does not reach the native app.
   checks:
     name: checks
     if: always()
-    needs: [lint, scripts, rust, rust-macos, macos, windows, secrets]
+    needs: [changes, lint, scripts, rust, rust-macos, macos, windows, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts/ci-changes.mjs
+          sparse-checkout-cone-mode: false
       - name: Every job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          for r in $RESULTS; do [ "$r" = success ] || { echo "a job ended $r: $RESULTS"; exit 1; }; done
-          echo "all passed: $RESULTS"
+          NEEDS: ${{ toJSON(needs) }}
+          SKIPPABLE: macos windows
+        run: node scripts/ci-changes.mjs verdict
