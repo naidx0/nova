@@ -34,25 +34,25 @@ Python 3.10 or newer. On Windows the setup script installs them; keep the checko
 5. Touching UI? Render the scene light and dark and look at both before you ask for review:
    `sequence --scene <id> --theme light --shot light.png` (built with `--features shot`). Attach the shots to the PR.
 
-## Run the gates
+## Run the checks
 
-The gate picks the checks your diff needs and names every check it skipped:
+A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. It is green when every one of these
+is, and each runs the command beside it:
 
-```sh
-node scripts/verify.mjs touched --base "$(git merge-base HEAD origin/main)"
-```
+| Job | Runs on | Command |
+|---|---|---|
+| lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
+| rust | macOS | `cargo nextest run --workspace --locked` |
+| macos | macOS | `cargo build --locked --manifest-path native/Cargo.toml`, `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
+| windows | Windows | the same native build and tests |
+| secrets | Linux | gitleaks with `.gitleaks.toml` |
 
-For a quicker loop while you work:
+Run the lines that cover your change before you push; `cargo install cargo-nextest` once if you have not. While you
+work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test
+scripts/verify.test.mjs` for one script. Native code under `native/` is formatted by hand; never run `cargo fmt` there.
 
-```sh
-node scripts/verify.mjs test <package> [test name]   # one package's tests
-node --test scripts/<name>.test.mjs                  # one script's tests
-```
-
-`git push` runs the same gate through the pre-push hook. Do not skip it (`--no-verify`, `HK=0`): a pull request whose
-gate was skipped is closed. Native code under `native/` is formatted by hand; never run `cargo fmt` there.
-
-Read the exit code. A gate is green only at exit 0.
+Read the exit code. A check is green only at exit 0.
 
 ## Commits and pull requests
 
@@ -60,9 +60,9 @@ Read the exit code. A gate is green only at exit 0.
 - Stage files by name. Keep unrelated files, generated output and local config out of the commit.
 - No secrets anywhere: keys and tokens live in environment variables or the OS credential store, never in a file, a
   commit, a log or a fixture. `node scripts/public-audit.mjs` lists anything that looks like one.
-- The pull request says what changed, why, how you tested it (the gate command and its result), and what a reviewer
+- The pull request says what changed, why, how you tested it (the commands and their result), and what a reviewer
   should look at first. UI changes carry light and dark shots.
-- Keep the branch current with `main` and resolve conflicts on your side. A maintainer merges once the gate is green
+- Keep the branch current with `main` and resolve conflicts on your side. A maintainer merges once `checks` is green
   and the review is done.
 
 ## Code of conduct

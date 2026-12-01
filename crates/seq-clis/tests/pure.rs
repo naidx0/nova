@@ -237,7 +237,10 @@ fn real_install_methods_including_windows_paths() {
             r"C:\Users\devuser\AppData\Local\Microsoft\WinGet\Links\codex.exe",
             Method::Winget,
         ),
-        (r"C:\Users\devuser\AppData\Roaming\npm\claude.cmd", Method::Npm),
+        (
+            r"C:\Users\devuser\AppData\Roaming\npm\claude.cmd",
+            Method::Npm,
+        ),
         (r"C:\Users\devuser\.local\bin\claude.exe", Method::Native),
         (
             "/home/linuxbrew/.linuxbrew/Cellar/gh/2.81.0/bin/gh",

@@ -20,21 +20,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-![A coding thread in Nova: the conversation on the left, the diff on the right](docs/images/thread.png#gh-light-mode-only)
-![A coding thread in Nova: the conversation on the left, the diff on the right](docs/images/thread-dark.png#gh-dark-mode-only)
-
-## What it does
-
-- **Coding threads.** Point a Pilot at a folder, watch it work, and review its diff beside the conversation.
-- **Channels.** Pilots and people in one conversation. Mention a Pilot with `@` and it picks up the work.
-- **Approvals.** Pilots ask before they touch what matters. You approve, decline or always allow.
-- **Memory.** Pilots keep notes you can read, pin and forget.
-- **Your computers and friends.** Link your other computers and invite friends into a chat. Their prompts wait for
-  your yes.
-
-![A channel with two people and three Pilots](docs/images/channel.png#gh-light-mode-only)
-![A channel with two people and three Pilots](docs/images/channel-dark.png#gh-dark-mode-only)
-
 ## Install
 
 macOS (Apple silicon):
@@ -51,6 +36,21 @@ irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
 
 Both check the download's SHA-256, need no admin rights, and open Nova on its first-run screens. Nova updates itself.
 To download by hand, start over or uninstall, see [docs/INSTALL.md](docs/INSTALL.md).
+
+![A coding thread in Nova: the conversation on the left, the diff on the right](docs/images/thread.png#gh-light-mode-only)
+![A coding thread in Nova: the conversation on the left, the diff on the right](docs/images/thread-dark.png#gh-dark-mode-only)
+
+## What it does
+
+- **Coding threads.** Point a Pilot at a folder, watch it work, and review its diff beside the conversation.
+- **Channels.** Pilots and people in one conversation. Mention a Pilot with `@` and it picks up the work.
+- **Approvals.** Pilots ask before they touch what matters. You approve, decline or always allow.
+- **Memory.** Pilots keep notes you can read, pin and forget.
+- **Your computers and friends.** Link your other computers and invite friends into a chat. Their prompts wait for
+  your yes.
+
+![A channel with two people and three Pilots](docs/images/channel.png#gh-light-mode-only)
+![A channel with two people and three Pilots](docs/images/channel-dark.png#gh-dark-mode-only)
 
 ## Your first 5 minutes
 

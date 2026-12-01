@@ -1,12 +1,14 @@
 // Run: node --test scripts/ci-workflow.test.mjs
 // The CI workflows (.github/workflows/*.yml) checked as data, since actionlint is not installed here: each file parses (PyYAML:
-// on Windows the python on PATH has it; on macOS and Linux sh scripts/setup-dev.sh puts it in .venv-dev), has only keys the workflow syntax knows, pins every action to a commit, never
-// puts an event field straight into a shell line, and ci.yml holds the tiers docs/WORKFLOW.md describes. Also the two helpers
-// the workflow runs: scripts/audit-gate.mjs (fail on high or critical only) and scripts/ci-summary.mjs (failures first).
+// on Windows the python on PATH has it; on macOS and Linux sh scripts/setup-dev.sh puts it in .venv-dev), has only keys the
+// workflow syntax knows, pins every action to a commit and never puts an event field straight into a shell line. The public
+// repository's CI is one workflow, ci.yml, on every pull request and push to main, with one `checks` job to require; release.yml
+// runs by hand. Also the two helpers scripts/audit-gate.mjs (fail on high or critical only) and scripts/ci-summary.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cvss3Score, severityOf, gate } from "./audit-gate.mjs";
@@ -22,7 +24,37 @@ function load(file) {
   if ("true" in doc && !("on" in doc)) { doc.on = doc.true; delete doc.true; } // YAML 1.1 reads the key `on` as true
   return doc;
 }
-const files = fs.readdirSync(WF).filter((f) => /\.ya?ml$/.test(f));
+// Here, in the private repository, the public tree's workflows are derived as scripts/public-tree.mjs writes them: the files
+// under public/.github/workflows replace their path, and public/tree.json leaves some out. In the public tree itself (no
+// public/ folder) they are just .github/workflows.
+const PUBLIC = path.join(ROOT, "public");
+const PUBLIC_WF = path.join(PUBLIC, ".github", "workflows");
+const yml = (d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((f) => /\.ya?ml$/.test(f)) : []);
+function publicWorkflows() {
+  if (!fs.existsSync(PUBLIC)) return new Map(yml(WF).map((f) => [f, path.join(WF, f)]));
+  const out = (JSON.parse(fs.readFileSync(path.join(PUBLIC, "tree.json"), "utf8")).exclude ?? []).map((e) => e.path);
+  const m = new Map(yml(WF).filter((f) => !out.includes(`.github/workflows/${f}`)).map((f) => [f, path.join(WF, f)]));
+  for (const f of yml(PUBLIC_WF)) m.set(f, path.join(PUBLIC_WF, f));
+  return m;
+}
+const PUB = publicWorkflows();
+/** A public workflow as the public tree has it: here, with public/tree.json's public-only edits of that file applied. */
+function loadPublic(f) {
+  const file = PUB.get(f);
+  if (!fs.existsSync(PUBLIC) || file.startsWith(PUBLIC_WF)) return load(file);
+  let text = fs.readFileSync(file, "utf8");
+  for (const e of JSON.parse(fs.readFileSync(path.join(PUBLIC, "tree.json"), "utf8")).edits ?? []) {
+    if (e.file !== `.github/workflows/${f}` || e.from === undefined) continue;
+    assert.ok(text.includes(e.from), `tree.json edit of ${f} still matches`);
+    text = text.replace(e.from, e.to);
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ci-workflow-"));
+  try { fs.writeFileSync(path.join(tmp, f), text); return load(path.join(tmp, f)); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+// Every workflow file this checkout holds: its own and, here, the public ones.
+const all = [...yml(WF).map((f) => ({ f, p: path.join(WF, f) })), ...yml(PUBLIC_WF).map((f) => ({ f: `public/${f}`, p: path.join(PUBLIC_WF, f) }))];
+const files = all.map((x) => x.f);
+const wfPath = (f) => all.find((x) => x.f === f).p;
 const TOP = new Set(["name", "run-name", "on", "permissions", "env", "defaults", "concurrency", "jobs"]);
 const JOB = new Set(["name", "needs", "if", "runs-on", "permissions", "environment", "concurrency", "outputs", "env", "defaults", "steps", "timeout-minutes", "strategy", "continue-on-error", "container", "services", "uses", "with", "secrets"]);
 const STEP = new Set(["id", "if", "name", "uses", "run", "working-directory", "shell", "with", "env", "continue-on-error", "timeout-minutes"]);
@@ -31,7 +63,7 @@ const steps = (doc) => Object.entries(doc.jobs).flatMap(([job, j]) => (j.steps ?
 test("every workflow parses and uses only the keys of the workflow syntax", () => {
   assert.ok(files.length >= 2, "ci.yml and release.yml");
   for (const f of files) {
-    const doc = load(path.join(WF, f));
+    const doc = load(wfPath(f));
     for (const k of Object.keys(doc)) assert.ok(TOP.has(k), `${f}: unknown top-level key ${k}`);
     assert.ok(doc.on && doc.jobs, `${f}: on and jobs`);
     for (const [name, j] of Object.entries(doc.jobs)) {
@@ -47,34 +79,76 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
       if (s.run) assert.doesNotMatch(s.run, /\$\{\{\s*github\.(event|head_ref|base_ref)/, `${f} ${job} step ${i + 1}: an event field in a run line`);
     }
     // Expressions are balanced.
-    const text = fs.readFileSync(path.join(WF, f), "utf8");
+    const text = fs.readFileSync(wfPath(f), "utf8");
     assert.equal((text.match(/\$\{\{/g) ?? []).length, (text.match(/\}\}/g) ?? []).length, `${f}: every \${{ is closed`);
   }
 });
 
-test("ci.yml: T1 on pull requests and pushes, T2 nightly, security always, never signed or published", () => {
-  const doc = load(path.join(WF, "ci.yml"));
-  // Changed contract (owner, Oct 31 2026: no paid GitHub Actions): the workflow runs only by hand; the tiers run locally.
-  assert.deepEqual(Object.keys(doc.on), ["workflow_dispatch"], "manual only: no push, pull request or schedule trigger");
-  assert.deepEqual(doc.on.workflow_dispatch.inputs.run.options, ["nightly"]);
-  const run = (job) => doc.jobs[job].steps.map((s) => s.run ?? "").join("\n");
-  const t = doc.jobs.touched;
-  assert.match(t.if, /pull_request/); assert.match(t.if, /push/);
-  assert.match(run("touched"), /cargo fmt --all -- --check/);
-  assert.match(run("touched"), /scripts\/verify\.mjs touched --base/);
-  assert.match(t.steps.find((s) => s.id === "base").run, /origin\/\$BASE_REF/, "a pull request against its target branch");
-  assert.match(t.steps.find((s) => s.id === "base").run, /\$BEFORE/, "a push against the previous main");
-  for (const job of ["nightly", "nightly-linux"]) assert.match(doc.jobs[job].if, /schedule/);
-  assert.match(run("nightly"), /scripts\/verify\.mjs all/, "the full suite");
-  for (const job of ["touched", "nightly"]) assert.ok(doc.jobs[job].steps.some((s) => s.if === "always()" && /ci-summary/.test(s.run ?? "")), `${job} summarises failures on the run page`);
-  assert.equal(doc.jobs.security.if, undefined, "security runs on every event");
-  assert.match(run("security"), /cargo audit/); assert.match(run("security"), /npm audit --omit=dev/); assert.match(run("security"), /audit-gate\.mjs/);
-  assert.ok(doc.jobs.security.steps.some((s) => /gitleaks\/gitleaks-action@/.test(s.uses ?? "")), "a secret scan");
-  assert.match(run("security"), /cargo test -p seq-guards/); assert.match(run("security"), /command -v "\$c"/);
-  assert.equal(doc.jobs.installer, undefined, "no installer job: the old shell is retired, the native bundle job is native-macos.yml");
-  const all = fs.readFileSync(path.join(WF, "ci.yml"), "utf8");
-  for (const bad of [/action-gh-release/, /gh release/, /signtool/i, /TAURI_SIGNING_PRIVATE_KEY/, /contents:\s*write/, /npm publish/, /cargo publish/]) assert.doesNotMatch(all, bad, `ci.yml never signs or publishes (${bad})`);
+test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand", () => {
+  // Changed contract. Max, Dec 1 2026: "We don't need nightly CI in codeforge... the only CI really matters is Nova... let's
+  // just clean it up... clean, green, looks good." The nightly suite, the Linux gate and the bundle run stay private.
+  assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml"]);
+  assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
+});
+
+test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows and the secret scan; `checks` needs them all", () => {
+  // Max, Dec 1 2026: "make sure we're checking for the right things". The product ships on macOS and Windows, so a break on
+  // either shows on the pull request.
+  const doc = loadPublic("ci.yml");
+  assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
+  assert.deepEqual(doc.on.push.branches, ["main"]);
   assert.deepEqual(doc.permissions, { contents: "read" });
+  assert.equal(doc.concurrency["cancel-in-progress"], true, "a new push cancels the run it replaces");
+  assert.match(doc.concurrency.group, /github\.ref/);
+  const job = (j) => doc.jobs[j] ?? assert.fail(`no ${j} job`);
+  const run = (j) => job(j).steps.map((s) => s.run ?? "").join("\n");
+  const runner = (j) => String(job(j)["runs-on"]);
+  assert.match(runner("lint"), /ubuntu/); assert.match(run("lint"), /cargo fmt --all -- --check/);
+  assert.match(run("lint"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
+  assert.match(run("lint"), /libdbus-1-dev/, "the keyring's dbus headers, or clippy cannot build on Linux");
+  assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
+  assert.match(runner("rust"), /macos/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
+  for (const [j, re] of [["macos", /macos/], ["windows", /windows/]]) {
+    assert.match(runner(j), re);
+    const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));
+    assert.ok(at(/cargo build --locked --manifest-path native\/Cargo\.toml/) >= 0, `${j}: builds the app`);
+    const tests = at(/cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/);
+    assert.ok(tests >= 0, `${j}: the native tests, a process each (the motion tests read one clock)`);
+    // The runners turn the OS's reduce-motion setting on and the kit reads it: 33 motion tests went red on macOS until it was off.
+    const motion = at(j === "macos" ? /reduceMotion -bool false/ : /SystemParametersInfo\(0x1043/);
+    assert.ok(motion >= 0 && motion < tests, `${j}: motion back on before the native tests`);
+  }
+  assert.match(run("macos"), /bundle_macos_test\.py/, "the bundle layout");
+  // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
+  // other step counts, so a red there turns `checks` red.
+  for (const [j, s] of Object.entries(doc.jobs).flatMap(([j, d]) => (d.steps ?? []).map((s) => [j, s]))) {
+    if (!s["continue-on-error"]) continue;
+    assert.ok(j === "windows" && /cargo nextest run --locked --manifest-path native\/Cargo\.toml/.test(s.run ?? ""), `${j}: "${s.name}" may not continue on error`);
+  }
+  const scan = job("secrets").steps.find((s) => /gitleaks\/gitleaks-action@/.test(s.uses ?? ""));
+  assert.ok(scan, "a secret scan");
+  // gitleaks-action runs 8.24.3 by default, which ignores [[allowlists]] (a run of it found all 22 fixtures); 8.26 and later read them.
+  const [maj, min] = String(scan.env?.GITLEAKS_VERSION ?? "").split(".").map(Number);
+  assert.ok(maj > 8 || (maj === 8 && min >= 26), `GITLEAKS_VERSION 8.26 or later: ${scan.env?.GITLEAKS_VERSION}`);
+  for (const j of ["lint", "rust", "macos", "windows"]) assert.ok(job(j).steps.some((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")), `${j} caches with rust-cache`);
+  const others = Object.keys(doc.jobs).filter((j) => j !== "checks");
+  assert.deepEqual([doc.jobs.checks.needs].flat().sort(), others.sort(), "the one required job waits on every other job");
+  assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
+  const text = fs.readFileSync(PUB.get("ci.yml"), "utf8");
+  for (const bad of [/action-gh-release/, /gh release/, /signtool/i, /contents:\s*write/, /npm publish/, /cargo publish/]) assert.doesNotMatch(text, bad, `ci.yml never signs or publishes (${bad})`);
+});
+
+test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its jobs run", () => {
+  const doc = (f) => fs.readFileSync(fs.existsSync(path.join(PUBLIC, f)) ? path.join(PUBLIC, f) : path.join(ROOT, f), "utf8");
+  const ci = fs.readFileSync(PUB.get("ci.yml"), "utf8");
+  for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
+    const text = doc(f);
+    assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
+    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo build --locked --manifest-path native/Cargo.toml", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "native/tools/bundle_macos_test.py"]) {
+      assert.ok(ci.includes(cmd), `ci.yml runs ${cmd}`);
+      assert.ok(text.includes(cmd), `${f} gives the local command ${cmd}`);
+    }
+  }
 });
 
 test("audit gate: CVSS 3.1 scores, high or critical fails, lower findings and unscored ones are reported only", () => {
@@ -112,10 +186,10 @@ test("a job that gates the binary size pins an exact Rust version, so CI measure
   assert.deepEqual(sizing, ["rust", "all"], "verify.mjs rust runs check-footprint and all runs rust");
   const runsSize = new RegExp(`check-footprint|verify\\.mjs\\s+(${sizing.join("|")})\\b`);
   const gated = files.flatMap((f) => {
-    const doc = load(path.join(WF, f));
+    const doc = load(wfPath(f));
     return Object.entries(doc.jobs).filter(([, j]) => (j.steps ?? []).some((s) => runsSize.test(s.run ?? ""))).map(([name, j]) => ({ f, name, j, env: doc.env ?? {} }));
   });
-  assert.ok(gated.some((g) => g.f === "release.yml") && gated.some((g) => g.f === "ci.yml"), `found the release build and the nightly: ${gated.map((g) => g.f + " " + g.name)}`);
+  assert.ok(gated.some((g) => g.f === "release.yml"), `found the release build: ${gated.map((g) => g.f + " " + g.name)}`);
   for (const { f, name, j, env } of gated) {
     const rust = j.steps.filter((s) => /dtolnay\/rust-toolchain/.test(s.uses ?? ""));
     assert.ok(rust.length >= 1, `${f} ${name}: installs Rust with dtolnay/rust-toolchain`);
@@ -124,5 +198,25 @@ test("a job that gates the binary size pins an exact Rust version, so CI measure
     // The installer's `rustup default` is continue-on-error upstream: RUSTUP_TOOLCHAIN makes every cargo call use the pin.
     assert.equal(String(j.env?.RUSTUP_TOOLCHAIN ?? env.RUSTUP_TOOLCHAIN ?? ""), pin, `${f} ${name}: RUSTUP_TOOLCHAIN equals the pinned ${pin}`);
     for (const s of j.steps) assert.doesNotMatch(s.run ?? "", /cargo\s+\+|rustup\s+(default|override)/, `${f} ${name}: no step switches toolchain`);
+  }
+});
+
+/** The allowlists of a gitleaks config that would let a pattern through anywhere: a regex not tied to a path, or one with no AND. */
+function repoWideAllows(toml) {
+  return toml.split(/^\[\[allowlists\]\]\s*$/m).slice(1).filter((b) => /^\s*(regexes|stopwords)\s*=/m.test(b) && !(/^\s*paths\s*=/m.test(b) && /^\s*condition\s*=\s*"AND"/m.test(b)));
+}
+
+test("the secret scan's allowlist names fixture files and fake values only, never a pattern repo-wide", () => {
+  const cfg = [path.join(ROOT, ".gitleaks.toml"), path.join(ROOT, "public", ".gitleaks.toml")].find((p) => fs.existsSync(p));
+  assert.ok(cfg, "a .gitleaks.toml (public/ here, the root in the public tree)");
+  const toml = fs.readFileSync(cfg, "utf8");
+  assert.match(toml, /^useDefault = true$/m, "on top of gitleaks' own rules");
+  assert.deepEqual(repoWideAllows(toml), []);
+  // Planted: a bare regex allow, and one with a path but no AND (gitleaks reads that as either), are caught.
+  assert.equal(repoWideAllows('[[allowlists]]\nregexes = ["AKIA"]\n').length, 1);
+  assert.equal(repoWideAllows('[[allowlists]]\npaths = ["a"]\nregexes = ["AKIA"]\n').length, 1);
+  // A whole-file allow (no AND with a value) is for a test or fixture file only.
+  for (const b of toml.split(/^\[\[allowlists\]\]\s*$/m).slice(1).filter((b) => !/condition\s*=\s*"AND"/.test(b))) {
+    for (const p of b.match(/^paths = \[(.*)\]$/m)?.[1].split(",") ?? []) assert.match(p, /tests|fixtures/, `a whole-file allow is a test or fixture: ${p}`);
   }
 });

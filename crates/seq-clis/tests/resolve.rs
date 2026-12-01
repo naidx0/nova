@@ -248,7 +248,8 @@ fn copies_from_the_kept_copys_package_manager_are_named_by_prefix_and_never_run_
         p.detail
     );
     // Windows shims, a prefix with a space: the command a person runs names that copy's folder, quoted.
-    let w1 = r"C:\Users\devuser Smith\AppData\Roaming\fnm\node-versions\v22\installation\claude.cmd";
+    let w1 =
+        r"C:\Users\devuser Smith\AppData\Roaming\fnm\node-versions\v22\installation\claude.cmd";
     let w2 = r"C:\Users\devuser Smith\AppData\Roaming\npm\claude.cmd";
     let v = [
         inst("claude", w1, Method::Npm, "2.1.308", None),
