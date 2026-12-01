@@ -2069,7 +2069,7 @@ fn the_threads_head_shows_with_no_threads_and_nothing_under_it(cx: &mut TestAppC
 
 /// Review of the settle shots ("Max: no empty header. Hide a section's header when it has no rows; a collapsed section
 /// keeps its header and shows its notification dot"), with the owner's Threads call ("that header should always stay
-/// there, even if you don't have any open"): Channels or People with no row draws no head, Threads keeps its head
+/// there, even if you don't have any open"): Channels with no row draws no head, Threads and People (walk Dec 1) keep their heads
 /// empty, and a folded section with rows keeps its head and its light. Control: with their rows, every head is drawn.
 #[gpui::test]
 fn an_empty_section_draws_no_head_but_threads_and_a_folded_one_do(cx: &mut TestAppContext) {
@@ -2094,7 +2094,8 @@ fn an_empty_section_draws_no_head_but_threads_and_a_folded_one_do(cx: &mut TestA
     settle(cx);
     cx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(!drawn(cx, "section-0"), "Channels with no channel draws no head");
-    assert!(!drawn(cx, "sb-direct"), "People with no person draws no head");
+    // Walk Dec 1 (01.png): People keeps its head with nobody in it, as Threads does: its + is Add friend.
+    assert!(drawn(cx, "sb-direct"), "People keeps its head with no person in it");
     assert!(drawn(cx, &head), "Threads keeps its head with nothing in it");
     assert!(drawn(cx, "pilots-head"), "and Pilots, with its rows, keeps its own");
 }

@@ -29,6 +29,8 @@ pub struct State {
     auto_accept: bool,
     field: Option<Entity<TextField>>,
     relay: Option<Relay>,
+    /// Advanced is open: the relay and card plumbing (walk Dec 1, 01.png: it led the page).
+    advanced: bool,
     _follow: Option<Entity<Follow>>,
 }
 
@@ -185,6 +187,20 @@ fn relay_section(cx: &mut App) -> Div {
         .child(row("relay-card", "My card").flush().right(pill("relay-copy", "Copy", copy_card)))
         .child(row("relay-add", "Add contact").flush().fill().right(field(&r.card, "relay-add-field", cx)).right(pill("relay-add-go", "Add", add_contact)))
         .child(row("relay-check", "Check relay").flush().right(pill("relay-poll", "Check", check_relay)).last(true))
+}
+
+/// Advanced, closed until asked for: the relay URL, your card and a pasted one, and Check relay. Adding a friend never
+/// needs them (Add friend and Create a code do), so they wait behind one quiet line.
+fn advanced(cx: &mut App) -> Div {
+    let open = state(cx).advanced;
+    let toggle = Button::quiet_text("people-advanced-b", if open { "Hide advanced" } else { "Advanced" }).on_click(|_, w, cx| {
+        let s = state(cx);
+        s.advanced = !s.advanced;
+        w.refresh();
+    });
+    let line = div().debug_selector(|| "people-advanced".into()).flex().child(toggle);
+    let col = div().flex().flex_col().gap(u(sp_5)).child(line);
+    if open { col.child(relay_section(cx)) } else { col }
 }
 
 fn fail(e: impl Into<String>, cx: &mut App) {
@@ -367,6 +383,14 @@ pub fn sample_ask(window: &mut Window, cx: &mut App) {
     stage_asks(cx);
     let inv = state(cx).invitations[0].clone();
     who_sheet("people-ask", invitation_words(&inv, &[], &[]).0, &inv.by_key, &peers::fingerprint(&inv.by_key), "Accept", |_, _| {}, window, cx);
+}
+
+/// The scenes' inbox (walk Dec 1): the staged asks listed for the sidebar, and the inbox open over its needs-you line.
+pub fn sample_inbox(window: &mut Window, cx: &mut App) {
+    stage_asks(cx);
+    publish_requests(cx);
+    let h = nova_kit::overlays::root_size().1;
+    nova_shell::sidebar::open_inbox(nova_kit::overlays::Rect::new(10., h - 76., 240., 26.), window, cx);
 }
 
 /// The person's yes to a preview: the join's answer lands as a toast; a computer's name and pairing number stay on
@@ -621,6 +645,62 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
     state(cx).field = Some(f);
 }
 
+/// What waits for the person's yes, as the sidebar's inbox lists it (walk Dec 1: "a little inbox bottom left"): each
+/// join and invitation in the words its Needs you row says. A join is "join:<request>", an invitation "inv:<chat>".
+pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person], mates: &[Person]) -> Vec<nova_shell::sidebar::Request> {
+    let initials = |n: &str| SharedString::from(crate::chat::add::initials(n));
+    let joins = joins.iter().map(|j| {
+        // Whose key asks, in words alone: the key itself is in the ask's sheet on People, never in the inbox.
+        let (text, line) = (join_words(j, friends, mates).0, format!("{}.", standing(&j.key, friends, mates).0));
+        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into() }
+    });
+    let invitations = invitations.iter().map(|inv| {
+        let (text, line) = invitation_words(inv, friends, mates);
+        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into() }
+    });
+    joins.chain(invitations).collect()
+}
+
+/// Lists what waits for the sidebar's inbox: the node's asks, or the scenes' staged ones while no node runs.
+pub fn publish_requests(cx: &mut App) {
+    let list = match node(cx) {
+        Some(p) => {
+            let people = peers::people(&p);
+            requests_of(&peers::joins(&p), &peers::invitations(&p), &people.friends, &people.teammates)
+        }
+        None => {
+            let s = state(cx);
+            requests_of(&s.joins, &s.invitations, &s.people.friends, &s.people.teammates)
+        }
+    };
+    nova_shell::sidebar::set_requests(list, cx);
+}
+
+/// An answer from the inbox: a join is let in or not; an accepted invitation opens its chat.
+pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
+    let Some(p) = node(cx) else {
+        // The scenes' staged asks: the answer takes the ask away.
+        let s = state(cx);
+        s.joins.retain(|j| format!("join:{}", j.request) != id);
+        s.invitations.retain(|i| format!("inv:{}", i.chat_id) != id);
+        return publish_requests(cx);
+    };
+    let done = match id.split_once(':') {
+        Some(("join", r)) => peers::answer_join(&p, r, yes),
+        Some(("inv", chat)) => peers::answer_invitation(&p, chat, yes).map(|_| {
+            if yes {
+                navigate(Route::Channel(crate::chat::peer::key_of(chat).into()), window, cx);
+            }
+        }),
+        _ => return,
+    };
+    if let Err(e) = done {
+        fail(e, cx);
+    }
+    forget(cx);
+    publish_requests(cx);
+}
+
 /// Add friend from anywhere (the sidebar's People, a Personal invite): its sheet over the page that is open.
 pub fn add_friend(window: &mut Window, cx: &mut App) {
     let p = node(cx);
@@ -815,7 +895,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
     for (i, f) in mates.iter().enumerate() {
         friends_sec = friends_sec.child(person_row(format!("mate-{i}"), f, Some(message_button(format!("mate-message-{i}"), f).into_any_element()), cx));
     }
-    page = page.child(friends_sec).child(relay_section(cx));
+    page = page.child(friends_sec).child(advanced(cx));
 
     // No friends or shared chats: Friends keeps its two codes, and Shared chats, with nothing to add, is not drawn (walk
     // r6: no empty-state filler).
@@ -1290,6 +1370,50 @@ mod tests {
         vcx
     }
 
+    /// Walk Dec 1 (b/09: "1 needs you ... I'd love something for that as well"): what waits for a yes shows in the
+    /// sidebar's needs-you line, which opens the inbox with each ask and its Decline and Accept inline; an answer there
+    /// takes the ask away. No full-screen page is needed to answer.
+    #[gpui::test]
+    fn asks_wait_in_the_sidebar_inbox_and_are_answered_there(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Ana Kim"], true);
+        vcx.update(|_, cx| publish_requests(cx));
+        vcx.run_until_parked();
+        let words = vcx.debug_bounds("sb-working-words").expect("the needs-you line shows");
+        assert!(vcx.debug_bounds("sb-working").is_some_and(|b| b.bottom() <= vcx.debug_bounds("profile").unwrap().top() + gpui::px(1.)), "it sits on the profile row");
+        vcx.simulate_click(words.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| overlays::is_open(nova_shell::sidebar::INBOX, cx)), "the inbox opens");
+        // The layer places a popover once it has measured it, a frame after it opens.
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("sb-inbox-0").is_some() && vcx.debug_bounds("sb-inbox-1").is_some(), "the friend request and the invitation");
+        assert!(vcx.debug_bounds("sb-inbox-2").is_none());
+        let inbox = vcx.debug_bounds(nova_shell::sidebar::INBOX).unwrap();
+        for sel in ["sb-inbox-0-no", "sb-inbox-0-yes", "sb-inbox-1-yes", "sb-inbox-0-text"] {
+            let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn"));
+            assert!(b.left() >= inbox.left() && b.right() <= inbox.right() + gpui::px(0.5), "{sel} stays inside the inbox ({b:?} in {inbox:?})");
+        }
+        let yes = vcx.debug_bounds("sb-inbox-0-yes").unwrap();
+        vcx.simulate_click(yes.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(|_, cx| cx.try_global::<nova_shell::sidebar::Requests>().map(|r| r.0.len())), Some(1), "Ana's ask is answered");
+        assert!(vcx.debug_bounds("sb-inbox-1").is_none() && vcx.debug_bounds("sb-inbox-0").is_some(), "one ask left in the inbox");
+    }
+
+    /// The inbox's words are the Needs you rows' words, and each ask's id says how it is answered.
+    #[test]
+    fn requests_read_as_the_asks_say() {
+        let j = Join { request: "r1".into(), key: "k".into(), name: "Ana Kim".into(), fingerprint: "3f2a 9c01 77de".into(), chat: None, where_: "Friend code".into(), at: None };
+        let inv = Invitation { chat_id: "c9".into(), title: "focus room".into(), by_name: "Jordan Lee".into(), by_key: String::new(), expires_at: 0, at: None };
+        let r = requests_of(&[j], &[inv], &[], &[]);
+        assert_eq!(r.iter().map(|r| (r.id.to_string(), r.text.to_string(), r.initials.to_string())).collect::<Vec<_>>(), [
+            ("join:r1".to_string(), "Ana Kim wants to be your friend".to_string(), "AK".to_string()),
+            ("inv:c9".to_string(), "Jordan Lee invites you to focus room".to_string(), "JL".to_string()),
+        ]);
+        assert_eq!(r[0].line.as_ref(), format!("{STRANGER}."), "words alone, no key");
+        assert!(r.iter().all(|r| !r.line.contains("Key")), "no key in front of a person");
+    }
+
     /// 1047: with the peer-chats notice up, at 720 px and at full width, Accept and the two code pills stay inside the
     /// Friends card (the notice's words wrap instead of pushing Accept past the edge).
     #[gpui::test]
@@ -1689,6 +1813,9 @@ mod tests {
             vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
             vcx.run_until_parked();
         };
+        // Walk Dec 1: the relay waits behind Advanced.
+        assert!(vcx.debug_bounds("relay-save").is_none(), "the relay is closed until Advanced opens it");
+        click(vcx, "people-advanced");
         let field = vcx.update(|_, cx| relay(cx).url);
         vcx.update(|_, cx| field.update(cx, |f, cx| f.set_text("https://relay.example.com", cx)));
         click(vcx, "relay-save");

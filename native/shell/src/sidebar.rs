@@ -859,7 +859,8 @@ impl SidebarModel {
     /// there, even if you don't have any open at the moment").
     pub fn shows(&self, b: Option<usize>) -> bool {
         match b {
-            None => self.direct.iter().any(|d| !d.is_pilot() && !self.is_pinned(&Route::Dm(d.key.clone()))),
+            // People always (walk Dec 1, 01.png: adding a friend was "only from search"): its + is Add friend.
+            None => true,
             Some(si) => self.sections.get(si).is_some_and(|s| s.title.as_ref() == THREADS || s.channels.iter().any(|c| !c.settled() && !self.is_pinned(&c.route()))),
         }
     }
@@ -1097,7 +1098,55 @@ pub fn figures_w(words: &str, window: &Window) -> f32 {
     f32::from(shaped.width) / nova_kit::units::zoom()
 }
 
+/// A request waiting for the person's yes (walk Dec 1, b/09: "1 needs you" should showcase what waits): a friend
+/// request or an invitation into a chat, answered in the inbox the needs-you line opens. The app lists them
+/// ([`set_requests`]) and answers them ([`on_answer`]); the shell only draws them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    /// What [`on_answer`]'s function is given back.
+    pub id: SharedString,
+    pub initials: SharedString,
+    pub fill: u32,
+    /// The whole ask ("Ana Kim wants to be your friend").
+    pub text: SharedString,
+    /// One quiet line under it (whose key asks).
+    pub line: SharedString,
+}
+
+/// What waits for the person's yes now, as the app last listed it.
+#[derive(Default)]
+pub struct Requests(pub Vec<Request>);
+impl gpui::Global for Requests {}
+
+/// The app lists what waits; the sidebar redraws only when that changed.
+pub fn set_requests(list: Vec<Request>, cx: &mut App) {
+    if cx.try_global::<Requests>().is_some_and(|r| r.0 == list) {
+        return;
+    }
+    cx.set_global(Requests(list));
+    cx.refresh_windows();
+}
+
+fn requests(cx: &App) -> Vec<Request> {
+    cx.try_global::<Requests>().map(|r| r.0.clone()).unwrap_or_default()
+}
+
+/// How a request is answered (the app sets it): its id, and yes or no.
+#[allow(clippy::type_complexity)] // one-off callback slot
+static ANSWER: std::sync::Mutex<Option<fn(&str, bool, &mut Window, &mut App)>> = std::sync::Mutex::new(None);
+
+/// The app's answer to a request in the inbox.
+pub fn on_answer(f: fn(&str, bool, &mut Window, &mut App)) {
+    *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+}
+
+/// The inbox's popover id.
+pub const INBOX: &str = "sb-inbox";
+/// The inbox's width: an ask's two lines, its answers on a strip under them.
+const INBOX_W: f32 = 320.0;
+
 /// One live thread or Pilot in the footer pill's menu.
+#[derive(Clone)]
 struct WorkingRow {
     route: Route,
     text: SharedString,
@@ -1142,9 +1191,9 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
     needs
 }
 
-/// The pill's words: the count that needs the person wins, else the count working.
-fn working_words(rows: &[WorkingRow]) -> String {
-    let needs = rows.iter().filter(|r| r.needs).count();
+/// The pill's words: the count that needs the person (requests too) wins, else the count working.
+fn working_words(rows: &[WorkingRow], asks: usize) -> String {
+    let needs = rows.iter().filter(|r| r.needs).count() + asks;
     if needs > 0 {
         format!("{needs} needs you")
     } else {
@@ -1153,14 +1202,15 @@ fn working_words(rows: &[WorkingRow]) -> String {
 }
 
 /// The footer pill, and its upward menu of everything live across the workspace.
-fn working_button(rows: &[WorkingRow], ev: &SidebarEvents, window: &mut Window, cx: &mut App) -> Option<gpui::Stateful<Div>> {
-    if rows.is_empty() {
+fn working_button(rows: &[WorkingRow], asks: usize, ev: &SidebarEvents, window: &mut Window, cx: &mut App) -> Option<gpui::Stateful<Div>> {
+    if rows.is_empty() && asks == 0 {
         return None;
     }
     use nova_kit::overlays::{MenuEntry, MenuItem, Placement};
     let t = cx.theme().clone();
-    let needs = rows.iter().any(|r| r.needs);
-    let words = working_words(rows);
+    let needs = asks > 0 || rows.iter().any(|r| r.needs);
+    let words = working_words(rows, asks);
+    let (inbox_rows, inbox_nav) = (rows.to_vec(), ev.navigate.clone());
     let entries: Vec<MenuEntry> = rows
         .iter()
         .enumerate()
@@ -1205,6 +1255,12 @@ fn working_button(rows: &[WorkingRow], ev: &SidebarEvents, window: &mut Window, 
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 let Some(at) = probe.rect(cx) else { return };
+                // Something waits for a yes: the inbox, each ask with its answers inline and the live rows under them.
+                if !requests(cx).is_empty() {
+                    let (rows, nav) = (inbox_rows.clone(), inbox_nav.clone());
+                    let o = nova_kit::overlays::Overlay::popover(INBOX, at, Placement::new(nova_kit::overlays::Side::Top, nova_kit::overlays::Align::Start).gap(6.), move |w, cx| inbox(&rows, nav.clone(), w, cx));
+                    return nova_kit::overlays::open(o, w, cx);
+                }
                 nova_kit::overlays::open_menu(
                     "sb-working-menu",
                     at,
@@ -1218,6 +1274,88 @@ fn working_button(rows: &[WorkingRow], ev: &SidebarEvents, window: &mut Window, 
                 );
             }),
     )
+}
+
+/// The inbox opened over `at` with no live rows (the scenes' stage of it).
+pub fn open_inbox(at: nova_kit::overlays::Rect, window: &mut Window, cx: &mut App) {
+    use nova_kit::overlays::{Align, Overlay, Placement, Side};
+    let nav: Rc<dyn Fn(Route, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
+    nova_kit::overlays::open(Overlay::popover(INBOX, at, Placement::new(Side::Top, Align::Start).gap(6.), move |w, cx| inbox(&[], nav.clone(), w, cx)), window, cx);
+}
+
+/// The inbox over the needs-you line: each request as two lines with Decline and Accept under them, then the threads
+/// and Pilots that are live, each a row that opens it. It closes once nothing is left in it.
+#[allow(clippy::type_complexity)]
+fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
+    let t = cx.theme().clone();
+    let asks = requests(cx);
+    if asks.is_empty() && rows.is_empty() {
+        let w = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = w.update(cx, |_, w, cx| nova_kit::overlays::close(w, cx));
+        });
+    }
+    let mut list = div().debug_selector(|| INBOX.into()).w(u(INBOX_W)).p(u(6.)).flex().flex_col();
+    for (i, a) in asks.into_iter().enumerate() {
+        let answer = |yes: bool| {
+            let id = a.id.clone();
+            move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                let f = *ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(f) = f {
+                    f(&id, yes, w, cx);
+                }
+                w.refresh();
+            }
+        };
+        let pill = |end: &'static str, text: &'static str, main: bool, f: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
+            let sel = format!("sb-inbox-{i}-{end}");
+            div().flex_none().debug_selector(move || sel.clone()).child(Button::decision(ElementId::Name(format!("sb-inbox-{i}-{end}-b").into()), text, main).in_list().on_click(f))
+        };
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }))
+            .child(label(a.line.clone(), SUBLINE, t.text2).whitespace_nowrap().text_ellipsis());
+        // The ask reads whole on its two lines; its answers sit on a strip under them, Accept at the right edge.
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(u(10.))
+            .child(div().flex_none().child(nova_kit::marks::person_disc(a.initials.clone(), a.fill, 28., SharedString::from(format!("sb-inbox-{i}-face")))))
+            .child(words);
+        let strip = div().pt(u(8.)).flex().justify_end().gap(u(6.)).child(pill("no", "Decline", false, Box::new(answer(false)))).child(pill("yes", "Accept", true, Box::new(answer(true))));
+        list = list.child(div().debug_selector({ let s = format!("sb-inbox-{i}"); move || s.clone() }).px(u(8.)).py(u(8.)).flex().flex_col().child(head).child(strip));
+    }
+    for (i, r) in rows.iter().enumerate() {
+        let (nav, route) = (nav.clone(), r.route.clone());
+        let hs = hover_state(ElementId::Name(format!("sb-inbox-live-{i}-h").into()), window, cx);
+        let h = hover_mix(&hs, window, cx);
+        list = list.child(
+            div()
+                .id(ElementId::Name(format!("sb-inbox-live-{i}").into()))
+                .debug_selector({ let s = format!("sb-inbox-live-{i}"); move || s.clone() })
+                .h(u(32.))
+                .px(u(8.))
+                .rounded(u(nova_kit::units::radius::ROW))
+                .bg(mix(gpui::transparent_black(), t.sidebar_hover, h))
+                .cursor_pointer()
+                .on_hover(row_fade_listener(hs))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .child(div().w(u(28.)).flex().justify_center().child(nova_kit::overlays::menu::lead(&r.lead, 14., t.text2, &t)))
+                .child(label(r.text.clone(), Role::BODY, t.text1).flex_1().min_w_0().whitespace_nowrap().text_ellipsis())
+                .child(label(r.hint, SUBLINE, if r.needs { t.signal } else { t.text3 }))
+                .on_click(move |_, w, cx| {
+                    nova_kit::overlays::close(w, cx);
+                    nav(route.clone(), w, cx)
+                }),
+        );
+    }
+    list.into_any_element()
 }
 
 /// A ring's fill: the used share of its window, clamped to the ring; a provider with no window fills none (the bare
@@ -1477,12 +1615,24 @@ fn direct_add(ev: &SidebarEvents, t: &nova_kit::Theme) -> gpui::Stateful<Div> {
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .tooltip(nova_kit::overlays::Tooltip::text("Invite"))
+        .tooltip(nova_kit::overlays::Tooltip::text("Add friend"))
         .child(icon("plus", 12., t.text3))
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
-            nav(Route::Page("people".into()), w, cx);
+            let add = *ADD_FRIEND.lock().unwrap_or_else(|e| e.into_inner());
+            match add {
+                Some(f) => f(w, cx),
+                None => nav(Route::Page("people".into()), w, cx),
+            }
         })
+}
+
+/// What the People head's + opens (the app sets it: Add friend's sheet); unset, People.
+static ADD_FRIEND: std::sync::Mutex<Option<fn(&mut Window, &mut App)>> = std::sync::Mutex::new(None);
+
+/// The app's Add friend, for the People head's +.
+pub fn on_add_friend(f: fn(&mut Window, &mut App)) {
+    *ADD_FRIEND.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
 }
 
 /// The + on the Pilots header (owner, Nov 17: "the same way Direct has a plus"): New Pilot (the New Pilot flow),
@@ -3412,7 +3562,8 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
     let (initials, name, fill) = model.user.clone();
     let settings = matches!(route, Route::Settings | Route::SettingsPage(_));
     let work_rows = working_rows(model);
-    let busy = !work_rows.is_empty();
+    let asks = requests(cx).len();
+    let busy = !work_rows.is_empty() || asks > 0;
     let foot_h = foot_h(busy);
     let profile_width = profile_w(nova_kit::platform::search_x());
     // Always there, a bare ring before any provider signs in, so Usage is one click away (Max, Nov 27 walk, 05.png).
@@ -3561,7 +3712,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
             .bottom_0()
             .w(u(nova_kit::units::sidebar_open_w()))
             .h(u(foot_h))
-            .when(!editing && busy, |d| d.children(working_button(&work_rows, ev, window, cx)))
+            .when(!editing && busy, |d| d.children(working_button(&work_rows, asks, ev, window, cx)))
             .child(
                 div()
                     .id("profile")
