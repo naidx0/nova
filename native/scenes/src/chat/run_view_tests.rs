@@ -58,9 +58,8 @@ fn a_pilots_narration_and_calls_fold_into_its_work_and_only_the_answer_shows(cx:
     let api = boot("run-view-fold", cx);
     let t: Teammate = nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "atlas", "name": "Atlas", "agent": "claude" })).unwrap();
     api.store.lock().unwrap().put_teammate(&t).unwrap();
-    let folder = std::env::temp_dir().join(format!("run-view-fold-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let id = api.create_thread("Model factory".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+    let folder = nova_data::testing::TestDir::new("run-view-fold");
+    let id = api.create_thread("Model factory".into(), "claude".into(), None, Some(folder.path().to_string_lossy().into_owned()), None).unwrap();
     let key = crate::real::thread_key(id);
     let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
     cx.run_until_parked();
