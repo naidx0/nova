@@ -60,8 +60,6 @@ mod secure_fields;
 mod single_agent_start;
 #[path = "single_generate_context.rs"]
 mod single_generate_context;
-#[path = "skills.rs"]
-mod skills;
 #[path = "source_scans.rs"]
 mod source_scans;
 #[path = "spacing_grid.rs"]
