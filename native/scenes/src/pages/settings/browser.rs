@@ -5,8 +5,8 @@
 //! draw. The choice is the person's own running Chrome, attached with their Allow (the core's `browser_use`), or Nova's
 //! browser, where the person signs in themselves: no sign-in is copied from their Chrome. Approvals follow each run's
 //! access mode, so there is no asking choice here. T3's Open links in, floating preview, search engine and recording
-//! options have no behaviour in Nova yet; they are specced in `~/dev/lanes/b4-plan.md` and ship with it, never as a switch
-//! that does nothing.
+//! options have no behaviour in Nova yet; they ship with the browser work that gives them one, never as a switch that
+//! does nothing.
 
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_kit::controls::{Button, ButtonKind, Toggle};

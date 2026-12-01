@@ -2,9 +2,6 @@
 # A count may only fall; a clean file leaves the list (crates/seq-guards/tests/no_person.rs). The list ends deleted.
 crates/core/src/memlayers/tests.rs 4
 crates/core/src/store.rs 4
-crates/seq-mcp/src/lib.rs 1
-crates/seq-mcp/tests/dm_tool.rs 1
-crates/seq-shell/src/dm.rs 3
 crates/seq-shell/src/live.rs 26
 crates/seq-shell/src/team.rs 3
 docs/CORE-API.md 6
@@ -22,12 +19,10 @@ native/scenes/src/chat/walkr6_ct_tests.rs 1
 native/scenes/src/chat/walkr6_gb_tests.rs 1
 native/scenes/src/chat/walkr6_ob_tests.rs 1
 native/scenes/src/pages/foundations/first_run.rs 22
-native/scenes/src/pages/foundations/first_run_view.rs 3
 native/scenes/src/pages/foundations/sidebar_tests.rs 64
 native/scenes/src/pages/foundations/stages.rs 8
 native/scenes/src/pages/memory.rs 4
 native/scenes/src/pages/settings/account.rs 25
-native/scenes/src/pages/settings/browser.rs 1
 native/scenes/src/pages/settings/mod.rs 49
 native/scenes/src/pages/settings/people.rs 3
 native/scenes/src/pages/settings/tools.rs 25
@@ -36,5 +31,4 @@ native/scenes/src/registry.rs 21
 native/scenes/tests/memory_page.rs 10
 native/scenes/tests/settings_nav.rs 1
 native/shell/src/sidebar.rs 75
-scripts/ci-workflow.test.mjs 2
 tests/fixtures/fake-bins/fake-claude 1
