@@ -57,10 +57,11 @@ pub fn per_day(reqs: &[Request], today: jiff::civil::Date, days: usize, tz: &jif
             continue;
         }
         let i = days - 1 - back as usize;
-        if r.via == "search" {
-            searches[i] += 1.0;
-        } else {
-            turns[i] += 1.0;
+        // A Pilot's write is in the log too (`wrote`), not a read: the chart counts reads.
+        match r.via.as_str() {
+            "search" => searches[i] += 1.0,
+            "turn" => turns[i] += 1.0,
+            _ => {}
         }
     }
     (turns, searches)
@@ -88,6 +89,17 @@ pub fn kind_word(k: MatchKind) -> Option<&'static str> {
         MatchKind::Vector => Some("Meaning"),
         MatchKind::Both => Some("Both"),
         MatchKind::None => None,
+    }
+}
+
+/// What a Pilot's write did, in words: a new note, the same words kept again, or a note that replaced older ones on its
+/// topic. `None` for a read.
+pub fn wrote(via: &str) -> Option<&'static str> {
+    match via {
+        "write" => Some("added a note"),
+        "keep" => Some("kept a note again"),
+        "update" => Some("changed a note"),
+        _ => None,
     }
 }
 
@@ -142,12 +154,17 @@ fn sample_requests() -> Vec<Request> {
         ("scout", "standup time", "search", 0, 0, MatchKind::None),
         ("atlas", "linter before push", "turn", 2, 0, MatchKind::Keyword),
     ];
-    (0..24)
+    let mut all: Vec<Request> = (0..24)
         .map(|i| {
             let (p, q, via, hits, remote, kind) = said[i % said.len()];
-            Request { id: 100 - i as i64, at: end - (i as i64 * 29 % 23) * DAY_MS / 2 - i as i64 * 3_600_000, asker: Asker { kind: "pilot".into(), id: p.into() }, query: q.into(), hits, remote, kind, via: via.into() }
+            Request { id: 100 - i as i64, at: end - (i as i64 * 29 % 23) * DAY_MS / 2 - i as i64 * 3_600_000, asker: Asker { kind: "pilot".into(), id: p.into() }, query: q.into(), hits, remote, kind, via: via.into(), note: None }
         })
-        .collect()
+        .collect();
+    // Two writes among the reads, each naming a sample note.
+    let wrote = |id: i64, p: &str, q: &str, via: &str, note: usize, back: i64| Request { id, at: end - back, asker: Asker { kind: "pilot".into(), id: p.into() }, query: q.into(), hits: 1, remote: 0, kind: MatchKind::None, via: via.into(), note: Some(format!("sample-{note}")) };
+    all.insert(1, wrote(200, "scout", "deploy checklist: Run the smoke tests before every deploy.", "write", 0, 30 * 60_000));
+    all.insert(3, wrote(201, "atlas", "release branches: Name them release/<version>.", "update", 1, 3 * 3_600_000));
+    all
 }
 
 /// One count's card, as Usage's stat cards stand.
@@ -355,6 +372,10 @@ pub fn requests_part(cx: &mut App) -> (String, Div) {
     for r in reqs.iter().take(REQUESTS_SHOWN) {
         let lead = asker_face(r, super::FACE, cx);
         let who = asker_name(r, cx);
+        if let Some(did) = wrote(&r.via) {
+            sec = sec.child(write_row(r, lead, format!("{who} {did}"), cx));
+            continue;
+        }
         let how = if r.via == "search" { "searched" } else { "recalled for a turn" };
         let words: SharedString = if r.query.is_empty() { "No words".into() } else { r.query.clone().into() };
         let kind = kind_word(r.kind).map(|w| {
@@ -373,6 +394,20 @@ pub fn requests_part(cx: &mut App) -> (String, Div) {
         );
     }
     (count, sec)
+}
+
+/// A Pilot's write: the note's words, who wrote it and what it did, the time; pressing it opens the note.
+fn write_row(r: &Request, lead: AnyElement, by: String, cx: &mut App) -> AnyElement {
+    let t = cx.theme().clone();
+    let words: SharedString = r.query.clone().into();
+    let sel = format!("memory-request-{}-wrote:{}", r.id, r.via);
+    let mark = div().debug_selector(move || sel).child(icon("pencil", 12., t.text3));
+    let end = div().flex().items_center().gap(u(sp_4)).child(mark).child(meta(real::when(r.at), cx));
+    let mut row = row(format!("memory-request-{}", r.id), words).flush().role(Role::BODY).lead(lead, 0., super::FACE_TITLE_X).sub(by).sub_meta().right(end);
+    if let Some(uid) = r.note.clone() {
+        row = row.chevron().on_click(move |_, w, cx| super::open_item(&uid, w, cx));
+    }
+    row.into_any_element()
 }
 
 /// Opens the access sheet over the page.
@@ -439,7 +474,7 @@ mod tests {
     use nova_data::sequence_core::memlayers::Asker;
 
     fn req(at: i64, via: &str) -> Request {
-        Request { id: 1, at, asker: Asker { kind: "pilot".into(), id: "scout".into() }, query: "q".into(), hits: 2, remote: 0, kind: MatchKind::Keyword, via: via.into() }
+        Request { id: 1, at, asker: Asker { kind: "pilot".into(), id: "scout".into() }, query: "q".into(), hits: 2, remote: 0, kind: MatchKind::Keyword, via: via.into(), note: None }
     }
 
     /// The counts add up from the notes and the log: the week is the last 7 days of searches (a turn's recall is not
@@ -463,6 +498,20 @@ mod tests {
         assert_eq!(turns.iter().sum::<f64>() + searches.iter().sum::<f64>(), 4.0, "Nov 1 is the 30th day back, still in");
         let (old, _) = per_day(&[req(ms(1, 1), "turn")], jiff::civil::date(2026, 12, 1), 30, &tz);
         assert_eq!(old.iter().sum::<f64>(), 0.0, "31 days back is out");
+    }
+
+    /// A Pilot's write is in the log but not a read: the chart and the week's searches leave it out, and
+    /// it says what it did in words.
+    #[test]
+    fn a_write_is_not_a_read() {
+        let tz = jiff::tz::TimeZone::UTC;
+        let today = jiff::civil::date(2026, 11, 30);
+        let at = jiff::civil::date(2026, 11, 30).at(9, 0, 0, 0).to_zoned(tz.clone()).unwrap().timestamp().as_millisecond();
+        let reqs = [req(at, "write"), req(at, "update"), req(at, "keep"), req(at, "search")];
+        let (turns, searches) = per_day(&reqs, today, 30, &tz);
+        assert_eq!((turns.iter().sum::<f64>(), searches.iter().sum::<f64>()), (0.0, 1.0));
+        assert_eq!(counts(0, 0, &reqs, at + 1, 0)[3], 1);
+        assert_eq!([wrote("write"), wrote("update"), wrote("keep"), wrote("search")], [Some("added a note"), Some("changed a note"), Some("kept a note again"), None]);
     }
 
     /// The quiet lines in words.
