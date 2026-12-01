@@ -124,7 +124,7 @@ pub fn form(s: Shape, on: On, window: &mut Window, cx: &mut App) -> AnyElement {
     let looks = look_tiles(&s, &on, None, window, cx);
     let colours = colour_dots(&s, &on, None, window, cx);
     let access = access_pills(p, s.modes, s.mode.as_deref(), on.mode.clone(), false, window, cx);
-    let model = model_select(p, s.agent.clone(), s.model.clone(), on.model.clone(), window, cx);
+    let model = model_select(p, s.agent.clone(), s.model.clone(), None, on.model.clone(), window, cx);
     div()
         .debug_selector(move || format!("{p}-form"))
         .flex()
@@ -245,7 +245,8 @@ fn rows(items: Vec<AnyElement>, n: usize, spread: bool, centred: bool) -> gpui::
 
 /// The model it runs on, as one select (a shadcn Select's trigger): the agent's logo and the model, opening the chat
 /// box's agent-first picker, one row per model.
-pub fn model_select(p: &'static str, agent: Option<(String, String)>, model: Option<String>, pick: Rc<dyn Fn(String, String, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `offer`: agents the menu offers besides those signed in (the first run's providers).
+pub fn model_select(p: &'static str, agent: Option<(String, String)>, model: Option<String>, offer: Option<Rc<std::collections::BTreeSet<String>>>, pick: Rc<dyn Fn(String, String, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
     use crate::pages::foundations::{composer::OnPick, model_menu};
     let t = cx.theme().clone();
     let Some((agent, agent_name)) = agent else {
@@ -287,7 +288,8 @@ pub fn model_select(p: &'static str, agent: Option<(String, String)>, model: Opt
                 }
             });
             let anchor = nova_kit::overlays::context::anchor_at(e.position(), cx);
-            model_menu::open(anchor, nova_kit::overlays::Placement::MENU, &current, on_pick, None, w, cx);
+            let hooks = model_menu::Hooks { offer: offer.clone(), ..Default::default() };
+            model_menu::open_with(anchor, nova_kit::overlays::Placement::MENU, &current, on_pick, hooks, None, w, cx);
         });
     ring.on(select, radius::GROUP, hair(1.), &t).into_any_element()
 }
