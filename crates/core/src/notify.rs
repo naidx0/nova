@@ -690,7 +690,7 @@ mod tests {
             t,
             "assistant",
             "text",
-            "@Max can you look?",
+            "@Sam can you look?",
             Some("mate:scout"),
         )
         .unwrap();
@@ -702,13 +702,13 @@ mod tests {
         s.create_chat(&chat, "nova-pricing").unwrap();
         s.add_chat_member(&chat, &ChatMember::person("me", "Sam Doe"))
             .unwrap();
-        s.add_message_by(t, "user", "text", "@max note to self", Some("me"))
+        s.add_message_by(t, "user", "text", "@sam note to self", Some("me"))
             .unwrap();
         s.add_message_by(
             t,
             "assistant",
             "text",
-            "@Maxwell is not you",
+            "@Samwell is not you",
             Some("mate:scout"),
         )
         .unwrap();
@@ -717,7 +717,7 @@ mod tests {
                 t,
                 "assistant",
                 "text",
-                "Ready for review, @MAX.\nMore",
+                "Ready for review, @SAM.\nMore",
                 Some("mate:scout"),
             )
             .unwrap();
@@ -732,7 +732,7 @@ mod tests {
             got,
             [
                 ("mention", "@Sam Doe see this", None),
-                ("mention", "Ready for review, @MAX.", Some("scout")),
+                ("mention", "Ready for review, @SAM.", Some("scout")),
             ]
         );
         assert_eq!(n[1].target.message_id, Some(m));

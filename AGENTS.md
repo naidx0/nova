@@ -30,21 +30,26 @@ docs/CODEMAP.md       one line per crate, module and script
 
 ## Commands
 
+A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. Each line marked `ci:` is what one of
+its jobs runs; run the same lines locally before you push.
+
 ```
-sh scripts/setup-dev.sh                                                     # once per checkout
-node scripts/verify.mjs touched --base "$(git merge-base HEAD origin/main)" # the gate for your diff
-node scripts/verify.mjs test <package> [names]                              # one package's tests
-node --test scripts/<name>.test.mjs                                         # one script's tests
-cargo build --release -p sequence-daemon                                    # target/release/seqd
-cargo build --release --manifest-path native/Cargo.toml -p sequence         # the app
-cargo run --manifest-path native/Cargo.toml -p sequence                     # dev loop
-sequence --scene <id> --theme light|dark --shot <png>                       # render one screen (build with --features shot)
+sh scripts/setup-dev.sh                                               # once per checkout
+cargo fmt --all -- --check                                            # ci: lint
+cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint
+node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
+cargo nextest run --workspace --locked                                # ci: rust (cargo test --workspace also works)
+cargo build --locked --manifest-path native/Cargo.toml                # ci: macos, windows
+cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: macos, windows
+python3 native/tools/bundle_macos_test.py                             # ci: macos
+cargo build --release -p sequence-daemon                              # target/release/seqd
+cargo run --manifest-path native/Cargo.toml -p sequence               # dev loop
+sequence --scene <id> --theme light|dark --shot <png>                 # render one screen (build with --features shot)
 ```
 
-- Run the cheapest check that covers the diff; the touched gate decides what that is. `cargo test --workspace` is for
-  shared code.
-- `git push` runs the gate through the pre-push hook (`hk.pkl`). Read the bare exit code; green is exit 0.
-- Never `cargo fmt` under `native/`: it is hand-formatted and source-reading tests break. The hook formats the rest.
+- CI also runs a secret scan (gitleaks, `.gitleaks.toml`). Never add a real key to get past it.
+- Run the native tests with nextest: each test gets its own process, and the motion tests need that.
+- Never `cargo fmt` under `native/`: it is hand-formatted and source-reading tests break.
 
 ## Hard rules
 

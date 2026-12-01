@@ -1,0 +1,47 @@
+# The secret scan's config (ci.yml, security job): gitleaks' default rules, plus an allowlist for the made-up keys in
+# test fixtures and sample data only, each pinned to its file AND its fake value, so a real key in the same file still fails
+# (whole test or fixture files excepted).
+title = "nova"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "fake credentials the redaction tests feed in (crates/core proof tests)"
+paths = ['''^crates/core/src/proof/tests\.rs$''']
+
+[[allowlists]]
+description = "a fake connector token in a unit test"
+condition = "AND"
+paths = ['''^crates/core/src/connectors\.rs$''']
+regexTarget = "line"
+regexes = ['''let secret = "tok/abcdef123"''']
+
+[[allowlists]]
+description = "a fake signed-in token in a unit test"
+condition = "AND"
+paths = ['''^crates/seq-shell/src/connectors\.rs$''']
+regexTarget = "line"
+regexes = ['''"ya29-signed-in-1051"''']
+
+[[allowlists]]
+description = "fake memory-rule keys in an integration test"
+paths = ['''^crates/seq-shell/tests/rev1263_forget\.rs$''']
+
+[[allowlists]]
+description = "a sample webhook secret in the automations page's demo data"
+condition = "AND"
+paths = ['''^native/scenes/src/pages/automations/data\.rs$''']
+regexTarget = "line"
+regexes = ['''secret: "whsec_9f2c41d07e8b3kq"''']
+
+[[allowlists]]
+description = "a build-cache file name the verify tests plant"
+condition = "AND"
+paths = ['''^scripts/verify\.test\.mjs$''']
+regexTarget = "line"
+regexes = ['''3wha8m4g4lwo59xel0mck7z2u\.pre-lto\.bc''']
+
+[[allowlists]]
+description = "the MCP import fixture"
+paths = ['''^tests/fixtures/''']

@@ -1,4 +1,4 @@
-//! native/Cargo.lock matches the native manifests, so `--locked` builds (native-macos.yml, release.yml) do
+//! native/Cargo.lock matches the native manifests, so `--locked` builds (ci.yml, release.yml) do
 //! not refuse it. On Nov 12 the lock lacked seq-peer's `zeroize`: every local build added the line, every
 //! lane reverted it, and the `--locked` release builds were red on main.
 //!

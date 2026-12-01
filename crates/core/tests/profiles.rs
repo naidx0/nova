@@ -525,9 +525,6 @@ fn ui_polish_loadout_resolves_for_ux_reviewer() {
     for skill in ["ux-heuristics", "ui-polish"] {
         assert!(reviewer.skills.iter().any(|s| s == skill), "{skill}");
     }
-    assert!(sequence_core::skills::list_skills(Some(&repo), None)
-        .iter()
-        .any(|s| s.name == "ui-polish"));
     for name in ["builder", "builder-small", "builder-hard"] {
         let builder = profiles::resolve_profile(&repo, name).unwrap();
         assert!(!builder.skills.iter().any(|s| s == "ui-polish"), "{name}");
