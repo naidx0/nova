@@ -887,11 +887,21 @@ impl ThreadView {
         }
         // The selector's effort is an index into the picked model's own levels.
         let want = crate::pages::foundations::composer::levels_of(name).get(effort).map(|l| l.id.to_string()).unwrap_or_default();
-        let pick = ids.or_else(|| model_ids(name)).filter(|(p, _)| *p == a.agent.as_ref()).map(|(_, model)| {
-            let effort = efforts_of(&a.agent, &model).0.into_iter().find(|e| e.1.as_ref() == want).map(|e| e.1.to_string());
+        let level = |agent: &str, model: &str| efforts_of(agent, model).0.into_iter().find(|e| e.1.as_ref() == want).map(|e| e.1.to_string());
+        let picked = ids.or_else(|| model_ids(name));
+        let pick = picked.clone().filter(|(p, _)| *p == a.agent.as_ref()).map(|(_, model)| {
+            let effort = level(&a.agent, &model);
             MemberModel { model, effort }
         });
         let Some(pick) = pick else {
+            // Agent first: another agent's model moves the chat to that agent, so its next run is
+            // on it. Refused only when that agent is in the chat already, or the member is a Pilot.
+            if let Some((agent, model)) = picked {
+                let effort = level(&agent, &model);
+                if self.move_agent(&api, id, member, &agent, MemberModel { model, effort }, cx) {
+                    return;
+                }
+            }
             return nova_kit::overlays::toast(nova_kit::overlays::Toast::error(format!("{} cannot run {name}.", a.name)), cx);
         };
         if let Ok(s) = api.store.lock() {
@@ -899,6 +909,39 @@ impl ThreadView {
         }
         self.show_agent_model(member, pick.label(&a.agent));
         cx.notify();
+    }
+
+    /// The chat's plain agent `member` gives its place to `agent` on `pick`: the same seat, the new agent's model, and
+    /// the thread's own agent with it. False (nothing changed) when `agent` is in the chat already or `member` is a Pilot.
+    fn move_agent(&mut self, api: &Api, id: i64, member: &str, agent: &str, pick: MemberModel, cx: &mut Context<Self>) -> bool {
+        let chat = super::real::chat_id(id);
+        {
+            let Ok(s) = api.store.lock() else { return false };
+            let members = s.chat_members(&chat).unwrap_or_default();
+            let Some(old) = members.iter().find(|m| m.id == member && m.kind == MemberKind::Agent) else { return false };
+            let taken = members.iter().any(|m| m.kind == MemberKind::Agent && m.id != member && (m.id == agent || m.agent.as_deref() == Some(agent)));
+            if taken || member_teammate(&old.id).is_some() || old.agent.as_deref().is_some_and(|a| a.starts_with("tm:")) {
+                return false;
+            }
+            let name = nova_data::sequence_core::detect::KNOWN.iter().find(|k| k.0 == agent).map_or(agent, |k| k.1);
+            let mut next = ChatMember::agent(agent, name, agent, super::add::by_me());
+            next.origin = old.origin.clone();
+            if s.remove_chat_member(&chat, member).is_err() || s.add_chat_member(&chat, &next).is_err() || s.set_member_model(&chat, agent, &pick).is_err() {
+                return false;
+            }
+        }
+        // The thread's own record follows, so every reader of its agent (the box on reopen, a run outside the chat) agrees.
+        if let Err(e) = api.turn_switch_model(id, agent, &pick.model, pick.effort.as_deref()) {
+            crate::pages::home::backend::fail(e.message, cx);
+        }
+        if let Some(r) = self.model.real.as_mut() {
+            r.agent = agent.to_string();
+            r.model = Some(pick.model.clone());
+            r.effort = pick.effort.clone();
+        }
+        self.model.members = Some(super::real::group_members(api, &chat, &super::real::chat_of(api, id)));
+        cx.notify();
+        true
     }
 
     /// An agent joins this chat on the model `arg` names, or, with no name, on the one the selector picks.
@@ -2340,6 +2383,51 @@ mod tests {
         let key = view.read_with(cx, |v, _| v.model.key.clone());
         let stored = names(&cx.update(|_, cx| data::source(cx).thread(&key)).items);
         assert!(!stored.is_empty() && stored.iter().all(|n| n == "Atlas"), "stored: {stored:?}");
+    }
+
+    /// A coding thread New made on Claude Code, then GPT-6 Luna (a
+    /// Codex model) picked in its box. The chat's agent moves to Codex on Luna, no "cannot run" toast, and the next send
+    /// runs on Codex (fake-codex's reply names its home). Control: the thread starts with Claude as its one agent.
+    #[gpui::test]
+    fn another_agents_model_picked_in_a_coding_thread_moves_the_thread_to_that_agent(cx: &mut TestAppContext) {
+        init(cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_added("pick-moves"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let folder = std::env::temp_dir().join(format!("pick-moves-project-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = api.create_thread("hi".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+        let opus = Api::list_models().provider("claude").and_then(|p| p.models.first()).map(|m| m.id.clone()).unwrap();
+        {
+            // As New leaves it (`create_thread`): the person, and the box's agent on its model.
+            let s = api.store.lock().unwrap();
+            let chat = s.ensure_thread_chat(id).unwrap();
+            s.add_chat_member(&chat, &ChatMember::person("me", "Me")).unwrap();
+            s.add_chat_member(&chat, &ChatMember::agent("claude", "Claude Code", "claude", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
+            s.set_member_model(&chat, "claude", &MemberModel { model: opus, effort: None }).unwrap();
+        }
+        let agents = |api: &Api| super::super::real::sole_agent(api, id).map(|(m, a, model)| (m, a, model.map(|x| x.model)));
+        assert_eq!(agents(&api).map(|x| x.1).as_deref(), Some("claude"), "control: the thread starts on Claude Code");
+        let key = crate::real::thread_key(id);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            v.on_composer(&nova_kit::controls::ComposerEvent::ModelPicked { model: "GPT-6 Luna".into(), effort: 0, ids: Some(("codex".into(), "gpt-6-luna".into())) }, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(agents(&api), Some(("codex".into(), "codex".into(), Some("gpt-6-luna".into()))), "the thread's one agent is Codex on Luna now");
+        // "Every time I go back to switch it kind of goes back": the thread opened again reads Codex on Luna.
+        let again = cx.update(|_, cx| data::source(cx).thread(&key));
+        assert_eq!(again.real.as_ref().map(|r| (r.agent.clone(), r.model.clone())), Some(("codex".into(), Some("gpt-6-luna".into()))), "reopened");
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        composer.update(cx, |c, cx| {
+            c.set_text("hello there", cx);
+            c.send(cx);
+        });
+        wait(cx, &view, |v| v.turn.is_idle());
+        let said = api.store.lock().unwrap().messages(id, 0, 100).unwrap().into_iter().map(|m| m.body).collect::<Vec<_>>().join("\n");
+        assert!(said.contains("codex_home="), "the next run is on Codex: {said}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Runs the foreground until `done` holds (the fake CLI answers on its own process), at most 60 s.
