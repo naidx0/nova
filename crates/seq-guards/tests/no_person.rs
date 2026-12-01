@@ -125,7 +125,8 @@ fn max_person(line: &str) -> bool {
     false
 }
 
-/// Whether `lower` (a lowercased line) cites a walk: "walk r4", "walk 1127", "walkr2_", "Nov 26 walk", "Max's walk",
+/// Whether `lower` (a lowercased line) cites a walk: "walk r4", "walk 1127", "walkr2_", "Nov 26 walk",
+/// "a person's walk",
 /// "walk round 2".
 fn walk_ref(lower: &str) -> bool {
     let b = lower.as_bytes();
@@ -193,9 +194,15 @@ fn shot_or_review(lower: &str) -> bool {
     let mut from = 0;
     while let Some(at) = lower[from..].find("review ").map(|i| i + from) {
         from = at + 7;
-        if (at == 0 || !word_char(b[at - 1]))
-            && lower[at + 7..].starts_with(|c: char| c.is_ascii_digit())
-        {
+        let rest = &lower[at + 7..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        // "in review 3 h" is a time, not a numbered review.
+        let unit = rest[digits..].trim_start_matches(' ');
+        let time = ["h", "min", "s", "d", "m"].iter().any(|u| {
+            unit.strip_prefix(u)
+                .is_some_and(|t| !t.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        });
+        if (at == 0 || !word_char(b[at - 1])) && digits > 0 && !time {
             return true;
         }
     }
@@ -369,6 +376,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("\"maxplan\" | \"max5\" => \"{m}\".to_string(),"),
         "a code review of the diff; review it first".to_string(),
         "let reviewed = 3;".to_string(),
+        "\"In review 3 h, past 1 h 30 min\"".to_string(),
         "user@example.com".to_string(),
         "Ana Ruiz and Bo Chen each bring a Pilot to Studio".to_string(),
         "max(1, 2) and maxima".to_string(),
