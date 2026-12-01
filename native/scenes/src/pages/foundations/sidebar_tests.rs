@@ -3492,3 +3492,46 @@ fn the_nav_hover_scene_points_at_new(cx: &mut TestAppContext) {
     nova_kit::motion::run_out();
     assert_eq!(hints_drawn(&view, cx), vec![0], "the scene shows New's key");
 }
+
+/// Walk 1201 c (Max on Windows: "you hover it, hover the check mark, it jitters really hard"): with the pointer
+/// resting on a thread row's settle check, the check stays drawn frame after frame, at the Mac's 2x and at Windows'
+/// usual 1.25x and 1.5x. Twelve frames 50 ms apart outlast the row's 150 ms leave-fade, so a check that took the
+/// row's hover away from it would fade out and come back inside the window. Control: off the row the check goes.
+#[gpui::test]
+fn a_settle_check_under_the_pointer_holds_still_at_every_scale(cx: &mut TestAppContext) {
+    let (_view, cx) = app(cx, Chrome::Mac);
+    let drawn = |cx: &mut VisualTestContext, sel: &str| cx.debug_bounds(Box::leak(sel.to_string().into_boxed_str())).is_some();
+    for scale in [2.0_f32, 1.25, 1.5] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_mouse_move(point(px(700.), px(2.)), None, Modifiers::none());
+        settle(cx);
+        hover(cx, "sb-row-signup-form");
+        let check = at(cx, "sb-settle-signup-form");
+        cx.simulate_mouse_move(check, None, Modifiers::none());
+        cx.run_until_parked();
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+            seen.push(drawn(cx, "sb-settle-signup-form:shown"));
+        }
+        assert!(seen.iter().all(|s| *s), "{scale}x: the check under the pointer stays drawn every frame: {seen:?}");
+        // The row's "..." is the same kind of control and stays the same way.
+        let more = at(cx, "sb-more-signup-form");
+        cx.simulate_mouse_move(more, None, Modifiers::none());
+        cx.run_until_parked();
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+            seen.push(drawn(cx, "sb-more-signup-form:shown"));
+        }
+        assert!(seen.iter().all(|s| *s), "{scale}x: the ... under the pointer stays drawn every frame: {seen:?}");
+        cx.simulate_mouse_move(point(px(700.), px(2.)), None, Modifiers::none());
+        settle(cx);
+        cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(!drawn(cx, "sb-settle-signup-form:shown"), "{scale}x control: off the row the check goes");
+    }
+}

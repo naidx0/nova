@@ -2336,8 +2336,11 @@ fn channel_more(me: &SidebarTarget, ch: &Channel, h: f32, selected: bool, k: f32
         .opacity(k)
         .children(shown)
         .child(icon("dots", 14., t.text2))
+        // No `occlude`: a control that blocks the row's hitbox takes the row's hover away, the row's fade runs out,
+        // the control (drawn only while the row is hovered) goes and the row is hovered again, a blink every 150 ms
+        // under a resting pointer (walk 1201 c: "it jitters really hard"). Its click still stops here.
         .when(k > 0.0, |d| {
-            d.cursor_pointer().occlude().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("More")).on_click(move |e, w, cx| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("More")).on_click(move |e, w, cx| {
                 cx.stop_propagation();
                 open(me.clone(), e.position(), w, cx);
                 menu_opened(me.clone(), cx);
@@ -2388,8 +2391,11 @@ fn settle_check(ch: &Channel, h: f32, selected: bool, k: f32, ev: &SidebarEvents
         .opacity(k)
         .children(shown)
         .child(icon("check", SETTLE_GLYPH, t.text2))
+        // No `occlude`: a control that blocks the row's hitbox takes the row's hover away, the row's fade runs out,
+        // the control (drawn only while the row is hovered) goes and the row is hovered again, a blink every 150 ms
+        // under a resting pointer (walk 1201 c: "it jitters really hard"). Its click still stops here.
         .when(k > 0.0, |d| {
-            d.cursor_pointer().occlude().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("Settle")).on_click(move |_, w, cx| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("Settle")).on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 settle(key.clone(), w, cx)
             })
