@@ -292,6 +292,10 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
+        // A worktree's `.git` is a file naming the main checkout's path, which is the machine's, not the tree's.
+        if name == ".git" {
+            continue;
+        }
         if p.is_dir() {
             if !SKIP_DIRS.contains(&name.as_str()) {
                 files(&p, out);
