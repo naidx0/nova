@@ -318,6 +318,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             Some((t.id, said?))
         }).collect()
     };
+    // The folder every chat starts in when the person picked none: its rows do not name it.
+    let usual = nova_data::default_folder_path().map(|p| p.to_string_lossy().into_owned());
     let row_of = |t: &Thread, kind: Kind, from: Option<&Thread>| {
         let path = t.project.as_deref().or(from.and_then(|f| f.project.as_deref())).filter(|p| !p.is_empty());
         let project = path.map(title_of);
@@ -332,8 +334,10 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             let at = t.worktree.as_ref().map(|w| w.branch.clone()).or_else(said).filter(|a| Some(a) != project.as_ref());
             let state = nova_shell::SessionStatus::from_thread(&t.status, asks).map(|s| s.word().to_string());
             let on = places.elsewhere(t.id).map(String::from);
-            // The folder it works in leads the line, quiet like the rest of it, so every coding row says where it works.
-            Some(on.into_iter().chain(project.clone()).chain(at).chain(state).collect::<Vec<_>>().join(nova_kit::typeface::SEP))
+            // The folder it works in leads the line, quiet like the rest of it, so every coding row says where it works;
+            // the default folder says nothing new and is left off.
+            let named = project.clone().filter(|_| path != usual.as_deref());
+            Some(on.into_iter().chain(named).chain(at).chain(state).collect::<Vec<_>>().join(nova_kit::typeface::SEP))
         } else {
             chat_line(t, replies.get(&t.id).map(String::as_str))
         };
@@ -1354,7 +1358,7 @@ mod tests {
     }
 
     /// A coding thread's row names the folder it works in, first on its second line, before its reply or branch, so
-    /// the working folder shows on every coding row. Control: a thread with no folder names none.
+    /// the working folder shows on every coding row. A thread with no folder, or in the default folder, names none.
     #[test]
     fn a_coding_threads_row_names_its_folder_before_its_reply() {
         use crate::pages::foundations::workspace;
@@ -1364,7 +1368,9 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let code = api.create_thread("Fix the header".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
         let loose = api.create_thread("Loose".into(), "claude".into(), None, None, None).unwrap();
-        for id in [code, loose] {
+        let default = nova_data::default_folder_path().unwrap().to_string_lossy().into_owned();
+        let usual = api.create_thread("In the default folder".into(), "claude".into(), None, Some(default), None).unwrap();
+        for id in [code, loose, usual] {
             api.store.lock().unwrap().add_message(id, "agent", "text", "Moved the **logo** left.").unwrap();
         }
         let personal = api.workspaces_list(None).unwrap().into_iter().find(|w| w.personal).unwrap().id;
@@ -1374,6 +1380,8 @@ mod tests {
         let sep = nova_kit::typeface::SEP;
         assert_eq!(line(code), Some(format!("pricing-site{sep}Moved the logo left.")), "the folder, then the reply");
         assert!(line(loose).is_some_and(|l| !l.contains("pricing-site")), "control: no folder, none named: {:?}", line(loose));
+        // Only a folder the person picked is named: the default one every chat starts in says nothing new.
+        assert_eq!(line(usual).as_deref(), Some("Moved the logo left."), "the default folder is not named");
     }
 
     /// A Pilot's row says its reply's first line as plain words, never Markdown's marks.

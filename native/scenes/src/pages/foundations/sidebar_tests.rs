@@ -3545,7 +3545,8 @@ fn a_settle_check_under_the_pointer_holds_still_at_every_scale(cx: &mut TestAppC
 }
 
 /// A coding thread's line keeps its leading parts whole (the folder it works in, the computer) and lets only its last
-/// part give way: a long reply after the folder ellipsizes the reply, never the folder. Control: the reply is cut.
+/// part give way: a long reply after the folder ellipsizes the reply, never the folder, and the two stand a clear gap
+/// apart. Control: the reply is cut.
 #[gpui::test]
 fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Chrome::Mac);
@@ -3564,4 +3565,7 @@ fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) 
     assert!(f32::from(parts[0].size.width) + 0.5 >= whole, "the folder is whole: {} of {whole}", f32::from(parts[0].size.width));
     let reply = cx.update(|w, _| nova_kit::typeface::text_width("Moved the header logo left and tightened the pricing grid's gutters", nova_shell::sidebar::SUBLINE, w));
     assert!(f32::from(parts[1].size.width) < reply, "control: the reply gives way");
+    // Where it works and what it last did read as two things: 12 apart (the line's parts stood 8 apart).
+    let gap = f32::from(parts[1].left() - parts[0].right());
+    assert!(gap >= nova_shell::sidebar::CODE_PART_GAP - 0.5 && nova_shell::sidebar::CODE_PART_GAP >= 12.0, "the folder and the reply stand apart: {gap}");
 }

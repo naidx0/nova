@@ -64,6 +64,10 @@ pub fn tag_shows(name: &str, role: Role, project: &str, light: bool, window: &Wi
 /// A read channel's name: the row size in the regular weight. Unread it takes [`UNREAD_ROLE`].
 pub const CHANNEL_ROLE: Role = Role { weight: gpui::FontWeight::NORMAL, ..SB_ROW };
 
+/// The gap between a coding line's parts (the computer, the folder, the branch or newest answer): wider than a meta
+/// line's SEP_GAP, so where a thread works and what it last did read as separate things.
+pub const CODE_PART_GAP: f32 = 12.0;
+
 /// The widest a coding line's leading part (its folder, its computer) stands before it too gives way: half the line.
 const CODE_LEAD_MAX: f32 = 120.0;
 
@@ -72,7 +76,7 @@ const CODE_LEAD_MAX: f32 = 120.0;
 fn code_line(text: &SharedString, t: &Theme) -> Div {
     // The line is as tall as its slot: a box only as tall as the caption's own line cut the descenders ("g", "p") off.
     // It takes the room its row leaves and no more, so the branch has an edge to give way at.
-    let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+    let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(CODE_PART_GAP)).overflow_hidden().whitespace_nowrap();
     let words: Vec<&str> = text.split(SEP).filter(|p| !p.starts_with(['+', '-', '\u{2212}'])).collect();
     let last = words.last().copied();
     for part in text.split(SEP) {
@@ -2486,7 +2490,7 @@ fn session_lines(model: &SidebarModel, ch: &Channel, text: &SharedString, select
                 let (head, count) = split_count(text);
                 let parts: Vec<String> = head.split(SEP).map(str::to_string).collect();
                 let last = parts.len() - 1;
-                let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+                let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(CODE_PART_GAP)).overflow_hidden().whitespace_nowrap();
                 for (i, part) in parts.into_iter().enumerate() {
                     let s = nova_kit::controls::shimmer_text(part, SUBLINE, t.text3, t.text1, true, window, cx);
                     d = d.child(if i < last { s.flex_none() } else { s.flex_shrink(1.).min_w_0().text_ellipsis().debug_selector(|| "sb-code-live".into()) });
