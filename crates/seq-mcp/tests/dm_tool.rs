@@ -236,7 +236,7 @@ async fn the_workspace_tool_answers_search_control_usage_and_chats() {
     // An action it does not have is refused before the host, with the four it has.
     let (ok, text) = call(&c, "workspace", json!({ "action": "delete" })).await;
     assert!(
-        !ok && text.contains("search, control, usage or chats"),
+        !ok && text.contains("search, control, usage, chats, read or file"),
         "{text}"
     );
     // search needs words to look for.
