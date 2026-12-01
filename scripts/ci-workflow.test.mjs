@@ -139,12 +139,13 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
   assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
   assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
-  // The Rust and native jobs build from main's cached target (about 8 minutes). A run with no cache builds everything (up
-  // to 25 minutes on Windows), and main has none until its first run with this workflow saves one: until then those jobs
-  // may take up to 35, and the next change brings them to 15.
-  const coldStart = { rust: 25, macos: 25, windows: 35 };
+  // The Rust and native jobs build from main's cached target, which main has saved: every job stops at 15 minutes. The
+  // Windows halves measure 12 to 14.5 minutes on a change to the core crate, too close to 15 to stop there without
+  // failing good runs, so they stop at 20 until they are quicker. A run with no cache (a new toolchain) builds for
+  // longer than that: it is stopped, main saves what it built, and the next run carries on from it.
+  const slow = { windows: 20 };
   for (const [j, d] of Object.entries(doc.jobs)) {
-    assert.ok(Number(d["timeout-minutes"]) <= (coldStart[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${coldStart[j] ?? 15}`);
+    assert.ok(Number(d["timeout-minutes"]) <= (slow[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${slow[j] ?? 15}`);
     for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
   }
   // The cached target dirs. main saves every run's, also a build that timed out, so the next run carries on from it. A pull
