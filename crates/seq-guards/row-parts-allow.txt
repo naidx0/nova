@@ -1,0 +1,10 @@
+# Hand-made list-row parts per scenes file (crates/seq-guards/tests/row_parts.rs). Counts only go down.
+chat/dm.rs 1
+chat/items.rs 3
+chat/obs.rs 1
+chat/peer.rs 2
+chat/strip.rs 1
+pages/foundations/onboarding_preview.rs 1
+pages/foundations/pilot_form.rs 1
+pages/settings/ui.rs 1
+pages/settings/where_add.rs 1
