@@ -139,6 +139,10 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     std::env::set_var("USERPROFILE", &home);
     std::env::remove_var("CODEX_HOME");
     std::env::set_var("SEQUENCE_DATA", &data);
+    // A profile has its Documents: Windows' default Documents is `%USERPROFILE%\Documents`, and it is not there for a
+    // throwaway home, so the chat had no default folder (`default_folder`) and the send's turn was refused (the Windows
+    // runner; a Documents moved elsewhere, as to OneDrive, hid it).
+    std::fs::create_dir_all(home.join("Documents")).unwrap();
     stored::enable_for_this_test();
     let api = booted.api.clone();
     // Onboarding's Pilot and its DM, with the Pilot's words in it and none of the person's: a thread, no message sent.
@@ -300,7 +304,11 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     }
     // The send's turn, as the DM keeps it, when it never ran.
     let kept: Vec<String> = api.thread_messages(dm, None, None).unwrap().iter().map(|m| format!("{}/{}: {}", m.role, m.kind, m.body)).collect();
-    assert!(api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()), "the send ran a turn: {kept:?}");
+    let toasts: Vec<String> = cx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts().into_iter().map(|t| t.to_string()).collect());
+    let ready = cx.update(|_, cx| clis::any_ready(cx));
+    let left = cx.update(|_, cx| composer.read(cx).text(cx));
+    let shown: Vec<String> = cx.update(|_, cx| nova_scenes::chat::thread(&format!("dm:{}", mate.id), cx).read(cx).model.items.iter().rev().take(4).map(|i| format!("{i:?}")).collect());
+    assert!(api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()), "the send ran a turn: {kept:?}, toasts {toasts:?}, a CLI ready {ready:?}, left in the box {left:?}, the chat shows {shown:?}");
     assert!(api.list_threads().unwrap().is_empty(), "a DM is not a chat thread: thread existence would miss it");
     reopen(cx);
     assert!(b(cx, "new-composer").is_some(), "a New thread again");

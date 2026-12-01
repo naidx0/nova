@@ -7807,6 +7807,7 @@ impl Harness for AppHarness {
                 .filter_map(|k| k.strip_prefix("tool.").map(str::to_string))
                 .collect();
             if !keys.is_empty() {
+                let github_app = crate::github_app::here::signed_in();
                 let found = {
                     let s = self.0.store.lock().unwrap();
                     keys.into_iter()
@@ -7815,6 +7816,7 @@ impl Harness for AppHarness {
                                 &s,
                                 &crate::connectors::Vault,
                                 &id,
+                                github_app,
                             )
                             .map(|found| (id, found))
                         })

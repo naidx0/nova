@@ -61,7 +61,10 @@ impl Two {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         heard.dedup();
-        panic!("never happened: {what} (Bo heard {heard:?}; the app's last pump error {said:?})");
+        // Each side's link as the network counts it: frames in and out, drops on arrival, refused dials, the last error.
+        let (bo, app) = (self.bo.peers_status(), self.app.with(|m| Ok(m.peers_status())).unwrap_or_default());
+        let link = |v: &serde_json::Value| format!("{} {} peers {}", v["stats"], v["last_error"], v["peers"]);
+        panic!("never happened: {what} (Bo heard {heard:?}; the app's last pump error {said:?}; Bo {}; the app {})", link(&bo), link(&app));
     }
 }
 

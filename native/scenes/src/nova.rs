@@ -728,6 +728,8 @@ pub fn decode_route(s: &str) -> Option<Route> {
         ("activity", _) => Route::Activity,
         ("automations", _) => Route::Automations,
         ("factory", _) => Route::Factory,
+        // A script's `open settings:tools` (a saved route never names a Settings page).
+        ("settings", p) if !p.is_empty() => Route::SettingsPage(p.to_string().into()),
         ("settings", _) => Route::Settings,
         ("page", p) if nova_shell::sidebar::is_page(p) => Route::Page(p.to_string().into()),
         ("page", nova_shell::sidebar::MEMORY) => nova_shell::sidebar::memory(),
@@ -1513,6 +1515,13 @@ impl Render for Nova {
 
 #[cfg(test)]
 mod tests {
+    /// A walk script opens a Settings page by its slug (`open settings:tools`); bare `settings` stays Settings.
+    #[test]
+    fn a_settings_route_names_its_page() {
+        assert_eq!(super::decode_route("settings:tools"), Some(Route::SettingsPage("tools".into())));
+        assert_eq!(super::decode_route("settings"), Some(Route::Settings));
+    }
+
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
     use std::time::{Duration, Instant};
