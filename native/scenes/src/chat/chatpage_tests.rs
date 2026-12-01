@@ -240,3 +240,55 @@ fn at_lists_people_in_the_app_window(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("peer-chat-mention-menu").is_some(), "the @ list draws in the app");
 }
+
+/// A chat names each agent once, the same way everywhere: a run's header, the "Asked ..." line over a prompt and a
+/// held prompt's card all say "Codex" and "Claude Code", never the raw ids "codex" and "claude" the wire carries.
+#[test]
+fn every_place_a_chat_names_an_agent_uses_its_display_name() {
+    use super::peer::{agent_name, asked_names, call_card_fixture};
+    let s = call_card_fixture();
+    assert_eq!(asked_names(&s.members), ["Codex", "Claude Code"], "the Asked line");
+    assert_eq!(agent_name(&s.members, "codex"), "Codex", "a run's header by its member id");
+    assert_eq!(agent_name(&s.members, "claude"), "Claude Code");
+    // An agent the roster does not hold yet (a run that streams before the roster lands) still reads by its provider.
+    assert_eq!(agent_name(&[], "claude"), "Claude Code", "a run whose agent is not on the roster");
+    assert_eq!(agent_name(&[], "some-bot"), "some-bot", "an unknown id stays as it is");
+}
+
+/// The reply pane reads top to bottom as the parent post, its replies, then the chat box. A fresh thread had the post
+/// clipped in a short scroll over an empty reply area held open at a fixed height, so a dead box stood between the post
+/// and the box. A post that fits is drawn whole, and the box follows what is above it with no empty band between.
+#[gpui::test]
+fn the_reply_pane_is_the_post_then_its_replies_then_the_box(cx: &mut TestAppContext) {
+    use super::data::{self, ChatSource, Item, Who};
+    use super::view::ThreadView;
+    use nova_kit::icons::Mark;
+    init(cx);
+    let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(nova_kit::units::WINDOW_H)));
+    let words: Vec<String> = (0..6).map(|n| format!("Point {n} of the summary, long enough to wrap once or twice in the side pane at its width.")).collect();
+    let post = Item::message(Who::Pilot(Mark::Lead), "5:48 PM", vec![data::t(&words.join("\n\n"))]);
+    view.update(cx, |v, _| v.set_items(vec![post]));
+    let frames = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    frames(cx);
+    cx.update(|w, cx| view.update(cx, |v, cx| v.open_thread_panel(0, None, w, cx)));
+    frames(cx);
+    let panel = cx.debug_bounds("thread-panel").expect("the pane");
+    let shown = cx.debug_bounds("thread-panel-parent").expect("the post's place");
+    let post = cx.debug_bounds("thread-panel-parent-item").expect("the post");
+    assert!(shown.size.height + gpui::px(1.) >= post.size.height, "a post that fits is drawn whole: {post:?} shown in {shown:?} of {panel:?}");
+    let boxed = cx.debug_bounds("composer-reply:site-launch/0-box").expect("the reply box");
+    assert!(boxed.bottom() <= panel.bottom() + gpui::px(1.), "the box is inside the pane");
+    let gap = boxed.top() - shown.bottom();
+    assert!(gap >= gpui::px(0.), "the box never covers the post: {shown:?} {boxed:?}");
+    assert!(gap <= gpui::px(80.), "the box follows the post with no dead band: {gap:?} between {shown:?} and {boxed:?}");
+}

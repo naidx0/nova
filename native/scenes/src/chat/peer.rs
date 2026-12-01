@@ -607,6 +607,21 @@ pub fn member_name(m: &Member) -> String {
     m.name.clone()
 }
 
+/// What the chat calls the agent a run, card or held prompt names by `id` (its member id, provider or name): the
+/// member's display name, as its messages are signed, so one chat never says "codex" on one line and "Codex" on the
+/// next. An agent not on the roster yet reads by its provider's name; an unknown id stays as it is.
+pub fn agent_name(members: &[Member], id: &str) -> String {
+    if let Some(m) = members.iter().find(|m| m.kind == "agent" && (m.id == id || m.agent == id || m.name == id)) {
+        return member_name(m);
+    }
+    nova_data::sequence_core::providers::registry().provider(id).map_or_else(|| id.to_string(), |p| p.name.clone())
+}
+
+/// The agents a prompt asks, as its "Asked ..." line names them: by display name, as everywhere else in the chat.
+pub fn asked_names(members: &[Member]) -> Vec<String> {
+    members.iter().filter(|m| m.kind == "agent").map(member_name).collect()
+}
+
 /// One roster member as Contacts draws it: who they called, who called them, last call seq.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Contact {
@@ -1771,7 +1786,7 @@ impl Render for PeerView {
         if shown.is_empty() {
             list = list.child(label("Nothing in the chat yet.", Role::SECONDARY, t.text3).debug_selector(|| "peer-empty".into()));
         }
-        let agent_names: Vec<String> = self.members.iter().filter(|m| m.kind == "agent").map(|m| m.name.clone()).collect();
+        let agent_names = asked_names(&self.members);
         // A send the host has answered with held/declined/refused marks this machine's own line (the send's
         // entry — held and declined prompts are stored in the chat's log, so their mark rides their line).
         // Sends still flying, or refused ones that store nothing, get a row of their own after the list.
@@ -2078,7 +2093,7 @@ impl Render for PeerView {
         // streamed text; the answer it ends with lands as the agent's own message in the list above.
         for (i, (rid, r)) in self.runs.iter().enumerate() {
             let member = self.members.iter().find(|m| m.kind == "agent" && (m.id == r.agent || m.agent == r.agent || m.name == r.agent));
-            let (name, agent) = member.map(|m| (m.name.clone(), m.agent.clone())).unwrap_or_else(|| (r.agent.clone(), r.agent.clone()));
+            let (name, agent) = (agent_name(&self.members, &r.agent), member.map_or_else(|| r.agent.clone(), |m| m.agent.clone()));
             // The run reads as a line in the thread like a person's post (owner, Nov 16 2026, the
             // shared-channel look): provider logo in the avatar gutter, name with its model and the
             // owner chip, the caller's line and the run's steps as its body — no card around it.
@@ -2148,7 +2163,7 @@ impl Render for PeerView {
         // Prompts held for this person's yes (the host's "Run on my plan" cards).
         let mut held_cards = div().flex().flex_col().gap(u(10.)).w_full().max_w(u(CHAT_COLUMN));
         for h in self.held.iter() {
-            let agent = self.members.iter().find(|m| m.agent == h.agent || m.name == h.agent).map(|m| m.name.clone()).unwrap_or_else(|| h.agent.clone());
+            let agent = agent_name(&self.members, &h.agent);
             let (hid, agent_label) = (h.id, agent.clone());
             // A link guest's prompt says so: it waits because this person does not know them (guest links, Nov 24).
             let guest = self.members.iter().any(|m| m.id == h.from && m.guest);
@@ -4507,13 +4522,16 @@ mod tests {
             rm.acknowledge(now_ms()).unwrap();
             friend(false, &pa, &mut rm);
             rm.host_chat("c2", "Docs", None, &[], Mode::Ask, None, now_ms()).unwrap();
-            rm.invite_to_chat("c2", &pa.with(|m| Ok(m.key().to_hex())).unwrap(), now_ms()).unwrap();
+            let app_key = pa.with(|m| Ok(m.key().to_hex())).unwrap();
+            rm.invite_to_chat("c2", &app_key, now_ms()).unwrap();
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["key"].as_str() == Some(app_key.as_str())))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["key"].as_str() == Some(app_key.as_str())))
             });
+            // This machine's own member id, read off the roster rather than assumed.
+            let me: String = rm.members("c2").unwrap().iter().find(|p| p["key"].as_str() == Some(app_key.as_str())).and_then(|p| p["id"].as_str()).unwrap().to_string();
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             rm.send("c2", "ship it?", &[], None, now_ms()).unwrap();
             wait_wire(cx, &pa, &mut rm, &view, |v| v.members.iter().any(|m| m.me) && v.entries.iter().any(|e| matches!(e, Entry::Message { text, .. } if text == "ship it?")));
@@ -4527,11 +4545,11 @@ mod tests {
             assert!(cx.debug_bounds(pill).is_some(), "the pill draws on the next frame, before the host logs it");
             eprintln!("reaction drawn {:?} after the pick, host not yet reached", picked.elapsed());
             // Once the log carries it the pill stays one, counted once.
-            wait_wire(cx, &pa, &mut rm, &view, |v| v.pending_reacts.is_empty() && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on: true, .. } if from == "max")));
+            wait_wire(cx, &pa, &mut rm, &view, |v| v.pending_reacts.is_empty() && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on: true, .. } if *from == me)));
             eprintln!("the host's log answered {:?} after the pick", picked.elapsed());
             let target = view.read_with(cx, |v, _| v.entries[ix].host_seq());
             view.read_with(cx, |v, _| {
-                let pills = pills_for(&v.react_log(), target, "max", &v.members);
+                let pills = pills_for(&v.react_log(), target, &me, &v.members);
                 assert_eq!(pills.len(), 1);
                 assert_eq!((pills[0].count, pills[0].mine), (1, true), "one pill, counted once");
             });
@@ -4539,8 +4557,8 @@ mod tests {
             view.update(cx, |v, cx| v.react(ix, "\u{1F44D}", cx));
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert!(cx.debug_bounds(pill).is_none(), "the pill goes on the next frame");
-            wait_wire(cx, &pa, &mut rm, &view, |v| v.pending_reacts.is_empty() && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on: false, .. } if from == "max")));
-            view.read_with(cx, |v, _| assert!(pills_for(&v.react_log(), target, "max", &v.members).is_empty(), "the log agrees"));
+            wait_wire(cx, &pa, &mut rm, &view, |v| v.pending_reacts.is_empty() && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on: false, .. } if *from == me)));
+            view.read_with(cx, |v, _| assert!(pills_for(&v.react_log(), target, &me, &v.members).is_empty(), "the log agrees"));
         }
 
         /// 1239 on real data (review HIGH 2): a friend made through a friend code is a Direct row keyed by their
