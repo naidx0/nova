@@ -64,14 +64,21 @@ pub fn tag_shows(name: &str, role: Role, project: &str, light: bool, window: &Wi
 /// A read channel's name: the row size in the regular weight. Unread it takes [`UNREAD_ROLE`].
 pub const CHANNEL_ROLE: Role = Role { weight: gpui::FontWeight::NORMAL, ..SB_ROW };
 
+/// The widest a coding line's leading part (its folder, its computer) stands before it too gives way: half the line.
+const CODE_LEAD_MAX: f32 = 120.0;
+
 /// A coding thread's second line (BRAND 10): its branch and where it stands in third text, a count ("+5 -2") in mono.
 /// Its parts are joined with SEP and drawn a gap apart, never with a comma.
 fn code_line(text: &SharedString, t: &Theme) -> Div {
     // The line is as tall as its slot: a box only as tall as the caption's own line cut the descenders ("g", "p") off.
     // It takes the room its row leaves and no more, so the branch has an edge to give way at.
     let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+    let words: Vec<&str> = text.split(SEP).filter(|p| !p.starts_with(['+', '-', '\u{2212}'])).collect();
+    let last = words.last().copied();
     for part in text.split(SEP) {
         let count = part.starts_with(['+', '-', '\u{2212}']);
+        // A leading part (the folder it works in, the computer) stays whole up to a cap; the last one gives way.
+        let lead = !count && words.len() > 1 && Some(part) != last;
         let part = part.to_string();
         // The count stays whole; the branch gives way with an ellipsis (at Large it was cut mid-letter: "+30 -!").
         d = if count {
@@ -79,7 +86,8 @@ fn code_line(text: &SharedString, t: &Theme) -> Div {
         } else {
             // Reason's subline (walk-r2 lane L, owner Nov 28 "the font hierarchies ... are really clean"): 12 at the
             // third ink, under the 13 title (was 13 in text 2, as loud as the title).
-            d.child(label(part, SUBLINE, t.text3).flex_shrink(1.).min_w_0().text_ellipsis().debug_selector(|| "sb-code-branch".into()))
+            let l = label(part, SUBLINE, t.text3).text_ellipsis().debug_selector(|| "sb-code-branch".into());
+            d.child(if lead { l.flex_none().max_w(u(CODE_LEAD_MAX)) } else { l.flex_shrink(1.).min_w_0() })
         };
     }
     d

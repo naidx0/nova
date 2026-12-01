@@ -3543,3 +3543,25 @@ fn a_settle_check_under_the_pointer_holds_still_at_every_scale(cx: &mut TestAppC
         assert!(!drawn(cx, "sb-settle-signup-form:shown"), "{scale}x control: off the row the check goes");
     }
 }
+
+/// A coding thread's line keeps its leading parts whole (the folder it works in, the computer) and lets only its last
+/// part give way: a long reply after the folder ellipsizes the reply, never the folder. Control: the reply is cut.
+#[gpui::test]
+fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) {
+    let (view, cx) = app(cx, Chrome::Mac);
+    let sep = nova_kit::typeface::SEP;
+    view.update(cx, |v, cx| {
+        let row = v.model.sections.iter_mut().flat_map(|s| s.channels.iter_mut()).find(|c| c.key.as_ref() == "release-checklist").expect("the sample's cloud thread");
+        row.line = Some(format!("pricing-site{sep}Moved the header logo left and tightened the pricing grid's gutters").into());
+        cx.notify();
+    });
+    settle(cx);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let line = cx.debug_bounds("sb-session-line-release-checklist").expect("its second line");
+    let parts: Vec<gpui::Bounds<Pixels>> = cx.debug_selectors_visible().into_iter().filter(|(n, b)| n.to_string() == "sb-code-branch" && line.contains(&b.center())).map(|(_, b)| b).collect();
+    assert_eq!(parts.len(), 2, "the folder and the reply: {parts:?}");
+    let whole = cx.update(|w, _| nova_kit::typeface::text_width("pricing-site", nova_shell::sidebar::SUBLINE, w));
+    assert!(f32::from(parts[0].size.width) + 0.5 >= whole, "the folder is whole: {} of {whole}", f32::from(parts[0].size.width));
+    let reply = cx.update(|w, _| nova_kit::typeface::text_width("Moved the header logo left and tightened the pricing grid's gutters", nova_shell::sidebar::SUBLINE, w));
+    assert!(f32::from(parts[1].size.width) < reply, "control: the reply gives way");
+}
