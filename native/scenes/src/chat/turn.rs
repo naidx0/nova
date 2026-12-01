@@ -401,6 +401,7 @@ impl ThreadView {
         // A new coding thread works in its folder; without one there is nothing to work on.
         let codes = r.group.is_none() && r.parent.is_none() && self.new_kind == super::add::NewKind::Code;
         let project = if codes { self.new_folder.as_ref().map(|(_, path)| path.clone()) } else { r.project.clone() };
+        let in_linked = project.as_deref().is_some_and(|p| api.workspaces_list(None).unwrap_or_default().iter().any(|w| w.projects.iter().any(|x| x == p)));
         if codes && project.is_none() {
             // The words go back in the composer: nothing was made, so nothing is lost.
             self.composer.update(cx, |c, cx| c.set_text(text, cx));
@@ -451,8 +452,9 @@ impl ThreadView {
         if codes {
             let _ = api.thread_set_topic(id, "code".into());
         }
-        // Walk Dec 1 (Max: "channels are workspace specific"): one with no folder belongs to the workspace it was made in.
-        if r.parent.is_none() && api.store.lock().ok()?.thread(id).ok().flatten().is_some_and(|t| t.project.as_deref().is_none_or(str::is_empty)) {
+        // Walk Dec 1 (Max: "channels are workspace specific"): one in no workspace's folder belongs to the workspace it was
+        // made in (a folder a workspace links places it by that link).
+        if r.parent.is_none() && !in_linked {
             if let Some(ws) = crate::pages::foundations::workspace::current_id(api) {
                 let _ = api.store.lock().ok()?.set_thread_workspace(id, &ws);
             }

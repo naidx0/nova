@@ -45,7 +45,13 @@ fn a_channel_lists_only_in_the_workspace_it_was_made_in(cx: &mut TestAppContext)
     workspace::keep_current(&api, &personal).unwrap();
     assert!(!listed(&api).contains(&key), "and Personal does not: {:?}", listed(&api));
     workspace::keep_current(&api, &shoko).unwrap();
-    assert_eq!(channels(&api), vec![key], "back in Shoko");
+    assert_eq!(channels(&api), vec![key.clone()], "back in Shoko");
+    // The real app's first turn gives a chat the default folder ("Agent Work"), which no workspace links: still Shoko's.
+    let folder = nova_data::testing::TestDir::new(format!("walk1201-ws-{}", std::process::id()));
+    api.store.lock().unwrap().set_thread_project(id, Some(&folder.to_string_lossy())).unwrap();
+    assert_eq!(channels(&api), vec![key.clone()], "a folder no workspace links keeps it in Shoko");
+    workspace::keep_current(&api, &personal).unwrap();
+    assert!(!listed(&api).contains(&key), "and out of Personal: {:?}", listed(&api));
 }
 
 /// Control for A: a channel made while Personal is current is Personal's, and Shoko does not list it.

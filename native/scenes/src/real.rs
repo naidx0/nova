@@ -289,10 +289,10 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     let removed = workspace.as_ref().map(|w| crate::pages::foundations::workspace::removed(api, &w.id)).unwrap_or_default();
     // Only the current workspace's threads; a projectless one, or one no workspace links, lists under Personal only.
     let linked = |p: &String| workspace.as_ref().is_none_or(|w| w.projects.contains(p)) || (personal && !anywhere.contains(p));
-    // Walk Dec 1 (Max: "channels are workspace specific"): one with no project lists in the workspace it was made in;
-    // one whose workspace this store no longer knows, under Personal.
+    // Walk Dec 1 (Max: "channels are workspace specific"): one in a folder no workspace links (a chat's default folder),
+    // or in none, lists in the workspace it was made in; one whose workspace this store no longer knows, under Personal.
     let homes = api.store.lock().ok().and_then(|s| s.thread_workspaces().ok()).unwrap_or_default();
-    let shown = |t: &Thread| match t.project.as_ref().filter(|p| !p.is_empty()) {
+    let shown = |t: &Thread| match t.project.as_ref().filter(|p| !p.is_empty() && anywhere.contains(*p)) {
         Some(p) => !removed.contains(p) && linked(p),
         None => match homes.get(&t.id).filter(|w| known.contains(*w)) {
             Some(home) => workspace.as_ref().is_some_and(|w| &w.id == home),
