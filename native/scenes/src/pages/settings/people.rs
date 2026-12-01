@@ -1871,6 +1871,37 @@ mod tests {
         assert!(vcx.debug_bounds("sb-inbox-0-face").is_some(), "a person's ask leads with their disc");
     }
 
+    /// An ask's answers in the inbox are two icon buttons, the X then the check, at the card's right on the title's
+    /// line: the card has no row of buttons under its words. The X says no and the check says yes, to the ask's id.
+    #[gpui::test]
+    fn the_inbox_answers_are_an_x_and_a_check_on_the_asks_line(cx: &mut TestAppContext) {
+        static HEARD: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+        fn record(id: &str, yes: bool, _: &mut Window, _: &mut App) {
+            HEARD.lock().unwrap().push((id.to_string(), yes));
+        }
+        let vcx = people_with(cx, &["Mia"], false);
+        vcx.update(|_, cx| publish_requests(cx));
+        nova_shell::sidebar::on_answer(record);
+        vcx.run_until_parked();
+        let words = vcx.debug_bounds("sb-working-words").expect("the needs-you line");
+        vcx.simulate_click(words.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        let mut at = |sel: &'static str| vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
+        let (card, text, line, no, yes) = (at("sb-inbox-0"), at("sb-inbox-0-text"), at("sb-inbox-0-line"), at("sb-inbox-0-no"), at("sb-inbox-0-yes"));
+        let side = gpui::px(28.);
+        assert_eq!([no.size.width, no.size.height, yes.size.width, yes.size.height], [side; 4], "two icon buttons, no words: {no:?} {yes:?}");
+        assert!(text.right() <= no.left() && no.right() <= yes.left() && yes.right() <= card.right(), "at the card's right, the X then the check: {text:?} {no:?} {yes:?}");
+        assert!(no.top() == yes.top() && no.top() < text.bottom() && no.bottom() > text.top(), "on the title's line: {no:?} vs {text:?}");
+        assert!(card.bottom() - line.bottom().max(yes.bottom()) <= gpui::px(9.), "no row of buttons under the words: {card:?} {line:?}");
+        vcx.simulate_click(no.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_click(yes.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(*HEARD.lock().unwrap(), [("join:Mia".to_string(), false), ("join:Mia".to_string(), true)], "the X declines and the check accepts");
+    }
+
     /// A computer's ask shows the whole pairing number in the inbox, all six groups: the person compares it with the
     /// other screen, so it is never shortened or cut. Its line wraps if it has to, stays inside the card and sits above
     /// the answers. Checked at the default window and sidebar width.
