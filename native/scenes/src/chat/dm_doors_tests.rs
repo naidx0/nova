@@ -1,4 +1,4 @@
-//! 826, review of PR 858 (R1 to R4, adopted): every door that opens a Pilot's DM opens it as that DM, a DM whose
+//! 826 (R1 to R4): every door that opens a Pilot's DM opens it as that DM, a DM whose
 //! Pilot is gone or lives on another computer opens as the thread it still is, and only status pills say anything
 //! on hover.
 #![cfg(test)]

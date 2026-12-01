@@ -305,7 +305,7 @@ const KNOWN: &[(&str, &str)] = &[];
 /// 2026: the whole sweep was one 19 to 27 s test, at the tail of every scenes run). Every page is in exactly one shard.
 const SHARDS: usize = 4;
 
-/// #613 (review of PR 792): at the two narrowest columns, the minimum window (back row) and the
+/// #613: at the two narrowest columns, the minimum window (back row) and the
 /// breakpoint (nav beside the column), every named element of every settings page is inside the
 /// window or the page body scrolls sideways to it. One shard of the pages (`SHARDS`).
 fn settings_pages_reach_their_named_elements(cx: &mut TestAppContext, shard: usize) {
@@ -421,7 +421,7 @@ fn the_edge_check_flags_a_planted_overflow() {
 
 /// A table's head cells that do not sit over their column: the first (`table-head-model`) over each
 /// row's title, the k-th over each row's cell `X-col-(k-1)`, for the rows down to the next head;
-/// and a head of one column, which names nothing the row does not (#613, review of PR 792).
+/// and a head of one column, which names nothing the row does not (#613).
 fn heads_off_their_columns(cx: &mut VisualTestContext) -> Vec<String> {
     let drawn = cx.debug_selectors();
     let mut heads: Vec<&(String, gpui::Bounds<gpui::Pixels>)> =
@@ -476,7 +476,7 @@ fn table_faults(cx: &mut VisualTestContext, at: &str) -> Vec<String> {
     bad.into_iter().map(|n| format!("{at}: {n}")).collect()
 }
 
-/// #613 (review of PR 792): the tables and rows of the pages that reflow keep their cells clear of
+/// #613: the tables and rows of the pages that reflow keep their cells clear of
 /// each other and of the row's controls at every window width (at 1280 the Rules pencil sat over
 /// "Edited" and the Models switch over Context), each head over its column.
 /// Contract change (the Developer page repeated Providers, so the long
@@ -514,7 +514,7 @@ fn settle_until(cx: &mut TestAppContext, done: impl Fn(&mut gpui::App) -> bool) 
     panic!("it never happened");
 }
 
-/// #613 (review of PR 792): the Models and Rules tables on the person's data (the fake CLIs: claude
+/// #613: the Models and Rules tables on the person's data (the fake CLIs: claude
 /// signed out, its three models flagged "Sign in to use"; a project with two rules files) keep their
 /// cells apart and their heads over their columns at every width (at 720 and 1000 the real Models
 /// table drew Provider and Context past the card, at 1280 and 1347 the flag over both).
@@ -644,7 +644,7 @@ fn the_head_check_flags_a_planted_head_off_its_column_and_a_lone_head(cx: &mut T
     }
 }
 
-/// #613 (review of PR 792): a settings row clips its text only sideways: every clip around a row's
+/// #613: a settings row clips its text only sideways: every clip around a row's
 /// title and detail (the line's own and the text area's) reaches the ink's overhang past the line box
 /// above and below, so descenders draw whole (the round-3 clip at the 14 px line box cut "Open at
 /// login" flat at p and g, on every page).
@@ -686,7 +686,7 @@ fn row_text_clips_reach_past_the_ink(cx: &mut TestAppContext) {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// #613 (review of PR 792): in a 480 px tall window, Tab to a nav row below the fold scrolls it into
+/// #613: in a 480 px tall window, Tab to a nav row below the fold scrolls it into
 /// view, as the nav list and beside a page; opening it from the list and going back gives that row
 /// the keyboard again.
 #[gpui::test]
@@ -747,7 +747,7 @@ fn nav_scroll_home(cx: &mut VisualTestContext, t: &mut Instant) {
     settle(cx, t);
 }
 
-/// #613 (review of PR 792): Escape on the mark editor, opened from its pilot, cancels back to the
+/// #613: Escape on the mark editor, opened from its pilot, cancels back to the
 /// pilot at every width; at 720 it went on to the nav list (the app's focus kept the key from the
 /// editor, so the back key took it).
 #[gpui::test]
@@ -772,7 +772,7 @@ fn escape_on_the_mark_editor_returns_to_its_pilot(cx: &mut TestAppContext) {
     }
 }
 
-/// #613 (review of PR 792): on a page that reflows, at the two narrowest columns and with Large
+/// #613: on a page that reflows, at the two narrowest columns and with Large
 /// text too, every named element inside the page body ends at the card edge (the column less its
 /// inset): a row title 4.5 px past it at 720 was missed by a check against the window. One text size and width per
 /// test (the four ran as one 28 to 45 s test).
@@ -892,7 +892,7 @@ fn wheel(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, dy: f32) {
     });
 }
 
-/// #801 (and #613, review of PR 792): in a 480 px tall window the nav, beside a page and as the nav
+/// #801 (and #613): in a 480 px tall window the nav, beside a page and as the nav
 /// list, scrolls to its last row, Advanced, and a click there opens it.
 #[gpui::test]
 fn the_nav_scrolls_to_its_last_row_in_a_short_window(cx: &mut TestAppContext) {
@@ -935,7 +935,7 @@ fn the_nav_scrolls_to_its_last_row_in_a_short_window(cx: &mut TestAppContext) {
     }
 }
 
-/// #613 (review of PR 792), SPEC UI-2: a page shown alone goes back to the nav list from the
+/// #613, SPEC UI-2: a page shown alone goes back to the nav list from the
 /// keyboard: its back link is a tab stop that Enter follows, and Escape or Cmd+[ go back too; with
 /// the nav beside the page there is no list to go back to, and the shortcut recorder keeps Escape.
 #[gpui::test]
@@ -998,7 +998,7 @@ fn the_back_link_is_a_tab_stop_and_escape_or_cmd_bracket_go_back(cx: &mut TestAp
     assert_eq!(route(cx), Route::SettingsPage("shortcuts".into()), "Escape ends a recording only");
 }
 
-/// #613 (review of PR 792): a page shown beside the nav is named by the route, so narrowing the
+/// #613: a page shown beside the nav is named by the route, so narrowing the
 /// window keeps that page (under its back row) instead of swapping it for the list; the nav list,
 /// where nothing is open, marks no row.
 #[gpui::test]

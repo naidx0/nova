@@ -2852,8 +2852,8 @@ mod tests {
     }
 
     /// The chat box stays darker than the cards around it.
-    /// Contract change (review of #2298: the plus reads better with a border around it; Nov 18
-    /// had made it a bare glyph): the + wears one hairline ring again.
+    /// Contract change (the plus reads better with a border around it; Nov 18 had made it a bare
+    /// glyph): the + wears one hairline ring again.
     #[gpui::test]
     fn the_plus_is_a_ringed_glyph_on_a_darker_box(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -3512,7 +3512,7 @@ mod tests {
 
     /// Chats r3 (105p): the send circle was filled with the theme's sky even while empty. BRAND 2 and 16: ink with a
     /// ground-colour arrow, never sky, in either theme.
-    /// Contract change (review of #2298: the send button read too dark; was the solid
+    /// Contract change (the send button read too dark; was the solid
     /// second-text ink while empty): with nothing to send the circle is the neutral selected fill with a third-text
     /// arrow, a step off the box and no more; ready, it is the one ink primary (UI-RULES 4).
     #[test]
@@ -3773,7 +3773,7 @@ mod tests {
         assert_eq!(edge, scale, "the light box's edge is 1px (2 device px at 2x), as Reason's, not the device hairline");
     }
 
-    /// Review of #2298 (the plus reads better with a border around it): the + wears a hairline
+    /// The plus reads better with a border around it: the + wears a hairline
     /// ring in the control border and still no fill at rest; send wears none. Since Nov 27 2026 the box has no mic and
     /// the ring never carries the context.
     #[gpui::test]

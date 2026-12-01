@@ -1,4 +1,4 @@
-// Review of PR 1259 (adopted): Disconnect on 614b's grant row. Included into crates/seq-shell/src/connectors.rs as a child
+// Disconnect on 614b's grant row. Included into crates/seq-shell/src/connectors.rs as a child
 // module. Fixtures only: `MemSecrets`, never the OS credential store.
 use super::*;
 use cx::Secrets;

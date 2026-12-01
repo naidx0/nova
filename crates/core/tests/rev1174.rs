@@ -1,4 +1,4 @@
-//! Review of PR 1174 (issue 1169): hostile cases for `sequence_core::runfolder`, written before reading the builder's
+//! Issue 1169: hostile cases for `sequence_core::runfolder`, written before reading the builder's
 //! tests. Copied to crates/core/tests/rev1174.rs to run. Only temp dirs; `check` is driven by a throwaway HOME.
 use sequence_core::runfolder::{check, refused_in};
 use std::path::{Path, PathBuf};

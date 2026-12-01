@@ -4583,7 +4583,7 @@ mod sign_in_tests {
         }
     }
 
-    /// #1051 review of PR 1271 (LOW 3): turning a scope on and off again in Tools forgets the connector's cards, so the
+    /// #1051: turning a scope on and off again in Tools forgets the connector's cards, so the
     /// next refusal in the same run shows one again.
     #[tokio::test]
     async fn a_scope_change_lets_the_next_refusal_show_a_card() {
@@ -4671,7 +4671,7 @@ mod github_app_tests;
 mod rev1259;
 
 #[cfg(test)]
-/// #1051 review of PR 1271 (adopted reviewer tests): dedup keys on the connector, a failed post is forgotten, a re-attached
+/// #1051: dedup keys on the connector, a failed post is forgotten, a re-attached
 /// run gets its card, concurrent refusals post one.
 mod rev1271_tests {
     use super::*;

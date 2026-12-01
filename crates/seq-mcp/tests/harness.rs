@@ -3808,7 +3808,7 @@ async fn a_run_asks_for_browser_or_computer_with_request_tools_and_the_answer_re
     assert!(!ok, "{r}");
 }
 
-/// #1051, review of PR 1256: `LocalHarness` holds no connector rows, so a connector call reaches its approver stamped
+/// #1051: `LocalHarness` holds no connector rows, so a connector call reaches its approver stamped
 /// with no scope and no "Never ask for sends" (`connectors::stamp_scope` with no row: a send that asks), whatever the
 /// asker claimed, and its card says so; any other tool's input reaches it untouched. Red before: the claimed `read`
 /// scope and never-ask went to the approver as sent.

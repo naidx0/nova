@@ -4332,7 +4332,7 @@ mod tests {
         assert!(format!("{all:?}").contains("Old plan"), "it comes with its rows");
     }
 
-    // ---- PR 1198's review tests (reviewer-written) ----
+    // ---- PR 1198: incremental draw against a full read ----
 
     /// The turn end's composition (prior items + `append_drawn` of `items_drawn(after)`) against a full read.
     fn rev1198_incremental(api: &nova_data::Api, t: i64, items: &mut Vec<Item>, d: super::Drawn) -> Option<String> {

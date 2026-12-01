@@ -9798,7 +9798,7 @@ mod tests {
         p
     }
 
-    /// 978 (review of PR 983): the laptop named 17 device ids while it was a member and Home holds a chain of each, so
+    /// 978: the laptop named 17 device ids while it was a member and Home holds a chain of each, so
     /// the shell has 17 marks for a removal that carries 16. Removing it used to answer "removed" with the laptop
     /// still a member of the circle; now the removal goes in with the marks that fit.
     #[test]
@@ -9885,7 +9885,7 @@ mod tests {
         );
     }
 
-    /// 1020 (review of PR 1023): starting again writes the store before it changes memory, as a removal does. With
+    /// 1020: starting again writes the store before it changes memory, as a removal does. With
     /// the store refusing the write it returns the storage error, and the circle, the links, the unlinks waiting to
     /// go and the left list are exactly as before, here and in the store. Once the store writes, it goes in.
     #[test]

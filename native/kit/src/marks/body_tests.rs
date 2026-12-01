@@ -138,7 +138,7 @@ fn timed(label: &str, json: String) -> (Result<body::Body, Vec<String>>, std::ti
     rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or_else(|_| panic!("{label}: validate did not finish in 5 s (hang)"))
 }
 
-/// Review of PR 1217: geometry far outside the box (a tiny-radius arc scaled up to reach its endpoint, relative moves
+/// Geometry far outside the box (a tiny-radius arc scaled up to reach its endpoint, relative moves
 /// accumulating past 2^24, curves at the coordinate cap, an extreme radius ratio) is refused at once, never scanned.
 #[test]
 fn geometry_far_outside_the_box_is_refused_without_a_scan() {
@@ -169,7 +169,7 @@ fn geometry_far_outside_the_box_is_refused_without_a_scan() {
     assert!((a - 1000.0).abs() < 1.0, "a 10-wide column 3.96e6 tall has 10 x 100 inside the box, got {a}");
 }
 
-/// Review of PR 1217: random lines, curves and arcs (radii from 1e-6 to 1e4) inside the box never panic or hang, and
+/// Random lines, curves and arcs (radii from 1e-6 to 1e4) inside the box never panic or hang, and
 /// any body that validates draws finite points inside the box at every size.
 #[test]
 fn random_paths_never_panic_hang_or_draw_outside_the_box() {
@@ -564,7 +564,7 @@ fn an_import_takes_a_gallery_definition_and_refuses_a_hostile_one_in_one_line() 
     }
 }
 
-/// Review of PR 1229: every surface outside Settings draws `icons::custom`, which runs the saved mark through
+/// Every surface outside Settings draws `icons::custom`, which runs the saved mark through
 /// `spec::known` (clock, phase, rest); the body a saved `|body=` put on must still be found there.
 #[test]
 fn a_saved_body_reaches_the_sidebar_mark() {

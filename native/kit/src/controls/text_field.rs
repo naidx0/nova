@@ -1471,7 +1471,7 @@ mod tests {
         assert!(calls().len() >= 2);
     }
 
-    // #969: the enable is a field's in one window. From the security review of #883 (rev963 T1 to T3).
+    // #969: the enable is a field's in one window. From #883 (rev963 T1 to T3).
 
     struct Maybe {
         field: Entity<TextField>,

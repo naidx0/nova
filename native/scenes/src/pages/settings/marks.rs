@@ -62,7 +62,7 @@ impl MarkEditor {
     pub fn shuffle(&mut self, taken: &[MarkSpec]) {
         let cand = allocate(taken, self.seed.wrapping_add(1)).seed;
         // The look rides the seed: never land on a (shape, swatch) another Pilot wears, and always change the shape
-        // (review of PR 1292: the legacy allocation knew nothing of pairs).
+        // (the legacy allocation knew nothing of pairs).
         use nova_kit::marks::{look_of, next_free_shape, seed_with, swatch_of_colour, LOOK_SEEDS};
         let looks: Vec<_> = taken.iter().map(look_of).collect();
         let now = self.chosen();

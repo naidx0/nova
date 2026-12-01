@@ -1,4 +1,4 @@
-//! Review of PR 1174, MEDIUM: a group thread has no project folder, so its reply ran in the process's working folder,
+//! A group thread has no project folder, so its reply ran in the process's working folder,
 //! which is `/` for an app opened from Finder or the Dock, and issue 1169 refuses `/`. The app's group turn
 //! (`group_chat_turn` with the default folder) works in the default folder instead, as a one-to-one chat does.
 //! Its own test binary: it moves this process's working folder to `/`.

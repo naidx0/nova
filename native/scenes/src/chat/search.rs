@@ -761,7 +761,7 @@ mod tests {
     }
 }
 
-/// The review of PR 1249 (#1241): its failing tests, kept.
+/// #1241: search cases that once failed, kept.
 #[cfg(test)]
 mod rev1249 {
     use super::*;

@@ -1463,7 +1463,7 @@ fn ahead_by(w: &World, i: usize, of: u64) -> Option<i64> {
 
 #[test]
 fn a_frame_dated_far_ahead_does_not_lock_its_signers_next_session_out() {
-    // Fable review of #780, F4: Bo's frames (1, +100) (2, a year ahead) (3, +110) (4, +120); removed and let in again,
+    // #780, F4: Bo's frames (1, +100) (2, a year ahead) (3, +110) (4, +120); removed and let in again,
     // his next session (1, +200) .. (4, +230) never reached anyone (refused `backdated`, and dropped as replays on every
     // machine that took the year-ahead one) until that year had passed.
     let (mut w, ana, bo) = world();
@@ -1721,7 +1721,7 @@ fn a_signers_clock_that_stepped_back_loses_nothing_between_the_log_and_a_history
 
 #[test]
 fn an_entry_that_waited_early_is_measured_on_its_own_log_frame_not_the_one_that_frees_it() {
-    // Review of #865: Bo's entry dated a year ahead arrives out of order on a log frame dated now and waits; the entry
+    // #865: Bo's entry dated a year ahead arrives out of order on a log frame dated now and waits; the entry
     // before it then comes on a frame the host dated two years ahead. Each is held to the frame that carried it.
     let (mut w, ana, bo) = world();
     w.peers[ana].s.take_events();
@@ -1741,7 +1741,7 @@ fn an_entry_that_waited_early_is_measured_on_its_own_log_frame_not_the_one_that_
 
 #[test]
 fn right_after_a_page_brings_an_earlier_entry_a_replay_of_the_live_one_is_dropped() {
-    // Review of #865: as N6 (Bo #1 at t+10, #2 at t+8 live, then #1 from a page), but the host replays #2 right after
+    // #865: as N6 (Bo #1 at t+10, #2 at t+8 live, then #1 from a page), but the host replays #2 right after
     // the page, before a later live entry moves the mark on. The page moves the live mark's time, never its number.
     let mut w = World::new(Policy::default());
     let off = de(json!({"op": "set_defaults", "access": {"history": false, "mode": null}}));
@@ -1772,7 +1772,7 @@ fn right_after_a_page_brings_an_earlier_entry_a_replay_of_the_live_one_is_droppe
 
 #[test]
 fn a_roster_change_dated_past_its_hosts_clock_is_dropped_and_resynced() {
-    // Review of #865: an older or hostile host logs a roster change of its own dated a year ahead, on a log frame dated
+    // #865: an older or hostile host logs a roster change of its own dated a year ahead, on a log frame dated
     // now. Members drop it; the host applies roster changes by number, so the machine asks for its roster (one Hello).
     let (mut w, ana, _bo) = world();
     w.peers[ana].s.take_events();
@@ -1808,7 +1808,7 @@ fn a_roster_change_dated_past_its_hosts_clock_is_dropped_and_resynced() {
 
 #[test]
 fn an_entry_the_host_took_stays_on_its_history_pages_after_the_hosts_clock_steps_back() {
-    // Review of #865, F3: the host took Bo's entry dated at its bound; its clock then steps back two minutes, and Cy,
+    // #865, F3: the host took Bo's entry dated at its bound; its clock then steps back two minutes, and Cy,
     // who joins after, reads the history. A page dated by the stepped-back clock put that entry past its bound on Cy's
     // machine; a page is dated no earlier than the newest entry on it was logged.
     let (mut w, ana, bo) = world();

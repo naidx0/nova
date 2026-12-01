@@ -1581,7 +1581,7 @@ pub(crate) mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    // #769 round 2 (review of PR 844): the reviewer's tests, ported with assertions where they printed.
+    // #769 round 2: adversarial tests, ported with assertions where they printed.
 
     fn named(kind: &str, name: &str, s: clis::SignIn) -> clis::Cli {
         clis::Cli { kind: kind.into(), name: name.into(), path: Some(std::path::PathBuf::from(format!("/x/{kind}"))), ..cli(true, None, s) }

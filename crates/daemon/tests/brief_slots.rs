@@ -1,4 +1,4 @@
-//! Ticket 1054, review of PR 1065 (round 2): `seqd brief` on the smallest machine. The lead holds its CLI while its three
+//! Ticket 1054: `seqd brief` on the smallest machine. The lead holds its CLI while its three
 //! helpers run, and each helper holds its own while its two helpers run, so a brief that took every slot at the deepest
 //! level parked four waiting parents on the four slots and never ended. Each CLI now takes its slot at its real depth,
 //! which leaves the levels below their reserve: the whole tree runs to one report.

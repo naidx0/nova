@@ -1153,7 +1153,7 @@ mod tests {
         assert!(cx.debug_bounds(sel(format!("reply-{theirs}"))).is_some(), "Reply stays on the hovered bubble");
     }
 
-    /// 686 (review of PR 819): a Pilot cannot react in its own DM through the thread tool either. The DM draws no
+    /// 686: a Pilot cannot react in its own DM through the thread tool either. The DM draws no
     /// reactions, so one stored there would sit unseen under a quiet "Reacted" row. `thread_post` refuses it in one line
     /// the model reads and stores neither the reaction nor an activity row. Control: the same post into a chat that is
     /// not a DM is stored.

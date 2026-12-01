@@ -1255,7 +1255,7 @@ impl Social {
         let old = (self.circle.as_ref()).filter(|_| self.removal_needs_restart(key))?;
         let name = &old.members().find(|m| m.key == me)?.name;
         // Every direct computer link ends, not only `key`'s: a circle of one adopts a fresh circle from any linked
-        // computer that names it a member, and merges what one sends (review of PR 1023). A remote stays: it may
+        // computer that names it a member, and merges what one sends. A remote stays: it may
         // only prompt and answer, never send a circle.
         let ended = (self.devices.iter())
             .filter(|d| d.kind == DeviceKind::Computer || &d.key == key)
@@ -2998,7 +2998,7 @@ mod tests {
         assert!(home.circle().unwrap().id() == id && home.left_circles().is_empty());
     }
 
-    // 1020, the security review of PR 1023 (its tests, fixed made-up seeds only). Each asserts the safe property;
+    // 1020: restart and removal probes (fixed made-up seeds only). Each asserts the safe property;
     // rev1023_b and rev1023_c failed while a restart kept every direct link but the removed computer's.
 
     fn rev_dropped(s: &mut Social, why: &str) -> bool {

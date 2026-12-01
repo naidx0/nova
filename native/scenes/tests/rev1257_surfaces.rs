@@ -1,4 +1,4 @@
-//! Review of PR 1257 (#1029 surfaces on kit buttons). Written from the done-when, not from the builder's tests:
+//! #1029 surfaces on kit buttons. Written from the done-when, not from the builder's tests:
 //! a converted control still fires its action, and nothing moves vertically against the reference.
 
 use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext};

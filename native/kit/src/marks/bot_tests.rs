@@ -205,9 +205,10 @@ fn bot_colours_come_only_from_the_8_pilot_swatches() {
 #[test]
 fn ids_match_the_asset_manifest() {
     assert_eq!(BotDesign::ALL.len(), 9, "the approved set less the visor (owner, Nov 13)");
-    // The designer's manifest is optional on CI; check ids only when the lane checkout is present.
-    let Ok(m) =
-        std::fs::read_to_string("/Users/devuser/dev/lanes/design/bots/assets/manifest.json")
+    // The designer's manifest is optional; check ids only when NOVA_BOT_MANIFEST names a readable file.
+    let Some(m) = std::env::var("NOVA_BOT_MANIFEST")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
     else {
         return;
     };

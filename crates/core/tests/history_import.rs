@@ -488,7 +488,7 @@ fn each_secret_shape_is_redacted_in_imported_titles_and_turns() {
     }
 }
 
-// ---------- Round 3 (security review of PR 860) ----------
+// ---------- Round 3: credential-file hardening ----------
 
 #[cfg(unix)]
 const SENTINEL: &str = "CRED-SENTINEL-7781";
@@ -781,7 +781,7 @@ fn a_hugging_face_token_is_redacted_from_its_real_length() {
     assert_eq!(redact_secrets(&short), short);
 }
 
-// ---------- Round 4 (security re-review of PR 860) ----------
+// ---------- Round 4: credential-file races ----------
 
 /// r13: the session name is a hard link to the credential file when it is opened, and another process
 /// renames a plain file over it before the check, so the opened file has one name again (its own). The check refuses a
@@ -1165,7 +1165,7 @@ fn an_imported_thread_takes_no_new_message() {
     assert_eq!(stored(&s, mine).len(), 2);
 }
 
-// ---------- Review of PR 979 (ticket 836, slice 2b): what must hold before Import is wired ----------
+// ---------- Ticket 836, slice 2b: what must hold before Import is wired ----------
 
 const READ_ONLY: &str = "imported session: it is read-only";
 

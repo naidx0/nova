@@ -1,4 +1,4 @@
-//! Review of PR 1065, round 2: the on_wait hook as live.rs registers it (`let warm = live.sessions.pop_lru()?;`) reads
+//! The on_wait hook as live.rs registers it (`let warm = live.sessions.pop_lru()?;`) reads
 //! an empty warm pool as "owner gone", so the first wait that finds the pool empty removes the hook for good. A later
 //! waiter then never closes an idle warm CLI. Own limiter, never the global one.
 use sequence_core::agent_slots::{AgentSlots, Slot};

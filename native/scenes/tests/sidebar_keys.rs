@@ -126,7 +126,7 @@ fn a_composer_with_a_queued_message_keeps_alt_up(cx: &mut TestAppContext) {
     assert_eq!(route(&nova, vcx), Route::Channel("site-launch".into()), "the row above");
 }
 
-/// Review of PR 1266: a focused multi-line field outside the thread composer keeps Alt+Up and Down (the macOS paragraph
+/// A focused multi-line field outside the thread composer keeps Alt+Up and Down (the macOS paragraph
 /// keys); the sidebar does not move.
 #[gpui::test]
 fn a_focused_field_outside_the_thread_composer_keeps_alt_arrows(cx: &mut TestAppContext) {
@@ -141,7 +141,7 @@ fn a_focused_field_outside_the_thread_composer_keeps_alt_arrows(cx: &mut TestApp
     }
 }
 
-/// Review of PR 1266: a page with no sidebar row (Settings) does nothing on Alt+Up or Down.
+/// A page with no sidebar row (Settings) does nothing on Alt+Up or Down.
 #[gpui::test]
 fn alt_arrows_do_nothing_from_a_page_without_a_row(cx: &mut TestAppContext) {
     let at = Route::SettingsPage("pilots".into());

@@ -235,9 +235,44 @@ fn private_name(lower: &str) -> bool {
         .any(|w| PRIVATE.contains(&fnv(w)))
 }
 
+/// Whether `lower` cites a private note or a pull request's review: a lane path (`~/dev/lanes/..`, `C:/dev/lanes`,
+/// `review-tests/`), "PR 1247's review", "review of PR 1259", "review of #1188".
+fn private_ref(lower: &str) -> bool {
+    if ["dev/lanes", r"dev\lanes", "review-tests/"]
+        .iter()
+        .any(|p| lower.contains(p))
+    {
+        return true;
+    }
+    let num = |s: &str| s.starts_with(|c: char| c.is_ascii_digit());
+    for (at, _) in lower.match_indices("review of ") {
+        let rest = &lower[at + 10..];
+        let rest = rest.strip_prefix("pr ").or_else(|| rest.strip_prefix('#'));
+        if rest.is_some_and(num) {
+            return true;
+        }
+    }
+    for (at, _) in lower.match_indices("'s review") {
+        let digits = lower[..at]
+            .bytes()
+            .rev()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let before = lower[..at - digits].trim_end_matches(' ');
+        if digits > 0 && (before.ends_with("pr") || before.ends_with('#')) {
+            return true;
+        }
+    }
+    false
+}
+
 fn flagged(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    max_person(line) || walk_ref(&lower) || shot_or_review(&lower) || private_name(&lower)
+    max_person(line)
+        || walk_ref(&lower)
+        || shot_or_review(&lower)
+        || private_name(&lower)
+        || private_ref(&lower)
 }
 
 /// How many lines of `text` are flagged, and which (1-based).
@@ -360,6 +395,11 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("\"identity\": \"{}@example.com\"", m.to_lowercase()),
         format!("a mention of @{}:researcher", m.to_lowercase()),
         "the zzPrivateControl workspace".to_string(),
+        "/// memory every turn (`~/dev/lanes/token-budget.md`).".to_string(),
+        r"// notes in C:/dev/lanes/x and C:\dev\lanes\y".to_string(),
+        "/// PR 1247's review tests (approval lens)".to_string(),
+        "// Review of PR 1259 (adopted), written from the plan".to_string(),
+        "/// Review of #1188: the table follows the server".to_string(),
     ];
     for line in &caught {
         assert!(flagged(line), "positive control missed: {line}");
@@ -390,6 +430,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("\"maxplan\" | \"max5\" => \"{m}\".to_string(),"),
         "a code review of the diff; review it first".to_string(),
         "let reviewed = 3;".to_string(),
+        "PR 1247 adds a review step; the lanes of the road".to_string(),
         "\"In review 3 h, past 1 h 30 min\"".to_string(),
         "user@example.com".to_string(),
         "Ana Ruiz and Bo Chen each bring a Pilot to Studio".to_string(),
