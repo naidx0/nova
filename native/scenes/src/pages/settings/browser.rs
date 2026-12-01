@@ -113,8 +113,9 @@ pub fn address(prefix: &'static str, y: &Yours, cx: &mut App) -> AnyElement {
     let url = y.switch_url.clone();
     let key = format!("{prefix}-address");
     let text = nova_kit::typeface::styled(Role { mono: true, ..Role::SECONDARY }, t.text2).child(nova_kit::selectable::selectable(key.clone(), gpui::StyledText::new(url.clone())));
-    let (words, glyph, sel) = if done { ("Copied", "check", format!("{prefix}-address-copied")) } else { ("Copy", "copy", format!("{prefix}-address-copy")) };
-    let copy = Button::setting(ElementId::Name(format!("{prefix}-address-copy").into()), words, ButtonKind::Secondary).icon(glyph).on_click(move |_, window, cx| {
+    // Words only: a row's small button carries no glyph, so Copy reads the size of the Connect above it.
+    let (words, sel) = if done { ("Copied", format!("{prefix}-address-copied")) } else { ("Copy", format!("{prefix}-address-copy")) };
+    let copy = Button::setting(ElementId::Name(format!("{prefix}-address-copy").into()), words, ButtonKind::Secondary).on_click(move |_, window, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
         COPIED_AT.with(|c| *c.borrow_mut() = Some((prefix, std::time::Instant::now())));
         window.refresh();
