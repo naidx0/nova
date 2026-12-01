@@ -2516,6 +2516,141 @@ mod devices_tests {
         home.shutdown();
     }
 
+    /// Add before the peer-chats notice is accepted: the sheet asks for that yes itself and goes on to its code field,
+    /// with no error and no trip back to the page. Linking starts with the Accept, never before it.
+    #[gpui::test]
+    fn add_before_the_notice_asks_for_it_in_the_sheet(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (net, starts) = (MemNetwork::new(), Arc::new(AtomicUsize::new(0)));
+        let booted = nova_data::testing::boot_temp_with("settings-devices-add-notice", nova_data::testing::mem_peers(&net, Arc::default(), starts.clone()));
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| Layered);
+        cx.run_until_parked();
+        let toasts = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
+        click(cx, ADD);
+        placed(cx);
+        assert!(cx.debug_bounds("devices-add-accept").is_some(), "the sheet asks for the notice's yes");
+        assert!(cx.debug_bounds("pair-code-field").is_none() && cx.debug_bounds("add-device").is_none(), "and offers no way to link before it");
+        assert_eq!(starts.load(Ordering::SeqCst), 0, "nothing starts before the yes");
+        click(cx, "devices-add-accept");
+        placed(cx);
+        assert_eq!(starts.load(Ordering::SeqCst), 1, "Accept starts linking");
+        assert!(cx.update(|_, cx| overlays::is_open(where_add::SHEET, cx)), "the sheet stays open");
+        assert!(cx.debug_bounds("pair-code-field").is_some() && cx.debug_bounds("add-device").is_some(), "and goes on to its two ways");
+        assert!(toasts(cx).is_empty(), "no error on the way: {:?}", toasts(cx));
+        assert!(cx.debug_bounds("pair-accept").is_none(), "the page's notice is answered too");
+    }
+
+    /// A code typed in Add is previewed over the page it was typed on: the sheet under the preview (Settings, in the
+    /// app) stays open, so this person's yes lands back on Devices, where the wait is shown. The preview's title stays
+    /// clear of the close button however long the other computer's name is.
+    #[gpui::test]
+    fn a_code_is_previewed_over_the_open_sheet_and_its_title_clears_the_close(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("settings-devices-preview-over");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let net = MemNetwork::new();
+        let clock = nova_data::now_ms();
+        let home: Peers = Arc::new(PeersApp::on(machine(&net, "Studio", clock)));
+        let live = api.live.get().unwrap().clone();
+        assert!(live.peers.set(home.clone()).is_ok());
+        spawn_pump(live, home.clone());
+        let mut laptop = machine(&net, "Ana's MacBook Air in the studio", clock);
+        let code = laptop.device_code(clock).unwrap().code;
+        let (_view, cx) = cx.add_window_view(|_, _| Layered);
+        cx.run_until_parked();
+        // The sheet the page lives in, as Settings is in the app, and Add over it.
+        cx.update(|w, cx| overlays::open(overlays::Overlay::sheet("under", 40., 640., |_, _| div().h(px(420.)).into_any_element()), w, cx));
+        cx.update(|w, cx| where_add::open(false, w, cx));
+        placed(cx);
+        let pump = pumping(laptop);
+        connect_with(cx, &code, |cx| cx.update(|_, cx| overlays::is_open("devices-preview", cx)));
+        let _laptop = back(pump);
+        assert!(cx.update(|_, cx| overlays::is_open("under", cx)), "the sheet under the preview stays open");
+        placed(cx);
+        let (title, close) = (cx.debug_bounds("devices-preview-title").expect("the title"), cx.debug_bounds("devices-preview-close").expect("the x"));
+        assert!(title.right() <= close.left(), "the title clears the x: {title:?} {close:?}");
+        home.shutdown();
+    }
+
+    /// A computer's ask to link waits in the sidebar's inbox as a computer, in both directions, and is answered there:
+    /// the one that typed this computer's code ("wants to link"), and the one that said yes to this computer's ask and
+    /// now waits for this person's yes ("is ready to link"). Neither reads as a friend request. Two nodes on the
+    /// in-memory network; the answers go through the inbox's own function.
+    #[gpui::test]
+    fn a_computers_ask_waits_in_the_inbox_and_is_answered_there(cx: &mut TestAppContext) {
+        use super::super::people;
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("settings-devices-inbox");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let net = MemNetwork::new();
+        let mut clock = nova_data::now_ms();
+        let home: Peers = Arc::new(PeersApp::on(machine(&net, "Studio", clock)));
+        let live = api.live.get().unwrap().clone();
+        assert!(live.peers.set(home.clone()).is_ok());
+        spawn_pump(live, home.clone());
+        let (_view, cx) = cx.add_window_view(|_, _| Layered);
+        cx.run_until_parked();
+        let inbox = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                people::publish_requests(cx);
+                cx.try_global::<nova_shell::sidebar::Requests>().map(|r| r.0.iter().map(|r| (r.id.to_string(), r.text.to_string())).collect::<Vec<_>>()).unwrap_or_default()
+            })
+        };
+        let answer = |cx: &mut VisualTestContext, id: &str| cx.update(|w, cx| people::answer_request(id, true, w, cx));
+
+        // A laptop types this computer's code: its ask waits in the inbox, as a computer.
+        let mut laptop = machine(&net, "Laptop", clock);
+        add(cx, "add-device");
+        let link = cx.update(|_, cx| pairing(cx).code.clone()).unwrap().link;
+        let r = laptop.redeem_blocking(&link, true, clock, || home.with(|m| m.pump(nova_data::now_ms())).unwrap()).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        spin("the request reaches this computer", cx, &home, &mut [&mut laptop], &mut clock, |cx| cx.debug_bounds("device-allow-0").is_some());
+        let asks = inbox(cx);
+        assert_eq!(asks.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["Laptop wants to link to this computer"], "one ask, a computer's");
+        answer(cx, &asks[0].0);
+        assert!(home.with(|m| Ok(m.device_list().waiting)).unwrap().is_empty(), "the inbox's yes answered it");
+        spin("the laptop is listed", cx, &home, &mut [&mut laptop], &mut clock, |cx| names(cx) == ["Studio", "Laptop"]);
+        assert!(inbox(cx).is_empty(), "answered: nothing waits");
+
+        // This computer types a desktop's code and the desktop says yes: that yes waits in the inbox for this one's.
+        let mut desk = machine(&net, "Desk", clock);
+        let code = desk.device_code(clock).unwrap().code;
+        let pump = pumping(desk);
+        connect_with(cx, &code, |cx| cx.update(|_, cx| overlays::is_open("devices-preview", cx)));
+        click(cx, "devices-preview-ok");
+        connect_until(cx, |cx| cx.update(|_, cx| pairing(cx).joining.is_some()));
+        let mut desk = back(pump);
+        let request = desk.device_list().waiting[0].request.clone();
+        desk.approve_join(&request, true, clock).unwrap();
+        let dk = desk.key().to_hex();
+        let pump = pumping(desk);
+        connect_until(cx, |cx| {
+            home.with(|m| m.pump(nova_data::now_ms() + REDEEM_RETRY_MS)).unwrap();
+            cx.debug_bounds("device-link-0").is_some()
+        });
+        let asks = inbox(cx);
+        assert_eq!(asks.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["Desk is ready to link to this computer"], "the desktop's yes waits here");
+        assert!(!home.with(|m| Ok(m.is_linked(&dk))).unwrap_or(false), "nothing links before this person's yes");
+        answer(cx, &asks[0].0);
+        connect_until(cx, |cx| names(cx).contains(&"Desk".to_string()) && cx.debug_bounds("device-link-0").is_none());
+        let desk = back(pump);
+        assert!(desk.is_linked(&home.with(|m| Ok(m.key().to_hex())).unwrap()), "linked on both computers");
+        assert!(inbox(cx).is_empty(), "answered: nothing waits");
+        home.shutdown();
+    }
+
     /// The page with the overlay layer and, beside them, the pairing number in the sheet line's type (the kit's sheet
     /// has no handle on its line, so its width is read from this twin).
     struct Twin;
