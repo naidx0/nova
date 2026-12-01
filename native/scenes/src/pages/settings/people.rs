@@ -555,13 +555,14 @@ pub(super) fn short(fp: &str) -> String {
     if g.len() > 2 { format!("{} {} …", g[0], g[1]) } else { fp.to_string() }
 }
 
-/// A join's words: the whole ask and its line, whose key asks ([`standing`]) and the short key (the sheet has it whole).
+/// A join's words: the whole ask and its line, whose key asks ([`standing`]) in words and what it is. The key itself is
+/// never on the row (walk Dec 1): the row's sheet has it whole.
 fn join_words(j: &Join, friends: &[Person], mates: &[Person]) -> (String, String) {
-    let ask = match &j.chat {
-        None => format!("{} wants to be your friend", j.name),
-        Some(_) => format!("{} wants to join {}", j.name, j.where_),
+    let (ask, what) = match &j.chat {
+        None => (format!("{} wants to be your friend", j.name), "Friend request"),
+        Some(_) => (format!("{} wants to join {}", j.name, j.where_), "Join request"),
     };
-    (ask, format!("{}. {}", standing(&j.key, friends, mates).0, key_line(&short(&j.fingerprint))))
+    (ask, format!("{}. {what}", standing(&j.key, friends, mates).0))
 }
 
 /// An invitation's words: the whole ask and its line, which says whose key sent it (839), from the key and never from
@@ -651,8 +652,7 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
 pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person], mates: &[Person]) -> Vec<nova_shell::sidebar::Request> {
     let initials = |n: &str| SharedString::from(crate::chat::add::initials(n));
     let joins = joins.iter().map(|j| {
-        // Whose key asks, in words alone: the key itself is in the ask's sheet on People, never in the inbox.
-        let (text, line) = (join_words(j, friends, mates).0, format!("{}.", standing(&j.key, friends, mates).0));
+        let (text, line) = join_words(j, friends, mates);
         nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into() }
     });
     let invitations = invitations.iter().map(|inv| {
@@ -1444,7 +1444,7 @@ mod tests {
             ("join:r1".to_string(), "Ana Kim wants to be your friend".to_string(), "AK".to_string()),
             ("inv:c9".to_string(), "Jordan Lee invites you to focus room".to_string(), "JL".to_string()),
         ]);
-        assert_eq!(r[0].line.as_ref(), format!("{STRANGER}."), "words alone, no key");
+        assert_eq!(r[0].line.as_ref(), format!("{STRANGER}. Friend request"), "words alone, no key");
         assert!(r.iter().all(|r| !r.line.contains("Key")), "no key in front of a person");
     }
 
@@ -1558,18 +1558,18 @@ mod tests {
         Person { key: "5e1f0a".into(), name: "Alex Kim".into(), online: false, status: String::new(), fingerprint: "3f2a 9c01 77de 0b4e 51aa c2f0".into() }
     }
 
-    /// The row's title says the whole ask in plain words; its line says whose key asks, then the labelled short key.
+    /// The row's title says the whole ask in plain words; its line says whose key asks in words, then what it is.
     /// 839: a friend's key reads as the name saved here whatever name the request carries; a friend's name on another
     /// key is no friend.
     #[test]
     fn the_ask_reads_as_a_sentence() {
         let friend = alex();
         let j = Join { request: "r".into(), key: friend.key.clone(), name: "Ana Kim".into(), fingerprint: friend.fingerprint.clone(), chat: None, where_: "Friend code".into(), at: None };
-        let two: Vec<&str> = friend.fingerprint.split(' ').take(2).collect();
-        let key = format!("Key {} \u{2026}", two.join(" "));
-        assert_eq!(join_words(&j, std::slice::from_ref(&friend), &[]), ("Ana Kim wants to be your friend".to_string(), format!("Your friend {}. {key}", friend.name)));
+        // Walk Dec 1 (coordinator's audit of the People shot): no key fragment on the row, what the ask is instead.
+        assert_eq!(join_words(&j, std::slice::from_ref(&friend), &[]), ("Ana Kim wants to be your friend".to_string(), format!("Your friend {}. Friend request", friend.name)));
         let impostor = Join { key: format!("{}00", friend.key), name: friend.name.clone(), ..j.clone() };
-        assert_eq!(join_words(&impostor, std::slice::from_ref(&friend), &[]).1, format!("Not one of your friends. {key}"));
+        assert_eq!(join_words(&impostor, std::slice::from_ref(&friend), &[]).1, "Not one of your friends. Friend request");
+        assert!(!join_words(&j, std::slice::from_ref(&friend), &[]).1.contains("Key"), "no key on the row");
         assert_eq!(standing("", &[Person { key: String::new(), ..friend }], &[]), ("Not one of your friends".to_string(), true), "no key is no one's");
         assert_eq!(short("3f2a 9c01"), "3f2a 9c01");
     }
