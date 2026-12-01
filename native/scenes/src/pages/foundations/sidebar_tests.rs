@@ -1140,15 +1140,20 @@ fn baseline_and_cap(size: f32, line: f32) -> (f32, f32) {
 /// formula below gives 9.55 for them: the pixels and the metrics agree.
 const REASON_GAP: f32 = 10.0;
 
+/// How much more than Reason's gap a row keeps between its lines, so a title and its description read apart: 3, so the
+/// visible gap is 13 or more at Default (it was 11.5, inside Reason's 10 to 13).
+const MORE_THAN_REASON: f32 = 3.0;
+
 /// The visible gap of a row drawn with its title box `title` in `title_px` type over its second line box `sub` in
-/// `sub_px` type, against Reason's at text scale `scale`: at least Reason's, at most one grid step and a half over it.
+/// `sub_px` type, against Reason's at text scale `scale`: [`MORE_THAN_REASON`] over Reason's at least, and at most one
+/// grid step and a half over that.
 fn reason_gap(title: gpui::Bounds<Pixels>, title_px: f32, sub: gpui::Bounds<Pixels>, sub_px: f32, scale: f32) -> Result<f32, String> {
     let (base, _) = baseline_and_cap(title_px, f32::from(title.size.height));
     let (_, cap) = baseline_and_cap(sub_px, f32::from(sub.size.height));
     let gap = f32::from(sub.top()) + cap - (f32::from(title.top()) + base);
-    let want = REASON_GAP * scale;
+    let want = REASON_GAP * scale + MORE_THAN_REASON;
     if gap + 0.05 < want || gap > want + 3.0 {
-        return Err(format!("visible gap {gap:.2}, Reason's {want:.2}"));
+        return Err(format!("visible gap {gap:.2}, wanted {want:.2} (Reason's {:.2} and {MORE_THAN_REASON})", REASON_GAP * scale));
     }
     Ok(gap)
 }
@@ -1189,7 +1194,7 @@ fn every_two_line_row_keeps_reasons_gap_between_its_lines(cx: &mut TestAppContex
             eprintln!("{size:?} {kind}: visible gap {gap:.2}");
             let mut old = *sub;
             old.origin.y -= px(2.);
-            assert!(reason_gap(*title, title_px, old, sub_px, scale).is_err(), "{size:?}, {kind}: planted, the old gap (2 tighter) must fail");
+            assert!(reason_gap(*title, title_px, old, sub_px, scale).is_err(), "{size:?}, {kind}: planted, a gap 2 tighter must fail");
         }
     }
     cx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
@@ -1502,7 +1507,7 @@ fn a_groups_face_stacks_three_legible_faces_in_a_pilots_footprint(cx: &mut TestA
         .expect("Priya's name");
     let line = nova_kit::typeface::line_px(nova_kit::typeface::Role::CAPTION);
     assert!(f32::from(second.size.height) <= line + 2.0, "the second line is one line tall ({line}), not grown down the row: {second:?}");
-    assert!(f32::from(second.top() - name.bottom()).abs() <= 4.0, "the second line sits under the name: {name:?} {second:?}");
+    assert!(f32::from(second.top() - name.bottom()).abs() <= nova_shell::sidebar::row::LINE_GAP, "the second line sits under the name: {name:?} {second:?}");
     let (above, below) = (f32::from(name.top() - prow.top()), f32::from(prow.bottom() - second.bottom()));
     assert!((above - below).abs() <= 2.0, "the two lines centre in the row: {above} above, {below} below");
 }
@@ -2099,7 +2104,7 @@ fn an_empty_section_draws_no_head_but_threads_and_a_folded_one_do(cx: &mut TestA
     assert!(drawn(cx, "pilots-head"), "and Pilots, with its rows, keeps its own");
 }
 
-/// A shot draws a scene taller than its window on a canvas (`--shot` tiles a 1240-tall scene through a 1404 x 864
+/// A shot draws a scene taller than its window on a canvas (`--shot` tiles a FINAL_H-tall scene through a 1404 x 864
 /// window): the sidebar's list ends at that page's foot, not the window's, so the final sidebar shows its last block's
 /// head (owner, Nov 29 21:25: Pilots, Channels, People and Threads populated; review of final-archive: the Threads
 /// head and its box under the open popover). Control: drawn as the window alone, the list ends at the window's foot,
@@ -2114,13 +2119,16 @@ fn the_sidebar_list_ends_at_the_pages_foot_on_a_tall_canvas(cx: &mut TestAppCont
         Some(si) => format!("section-title-{si}"),
         None => "direct-title".to_string(),
     };
+    // Read off the list's own box, not the test window's clip: the window stays 864 while the canvas is taller, and a
+    // head under 864 clips there in the test though a shot draws it (the 60 rows put it at 889).
     let shows = |cx: &mut VisualTestContext| {
         cx.update(|w, cx| w.draw(cx).clear(cx));
-        cx.debug_selectors_visible().into_iter().any(|(n, b)| n == head && b.size.height > px(0.))
+        let list = cx.debug_bounds("sidebar-scroll").expect("the sidebar's list");
+        cx.debug_bounds(Box::leak(head.clone().into_boxed_str())).is_some_and(|h| h.size.height > px(0.) && h.bottom() <= list.bottom())
     };
     assert!(!shows(cx), "control: in the window alone the list ends at its foot, above the last head ({head})");
     view.update(cx, |v, cx| {
-        v.canvas = Some(gpui::size(px(WINDOW_W), px(1240.)));
+        v.canvas = Some(gpui::size(px(WINDOW_W), px(super::stages::FINAL_H)));
         cx.notify();
     });
     settle(cx);
@@ -3493,10 +3501,10 @@ fn the_nav_hover_scene_points_at_new(cx: &mut TestAppContext) {
     assert_eq!(hints_drawn(&view, cx), vec![0], "the scene shows New's key");
 }
 
-/// Walk 1201 c (Max on Windows: "you hover it, hover the check mark, it jitters really hard"): with the pointer
-/// resting on a thread row's settle check, the check stays drawn frame after frame, at the Mac's 2x and at Windows'
-/// usual 1.25x and 1.5x. Twelve frames 50 ms apart outlast the row's 150 ms leave-fade, so a check that took the
-/// row's hover away from it would fade out and come back inside the window. Control: off the row the check goes.
+/// With the pointer resting on a thread row's settle check, the check stays drawn frame after frame, at 2x and at the
+/// 1.25x and 1.5x common on Windows. Twelve frames 50 ms apart outlast the row's 150 ms leave-fade, so a check (or a
+/// "...") that took the row's hover away from it would fade out and come back inside the window. Control: off the row
+/// the check goes.
 #[gpui::test]
 fn a_settle_check_under_the_pointer_holds_still_at_every_scale(cx: &mut TestAppContext) {
     let (_view, cx) = app(cx, Chrome::Mac);
