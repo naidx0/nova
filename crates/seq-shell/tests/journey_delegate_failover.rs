@@ -671,8 +671,7 @@ async fn a_limited_turn_fails_over_to_the_next_provider_inside_one_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk Dec 1 (shot 13): "I actually have handoffs also set up to Codex... Haven't found any failovers yet." A coding
-/// thread New made is a chat whose one agent is Claude Code, and its turns run as that member's (`group_chat_turn`).
+/// A chat's agent fails over like a one-to-one turn. A coding thread New made is a chat whose one agent is Claude Code, and its turns run as that member's (`group_chat_turn`).
 /// Claude ends on the weekly limit in the CLI's own words; with failover on and Codex next, the same reply goes on with
 /// Codex, and the thread keeps a line saying so. Control: the limit text is one `is_limit_message` reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -720,7 +719,7 @@ async fn a_chat_agents_limit_fails_over_to_the_next_agent_and_says_so_in_the_thr
         let chat = s.ensure_thread_chat(t).unwrap();
         s.add_chat_member(
             &chat,
-            &sequence_core::group::ChatMember::person("me", "Max"),
+            &sequence_core::group::ChatMember::person("me", "Ana Ruiz"),
         )
         .unwrap();
         s.add_chat_member(

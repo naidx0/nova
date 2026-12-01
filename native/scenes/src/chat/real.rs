@@ -72,7 +72,7 @@ pub fn short_error(message: &str) -> String {
     format!("{}\u{2026}", cut.trim_end_matches([',', ';', ':', '.', ' ']))
 }
 
-/// Walk Dec 1 (shot 13): a used-up plan says what happened and what to do in one line, beside its Retry: which limit,
+/// A used-up plan says what happened and what to do in one line, beside its Retry: which limit,
 /// when it resets (the CLI's own words for the time), and that another model goes on now. `None` for any other error.
 pub fn limit_line(message: &str) -> Option<String> {
     use nova_data::sequence_core::failover::is_limit_message;

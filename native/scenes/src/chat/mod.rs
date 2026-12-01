@@ -4773,7 +4773,7 @@ and pages"));
         }
     }
 
-    /// Walk Dec 1 (shot 13): the weekly limit read as the CLI's raw words ("You've hit your weekly limit" and a middle
+    /// The weekly limit used to read as the CLI's raw words ("You've hit your weekly limit" and a middle
     /// dot) on a banner with Retry, a toast beside it. It is one notice that says what happened, when it resets and
     /// what to do, with its Retry (no sign-in). Control: an error that is no limit keeps its own words.
     #[test]

@@ -422,8 +422,8 @@ impl SessionRunner<'_> {
         let (stop, stopped) = tokio::sync::oneshot::channel();
         self.api.runs.register(run_id, self.thread, stop);
         let (id, ask) = (run_id.to_string(), prompt.to_string());
-        // Failover reaches a chat's agent as it does a one-to-one turn (walk Dec 1: "I have handoffs set up to Codex...
-        // haven't found any failovers"): with it on for the folder, a limit moves the reply to the next agent.
+        // Failover reaches a chat's agent as it does a one-to-one turn: with it on for the folder, a limit moves the reply
+        // to the next agent.
         let failover_on = self
             .api
             .store

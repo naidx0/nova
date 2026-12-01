@@ -892,7 +892,7 @@ impl ThreadView {
             MemberModel { model, effort }
         });
         let Some(pick) = pick else {
-            // Agent first (walk Dec 1, shot 13): another agent's model moves the chat to that agent, so its next run is
+            // Agent first: another agent's model moves the chat to that agent, so its next run is
             // on it. Refused only when that agent is in the chat already, or the member is a Pilot.
             if let Some((agent, model)) = picked {
                 let effort = level(&agent, &model);
@@ -2294,7 +2294,7 @@ mod tests {
         assert!(!shown.to_lowercase().contains("plan"), "the box never asks for a plan: {shown}");
     }
 
-    /// Walk Dec 1, shot 13 ("why are we stuck on Claude?"): a coding thread New made on Claude Code, then GPT-6 Luna (a
+    /// A coding thread New made on Claude Code, then GPT-6 Luna (a
     /// Codex model) picked in its box. The chat's agent moves to Codex on Luna, no "cannot run" toast, and the next send
     /// runs on Codex (fake-codex's reply names its home). Control: the thread starts with Claude as its one agent.
     #[gpui::test]

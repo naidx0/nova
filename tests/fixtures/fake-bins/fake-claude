@@ -481,7 +481,7 @@ for line in turns:
             info.update(status="allowed", overageStatus="rejected", overageDisabledReason="org_level_disabled_until")
         out({"type": "rate_limit_event", "rate_limit_info": info, "uuid": f"rl-v2-{n}", "session_id": sid})
         said = "You've hit your limit ∙ resets 3pm (UTC)" if v2 == "1" else "API Error: Request failed (fake)"
-        # FAKE_LIMIT_TEXT: the CLI's own words for the limit, as a person saw them (walk Dec 1: the weekly limit).
+        # FAKE_LIMIT_TEXT: the CLI's own words for the limit, such as the weekly limit.
         said = os.environ.get("FAKE_LIMIT_TEXT") or said
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid, "result": said})
         continue
