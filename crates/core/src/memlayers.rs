@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS mem_vec(uid TEXT NOT NULL, model TEXT NOT NULL, dim I
 -- Who asked memory what (requests.rs): bounded by age and count.
 CREATE TABLE IF NOT EXISTS mem_requests(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, asker_kind TEXT NOT NULL, asker TEXT NOT NULL, query TEXT NOT NULL,
-  hits INTEGER NOT NULL, remote INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, via TEXT NOT NULL);
+  hits INTEGER NOT NULL, remote INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL, via TEXT NOT NULL, note TEXT);
 CREATE INDEX IF NOT EXISTS mem_requests_at ON mem_requests(at);
 "#;
 
@@ -881,7 +881,10 @@ impl Store {
             },
             ..Default::default()
         };
-        self.mem_remember(&who, &place, layer, body, &opts)
+        let before = self.mem_last_id();
+        let e = self.mem_remember(&who, &place, layer, body, &opts)?;
+        self.mem_log_write(thread_id, &e, before);
+        Ok(e)
     }
 
     /// One entry by id, deleted or not.
@@ -1897,6 +1900,7 @@ pub type Finds = (Vec<(MemEntry, bool, MatchKind)>, MatchKind);
 /// What [`Store::mem_turn_candidates`] gives: each candidate with its layer's name and whether it matched, and the
 /// ranking that found them.
 pub(crate) type TurnCandidates = (Vec<(MemEntry, &'static str, bool)>, Fused);
+pub(crate) use requests::upgrade as requests_upgrade;
 pub use requests::{Asker, MatchKind, Request, REQUESTS_DAYS, REQUESTS_MAX, REQUEST_WORDS_MAX};
 
 #[cfg(test)]
