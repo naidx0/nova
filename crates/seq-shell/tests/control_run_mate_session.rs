@@ -137,6 +137,16 @@ fn task_app(tag: &str, mode: Mode, engine: bool) -> TaskApp {
     }
 }
 
+/// Turns "Pilots decide" off: a Pilot's own permission and the rule's mode decide what asks.
+fn pilots_do_not_decide(t: &TaskApp) {
+    let s = t.api.store.lock().unwrap();
+    assert!(seq_shell::live::pilots_decide(&s), "a fresh profile");
+    let mut d = s.pilot_defaults().unwrap();
+    d.permission = Some(sequence_core::pilots::Permission::AskFirst);
+    s.set_pilot_defaults(&d).unwrap();
+    assert!(!seq_shell::live::pilots_decide(&s));
+}
+
 fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> {
     let (api, project, item) = (t.api.clone(), t.project.clone(), t.item.clone());
     tokio::spawn(async move { api.control_run_mate(project, item, "max".into()).await })
@@ -150,6 +160,8 @@ fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> 
 async fn control_run_mate_asks_the_hub_and_never_bypasses() {
     // Ask: the write waits on the person's Allow.
     let mut t = task_app("ask", Mode::Ask, true);
+    // A fresh profile's Pilots approve on their own; the Ask rule is this test's subject, so that switch is off.
+    pilots_do_not_decide(&t);
     let mut task = run(&t);
     let argv = || std::fs::read_to_string(t.dir.join("argv")).unwrap_or_default();
     let questions = &mut t.questions;
@@ -234,14 +246,7 @@ async fn control_run_mate_asks_the_hub_and_never_bypasses() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_same_task_asks_the_hub_once_pilots_do_not_decide() {
     let mut t = task_app("ask-first", Mode::Ask, true);
-    {
-        let s = t.api.store.lock().unwrap();
-        assert!(seq_shell::live::pilots_decide(&s), "a fresh profile");
-        let mut d = s.pilot_defaults().unwrap();
-        d.permission = Some(sequence_core::pilots::Permission::AskFirst);
-        s.set_pilot_defaults(&d).unwrap();
-        assert!(!seq_shell::live::pilots_decide(&s));
-    }
+    pilots_do_not_decide(&t);
     let mut task = run(&t);
     let questions = &mut t.questions;
     let asked = async {
