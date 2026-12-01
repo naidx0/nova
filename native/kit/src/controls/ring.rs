@@ -14,17 +14,23 @@ fn sector(cx: f32, cy: f32, ro: f32, ri: f32, a0: f32, a1: f32) -> Vec<Point<Pix
     arc(ro).chain(arc(ri).rev()).collect()
 }
 
+/// What a ring paints, in order: `track` all the way round, then each arc over it. The track is there at every fill,
+/// so a meter never reads as a spinner's lone arc.
+pub fn bands(track: Hsla, arcs: Vec<(f32, f32, Hsla)>) -> Vec<(f32, f32, Hsla)> {
+    std::iter::once((0.0, std::f32::consts::TAU, track)).chain(arcs).collect()
+}
+
 /// A ring `size` across with a band `stroke` wide: `track` all the way round, then each `(start, end, colour)` arc
 /// (radians clockwise from 12 o'clock) over it.
 pub fn ring(size: f32, stroke: f32, track: Hsla, arcs: Vec<(f32, f32, Hsla)>) -> Div {
     div().size(u(size)).flex_none().child(
         canvas(
-            move |_, _, _| arcs.clone(),
+            move |_, _, _| bands(track, arcs.clone()),
             move |bounds, arcs, window, _| {
                 let (cx, cy) = (f32::from(bounds.center().x), f32::from(bounds.center().y));
                 let ro = f32::from(bounds.size.width) / 2.0;
                 let ri = ro - f32::from(u(stroke));
-                for (a0, a1, colour) in std::iter::once((0.0, std::f32::consts::TAU, track)).chain(arcs) {
+                for (a0, a1, colour) in arcs {
                     if a1 - a0 > 0.001 {
                         let mut b = gpui::PathBuilder::fill();
                         b.add_polygon(&sector(cx, cy, ro, ri, a0, a1), true);

@@ -620,9 +620,14 @@ pub const TAIL_CHEVRON: f32 = 12.0;
 pub const TAIL_DOT: f32 = 6.0;
 pub const WARN_W: f32 = 24.0;
 pub const WARN_GLYPH: f32 = 14.0;
-/// The context ring's band, and how much of the third text ink its empty track takes.
-pub const CONTEXT_STROKE: f32 = 2.0;
-pub const CONTEXT_TRACK: f32 = 0.3;
+/// The context ring's band.
+pub const CONTEXT_STROKE: f32 = 2.5;
+
+/// The context meter's ring: its track (the sidebar usage ring's, whole at every fill) and the one arc over it, from
+/// 12 o'clock clockwise for the share used. A still gauge: nothing in it moves.
+pub fn context_ring(usage: ContextUse, t: &crate::Theme) -> (Hsla, Vec<(f32, f32, Hsla)>) {
+    (t.border_input, vec![(0.0, std::f32::consts::TAU * usage.share(), context_tone(usage.share(), t))])
+}
 /// The fewest px the words keep beside the tail; under it the tail drops its level.
 const TAIL_ROOM: f32 = 200.0;
 /// The word button that takes the mic's place ([`Composer::aside`]): as tall as the round buttons, wide enough for a
@@ -1720,8 +1725,8 @@ impl Composer {
         let usage = self.context?;
         let t = cx.theme().clone();
         let sel = format!("{}-context", self.id);
-        let tone = context_tone(usage.share(), &t);
-        let glyph = super::ring(WARN_GLYPH, CONTEXT_STROKE, mix(gpui::transparent_black(), t.text3, CONTEXT_TRACK), vec![(0.0, std::f32::consts::TAU * usage.share(), tone)]);
+        let (track, arcs) = context_ring(usage, &t);
+        let glyph = super::ring(WARN_GLYPH, CONTEXT_STROKE, track, arcs);
         // Past the mark the ring is the warning, under the selector the warning has always had.
         let warn = self.warns().map(|_| format!("{}-context-warn", self.id));
         let glyph = match warn {
@@ -4001,6 +4006,28 @@ mod tests {
         assert!(cx.debug_bounds("cmp-context-warn").is_some(), "past the mark it is the warning");
         assert!(cx.debug_bounds("tooltip-Context 94% full. Compact it or start a new thread.").is_some(), "near full it says what to do");
         assert_eq!(ContextUse { used: 188_000, window: 200_000 }.tip(false), "Context 94% full. Start a new thread to go on.", "a CLI that cannot compact is not offered it");
+    }
+
+    /// At 12% the meter read as a loading spinner: a thin arc on a track too faint to see. The ring paints its whole
+    /// track first at every fill, in an ink that shows in both themes, and its arc starts at 12 o'clock.
+    #[test]
+    fn the_context_ring_is_a_gauge_with_its_whole_track_at_every_fill() {
+        use std::f32::consts::TAU;
+        for mode in [crate::Mode::Light, crate::Mode::Dark] {
+            let t = crate::Theme::for_mode(mode);
+            for used in [1_000, 24_000, 100_000, 188_000, 200_000] {
+                let usage = ContextUse { used, window: 200_000 };
+                let (track, arcs) = context_ring(usage, &t);
+                let painted = super::super::ring::bands(track, arcs);
+                assert_eq!(painted.len(), 2, "{mode:?} {used}: the track, then one arc");
+                assert_eq!((painted[0].0, painted[0].1), (0.0, TAU), "{mode:?} {used}: the track goes all the way round");
+                assert_eq!(painted[0].2, t.border_input, "{mode:?} {used}: in the sidebar usage ring's track ink");
+                assert!(painted[0].2.a > 0.0 && painted[0].2 != t.bg, "{mode:?} {used}: an ink that shows on the box");
+                assert_eq!(painted[1].0, 0.0, "{mode:?} {used}: the arc starts at 12 o'clock");
+                assert!((painted[1].1 - TAU * usage.share()).abs() < 1e-4, "{mode:?} {used}: and covers the share used");
+                assert_ne!(painted[1].2, painted[0].2, "{mode:?} {used}: the arc stands off its track");
+            }
+        }
     }
 
     /// Nov 27 walk: the box's focus hairline and send button's empty-to-ready change ease on kit motion tokens
