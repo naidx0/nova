@@ -63,7 +63,7 @@ impl Switcher {
             // New workspace makes one; Invite people goes where the workspace's people are.
             i if i == n => Some(Act::NewWorkspace),
             i if i == n + 1 => Some(Act::Go(Route::SettingsPage("access".into()))),
-            // Walk Dec 1: Customise was "really hard to navigate to"; it opens from the workspace's menu.
+            // Customise was hard to reach from its hidden section links; it opens from the workspace's menu.
             i if i == n + 2 => Some(Act::Go(Route::Page(CUSTOMISE.into()))),
             _ => None,
         }
@@ -243,7 +243,7 @@ mod tests {
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Switch(1))));
             s.key(&key("up"), cx);
             s.key(&key("up"), cx);
-            // Walk Dec 1: Customise is the menu's last row, so up from the top wraps onto it.
+            // Customise is the menu's last row, so up from the top wraps onto it.
             assert_eq!(s.highlighted, Some(5), "wraps onto Customise");
             assert_eq!(s.key(&key("enter"), cx), Some(Ok(Act::Go(Route::Page("plugins".into())))), "Customise opens its sheet");
             s.key(&key("up"), cx);

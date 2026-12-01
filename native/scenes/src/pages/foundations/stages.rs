@@ -209,6 +209,7 @@ pub const STAGES: &[Scene] = &[
     // 839: the same page in the 720 px minimum window: the asks' age and pills stack under their two lines.
     Scene { id: "i-people-asks-720", name: "settings-people-asks-720", route: || Route::Page("people/asks".into()), width: nova_kit::units::WINDOW_MIN_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 839: the invitation's sheet from a stranger, open over that page: the caution, the key, the quiet Accept.
+    Scene { id: "i-people-add", name: "settings-people-add-friend", route: || Route::Foundation("i-people-add"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-people-inbox", name: "sidebar-people-inbox", route: || Route::Foundation("i-people-inbox"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-people-ask", name: "settings-people-ask-stranger", route: || Route::Foundation("i-people-ask"), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // Friends by GitHub name: Add friend with "@ana-kim" found (its sheet open) and a name with no card (its line).
@@ -449,6 +450,7 @@ pub fn backdrop(id: &str) -> Option<Route> {
         "i-people-preview" | "i-people-device-code" | "i-people-github" | "i-people-github-missing" => Route::Page("people".into()),
         "i-people-ask" => Route::Page("people/asks".into()),
         "i-people-inbox" => Route::Home,
+        "i-people-add" => Route::Page("people/asks".into()),
         "i-devices-preview" => Route::SettingsPage("devices".into()),
         "i-pilot-bodies" => Route::SettingsPage("pilots".into()),
         "i-pilot-gallery" | "i-pilot-draw" | "i-pilot-describe" => Route::SettingsPage("pilots/scout/mark".into()),
@@ -649,6 +651,7 @@ pub fn stage(id: &str, window: &mut Window, cx: &mut App) {
         "i-people-preview" | "i-devices-preview" => crate::pages::settings::sample_preview(id == "i-devices-preview", window, cx),
         "i-people-ask" => crate::pages::settings::sample_ask(window, cx),
         "i-people-inbox" => crate::pages::settings::sample_inbox(window, cx),
+        "i-people-add" => crate::pages::settings::people::add_friend(window, cx),
         "i-people-device-code" => overlays::toast(Toast::error(nova_data::peers::A_DEVICE_CODE), cx),
         "i-people-github" => crate::pages::settings::sample_github("@ana-kim", window, cx),
         "i-people-github-missing" => crate::pages::settings::sample_github("@sam-ortiz", window, cx),

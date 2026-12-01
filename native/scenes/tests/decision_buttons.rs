@@ -305,7 +305,7 @@ fn ask_rows(cx: &mut TestAppContext, (slug, row, yes, no): (&str, &'static str, 
     assert!(n.right() <= y.left(), "{row}: Decline before the filled answer");
     let edge = f32::from(r.right() - y.right());
     assert!((0. ..=16.).contains(&edge), "{row}: the filled answer is {edge} px from the right edge");
-    // Contract change (walk Dec 1, d/prompt.md: "the time ... it's just not aligned with the accept or decline"): an
+    // Contract change: an
     // ask's age sits on its buttons' centre line, before them, here as on People.
     if slug == "devices/wait" {
         let age = vcx.debug_bounds("device-wait-0-age:2m").expect("the waiting computer's age");

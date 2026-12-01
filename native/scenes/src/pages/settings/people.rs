@@ -29,7 +29,7 @@ pub struct State {
     auto_accept: bool,
     field: Option<Entity<TextField>>,
     relay: Option<Relay>,
-    /// Advanced is open: the relay and card plumbing (walk Dec 1, 01.png: it led the page).
+    /// Advanced is open: the relay and card plumbing.
     advanced: bool,
     _follow: Option<Entity<Follow>>,
 }
@@ -194,7 +194,7 @@ fn relay_section(cx: &mut App) -> Div {
 /// needs them (Add friend and Create a code do), so they wait behind one quiet line.
 fn advanced(cx: &mut App) -> Div {
     let open = state(cx).advanced;
-    // A disclosure, not a heading (coordinator's audit of #16): the words say it opens and the chevron turns.
+    // A disclosure, not a heading: the words say it opens and the chevron turns.
     let ink = cx.theme().text2;
     let toggle = Button::quiet_text("people-advanced-b", if open { "Hide advanced" } else { "Show advanced" }).on_click(|_, w, cx| {
         let s = state(cx);
@@ -389,7 +389,7 @@ pub fn sample_ask(window: &mut Window, cx: &mut App) {
     who_sheet("people-ask", invitation_words(&inv).0, &inv.by_key, &peers::fingerprint(&inv.by_key), "Accept", |_, _| {}, window, cx);
 }
 
-/// The scenes' inbox (walk Dec 1): the staged asks listed for the sidebar, and the inbox open over its needs-you line.
+/// The scenes' inbox: the staged asks listed for the sidebar, and the inbox open over its needs-you line.
 pub fn sample_inbox(window: &mut Window, cx: &mut App) {
     stage_asks(cx);
     publish_requests(cx);
@@ -550,7 +550,7 @@ const ANSWERS: [(&str, &str, bool); 2] = [("no", "Decline", false), ("yes", "Acc
 const STACK_BELOW: f32 = 560.0;
 
 /// Where an ask's text starts, right of its 28 px disc; the stacked strip's age starts there too. A friend's row
-/// starts its text here too, so People has one avatar size and one text edge (walk Dec 1, shots/09).
+/// starts its text here too, so People has one avatar size and one text edge.
 const ASK_TEXT_X: f32 = 56.0;
 
 /// A person's disc on every People row, an ask's and a friend's alike, the sidebar People rows' size.
@@ -578,8 +578,8 @@ pub(super) fn short(fp: &str) -> String {
     if g.len() > 2 { format!("{} {} …", g[0], g[1]) } else { fp.to_string() }
 }
 
-/// A join's words: the whole ask and a neutral line, how it reached you. Contract change (walk Dec 1, d/prompt.md:
-/// "if it's a friend request, they're not your friend yet. That doesn't make any sense"): the row says nothing about
+/// A join's words: the whole ask and a neutral line, how it reached you. Contract change: a
+/// friend request comes from someone who is not a friend yet, so the row says nothing about
 /// whose key asks, and never the key; the row's sheet says both ([`standing`], [`who_sheet`]).
 fn join_words(j: &Join) -> (String, String) {
     match &j.chat {
@@ -589,7 +589,7 @@ fn join_words(j: &Join) -> (String, String) {
 }
 
 /// An invitation's words: the whole ask and a neutral line. Whose key sent it is in the row's sheet (839), not on the
-/// row (walk Dec 1, as [`join_words`]).
+/// row.
 fn invitation_words(inv: &Invitation) -> (String, String) {
     (format!("{} invites you to {}", inv.by_name, inv.title), "Room invitation".into())
 }
@@ -599,8 +599,8 @@ fn known(key: &str, friends: &[Person], mates: &[Person]) -> bool {
     !standing(key, friends, mates).1
 }
 
-/// A friend request from a key that is already a friend's is no request (walk Dec 1, d/prompt.md: "asking you to
-/// accept the friend twice"): with a node it is answered yes, which adds nothing they did not have, and it leaves the
+/// A friend request from a key that is already a friend's is no request, so the
+/// same person never waits in Needs you while listed under Friends: with a node it is answered yes, which adds nothing they did not have, and it leaves the
 /// list; the rest wait.
 fn settle_known(p: Option<&Peers>, joins: Vec<Join>, friends: &[Person]) -> Vec<Join> {
     let (done, wait): (Vec<Join>, Vec<Join>) = joins.into_iter().partition(|j| j.chat.is_none() && !j.key.is_empty() && friends.iter().any(|f| f.key == j.key));
@@ -612,8 +612,8 @@ fn settle_known(p: Option<&Peers>, joins: Vec<Join>, friends: &[Person]) -> Vec<
     wait
 }
 
-/// An ask's age ("12m") for the right of its row, on the pills' centre line. Contract change (walk Dec 1, d/prompt.md:
-/// "the time ... it's just not aligned with the accept or decline"): it sat on the detail line's baseline.
+/// An ask's age ("12m") for the right of its row, on the pills' centre line. Contract change: it
+/// sat on the detail line's baseline, below the pills it belongs with.
 pub(super) fn age_cell(sel: &str, age: String, cx: &App) -> AnyElement {
     let (t, at, said) = (cx.theme(), format!("{sel}-age"), format!("{sel}-age:{age}"));
     div().debug_selector(move || at).flex().items_center().child(label(age, Role::META, t.text3).debug_selector(move || said)).into_any_element()
@@ -627,7 +627,7 @@ fn ask_row(sel: String, lead: Lead, ask: String, detail: String, (key, fingerpri
     let known = lead.known();
     let mark = match lead {
         Lead::Person(who, _) => nova_kit::marks::person_disc(crate::chat::add::initials(who), crate::people::fill(&key), AVATAR, SharedString::from(format!("{sel}-lead"))),
-        // A room invitation reads as one at a glance (walk Dec 1, d/prompt.md): the room's small icon, as the sidebar
+        // A room invitation reads as one at a glance: the room's small icon, as the sidebar
         // draws a room, on a tile the disc's size.
         Lead::Room(_) => {
             let at = format!("{sel}-room");
@@ -674,7 +674,7 @@ fn ask_row(sel: String, lead: Lead, ask: String, detail: String, (key, fingerpri
     div().debug_selector(move || sel.clone()).child(r.last(true)).child(strip).children(rule).into_any_element()
 }
 
-/// Add friend, the one way to add someone (walk Dec 1, item 1). Type their "@login" (friends by GitHub name) or their
+/// Add friend, the one way to add someone. Type their "@login" (friends by GitHub name) or their
 /// code, and Find previews either first (805). Or share a code of yours, which says what it does and how long it lasts
 /// ([`SHARE_WORDS`]), with Auto-accept beside it because it applies to the code. "Create a code" is no longer a door of
 /// its own.
@@ -783,17 +783,17 @@ fn share(cx: &mut App) -> Div {
     col
 }
 
-/// What waits for the person's yes, as the sidebar's inbox lists it (walk Dec 1: "a little inbox bottom left"): each
+/// What waits for the person's yes, as the sidebar's inbox lists it: each
 /// join and invitation in the words its Needs you row says. A join is "join:<request>", an invitation "inv:<chat>".
 pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person], _mates: &[Person]) -> Vec<nova_shell::sidebar::Request> {
     let initials = |n: &str| SharedString::from(crate::chat::add::initials(n));
     let joins = joins.iter().filter(|j| !(j.chat.is_none() && !j.key.is_empty() && friends.iter().any(|f| f.key == j.key))).map(|j| {
         let (text, line) = join_words(j);
-        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into() }
+        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into(), room: false }
     });
     let invitations = invitations.iter().map(|inv| {
         let (text, line) = invitation_words(inv);
-        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into() }
+        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into(), room: true }
     });
     joins.chain(invitations).collect()
 }
@@ -887,14 +887,14 @@ pub fn sample_github(typed: &str, window: &mut Window, cx: &mut App) {
 }
 
 /// A 60-character name, for the sample's long row and its test.
-pub const LONG_NAME: &str = "Maximiliana Alexandrina Featherstonehaugh-Worthington Okafor";
+pub const LONG_NAME: &str = "Valentina Alexandrina Featherstonehaugh-Worthington Okonkwos";
 
 /// The scenes' People with asks waiting (`people/asks`, no node): two friend joins and an invitation.
 fn stage_asks(cx: &mut App) {
     let s = state(cx);
     (s.read, s.consent) = (true, true);
     let now = nova_data::now_ms();
-    // Walk Dec 1 (d/prompt.md): no one asks who is already a friend, and one name is long (60 characters) so the shot
+    // No one asks who is already a friend, and one name is long (60 characters) so the shot
     // shows it ending inside its row. Jordan's key is a real one (the curve's base point) and no friend's, so the
     // invitation's sheet shows its fingerprint.
     let join = |name: &str, fingerprint: &str, mins: i64| Join { request: name.into(), key: name.into(), name: name.into(), fingerprint: fingerprint.into(), chat: None, where_: "Friend code".into(), at: Some(now - mins * 60_000) };
@@ -1305,7 +1305,7 @@ mod tests {
         });
         assert!(vcx.debug_bounds("friend-0").is_some(), "the friend is a row");
         assert!(vcx.debug_bounds("peer-chat-0").is_some(), "the chat is a row");
-        // Contract change (walk Dec 1, item 1): the invite is inside Add friend's sheet, not a header button.
+        // Contract change: the invite is inside Add friend's sheet, not a header button.
         assert!(vcx.debug_bounds("people-join").is_some(), "Add friend, where a code is shared");
     }
 
@@ -1500,7 +1500,7 @@ mod tests {
         vcx
     }
 
-    /// Walk Dec 1 (b/09: "1 needs you ... I'd love something for that as well"): what waits for a yes shows in the
+    /// What waits for a yes shows in the
     /// sidebar's needs-you line, which opens the inbox with each ask and its Decline and Accept inline; an answer there
     /// takes the ask away. No full-screen page is needed to answer.
     #[gpui::test]
@@ -1540,10 +1540,10 @@ mod tests {
             ("join:r1".to_string(), "Ana Kim wants to be your friend".to_string(), "AK".to_string()),
             ("inv:c9".to_string(), "Jordan Lee invites you to focus room".to_string(), "JL".to_string()),
         ]);
-        // Contract change (walk Dec 1, d/prompt.md): a neutral line, how it reached you; no friend-or-not on the row.
+        // Contract change: a neutral line, how it reached you; no friend-or-not on the row.
         assert_eq!([r[0].line.as_ref(), r[1].line.as_ref()], ["Used your friend code", "Room invitation"]);
         assert!(r.iter().all(|r| !r.line.contains("Key") && !r.line.contains("friends")), "no key, no friend-or-not");
-        // A friend's key asking to be a friend again is no request (d/prompt.md: "asking you to accept the friend twice").
+        // A friend's key asking to be a friend again is no request: they are listed once, under Friends.
         let friend = alex();
         let again = Join { request: "r2".into(), key: friend.key.clone(), name: friend.name.clone(), fingerprint: String::new(), chat: None, where_: "Friend code".into(), at: None };
         assert!(requests_of(&[again], &[], std::slice::from_ref(&friend), &[]).is_empty(), "a friend asking again waits nowhere");
@@ -1619,7 +1619,7 @@ mod tests {
     }
 
     /// 939: each ask says how long ago it came, right of its lines before the pills; an ask whose record carries no
-    /// time says none. Contract change (walk Dec 1, d/prompt.md: "not aligned with the accept or decline"): the age
+    /// time says none. Contract change: the age
     /// sits on the pills' centre line, no longer on the detail line.
     #[gpui::test]
     fn each_ask_says_how_long_ago_it_came(cx: &mut TestAppContext) {
@@ -1661,8 +1661,7 @@ mod tests {
     }
 
     /// The row's title says the whole ask in plain words; its line says how it reached you, in neutral words.
-    /// Contract change (walk Dec 1, d/prompt.md: "if it's a friend request, they're not your friend yet. That doesn't
-    /// make any sense"): whose key asks is said in the row's sheet ([`standing`], 839), never on the row.
+    /// Contract change: a friend request comes from someone who is not a friend yet, so whose key asks is said in the row's sheet ([`standing`], 839), never on the row.
     #[test]
     fn the_ask_reads_as_a_sentence() {
         let friend = alex();
@@ -1693,7 +1692,7 @@ mod tests {
         vcx.update(|w, cx| {
             let (s, friend) = (state(cx), alex());
             (s.joins[0].key, s.joins[0].fingerprint) = (key, friend.fingerprint.clone());
-            // Into a chat: a friend's key asking to be a friend again is settled, not asked (walk Dec 1).
+            // Into a chat: a friend's key asking to be a friend again is settled, not asked.
             (s.joins[0].chat, s.joins[0].where_) = (Some("c1".into()), "chat c1".into());
             s.people.friends = vec![friend];
             w.refresh();
@@ -1758,7 +1757,7 @@ mod tests {
         assert_eq!(enter_on_a_sheet(cx, alex().key), (false, 1));
     }
 
-    /// Contract change (walk Dec 1, d/prompt.md: "the not one of your friends thing is a little bit weird"): no row
+    /// Contract change: no row
     /// leads its line with the caution, a join and an invitation alike. 839 stays in the pills and the sheet: a
     /// stranger's Accept is the quiet pill, a known key's the filled one, and the row is as tall either way.
     #[gpui::test]
@@ -1782,7 +1781,7 @@ mod tests {
         assert_eq!(vcx.debug_bounds("join-0-row").unwrap().size.height, tall, "the row keeps its height");
     }
 
-    /// Walk Dec 1 (d/prompt.md): the time sits on the pills' centre line; a room invitation leads with the room's icon;
+    /// The time sits on the pills' centre line; a room invitation leads with the room's icon;
     /// a friend's disc is an ask's size and starts its text at the same edge; a 60-character name ends inside its row,
     /// before its time and pills.
     #[gpui::test]
@@ -1813,7 +1812,25 @@ mod tests {
         assert!(long.right() <= remove.right() && long.top() >= remove.top() && long.bottom() <= remove.bottom(), "the long friend stays in its row");
     }
 
-    /// Walk Dec 1 (d/prompt.md: "asking you to accept the friend twice"): a friend's key asking to be a friend is
+    /// In the inbox a 60-character name takes at most two lines, ending in an ellipsis, so its answers keep their
+    /// place; a room invitation leads with the room's icon, so it reads as one at a glance.
+    #[gpui::test]
+    fn the_inbox_clamps_a_long_ask_and_marks_a_room(cx: &mut TestAppContext) {
+        let vcx = people_with(cx, &["Mia", LONG_NAME], true);
+        vcx.update(|_, cx| publish_requests(cx));
+        vcx.run_until_parked();
+        let words = vcx.debug_bounds("sb-working-words").expect("the needs-you line");
+        vcx.simulate_click(words.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        let (one, long) = (vcx.debug_bounds("sb-inbox-0-text").expect("one line"), vcx.debug_bounds("sb-inbox-1-text").expect("the long ask"));
+        assert!(f32::from(long.size.height) <= 2. * f32::from(one.size.height) + 1., "two lines at most: {long:?} vs {one:?}");
+        assert!(vcx.debug_bounds("sb-inbox-2-room").is_some() && vcx.debug_bounds("sb-inbox-2-face").is_none(), "the invitation leads with its room");
+        assert!(vcx.debug_bounds("sb-inbox-0-face").is_some(), "a person's ask leads with their disc");
+    }
+
+    /// A friend's key asking to be a friend is
     /// settled, not listed; on a node it is answered yes. Another key under a friend's name still asks.
     #[test]
     fn a_friend_asking_again_is_settled() {
@@ -1887,7 +1904,7 @@ mod tests {
             vcx.update(|w, cx| {
                 let s = state(cx);
                 (s.joins[0].key, s.invitations[0].by_key) = (alex().key, alex().key);
-                // Into a chat: a friend's key asking to be a friend again is settled, not asked (walk Dec 1).
+                // Into a chat: a friend's key asking to be a friend again is settled, not asked.
                 (s.joins[0].chat, s.joins[0].where_) = (Some("c1".into()), "chat c1".into());
                 (s.people.friends, s.people.teammates) = (friends, mates);
                 w.refresh();
@@ -1910,7 +1927,7 @@ mod tests {
         assert!(standing("", &[], &[Person { key: String::new(), ..mate.clone() }]).1, "no key is no one's");
         assert_eq!(standing(&mate.key, &[Person { name: "Al".into(), ..mate.clone() }], std::slice::from_ref(&mate)).0, "Your friend Al");
         let inv = Invitation { chat_id: "c1".into(), title: "focus room".into(), by_name: "Anyone".into(), by_key: mate.key.clone(), expires_at: 0, at: None };
-        // Contract change (walk Dec 1): the row's line is neutral; the teammate's standing shows as the filled Accept.
+        // Contract change: the row's line is neutral; the teammate's standing shows as the filled Accept.
         assert_eq!(invitation_words(&inv).1, "Room invitation");
         assert!(known(&inv.by_key, &[], std::slice::from_ref(&mate)));
     }
@@ -1924,7 +1941,7 @@ mod tests {
         assert!(vcx.debug_bounds("join-0").is_none() && vcx.debug_bounds("inv-0").is_none());
     }
 
-    /// Contract change (walk Dec 1, item 1: "Create a code" and Add friend were two doors to one thing): the Friends
+    /// Contract change: the Friends
     /// header holds one 28 px Add friend pill (48 px header), and its sheet holds both ways in. You type their name
     /// or code, or you share a code of yours, which says in words what it does and how long it lasts. Auto-accept goes
     /// with the code.
@@ -2002,9 +2019,9 @@ mod tests {
             vcx.simulate_click(gpui::point(b.left() + gpui::px(4.), b.top() + gpui::px(4.)), gpui::Modifiers::none());
             vcx.run_until_parked();
         };
-        // Walk Dec 1: the relay waits behind Advanced.
+        // the relay waits behind Advanced.
         assert!(vcx.debug_bounds("relay-save").is_none(), "the relay is closed until Advanced opens it");
-        // A disclosure, not a heading (coordinator's audit of #16): its chevron points right, then down once open.
+        // A disclosure, not a heading: its chevron points right, then down once open.
         assert!(vcx.debug_bounds("people-advanced-chevron:right").is_some(), "closed: the chevron points right");
         click(vcx, "people-advanced");
         assert!(vcx.debug_bounds("people-advanced-chevron:down").is_some(), "open: the chevron points down");

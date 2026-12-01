@@ -859,7 +859,7 @@ impl SidebarModel {
     /// there, even if you don't have any open at the moment").
     pub fn shows(&self, b: Option<usize>) -> bool {
         match b {
-            // People always (walk Dec 1, 01.png: adding a friend was "only from search"): its + is Add friend.
+            // People always: its + is Add friend.
             None => true,
             Some(si) => self.sections.get(si).is_some_and(|s| s.title.as_ref() == THREADS || s.channels.iter().any(|c| !c.settled() && !self.is_pinned(&c.route()))),
         }
@@ -1098,7 +1098,7 @@ pub fn figures_w(words: &str, window: &Window) -> f32 {
     f32::from(shaped.width) / nova_kit::units::zoom()
 }
 
-/// A request waiting for the person's yes (walk Dec 1, b/09: "1 needs you" should showcase what waits): a friend
+/// A request waiting for the person's yes: a friend
 /// request or an invitation into a chat, answered in the inbox the needs-you line opens. The app lists them
 /// ([`set_requests`]) and answers them ([`on_answer`]); the shell only draws them.
 #[derive(Clone, Debug, PartialEq)]
@@ -1109,8 +1109,10 @@ pub struct Request {
     pub fill: u32,
     /// The whole ask ("Ana Kim wants to be your friend").
     pub text: SharedString,
-    /// One quiet line under it (whose key asks).
+    /// One quiet line under it (how it reached you).
     pub line: SharedString,
+    /// A room invitation: it leads with the room's small icon, as People's row does, not the inviter's disc.
+    pub room: bool,
 }
 
 /// What waits for the person's yes now, as the app last listed it.
@@ -1317,14 +1319,20 @@ fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, win
             .min_w_0()
             .flex()
             .flex_col()
-            .child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }))
+            // A long name ends in an ellipsis on the second line, so the answers keep their place.
+            .child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().line_clamp(2).text_ellipsis().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }))
             .child(label(a.line.clone(), SUBLINE, t.text2).whitespace_nowrap().text_ellipsis());
         // The ask reads whole on its two lines; its answers sit on a strip under them, Accept at the right edge.
         let head = div()
             .flex()
             .items_start()
             .gap(u(10.))
-            .child(div().flex_none().child(nova_kit::marks::person_disc(a.initials.clone(), a.fill, 28., SharedString::from(format!("sb-inbox-{i}-face")))))
+            .child(div().flex_none().child(if a.room {
+                let sel = format!("sb-inbox-{i}-room");
+                div().debug_selector(move || sel).size(u(28.)).rounded_full().bg(t.fill).flex().items_center().justify_center().child(icon("hashtag", 16., t.text2))
+            } else {
+                nova_kit::marks::person_disc(a.initials.clone(), a.fill, 28., SharedString::from(format!("sb-inbox-{i}-face")))
+            }))
             .child(words);
         let strip = div().pt(u(8.)).flex().justify_end().gap(u(6.)).child(pill("no", "Decline", false, Box::new(answer(false)))).child(pill("yes", "Accept", true, Box::new(answer(true))));
         list = list.child(div().debug_selector({ let s = format!("sb-inbox-{i}"); move || s.clone() }).px(u(8.)).py(u(8.)).flex().flex_col().child(head).child(strip));

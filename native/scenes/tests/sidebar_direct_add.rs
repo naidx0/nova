@@ -2,7 +2,7 @@
 //! hover and same thing for palettes [Pilots] as well"; the coordinator's call with it: People's + is "Invite" when an
 //! invite flow exists): the People head's + is one action, Invite, which opens Settings > People (the invite and code
 //! flow) with no menu. It was a menu of three; New message is New, and Add an agent is the Pilots head's +.
-//! Contract changed Dec 1 (walk, 01.png: adding a friend was "only from search"): the one action is Add friend, its
+//! Contract changed Dec 1: the one action is Add friend, its
 //! sheet straight over the page, with no Customize sheet to go through.
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
