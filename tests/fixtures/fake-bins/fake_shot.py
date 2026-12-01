@@ -39,6 +39,9 @@ def ask(prompt):
 # What an agent does about an ask, first match on the ask's first line: (pattern, steps, verdict, what it did, outputs,
 # next step). A step is (kind, path or command, detail): "read" with a line of the file, "run" with the command's output,
 # "edit" with the (old, new) text, where an empty old text is a new file. Paths are relative to the session's folder.
+# A turn that edits ends on the project's tests, as an agent's does: Nova asks a run that edited and never ran them to
+# run them (core runs.rs CHECK_GATE), and that second turn's answer would stand in the shot instead of this one.
+_TESTS = ("run", "npm test", "42 passed")
 _TURNS = [
     # "approve" is the word every fake asks permission on (to run `git fetch`); `decided` is what it says afterwards.
     (r"\bapprove", [], "I'll fetch the latest from origin first.", "", [], ""),
@@ -47,20 +50,20 @@ _TURNS = [
     (r"^you edited files after your last test or build run", [("run", "npm test", "42 passed")],
      "The tests pass after that change.", "", [], ""),
     (r"header|sticky|scroll|navbar",
-     [("read", "src/components/Header.css", ".header { position: relative; }"),
-      ("edit", "src/components/Header.css", ("  position: relative;", "  position: sticky;\n  top: 0;\n  background: var(--surface);"))],
+     [("edit", "src/components/Header.css", ("  position: relative;", "  position: sticky;\n  top: 0;\n  background: var(--surface);")),
+      _TESTS],
      "Header now stays put on scroll.", "made the header sticky and gave it a background so text does not show through.",
-     ["src/components/Header.css"], "check it on a phone-width window."),
+     ["src/components/Header.css", "`npm test`"], "check it on a phone-width window."),
     (r"\btests?\b|failing|flaky|\bci\b",
-     [("run", "npm test", "41 passed, 1 failed"),
-      ("edit", "src/lib/dates.test.ts", ('expect(day(now)).toBe("Mon");', 'expect(day(now, "UTC")).toBe("Mon");'))],
+     [("edit", "src/lib/dates.test.ts", ('expect(day(now)).toBe("Mon");', 'expect(day(now, "UTC")).toBe("Mon");')),
+      _TESTS],
      "All 42 tests pass now.", "the date test read the local time zone; it now pins UTC.",
      ["src/lib/dates.test.ts", "`npm test`"], ""),
     (r"fix|bug|broken|error|crash|doesn.t work|not working",
-     [("read", "src/auth/session.ts", "export async function signIn(next: string) {"),
-      ("edit", "src/auth/session.ts", ("  redirect(next);\n  await save(session);", "  await save(session);\n  redirect(next);"))],
+     [("edit", "src/auth/session.ts", ("  redirect(next);\n  await save(session);", "  await save(session);\n  redirect(next);")),
+      _TESTS],
      "Fixed: sign-in no longer loops.", "the redirect ran before the session was saved; it now waits for the save.",
-     ["src/auth/session.ts"], "sign out and back in once to confirm."),
+     ["src/auth/session.ts", "`npm test`"], "sign out and back in once to confirm."),
     (r"review|audit|look at|look over|check\b",
      [("run", "git diff --stat main", " 4 files changed, 86 insertions(+), 12 deletions(-)"),
       ("read", "src/sync/retry.ts", "export async function retry<T>(job: () => Promise<T>, tries = 5) {")],
@@ -72,8 +75,8 @@ _TURNS = [
     (r"plan|idea|brainstorm|think about|options", [],
      "Here's a plan: ship the import first, then the sync, then the polish.", "", [], ""),
     (r"add|build|create|make|write|implement|set up",
-     [("read", "src/settings/Toggle.tsx", "export function Toggle({ on, onChange }: Props) {"),
-      ("edit", "src/settings/Export.tsx", ("", "export function Export() {\n  return <Toggle on={on} onChange={save} />;\n}"))],
+     [("edit", "src/settings/Export.tsx", ("", "export function Export() {\n  return <Toggle on={on} onChange={save} />;\n}")),
+      _TESTS],
      "Added, with a test.", "built it behind the existing settings toggle.",
      ["src/settings/Export.tsx", "`npm test`"], "try it from Settings."),
 ]
