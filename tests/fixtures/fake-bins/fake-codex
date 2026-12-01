@@ -16,6 +16,7 @@ output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set,
 that removes stale.txt and removes it only on a yes."""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_shot
 a = sys.argv[1:]
 def model_arg():
     for i, x in enumerate(a):
@@ -46,6 +47,8 @@ def reply_to(prompt):
     """The turn's reply, the same in `exec` and app-server modes: the echo, or a rule's answer below."""
     # The echo must not carry the prompt's own marker examples (core groupchat::REACT_HOW): a reply with a marker in it is a reaction.
     said = f"codex_home={os.environ.get('CODEX_HOME','')} got: {prompt}".replace("[[react:", "[ react:")
+    # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the answer an agent would give, never the echo.
+    if fake_shot.on(): said = fake_shot.turn(prompt)[1]
     # A Pilot may react instead of answering (core groupchat::REACT_HOW defines the marker): a line that says
     # "just react" as the conversation's last line (the line before the prompt's closing one) gets only the marker back.
     lines = [l for l in prompt.splitlines() if l.strip()]
@@ -220,7 +223,30 @@ for line in sys.stdin:
             out({"id": i, "result": {"turn": {"id": turn, "status": "inProgress"}}})
             continue
         out({"id": i, "result": {"turn": {"id": turn, "status": "inProgress"}}})
-        note("item/agentMessage/delta", {"delta": reply_to(text)})
+        if fake_shot.on():
+            # A shot turn: its steps first, as Codex reports its own work (a command it ran, a patch it made; nothing is
+            # run), and the context its last model call filled (41,000 of a 272,000 window unless FAKE_CONTEXT_TOKENS says).
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            for k, (kind, what, detail) in enumerate(fake_shot.turn(text)[0]):
+                if kind == "edit":
+                    change = {"path": what, "kind": {"type": "update" if detail[0] else "add"},
+                              "diff": "@@ -1 +1 @@\n" + "".join(f"-{l}\n" for l in detail[0].splitlines()) + "".join(f"+{l}\n" for l in detail[1].splitlines())}
+                    item = {"type": "fileChange", "id": f"shot_{k}", "changes": [change]}
+                    note("item/started", dict(ids, item=dict(item, status="inProgress")))
+                    note("item/completed", dict(ids, item=dict(item, status="completed")))
+                else:
+                    cmd = {"type": "commandExecution", "id": f"shot_{k}", "command": what if kind == "run" else f"sed -n '1,80p' {what}", "cwd": start.get("cwd") or ".",
+                           "processId": None, "status": "inProgress", "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
+                    note("item/started", dict(ids, item=cmd))
+                    note("item/completed", dict(ids, item=dict(cmd, status="completed", aggregatedOutput=detail, exitCode=0, durationMs=40)))
+            used = fake_shot.context(41000)
+            last = {"totalTokens": used + 320, "inputTokens": used, "cachedInputTokens": used - 1800, "outputTokens": 320, "reasoningOutputTokens": 96}
+            note("thread/tokenUsage/updated", dict(ids, tokenUsage={"total": last, "last": last, "modelContextWindow": 272000}))
+            # The hooks below act on the person's own words only, never on a word of the prompt Nova built.
+            _reply = reply_to(text); text = fake_shot.ask(text)
+            note("item/agentMessage/delta", {"delta": _reply})
+        else:
+            note("item/agentMessage/delta", {"delta": reply_to(text)})
         log_turn(f"{p.get('threadId', 'thr')}-{os.getpid()}", start.get("cwd") or os.getcwd())
         if "limits" in text:
             note("account/rateLimits/updated", {"rateLimits": rate_limits(62)})
@@ -359,7 +385,7 @@ for line in sys.stdin:
         if "approve" in text:
             out({"id": 100, "method": "item/commandExecution/requestApproval", "params": {"threadId": p["threadId"], "turnId": turn, "itemId": "c1", "command": "git fetch"}})
             r = json.loads(sys.stdin.readline())
-            note("item/agentMessage/delta", {"delta": " decision=" + r["result"]["decision"]})
+            note("item/agentMessage/delta", {"delta": fake_shot.decided(r["result"]["decision"].startswith("accept")) if fake_shot.on() else " decision=" + r["result"]["decision"]})
         if "change files" in text:  # a patch touching two files: started, asked about, then completed
             item = {"type": "fileChange", "id": "f1", "changes": [
                 {"path": "src/a.rs", "kind": {"type": "update"}, "diff": "@@ -1,2 +1,2 @@\n keep\n-old a\n+new a\n"},

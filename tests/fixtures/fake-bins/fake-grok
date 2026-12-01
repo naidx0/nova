@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Fake `grok --output-format plain` (headless): the prompt comes on stdin, never on the command line, so a
 multi-line prompt survives a Windows `.cmd` shim (cmd splits arguments at newlines). Answers in plain text:
-"grok got: <prompt>". Exits 2 when a `-p` argument is passed."""
-import sys
+"grok got: <prompt>". Exits 2 when a `-p` argument is passed. FAKE_SHOT (shots of the real app,
+tests/fixtures/README.md): the answer an agent would give, never the echo."""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_shot
 a = sys.argv[1:]
 if a[:1] == ["--version"]:
     print("Grok 1.0.0")
@@ -14,4 +17,7 @@ if a[:2] != ["--output-format", "plain"]:
     sys.stderr.write("fake-grok: unexpected argv %r\n" % a)
     sys.exit(2)
 p = sys.stdin.buffer.read()
+if fake_shot.on():
+    sys.stdout.buffer.write(fake_shot.turn(p.decode("utf-8", "replace"))[1].encode("utf-8") + b"\n")
+    sys.exit(0)
 sys.stdout.buffer.write(b"grok got: " + p + b"\n")

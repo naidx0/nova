@@ -32,6 +32,7 @@ if os.environ.get("FAKE_TOKEN_PROBE"):  # written whole, then renamed into place
     with open(_probe + ".tmp", "w") as _f: _f.write(str(any(k.lower() == "seq_run_token" for k in os.environ)))
     os.replace(_probe + ".tmp", _probe)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_shot
 def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def chunk(sid, text): out({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
 def update(sid, u): out({"method": "session/update", "params": {"sessionId": sid, "update": u}})
@@ -96,7 +97,18 @@ while True:
         if os.environ.get("FAKE_ACP_QUOTA_TEXT"):
             chunk(sid, "\n\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h38m55s.\n")
             out({"id": i, "result": {"stopReason": "end_turn"}}); continue
-        chunk(sid, f"home={os.environ.get('HOME','')} got: {text}")
+        if fake_shot.on():
+            # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo:
+            # its steps as tool calls that end completed (nothing is run), then its answer. The hooks below then act
+            # on the person's own words only, never on a word of the prompt Nova built.
+            _steps, _answer = fake_shot.turn(text)
+            for _k, (_kind, _what, _detail) in enumerate(_steps):
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"shot-{_k}", "title": ("Read " if _kind == "read" else "Edit " if _kind == "edit" else "") + _what,
+                             "kind": {"read": "read", "edit": "edit", "run": "execute"}[_kind], "status": "in_progress"})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": f"shot-{_k}", "status": "completed"})
+            chunk(sid, _answer); text = fake_shot.ask(text)
+        else:
+            chunk(sid, f"home={os.environ.get('HOME','')} got: {text}")
         if os.environ.get("FAKE_ACP_CRASH"):  # the agent dies mid-turn after its partial reply: no answer, a non-zero exit
             if os.environ.get("FAKE_ACP_CRASH_STDERR"):
                 sys.stderr.write(os.environ["FAKE_ACP_CRASH_STDERR"] + "\n"); sys.stderr.flush()
@@ -197,7 +209,7 @@ while True:
                 r = read()
                 if r.get("id") == 900 and "method" not in r: break
                 pending.append(r)
-            o = r["result"]["outcome"]; chunk(sid, " outcome=" + o.get("optionId", o.get("outcome", "")))
+            o = r["result"]["outcome"]; chunk(sid, fake_shot.decided(o.get("optionId") == "allow") if fake_shot.on() else " outcome=" + o.get("optionId", o.get("outcome", "")))
             if (r["result"].get("_meta") or {}).get("reason"): chunk(sid, " reason=" + r["result"]["_meta"]["reason"])  # #1243
         # "perm-titled": a call whose raw input carries its own "title" field (a document title, not the call's name):
         # the ask must never read it as what the call is.

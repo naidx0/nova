@@ -4,6 +4,8 @@ get_state, get_available_models, prompt, abort, fork and extension_ui_response. 
 text deltas, a usage-bearing message_end and agent_settled. `hold` stays open until abort,
 `crash` exits mid-turn, `rpc-error` rejects the command, and `fail` emits a protocol error."""
 import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_shot
 
 argv = sys.argv[1:]
 if os.environ.get("FAKE_ARG_CAPTURE"):
@@ -59,13 +61,25 @@ def stream_prompt(message):
     if "think" in message:
         event({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "contentIndex": 0, "delta": "thinking about it"}})
     text = "pi got: " + message
+    used = 21
+    if fake_shot.on():
+        # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo: its
+        # steps as tool runs that end completed (nothing is run), its answer, and a believable context (18,000 tokens).
+        steps, text = fake_shot.turn(message)
+        used = fake_shot.context(18000)
+        for k, (kind, what, detail) in enumerate(steps):
+            tool = {"toolCallId": f"shot-{k}", "toolName": {"read": "read", "edit": "edit", "run": "bash"}[kind],
+                    "title": {"read": "Read file", "edit": "Edit file", "run": "Run command"}[kind]}
+            event(dict({"type": "tool_execution_start", "args": {"command": what} if kind == "run" else {"path": what}}, **tool))
+            event(dict({"type": "tool_execution_end", "status": "completed", "exitCode": 0, "durationMs": 40}, **tool))
+        message = fake_shot.ask(message)
     cut = max(1, len(text) // 2)
     event({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": text[:cut]}})
     event({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": text[cut:]}})
     if "tool" in message:
         event({"type": "tool_execution_start", "toolCallId": "tool-1", "toolName": "bash", "title": "Run command", "args": {"command": "echo pi"}})
         event({"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": "bash", "title": "Run command", "status": "completed", "exitCode": 0, "durationMs": 3})
-    event({"type": "message_end", "message": {"role": "assistant", "provider": "fake", "model": "fake-model", "usage": {"input": 11, "output": 7, "cacheRead": 2, "cacheWrite": 1, "reasoning": 3, "totalTokens": 21, "contextWindow": 200000}}})
+    event({"type": "message_end", "message": {"role": "assistant", "provider": "fake", "model": "fake-model", "usage": {"input": 11, "output": 7, "cacheRead": 2, "cacheWrite": 1, "reasoning": 3, "totalTokens": used, "contextWindow": 200000}}})
     event({"type": "agent_end"})
     event({"type": "agent_settled"})
 
