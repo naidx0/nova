@@ -1948,10 +1948,21 @@ pub trait MemberRunner {
     }
 }
 
-/// Whether a member's run in thread `id` is kept in that thread as it goes: a coding thread or the person's own chat,
-/// where a run's work stays inline (a room keeps it in the Pilot's own chat, [`MemberRunner::own_chat`]).
+/// Whether a member's run in thread `id` is kept in that thread as it goes: only a coding thread (a chat in a project
+/// folder), where a run's work stays inline. A room keeps it in the Pilot's own chat ([`MemberRunner::own_chat`]). A
+/// reply thread on a room's post (under the room, with no worktree of its own) is the room's, and a chat with no
+/// folder has no work to fold: both keep the reply alone, so a reaction is a pill and never a kept row.
 pub fn keeps_run_inline(s: &Store, id: i64) -> bool {
-    s.thread(id).ok().flatten().is_some() && !routes_code(s, id, false)
+    let Some(t) = s.thread(id).ok().flatten() else {
+        return false;
+    };
+    let folder = t.project.as_deref().is_some_and(|p| !p.trim().is_empty());
+    let under_room = t
+        .parent_id
+        .and_then(|p| s.thread(p).ok().flatten())
+        .is_some_and(|p| is_room(&p.kind));
+    let reply = under_room && t.worktree.is_none();
+    t.kind == "chat" && folder && !reply && !routes_code(s, id, false)
 }
 
 /// Where a member's run that the runner keeps in `thread_id` itself starts: the thread's newest message before it.
@@ -2953,6 +2964,64 @@ mod tests {
             "a side thread of the agent's own"
         );
         assert!(!routes_code(&s, 9999, true), "no thread");
+    }
+
+    /// A member's run is kept in the thread it answers in only in a coding thread, where the thread folds it into the
+    /// reply's work. A channel's reply thread and a chat with no folder keep the reply alone: there a kept run stored
+    /// the reply as a streamed row, so the reply thread had no post and a reaction read back as a message.
+    #[test]
+    fn only_a_coding_thread_keeps_a_member_run_inline() {
+        let s = Store::memory_db().unwrap();
+        let repo = Some("/tmp/repo");
+        let channel = s
+            .create_thread_as("launch", "claude", None, "project", repo)
+            .unwrap();
+        let reply = s
+            .create_thread_as("A quick question", "claude", Some(channel), "chat", repo)
+            .unwrap();
+        let started = s
+            .create_thread_as("Pricing page", "claude", Some(channel), "chat", repo)
+            .unwrap();
+        s.set_thread_worktree(started, Some(("/tmp/wt/pricing", "/tmp/repo")))
+            .unwrap();
+        let member = s
+            .create_thread_as("Lead", "claude", Some(channel), "member", repo)
+            .unwrap();
+        let exchange = s
+            .create_thread_as("Lead to Scout", "claude", Some(channel), "handoff", None)
+            .unwrap();
+        let own = s
+            .create_thread_as("Lead", "claude", None, "chat", repo)
+            .unwrap();
+        s.set_kv(&crate::teammates::dm_thread_key(own), "lead")
+            .unwrap();
+        let coding = s
+            .create_thread_as("Fix login", "claude", None, "chat", repo)
+            .unwrap();
+        let side = s
+            .create_thread_as("Fix login", "claude", Some(own), "chat", repo)
+            .unwrap();
+        let mine = s
+            .create_thread_as("Hello", "claude", None, "chat", None)
+            .unwrap();
+        for (t, what) in [
+            (coding, "a coding thread"),
+            (side, "a delegated coding thread"),
+            (started, "a coding thread a channel started"),
+        ] {
+            assert!(keeps_run_inline(&s, t), "{what}");
+        }
+        for (t, what) in [
+            (reply, "a channel's reply thread"),
+            (mine, "a chat with no folder"),
+            (channel, "a channel"),
+            (member, "a group member"),
+            (exchange, "an exchange"),
+            (own, "a Pilot's own chat"),
+            (9999, "no thread"),
+        ] {
+            assert!(!keeps_run_inline(&s, t), "{what}");
+        }
     }
 
     /// T59: only an asked plan plans; a plain mention of a coding agent does not.
