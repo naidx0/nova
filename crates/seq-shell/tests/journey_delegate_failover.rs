@@ -40,7 +40,8 @@ fn fake(dir: &Path, name: &str, env: &[(&str, String)]) -> PathBuf {
     let path = dir.join(name);
     let mut body = String::from("#!/bin/sh\n");
     for (k, v) in env {
-        body.push_str(&format!("export {k}='{v}'\n"));
+        // Single-quoted for sh, a quote in the value closed and reopened ("You've hit your weekly limit").
+        body.push_str(&format!("export {k}='{}'\n", v.replace('\'', "'\\''")));
     }
     body.push_str(&format!("exec python3 '{}' \"$@\"\n", bin(name).display()));
     std::fs::write(&path, body).unwrap();
