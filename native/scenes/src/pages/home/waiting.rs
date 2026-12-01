@@ -437,7 +437,7 @@ fn on_act(item: SharedString, action: SharedString, placed: Entity<Placed>, deci
 fn answer(item: &str, action: &str, window: &mut Window, cx: &mut App) {
     #[cfg(test)]
     rv861::ANSWERED.with(|c| c.set(c.get() + 1));
-    if let Some(b) = super::backend::back(cx).filter(|_| cx.global::<HomeState>().real) {
+    if let Some(b) = super::backend::back(cx).filter(|_| cx.try_global::<HomeState>().is_some_and(|s| s.real)) {
         return super::real::act(&b, item, action, window, cx);
     }
     let mut to = None;

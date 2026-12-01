@@ -3591,3 +3591,25 @@ fn a_library_doc_is_sent_to_a_pilots_dm(cx: &mut TestAppContext) {
         "the doc arrived as a copy"
     );
 }
+
+/// Max, Dec 1 2026: Nova 0.2.1 crashed on Windows with "no state of type nova_scenes::pages::home::HomeState exists"
+/// (crash.log, vendor gpui app.rs). The usage corner (Use on an account, its refresh) and every finished limits probe
+/// read the plans again into Home's state, which exists only once Home has been opened. Before that there is nothing to
+/// write: Home reads the plans itself when it opens.
+#[gpui::test]
+fn reading_the_plans_again_before_home_ever_opened_does_not_crash(cx: &mut TestAppContext) {
+    let (_api, _b) = boot("home-plans-before-home", cx);
+    cx.update(nova_kit::theme::init);
+    let (_view, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::NewThread, nova_shell::Chrome::Mac));
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| cx.has_global::<HomeState>()), "control: Home has not been opened");
+    vcx.update(|_, cx| real::plans_changed(cx));
+    vcx.run_until_parked();
+    let bus = vcx.update(|_, cx| nova_data::bus(cx)).expect("the app's events");
+    bus.update(vcx, |_, cx| cx.emit(nova_data::AppEvent { topic: "usage://limits".into(), payload: json!({ "probed": 1 }) }));
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| cx.has_global::<HomeState>()), "nothing made a stand-in Home state either");
+    // Home opens afterwards on the store's own data, plans included.
+    let s = vcx.update(|_, cx| state(cx));
+    assert!(s.real, "Home, opened later, reads the person's store");
+}
