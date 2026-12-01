@@ -3839,12 +3839,15 @@ mod tests {
     fn claude_asking_for_its_code_reaches_the_row_and_the_first_run_bar(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
         let dir = nova_data::testing::TestDir::new(format!("{}-code-{}", module_path!(), std::process::id()));
-        let program = dir.path().join("fake-claude");
+        // The fake is the script; on Windows its `.cmd` wrapper is what runs, and it calls the script beside it, so both go.
+        let bins = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins");
+        std::fs::copy(bins.join("fake-claude"), dir.path().join("fake-claude")).expect("install the fake Claude");
+        let program = dir.path().join(if cfg!(windows) { "fake-claude.cmd" } else { "fake-claude" });
+        if cfg!(windows) {
+            std::fs::copy(bins.join("fake-claude.cmd"), &program).expect("and its Windows wrapper");
+        }
         let detected = vec![nova_data::sequence_core::detect::DetectedCli { kind: "claude".into(), name: "Claude Code".into(), path: program.clone() }];
         let booted = nova_data::testing::boot_with_clis("providers-claude-code", detected);
-        let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins/fake-claude")
-        .with_extension(if cfg!(windows) { "cmd" } else { "" });
-        std::fs::copy(fixture, &program).expect("install the fake Claude");
         std::env::set_var("FAKE_LOGIN_CODE", "pasted-code-1");
         cx.update(|cx| {
             nova_kit::init(cx);

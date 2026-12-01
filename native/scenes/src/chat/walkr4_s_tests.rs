@@ -140,7 +140,7 @@ fn a_coding_threads_details_edit_its_name_model_and_project(cx: &mut TestAppCont
     vcx.simulate_click(p, Modifiers::none());
     settle(vcx);
     assert!(vcx.debug_bounds("details-thread-name-field").is_some(), "the name becomes a field");
-    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
     vcx.simulate_input("Checkout form");
     vcx.simulate_keystrokes("enter");
     settle(vcx);

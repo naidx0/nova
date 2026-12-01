@@ -1102,7 +1102,7 @@ mod tests {
         click(vcx, "first-next:on");
         assert!(vcx.debug_bounds("first-name").is_some(), "the step asks for a name in its field");
         click(vcx, "first-name");
-        vcx.simulate_keystrokes("cmd-a");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         vcx.simulate_input(TYPED);
         assert_ne!(super::super::settings::get_in(&dir, "me.name").as_deref(), Some(TYPED), "control: nothing saved before the action");
         click(vcx, "first-next:on");
@@ -1321,7 +1321,13 @@ mod tests {
         assert!(vcx.debug_bounds("first-chrome:waiting").is_some() && vcx.debug_bounds("first-chrome-spinner").is_some(), "the attach waits: a spinner");
         assert!(vcx.debug_bounds("first-chrome-connect").is_none(), "and no second Connect");
         let allow = browser::waiting(&chrome("yours", true, false).yours.unwrap());
-        assert_eq!((off.as_str(), allow.as_str()), ("Turn on remote debugging in Chrome, then click Allow", "Click Allow in Chrome"), "what Chrome needs, in the fewest words");
+        // Off macOS the step names the page that holds the switch (browser::waiting; its own test holds both lines).
+        let turn_on = if cfg!(target_os = "macos") {
+            "Turn on remote debugging in Chrome, then click Allow"
+        } else {
+            "Paste chrome://inspect/#remote-debugging in Chrome, turn it on, then click Allow"
+        };
+        assert_eq!((off.as_str(), allow.as_str()), (turn_on, "Click Allow in Chrome"), "what Chrome needs, in the fewest words");
         set(vcx, Attaching::default());
         assert!(vcx.debug_bounds("first-chrome:off").is_some(), "control: back to Connect");
         click(vcx, "first-chrome-connect");
@@ -1512,7 +1518,7 @@ mod tests {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         vcx.run_until_parked();
         click(vcx, "first-name");
-        vcx.simulate_keystrokes("cmd-a backspace enter");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace enter" } else { "ctrl-a backspace enter" });
         vcx.run_until_parked();
         assert_eq!(now(&api).at, Some(Step::You), "no name: Enter in the name field stays");
         vcx.simulate_input("Rin Okafor");
