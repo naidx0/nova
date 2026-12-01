@@ -470,7 +470,7 @@ fn repo_commands_answers_under_2kb() {
         s.len()
     );
     assert!(s.contains("cargo test --workspace"), "{s}");
-    assert!(s.contains("verify.mjs touched"), "{s}");
+    assert!(s.contains("cargo nextest run --workspace"), "{s}");
 }
 
 #[test]

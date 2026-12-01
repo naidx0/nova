@@ -1,21 +1,17 @@
 {
   "setup": "sh scripts/setup-dev.sh",
+  "ci": {
+    "fmt": "cargo fmt --all -- --check",
+    "clippy": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "scripts": "node --test 'scripts/*.test.mjs'",
+    "rust": "cargo nextest run --workspace --locked",
+    "native_build": "cargo build --locked --manifest-path native/Cargo.toml",
+    "native_test": "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace",
+    "bundle": "python3 native/tools/bundle_macos_test.py"
+  },
   "build": {
     "seqd": "cargo build --release -p sequence-daemon",
-    "app": "cargo build --release --manifest-path native/Cargo.toml -p sequence"
-  },
-  "test": {
-    "one_package": "node scripts/verify.mjs test <package> [names]",
-    "workspace": "cargo test --workspace",
-    "guards": "crates/seq-guards/tests/tos_lint.rs"
-  },
-  "gate": {
-    "touched": "node scripts/verify.mjs touched --base \"$(git merge-base HEAD origin/main)\" --defer-big",
-    "preflight": "node scripts/verify.mjs preflight --base \"$(git merge-base HEAD origin/main)\"",
-    "slot": "node scripts/verify.mjs slot -- <cmd>"
-  },
-  "footprint": {
-    "seqd": "node scripts/check-footprint.mjs",
-    "app": "node scripts/check-footprint.mjs --app"
+    "app": "cargo run --manifest-path native/Cargo.toml -p sequence",
+    "workspace_tests": "cargo test --workspace"
   }
 }
