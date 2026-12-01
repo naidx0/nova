@@ -458,12 +458,27 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             latest: None,
         })
         .collect();
+    let mut friend_unread: HashMap<String, Option<u32>> = HashMap::new();
     // Peer chats this machine is in (the peer node's store): they open the peer thread, `peer:<chat>`.
     // Each with the messages past the person's last read (1236).
     let peer_chats: Vec<Channel> = api
         .live
         .get()
-        .and_then(|l| l.peers.get().cloned().map(|p| nova_data::peers::chats_with_unread(api, &l.data, &p)))
+        .and_then(|l| l.peers.get().cloned().map(|p| (nova_data::peers::chats_with_unread(api, &l.data, &p), p)))
+        .map(|(chats, p)| {
+            // Walk Dec 1 (02, 07, 08.png): the chat that is only you and a friend lives with that friend, on their
+            // People row (its unread count too), never again as a thread named after them.
+            chats
+                .into_iter()
+                .filter(|(c, unread)| match nova_data::peers::dm_partner(&p, c).filter(|k| friends.iter().any(|f| &f.key == k)) {
+                    Some(k) => {
+                        friend_unread.insert(k, *unread);
+                        false
+                    }
+                    None => true,
+                })
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default()
         .into_iter()
         .map(|(c, unread)| Channel { key: crate::chat::peer::key_of(&c.chat_id).into(), name: c.title.into(), live: c.link == "online", unread, kind: Kind::Chat, ..Default::default() })
@@ -504,7 +519,10 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         .collect();
     drop(ui_guard);
     // 1239: one row per friend while the peer node runs, under the Pilots and above the groups.
-    direct.extend(friends.into_iter().map(person_row));
+    direct.extend(friends.into_iter().map(|f| {
+        let unread = friend_unread.get(&f.key).copied().flatten();
+        Dm { unread, ..person_row(f) }
+    }));
     direct.extend(group_rows);
     SidebarModel {
         workspace: name,

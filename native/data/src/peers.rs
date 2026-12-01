@@ -958,16 +958,30 @@ pub fn friends(p: &Peers) -> Vec<Friend> {
 /// The chat that is only this machine's person and the one whose machine key is `key` (1239), if one is kept.
 pub fn one_to_one(data_dir: &Path, p: &Peers, key: &str) -> Option<String> {
     let path = data_dir.join("peers").join("peers.db");
-    let rows = path.is_file().then(|| PeerDb::open(&path).and_then(|db| db.chats()).ok()).flatten()?;
-    rows.into_iter().map(|r| r.chat_id).find(|id| {
-        let people: Vec<Member> = member_rows(p, id).into_iter().filter(|m| m.kind == "person").collect();
-        if people.len() == 2 {
-            return people.iter().any(|m| m.me) && people.iter().any(|m| !m.me && !key.is_empty() && m.key == key);
+    let db = path.is_file().then(|| PeerDb::open(&path).ok()).flatten()?;
+    chat_rows(&db, p).into_iter().find(|c| !key.is_empty() && dm_partner(p, c).as_deref() == Some(key)).map(|c| c.chat_id)
+}
+
+/// The friend a chat is the direct chat with (1239, walk Dec 1), by machine key: a chat of only you and one other person
+/// (two people with you one of them, or one started here with only them invited) that is named after one of you (the whole name or the
+/// first word), as Message names it. Any other chat, a two-person channel with a name of its own included, has none.
+pub fn dm_partner(p: &Peers, chat: &Chat) -> Option<String> {
+    let people: Vec<Member> = member_rows(p, &chat.chat_id).into_iter().filter(|m| m.kind == "person").collect();
+    let (me, (key, name)) = match people.as_slice() {
+        [a, b] if a.me != b.me => {
+            let (me, them) = if a.me { (a, b) } else { (b, a) };
+            (me.name.clone(), (them.key.clone(), them.name.clone()))
         }
-        // Started here and not answered yet: this person alone, with only them invited.
-        let waiting = invited(p, id);
-        people.len() == 1 && people[0].me && waiting.len() == 1 && !key.is_empty() && waiting[0].key == key
-    })
+        [a] if a.me => match invited(p, &chat.chat_id).as_slice() {
+            [one] => (a.name.clone(), (one.key.clone(), one.name.clone())),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    // Named after one of you: the whole name, or its first word ("Bo" for Bo Lane).
+    let title = chat.title.trim();
+    let named = |n: &str| !title.is_empty() && (title == n.trim() || n.split_whitespace().next() == Some(title));
+    (!key.is_empty() && (named(&name) || named(&me))).then_some(key)
 }
 
 fn seen_key(chat_id: &str) -> String {

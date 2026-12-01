@@ -1178,12 +1178,20 @@ fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
     };
     let (api, ws) = (r.api.clone(), r.lists.workspaces.first().map(|w| w.id.to_string()));
     let Some(ws) = ws else { return nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Make a workspace first".to_string()), cx) };
+    // Personal is never shared (the core refuses it): say so, and offer what brings a person in, Add friend.
+    if api.store.lock().ok().and_then(|s| s.workspace(&ws).ok().flatten()).is_some_and(|w| w.personal) {
+        let toast = nova_kit::overlays::Toast::info(PERSONAL_INVITE).action(super::people::ADD_FRIEND, Some("plus"), |w, cx| super::people::add_friend(w, cx));
+        return nova_kit::overlays::toast(toast, cx);
+    }
     match api.workspace_link_create(ws, "me".into(), Some(1), None) {
         Ok(l) => copy(l["url"].as_str().unwrap_or_default(), "Invite link copied", cx),
         Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error(e), cx),
     }
     w.refresh();
 }
+
+/// Invite on Personal: why there is no link, and what to do instead (its toast's action is Add friend).
+pub const PERSONAL_INVITE: &str = "Personal is just yours, so it has no invite link. Add a friend to message them or bring them into a chat.";
 
 /// The Members search field's key.
 pub const MEMBER_SEARCH: &str = "members";
@@ -1282,6 +1290,33 @@ mod tests {
     fn the_sign_in_line_is_what_it_adds() {
         assert!(!SIGN_IN_NOTE.starts_with("Optional"), "{SIGN_IN_NOTE}");
         assert!(SIGN_IN_NOTE.starts_with("Sign in to"), "{SIGN_IN_NOTE}");
+    }
+
+    /// Walk Dec 1 (05, 06.png): Members > Invite on a person's data with Personal alone toasted the core's refusal as
+    /// JSON (`{"code":"not_allowed","detail":"Personal cannot be shared"}`): Invite took the first workspace, which is
+    /// Personal, and Personal is never shared. Now Invite says why in a sentence and offers the way that works, Add
+    /// friend; the core is not asked, so no link is made.
+    #[gpui::test]
+    fn invite_on_personal_says_why_and_offers_add_friend(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("access-invite-personal");
+        let api = booted.api.clone();
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("access".into()), nova_shell::Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        let ws = api.workspaces_list(None).unwrap();
+        assert!(ws.len() == 1 && ws[0].personal, "the specimen is Personal alone: {:?}", ws.iter().map(|w| &w.name).collect::<Vec<_>>());
+        let at = vcx.debug_bounds("invite").expect("Members carries Invite");
+        vcx.simulate_click(at.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let toasts = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        assert_eq!(toasts.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [PERSONAL_INVITE.to_string()]);
+        assert!(api.workspace_links(ws[0].id.clone()).unwrap_or_default().is_empty(), "no link was made");
+        assert!(vcx.debug_bounds("toast-1-action").is_some(), "the toast offers Add friend");
     }
 
     fn open(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
