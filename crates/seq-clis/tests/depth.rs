@@ -39,7 +39,10 @@ fn strip_verbatim_drops_only_the_verbatim_prefix() {
         ),
         (r"\\?\UNC\srv\share\bin\gh.exe", r"\\srv\share\bin\gh.exe"),
         // Not verbatim, or verbatim to something that is not a drive path: untouched.
-        (r"C:\Users\devuser\claude.cmd", r"C:\Users\devuser\claude.cmd"),
+        (
+            r"C:\Users\devuser\claude.cmd",
+            r"C:\Users\devuser\claude.cmd",
+        ),
         (r"\\srv\share\gh.exe", r"\\srv\share\gh.exe"),
         (r"\\?\Volume{1234}\x.exe", r"\\?\Volume{1234}\x.exe"),
         ("/usr/bin/gh", "/usr/bin/gh"),
@@ -135,7 +138,10 @@ fn windows_install_methods_with_spaces_case_and_user_profiles() {
         ),
         (r"C:\Users\devuser Smith\.bun\bin\claude.exe", Method::Bun),
         // Native installers under %USERPROFILE%.
-        (r"C:\Users\devuser Smith\.local\bin\claude.exe", Method::Native),
+        (
+            r"C:\Users\devuser Smith\.local\bin\claude.exe",
+            Method::Native,
+        ),
         (
             r"C:\Users\devuser Smith\.local\share\claude\versions\2.1.296\claude.exe",
             Method::Native,
