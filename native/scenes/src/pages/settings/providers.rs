@@ -3406,7 +3406,7 @@ fn available_item(kind: &str, last: bool, window: &mut Window, cx: &mut App) -> 
     let right = div().debug_selector(move || sel).child(add).into_any_element();
     let it = super::master_detail::Item {
         id: format!("available-{kind}"),
-        lead: brand(harness(kind), 18., cx),
+        lead: brand(harness(kind), nova_kit::controls::LEAD_ICON, cx),
         name: provider_name(kind).into(),
         version,
         status: Some(status.into()),
@@ -3462,7 +3462,7 @@ fn list_item(p: &Prov, selected: bool, last: bool, window: &mut Window, cx: &mut
     // "says:" names the plan the row shows (tests: a row never says an email in its place).
     let (plan, _) = summary(p);
     let said = format!("provider-{kind}-says:{plan}");
-    let it = super::master_detail::Item { id: format!("provider-{kind}"), lead: brand(&logo_of(p), 18., cx), name: pname(p).into(), version, status: Some(status.into()), warn, right: Some(on_switch(&p.kind, cx)), selected };
+    let it = super::master_detail::Item { id: format!("provider-{kind}"), lead: brand(&logo_of(p), nova_kit::controls::LEAD_ICON, cx), name: pname(p).into(), version, status: Some(status.into()), warn, right: Some(on_switch(&p.kind, cx)), selected };
     let go = move |w: &mut Window, cx: &mut App| super::navigate(nova_shell::Route::SettingsPage(format!("providers/{kind}").into()), w, cx);
     div().debug_selector(move || said).child(super::master_detail::item(it, go, last, window, cx))
 }
@@ -4829,6 +4829,45 @@ mod tests {
         assert_eq!(long.size.width, bare.size.width, "the name keeps its whole width beside a long version");
         let cut = drawn(ncx, "long-version:v2026.07.23-e383d2b").expect("the version is drawn").size.width;
         assert!(cut < full, "the version gives way: {cut:?} drawn of {full:?}");
+    }
+
+    /// A provider list is the app's one list row: each item is the kit's row height whether it has one line or two, its
+    /// logo floats in the kit's lead column, its name starts where every list row's title starts, and a state that needs
+    /// the person reads as a glyph and its words.
+    #[gpui::test]
+    fn a_provider_item_is_the_kit_row(cx: &mut gpui::TestAppContext) {
+        struct List;
+        impl gpui::Render for List {
+            fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                let it = |id: &str, status: Option<&str>| super::super::master_detail::Item {
+                    id: id.into(),
+                    lead: div().size(u(18.)).into_any_element(),
+                    name: "Codex".into(),
+                    version: status.map(|_| SharedString::from("v0.71.0")),
+                    status: status.map(|s| SharedString::from(s.to_string())),
+                    warn: status.is_some(),
+                    right: Some(div().w(u(36.)).h(u(20.)).into_any_element()),
+                    selected: false,
+                };
+                let (one, two) = (it("one", None), it("two", Some("Sign-in expired")));
+                div().w(u(272.)).flex().flex_col().child(super::super::master_detail::item(one, |_, _| {}, false, window, cx)).child(super::super::master_detail::item(two, |_, _| {}, true, window, cx))
+            }
+        }
+        cx.update(nova_kit::theme::init);
+        let (_v, vcx) = cx.add_window_view(|_, _| List);
+        redraw(vcx);
+        let css = |p: gpui::Pixels| f32::from(p) / f32::from(u(1.));
+        for id in ["one", "two"] {
+            let row = drawn(vcx, Box::leak(id.to_string().into_boxed_str())).expect("the item");
+            // The rule under a row that is not the last is drawn inside its height.
+            assert_eq!(css(row.size.height), nova_kit::controls::ITEM_H, "{id}: the kit's row height");
+            let lead = drawn(vcx, Box::leak(format!("{id}-lead").into_boxed_str())).expect("the lead");
+            assert_eq!(css(lead.size.width), nova_kit::controls::LEAD, "{id}: the logo in the kit's lead column");
+            let name = drawn(vcx, Box::leak(format!("{id}-name").into_boxed_str())).expect("the name");
+            assert_eq!(css(name.origin.x - row.origin.x), nova_kit::controls::ITEM_TEXT_X, "{id}: the name where every row's title starts");
+        }
+        assert!(drawn(vcx, "two-status-glyph").is_some(), "a state that needs the person is a glyph and its words");
+        assert!(drawn(vcx, "one-status-glyph").is_none(), "control: no state, no glyph");
     }
 
     /// Review 12 §2: an account shows its plan ("Max 20x") in the plan rank and never the word "Default": a CLI sign-in
