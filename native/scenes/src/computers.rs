@@ -566,7 +566,7 @@ mod tests {
         click(cx, "computer-icon-mac-mini");
         assert_eq!(chosen(&api, THIS), Some("mac-mini"), "kept for this computer");
         assert_eq!(glyph(&api, here), "mac-mini", "its threads wear it");
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         cx.simulate_input("Studio Mac");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

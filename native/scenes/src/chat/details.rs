@@ -1202,7 +1202,7 @@ mod tests {
         nova_kit::motion::run_out();
         vcx.update(|w, cx| { w.simulate_next_frame(cx); });
         vcx.run_until_parked();
-        vcx.simulate_keystrokes("cmd-a");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         vcx.simulate_input("   ");
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
@@ -1213,7 +1213,7 @@ mod tests {
         assert!(vcx.debug_bounds("details-name-problem").is_some(), "with its reason");
         assert_eq!(api.store.lock().unwrap().thread(id).unwrap().unwrap().title, "Launch room", "nothing was written");
 
-        vcx.simulate_keystrokes("cmd-a");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         vcx.simulate_input("Harbor room");
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();

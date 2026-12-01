@@ -465,17 +465,27 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             latest: None,
         })
         .collect();
+    let mut friend_unread: HashMap<String, Option<u32>> = HashMap::new();
     // Peer chats this machine is in (the peer node's store): they open the peer thread, `peer:<chat>`.
     // Each with the messages past the person's last read (1236).
     let local: std::collections::HashSet<i64> = all.iter().map(|t| t.id).collect();
     let peer_chats: Vec<Channel> = api
         .live
         .get()
-        .and_then(|l| {
-            let p = l.peers.get().cloned()?;
-            let one_to_one: std::collections::HashSet<String> = friends.iter().filter_map(|f| nova_data::peers::one_to_one(&l.data, &p, &f.key)).collect();
-            let chats = nova_data::peers::chats_with_unread(api, &l.data, &p);
-            Some(chats.into_iter().filter(|(c, ..)| peer_listed(&c.chat_id, &local, &one_to_one, personal)).collect::<Vec<_>>())
+        .and_then(|l| l.peers.get().cloned().map(|p| (nova_data::peers::chats_with_unread(api, &l.data, &p), p)))
+        .map(|(chats, p)| {
+            // Walk Dec 1 (02, 07, 08.png): the chat that is only you and a friend lives with that friend, on their
+            // People row (its unread count too), never again as a thread named after them.
+            chats
+                .into_iter()
+                .filter(|(c, unread, _)| match nova_data::peers::dm_partner(&p, c).filter(|k| friends.iter().any(|f| &f.key == k)) {
+                    Some(k) => {
+                        friend_unread.insert(k, *unread);
+                        false
+                    }
+                    None => peer_listed(&c.chat_id, &local, personal),
+                })
+                .collect::<Vec<_>>()
         })
         .unwrap_or_default()
         .into_iter()
@@ -517,7 +527,10 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         .collect();
     drop(ui_guard);
     // 1239: one row per friend while the peer node runs, under the Pilots and above the groups.
-    direct.extend(friends.into_iter().map(person_row));
+    direct.extend(friends.into_iter().map(|f| {
+        let unread = friend_unread.get(&f.key).copied().flatten();
+        Dm { unread, ..person_row(f) }
+    }));
     direct.extend(group_rows);
     SidebarModel {
         workspace: name,
@@ -585,10 +598,10 @@ pub fn note_opened(model: &mut SidebarModel, route: &Route) {
 /// while it works, else the first line of its newest answer, without Markdown's marks.
 /// `reply`: its newest answer (`Store::last_reply`). Nothing said and nothing wrong: no line.
 /// Whether peer chat `chat` gets a Threads row of its own: not a thread's own chat (`n<id>` of a thread in `local`),
-/// not a chat with one friend (`one_to_one`), and a chat joined from someone else only in Personal.
-pub fn peer_listed(chat: &str, local: &std::collections::HashSet<i64>, one_to_one: &std::collections::HashSet<String>, personal: bool) -> bool {
+/// and a chat joined from someone else only in Personal. (A chat with one friend is their People row: `dm_partner`.)
+pub fn peer_listed(chat: &str, local: &std::collections::HashSet<i64>, personal: bool) -> bool {
     let own = chat.strip_prefix('n').and_then(|n| n.parse::<i64>().ok()).is_some_and(|id| local.contains(&id));
-    !own && !one_to_one.contains(chat) && personal
+    !own && personal
 }
 
 /// A peer chat's Threads row: it opens the peer thread, `peer:<chat>`, with its unread count and its newest words.
@@ -1346,15 +1359,13 @@ mod tests {
     }
 
     /// Walk Dec 1 (Max, b/01: brain-storming under Channels and again under Threads, and Max Feinberg's DM under
-    /// Threads): one chat, one row. A thread's own chat (`n<id>`) is its thread's row, a chat with one friend is their
-    /// People row, and a friend's chat this machine joined lists under Personal only.
+    /// Threads): one chat, one row. A thread's own chat (`n<id>`) is its thread's row (a chat with one friend is their
+    /// People row, on main since #9), and a friend's chat this machine joined lists under Personal only.
     #[test]
     fn a_peer_chat_lists_once_in_its_own_place() {
         let local: std::collections::HashSet<i64> = [7].into();
-        let one: std::collections::HashSet<String> = ["c1a".to_string()].into();
-        let listed = |chat: &str, personal: bool| peer_listed(chat, &local, &one, personal);
+        let listed = |chat: &str, personal: bool| peer_listed(chat, &local, personal);
         assert!(!listed("n7", true), "the channel's own chat: its channel row stands for it");
-        assert!(!listed("c1a", true), "a chat with one friend: their People row opens it");
         assert!(listed("c2b", true), "a friend's group chat this machine joined, in Personal");
         assert!(!listed("c2b", false), "and not in another workspace");
         assert!(listed("n9", true), "a chat named for a thread this machine does not have is a joined chat");

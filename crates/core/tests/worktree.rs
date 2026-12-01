@@ -1863,3 +1863,45 @@ fn a_new_worktree_takes_the_branch_prefix_and_older_seq_ones_still_work() {
     worktree::discard(&worktree::open(&data, &work, "62").unwrap(), false).unwrap();
     assert_eq!(out(&work, &["branch", "--list", "max/*"]), "");
 }
+
+/// Windows CI (Dec 1): on a computer where git has no name and email (a fresh Windows install, a CI runner), a walk-away
+/// run's commit failed, so its card offered Merge and the merge refused "uncommitted changes". With no identity of the
+/// person's, the run's commit and its merge commit are made as the app; with one, it stays theirs (control).
+#[test]
+fn a_run_commits_and_merges_on_a_computer_with_no_git_identity() {
+    // The product's git reads the process's global config: none here, and no guessing one from the host name.
+    std::env::set_var(
+        "GIT_CONFIG_GLOBAL",
+        if cfg!(windows) { "NUL" } else { "/dev/null" },
+    );
+    std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+    let t = Tmp::new("noid");
+    let work = repo(&t);
+    let data = data(&t);
+    let wt = worktree::create(&data, &work, "9", None).unwrap();
+    // Main moves on, so the merge needs a merge commit of its own.
+    std::fs::write(work.join("main.md"), "main\n").unwrap();
+    out(&work, &["add", "main.md"]);
+    out(&work, &["commit", "-q", "-m", "main moves"]);
+    out(&work, &["config", "--unset", "user.name"]);
+    out(&work, &["config", "--unset", "user.email"]);
+    out(&work, &["config", "user.useConfigOnly", "true"]);
+    let sha = commit_file(&wt, "notes.md", "# Notes\n");
+    assert_eq!(
+        out(&work, &["log", "-1", "--format=%an", &sha]),
+        "Nova",
+        "committed as the app"
+    );
+    let report = worktree::merge(&wt, None, &[]).unwrap();
+    assert!(report.merged(), "{report:?}");
+    assert!(work.join("notes.md").exists(), "the run's file is on main");
+    // Control: a person with a name of their own keeps it.
+    out(&work, &["config", "user.name", "Test Person"]);
+    out(&work, &["config", "user.email", "t@example.com"]);
+    let wt2 = worktree::create(&data, &work, "10", None).unwrap();
+    let sha = commit_file(&wt2, "more.md", "more\n");
+    assert_eq!(
+        out(&work, &["log", "-1", "--format=%an", &sha]),
+        "Test Person"
+    );
+}
