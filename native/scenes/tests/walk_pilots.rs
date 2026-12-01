@@ -99,7 +99,7 @@ fn the_name_renames_in_place_with_the_creation_check(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("details-name-field").is_none() && cx.debug_bounds("details-name-problem").is_none(), "Escape leaves it");
     click(cx, "details-name");
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
     cx.simulate_input("Ada #2");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();

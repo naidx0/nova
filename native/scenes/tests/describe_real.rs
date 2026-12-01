@@ -28,7 +28,7 @@ fn tall(cx: &mut VisualTestContext) {
 /// Types `name` over the name the form arrives with.
 fn name(cx: &mut VisualTestContext, name: &str) {
     click(cx, "describe-pilot-name");
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
     cx.simulate_input(name);
     draw(cx);
 }

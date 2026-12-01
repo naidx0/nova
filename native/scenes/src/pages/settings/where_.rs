@@ -1990,7 +1990,8 @@ mod devices_tests {
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("device-0-detail-lead:Needs a work folder").is_none(), "the onboarding folder counts");
         let this = api.devices_list().unwrap().devices.into_iter().find(|d| d.this).expect("this computer");
-        let real = std::fs::canonicalize(&path).unwrap().display().to_string();
+        // Resolved as Devices keeps it (seq-shell's real_path): Windows' verbatim `\\?\` prefix dropped.
+        let real = nova_data::seq_clis::strip_verbatim(&std::fs::canonicalize(&path).unwrap()).display().to_string();
         assert_eq!(this.folder.as_deref(), Some(real.as_str()), "the folder setup chose");
     }
 

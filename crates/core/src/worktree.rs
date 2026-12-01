@@ -185,6 +185,25 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<BoundedOutput, St
     git_with(dir, args, timeout, &[], OUT_MAX)
 }
 
+/// Who commits in `dir` when git knows no one there: a computer with no `user.name` and `user.email` (a fresh Windows
+/// install, a CI runner) cannot commit at all, so a run's commit and its merge commit are made as the app. Empty when
+/// git has an identity: the person's own wins.
+fn stand_in(dir: &Path) -> Vec<String> {
+    match git(dir, &["var", "GIT_COMMITTER_IDENT"], QUICK) {
+        Ok(o) if o.success() => vec![],
+        _ => [
+            "-c".to_string(),
+            format!("user.name={}", crate::brand::APP_NAME),
+            "-c".to_string(),
+            format!(
+                "user.email={}@app.invalid",
+                crate::brand::APP_NAME.to_lowercase()
+            ),
+        ]
+        .into(),
+    }
+}
+
 /// The last lines of what git said, for an error.
 fn said(out: &BoundedOutput) -> String {
     let text = String::from_utf8_lossy(if out.stderr.is_empty() {
@@ -1047,7 +1066,13 @@ pub fn commit(wt: &Worktree, message: &str) -> Result<Option<String>, String> {
     if ok(&wt.path, &["diff", "--cached", "--quiet"])? {
         return Ok(None);
     }
-    let out = git(&wt.path, &["commit", "--quiet", "-m", message], SLOW)?;
+    let who = stand_in(&wt.path);
+    let args: Vec<&str> = who
+        .iter()
+        .map(String::as_str)
+        .chain(["commit", "--quiet", "-m", message])
+        .collect();
+    let out = git(&wt.path, &args, SLOW)?;
     if !out.success() {
         return Err(format!("git commit failed: {}", said(&out)));
     }
@@ -1174,11 +1199,13 @@ pub fn merge(wt: &Worktree, into: Option<&str>, gates: &[Gate]) -> Result<MergeR
             SLOW,
         )?;
         let message = format!("Merge branch '{}' into {into}", wt.branch);
-        let out = git(
-            &wt.path,
-            &["merge", "--no-ff", "--no-edit", "-m", &message, &wt.branch],
-            SLOW,
-        )?;
+        let who = stand_in(&wt.path);
+        let args: Vec<&str> = who
+            .iter()
+            .map(String::as_str)
+            .chain(["merge", "--no-ff", "--no-edit", "-m", &message, &wt.branch])
+            .collect();
+        let out = git(&wt.path, &args, SLOW)?;
         if !out.success() {
             let conflicts = git(
                 &wt.path,

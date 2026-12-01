@@ -47,16 +47,21 @@ fn boot(tag: &str, cx: &mut TestAppContext, accepted: bool) -> (Arc<nova_data::A
 impl Two {
     /// Pumps both computers until `done`, as the app's pump would.
     fn wait(&mut self, what: &str, done: &mut dyn FnMut(&mut Machine, &nova_data::Peers) -> bool) {
+        // What Bo heard and what the app's pump said, kept for the failure: a wait that never ends says why.
+        let (mut heard, mut said) = (Vec::new(), None);
         for _ in 0..1200 {
             self.bo.pump(now_ms()).unwrap();
-            let _ = self.app.with(|m| m.pump(now_ms()));
-            let _ = self.bo.take_events();
+            if let Err(e) = self.app.with(|m| m.pump(now_ms())) {
+                said = Some(e);
+            }
+            heard.extend(self.bo.take_events().into_iter().map(|(k, _)| k));
             if done(&mut self.bo, &self.app) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        panic!("never happened: {what}");
+        heard.dedup();
+        panic!("never happened: {what} (Bo heard {heard:?}; the app's last pump error {said:?})");
     }
 }
 
