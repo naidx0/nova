@@ -487,8 +487,8 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Places thread `thread` in workspace `workspace` (walk Dec 1, Max: "channels are workspace specific"): a thread
-    /// made with no project belongs to the workspace it was made in, not to Personal. A workspace this store does not
+    /// Places thread `thread` in workspace `workspace`: a thread made with no project belongs to the workspace it was
+    /// made in, not to Personal. A workspace this store does not
     /// know changes nothing.
     pub fn set_thread_workspace(&self, thread: i64, workspace: &str) -> R<()> {
         self.conn.execute(
@@ -665,25 +665,25 @@ mod tests {
         drop(s);
     }
 
-    /// Walk Dec 1 (Max: "channels are workspace specific"): a thread placed in a workspace reads it back, among every
-    /// thread's; a workspace the store does not know moves nothing.
+    /// A thread placed in a workspace reads it back, among every thread's; a workspace the store does not know moves
+    /// nothing.
     #[test]
     fn a_thread_is_placed_in_the_workspace_it_was_made_in() {
         let s = Store::memory_db().unwrap();
-        let shoko = s.create_workspace("Shoko", "me").unwrap().id;
+        let studio = s.create_workspace("Studio", "me").unwrap().id;
         let personal = s.personal_workspace().unwrap();
-        let t = s.create_thread("brain-storming", "claude", None).unwrap();
+        let t = s.create_thread("planning", "claude", None).unwrap();
         assert_eq!(
             s.thread_workspaces().unwrap().get(&t),
             Some(&personal),
             "made with no project: Personal"
         );
-        s.set_thread_workspace(t, &shoko).unwrap();
-        assert_eq!(s.thread_workspaces().unwrap().get(&t), Some(&shoko));
+        s.set_thread_workspace(t, &studio).unwrap();
+        assert_eq!(s.thread_workspaces().unwrap().get(&t), Some(&studio));
         s.set_thread_workspace(t, "gone").unwrap();
         assert_eq!(
             s.thread_workspace(t).unwrap().as_deref(),
-            Some(shoko.as_str()),
+            Some(studio.as_str()),
             "an unknown workspace moves nothing"
         );
     }

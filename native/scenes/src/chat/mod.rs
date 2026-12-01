@@ -63,7 +63,7 @@ mod walkr6_gb2_tests;
 mod walkr6_lr_tests;
 mod walkr6_lr2_tests;
 mod walkr6_ny_tests;
-mod walk1201_chats_tests;
+mod workspace_chats_tests;
 pub mod obs;
 pub mod r4_scene;
 pub mod gb_scene;

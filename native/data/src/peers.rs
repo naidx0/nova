@@ -1012,7 +1012,7 @@ pub fn unread(app: &Api, db: &PeerDb, me: &str, chat_id: &str) -> Option<u32> {
     (n > 0).then_some(n as u32)
 }
 
-/// A chat's newest words for its sidebar line (walk Dec 1), as stored: the first line with words of its newest message
+/// A chat's newest words for its sidebar line, as stored: the first line with words of its newest message
 /// or side thread, whoever wrote it. Reactions, files and items that are not JSON are passed over.
 pub fn last_said(db: &PeerDb, chat_id: &str) -> Option<String> {
     let items = db.history(chat_id, LAST_SAID_ROWS).ok()?;
@@ -1086,17 +1086,17 @@ mod tests {
         assert_eq!(unread(&app, &db, "max", "c2"), None, "a chat with nothing kept");
     }
 
-    /// Walk Dec 1 (Max, shots 02 and 12: "No messages yet when there's obviously messages"): a peer chat's sidebar line
-    /// is its newest words, whoever said them; reactions, files and junk are passed over; a chat with none has no line.
+    /// A chat with messages never reads "No messages yet": a peer chat's sidebar line is its newest words, whoever said
+    /// them; reactions, files and junk are passed over; a chat with none has no line.
     #[test]
     fn a_peer_chats_line_is_its_newest_words() {
         let (_app, _root, mut db) = chat_with("said", 2);
         assert_eq!(last_said(&db, "c1").as_deref(), Some("m2"));
-        add(&mut db, 3, "reaction", "max");
+        add(&mut db, 3, "reaction", "ana");
         add(&mut db, 4, "artifact", "bo");
         db.write(|t| t.append_history("c1", &[(5, json!({ "kind": "message", "host_seq": 5, "from": "bo", "msg": { "type": "reaction" } }).to_string()), (6, "not json".into())])).unwrap();
         assert_eq!(last_said(&db, "c1").as_deref(), Some("m2"), "a reaction, a file and junk are no words");
-        db.write(|t| t.append_history("c1", &[(7, json!({ "kind": "message", "host_seq": 7, "from": "max", "text": "  \n**we can** brainstorm\nmore" }).to_string())])).unwrap();
+        db.write(|t| t.append_history("c1", &[(7, json!({ "kind": "message", "host_seq": 7, "from": "ana", "text": "  \n**we can** brainstorm\nmore" }).to_string())])).unwrap();
         assert_eq!(last_said(&db, "c1").as_deref(), Some("**we can** brainstorm"), "my own words count; the first line with words");
         assert_eq!(last_said(&db, "c2"), None, "a chat with nothing kept has no line");
     }

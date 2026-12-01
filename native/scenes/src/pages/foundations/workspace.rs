@@ -75,7 +75,7 @@ pub fn shown(list: &[nova_data::sequence_core::workspaces::Workspace], key: Opti
 }
 
 /// The id of the workspace the sidebar shows ([`current_in`] resolved by [`shown`]): where a thread made with no project
-/// belongs (walk Dec 1: made in Shoko, it lists in Shoko, even before any workspace was kept).
+/// belongs, even before any workspace was kept.
 pub fn current_id(api: &nova_data::Api) -> Option<String> {
     let list = api.workspaces_list(None).ok()?;
     shown(&list, current_in(api).as_deref()).and_then(|i| list.get(i)).map(|w| w.id.clone())
