@@ -1364,7 +1364,7 @@ mod tests {
         use crate::pages::foundations::workspace;
         let api = nova_data::testing::boot_temp("sidebar-folder-line").api;
         let root = nova_data::testing::TestDir::new(format!("sidebar-folder-line-{}", std::process::id()));
-        let folder = root.join("pricing-site");
+        let folder = root.join("landing-site");
         std::fs::create_dir_all(&folder).unwrap();
         let code = api.create_thread("Fix the header".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
         let loose = api.create_thread("Loose".into(), "claude".into(), None, None, None).unwrap();
@@ -1378,8 +1378,8 @@ mod tests {
         let rows: Vec<Channel> = sidebar(&api).sections.into_iter().flat_map(|s| s.channels).collect();
         let line = |id: i64| rows.iter().find(|c| c.key.as_ref() == thread_key(id)).and_then(|c| c.line.clone()).map(|l| l.to_string());
         let sep = nova_kit::typeface::SEP;
-        assert_eq!(line(code), Some(format!("pricing-site{sep}Moved the logo left.")), "the folder, then the reply");
-        assert!(line(loose).is_some_and(|l| !l.contains("pricing-site")), "control: no folder, none named: {:?}", line(loose));
+        assert_eq!(line(code), Some(format!("landing-site{sep}Moved the logo left.")), "the folder, then the reply");
+        assert!(line(loose).is_some_and(|l| !l.contains("landing-site")), "control: no folder, none named: {:?}", line(loose));
         // Only a folder the person picked is named: the default one every chat starts in says nothing new.
         assert_eq!(line(usual).as_deref(), Some("Moved the logo left."), "the default folder is not named");
     }

@@ -3553,7 +3553,7 @@ fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) 
     let sep = nova_kit::typeface::SEP;
     view.update(cx, |v, cx| {
         let row = v.model.sections.iter_mut().flat_map(|s| s.channels.iter_mut()).find(|c| c.key.as_ref() == "release-checklist").expect("the sample's cloud thread");
-        row.line = Some(format!("pricing-site{sep}Moved the header logo left and tightened the pricing grid's gutters").into());
+        row.line = Some(format!("landing-site{sep}Moved the header logo left and tightened the landing grid's gutters").into());
         cx.notify();
     });
     settle(cx);
@@ -3561,9 +3561,9 @@ fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) 
     let line = cx.debug_bounds("sb-session-line-release-checklist").expect("its second line");
     let parts: Vec<gpui::Bounds<Pixels>> = cx.debug_selectors_visible().into_iter().filter(|(n, b)| n.to_string() == "sb-code-branch" && line.contains(&b.center())).map(|(_, b)| b).collect();
     assert_eq!(parts.len(), 2, "the folder and the reply: {parts:?}");
-    let whole = cx.update(|w, _| nova_kit::typeface::text_width("pricing-site", nova_shell::sidebar::SUBLINE, w));
+    let whole = cx.update(|w, _| nova_kit::typeface::text_width("landing-site", nova_shell::sidebar::SUBLINE, w));
     assert!(f32::from(parts[0].size.width) + 0.5 >= whole, "the folder is whole: {} of {whole}", f32::from(parts[0].size.width));
-    let reply = cx.update(|w, _| nova_kit::typeface::text_width("Moved the header logo left and tightened the pricing grid's gutters", nova_shell::sidebar::SUBLINE, w));
+    let reply = cx.update(|w, _| nova_kit::typeface::text_width("Moved the header logo left and tightened the landing grid's gutters", nova_shell::sidebar::SUBLINE, w));
     assert!(f32::from(parts[1].size.width) < reply, "control: the reply gives way");
     // Where it works and what it last did read as two things: 12 apart (the line's parts stood 8 apart).
     let gap = f32::from(parts[1].left() - parts[0].right());
