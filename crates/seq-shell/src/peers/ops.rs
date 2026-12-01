@@ -2358,8 +2358,7 @@ mod tests {
         t
     }
 
-    /// Walk Dec 1 (Max: "I can't delete these threads... I can pin it, but that's about it"): a chat deletes from its
-    /// row. A member's delete leaves the chat (the host's roster loses them) and forgets it here; the host's delete
+    /// A chat deletes from its row. A member's delete leaves the chat (the host's roster loses them) and forgets it here; the host's delete
     /// ends it for everyone and forgets it here. Neither lists the chat again.
     #[test]
     fn a_chat_deletes_for_a_member_by_leaving_and_for_its_host_for_everyone() {

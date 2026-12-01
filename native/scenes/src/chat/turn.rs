@@ -452,8 +452,8 @@ impl ThreadView {
         if codes {
             let _ = api.thread_set_topic(id, "code".into());
         }
-        // Walk Dec 1 (Max: "channels are workspace specific"): one in no workspace's folder belongs to the workspace it was
-        // made in (a folder a workspace links places it by that link).
+        // A thread in no workspace's folder belongs to the workspace it was made in (a folder a workspace links places it
+        // by that link).
         if r.parent.is_none() && !in_linked {
             if let Some(ws) = crate::pages::foundations::workspace::current_id(api) {
                 let _ = api.store.lock().ok()?.set_thread_workspace(id, &ws);
