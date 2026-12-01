@@ -114,7 +114,7 @@ fn auto_key(thread_id: i64) -> String {
 static PILOTS: LazyLock<Mutex<PilotsWatch>> = LazyLock::new(Mutex::default);
 
 impl Api {
-    /// The core's status, with what runs no side thread of its own (owner, Nov 5 2026: the sidebar kept saying Idle): a
+    /// The core's status, with what runs no side thread of its own (the sidebar must not keep saying Idle): a
     /// Pilot answering in a channel now, and one whose direct message runs, is working there.
     pub fn pilots_status(&self) -> C<Vec<PilotStatus>> {
         let ui = self.ui_store();
@@ -430,7 +430,7 @@ impl Api {
             }
             item
         };
-        // Steer ends the turn only: its sub-threads keep working and report back (walk r4, 25).
+        // Steer ends the turn only: its sub-threads keep working and report back.
         if verb == SendVerb::Steer {
             self.runs.stop_thread(thread_id);
         }
@@ -475,7 +475,7 @@ impl Api {
         }))
     }
 
-    /// Gap 5 (review 6, Nov 20 2026): the queue of a thread whose chat is closed, sent from here. Called as a turn
+    /// The queue of a thread whose chat is closed, sent from here. Called as a turn
     /// starts (`run_agent` returns once it runs, not when it ends): it waits out that turn however long it takes, then
     /// sends the queue's head (or, during an Auto run, the continue prompt) as the next turn on the agent, mode, model
     /// and effort the last one ran with, and again until [`Self::queue_after_turn`] has nothing; at most
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(next("more to do"), None, "stopped");
     }
 
-    /// Walk r4 (25): steering a Pilot stops its turn only. The sub-threads it started keep working and report back;
+    /// Steering a Pilot stops its turn only. The sub-threads it started keep working and report back;
     /// before, Steer was the person's Stop and ended them all at once.
     #[test]
     fn steer_stops_the_turn_and_leaves_its_sub_threads_running() {
@@ -985,7 +985,7 @@ mod tests {
             .all(|(n, v)| n == "queue://changed" && v["thread_id"] == t));
     }
 
-    /// Owner, Nov 5 2026 (fake CLI): a Pilot's handoff makes its exchange a thread under the channel, which the Api
+    /// With the fake CLI, a Pilot's handoff makes its exchange a thread under the channel, which the Api
     /// opens from the handoff row and lists; the person's post there reaches the peer on its next turn; the reporter
     /// rule is unchanged (worker answers the reporter, then the reporter's one report).
     #[tokio::test]
@@ -1002,7 +1002,7 @@ mod tests {
                 s.put_teammate(&m).unwrap();
             }
             let t = s.create_thread("sequence-nova", "claude", None).unwrap();
-            s.add_thread_person(t, "me", "Max").unwrap();
+            s.add_thread_person(t, "me", "Rae").unwrap();
             s.add_thread_teammate(t, "ux", "me").unwrap();
             s.add_thread_teammate(t, "xa", "me").unwrap();
             t
@@ -1015,7 +1015,7 @@ mod tests {
                 "ux" if prompt.contains("You report:") => "Report: merged, exe in dist/.",
                 "ux" => "@X Assistant merge to main and post the paths.",
                 // The worker says back what the person told it, so the test can see it arrived.
-                _ if prompt.contains("Base it on main") => "Merged on main, as Max asked.",
+                _ if prompt.contains("Base it on main") => "Merged on main, as Rae asked.",
                 _ => "Merged. Which base for the exe?",
             };
             sequence_core::AgentSpec::for_cli("claude", fake.clone(), said)
@@ -1071,7 +1071,7 @@ mod tests {
             .unwrap();
         assert!(
             r[0].prompt.contains("Base it on main, not next.")
-                && r[0].body.contains("as Max asked"),
+                && r[0].body.contains("as Rae asked"),
             "the post reached the peer: {r:?}"
         );
         assert_eq!(lines(&api), ["mate:ux", "mate:xa", "me", "mate:xa"]);

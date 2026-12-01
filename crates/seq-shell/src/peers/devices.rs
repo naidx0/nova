@@ -98,7 +98,7 @@ pub struct DeviceAskRecord {
     mode: Mode,
     #[serde(default)]
     last_mode_at: i64,
-    /// The model and effort picked for the ask, sent with its mode (walk r6).
+    /// The model and effort picked for the ask, sent with its mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,7 +106,7 @@ pub struct DeviceAskRecord {
 }
 
 /// What the person picked for a turn on a linked computer: the provider (`claude`, `codex`, ...) whose agent there runs
-/// it, and its model and effort (walk r6: one person's own computers run what was picked).
+/// it, and its model and effort (one person's own computers run what was picked).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DevicePick {
     pub provider: String,
@@ -1165,7 +1165,7 @@ fn device_name_from(names: &[Option<String>]) -> String {
         .unwrap_or_else(|| "This computer".into())
 }
 
-/// The name the system shows for this computer (walk r6: a Mac app has no `HOSTNAME`, so the other computer listed
+/// The name the system shows for this computer (a Mac app has no `HOSTNAME`, so the other computer listed
 /// it as "This computer"): the Mac's Computer Name, Linux's host name.
 fn system_name() -> Option<String> {
     if cfg!(target_os = "macos") {
@@ -1230,7 +1230,7 @@ impl Machine {
         self.social.set_device_name(Some(&told));
     }
 
-    /// Settings, Devices: a computer's name, edited on its row (owner, walk r6: "make sure renaming stuff is easy").
+    /// Settings, Devices: a computer's name, edited on its row, so renaming is easy.
     /// This computer's is the name the others are sent; a linked computer's is this person's label for it here.
     pub fn rename_device(&mut self, key: &str, name: &str) -> R<()> {
         let name = name_ok(name)?;
@@ -1321,7 +1321,7 @@ impl Machine {
         Ok(())
     }
 
-    /// A yes with no work folder here links (walk r6): the folder is a later step, and an ask fails with the reason until
+    /// A yes with no work folder here links: the folder is a later step, and an ask fails with the reason until
     /// it is chosen ([`Machine::work_folder_refusal`]). A computer's yes is refused while
     /// this computer joins another's circle (757): from using that computer's device code until its circle arrives, a
     /// circle of only this computer counting as none (as `Social::handle` adopts). The yes would found or grow a circle
@@ -2756,7 +2756,7 @@ impl Machine {
             _ => (Mode::Ask, None, None),
         };
         p.settings.mode = seq_peer::roster::stricter(p.settings.mode, asked);
-        // One person's own computer: the model picked there runs here (walk r6); a friend's chat never reaches this.
+        // One person's own computer: the model picked there runs here; a friend's chat never reaches this.
         if model.is_some() {
             (p.settings.model, p.settings.effort) = (model, effort);
         }
@@ -3058,14 +3058,14 @@ impl Machine {
         }
     }
 
-    /// The thread here that asked last over link chat `chat`: where the linked computer's own turns show (walk r6).
+    /// The thread here that asked last over link chat `chat`: where the linked computer's own turns show.
     fn asking_thread(&self, chat: &str) -> Option<i64> {
         (self.dev.device_asks.iter().rev())
             .find(|a| a.chat_id == chat && a.thread_id.is_some())?
             .thread_id
     }
 
-    /// The asker (walk r6): a line the linked computer's person typed in the thread this computer's asks run in
+    /// The asker: a line the linked computer's person typed in the thread this computer's asks run in
     /// there (`own_run_started` puts it in the link's chat) comes back as `peers://device_line` for the thread here that
     /// asked last. This computer's own lines, its asks, are not.
     pub(crate) fn device_line(&mut self, chat: &str, host_seq: u64, from: &str, text: &str) {
@@ -3084,7 +3084,7 @@ impl Machine {
         }
     }
 
-    /// The asker (walk r6): the reply of the linked computer's own turn (`own-` run of the link's chat that this
+    /// The asker: the reply of the linked computer's own turn (`own-` run of the link's chat that this
     /// computer did not ask for), once it ends, as `peers://device_line` for the same thread.
     pub(crate) fn device_reply(
         &mut self,
@@ -3812,7 +3812,7 @@ mod tests {
         )]
     }
 
-    /// Walk r6: a computer is named as its system names it. A Mac app has no `COMPUTERNAME` or `HOSTNAME`, so the
+    /// A computer is named as its system names it. A Mac app has no `COMPUTERNAME` or `HOSTNAME`, so the
     /// system's own name (its trailing newline trimmed) is used before the plain fallback.
     #[test]
     fn a_computer_is_named_by_its_system_when_the_environment_has_no_name() {
@@ -3920,7 +3920,7 @@ mod tests {
     #[test]
     fn devices_link_over_ssh_makes_a_code_and_invokes_the_fake_ssh() {
         let net = MemNetwork::new();
-        let mut m = machine(&net, "Max");
+        let mut m = machine(&net, "Rae");
         m.acknowledge(T0).unwrap();
         let work = tempfile::tempdir().unwrap();
         m.choose_device_folder(work.path().to_path_buf(), T0)
@@ -4144,7 +4144,7 @@ mod tests {
             "with the override cleared the turn is local again"
         );
         // A Pilot placed on a computer that is unlinked is refused plainly; nothing runs here instead.
-        let other = machine(&net, "Max");
+        let other = machine(&net, "Rae");
         let live2 = crate::live::Live::new_in(
             store,
             sequence_core::approval::ApprovalHub::new(Mode::Auto).0,
@@ -4335,7 +4335,7 @@ mod tests {
                 "Juniper is set to run in Office, which is not connected.",
             ),
         ] {
-            let (h, lead, _) = delegating_lead(machine(&net, "Max"), &hk, sandbox, p.dir.path());
+            let (h, lead, _) = delegating_lead(machine(&net, "Rae"), &hk, sandbox, p.dir.path());
             let before = h.0.store.lock().unwrap().threads().unwrap().len();
             let got = delegate_to_juniper(&h, &lead);
             // The laptop has a claude CLI, so a local start would succeed: give one time to show in its log.
@@ -4781,7 +4781,7 @@ mod tests {
         let number = p.home.pair_number_with(&p.laptop.key());
         let req = p.home.pending_joins()[0].clone();
         assert_eq!(req["pair_number"], json!(number));
-        assert_eq!(req["name"], "Max's laptop");
+        assert_eq!(req["name"], "Rae's laptop");
         p.home
             .approve_join_as(req["request"].as_str().unwrap(), true, mode, p.now)
             .unwrap();
@@ -4794,7 +4794,7 @@ mod tests {
             p.laptop.devices()["devices"].as_array().unwrap().is_empty(),
             "nothing linked before the laptop's yes"
         );
-        // Contract change (owner, walk r6: "Make the yes reach the joiner at once, over the existing peer channel"):
+        // Contract change (the yes reaches the joiner at once, over the existing peer channel):
         // the connection home's yes opened stays while the laptop's person compares the number; still nothing is linked.
         assert!(
             p.laptop.allows(&p.home.key()),
@@ -4819,7 +4819,7 @@ mod tests {
         let mut p = redeemed(&MemNetwork::new());
         let (chat, now) = (p.chat(), p.now);
         p.home
-            .host_chat(&chat, "Max's laptop", None, &[], Mode::Ask, None, now)
+            .host_chat(&chat, "Rae's laptop", None, &[], Mode::Ask, None, now)
             .unwrap();
         for n in 1..seq_peer::roster::MAX_KEYS_EVER as u16 {
             let mut key = [7; 32];
@@ -4872,8 +4872,8 @@ mod tests {
     /// the ask, not yet answered.
     fn redeemed(net: &MemNetwork) -> Pair {
         let mut p = Pair {
-            home: machine(net, "Max"),
-            laptop: machine(net, "Max"),
+            home: machine(net, "Rae"),
+            laptop: machine(net, "Rae"),
             now: T0,
             eh: vec![],
             el: vec![],
@@ -4892,7 +4892,7 @@ mod tests {
             .choose_device_folder(p.dir.path().into(), T0)
             .unwrap();
         p.home.set_device_name("Home PC");
-        p.laptop.set_device_name("Max's laptop");
+        p.laptop.set_device_name("Rae's laptop");
         // Asked for auto-accept and a day: a device code is neither.
         let made = p
             .home
@@ -4979,7 +4979,7 @@ mod tests {
             !p.home.allows(&lk),
             "home's network refuses the laptop's key"
         );
-        assert_eq!(names(&p.laptop), ["Max's laptop"]);
+        assert_eq!(names(&p.laptop), ["Rae's laptop"]);
         assert!(p.laptop.social.circle().is_none() && !p.laptop.allows(&hk));
         assert!(!p.laptop.has_chat(&chat));
         assert!(
@@ -6309,7 +6309,7 @@ mod tests {
                 home["host"].clone(),
                 home["mode"].clone()
             ),
-            (json!("Max's laptop"), json!(true), json!("ask")),
+            (json!("Rae's laptop"), json!(true), json!("ask")),
             "the default for a device link is Ask"
         );
         let lap = &p.laptop.devices()["devices"][0];
@@ -6495,7 +6495,7 @@ mod tests {
         );
     }
 
-    /// Walk r6: the person at home types into the thread the laptop's ask ran in; that turn streams to the link's
+    /// The person at home types into the thread the laptop's ask ran in; that turn streams to the link's
     /// chat. A thread no ask ran in, or one mapped to a chat home does not host, streams nowhere.
     #[test]
     fn a_turn_typed_in_the_thread_a_laptop_ask_ran_in_streams_to_the_links_chat() {
@@ -6509,7 +6509,7 @@ mod tests {
         assert_eq!(p.home.tap_chat(44), None, "a chat home does not host");
     }
 
-    /// Walk r6: home's own turn in the link's chat (a line typed in the thread the laptop's ask ran in) comes back
+    /// Home's own turn in the link's chat (a line typed in the thread the laptop's ask ran in) comes back
     /// to the laptop as that line and its reply, naming the laptop's thread that asked; the laptop's own ask and home's
     /// answer to it come back as before, not as lines.
     #[test]
@@ -7481,7 +7481,7 @@ mod tests {
         p.laptop
             .set_device_frames(Some(laptop_frames.path().into()));
         // A third computer on the same network is no member of the link's chat.
-        let mut other = machine(&net, "Max");
+        let mut other = machine(&net, "Rae");
         other.acknowledge(T0).unwrap();
         let chat = p.chat();
         let (_sent, run) = ask(&mut p, "look at my screen", Mode::Ask);
@@ -7644,7 +7644,7 @@ mod tests {
             from: "bo".into(),
             from_name: "Bo".into(),
             from_key: lk,
-            billed_to: "max".into(),
+            billed_to: "rae".into(),
             text: "run this".into(),
             hops: 0,
             own: false,
@@ -7711,7 +7711,7 @@ mod tests {
         fn new(net: &MemNetwork) -> Trio {
             let mut m = vec![];
             for name in ["Home PC", "Laptop", "Phone"] {
-                let mut x = machine(net, "Max");
+                let mut x = machine(net, "Rae");
                 x.acknowledge(T0).unwrap();
                 x.set_device_name(name);
                 x.choose_device_folder(std::env::temp_dir(), T0).unwrap();
@@ -7802,7 +7802,7 @@ mod tests {
             .collect()
     }
 
-    /// The maker's yes to a device code reaches the joining computer at once over the peer channel (walk r6), not on
+    /// The maker's yes to a device code reaches the joining computer at once over the peer channel, not on
     /// the joiner's 30 s re-ask: the link lands within the joiner's own held window and a moment.
     #[test]
     fn a_device_yes_reaches_the_joiner_at_once() {
@@ -7944,7 +7944,7 @@ mod tests {
             kind: DeviceKind::Computer,
             expires_at: None,
         }));
-        let mut tablet = machine(&net, "Max");
+        let mut tablet = machine(&net, "Rae");
         tablet.acknowledge(T0).unwrap();
         tablet.set_device_name("Tablet");
         let code = t.m[1].device_code(t.now).unwrap();
@@ -8230,10 +8230,10 @@ mod tests {
         let db = std::mem::replace(&mut m.db, PeerDb::memory().unwrap());
         let net = net.clone();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        *m = Machine::with_db(db, &vault, "Max", f, now).unwrap();
+        *m = Machine::with_db(db, &vault, "Rae", f, now).unwrap();
     }
 
-    /// Owner, walk r6: "make sure renaming stuff is easy". A name given on Devices is kept across a restart: this
+    /// Renaming is easy and lasts. A name given on Devices is kept across a restart: this
     /// computer's own (the one the others are sent) and the label given a linked computer here; a blank or
     /// multi-line name is refused and changes nothing.
     #[test]
@@ -8241,7 +8241,7 @@ mod tests {
         let net = MemNetwork::new();
         let mut p = paired(&net, None);
         let (me, home) = (p.laptop.key().to_hex(), p.home.key().to_hex());
-        p.laptop.rename_device(&me, "  Max's MacBook ").unwrap();
+        p.laptop.rename_device(&me, "  Rae's MacBook ").unwrap();
         p.laptop.rename_device(&home, "Desk PC").unwrap();
         for bad in ["", "   ", "two\nlines"] {
             assert!(
@@ -8260,21 +8260,21 @@ mod tests {
                 .map(|d| d.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(&p.laptop), ["Max's MacBook", "Desk PC"]);
+        assert_eq!(names(&p.laptop), ["Rae's MacBook", "Desk PC"]);
         restart(&mut p.laptop, &net, p.now);
         assert_eq!(
             p.laptop.device_name(),
-            "Max's MacBook",
+            "Rae's MacBook",
             "this computer's name is stored"
         );
         assert_eq!(
             names(&p.laptop),
-            ["Max's MacBook", "Desk PC"],
+            ["Rae's MacBook", "Desk PC"],
             "and the linked computer's label"
         );
     }
 
-    /// Max, Dec 1: "not only can you change the icons, but you can also change obviously the name of the machines".
+    /// A linked computer's name can be changed, as its icon can.
     /// The laptop renamed on its own Devices shows the new name on Home, through Home's peer store and across Home's
     /// restart. A label Home gives the laptop is Home's own: it wins on Home and is kept apart from the name sent.
     #[test]
@@ -8295,10 +8295,10 @@ mod tests {
         });
         restart(&mut p.home, &net, p.now);
         assert_eq!(on_home(&p).as_deref(), Some("Studio Mac"), "kept on Home");
-        p.home.rename_device(&me, "Max's laptop").unwrap();
+        p.home.rename_device(&me, "Rae's laptop").unwrap();
         assert_eq!(
             on_home(&p).as_deref(),
-            Some("Max's laptop"),
+            Some("Rae's laptop"),
             "Home's label wins on Home"
         );
         assert_eq!(
@@ -8781,7 +8781,7 @@ mod tests {
         for with_tablet in [false, true] {
             let net = MemNetwork::new();
             let mut t = Trio::new(&net);
-            let mut tablet = machine(&net, "Max");
+            let mut tablet = machine(&net, "Rae");
             tablet.acknowledge(T0).unwrap();
             tablet.set_device_name("Tablet");
             let (home, laptop, phone) = (t.m[0].key(), t.m[1].key(), t.m[2].key());
@@ -8912,7 +8912,7 @@ mod tests {
     fn removing_another_link_keeps_the_hold_from_removing_the_computer_being_joined() {
         let net = MemNetwork::new();
         let mut t = Trio::new(&net);
-        let office = machine(&net, "Max");
+        let office = machine(&net, "Rae");
         t.link_laptop_to_home(false);
         assert!(t.m[1].social.link_device(DeviceLink {
             key: office.key(),
@@ -9010,7 +9010,7 @@ mod tests {
     fn a_later_code_still_holds_after_an_earlier_one_ends() {
         let net = MemNetwork::new();
         let mut t = Trio::new(&net);
-        let mut office = machine(&net, "Max");
+        let mut office = machine(&net, "Rae");
         office.acknowledge(T0).unwrap();
         office.set_device_name("Office");
         let into = json!({ "into": "device" });
@@ -9077,7 +9077,7 @@ mod tests {
         for case in ["late circle", "own circle before"] {
             let net = MemNetwork::new();
             let mut t = Trio::new(&net);
-            let mut tablet = machine(&net, "Max");
+            let mut tablet = machine(&net, "Rae");
             tablet.acknowledge(T0).unwrap();
             tablet.set_device_name("Tablet");
             let (home, laptop) = (t.m[0].key(), t.m[1].key());
@@ -9368,7 +9368,7 @@ mod tests {
         );
     }
 
-    /// Walk r6 (the New-thread picker on a linked computer listed this Mac's projects): a linked computer tells this one
+    /// The New-thread picker on a linked computer must not list this Mac's projects: a linked computer tells this one
     /// its own work folder, where every run it takes from the link's chat works, and its row here carries it; a new
     /// choice there reaches this side, and is kept here across a restart while that computer is away.
     #[test]
@@ -9408,7 +9408,7 @@ mod tests {
         );
     }
 
-    /// Max, Nov 30 23:53 ("Make sure the environments and the computers you can connect have different icons"): a
+    /// Environments and the computers you can connect have different icons: a
     /// linked computer tells this one what it is when it joins and when that changes, and its row here carries it,
     /// kept across a restart; this computer's own row carries its system's. A word outside the Devices set is not sent.
     #[test]
@@ -9466,13 +9466,13 @@ mod tests {
         assert!(seq_peer::social::DEVICE_FORMS.contains(&this_form()));
     }
 
-    /// Walk r6 (owner: "What if I'm not home? I want to still connect."): with relays on, a device code is made only
+    /// A device code works away from home too: with relays on, a device code is made only
     /// once this computer has reached a relay, so the code carries where to meet it; before that it is refused plainly
     /// (a code with no relay is found on the same network only).
     #[test]
     fn a_device_code_waits_for_a_relay_when_relays_are_on() {
         let net = MemNetwork::new();
-        let mut home = machine(&net, "Max");
+        let mut home = machine(&net, "Rae");
         home.acknowledge(T0).unwrap();
         net.set_relay(Some(0));
         assert_eq!(
@@ -9490,13 +9490,13 @@ mod tests {
         );
     }
 
-    /// 538, rewritten for walk r6 (owner: "I got an X with this error ('Choose a work folder first'), and on the
-    /// computer I got nothing"): a yes with no work folder here links both computers; the folder is a later step (an
+    /// 538, rewritten (a yes once failed with "Choose a work folder first" and the other computer showed
+    /// nothing): a yes with no work folder here links both computers; the folder is a later step (an
     /// ask fails with the reason until it is chosen). A file named as the folder is still refused.
     #[test]
     fn a_yes_without_a_work_folder_links_and_a_file_is_not_a_folder() {
         let net = MemNetwork::new();
-        let (mut home, mut laptop) = (machine(&net, "Max"), machine(&net, "Max"));
+        let (mut home, mut laptop) = (machine(&net, "Rae"), machine(&net, "Rae"));
         home.acknowledge(T0).unwrap();
         laptop.acknowledge(T0).unwrap();
         let code = home.device_code(T0).unwrap();
@@ -9551,7 +9551,7 @@ mod tests {
     #[test]
     fn a_work_folder_is_a_resolved_absolute_folder_and_never_a_root_home_or_system_folder() {
         let net = MemNetwork::new();
-        let mut m = machine(&net, "Max");
+        let mut m = machine(&net, "Rae");
         m.acknowledge(T0).unwrap();
         let base = tempfile::tempdir().unwrap();
         let home = base.path().join("home");
@@ -9717,7 +9717,7 @@ mod tests {
     #[test]
     fn checker_609_vet_extra_vectors() {
         let net = MemNetwork::new();
-        let mut m = machine(&net, "Max");
+        let mut m = machine(&net, "Rae");
         m.acknowledge(T0).unwrap();
         let base = tempfile::tempdir().unwrap();
         let home = base.path().join("home");
@@ -10075,7 +10075,7 @@ mod tests {
         s.create_thread("Lead", "claude", None).unwrap()
     }
 
-    /// Walk r6: a thread pinned to Home PC whose turn picks Codex with a model runs Codex with that model on
+    /// A thread pinned to Home PC whose turn picks Codex with a model runs Codex with that model on
     /// Home PC, in Home PC's folder, not the device Pilot's Claude Code and not this computer's folder.
     #[test]
     fn a_pinned_threads_turn_runs_the_picked_agent_and_model_on_that_computer() {
@@ -10504,7 +10504,7 @@ mod tests {
         );
     }
 
-    /// Walk r6 (owner: "is running Claude Code, not the model I'm running"): the laptop's pick (provider,
+    /// The laptop's pick (provider,
     /// model, effort) runs on home as picked, in home's own work folder, never the folder the laptop names. A pick
     /// home does not run is refused on the laptop, never swapped for another agent.
     #[test]

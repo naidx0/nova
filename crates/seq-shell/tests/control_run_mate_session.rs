@@ -109,10 +109,10 @@ fn task_app(tag: &str, mode: Mode, engine: bool) -> TaskApp {
     let (project, item) = {
         let s = api.store.lock().unwrap();
         let project = project_dir.to_string_lossy().into_owned();
-        s.ensure_owner(&project, "max", "Max").unwrap();
+        s.ensure_owner(&project, "rae", "Rae").unwrap();
         let net = Loopback::default();
         let inv = s
-            .invite(&net, &project, "max", "kim", Role::Member)
+            .invite(&net, &project, "rae", "kim", Role::Member)
             .unwrap();
         let ada: Teammate =
             serde_json::from_value(json!({ "id": "ada", "name": "Ada", "agent": "claude" }))
@@ -124,7 +124,7 @@ fn task_app(tag: &str, mode: Mode, engine: bool) -> TaskApp {
                 "data": { "prompt": "write the file" } }))
             .unwrap();
         let item = s.control_put(&project, &item).unwrap();
-        s.control_assign_mate(&project, &item.id, "max", "mate:ada")
+        s.control_assign_mate(&project, &item.id, "rae", "mate:ada")
             .unwrap();
         (project, item.id)
     };
@@ -139,7 +139,7 @@ fn task_app(tag: &str, mode: Mode, engine: bool) -> TaskApp {
 
 fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> {
     let (api, project, item) = (t.api.clone(), t.project.clone(), t.item.clone());
-    tokio::spawn(async move { api.control_run_mate(project, item, "max".into()).await })
+    tokio::spawn(async move { api.control_run_mate(project, item, "rae".into()).await })
 }
 
 /// An assigned control task under an Ask rule makes a write: exactly one request lands in the hub

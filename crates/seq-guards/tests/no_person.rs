@@ -179,8 +179,10 @@ fn shot_or_review(lower: &str) -> bool {
         let start = s - digits;
         // A name of its own ("icon-192.png", "web-102.png", "shots/core-1.png") is not a cited shot.
         let lead = |c: u8| word_char(c) || b"-/.".contains(&c);
-        // A screenshot's own default name ("Screen Shot 1.png") is sample data.
-        let named = lower[..start].ends_with("shot ");
+        // A file named in words ("Screen Shot 1.png", "hero 2.png") is sample data.
+        let named = lower[..start]
+            .strip_suffix(' ')
+            .is_some_and(|w| w.ends_with(|c: char| c.is_ascii_alphabetic()));
         // A scene's own render ("102.png") has three digits; a cited shot has one or two.
         if (1..=2).contains(&digits) && (start == 0 || !lead(b[start - 1])) && !named {
             return true;
@@ -347,7 +349,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         format!("/// Walk r4, 33 ({m}: \"the row is tight\")"),
         "/// the stray backtick is not drawn (21.png)".to_string(),
         "/// beside the pane (owner, walk r6: \"make it smaller\")".to_string(),
-        "/// a person's line with a link (shots/06 and 07b.png)".to_string(),
+        "/// a person's line with a link (shots/06, 07b.png)".to_string(),
         "// Review 14 sweep: the status in plain words".to_string(),
         "mod walkr2_b_tests;".to_string(),
         "/// Nov 26 walk: the Ask box is too narrow".to_string(),
@@ -382,6 +384,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         "tmp-shots/".to_string(),
         "Image::save(d / \"102.png\") and (102.png, 102-win-dark.png)".to_string(),
         "share(\"Screen Shot 1.png\", \"image/png\")".to_string(),
+        "assert!(!folder.join(\"hero 3.png\").exists());".to_string(),
         format!("line(\"a-parallel\", \"{m} parallel runs\")"),
         format!("acp(\"Devin {m}\", \"Devin\")"),
         format!("\"maxplan\" | \"max5\" => \"{m}\".to_string(),"),

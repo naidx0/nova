@@ -92,8 +92,8 @@ async fn a_group_reply_with_no_project_runs_in_the_default_folder_never_in_root(
         .unwrap();
         s.put_teammate(&ada).unwrap();
         let t = s.create_thread("group", "claude", None).unwrap();
-        s.add_thread_person(t, "max", "Max").unwrap();
-        s.add_thread_teammate(t, "ada", "max").unwrap();
+        s.add_thread_person(t, "rae", "Rae").unwrap();
+        s.add_thread_teammate(t, "ada", "rae").unwrap();
         t
     };
     assert_eq!(
@@ -117,7 +117,7 @@ async fn a_group_reply_with_no_project_runs_in_the_default_folder_never_in_root(
         .group_chat_turn(
             chat,
             thread,
-            "max".into(),
+            "rae".into(),
             "@Ada hello".into(),
             vec![],
             emit,
