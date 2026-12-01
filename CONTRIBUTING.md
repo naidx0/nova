@@ -60,8 +60,9 @@ Read the exit code. A check is green only at exit 0.
 - Stage files by name. Keep unrelated files, generated output and local config out of the commit.
 - No secrets anywhere: keys and tokens live in environment variables or the OS credential store, never in a file, a
   commit, a log or a fixture. `node scripts/public-audit.mjs` lists anything that looks like one.
-- The pull request says what changed, why, how you tested it (the commands and their result), and what a reviewer
-  should look at first. UI changes carry light and dark shots.
+- Fill in the pull request template: a TL;DR, the before and after (screenshots for UI, light and dark; numbers for
+  speed; the steps for behaviour), why, how you tested it (the commands and their exit codes), and what a reviewer
+  should look at first.
 - Keep the branch current with `main` and resolve conflicts on your side. A maintainer merges once `checks` is green
   and the review is done.
 

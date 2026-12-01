@@ -63,6 +63,9 @@ pub struct Hooks {
     /// The box's access: the bar's button and its popover of the levels the chosen model's agent's CLI has. None: no
     /// access (a Pilot's model).
     pub access: Option<Access>,
+    /// Agents (their kinds) offered although Nova holds no signed-in account for them yet: the first run offers every
+    /// provider it lists, and a pick from one leads into its own sign-in (Max, Dec 1).
+    pub offer: Option<Rc<std::collections::BTreeSet<String>>>,
 }
 
 /// The access section's owner (T3 Code's runtime modes in its picker; "you choose them at the model picker").
@@ -1634,6 +1637,9 @@ pub fn open_with(anchor: Rect, placement: Placement, current: &str, on_pick: OnP
     let providers = model_providers(cx.theme().text1);
     pick.update(cx, |p, cx| {
         p.read_prefs(cx);
+        if let (Some(offer), Some(connected)) = (&hooks.offer, p.connected.as_mut()) {
+            connected.extend(offer.iter().cloned());
+        }
         p.select_current(current, hooks.ids.clone(), &providers);
         if let Some(id) = &hooks.level {
             if let Some(at) = effort_levels_of(&p.model_name(&providers)).iter().position(|l| &l.id == id) {
