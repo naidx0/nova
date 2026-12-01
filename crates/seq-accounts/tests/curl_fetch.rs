@@ -220,7 +220,7 @@ fn a_curl_that_fails_gives_one_plain_line_and_never_the_answer() {
             .get_url("https://h.example.test/none")
             .unwrap_err(),
     ];
-    // #783 review 5 and round 3: a 400 (exit 22) is the server's refusal; a 404 or anything else is not.
+    // A 400 (exit 22) is the server's refusal; a 404 or anything else is not.
     assert!(matches!(errs[0], Failed::Status(_)) && matches!(errs[1], Failed::Status(_)));
     assert!(matches!(errs[2], Failed::Other(_)) && matches!(errs[3], Failed::Other(_)));
     let errs = errs.map(|e| e.to_string());

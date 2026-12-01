@@ -677,7 +677,7 @@ impl Circle {
         };
         // A computer is never made of a paper key, nor a paper key of a computer: an add of a key does not count on
         // top of ANY enrolment of it, nor an enrolment on top of any add of it, counted or not. A fact of the entry's
-        // own ancestors, so nothing later changes it (review 935, G: under a rule that read only counted entries, an
+        // own ancestors, so nothing later changes it (under a rule that read only counted entries, an
         // add slept beneath an enrolment and woke when a backdated removal voided the enrolment).
         let clash = |i: usize| match &es[i].1.op {
             CircleOp::Add { key, .. } => of(key).2 & anc[i] != 0,
@@ -1227,7 +1227,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- review 945 hostile cases (the reviewer's hostile945_tests.rs) ----
+    // ---- hostile cases from an adversarial review ----
     fn names(c: &Circle) -> Vec<String> {
         let mut v: Vec<String> = c.members().map(|m| m.name.clone()).collect();
         v.sort();
@@ -1371,7 +1371,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- review 950 round 3 (hostile950r3_tests.rs): the round 2 breaks and searches, restated for amendment 2 ----
+    // ---- a later adversarial round: the earlier breaks and searches, restated for amendment 2 ----
     // Paste inside `mod tests` of circle.rs. Fixed throwaway seeds only (`id(n)`), no real key.
     //
     // Amendment 2: a removal counts when its signer is a member in the fold of the removal's own ancestors; it takes

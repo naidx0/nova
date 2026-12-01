@@ -1846,7 +1846,7 @@ fn an_entry_the_host_took_stays_on_its_history_pages_after_the_hosts_clock_steps
     assert!(shown.contains(&"edge".to_string()), "{shown:?}");
 }
 
-// ---- review 865 round 2 (ticket 881) ----
+// ---- ticket 881 ----
 /// Restart the host with the kept log entry at `host_seq` replaced by `entry`, on a log frame the host's key dated `logged_at`
 /// (as a save from before the bound may hold it).
 fn rv_restart_with(w: &mut World, host_seq: u64, entry: SignedEnvelope, logged_at: i64) {

@@ -179,7 +179,9 @@ fn shot_or_review(lower: &str) -> bool {
         let start = s - digits;
         // A name of its own ("icon-192.png", "web-102.png", "shots/core-1.png") is not a cited shot.
         let lead = |c: u8| word_char(c) || b"-/.".contains(&c);
-        if (1..=3).contains(&digits) && (start == 0 || !lead(b[start - 1])) {
+        // A screenshot's own default name ("Screen Shot 1.png") is sample data.
+        let named = lower[..start].ends_with("shot ");
+        if (1..=3).contains(&digits) && (start == 0 || !lead(b[start - 1])) && !named {
             return true;
         }
     }
@@ -377,6 +379,7 @@ fn the_person_scan_catches_planted_lines_and_passes_product_words() {
         "--shot light.png and dark.png".to_string(),
         "`web/icon-192.png`, spike/shots/web-102.png and shots/core-*.txt".to_string(),
         "tmp-shots/".to_string(),
+        "share(\"Screen Shot 1.png\", \"image/png\")".to_string(),
         format!("line(\"a-parallel\", \"{m} parallel runs\")"),
         format!("acp(\"Devin {m}\", \"Devin\")"),
         format!("\"maxplan\" | \"max5\" => \"{m}\".to_string(),"),

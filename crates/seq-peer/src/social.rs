@@ -338,7 +338,7 @@ pub enum SocialFrame {
     DeviceAsk {
         message_id: String,
         mode: sequence_core::approval::Mode,
-        /// The model and effort the person picked on that computer for this prompt (walk r6): one person's own
+        /// The model and effort the person picked on that computer for this prompt: one person's own
         /// computers run what was picked. Absent from an older computer: the runner's own settings.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
@@ -371,7 +371,7 @@ pub enum SocialFrame {
     BlobRefused {
         hash: String,
     },
-    /// Between linked computers only (walk r6): the sender's work folder, where every run it takes from the link's
+    /// Between linked computers only: the sender's work folder, where every run it takes from the link's
     /// chat works, for the other computer's New-thread picker. `None`: it has none yet. With it, what the sender is
     /// ([`DEVICE_FORMS`]), so the other computer wears its icon, and the name its person gave it, so a rename shows
     /// there too; each absent from an older computer.
@@ -569,7 +569,7 @@ pub enum SocialEvent {
         hash: String,
         why: String,
     },
-    /// A linked computer told a new work folder, form or name (walk r6): [`Social::told_folders`],
+    /// A linked computer told a new work folder, form or name: [`Social::told_folders`],
     /// [`Social::told_forms`] or [`Social::told_names`] changed.
     DeviceFolder {
         key: KeyId,
@@ -622,7 +622,7 @@ pub struct Social {
     held: HashSet<KeyId>,
     /// b5: the machine-wide blob exchange with linked computers (catalogs and pulls).
     devblob: DevBlobs,
-    /// This computer's work folder, told to its linked computers (walk r6).
+    /// This computer's work folder, told to its linked computers.
     folder: Option<String>,
     /// The work folder each linked computer last told this one.
     folders: HashMap<KeyId, String>,
@@ -760,7 +760,7 @@ impl Social {
         }
     }
 
-    /// This computer's work folder (walk r6): every linked computer online is told when it changes.
+    /// This computer's work folder: every linked computer online is told when it changes.
     pub fn set_work_folder(&mut self, folder: Option<String>) {
         if self.folder == folder {
             return;
