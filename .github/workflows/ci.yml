@@ -33,7 +33,7 @@ jobs:
   lint:
     name: fmt and clippy (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: System libraries (dbus for the keyring, ALSA for the sound cue)
@@ -54,7 +54,7 @@ jobs:
   scripts:
     name: script tests (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -79,13 +79,38 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          cache-targets: false
           cache-on-failure: true
+      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
+      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            rust-${{ runner.os }}-
+      - name: date the unchanged sources back
+        run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
+      - name: build the tests
+        run: |
+          cargo nextest run --workspace --locked --no-run
+          node scripts/ci-mtimes.mjs stamp target
       # A process per test, and .config/nextest.toml's tests that take the whole runner.
       - name: cargo test
         run: cargo nextest run --workspace --locked --no-fail-fast
+      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      - name: save the target dir
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: target
+          key: ${{ steps.target.outputs.cache-primary-key }}
 
   macos:
     name: native app (macOS)
@@ -97,7 +122,21 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native -> target
+          cache-targets: false
           cache-on-failure: true
+      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
+      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
@@ -111,6 +150,7 @@ jobs:
         run: |
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -x native/target/debug/sequence
+          node scripts/ci-mtimes.mjs stamp native/target
       - name: bundle test (Nova.app layout, Info.plist, icon)
         run: |
           python -m pip install pillow==12.2.0
@@ -124,11 +164,18 @@ jobs:
       # A process per test (native/.config/nextest.toml): the motion tests read one clock.
       - name: tests (no GPU)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
+      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      - name: save the target dir
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: native/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
 
   windows:
     name: native app (Windows)
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # The build runs on a Dev Drive (ReFS, trusted, so Defender does not scan every object file), a copy of the checkout.
@@ -141,7 +188,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          cache-targets: false
           cache-on-failure: true
+      # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
+      # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
+      - name: restore the target dir
+        id: target
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
           tool: cargo-nextest
@@ -152,6 +214,7 @@ jobs:
         run: |
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -f native/target/debug/sequence.exe
+          node scripts/ci-mtimes.mjs stamp native/target
       # Windows' "Animation effects" setting is the kit's reduce motion (motion::os_reduce_motion): turn animations on, as on
       # a desktop, and check it took.
       - name: Animation effects on
@@ -171,11 +234,18 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast
+      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      - name: save the target dir
+        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: ${{ steps.target.outputs.cache-primary-key }}
 
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
