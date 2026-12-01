@@ -4926,3 +4926,33 @@ fn an_old_request_log_gains_its_thread_and_notes_columns() {
     );
     assert_eq!((rows[1].thread, rows[1].notes.is_empty()), (None, true));
 }
+
+/// A write whose note a run made and no person has accepted says so on its row, until the note is accepted.
+#[test]
+fn a_request_says_when_its_note_still_waits_for_the_person() {
+    let (s, t, _) = turn_setup(&[]);
+    let before = s.mem_last_id();
+    let run = MemOpts {
+        kind: "note".into(),
+        source: "run:r1".into(),
+        ..Default::default()
+    };
+    let bot = Who::Bot("helper".into());
+    s.mem_set_home(&bot, None).unwrap();
+    let e = s
+        .mem_remember(&bot, &Place::default(), Layer::Bot, "Ship on Fridays", &run)
+        .unwrap();
+    s.mem_log_write(t, &e, before);
+    s.mem_remember_scoped(t, "personal", "standup", "Standup is at ten", None, "run-2")
+        .unwrap();
+    s.mem_recall_turn("standup", 24_000, t, None).unwrap();
+    let rows = s.mem_requests(3).unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.unverified).collect::<Vec<_>>(),
+        [false, false, true],
+        "only the run's unaccepted note waits: {rows:?}"
+    );
+    s.mem_review(&p("me"), &Place::default(), e.id, true)
+        .unwrap();
+    assert!(!s.mem_requests(3).unwrap()[2].unverified, "accepted");
+}

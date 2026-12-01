@@ -111,7 +111,7 @@ impl Asker {
 /// words kept again (`keep`), or a note that replaced older ones on its topic (`update`). A write names its note's uid,
 /// a read the notes it gave (`notes`, the first [`REQUEST_NOTES_MAX`]). `thread` is the chat the action came from and
 /// `place` that chat's name as it stands now: a channel as `#name`, a Pilot's direct messages as [`DM_PLACE`] (none
-/// once the chat is deleted).
+/// once the chat is deleted). `unverified` says the note a write made still waits for a person to accept it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub id: i64,
@@ -130,6 +130,8 @@ pub struct Request {
     pub place: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unverified: bool,
 }
 
 /// One note a request read or wrote, as it stands now: `gone` once it was forgotten or replaced, and for a change
@@ -322,7 +324,7 @@ impl Store {
     pub fn mem_requests(&self, limit: usize) -> Result<Vec<Request>, String> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title,t.kind,EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||r.thread AND k.value<>'') FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
+            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title,t.kind,EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||r.thread AND k.value<>''),EXISTS(SELECT 1 FROM mem_entries e WHERE e.uid=r.note AND e.reviewed=0 AND e.deleted_at IS NULL AND e.superseded_by IS NULL) FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
             .map_err(db)?;
         let rows = st
             .query_map([limit as i64], |r| {
@@ -356,6 +358,7 @@ impl Store {
                             _ => Some(title).filter(|t| !t.is_empty()),
                         }
                     }),
+                    unverified: r.get(15)?,
                 })
             })
             .map_err(db)?
