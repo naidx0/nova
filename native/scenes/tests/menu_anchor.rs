@@ -70,7 +70,7 @@ fn the_dialog_opens_inside_the_window(cx: &mut TestAppContext, w: f32, h: f32) {
     };
     whole(cx, "Provider");
     // Config with the API key chosen, its tallest state: whole and centred, its field and pills inside it, and Add
-    // instance first with Back after it (contract change, Max, Dec 1 night: "The pop-ups are consistent. They follow our kind of protocols": every pop-up's foot is the
+    // instance first with Back after it (contract change, every pop-up follows one protocol: every pop-up's foot is the
     // one primary first, then the quiet actions).
     for step in ["add-cli-claude", "add-manual", "add-next", "add-signin-key:off"] {
         let at = b(cx, step).center();
@@ -479,8 +479,8 @@ fn table_faults(cx: &mut VisualTestContext, at: &str) -> Vec<String> {
 /// #613 (review of PR 792): the tables and rows of the pages that reflow keep their cells clear of
 /// each other and of the row's controls at every window width (at 1280 the Rules pencil sat over
 /// "Edited" and the Models switch over Context), each head over its column.
-/// Contract change (walk r6: "The Developer page repeats Providers"; the coordinator's call: drop the long
-/// page): the Developer page and its 760 Rules card are gone; its route opens Providers, checked here as the others.
+/// Contract change (the Developer page repeated Providers, so the long
+/// page went): the Developer page and its 760 Rules card are gone; its route opens Providers, checked here as the others.
 #[gpui::test]
 fn the_reflowing_tables_keep_their_cells_apart_at_every_width(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);

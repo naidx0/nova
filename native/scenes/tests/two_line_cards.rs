@@ -33,7 +33,7 @@ fn b<'a>(cx: &mut VisualTestContext, s: &'static str) -> gpui::Bounds<gpui::Pixe
     cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
 }
 
-/// Contract change (Max, Nov 22, T3 Code's Add provider): a preset is a one-line tile in the provider grid, its name
+/// Contract change (T3 Code's Add provider): a preset is a one-line tile in the provider grid, its name
 /// centred in the tile; its plain words moved to the note under the grid.
 #[gpui::test]
 fn the_add_provider_preset_is_a_one_line_tile(cx: &mut TestAppContext) {

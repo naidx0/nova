@@ -39,9 +39,9 @@ fn the_settings_nav_opens_each_page(cx: &mut TestAppContext) {
     // Contract change (owner, 22:51Z: a bigger nav rail): group label centre 32, first row centre 26 under it, rows
     // NAV_ROW apart, the next label 32 under the last row. Good Company BRAND.md 18 regrouped the nav into You and
     // Workspace: "Appearance" is the second row of You; "Pilots" opens the group after it.
-    // Contract change (walk-r2 lane L, Reason 06): Settings opens on Overview, the first row of a first group drawn with no label: its first row's centre is FIRST_ROW_C under the top, so
+    // Contract change (Reason 06): Settings opens on Overview, the first row of a first group drawn with no label: its first row's centre is FIRST_ROW_C under the top, so
     // Appearance is two rows under it.
-    // Contract change (owner, Nov 28 2026: "Settings opens up really large now", "a little thinner and smaller"): the
+    // Contract change (Settings opened too large; a little thinner and smaller): the
     // sheet is a capped card centred in the window, so the rows are aimed from the nav rail as drawn, not from the
     // sidebar's edge and the header.
     let nav = cx.debug_bounds("settings-nav").expect("the nav rail");
@@ -64,7 +64,7 @@ fn a_pilot_row_opens_that_pilot(cx: &mut TestAppContext) {
     let (nova, cx) = open(cx, Route::SettingsPage("pilots".into()));
     let x = column_x(cx);
     // The second row, Scout, aimed at where it is drawn: the summed offsets went stale when the group card's padding
-    // became Reason's 8 (Nov 27 walk); the click still lands 300 into the column, on that row.
+    // became Reason's 8; the click still lands 300 into the column, on that row.
     let scout = cx.debug_bounds("pilot-scout").expect("Scout's row");
     let at = aim(cx, "pilot-scout", point(px(x + 300.0), scout.center().y));
     cx.simulate_click(at, Modifiers::none());
@@ -89,7 +89,7 @@ fn a_settings_switch_writes_the_store(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_choice_opens_its_menu_and_picks(cx: &mut TestAppContext) {
-    // Contract change (walk-r2 lane L, Reason 06): Settings opens on Overview, the first row; General is its own page.
+    // Contract change (Reason 06): Settings opens on Overview, the first row; General is its own page.
     let (_nova, cx) = open(cx, Route::SettingsPage("general".into()));
     // 601 "Language" is the third Startup row (Text size is a segmented control now, T41); its select is 28 tall and
     // ends the row's right slot.
@@ -197,8 +197,8 @@ fn new_pilot_arrives_filled_and_creates_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn agent_rows_are_one_line_and_add_agent_opens_the_local_agent_form(cx: &mut TestAppContext) {
-    // Owner 22:51Z: provider rows on the Agents screen can condense; Add agent did nothing. Contract change (review 9,
-    // Nov 20 2026: "give them enough spacing"): one line still, 52 tall instead of 40.
+    // Provider rows on the Agents screen could condense; Add agent did nothing. Contract change (give them enough
+    // spacing): one line still, 52 tall instead of 40.
     let (nova, cx) = open(cx, Route::SettingsPage("agents".into()));
     let route = |cx: &mut VisualTestContext| cx.update(|_, cx| nova.read(cx).route.clone());
     let first = cx.debug_bounds("agent-row-0").expect("the first agent row");
@@ -208,7 +208,7 @@ fn agent_rows_are_one_line_and_add_agent_opens_the_local_agent_form(cx: &mut Tes
     cx.simulate_click(add.center(), Modifiers::none());
     cx.run_until_parked();
     assert_eq!(route(cx), Route::SettingsPage("agents/new".into()));
-    // Contract change (review 8, Nov 20 2026, T3 Code's Add provider > Local ACP command): Add agent is the form for
+    // Contract change (T3 Code's Add provider > Local ACP command): Add agent is the form for
     // an agent of the person's own (name, program, arguments); the agents Sequence knows are already listed, one click
     // each. It was a provider, model and effort picked into a preset row.
     assert!(cx.debug_bounds("agent-new-local").is_some(), "the local agent form");
@@ -224,8 +224,8 @@ fn agent_rows_are_one_line_and_add_agent_opens_the_local_agent_form(cx: &mut Tes
     assert_eq!(route(cx), Route::SettingsPage("agents".into()));
 }
 
-/// Review 8 (Nov 20 2026, "every provider T3 Code offers ... adding an agent is one click: sign in, install the CLI,
-/// or update it"): the sample's Agents list is every agent program the registry knows, in its order, each with its one
+/// Every provider T3 Code offers, and adding an agent is one click (sign in, install the CLI,
+/// or update it): the sample's Agents list is every agent program the registry knows, in its order, each with its one
 /// click (Install, Get it, Connect or the update pill naming its version), local models are on the page, and Hermes is
 /// not listed as an agent.
 #[gpui::test]
@@ -250,7 +250,7 @@ fn every_known_agent_is_listed_with_its_one_click_action(cx: &mut TestAppContext
         assert!(!c.name.to_lowercase().contains("hermes"), "Hermes is not an agent program here");
     }
     assert!(install >= 1 && get >= 1 && connect >= 1 && update >= 1, "control: every one-click state is drawn: {install} {get} {connect} {update}");
-    // Contract change (review 12, Nov 24): Gemini CLI is listed nowhere, so the CLI behind its latest release is Grok's.
+    // Contract change: Gemini CLI is listed nowhere, so the CLI behind its latest release is Grok's.
     assert!(!list.iter().any(|c| c.kind == "gemini"), "Gemini CLI is not a known agent");
     let grok = list.iter().find(|c| c.kind == "grok").expect("Grok");
     let line = clis::provider_line(grok, latest.iter().find(|(k, _)| k == "grok").map(|(_, v)| v.as_str()));
@@ -258,7 +258,7 @@ fn every_known_agent_is_listed_with_its_one_click_action(cx: &mut TestAppContext
     // Settings condensation, slice 4: Agents is a tab of Models, and local models are set up once, on Providers.
     assert!(cx.debug_bounds("agents-local-models").is_none(), "no second Local models card on the Agents tab");
     // Contract change (Nov 23): the tab count follows MODELS_TABS (Modes left it), not a hand number.
-    // Contract change (walk r6, one look to switch a view): the tabs are the kit's view switch, its segments
+    // Contract change (one look to switch a view): the tabs are the kit's view switch, its segments
     // `models-tabs-seg<i>`.
     for i in 0..developer::MODELS_TABS.len() {
         assert!(cx.debug_bounds(Box::leak(format!("models-tabs-seg{i}").into_boxed_str())).is_some(), "the Models tab row is drawn ({i})");
@@ -281,7 +281,7 @@ fn import_is_one_click_with_one_line_of_result(cx: &mut TestAppContext) {
     assert_eq!(line.as_deref(), Some("Sample data: import needs your real profile"));
 }
 
-/// 1038 (owner, walk Nov 12: "you don't have any of them installed. Why are these buttons so small"): a missing agent
+/// 1038 (with no agent installed, its buttons were too small): a missing agent
 /// shows Install, the settings-row pill, when `clis::install_spec` found an installer; none where it found none, and
 /// none on an installed one. The click goes to the install; the seeded command names a program that is on no PATH, so
 /// the install fails closed (nothing runs) and says so.
@@ -317,7 +317,7 @@ fn a_missing_agent_offers_install_at_the_row_pill_size(cx: &mut TestAppContext) 
     assert!(toasts.iter().any(|t| t.contains("install did not finish")), "the click ran the install, which failed closed: {toasts:?}");
 }
 
-/// 1038 (owner, walk Nov 12: "the other computer's code button looks way too big compared to the box it's in"): the
+/// 1038 (the other computer's code button looked too big beside its box): the
 /// code field and its Connect share one height and one vertical centre.
 /// Contract change (617 Add sheet): the field is in the Add sheet and Connect leads the decision row under it, so the
 /// two no longer share a row: Connect is never taller than the field it sends, and starts at the field's left edge.

@@ -59,8 +59,8 @@ fn list_rows_are_64_with_a_hairline_between_and_long_names_fit(cx: &mut TestAppC
     for (i, (s, b)) in rows.iter().enumerate() {
         let h = f32::from(b.size.height);
         let rule = cx.debug_bounds(Box::leak(format!("pilot-{s}-rule").into_boxed_str()));
-        // Contract change (Max, Nov 27 walk: "look at their settings, look how clean it is... match it thing for
-        // thing"; reason-ref/09-settings): the list is one group card, every row a full 64 and no line between them.
+        // Contract change (match the reference's clean settings thing for
+        // thing; reason-ref/09-settings): the list is one group card, every row a full 64 and no line between them.
         assert_eq!(h, 64.0, "row {s}");
         assert!(rule.is_none(), "no hairline under {s} inside the group card");
         if i + 1 < n {

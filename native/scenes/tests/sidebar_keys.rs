@@ -97,7 +97,7 @@ fn alt_shift_down_jumps_to_the_next_unread_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_composer_with_a_queued_message_keeps_alt_up(cx: &mut TestAppContext) {
     // Messages wait in site-launch: Alt+Up in its composer edits the last one.
-    // Contract change (Max, Nov 26 walk): a sample channel carries no goal, so the test brings the queue.
+    // Contract change: a sample channel carries no goal, so the test brings the queue.
     let (nova, vcx) = open(cx, Route::Channel("site-launch".into()));
     let view = vcx.update(|_, cx| nova_scenes::chat::thread("site-launch", cx));
     vcx.update(|_, cx| view.update(cx, |v, _| v.model.goal = Some(nova_scenes::chat::data::launch_goal())));
@@ -153,8 +153,8 @@ fn alt_arrows_do_nothing_from_a_page_without_a_row(cx: &mut TestAppContext) {
     }
 }
 
-/// Contract change (owner, Nov 29: "Threads should be [above] people and people should be at the bottom"; from Nov 28
-/// walk r3 People sat above Threads): Alt+Down reaches the threads before the people (DMs and group chats), in the
+/// Contract change (Threads above People, People at the bottom; People sat above
+/// Threads): Alt+Down reaches the threads before the people (DMs and group chats), in the
 /// order they are drawn, People last.
 #[gpui::test]
 fn alt_down_reaches_threads_before_people(cx: &mut TestAppContext) {

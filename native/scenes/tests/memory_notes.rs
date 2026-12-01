@@ -38,7 +38,7 @@ fn boot(cx: &mut TestAppContext, tag: &str) -> Arc<Api> {
         nova_kit::theme::init(cx);
         nova_data::install(booted, cx);
         state::ensure(cx);
-        // The notes are the Notes part (walk r6: the page in four parts).
+        // The notes are the Notes part (the page is in four parts).
         nova_scenes::pages::memory::show_part(1, cx);
     });
     cx.update(|cx| nova_data::api(cx).unwrap())
