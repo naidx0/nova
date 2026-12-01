@@ -416,7 +416,7 @@ fn catalogue(cx: &mut App) -> Vec<CatalogRow> {
 pub fn connector_line(k: &Known) -> String {
     let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
     let auth = match k.auth {
-        // GitHub signs in with Nova's GitHub App (Settings > GitHub); a token is the Advanced route only.
+        // GitHub signs in with Nova's GitHub App (Settings > Profile); a token is the Advanced route only.
         Auth::Token if k.id == nova_data::seq_shell::connectors::GITHUB => "Sign in",
         Auth::Token => "Token",
         Auth::OAuth => "Sign in",
@@ -529,7 +529,7 @@ fn connect_clicked(k: &'static Known, window: &mut Window, cx: &mut App) {
     if k.id == nova_data::seq_shell::connectors::GITHUB {
         match ui(cx).real.as_ref().map(|r| r.api.tools_connect(k.id.to_string(), None)) {
             Some(Ok(_)) => update(window, cx, |s| s.reload()),
-            _ => super::navigate(nova_shell::Route::SettingsPage("github".into()), window, cx),
+            _ => super::navigate(nova_shell::Route::SettingsPage("account".into()), window, cx),
         }
         return;
     }
@@ -1944,7 +1944,7 @@ mod tests {
     }
 
     /// Max's walk, Dec 1 (lane TOOLS 1): "already connected it, but ... add a token". GitHub signs in with Nova's GitHub
-    /// App: Connect on a GitHub row that is not connected opens that sign-in (Settings > GitHub), never a token field,
+    /// App: Connect on a GitHub row that is not connected opens that sign-in (Settings > Profile), never a token field,
     /// and the row says it signs in.
     #[gpui::test]
     fn connect_on_github_opens_the_github_sign_in_not_a_token_field(cx: &mut gpui::TestAppContext) {
@@ -1958,7 +1958,7 @@ mod tests {
         cx.simulate_click(connect.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("connector-github-token").is_none(), "no token field");
-        assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::Route::SettingsPage("github".into()), "the GitHub sign-in");
+        assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::Route::SettingsPage("account".into()), "Profile, where Nova signs in to GitHub");
     }
 
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
 
 /// What GitHub's row and its server say while Nova's GitHub sign-in is not kept.
-pub const GITHUB_SIGN_IN: &str = "Sign in to GitHub in Settings > GitHub to connect it.";
+pub const GITHUB_SIGN_IN: &str = "Sign in with GitHub in Settings > Profile to connect it.";
 
 /// The env flag that lets the accounts' init-line records mark catalogue rows "Through Claude" (#568):
 /// off for everyone until the owner has done one real sign-in through Claude Code, which a fake CLI
@@ -432,7 +432,7 @@ pub fn catalog(
     catalog_from(&all, vault, brought, path, false)
 }
 
-/// The catalogue entry Nova's own GitHub sign-in (`github_app`, Settings > GitHub) connects with no token of its own.
+/// The catalogue entry Nova's own GitHub sign-in (`github_app`, Settings > Profile) connects with no token of its own.
 pub const GITHUB: &str = "github";
 /// Set when the person removed the GitHub row while signed in to GitHub, so the sign-in does not bring it back.
 const GITHUB_REMOVED: &str = "tools.github.removed";
