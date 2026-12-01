@@ -1056,7 +1056,7 @@ export class Run {
     const hit = this.cache.get(key);
     if (hit) {
       const n = this.nextN(), line = [path.basename(cmd), ...args].join(" ");
-      const s = { n, name, line, cwd: path.relative(ROOT, opts.cwd ?? ROOT) || ".", code: 0, ms: 0, log: null, ok: true, why: "", cached: hit, facts: [`cached: green with the same inputs and tools at report ${hit.report ?? "?"} (${hit.at ?? "?"}); --no-cache runs it`] };
+      const s = { n, name, line, cwd: path.relative(ROOT, opts.cwd ?? ROOT) || ".", code: 0, at: Date.now(), ms: 0, log: null, ok: true, why: "", cached: hit, facts: [`cached: green with the same inputs and tools at report ${hit.report ?? "?"} (${hit.at ?? "?"}); --no-cache runs it`] };
       this.steps.push(s);
       process.stdout.write(`[${n}] ${name}: cached (green at ${hit.report ?? "?"})\n`);
       return s;
@@ -1090,7 +1090,7 @@ export class Run {
     const text = fs.readFileSync(log, "utf8");
     let ok = code === 0 && !timedOut, why = timedOut ? `timed out after ${lengthOf(lim.ms)}${lim.why}` : "";
     if (ok && check) { const c = check(text, code); if (c) { ok = false; why = c; } }
-    const s = { n, name, line, cwd: path.relative(ROOT, cwd) || ".", cwdAbs: cwd, code, ms: Date.now() - t, log, ok, why, rerun, timedOut: timedOut || undefined, compileMs: compileMs ?? undefined, testMs: testMs ?? undefined, facts: (() => { try { return facts(text); } catch (e) { return [`facts: ${e.message}`]; } })() };
+    const s = { n, name, line, cwd: path.relative(ROOT, cwd) || ".", cwdAbs: cwd, code, at: t, ms: Date.now() - t, log, ok, why, rerun, timedOut: timedOut || undefined, compileMs: compileMs ?? undefined, testMs: testMs ?? undefined, facts: (() => { try { return facts(text); } catch (e) { return [`facts: ${e.message}`]; } })() };
     if (testMs !== null && testMs !== undefined) s.facts.unshift(`compile ${(compileMs / 1000).toFixed(1)} s, test run ${(testMs / 1000).toFixed(1)} s`);
     // The 1-minute load average at start and end (0 on Windows: none recorded). The same native run took 47 s at low load, 92 to 126 s at 15 to 28.
     if (load0 > 0) { s.load = [+load0.toFixed(1), +os.loadavg()[0].toFixed(1)]; s.facts.push(`load average ${s.load[0]} -> ${s.load[1]} on ${os.availableParallelism()} cores`); }
