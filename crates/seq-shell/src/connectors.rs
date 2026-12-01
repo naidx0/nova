@@ -704,6 +704,17 @@ pub fn connect_with(
     Ok(c)
 }
 
+/// Connect on catalogue entry `id`, as Tools and a chat's Connect card ask for it ([`connect_with`]).
+pub fn tools_connect(
+    s: &sequence_core::Store,
+    vault: &dyn cx::Secrets,
+    id: &str,
+    token: Option<&str>,
+    github_app: bool,
+) -> R<Connector> {
+    connect_with(s, vault, id, token, PROVIDERS, github_app)
+}
+
 /// Remove catalogue entry `id`'s connector and its token: the removed connector's id, if there was one.
 pub fn forget(s: &sequence_core::Store, vault: &dyn cx::Secrets, id: &str) -> R<Option<String>> {
     if id == GITHUB {
@@ -773,14 +784,9 @@ impl Api {
 
     pub fn tools_connect(&self, id: String, token: Option<String>) -> R<Connector> {
         let github_app = id == GITHUB && crate::github_app::here::signed_in();
-        let c = connect_with(
-            &self.store.lock().unwrap(),
-            &Vault,
-            &id,
-            token.as_deref(),
-            PROVIDERS,
-            github_app,
-        )?;
+        let s = self.store.lock().unwrap();
+        let c = tools_connect(&s, &Vault, &id, token.as_deref(), github_app)?;
+        drop(s);
         changed(self);
         Ok(c)
     }
@@ -2392,6 +2398,26 @@ mod catalog_tests {
             let bad = entry_problems(&planted);
             assert!(bad.iter().any(|b| b.contains(rule)), "{rule}: {bad:?}");
         }
+    }
+
+    /// Gmail and Drive reach Pilots through the person's agent. Connect installs no server of Nova's for them (the one
+    /// it had exits at once: it wants credential files Nova never writes), and says where to connect instead; a
+    /// connector of Nova's own still installs.
+    #[test]
+    fn connect_installs_no_server_for_a_service_that_comes_through_the_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        for (id, name) in [("gmail", "Gmail"), ("drive", "Google Drive")] {
+            let e = tools_connect(&s, &v, id, None, false).unwrap_err();
+            assert_eq!(
+                e,
+                format!("{name} connects through your agent: use Connect on Tools.")
+            );
+        }
+        assert!(s.connectors().unwrap().is_empty(), "nothing was installed");
+        // Control: Connect still installs a connector of Nova's own.
+        tools_connect(&s, &v, "notion", Some("ntn-fake-r3"), false).unwrap();
+        assert_eq!(s.connectors().unwrap().len(), 1);
     }
 
     /// T46: Connect with a (fake) token puts the server in every Pilot's MCP config, the token only in the credential
