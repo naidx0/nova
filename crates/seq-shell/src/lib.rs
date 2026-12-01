@@ -41,6 +41,7 @@ pub mod login_pty;
 pub mod mcp_import;
 pub mod memsources;
 pub mod naming;
+pub mod github_import;
 pub mod new_project;
 pub mod node;
 pub mod oauth;
