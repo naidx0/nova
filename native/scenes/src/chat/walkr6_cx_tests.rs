@@ -148,5 +148,41 @@ fn the_warning_mark_stands_past_three_quarters_and_says_how_full(cx: &mut TestAp
     vcx.simulate_mouse_move(mark.center(), None, Modifiers::none());
     vcx.executor().advance_clock(std::time::Duration::from_millis(600));
     settle(vcx);
-    assert!(at(vcx, "tooltip-Context 82% full").is_some(), "its tooltip says how full");
+    // Contract change: near full the tooltip also says what to do (the sample thread's CLI compacts).
+    assert!(at(vcx, "tooltip-Context 82% full. Compact it or start a new thread.").is_some(), "its tooltip says how full and what to do");
+}
+
+/// A coding thread with Claude in it, and a Pilot's chat, showed nothing of the context below three quarters full: the
+/// run's `usage` event reached the view, and the box drew only a warning. Each draws the meter from the first usage
+/// event that names a window, with the count on hover. Controls: none before a run says, none for an unknown window,
+/// and none in a channel, whose called agents work in their own threads.
+#[gpui::test]
+fn a_usage_event_draws_the_meter_wherever_one_agent_answers(cx: &mut TestAppContext) {
+    init(cx);
+    let usage = |used: u64, window: u64| serde_json::json!({ "type": "usage", "input_tokens": 10, "output_tokens": 5, "context_tokens": used, "context_window": window });
+    let meter = |vcx: &mut VisualTestContext| vcx.debug_selectors().into_iter().map(|(s, _)| s.to_string()).find(|s| s.starts_with("composer-") && s.ends_with("-context"));
+    for (what, key, coding, draws) in [("a coding thread", "site-launch", true, true), ("a Pilot's chat", "dm:Scout", false, true), ("a channel", "site-launch", false, false)] {
+        let (view, vcx) = cx.add_window_view(|_, cx| {
+            let mut v = ThreadView::new(data::source(cx).thread(key), cx);
+            v.coding = coding;
+            v
+        });
+        vcx.simulate_resize(size(px(1400.), px(900.)));
+        settle(vcx);
+        assert_eq!(meter(vcx), None, "{what}: nothing until a run says");
+        view.update(vcx, |v, cx| v.demo_event(usage(24_000, 0), cx));
+        settle(vcx);
+        assert_eq!(meter(vcx), None, "{what}: an unknown window draws nothing, never a guess");
+        view.update(vcx, |v, cx| v.demo_event(usage(24_000, 200_000), cx));
+        settle(vcx);
+        let drawn = meter(vcx);
+        assert_eq!(drawn.is_some(), draws, "{what}: the meter after a usage event");
+        let Some(sel) = drawn else { continue };
+        let mark = b(vcx, &sel);
+        vcx.simulate_mouse_move(mark.center(), None, Modifiers::none());
+        vcx.executor().advance_clock(std::time::Duration::from_millis(600));
+        settle(vcx);
+        assert!(at(vcx, "tooltip-24k of 200k tokens").is_some(), "{what}: the hover says the count");
+        assert!(at(vcx, &format!("{sel}-warn")).is_none(), "{what}: quiet at 12%");
+    }
 }

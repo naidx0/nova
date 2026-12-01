@@ -221,8 +221,14 @@ impl ContextUse {
         format!("{}%", self.percent())
     }
 
-    pub fn tip(self) -> String {
-        format!("Context {} full", self.figure())
+    /// The meter's hover words: the count ("24k of 200k tokens"); past [`CONTEXT_WARN`], that it is filling and what to
+    /// do about it (`compacts`: the thread's CLI compacts its own session).
+    pub fn tip(self, compacts: bool) -> String {
+        if self.share() < CONTEXT_WARN {
+            return format!("{} of {} tokens", tokens(self.used), tokens(self.window));
+        }
+        let how = if compacts { "Compact it or start a new thread." } else { "Start a new thread to go on." };
+        format!("Context {} full. {how}", self.figure())
     }
 
     pub fn words(self) -> String {
@@ -439,10 +445,12 @@ pub struct Composer {
     pub aside: Option<(SharedString, AsideHook)>,
     /// When set, "+" opens the shared overlay menu through it instead of the built-in Add list.
     pub on_add: Option<AddHook>,
-    /// How full the thread's context is: past [`CONTEXT_WARN`] one warning mark stands right of the tail, and
-    /// `on_context` opens where the numbers are (Details).
+    /// How full the thread's context is: one quiet meter right of the tail, warm past [`CONTEXT_WARN`], and
+    /// `on_context` opens where the numbers are (Details). `None` until the agent says, and then nothing is drawn.
     pub context: Option<ContextUse>,
     pub on_context: Option<AddHook>,
+    /// The thread's CLI compacts its own session: the meter's tooltip offers it once the context fills.
+    pub compacts: bool,
     /// The model and effort, or the running work, between the words and send.
     pub tail: Tail,
     /// Opens the running work from [`Tail::Working`]'s rect.
@@ -612,6 +620,9 @@ pub const TAIL_CHEVRON: f32 = 12.0;
 pub const TAIL_DOT: f32 = 6.0;
 pub const WARN_W: f32 = 24.0;
 pub const WARN_GLYPH: f32 = 14.0;
+/// The context ring's band, and how much of the third text ink its empty track takes.
+pub const CONTEXT_STROKE: f32 = 2.0;
+pub const CONTEXT_TRACK: f32 = 0.3;
 /// The fewest px the words keep beside the tail; under it the tail drops its level.
 const TAIL_ROOM: f32 = 200.0;
 /// The word button that takes the mic's place ([`Composer::aside`]): as tall as the round buttons, wide enough for a
@@ -696,6 +707,7 @@ impl Composer {
             on_add: None,
             context: None,
             on_context: None,
+            compacts: false,
             tail: Tail::None,
             on_working: None,
             working_slot: crate::overlays::AnchorSlot::new(),
@@ -1159,7 +1171,7 @@ impl Composer {
         }
     }
 
-    /// The warning mark, shown only past [`CONTEXT_WARN`].
+    /// The meter as a warning: past [`CONTEXT_WARN`].
     pub fn warns(&self) -> Option<ContextUse> {
         self.context.filter(|c| c.share() >= CONTEXT_WARN)
     }
@@ -1174,7 +1186,7 @@ impl Composer {
                 Tail::Working(n) => 2.0 * TAIL_PAD + TAIL_DOT + sp_3 + w(&working_words(*n)),
             }
         };
-        let warn = if self.warns().is_some() { WARN_W } else { 0.0 };
+        let warn = if self.context.is_some() { WARN_W } else { 0.0 };
         if self.folded {
             return (self.tail.clone(), 0.0);
         }
@@ -1617,7 +1629,7 @@ impl Composer {
         self.tail_w.set(tail_w);
         *self.tail_shown.borrow_mut() = tail.clone();
         // The folded pill is the words and send alone: the model and the warning come back with the box.
-        let (tail, warn) = if self.folded { (None, None) } else { (self.tail_part(tail, this, window, cx), self.warn_part(window, cx)) };
+        let (tail, warn) = if self.folded { (None, None) } else { (self.tail_part(tail, this, window, cx), self.context_part(window, cx)) };
         let gap = (tail.is_some() || warn.is_some()).then(|| div().w(u(MIC_GAP)));
         div()
             .flex()
@@ -1702,12 +1714,20 @@ impl Composer {
         }
     }
 
-    /// One small warning mark once the context passes [`CONTEXT_WARN`]: the figure in its tooltip, a press opens the
-    /// numbers.
-    fn warn_part(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let usage = self.warns()?;
+    /// The context meter, there once the agent has said its numbers: one quiet ring right of the model, the count in
+    /// its tooltip, a press opens the numbers. Past [`CONTEXT_WARN`] the ring warms and the tooltip says what to do.
+    fn context_part(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let usage = self.context?;
         let t = cx.theme().clone();
-        let sel = format!("{}-context-warn", self.id);
+        let sel = format!("{}-context", self.id);
+        let tone = context_tone(usage.share(), &t);
+        let glyph = super::ring(WARN_GLYPH, CONTEXT_STROKE, mix(gpui::transparent_black(), t.text3, CONTEXT_TRACK), vec![(0.0, std::f32::consts::TAU * usage.share(), tone)]);
+        // Past the mark the ring is the warning, under the selector the warning has always had.
+        let warn = self.warns().map(|_| format!("{}-context-warn", self.id));
+        let glyph = match warn {
+            Some(w) => div().debug_selector(move || w).child(glyph),
+            None => glyph,
+        };
         let hs = hover_state(gpui::ElementId::Name(sel.clone().into()), window, cx);
         let h = hover_mix(&hs, window, cx);
         let (hook, slot) = (self.on_context.clone(), self.warn_slot.clone());
@@ -1726,13 +1746,13 @@ impl Composer {
                 .bg(mix(gpui::transparent_black(), t.hover, h))
                 .cursor_pointer()
                 .on_hover(fade_listener(hs))
-                .tooltip(crate::overlays::Tooltip::text(usage.tip()))
+                .tooltip(crate::overlays::Tooltip::text(usage.tip(self.compacts)))
                 .on_click(move |_, w, cx| {
                     if let Some(f) = hook.clone() {
                         f(slot.rect(cx), w, cx)
                     }
                 })
-                .child(icon("alert-circle", WARN_GLYPH, context_tone(usage.share(), &t)))
+                .child(glyph)
                 .child(self.warn_slot.probe())
                 .into_any_element(),
         )
@@ -2805,7 +2825,8 @@ mod tests {
         assert_eq!(number_after("padding"), TAIL_PAD, "the tail's padding");
         assert_eq!(number_after("chevron"), TAIL_CHEVRON, "the tail's chevron");
         assert_eq!(number_after("dot"), TAIL_DOT, "the working dot");
-        assert_eq!(number_after("warning mark"), WARN_GLYPH, "the warning mark's glyph");
+        // Contract change: the context shows from the agent's first numbers, not only near full, so the book's mark is a meter.
+        assert_eq!(number_after("context meter"), WARN_GLYPH, "the context meter's glyph");
         assert_eq!(TEXT_X, EDGE + SEND_D + 8.0, "the words start 8 after the plus");
         // Contract change (walk r5, owner Nov 29: "neither of those do you see the logo. So the model picker should be
         // more prominent, not the actual model inside of the chat box"; walk r4 had led the tail with its provider's
@@ -3921,6 +3942,65 @@ mod tests {
             draw(cx);
             assert_eq!(cx.debug_bounds("cmp-context-warn").is_some(), warns, "{used} of 200k: warns {warns}");
         }
+    }
+
+    /// A person could not see how full a thread's context was until it passed three quarters: the box drew only a
+    /// warning mark. The meter stands from the agent's first numbers, says the count on hover, and near full says what
+    /// to do. Controls: no numbers, no meter; a window of 0 is no numbers.
+    #[gpui::test]
+    fn the_context_meter_stands_from_the_agents_first_numbers(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let config = ComposerConfig { placeholder: "Message".into(), model_icon: "claude", model: "Opus 5.5".into(), mentions: Default::default(), commands: Default::default() };
+            Boxed(cx.new(|cx| Composer::new("cmp", config, cx)))
+        });
+        let composer = root.read_with(cx, |b, _| b.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..2 {
+                cx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear(cx);
+                });
+                cx.run_until_parked();
+            }
+        };
+        let opened = Rc::new(std::cell::Cell::new(0));
+        let o = opened.clone();
+        composer.update(cx, |c, cx| {
+            c.on_context = Some(Rc::new(move |_, _, _| o.set(o.get() + 1)));
+            c.set_tail(Tail::Model { name: "Opus 5.5".into(), level: None }, cx);
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("cmp-context").is_none(), "control: no numbers yet, no meter");
+        assert_eq!(ContextUse::of(&serde_json::json!({ "type": "usage", "context_tokens": 24_000, "context_window": 0 })), None, "control: no window, no numbers");
+        let said = ContextUse::of(&serde_json::json!({ "type": "usage", "context_tokens": 24_000, "context_window": 200_000 }));
+        composer.update(cx, |c, cx| c.set_context(said, cx));
+        draw(cx);
+        let (meter, model, send, boxed) = (cx.debug_bounds("cmp-context").expect("the meter at 12%"), cx.debug_bounds("cmp-model").unwrap(), cx.debug_bounds("cmp-send-slot").unwrap(), cx.debug_bounds("cmp-box").unwrap());
+        assert!(meter.left() >= model.right() && meter.right() <= send.left(), "between the model and send: {meter:?} {model:?} {send:?}");
+        assert!(meter.top() >= boxed.top() && meter.bottom() <= boxed.bottom(), "inside the box");
+        assert!(cx.debug_bounds("cmp-context-warn").is_none(), "quiet at 12%: no warning");
+        let hover = |cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+            cx.executor().advance_clock(Duration::from_millis(600));
+            draw(cx);
+        };
+        hover(cx, meter.center());
+        assert!(cx.debug_bounds("tooltip-24k of 200k tokens").is_some(), "the hover says the count");
+        cx.simulate_click(meter.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(opened.get(), 1, "a press opens the numbers");
+        hover(cx, boxed.origin);
+        composer.update(cx, |c, cx| {
+            c.compacts = true;
+            c.set_context(Some(ContextUse { used: 188_000, window: 200_000 }), cx);
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("cmp-context"), Some(meter), "the same meter in the same place when it fills");
+        hover(cx, meter.center());
+        assert!(cx.debug_bounds("cmp-context-warn").is_some(), "past the mark it is the warning");
+        assert!(cx.debug_bounds("tooltip-Context 94% full. Compact it or start a new thread.").is_some(), "near full it says what to do");
+        assert_eq!(ContextUse { used: 188_000, window: 200_000 }.tip(false), "Context 94% full. Start a new thread to go on.", "a CLI that cannot compact is not offered it");
     }
 
     /// Nov 27 walk: the box's focus hairline and send button's empty-to-ready change ease on kit motion tokens

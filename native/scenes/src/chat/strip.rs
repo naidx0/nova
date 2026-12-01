@@ -881,7 +881,8 @@ mod tests {
         let ev = |used: u64, window: u64| serde_json::json!({ "type": "usage", "context_tokens": used, "context_window": window });
         let c = ContextUse::of(&ev(124_000, 200_000)).expect("a known window");
         assert_eq!((c.used, c.window, c.percent()), (124_000, 200_000, 62));
-        assert_eq!((c.figure().as_str(), c.tip().as_str(), c.words().as_str()), ("62%", "Context 62% full", "62% full, 124,000 of 200,000 tokens"));
+        // Contract change: the meter stands below the warning too, and there its tooltip is the count.
+        assert_eq!((c.figure().as_str(), c.tip(true).as_str(), c.words().as_str()), ("62%", "124k of 200k tokens", "62% full, 124,000 of 200,000 tokens"));
         assert_eq!(ContextUse::of(&ev(124_000, 0)), None, "no window, nothing");
         assert_eq!(ContextUse::of(&ev(0, 200_000)), None, "nothing read yet");
         assert_eq!(ContextUse::of(&serde_json::json!({ "type": "text", "context_tokens": 5, "context_window": 9 })), None, "only a usage event");
