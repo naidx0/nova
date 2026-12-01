@@ -1038,7 +1038,7 @@ impl Element for LineElement {
         };
         let font_size = style.font_size.to_pixels(window.rem_size());
         let w = bounds.size.width;
-        // At rest a long value shows its start and ends in an ellipsis, never the tail the caret left in view (review 13).
+        // At rest a long value shows its start and ends in an ellipsis, never the tail the caret left in view.
         let resting = !field.content.is_empty() && !field.focus_handle.is_focused(window);
         let line = window.text_system().shape_line(text.clone(), font_size, &runs, None);
         let line = if resting && line.width > w {

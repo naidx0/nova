@@ -49,7 +49,7 @@ fn a_default_segmented_glides_its_fill_between_unequal_segments(cx: &mut TestApp
     set_virtual_now(Some(t0 + Duration::from_millis(60)));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // Contract change (walk r3, the fill morphs like the sidebar's selection): its centre travels while its old width
+    // Contract change (the fill morphs like the sidebar's selection): its centre travels while its old width
     // is held, so mid-move its left edge can pass the picked segment's; the centre is what lies between the two.
     let centre = |cx: &mut gpui::VisualTestContext, name: &'static str| f32::from(cx.debug_bounds(name).unwrap().center().x);
     let (c0, c1, mid) = (centre(cx, "plain-seg0"), centre(cx, "plain-seg1"), centre(cx, "plain-glide"));
@@ -64,7 +64,7 @@ fn a_default_segmented_glides_its_fill_between_unequal_segments(cx: &mut TestApp
     set_virtual_now(None);
 }
 
-/// Walk r3 (owner, Nov 28: the sidebar's morph on every selection): the fill keeps the segment it leaves for the first
+/// The sidebar's morph on every selection: the fill keeps the segment it leaves for the first
 /// part of the move (its width held while its centre travels), then resolves into the picked one as it lands.
 #[gpui::test]
 fn the_segmented_fill_morphs_holding_its_width_then_landing_in_the_new(cx: &mut TestAppContext) {
@@ -94,7 +94,7 @@ fn the_segmented_fill_morphs_holding_its_width_then_landing_in_the_new(cx: &mut 
     set_virtual_now(None);
 }
 
-/// Walk r4 (f1 shot app-02): a covered window draws no frames, so the frame that first shows a new pick may be the only
+/// A covered window draws no frames, so the frame that first shows a new pick may be the only
 /// one; its fill lands on the pick instead of drawing the first frame of a glide on the old segment.
 #[gpui::test]
 fn a_covered_windows_fill_lands_on_the_pick(cx: &mut TestAppContext) {
@@ -140,7 +140,7 @@ fn the_card_segmented_has_a_glide_fill_too(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("plain-glide").is_some(), "in_card draws the sliding fill");
 }
 
-/// Walk r4 (owner, Nov 28, shot 05: "Coding thread | Chat channel ... once again square"): the track and the thumb
+/// A "Coding thread | Chat channel" switch must not draw square: the track and the thumb
 /// are pills, each rounded by half its own height.
 #[gpui::test]
 fn the_segmented_track_and_thumb_are_pills(cx: &mut TestAppContext) {
@@ -153,7 +153,7 @@ fn the_segmented_track_and_thumb_are_pills(cx: &mut TestAppContext) {
     let (track, thumb) = nova_kit::controls::segmented_corners();
     assert_eq!(thumb, thumb_h / 2.0, "the thumb is a pill ({thumb_h} tall)");
     assert_eq!(track, track_h / 2.0, "the track is a pill ({track_h} tall)");
-    // Contract change (walk r6 audit gap 11, "one choice, three looks"): the tint pill tabs are gone; a view switch is
+    // Contract change (one choice had three looks): the tint pill tabs are gone; a view switch is
     // the track, so there is no second pair of corners to check (tests/segments.rs draws every switch as the track).
 }
 

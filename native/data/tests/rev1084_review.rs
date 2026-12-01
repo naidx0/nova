@@ -1,4 +1,4 @@
-//! Review 1084 (ticket 1063): written from the done-when before reading the builder's tests.
+//! Ticket 1063: written from the done-when before reading the builder's tests.
 //! The toast line is always a plain sentence; raw text goes whole into the detail.
 
 use nova_data::{plain_error, PLAIN_ERROR};

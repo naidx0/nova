@@ -120,7 +120,7 @@ fn write_body_sample() {
 #[test]
 fn the_body_sample_is_current_and_paints_the_eye_tint() {
     let s = sample();
-    // Contract change (Nov 27 walk): picking a chromatic swatch tints cast bodies too, so the sample draws in the
+    // Contract change: picking a chromatic swatch tints cast bodies too, so the sample draws in the
     // Pilot's green (and its eye tint) instead of ignoring the swatch.
     assert!(s.contains(&super::palette::hex(super::palette::eye(super::palette::swatch(super::palette::GREEN).ink_light, 0xffffff))));
     let on_disk = std::fs::read_to_string(sample_path()).unwrap_or_default().replace("\r\n", "\n");
@@ -295,7 +295,7 @@ fn the_states_turn_the_volume_and_shape_the_eyes() {
     assert_ne!(s, view(State::Searching, 100.0, 200.0, false, None));
 }
 
-/// Open-bot-avatar 0.3 (Max, Nov 20 2026: "three dot loading" on the Pilot in the sidebar): thinking gives way to three
+/// Open-bot-avatar 0.3 ("three dot loading" on the Pilot in the sidebar): thinking gives way to three
 /// dots that hop in turn, an error (upstream `blocked`) to an exclamation mark that jumps and shakes. The body shrinks
 /// to its centre first and the mark grows in from there just before it is gone; reduced motion holds the mark at rest.
 #[test]
@@ -696,7 +696,7 @@ fn every_body_draws_in_a_hue_never_neutral() {
             for (id, _) in GALLERY {
                 let h = body::hue(ink, ground, 7, id);
                 if body::is_brand(id) {
-                    // Contract change (Nov 27 walk): picking a chromatic swatch tints a cast body too (BRAND 3 & 7:
+                    // Contract change: picking a chromatic swatch tints a cast body too (BRAND 3 & 7:
                     // shape is the identity; colour is a choice). Contract change (owner, Nov 29 2026 13:59, "something
                     // more consistent and high quality"): neutral ink takes the Pilot's own colour for the ground it is
                     // on (house::FACES), each 3:1 or more there (`crisp_tests`).
@@ -744,7 +744,7 @@ const AREA_EXCEPTION: &str = "paint-brush";
 #[test]
 fn every_body_covers_the_same_optical_area() {
     // Contract change (owner, Nov 29 2026 16:22: "We should go back to the original one"): the cast wears its own
-    // shapes again (walk r5's tile is off, `body::TILE`), so the whole gallery is measured again, the brush excepted.
+    // shapes again (the house tile is off, `body::TILE`), so the whole gallery is measured again, the brush excepted.
     let areas: Vec<(&str, f32)> = GALLERY.iter().map(|(id, _)| {
         let s = still(&body::gallery(id).unwrap(), 48.0);
         (*id, body::area(&s.layers.iter().rev().find(|l| l.1).unwrap().0))
@@ -784,7 +784,7 @@ fn two_pilots_wearing_one_body_draw_apart() {
     }
 }
 
-/// Owner, Nov 28 walk (06): "They had more things to choose." The cast offers eighteen marks, three even rows of six in
+/// More things to choose: the cast offers eighteen marks, three even rows of six in
 /// New Pilot, every one a valid gallery body; the first twelve keep their places.
 #[test]
 fn the_cast_offers_eighteen_marks() {

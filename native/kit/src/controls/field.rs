@@ -81,7 +81,7 @@ pub fn text_input(placeholder: impl Into<SharedString>, leading_icon: Option<&'s
         .children(meta.map(|m| label(m, Role::META, t.text3)))
 }
 
-/// A one-line field's well (walk r4, owner Nov 28: "instead of our hard-coded boxes ... use pills"): the input fill
+/// A one-line field's well (pills instead of hard-coded boxes): the input fill
 /// and hairline as [`text_input`], a pill, items centred. The caller sets its height, padding and width.
 pub fn field_well(t: &crate::theme::Theme) -> Div {
     div().flex().items_center().rounded(u(radius::INPUT)).bg(t.input_bg).border(crate::units::hair(0.5)).border_color(t.border_input)

@@ -228,8 +228,8 @@ impl Menu {
     }
 
     /// Notes a submenu opened or closed since the last frame. One that comes back while it still leaves (the pointer
-    /// off its row and back) turns back in from where it is instead of starting over (Max: "people...
-    /// open multiple times in a row").
+    /// off its row and back) turns back in from where it is instead of starting over (people open
+    /// things several times in a row).
     fn track_sub(&mut self, reduce: bool) {
         if self.sub_shown.map(|(i, _)| i) == self.sub_open {
             return;
@@ -364,8 +364,8 @@ pub fn hover_fill(t: &Theme) -> Hsla {
 pub use crate::controls::menu::{GLYPH, GLYPH_X, HINT, HINT_R, ROW_H, TEXT, TEXT_X};
 /// A hint's width per character (its 12 px face, a little over the average), for the room the row's words leave it.
 const HINT_CHAR_W: f32 = 7.0;
-/// Good Company BRAND 16: a menu has 12 corners and rows 32 with corners 6. Padding 8, on the grid (Max, Nov 22 2026:
-/// "don't condense, spread out"; 6 was the tightest inset in the kit).
+/// Good Company BRAND 16: a menu has 12 corners and rows 32 with corners 6. Padding 8, on the grid (spread
+/// out, not condensed; 6 was the tightest inset in the kit).
 pub const PAD: f32 = 8.0;
 
 /// Where a submenu hangs off its menu: to the right of its own row, top edges together, a hairline gap out, so the
@@ -533,7 +533,7 @@ pub fn render(menu: &Entity<Menu>, window: &mut Window, cx: &mut App) -> Div {
         pose.tick(window);
         let k = pose.alpha();
         if pose.active() && !reduce {
-            // Walk r3 (owner, Nov 28): it grows from its row's edge with the menus' scale, its box swept while it moves.
+            // It grows from its row's edge with the menus' scale, its box swept while it moves.
             col = col.child(moving_panel("submenu", rect, side, row, pose, content, None, (lw, lh), cx));
         } else {
             let panel = crate::controls::popover(cx)
@@ -646,7 +646,7 @@ mod tests {
         }
     }
 
-    /// The panel pads 8 and its rows are the kit's menu row (contract change, walk-r2 lane R: Reason's 32, was 36).
+    /// The panel pads 8 and its rows are the kit's menu row (contract change: Reason's 32, was 36).
     #[gpui::test]
     fn the_menu_pads_eight_with_rows_of_thirty_six(cx: &mut gpui::TestAppContext) {
         cx.update(crate::theme::init);
@@ -805,9 +805,9 @@ mod tests {
         assert_eq!(m.update(cx, |m, _| m.key(&key("enter"))), MenuKey::PickSub(1, 39));
     }
 
-    /// Walk r3 (owner, Nov 28: submenus still opened the old way): a submenu grows from its row's edge with the menus'
+    /// A submenu grows from its row's edge with the menus'
     /// scale and blur at their speed, and shrinks back toward that edge as it closes. With blur off it still scales.
-    /// Walk r5 (owner, Nov 29) took the scale to .96, so the specimen is a wide submenu (600): on .96 a 300 one sweeps
+    /// The scale went to .96, so the specimen is a wide submenu (600): on .96 a 300 one sweeps
     /// about a pixel over the shutter.
     #[gpui::test]
     fn a_submenu_grows_from_its_row_with_a_motion_blur_and_shrinks_back_as_it_closes(cx: &mut gpui::TestAppContext) {

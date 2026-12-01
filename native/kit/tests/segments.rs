@@ -1,5 +1,5 @@
-//! One choice, one look (walk r6 audit, gap 11: "switching a view looks different on every page"). Switching a view, or
-//! picking one value of a few, is floating pills (owner, Nov 30 walk r6): no track, the chosen item a filled pill.
+//! One choice, one look (switching a view looked different on every page). Switching a view, or
+//! picking one value of a few, is floating pills: no track, the chosen item a filled pill.
 //! Narrowing a list is a row of chips. Every view switch in the native source is found in the code, built with the same
 //! builder calls, drawn, and read back from the painted quads: a track or an underline fails it.
 
@@ -84,9 +84,8 @@ fn holds(p: &Paint, b: &Bounds<Pixels>) -> bool {
     p.x <= f32::from(b.left()) + 0.6 && p.y <= f32::from(b.top()) + 0.6 && p.x + p.w >= f32::from(b.right()) - 0.6 && p.y + p.h >= f32::from(b.bottom()) - 0.6
 }
 
-/// The floating pills, as painted. Contract change (owner, Nov 30 walk r6, on Details | Library: "I don't even mind
-/// like the floating hills like you know without the kind of the surrounding things around it... make sure everything
-/// is uniform and actually get consistent"): no grey track around the segments, which this test used to require; the
+/// The floating pills, as painted. Contract change (floating pills with nothing around
+/// them, uniform everywhere): no grey track around the segments, which this test used to require; the
 /// chosen one a filled pill on the kit's `pill` grey with no outline; never an underline. Every segment keeps the old
 /// thumb's height, so no hit area shrank.
 fn draws_floating_pills(cx: &mut VisualTestContext, id: &str, n: usize) -> Result<(), String> {
@@ -487,7 +486,7 @@ fn wrapper_calls(file: &str, src: &str) -> Vec<String> {
     out
 }
 
-/// Walk r6 (gap 11, one choice one look): every caller says which look it means. No native source outside the chat
+/// One choice, one look: every caller says which look it means. No native source outside the chat
 /// surfaces calls the wrappers; the chat surfaces switch with their own change, and the kit keeps the wrappers until
 /// then. Control: a planted wrapper of each kind is found, and a view, a filter, a string and a definition are not.
 #[test]

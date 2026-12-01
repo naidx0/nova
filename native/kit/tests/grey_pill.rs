@@ -8,7 +8,7 @@ use nova_kit::theme::Theme;
 fn a_quiet_action_is_the_grey_pill_and_the_outline_is_one_pixel() {
     for t in [Theme::light(), Theme::dark()] {
         let q = Button::new("q", ButtonKind::Quiet).label("Always allow");
-        // Contract change (Max, Dec 1 night: "The pop-ups are consistent"): the grey is the raised hover, so a quiet
+        // Contract change (the pop-ups are consistent): the grey is the raised hover, so a quiet
         // action still reads on a dark pop-up's raised surface; in light it is the same grey as the page hover.
         assert_eq!(q.chrome(&t, 0.), (t.hover_raised, None), "at rest: the grey fill, no border");
         assert_eq!(q.chrome(&t, 1.), (t.selected, None), "on hover: the selected fill");
