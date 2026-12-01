@@ -382,7 +382,7 @@ fn kind_word(s: &Store, t: &Thread) -> &'static str {
     }
 }
 
-/// The person's chats, newest first (Walk Dec 1: "its chats list came back empty" when the teammate was in none): every
+/// The person's chats, newest first (a teammate in no chat yet still sees them all, never an empty list): every
 /// top-level chat but the DMs, and the side threads the teammate is in, each with its kind, whether it is running, and
 /// how the teammate is in it when it is.
 fn chats(store: &Mutex<Store>, ctx: &DmCtx, limit: usize) -> Result<Value, String> {
@@ -873,10 +873,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Walk Dec 1 (03, 04, c/05): asked to read the person's threads, the Assistant said "its chats list came back
-    /// empty"; asked to bring a thread's doc, "I can't retrieve the document itself". `chats` lists the person's chats,
-    /// channels and group chats among them (never a DM or a side thread), `read` gives one chat's messages, and `file`
-    /// a file in that chat's folder (model-factory.md), never one outside it.
+    /// A DM reads the person's whole workspace: `chats` lists the person's chats, channels and group chats among them
+    /// (never a DM), `read` gives one chat's messages, and `file` a file in that chat's folder, never one outside it.
     #[test]
     fn the_dm_reads_the_persons_chats_and_a_chats_messages_and_files() {
         let (store, ctx, dir) = world();
@@ -888,10 +886,10 @@ mod tests {
             s.add_message(c, "user", "text", "Ideas for the grid")
                 .unwrap();
             let g = s
-                .create_thread_as("Max Feinberg", "claude", None, "chat", None)
+                .create_thread_as("Bo Chen", "claude", None, "chat", None)
                 .unwrap();
             let chat = s.ensure_thread_chat(g).unwrap();
-            for (id, name) in [("me", "Max"), ("maxf", "Max Feinberg")] {
+            for (id, name) in [("me", "Ana Ruiz"), ("bo", "Bo Chen")] {
                 s.add_chat_member(&chat, &sequence_core::group::ChatMember::person(id, name))
                     .unwrap();
             }
@@ -906,7 +904,7 @@ mod tests {
                 .id;
             (launch, g)
         };
-        std::fs::write(dir.join("model-factory.md"), "# Model factory\nGrid notes").unwrap();
+        std::fs::write(dir.join("design-notes.md"), "# Design notes\nGrid notes").unwrap();
         let call = |a: WorkspaceArgs| workspace_call(&store, None, &ctx, &a, 0);
         let ch = call(args("chats", None)).unwrap();
         let rows: Vec<(&str, &str)> = ch["chats"]
@@ -917,7 +915,7 @@ mod tests {
             .collect();
         for want in [
             ("brain-storming", "channel"),
-            ("Max Feinberg", "group chat"),
+            ("Bo Chen", "group chat"),
             ("Plan the launch", "coding thread"),
             ("Fix the login bug", "chat"),
         ] {
@@ -937,7 +935,7 @@ mod tests {
                 ..args("file", None)
             })
         };
-        let doc = file("model-factory.md").unwrap();
+        let doc = file("design-notes.md").unwrap();
         assert!(
             doc["text"].as_str().unwrap().contains("Grid notes"),
             "{doc}"
