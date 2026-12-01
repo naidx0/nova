@@ -1,0 +1,7 @@
+Checking MCP server health…
+
+claude.ai Figma: https://mcp.figma.com/mcp - ✔ Connected
+claude.ai Google Drive: https://drivemcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Google Calendar: https://calendarmcp.googleapis.com/mcp/v1 - ✔ Connected
+claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected
+notes: https://mcp.example.com/mcp (HTTP) - ! Needs authentication

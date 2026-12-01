@@ -1,0 +1,98 @@
+[package]
+name = "nova-scenes"
+description = "Reference screens built from fixtures, one per PNG id"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+name = "nova_scenes"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# Process-wide state tests stay in their own binaries so plain `cargo test` stays isolated too.
+[[test]]
+name = "sidebar_folds"
+path = "tests/sidebar_folds.rs"
+
+[[test]]
+name = "model_menu_ids"
+path = "tests/model_menu_ids.rs"
+
+[[test]]
+name = "rev1109"
+path = "tests/rev1109.rs"
+
+# Its own process under `cargo test` too: its installs run their own `sh`, and any back end booted earlier in a shared
+# process makes every install run the boot's fake (1098), so it failed after a boot under --test-threads=1.
+[[test]]
+name = "rev1095"
+path = "tests/rev1095.rs"
+
+[[test]]
+name = "rev1112"
+path = "tests/rev1112.rs"
+
+[[test]]
+name = "rev1112_boot"
+path = "tests/rev1112_boot.rs"
+
+[[test]]
+name = "settings_name"
+path = "tests/settings_name.rs"
+
+[[test]]
+name = "settings_name_blur"
+path = "tests/settings_name_blur.rs"
+
+[[test]]
+name = "settings_profile_name"
+path = "tests/settings_profile_name.rs"
+
+[[test]]
+name = "settings_permission"
+path = "tests/settings_permission.rs"
+
+[dependencies]
+gpui.workspace = true
+nova-kit.workspace = true
+nova-shell.workspace = true
+image.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = "1"
+serde = "1"
+nova-surfaces.workspace = true
+nova-data.workspace = true
+seq-providers = { path = "../../crates/seq-providers" }
+
+[features]
+default = []
+# A live shell in the Terminal tab (alacritty_terminal; ConPTY on Windows).
+terminal = ["nova-surfaces/terminal"]
+# The lazy child webview for video playback, PDFs and live web previews.
+webview = ["nova-surfaces/webview"]
+# The scene catalog (ticket 1059): the registry of reference scenes and the interaction stages that
+# `--scene`, `--shot` and `--scenes` render. Dev, test and shot tooling turn it on; the shipped
+# release build leaves it off, so the catalog's routes and staged fixtures are not linked.
+catalog = []
+
+[dev-dependencies]
+# The integration tests walk the scene catalog (tests/menu_anchor.rs).
+nova-scenes = { path = ".", features = ["catalog"] }
+gpui = { workspace = true, features = ["test-support"] }
+nova-data = { workspace = true, features = ["test-support"] }
+# The pages' peer tests redeem in one call (`Machine::redeem_blocking`, test-only since 841).
+seq-shell = { path = "../../crates/seq-shell", features = ["testing"] }
+# Old stores for the upgrade tests (tests/old_stores.rs), at the version the core links.
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+# Headless frame benches (settings_fps, perf_ui) measure thread CPU time so load does not flake them.
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The run card's width test measures its rows in the app's own face (the test text system's runs a fifth wider).
+gpui_apple = { package = "gpui-pre-apple", version = "=0.3.11", features = ["font-kit", "runtime_shaders"] }

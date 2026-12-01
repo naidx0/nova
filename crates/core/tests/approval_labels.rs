@@ -1,0 +1,66 @@
+use sequence_core::approval::{label_for, ApprovalHub, Decision, Mode};
+use serde_json::json;
+
+#[test]
+fn sequence_approval_labels_are_plain_and_never_the_acp_other_kind() {
+    assert_eq!(
+        label_for("mcp__seq__thread_child", &json!({"goal": "tree drawing"})),
+        "Opened a sub-thread: tree drawing"
+    );
+    assert_eq!(
+        label_for("mcp__seq__settings_read", &json!({})),
+        "Read the settings"
+    );
+    assert_eq!(
+        label_for("other", &json!({"title": "deploy the site"})),
+        "deploy the site"
+    );
+    assert_eq!(label_for("other", &json!({})), "Allow this action?");
+    assert!(!label_for("other", &json!({})).contains("other"));
+}
+
+/// Walk Nov 27 1255 (S1, 01.png): an ACP agent's ask whose kind is `edit` or `execute` was labelled with the bare kind,
+/// so the card and the sidebar's Recent read "edit", "execute". The agent's own title names the call.
+#[test]
+fn an_acp_kind_never_labels_an_ask() {
+    for kind in [
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switchmode",
+    ] {
+        let got = label_for(
+            kind,
+            &json!({"title": "Change the launch page", "paths": []}),
+        );
+        assert_eq!(got, "Change the launch page", "{kind}");
+    }
+    let bare = label_for("edit", &json!({"paths": []}));
+    assert_ne!(bare, "edit", "no title: never the bare kind");
+    assert_eq!(
+        label_for("edit", &json!({"file_path": "src/a.rs"})),
+        "Edit src/a.rs"
+    );
+}
+
+/// Opening an empty sub-thread is Nova's own bookkeeping, not an action on the person's files: Auto lets it through
+/// without a card. What the child later does is judged on its own run.
+#[tokio::test]
+async fn opening_a_subthread_does_not_ask_in_auto() {
+    let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+    hub.set_run_mode("t1-claude-1", Mode::Auto);
+    let got = hub
+        .request(
+            "t1-claude-1",
+            "mcp__seq__thread_child",
+            json!({"goal": "tree drawing"}),
+        )
+        .await;
+    assert_eq!(got, Decision::Allow);
+    assert!(asks.try_recv().is_err(), "no card was asked");
+}

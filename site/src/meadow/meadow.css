@@ -1,0 +1,1341 @@
+/*
+ * The sections under the talk with Nova. The book's own values: its sky, its three faces, its pills
+ * and soft corners, its scale of gaps (4, 8, 12, 16, 24, 32, 48, 64, 96). The cards stand on the
+ * page's hills, day in light and night in dark, and what sits on them is glass: the ground at part
+ * strength, with a hairline.
+ */
+@property --turn {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+/* How big a tile on the dial is drawn. A number of its own, so the tile grows where it stands on the ring. */
+@property --grow {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+.mw {
+  --gut: clamp(16px, 3.6vw, 48px);
+  --plate: #bfe1ff;
+  --glass: color-mix(in srgb, var(--paper) 72%, transparent);
+  --glass-line: inset 0 0 0 1px color-mix(in srgb, var(--paper) 80%, transparent);
+  --glass-hair: color-mix(in srgb, var(--ink) 10%, transparent);
+  --on-plate: var(--ink);
+  --on-plate2: color-mix(in srgb, var(--ink) 70%, transparent);
+  --glass-yours: color-mix(in srgb, var(--sky) 42%, var(--paper));
+  --pressed: var(--ink);
+  --pressed-on: var(--paper);
+}
+:root[data-mode='dark'] .mw {
+  --plate: var(--night);
+  --glass: color-mix(in srgb, var(--night) 54%, transparent);
+  --glass-line: inset 0 0 0 1px color-mix(in srgb, var(--paper) 14%, transparent);
+  --glass-hair: color-mix(in srgb, var(--paper) 12%, transparent);
+  --on-plate: var(--paper);
+  --on-plate2: color-mix(in srgb, var(--paper) 66%, transparent);
+  --glass-yours: color-mix(in srgb, var(--sky) 24%, var(--night));
+  --pressed: var(--paper);
+  --pressed-on: var(--ink);
+}
+/* The first stop for a keyboard: out of sight until it has focus. */
+.skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 30;
+  transform: translateY(-64px);
+}
+.skip:focus-visible {
+  transform: none;
+}
+
+/* ---------- The top bar: once the page moves under it, what passes behind is blurred ---------- */
+.mw-nav {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 64px;
+  padding: 0 var(--gut);
+  pointer-events: none;
+}
+.mw-nav::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  bottom: -24px;
+  background: color-mix(in srgb, var(--ground) 64%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  /* The band has no lower edge: it thins out into the page. */
+  -webkit-mask-image: linear-gradient(var(--ink) 64%, transparent);
+  mask-image: linear-gradient(var(--ink) 64%, transparent);
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+.mw-nav[data-stuck='true']::before {
+  opacity: 1;
+}
+.mw-nav > * {
+  pointer-events: auto;
+}
+/* The n fills about two thirds of its box, so the box is pulled left until the letter stands on the gutter. */
+.mw-nav-brand {
+  justify-self: start;
+  display: grid;
+  align-items: center;
+  height: 44px;
+  margin-left: -8px;
+}
+.mw-nav-links {
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--ground);
+  transition: background-color 240ms ease;
+}
+.mw-nav-links a {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  font: 500 14px/18px var(--read);
+  color: var(--text2);
+}
+@media (hover: hover) {
+  .mw-nav-links a:hover {
+    background: var(--grey);
+    color: var(--text);
+  }
+}
+.mw-nav-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mw-nav-gh {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: var(--ground);
+  color: var(--text);
+  transition: background-color 240ms ease;
+}
+.mw-nav-gh .gh-mark {
+  width: 18px;
+  height: 18px;
+}
+.mw-nav-join {
+  background: var(--ground);
+  box-shadow: none;
+  transition: background-color 240ms ease;
+}
+.mw-nav[data-stuck='true'] .mw-nav-links,
+.mw-nav[data-stuck='true'] .mw-nav-gh,
+.mw-nav[data-stuck='true'] .mw-nav-join {
+  background: transparent;
+}
+
+/* ---------- Sections ---------- */
+.mw-section {
+  width: 100%;
+  max-width: calc(var(--page) + 2 * var(--gut));
+  margin: 0 auto;
+  padding: 96px var(--gut) 0;
+  scroll-margin-top: 16px;
+}
+.mw-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+  align-items: end;
+  gap: 32px 48px;
+  margin-bottom: 48px;
+}
+.mw-head .t-lead {
+  padding-bottom: 6px;
+}
+
+/* ---------- The cards ---------- */
+.mw-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+}
+.mw-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 500px;
+  border-radius: var(--r-card);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--plate);
+  color: var(--on-plate);
+}
+.mw-card > .plate {
+  z-index: -1;
+}
+.mw-card-tall {
+  min-height: 584px;
+}
+.mw-card-narrow {
+  grid-column: span 5;
+}
+.mw-card-wide {
+  grid-column: span 7;
+}
+.mw-card-words {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 32px;
+  text-align: center;
+}
+.mw-card-words p {
+  max-width: 440px;
+  min-height: 52px;
+  font: 400 17px/26px var(--read);
+  color: var(--on-plate2);
+  text-wrap: balance;
+}
+.mw-card-words p b {
+  font-weight: 500;
+  color: var(--on-plate);
+}
+.mw-swap {
+  display: inline-block;
+  animation: mw-in 420ms var(--ease) both;
+}
+@keyframes mw-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes mw-pop {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+/* A piece of a scene that has not happened yet. */
+.mw-card [data-on] {
+  transition: opacity 360ms ease, transform 480ms var(--ease);
+}
+.mw-card [data-on='false'] {
+  opacity: 0;
+  transform: translateY(8px);
+}
+/* What sits on a plate. */
+.mw-dial-tile,
+.mw-topics,
+.mw-talk-line p,
+.mw-plug,
+.mw-slip,
+.mw-screen {
+  background: var(--glass);
+  box-shadow: var(--glass-line);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--on-plate);
+}
+
+/* Any subscription: a Pilot in a paper circle, the tools on a dial round it. */
+.mw-dial {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  width: 300px;
+  height: 300px;
+  margin-left: -150px;
+  transition: --turn 720ms var(--ease);
+}
+/* The spoke joins the hub to the tile at the top, with both its ends under them. It draws back into
+   the hub while the dial turns and comes out again as the next tile arrives. */
+.mw-dial-spoke {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  width: 4px;
+  height: 40px;
+  margin-left: -2px;
+  background: var(--paper);
+  transform-origin: 50% 100%;
+  transition: transform 300ms var(--ease);
+}
+.mw-dial-spoke[data-turning='true'] {
+  transform: scaleY(0);
+  transition-duration: 140ms;
+}
+.mw-dial-hub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 116px;
+  height: 116px;
+  margin: -58px;
+  border-radius: 50%;
+  background: var(--paper);
+  animation: mw-pop 420ms var(--ease) both;
+}
+.mw-dial-hub .pilot {
+  width: 64px;
+  height: 64px;
+}
+.mw-dial-tile {
+  --a: calc((var(--i) - var(--turn)) * 360deg / var(--slots));
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: -27px;
+  border-radius: 50%;
+  transform: rotate(var(--a)) translateY(-122px) rotate(calc(-1 * var(--a))) scale(var(--grow));
+  transition: background-color 240ms ease, --grow 320ms var(--ease);
+}
+.mw-dial-tile[aria-pressed='true'],
+.mw-plug[aria-pressed='true'],
+.mw-topics button[aria-pressed='true'] {
+  --logo-fill: var(--pressed-on);
+  background: var(--pressed);
+  box-shadow: none;
+  color: var(--pressed-on);
+}
+.mw-dial-tile[aria-pressed='true'] {
+  --grow: 1.14;
+}
+
+/* Pilots talk to Pilots: a friend's Pilot asks, yours decides what leaves. */
+.mw-talk {
+  position: absolute;
+  inset: 28px 0 auto 0;
+  display: grid;
+  gap: 16px;
+  width: min(520px, calc(100% - 48px));
+  margin: 0 auto;
+}
+.mw-topics {
+  display: flex;
+  gap: 4px;
+  justify-self: center;
+  padding: 4px;
+  border-radius: var(--r-pill);
+}
+.mw-topics button {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  font: 500 13px/16px var(--read);
+  color: var(--on-plate2);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+.mw-talk-lines {
+  display: grid;
+  gap: 8px;
+  transition: opacity 400ms var(--ease);
+}
+.mw-talk-lines[data-leaving='true'] {
+  opacity: 0;
+}
+.mw-talk-line {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.mw-talk-line[data-side='yours'] {
+  justify-items: end;
+}
+.mw-talk-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 13px/16px var(--read);
+  color: var(--on-plate2);
+}
+.mw-talk-who b {
+  font-weight: 600;
+  color: var(--on-plate);
+}
+.mw-talk-who .pilot {
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--paper);
+}
+.mw-talk-line p {
+  max-width: 400px;
+  padding: 9px 16px;
+  border-radius: var(--r-card);
+  font: 400 15px/22px var(--read);
+}
+.mw-talk-line[data-side='yours'] p {
+  background: var(--glass-yours);
+}
+.mw-talk-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 0;
+  font: 500 13px/18px var(--read);
+  color: var(--on-plate2);
+}
+
+/* Plug in the rest: the wall of marks, and the tool in use as it looks from inside. */
+.mw-plugs {
+  position: absolute;
+  inset: 32px 32px auto 32px;
+  display: grid;
+  grid-template-columns: 252px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.mw-plug-wall {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.mw-plug {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--r-field);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--on-plate2);
+  transition: background-color 240ms ease, scale 320ms var(--ease);
+}
+.mw-plug[aria-pressed='true'] {
+  scale: 1.06;
+}
+.mw-slip {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  height: 292px;
+  padding: 16px 20px;
+  border-radius: var(--r-card);
+}
+.mw-slip-in {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  animation: mw-in 360ms var(--ease) both;
+}
+.mw-sc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font: 400 13px/18px var(--read);
+  color: var(--on-plate2);
+}
+.mw-sc-head b {
+  flex: none;
+  font-weight: 600;
+  color: var(--on-plate);
+}
+.mw-sc-head span:last-child {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mw-sc-mail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--glass-hair);
+  font: 400 13px/18px var(--read);
+}
+.mw-sc-mail dt {
+  color: var(--on-plate2);
+}
+.mw-sc-mail dd {
+  font-weight: 500;
+}
+.mw-sc-body {
+  display: grid;
+  gap: 4px;
+  font: 400 14px/20px var(--read);
+}
+.mw-sc-msg {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  font: 400 14px/20px var(--read);
+}
+.mw-sc-msg .pilot {
+  width: 28px;
+  height: 28px;
+}
+.mw-sc-msg b {
+  font: 600 13px/18px var(--read);
+}
+.mw-sc-title {
+  font: 500 18px/24px var(--display);
+  letter-spacing: -0.015em;
+}
+.mw-sc-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mw-sc-states li {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--glass-hair);
+  font: 500 12px/16px var(--read);
+  color: var(--on-plate2);
+  transition: background-color 240ms ease, color 240ms ease;
+}
+.mw-sc-states li[data-at='true'] {
+  background: var(--pressed);
+  box-shadow: none;
+  color: var(--pressed-on);
+}
+.mw-sc-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--glass-hair);
+  font: 400 14px/20px var(--read);
+}
+.mw-sc-steps li span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.mw-sc-steps li .t-mono {
+  flex: none;
+  font-size: 12px;
+  color: var(--on-plate2);
+}
+.mw-sc-url,
+.mw-sc-flow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--glass-yours);
+  font: 500 13px/16px var(--read);
+}
+.mw-sc-q {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--ground);
+  color: var(--text);
+  font: 500 14px/18px var(--read);
+}
+.mw-sc-a {
+  font: 500 17px/24px var(--read);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+}
+.mw-slip-by {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-hair);
+  font: 400 13px/20px var(--read);
+  color: var(--on-plate2);
+  animation: mw-in 360ms var(--ease) both;
+}
+.mw-slip-by b {
+  font-weight: 600;
+  color: var(--on-plate);
+}
+.mw-slip-by .pilot {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+/* Every device, in step: a laptop and a phone, one decision. */
+.mw-devices {
+  position: absolute;
+  inset: 40px 24px auto 24px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 12px;
+}
+.mw-laptop {
+  flex: none;
+  width: 268px;
+}
+.mw-screen {
+  display: grid;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--on-plate) 18%, transparent);
+  transition: background-color 320ms ease;
+}
+.mw-laptop .mw-screen {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 8px;
+  height: 176px;
+  padding: 14px;
+  border-radius: 12px 12px 4px 4px;
+}
+.mw-screen-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 13px/16px var(--read);
+}
+.mw-screen-who .pilot {
+  width: 20px;
+  height: 20px;
+}
+.mw-laptop .mw-screen > i {
+  width: 82%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--glass-hair);
+}
+.mw-laptop .mw-screen > i + i {
+  width: 56%;
+}
+.mw-screen-ask {
+  align-self: end;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--r-field);
+  background: var(--ground);
+  color: var(--text);
+  font: 500 12px/16px var(--read);
+}
+.mw-screen-ask .btn,
+.mw-screen-ask .mark {
+  flex: none;
+  height: 32px;
+}
+.mw-laptop-base {
+  display: block;
+  height: 8px;
+  margin: 4px -14px 0;
+  border-radius: 2px 2px 8px 8px;
+  background: color-mix(in srgb, var(--on-plate) 22%, transparent);
+}
+.mw-sync {
+  align-self: center;
+  flex: none;
+  width: 26px;
+  height: 6px;
+  background: radial-gradient(circle, var(--on-plate) 2px, transparent 2.6px) 0 0 / 10px 6px repeat-x;
+  opacity: 0.3;
+  animation: mw-sync 900ms ease both;
+}
+@keyframes mw-sync {
+  from {
+    opacity: 1;
+    scale: 1.3;
+  }
+}
+.mw-phone {
+  flex: none;
+}
+.mw-phone .mw-screen {
+  align-content: space-between;
+  justify-items: center;
+  width: 128px;
+  height: 232px;
+  padding: 12px 8px 8px;
+  border-radius: 24px;
+}
+.mw-phone-ear {
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--glass-hair);
+}
+.mw-phone .mw-screen .pilot {
+  width: 40px;
+  height: 40px;
+}
+.mw-phone .mw-screen-ask {
+  flex-direction: column;
+  align-self: auto;
+  width: 100%;
+  padding: 10px 8px 8px;
+  border-radius: 16px;
+  text-align: center;
+}
+.mw-phone .mw-screen-ask .btn,
+.mw-phone .mw-screen-ask .mark {
+  width: 100%;
+  justify-content: center;
+}
+.mw-devices[data-ok='true'] .mw-screen {
+  background: var(--glass-yours);
+}
+
+/* ---------- The brain: the chat on the left, how it was found on the right ---------- */
+.mw-brain {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+  gap: 16px;
+}
+.mw-chat,
+.mw-why {
+  border-radius: var(--r-card);
+  background: var(--grey);
+}
+.mw-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+}
+.mw-brain .nv-bub {
+  background: var(--ground);
+}
+.mw-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 336px;
+}
+.mw-asker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.mw-turn {
+  gap: 8px;
+}
+.mw-turn-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.mw-turn-who b {
+  font: 600 14px/18px var(--read);
+  color: var(--text);
+}
+.mw-hits {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: 100%;
+}
+.mw-hit-top {
+  display: grid;
+  gap: 8px;
+  max-width: min(640px, 100%);
+  padding: 12px 16px;
+}
+.mw-hit-text {
+  text-wrap: pretty;
+}
+.mw-hit-top .mw-hit-text {
+  font: 400 15px/24px var(--read);
+}
+.mw-hit-text mark {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sky) 30%, transparent);
+  color: inherit;
+}
+.mw-hit footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.mw-hit-also {
+  display: grid;
+  gap: 4px;
+  max-width: min(640px, 100%);
+  padding: 0 12px;
+  border-left: 1px solid var(--border);
+}
+.mw-hit-also .mw-hit-text {
+  font: 400 13px/18px var(--read);
+  color: var(--text2);
+}
+.mw-wall {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font: 400 14px/18px var(--read);
+  color: var(--text2);
+}
+.mw-wall .icon {
+  flex: none;
+}
+/* The prompt box: the question and, inside it, the ones to try. */
+.mw-ask {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 20px;
+  background: var(--ground);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.mw-ask:focus-within {
+  box-shadow: inset 0 0 0 2px var(--link);
+}
+.mw-ask-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 4px;
+}
+.mw-ask-box .nv-send {
+  transition: opacity 160ms ease;
+}
+.mw-ask-box .nv-send:disabled {
+  opacity: 0.3;
+}
+.mw-ask-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: 400 15px/24px var(--read);
+  color: var(--text);
+}
+.mw-ask-box input::placeholder {
+  color: var(--text3);
+}
+.mw-asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mw-asks button,
+.mw-seat button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 8px 12px;
+  border-radius: var(--r-pill);
+  font: 500 13px/16px var(--read);
+  color: var(--text2);
+  text-align: left;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.mw-asks button {
+  background: var(--grey);
+}
+.mw-asks button[aria-pressed='true'],
+.mw-seat button[aria-pressed='true'] {
+  background: var(--text);
+  color: var(--ground);
+}
+@media (hover: hover) {
+  .mw-asks button:not([aria-pressed='true']):hover,
+  .mw-seat button:not([aria-pressed='true']):hover {
+    color: var(--text);
+  }
+}
+/* How it was found: who asks, then the steps, one under the other on a line. */
+.mw-why {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+}
+.mw-seat {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--ground);
+}
+.mw-seat button {
+  flex: 1;
+  justify-content: center;
+}
+/* The numbers: what was searched, how long it took, how sure the answer is. */
+.mw-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.mw-stats > div {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--ground);
+}
+.mw-stats dt {
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.mw-stats dd {
+  font: 500 26px/28px var(--display);
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.mw-stats small {
+  margin-left: 2px;
+  font: 500 13px/16px var(--read);
+  letter-spacing: 0;
+  color: var(--text3);
+}
+.mw-trace {
+  display: grid;
+  gap: 24px;
+}
+.mw-trace b {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mw-trace em {
+  font: 400 12px/16px var(--read);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--text3);
+}
+.mw-trace > li {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding-left: 24px;
+  font: 400 13px/18px var(--read);
+  color: var(--text2);
+  transition: opacity 240ms var(--ease);
+}
+.mw-trace > li::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.mw-trace > li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 20px;
+  bottom: -20px;
+  left: 3.5px;
+  width: 1px;
+  background: var(--border);
+}
+.mw-trace > li[data-on='false'] {
+  opacity: 0.5;
+}
+.mw-trace > li[data-on='false']::before {
+  background: var(--text3);
+}
+.mw-trace b {
+  font: 600 14px/18px var(--read);
+  color: var(--text);
+}
+.mw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mw-chips i {
+  padding: 4px 8px;
+  border-radius: var(--r-pill);
+  background: var(--ground);
+  font: 500 13px/16px var(--read);
+  font-style: normal;
+  color: var(--text2);
+}
+.mw-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.mw-sources li {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 10px;
+  background: var(--ground);
+  opacity: 0.4;
+  transition: opacity 240ms var(--ease);
+}
+.mw-sources li[data-lit='true'] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mw-thread .nv-turn,
+  .mw-trace > li {
+    animation: mw-in 360ms var(--ease) both;
+  }
+  .mw-thread .nv-turn[data-from='pilot'] { animation-delay: 320ms; }
+  .mw-trace > li:nth-child(2) { animation-delay: 120ms; }
+  .mw-trace > li:nth-child(3) { animation-delay: 240ms; }
+  .mw-trace > li:nth-child(4) { animation-delay: 360ms; }
+  .mw-asks li {
+    animation: mw-in 360ms var(--ease) both;
+    animation-delay: calc(var(--i) * 80ms + 200ms);
+  }
+}
+
+/* ---------- What stays on your side ---------- */
+.mw-yours {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.mw-yours li {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 24px;
+  border-radius: var(--r-card);
+  background: var(--grey);
+}
+.mw-yours-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-field);
+  background: var(--ground);
+}
+.mw-yours b {
+  margin-top: 32px;
+  font: 500 20px/26px var(--display);
+  letter-spacing: -0.02em;
+}
+.mw-yours li > span:last-child {
+  font: 400 15px/22px var(--read);
+  color: var(--text2);
+}
+.mw .compare {
+  padding-bottom: 0;
+}
+
+/* ---------- The end ---------- */
+.mw-closing {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: clamp(520px, 66svh, 600px);
+  margin-top: 96px;
+  overflow: clip;
+  isolation: isolate;
+  background: var(--plate);
+}
+.mw-closing > .plate {
+  z-index: -1;
+}
+.mw-closing-words {
+  display: grid;
+  justify-items: center;
+  gap: 32px;
+  padding: 96px var(--gut) 32px;
+  text-align: center;
+}
+/* The twelve, standing on the last ridge: grey until hired. */
+.mw-recruit {
+  display: grid;
+  justify-items: center;
+  gap: 24px;
+  width: 100%;
+  max-width: 1280px;
+  margin-top: auto;
+  padding: 32px var(--gut) 48px;
+}
+.mw-recruit-says {
+  min-height: 24px;
+  font: 400 17px/24px var(--read);
+  color: var(--text2);
+  text-align: center;
+}
+.mw-recruit-says b {
+  font-weight: 600;
+  color: var(--text);
+}
+.mw-recruit-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(8px, 2vw, 32px);
+  width: 100%;
+  max-width: 760px;
+}
+.mw-recruit-row button {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  border-radius: var(--r-card);
+  font: 500 13px/16px var(--read);
+  color: var(--text3);
+  transition: color 200ms var(--ease);
+}
+.mw-recruit-row .pilot {
+  width: min(88px, 100%);
+  aspect-ratio: 1;
+  transition: transform 320ms var(--ease);
+}
+.mw-recruit-row button:hover .pilot {
+  transform: translateY(-6px);
+}
+.mw-recruit-row button[aria-pressed='true'] {
+  color: var(--text);
+}
+.mw-recruit-row button[aria-pressed='true'] .pilot {
+  animation: mw-hired 520ms var(--ease);
+}
+.mw-recruit-row button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+@keyframes mw-hired {
+  40% {
+    transform: translateY(-14px) scale(1.06);
+  }
+}
+.wordmark-live {
+  position: relative;
+  display: block;
+  width: 120px;
+}
+.wordmark-live svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.wordmark-n {
+  position: absolute;
+}
+
+/* ---------- The footer: everyone sees you out ---------- */
+.mw-footer {
+  padding: 48px var(--gut);
+}
+.mw-footer-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 32px;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding-top: 32px;
+  border-top: 1px solid var(--hair);
+}
+.mw-footer-word {
+  grid-row: span 2;
+  align-self: start;
+  justify-self: start;
+  border-radius: 8px;
+}
+.mw-footer .wordmark {
+  max-width: 100%;
+  height: auto;
+}
+.mw-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 24px;
+  font: 500 15px/24px var(--read);
+}
+.mw-footer-links a {
+  border-radius: 4px;
+}
+.mw-footer-gh {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (hover: hover) {
+  .mw-footer-links a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+.mw-footer-small {
+  font: 400 13px/20px var(--read);
+  color: var(--text3);
+  text-align: right;
+}
+
+/* ---------- Narrower ---------- */
+@media (max-width: 1100px) {
+  .mw-recruit-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 8px;
+  }
+  .mw-footer-in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mw-footer-links {
+    justify-content: flex-start;
+  }
+  .mw-footer-small {
+    text-align: left;
+  }
+}
+@media (max-width: 1000px) {
+  .mw-card-narrow,
+  .mw-card-wide {
+    grid-column: 1 / -1;
+  }
+  .mw-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mw-brain {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mw-yours {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .mw-nav-links,
+  .mw-nav-join {
+    display: none;
+  }
+  .mw-nav {
+    grid-template-columns: 1fr auto;
+  }
+  .mw-section {
+    padding-top: 72px;
+  }
+  .mw-head {
+    margin-bottom: 32px;
+  }
+  .mw-card-words {
+    padding: 24px;
+  }
+  .mw-card-tall:has(.mw-talk) {
+    min-height: 600px;
+  }
+  .mw-talk {
+    inset: 20px 0 auto 0;
+    width: calc(100% - 32px);
+  }
+  .mw-topics button {
+    padding: 0 12px;
+  }
+  .mw-plugs {
+    grid-template-columns: minmax(0, 1fr);
+    inset: 20px 16px auto 16px;
+    gap: 16px;
+  }
+  .mw-plug-wall {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .mw-slip {
+    height: 320px;
+  }
+  .mw-card:has(.mw-plugs) {
+    min-height: 660px;
+  }
+  .mw-dial {
+    scale: 0.92;
+    top: 32px;
+  }
+  .mw-card:has(.mw-dial) {
+    min-height: 520px;
+  }
+  .mw-devices {
+    inset: 24px 16px auto 16px;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .mw-laptop {
+    width: min(268px, calc(100% - 28px));
+  }
+  .mw-sync {
+    display: none;
+  }
+  .mw-card:has(.mw-devices) {
+    min-height: 680px;
+  }
+  .mw-chat,
+  .mw-why {
+    padding: 12px;
+  }
+  .mw-ask {
+    padding: 8px;
+  }
+  .mw-ask-box input {
+    font-size: 15px;
+  }
+  .mw-thread {
+    min-height: 0;
+  }
+  .mw-yours {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mw-yours b {
+    margin-top: 16px;
+  }
+}
+/* On the narrowest phones the question gets the room: a smaller send, less around it. */
+@media (max-width: 380px) {
+  .mw-chat {
+    padding: 8px;
+  }
+  .mw-ask-box .nv-send {
+    width: 32px;
+    height: 32px;
+  }
+}
+@media (max-width: 340px) {
+  .mw-ask-box {
+    gap: 4px;
+    padding-left: 0;
+  }
+  .mw-ask-box input {
+    font-size: 14px;
+  }
+}

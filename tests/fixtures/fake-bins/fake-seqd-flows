@@ -1,0 +1,32 @@
+#!/bin/sh
+# Fake seqd for the flows commands in app/src-tauri/src/flows.rs. Never runs a real CLI.
+case "$1 $2" in
+  "clis platform") echo '"linux"' ;;
+  "clis scan")
+    # Slow enough for a second caller to arrive while it runs; the pid says which process answered.
+    sleep 0.3
+    echo '[{"tool":"claude","version":"2.1.307","pid":'$$'}]'
+    ;;
+  "clis update")
+    echo '{"event":"clis://update_progress","at":1792600000000,"payload":{"tool":"'"$3"'","to":"2.5.0","step":"install","state":"active","index":1,"total":5,"pct":29,"line":"Downloading 45%"}}'
+    sleep 0.2
+    echo 'not an event line'
+    echo '{"event":"clis://update_progress","at":1792600001000,"payload":{"tool":"'"$3"'","to":"2.5.0","step":"smoke_test","state":"failed","index":2,"total":5,"pct":60,"line":null}}'
+    echo '{"event":"clis://update_failed","at":1792600002000,"payload":{"tool":"'"$3"'","from":"2.5.0","to":"2.4.1","status":"rolled_back","smoke":"smoke test failed","log":[],"at":1792600002000,"command":"claude install 2.5.0","fixes":["keep_pinned","unpin"]}}'
+    ;;
+  "clis resolve")
+    echo '{"event":"clis://update_progress","at":1792600000000,"payload":{"tool":"'"$3"'","to":"2.1.308","step":"remove","state":"active","index":1,"total":3,"pct":50,"line":"removed 1 package"}}'
+    echo '{"event":"clis://updated","at":1792600001000,"payload":{"tool":"'"$3"'","from":"2.1.307","to":"2.1.308","status":"updated","smoke":null,"log":[],"at":1792600001000,"command":null,"fixes":[]}}'
+    ;;
+  "accounts add-endpoint")
+    # Echoes the argv and what came on stdin (the proxy key), so a test can see which channel carried it.
+    k=$(cat)
+    case "$5" in http://fail) echo '{"error":"the proxy address was refused"}'; exit 1 ;; esac
+    printf '{"id":"acc_ep","argv":"%s","stdin":"%s"}\n' "$*" "$k"
+    ;;
+  "watch "*)
+    echo '{"event":"usage://ingested","at":1792600000000,"payload":{"count":3}}'
+    echo '{"event":"accounts://changed","at":1792600001000,"payload":[]}'
+    ;;
+  *) echo "fake-seqd-flows: unsupported $*" >&2; exit 2 ;;
+esac

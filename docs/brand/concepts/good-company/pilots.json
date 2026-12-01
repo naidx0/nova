@@ -1,0 +1,283 @@
+{
+  "engine": "open-bot-avatar 0.2.1 (MIT)",
+  "contract": "definition version 1: one path in a 100 by 100 box, geometry inside 8 to 92, plus eye position",
+  "colour": "any flat colour; the hex here is the default each Pilot ships with",
+  "pilots": [
+    {
+      "name": "Nova",
+      "job": "Your default Pilot",
+      "does": "Talk to it about anything. It brings in the others.",
+      "colour": "sky",
+      "hex": "#7cc4ff",
+      "ground": "any",
+      "source": "drawn for this concept",
+      "definition": {
+        "version": 1,
+        "id": "nova",
+        "name": "Nova",
+        "body": {
+          "path": "M43.08 32.51C47 28.77 50.49 26.02 53.57 24.25C57.7 21.88 61.76 20.69 65.76 20.69C70.99 20.69 74.8 22.22 77.2 25.29C79.6 28.35 81.09 32.67 81.66 38.23L84.58 67.03C84.82 69.32 85.02 70.87 85.19 71.7C85.35 72.54 85.67 73.19 86.15 73.66L86.86 74.31C87.81 75.16 88.57 76.02 89.14 76.87C89.71 77.73 90 78.85 90 80.22C90 82.03 89.47 83.45 88.4 84.47C87.33 85.49 85.89 86 84.08 86L58.13 86C54.61 86 52.85 84.07 52.85 80.22C52.85 78.13 53.64 76.45 55.2 75.16L56.06 74.38C56.63 73.86 57.07 73.17 57.38 72.31C57.69 71.45 57.72 69.93 57.49 67.75L55.35 48.71C55.01 45.9 54.42 43.83 53.57 42.47C52.71 41.12 51.31 40.44 49.36 40.44C48.31 40.44 47.27 40.68 46.22 41.15C45.24 41.6 44.19 42.32 43.08 43.31L43.08 67.03C43.08 69.51 43.18 71.22 43.37 72.17C43.56 73.12 43.94 73.86 44.51 74.38L45.37 75.16C46.89 76.54 47.65 78.23 47.65 80.22C47.65 84.07 45.89 86 42.37 86L16.63 86C14.82 86 13.39 85.49 12.32 84.47C11.25 83.45 10.71 82.03 10.71 80.22C10.71 78.85 10.97 77.72 11.5 76.84C12.02 75.96 12.78 75.11 13.78 74.31L14.49 73.66C15.01 73.24 15.41 72.61 15.67 71.78C15.93 70.94 16.06 69.36 16.06 67.03L16.06 46.29C16.06 44.43 15.88 43.12 15.53 42.36C15.17 41.6 14.59 40.96 13.78 40.44L13.14 40.01C12 39.25 11.19 38.49 10.71 37.73C10.24 36.97 10 35.99 10 34.81C10 33.43 10.4 32.24 11.21 31.24C12.02 30.24 13.45 29.32 15.49 28.46L28.25 23.25C30.68 22.26 32.58 21.58 33.96 21.22C35.34 20.87 36.62 20.69 37.81 20.69C39.57 20.69 40.89 21.23 41.76 22.33C42.64 23.42 43.08 24.85 43.08 26.61L43.08 32.51Z"
+        },
+        "eyes": {
+          "x": 49.5,
+          "y": 45,
+          "spacing": 38,
+          "scale": 1
+        }
+      }
+    },
+    {
+      "name": "Lead",
+      "job": "Runs the room",
+      "does": "Splits the work, hands it out, reports back.",
+      "colour": "graphite",
+      "hex": "#6e6e6e",
+      "ground": "any",
+      "source": "drawn for this concept",
+      "definition": {
+        "version": 1,
+        "id": "briefcase",
+        "name": "Briefcase",
+        "body": {
+          "path": "M22 34H34V28C34 21 39 16 46 16H54C61 16 66 21 66 28V34H78C84 34 88 38 88 44V74C88 80 84 84 78 84H22C16 84 12 80 12 74V44C12 38 16 34 22 34ZM42 34H58V29C58 26 56 24 53 24H47C44 24 42 26 42 29Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 58,
+          "spacing": 18,
+          "scale": 1.2
+        }
+      }
+    },
+    {
+      "name": "Scout",
+      "job": "Research",
+      "does": "Finds, reads and cites its sources.",
+      "colour": "teal",
+      "hex": "#12a594",
+      "ground": "any",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "magnifier",
+        "name": "Magnifier",
+        "body": {
+          "path": "M41 12A29 29 0 0 1 64.44 58.08L68.50 62.13A8 8 0 0 1 75.65 64.33L87.67 76.36A8 8 0 0 1 76.36 87.67L64.33 75.65A8 8 0 0 1 62.13 68.50L58.08 64.44A29 29 0 1 1 41 12Z"
+        },
+        "eyes": {
+          "x": 41,
+          "y": 40,
+          "spacing": 17,
+          "scale": 1.15
+        }
+      }
+    },
+    {
+      "name": "Planner",
+      "job": "Plans",
+      "does": "Plans, schedules and follows up.",
+      "colour": "manila",
+      "hex": "#e4d5b0",
+      "ground": "any",
+      "source": "drawn for this concept",
+      "definition": {
+        "version": 1,
+        "id": "clipboard",
+        "name": "Clipboard",
+        "body": {
+          "path": "M27 20H36V17C36 13 39 10 43 10H57C61 10 64 13 64 17V20H73C78 20 82 24 82 29V79C82 84 78 88 73 88H27C22 88 18 84 18 79V29C18 24 22 20 27 20Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 50,
+          "spacing": 18,
+          "scale": 1.2
+        }
+      }
+    },
+    {
+      "name": "Maker",
+      "job": "Design",
+      "does": "Screens, images and assets.",
+      "colour": "tangerine",
+      "hex": "#ff7a1a",
+      "ground": "any",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "paint-brush",
+        "name": "Paint Brush",
+        "body": {
+          "path": "M77.2 8.5C80.3 8.7 82.3 10.2 83.4 13.1C84 14.5 83.3 16.2 82.3 17.6L65.9 40.8L56.2 33.7L73.2 11C74.2 9.6 75.6 8.5 77.2 8.5ZM55.4 26.8L72.8 39.4C74.2 40.4 74.5 42.2 73.5 43.6L66.6 53C65.6 54.4 63.8 54.7 62.4 53.7L45.1 41C43.7 40 43.4 38.2 44.4 36.8L51.2 27.4C52.2 26 54 25.8 55.4 26.8ZM48.4 38.7L63.7 49.8C67.9 57.1 66.8 65.9 61.8 72.9C54.7 82.6 41.2 86.6 25.2 85.1C22.2 85 20 82.9 21 79.9C24.6 71.4 21.1 57.1 28.2 47.4C33.3 40.4 40.8 37.4 48.4 38.7Z"
+        },
+        "eyes": {
+          "x": 44,
+          "y": 59,
+          "spacing": 16,
+          "scale": 1.05
+        }
+      }
+    },
+    {
+      "name": "Writer",
+      "job": "Words",
+      "does": "Docs, posts and replies.",
+      "colour": "cocoa",
+      "hex": "#a8693f",
+      "ground": "any",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "book",
+        "name": "Book",
+        "body": {
+          "path": "M12 32C12 29 14 27 17 26C30 21.5 42 23 50 31C58 23 70 21.5 83 26C86 27 88 29 88 32V64H89C90.7 64 92 65.3 92 67V75C92 77 90.5 78 88.5 77.5C76 75 60 76 50 84C40 76 24 75 11.5 77.5C9.5 78 8 77 8 75V67C8 65.3 9.3 64 11 64H12Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 51,
+          "spacing": 18,
+          "scale": 1.1
+        }
+      }
+    },
+    {
+      "name": "Shipper",
+      "job": "Code",
+      "does": "Builds, tests and deploys.",
+      "colour": "tomato",
+      "hex": "#f2452e",
+      "ground": "any",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "rocket",
+        "name": "Rocket",
+        "body": {
+          "path": "M46 10C48 8.5 52 8.5 54 10C64 17 71 29 71 44V72H29V44C29 29 36 17 46 10ZM29 56H71C80 61 86 70 86 80C86 84 83 86 79 85L72 83H28L21 85C17 86 14 84 14 80C14 70 20 61 29 56ZM42 80H58C59 86 55 90 50 92C45 90 41 86 42 80Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 46,
+          "spacing": 15,
+          "scale": 1.05
+        }
+      }
+    },
+    {
+      "name": "Reviewer",
+      "job": "Checks",
+      "does": "Reviews work before you see it.",
+      "colour": "ink",
+      "hex": "#141414",
+      "ground": "any",
+      "source": "drawn for this concept",
+      "definition": {
+        "version": 1,
+        "id": "stamp",
+        "name": "Stamp",
+        "body": {
+          "path": "M50 11A17 12 0 0 1 50 35A17 12 0 0 1 50 11ZM41 29H59L63 60H37ZM28 54H72C77 54 80 57 80 62V78C80 83 77 86 72 86H28C23 86 20 83 20 78V62C20 57 23 54 28 54Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 69,
+          "spacing": 17,
+          "scale": 1.05
+        }
+      }
+    },
+    {
+      "name": "Guard",
+      "job": "Access",
+      "does": "Secrets, permissions and policy.",
+      "colour": "navy",
+      "hex": "#27408f",
+      "ground": "any",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "shield",
+        "name": "Shield",
+        "body": {
+          "path": "M50 14C60 18 72 18 82 16Q86 16 86 20L86 46C86 64 72 78 54 86.5Q50 88.5 46 86.5C28 78 14 64 14 46L14 20Q14 16 18 16C28 18 40 18 50 14Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 42,
+          "spacing": 17,
+          "scale": 1.15
+        }
+      }
+    },
+    {
+      "name": "Auditor",
+      "job": "Proof",
+      "does": "Keeps every receipt and the spend.",
+      "colour": "paper",
+      "hex": "#f4f4f4",
+      "ground": "ink",
+      "source": "drawn for this concept",
+      "definition": {
+        "version": 1,
+        "id": "receipt",
+        "name": "Receipt",
+        "body": {
+          "path": "M31 11H69C74 11 78 15 78 20V84C78 87 75 88 73 86L69 82C67.5 80.5 65.5 80.5 64 82L60 86C58.5 87.5 56.5 87.5 55 86L52 83C51 82 49 82 48 83L45 86C43.5 87.5 41.5 87.5 40 86L36 82C34.5 80.5 32.5 80.5 31 82L27 86C25 88 22 87 22 84V20C22 15 26 11 31 11Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 42,
+          "spacing": 17,
+          "scale": 1.2
+        }
+      }
+    },
+    {
+      "name": "Messenger",
+      "job": "Mail",
+      "does": "Inbox, replies and reminders.",
+      "colour": "grass",
+      "hex": "#1fb85c",
+      "ground": "any",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "chat",
+        "name": "Chat",
+        "body": {
+          "path": "M28 14H72C82 14 90 22 90 32V54C90 64 82 72 72 72H42L25 86C23.5 87.3 21.5 86 22.3 84L27 71.5C17 70 10 63 10 54V32C10 22 18 14 28 14Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 42,
+          "spacing": 18,
+          "scale": 1.25
+        }
+      }
+    },
+    {
+      "name": "Night shift",
+      "job": "Overnight",
+      "does": "Runs the long jobs while you sleep.",
+      "colour": "paper",
+      "hex": "#f4f4f4",
+      "ground": "ink",
+      "source": "open-bot-avatar gallery or examples (MIT)",
+      "definition": {
+        "version": 1,
+        "id": "ghost",
+        "name": "Ghost",
+        "body": {
+          "path": "M24 50C24 28 35 12 50 12C65 12 76 28 76 50L77 80C77 85 73 88 68 88C63 88 61 84 59 81C57 84 54 88 50 88C46 88 43 84 41 81C39 84 37 88 32 88C27 88 23 85 23 80Z"
+        },
+        "eyes": {
+          "x": 50,
+          "y": 42,
+          "spacing": 16,
+          "scale": 1.15
+        }
+      }
+    }
+  ]
+}

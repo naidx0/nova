@@ -1,0 +1,13 @@
+[package]
+name = "nova-shell"
+description = "Window chrome, sidebar and page header of the Pilots front end"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nova_shell"
+
+[dependencies]
+gpui.workspace = true
+nova-kit.workspace = true

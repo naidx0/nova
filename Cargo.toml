@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/seq-guards", "crates/daemon", "crates/seq-providers", "crates/seq-accounts", "crates/seq-usage", "crates/seq-clis", "crates/seq-mcp", "crates/seq-peer", "crates/seq-relay", "crates/seq-vault", "crates/seq-http-bridge", "crates/seq-shell", "crates/seq-sync", "crates/seq-corpus-net", "crates/seq-id", "crates/seq-idd"]
+
+[workspace.package]
+version = "0.2.1"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order: every crate parses and writes through `Value` (the app size cap), so key order, and every hash
+# over written JSON, must not depend on which other crates a binary links.
+serde_json = { version = "1", features = ["preserve_order"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
+tokio = { version = "1", features = ["net", "io-std", "rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
+jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Debug info is most of a dev/test target dir and of link time. Line tables keep panic backtraces with file:line;
+# dependencies get none (nobody steps through them). No check is weakened: assertions and overflow checks stay on.
+[profile.dev]
+debug = "line-tables-only"
+# Workspace members build incrementally (cargo's dev default; dependencies never do). A lane edits and reruns: a one-line
+# seq-shell edit rebuilt its test binaries in 40.6 and 41.2 s without it, 21.3 and 17.2 s with it; a cold build is the same
+# 99 s; the target dir grows 2.7 to 4.8 GB (Nov 28 2026, PC WSL, 16 jobs). Windows' bare sccache still sets CARGO_INCREMENTAL=0.
+
+[profile.dev.package."*"]
+debug = false
+
+# The seq-peer circle searches sign and verify thousands of times: on unoptimised crypto five of them took 113 to 274 s
+# and set the whole suite's wall time. Same tests and rounds; only these dependencies are optimised (our code is not).
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+
+# seqd's size budget is 6 MiB (scripts/check-footprint.mjs). The whole release profile builds at "z" (ticket 255,
+# Nov 8): everything the daemon runs is per-message glue - sqlite, tokio and the approval engine are not in a
+# nanosecond loop. Earlier rounds that z-optimised only the cold glue list (tickets 42 and 114) bought 426,912 B;
+# making "z" the base profile bought 728,064 B more (7,641,600 to 6,913,536 B). The floor is in docs/footprint.md.

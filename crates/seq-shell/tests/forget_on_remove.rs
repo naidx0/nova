@@ -1,0 +1,111 @@
+//! #1051 PART B: removing a connector forgets its "Always allow" rules in the live hub, so a connector added again
+//! under the same id asks its first call without a restart. One test per entry point: `Api::connector_remove` (a
+//! connector id) and `Api::tools_remove` (a catalogue entry id).
+//!
+//! The call is a write: a send asks whatever rule is saved (`send_asks`), so only a write shows a rule that outlived
+//! its row. Fixtures only: an in-memory store, and a throwaway debug profile for the secrets a remove deletes; no
+//! keychain item is read or written and no server starts.
+use seq_shell::Api;
+use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
+use sequence_core::connectors::{approval_input, stamp_scope, APPROVAL_TOOL};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+/// The tests share the process's environment: one at a time, each with its own profile.
+static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn api() -> (Api, UnboundedReceiver<ApprovalRequest>) {
+    let (hub, asks) = ApprovalHub::new(Mode::Ask);
+    hub.set_run_mode("r", Mode::Ask);
+    let api = Api {
+        store: Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
+        trace_db_path: None,
+        hub,
+        socket: std::path::PathBuf::new(),
+        runs: Arc::default(),
+        events: Arc::new(seq_shell::NoEvents),
+        live: Default::default(),
+    };
+    (api, asks)
+}
+
+/// Every rule a person could have saved for connector `id`, before and after scopes.
+fn always_allow(api: &Api, id: &str) {
+    for r in ["", ":read", ":draft", ":write", ":send"] {
+        api.hub.add_always(format!("connector:{id}{r}"));
+    }
+}
+
+/// Whether the first call to `tool` on connector `id` asks (true) or runs unasked on a saved rule (false). The stored
+/// row stamps the call's scope, as the app's door does.
+async fn asks(
+    api: &Api,
+    asks: &mut UnboundedReceiver<ApprovalRequest>,
+    id: &str,
+    tool: &str,
+) -> bool {
+    let row = api.store.lock().unwrap().connector(id).unwrap();
+    let row = row.expect("the connector is there");
+    let input = approval_input(id, &row.name, tool, &serde_json::json!({}));
+    let input = stamp_scope(&input, Some(&row));
+    let hub = api.hub.clone();
+    let mut call = tokio::spawn(async move { hub.request("r", APPROVAL_TOOL, input).await });
+    let out = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::select! {
+            d = &mut call => {
+                assert!(d.unwrap().allowed(), "refused without asking");
+                false
+            }
+            q = asks.recv() => {
+                assert!(api.hub.respond(&q.unwrap().id, Decision::Deny));
+                call.await.unwrap();
+                true
+            }
+        }
+    })
+    .await;
+    out.expect("the call neither ran nor asked in 10 s")
+}
+
+#[tokio::test]
+async fn a_connector_removed_and_added_again_asks_its_first_write() {
+    let _one = ENV.lock().await;
+    let profile = tempfile::tempdir().unwrap();
+    std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile.path());
+    let (api, mut q) = api();
+    let id = api.tools_connect("gmail".into(), None).unwrap().id;
+    always_allow(&api, &id);
+    assert!(
+        !asks(&api, &mut q, &id, "modify_email").await,
+        "control: the saved write rule answers"
+    );
+    assert!(api.connector_remove(id.clone()).unwrap());
+    let again = api.tools_connect("gmail".into(), None).unwrap().id;
+    assert_eq!(again, id, "added again under the same id");
+    assert!(
+        asks(&api, &mut q, &id, "modify_email").await,
+        "the removed connector's rule answered the new one's first write"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_removed_and_added_again_asks_its_first_write() {
+    let _one = ENV.lock().await;
+    let profile = tempfile::tempdir().unwrap();
+    std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile.path());
+    let (api, mut q) = api();
+    let id = api.tools_connect("drive".into(), None).unwrap().id;
+    always_allow(&api, &id);
+    assert!(
+        !asks(&api, &mut q, &id, "update_file").await,
+        "control: the saved write rule answers"
+    );
+    assert!(api.tools_remove("drive".into()).unwrap());
+    let again = api.tools_connect("drive".into(), None).unwrap().id;
+    assert_eq!(again, id, "added again under the same id");
+    assert!(
+        asks(&api, &mut q, &id, "update_file").await,
+        "the removed tool's rule answered the new one's first write"
+    );
+}

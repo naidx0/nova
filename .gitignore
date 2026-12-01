@@ -1,0 +1,28 @@
+target/
+target-rebuild/
+node_modules/
+__pycache__/
+*.pyc
+*.db
+sequence.db
+sequence.db-shm
+sequence.db-wal
+*.db-shm
+*.db-wal
+# a symlink to a shared node_modules (factory worktrees) is not matched by node_modules/
+# this machine's own clutter: agent plans, stores, caches, renders — never project files
+.DS_Store
+.env.local
+.hermes/
+.pnpm-store/
+.sequence/
+tmp-shots/
+examples/
+packages/
+example-plugin-out/
+# scripts/setup-dev.sh links the per-machine dev venv here
+/.venv-dev
+/tools/fidelity/.venv
+
+# scripts/release-local.sh output (archives and checksums; never committed)
+/dist-release/

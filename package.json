@@ -1,0 +1,11 @@
+{
+  "name": "codeforge",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Compat stub (ticket #387): if the hosted Pages build runs at the repository root, npm still finds a manifest and every entry point delegates to the site build.",
+  "scripts": {
+    "build": "npm --prefix site ci && npm --prefix site run build",
+    "pages:build": "node site-nova/build.mjs && npm run build",
+    "test": "npm --prefix site test"
+  }
+}

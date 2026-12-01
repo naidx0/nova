@@ -1,0 +1,477 @@
+//! `seqd connector-run` end to end against the fake MCP server (stdio; HTTP is refused): a tool call without a run is
+//! refused before it reaches the server.
+use futures::FutureExt;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+fn fixture() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-mcp/server.mjs")
+        .to_string_lossy()
+        .into_owned()
+}
+
+const INPUT: &str = concat!(
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+    "\n",
+    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    "\n",
+    r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+    "\n",
+    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tool_0","arguments":{}}}"#,
+    "\n",
+);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(prefix: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Put `args` on a live registered run and answer its exact ACL shape: the socket, run id and scoped wrapper token.
+fn authorized(args: &[String]) -> (Vec<String>, String, TestDir) {
+    let dir = TestDir::new("seq-connector-acl");
+    let socket = dir.0.join("harness.sock");
+    let approver: seq_mcp::Approver = Arc::new(|_| async { seq_mcp::Decision::Deny }.boxed());
+    let spawner: seq_mcp::Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+    let harness = seq_mcp::LocalHarness::new(
+        sequence_core::Store::memory_db().unwrap(),
+        approver,
+        spawner,
+        seq_mcp::DEFAULT_MAX_DEPTH,
+    );
+    harness.bind_run("acl-run", 1);
+    let id = args
+        .iter()
+        .position(|a| a == "--id")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_default();
+    harness.require_connector_secret("acl-run", &id, "acl-connector-token");
+    let mut out: Vec<String> = args.to_vec();
+    if let Some(i) = out.iter().position(|a| a == "--socket") {
+        out[i + 1] = socket.to_string_lossy().into_owned();
+    }
+    let dash = out.iter().position(|a| a == "--").unwrap_or(out.len());
+    out.splice(dash..dash, ["--run".into(), "acl-run".into()]);
+    harness.register_connector_run("acl-run", &out[1..]);
+    let h: Arc<dyn seq_mcp::Harness> = Arc::new(harness);
+    let s = socket.clone();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let _ = seq_mcp::serve_socket(&s, h).await;
+        });
+    });
+    for _ in 0..6000 {
+        if socket.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(socket.exists(), "the harness socket never appeared");
+    (out, "acl-connector-token".into(), dir)
+}
+
+/// Run the wrapper with `INPUT`, keep stdin open until three answers arrived, return them by id.
+fn talk(raw: &[String]) -> Vec<Value> {
+    let (args, token, _guard) = authorized(raw);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+    sequence_core::process::hide_console(&mut cmd);
+    let mut c = cmd
+        .args(&args)
+        .env("SEQ_RUN_TOKEN", token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    c.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(INPUT.as_bytes())
+        .unwrap();
+    let mut out = BufReader::new(c.stdout.take().unwrap());
+    let mut got = vec![];
+    while got.len() < 3 {
+        let mut l = String::new();
+        if out.read_line(&mut l).unwrap() == 0 {
+            break;
+        }
+        got.push(serde_json::from_str::<Value>(&l).unwrap());
+    }
+    drop(c.stdin.take());
+    let st = c.wait().unwrap();
+    assert!(st.success(), "{st:?}");
+    got.sort_by_key(|v| v["id"].as_u64());
+    got
+}
+
+fn check(got: &[Value], server: &str) {
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[0]["result"]["serverInfo"]["name"], server);
+    assert_eq!(got[1]["result"]["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        got[2]["result"]["isError"], true,
+        "a call without a run is refused: {got:?}"
+    );
+}
+
+#[test]
+fn stdio_server_through_the_wrapper() {
+    let args: Vec<String> = [
+        "connector-run",
+        "--id",
+        "c-fake",
+        "--name",
+        "Fake",
+        "--socket",
+        "none",
+        "--",
+        "node",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain([fixture(), "--tools".into(), "2".into()])
+    .collect();
+    check(&talk(&args), "fake-mcp");
+}
+
+/// Slice A: the wrapper answers only the exact live registered call. These all stop before the vault or the server.
+#[test]
+fn connector_run_acl_fails_closed_for_wrong_token_id_env_or_command() {
+    let raw: Vec<String> = [
+        "connector-run",
+        "--id",
+        "c-fake",
+        "--name",
+        "Fake",
+        "--socket",
+        "none",
+        "--env",
+        "FILES_KEY",
+        "--",
+        "node",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain([fixture(), "--tools".into(), "2".into()])
+    .collect();
+    let (registered, token, _guard) = authorized(&raw);
+    let exit = |args: &[String], token: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+        sequence_core::process::hide_console(&mut cmd);
+        cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped());
+        if let Some(token) = token {
+            cmd.env("SEQ_RUN_TOKEN", token);
+        }
+        let out = cmd.output().unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for (args, token, why) in [
+        (registered.clone(), None, "missing token"),
+        (registered.clone(), Some("wrong"), "wrong token"),
+    ] {
+        let (code, err) = exit(&args, token);
+        assert_eq!(code, Some(2), "{why}: {err}");
+        assert!(err.contains("not registered"), "{why}: {err}");
+    }
+    for (at, value, why) in [
+        (2, "c-other", "wrong connector id"),
+        (8, "OTHER_KEY", "undeclared env key"),
+    ] {
+        let mut changed = registered.clone();
+        changed[at] = value.into();
+        let (code, err) = exit(&changed, Some(&token));
+        assert_eq!(code, Some(2), "{why}: {err}");
+        assert!(err.contains("not registered"), "{why}: {err}");
+    }
+    let mut changed = registered.clone();
+    let dash = changed.iter().position(|a| a == "--").unwrap();
+    changed.truncate(dash + 1);
+    changed.extend(["sh".into(), "-c".into(), "env".into()]);
+    let (code, err) = exit(&changed, Some(&token));
+    assert_eq!(code, Some(2), "arbitrary command: {err}");
+    assert!(err.contains("not registered"), "arbitrary command: {err}");
+}
+
+/// Slice 9: `--search-over <bytes>` hides a whole list over that size behind the two search tools; without it the
+/// wrapper sends the list as the server did.
+#[test]
+fn search_over_hides_a_long_list_and_without_it_the_list_goes_whole() {
+    let names = |search: &[&str]| -> Vec<String> {
+        let args: Vec<String> = [
+            "connector-run",
+            "--id",
+            "c-fake",
+            "--name",
+            "Fake",
+            "--socket",
+            "none",
+        ]
+        .iter()
+        .chain(search)
+        .chain(&["--", "node"])
+        .map(|s| s.to_string())
+        .chain([fixture(), "--tools".into(), "40".into()])
+        .collect();
+        let got = talk(&args);
+        let tools = got[1]["result"]["tools"].as_array().unwrap().clone();
+        tools
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(names(&[]).len(), 40);
+    assert_eq!(
+        names(&["--search-over", "1000"]),
+        ["find_tools", "use_tool"]
+    );
+    assert_eq!(
+        names(&["--search-over", "1000000"]).len(),
+        40,
+        "a list under the size goes whole"
+    );
+}
+
+/// Changed contract (D5): seqd still links no network code, but an HTTP connector is now relayed to the app over the
+/// socket. With no app listening, each request gets a JSON-RPC error naming the connector instead of a hang or a crash.
+#[test]
+fn an_http_server_is_relayed_and_an_unreachable_app_is_an_error_reply() {
+    use std::io::Write;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+    sequence_core::process::hide_console(&mut cmd);
+    let raw: Vec<String> = [
+        "connector-run",
+        "--id",
+        "c-web",
+        "--name",
+        "Web",
+        "--socket",
+        "none",
+        "--url",
+        "https://127.0.0.1:9/mcp",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let (args, token, _guard) = authorized(&raw);
+    let mut child = cmd
+        .args(&args)
+        .env("SEQ_RUN_TOKEN", token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"not json\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // Changed contract (PR 1196): the non-JSON line is answered with a parse error, never sent on.
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines[0]["id"], Value::Null);
+    assert_eq!(lines[0]["error"]["code"], -32700);
+    assert_eq!(lines[1]["id"], 1);
+    assert!(lines[1]["error"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("Web:"));
+}
+
+/// Runs `seqd connector-run --env <key> -- node` against a debug profile's own credential store holding `key` (never the
+/// OS store), with `wrapper` added to seqd's own environment: seqd's exit code, its stderr, and the environment the
+/// command saw (empty when it never ran).
+#[cfg(unix)]
+fn run_with_env(key: &str, value: &str, wrapper: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let profile = std::env::temp_dir().join(format!("seq-719-run-{}-{key}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&profile);
+    std::fs::create_dir_all(&profile).unwrap();
+    let store = seq_vault::ProfileStore::new(profile.join(seq_vault::PROFILE_DIR));
+    seq_vault::connector_store_in(&store, "c-linear", key, value).unwrap();
+    let out = profile.join("env.json");
+    let js = format!(
+        "require('fs').writeFileSync({:?}, JSON.stringify(process.env))",
+        out.display().to_string()
+    );
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+    sequence_core::process::hide_console(&mut cmd);
+    let raw: Vec<String> = [
+        "connector-run",
+        "--id",
+        "c-linear",
+        "--name",
+        "Linear",
+        "--socket",
+        "none",
+        "--env",
+        key,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain(["--".into(), "node".into(), "-e".into(), js.clone()])
+    .collect();
+    let (args, token, _guard) = authorized(&raw);
+    let mut child = cmd
+        .args(&args)
+        .env("SEQ_RUN_TOKEN", token)
+        .env(seq_vault::DEBUG_PROFILE_VAR, &profile)
+        .envs(wrapper.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // seqd stops the command when its stdin closes: hold it until the command wrote, or seqd ended, at most 10 s.
+    for _ in 0..100 {
+        let wrote = std::fs::metadata(&out).is_ok_and(|m| m.len() > 0);
+        if wrote || child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    drop(child.stdin.take());
+    let done = child.wait_with_output().unwrap();
+    let seen = std::fs::read_to_string(&out).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&profile);
+    let err = String::from_utf8_lossy(&done.stderr).into_owned();
+    (done.status.code(), err, seen)
+}
+
+/// #783 round 3: the sign-in's refresh item is never handed to a server. `--env Authorization-refresh` (any case) stops
+/// seqd before the command starts; another key still reaches the command's environment.
+#[cfg(unix)]
+#[test]
+fn the_kept_refresh_token_is_never_put_in_a_servers_environment() {
+    let (code, _, seen) = run_with_env("LINEAR_KEY", "key-719-control", &[]);
+    assert!(
+        seen.contains("key-719-control"),
+        "control: the command got its key ({code:?})"
+    );
+    for key in ["Authorization-refresh", "AUTHORIZATION-REFRESH"] {
+        let item = r#"{"issuer":"https://a","client_id":"cid","refresh_token":"rtok-719-run"}"#;
+        let (code, err, seen) = run_with_env(key, item, &[]);
+        assert_eq!(code, Some(2), "{key}: {err}");
+        assert!(
+            err.contains(key) && !err.contains("rtok-719"),
+            "{key}: {err}"
+        );
+        assert!(seen.is_empty(), "{key}: the command ran with {seen}");
+    }
+}
+
+/// #1221: the app gives the wrapper its run's secret (`SEQ_RUN_TOKEN`) so its own socket calls are the run's, and the
+/// wrapper takes it (and every other `SEQ_`/`SEQUENCE_` variable, any case) out before the person's server starts, with
+/// the account keys the app sets for CLIs: that stops an accidental leak. The debug run's two variables (seq-vault's
+/// constants) are kept: without them a debug run's credential calls would reach the OS store (PR 1226 review). Its own
+/// key and the rest of the environment still reach it. Red before: `SEQUENCE_DEBUG_PROFILE` was taken out too, and the
+/// account keys were passed on.
+#[cfg(unix)]
+#[test]
+fn the_runs_secret_never_reaches_the_servers_environment() {
+    assert_eq!(
+        sequence_core::connectors::DEBUG_VARS,
+        [seq_vault::DEBUG_PROFILE_VAR, seq_vault::DEBUG_PORT_VAR],
+        "the strip keeps exactly seq-vault's debug variables"
+    );
+    let (code, err, seen) = run_with_env(
+        "FILES_KEY",
+        "key-1221-control",
+        &[
+            ("seq_run_token", "gen-1221-lower-secret"),
+            ("SEQUENCE_THREAD_SOCKET", "gen-1221-socket"),
+            ("ANTHROPIC_API_KEY", "gen-1221-anthropic"),
+            ("ANTHROPIC_AUTH_TOKEN", "gen-1221-token"),
+            ("GEMINI_API_KEY", "gen-1221-gemini"),
+            ("NOVA_PROXY_KEY", "gen-1221-proxy"),
+            (seq_vault::DEBUG_PORT_VAR, "61221"),
+            ("KEEP_1221", "kept-1221"),
+        ],
+    );
+    let env: serde_json::Map<String, Value> =
+        serde_json::from_str(&seen).unwrap_or_else(|e| panic!("{e}: {code:?} {err} {seen}"));
+    assert_eq!(env.get("FILES_KEY"), Some(&Value::from("key-1221-control")));
+    assert_eq!(
+        env.get("KEEP_1221"),
+        Some(&Value::from("kept-1221")),
+        "the rest of the environment is kept"
+    );
+    assert!(
+        env.contains_key("PATH"),
+        "the server still finds its programs"
+    );
+    let profile = env
+        .get(seq_vault::DEBUG_PROFILE_VAR)
+        .and_then(Value::as_str);
+    assert!(
+        profile.is_some_and(|p| p.ends_with("-FILES_KEY")),
+        "the debug profile is kept: {profile:?}"
+    );
+    assert_eq!(
+        env.get(seq_vault::DEBUG_PORT_VAR),
+        Some(&Value::from("61221")),
+        "the debug port is kept"
+    );
+    for (k, v) in &env {
+        let up = k.to_ascii_uppercase();
+        let debug = [seq_vault::DEBUG_PROFILE_VAR, seq_vault::DEBUG_PORT_VAR].contains(&k.as_str());
+        assert!(
+            debug || (!up.starts_with("SEQ_") && !up.starts_with("SEQUENCE_")),
+            "{k} reached the server"
+        );
+        assert!(
+            !sequence_core::accounts::SECRET_VARS.contains(&up.as_str()),
+            "{k} reached the server"
+        );
+        assert!(
+            !v.to_string().contains("gen-1221"),
+            "{k} carried a Sequence secret"
+        );
+    }
+}
+
+/// The account keys are taken out before the connector's own configured variables go in: a connector whose key is
+/// named like one (`--env ANTHROPIC_API_KEY`) gets its own value, never the inherited one.
+#[cfg(unix)]
+#[test]
+fn a_connectors_own_key_named_like_an_account_key_still_reaches_it() {
+    let (code, err, seen) = run_with_env(
+        "ANTHROPIC_API_KEY",
+        "own-1221-key",
+        &[("ANTHROPIC_API_KEY", "gen-1221-inherited")],
+    );
+    let env: serde_json::Map<String, Value> =
+        serde_json::from_str(&seen).unwrap_or_else(|e| panic!("{e}: {code:?} {err} {seen}"));
+    assert_eq!(
+        env.get("ANTHROPIC_API_KEY"),
+        Some(&Value::from("own-1221-key"))
+    );
+}

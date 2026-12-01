@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ticket filing input",
+  "type": "object",
+  "required": ["type", "title", "spec"],
+  "properties": {
+    "type": {"enum": ["ui", "backend", "test", "docs", "security", "bench"]},
+    "title": {"type": "string", "pattern": "\\S"},
+    "spec": {"type": "string"},
+    "checks": {"type": "array", "items": {"type": "string"}, "default": []},
+    "acceptance": {
+      "type": "array", "default": [],
+      "items": {
+        "type": "object", "required": ["id", "text"],
+        "properties": {
+          "id": {"type": "string", "pattern": "\\S"},
+          "text": {"type": "string", "pattern": "\\S"},
+          "passes": {"type": "boolean", "default": false}
+        }
+      }
+    },
+    "role": {"type": ["string", "null"], "default": null},
+    "agent": {"type": "string", "default": ""},
+    "model": {"type": "string", "default": ""},
+    "parent": {"type": ["integer", "null"], "minimum": -9223372036854775808, "maximum": 9223372036854775807, "default": null},
+    "actor": {"type": "string", "pattern": "\\S", "default": "cli"}
+  }
+}

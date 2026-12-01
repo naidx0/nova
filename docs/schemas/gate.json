@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["name", "event", "branch", "command"],
+  "properties": {
+    "id": { "type": "string" },
+    "name": { "type": "string" },
+    "event": { "type": "string" },
+    "branch": { "type": "string" },
+    "command": { "type": "string" },
+    "timeout_secs": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "blocking": { "type": "boolean" },
+    "enabled": { "type": "boolean" },
+    "run_on_settle": { "type": "boolean" }
+  }
+}

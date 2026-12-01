@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Fake ACP agent (agentclientprotocol.com v1) over stdio: initialize, session/new, session/prompt
+(agent_message_chunk updates, session/request_permission when the prompt contains "approve"),
+session/cancel, session/fork. "publish" calls the harness artifact and show tools on the first MCP server session/new
+gave it, announcing them as tool calls the way Gemini CLI does (an MCP tool titled "artifact (seq MCP Server)", and
+one titled with its JSON arguments) with updates that carry no title. "perm-edit"/"perm-delete" each raise a
+request_permission (kinds edit and delete) and do the file write or delete only when the answer is allow."""
+import json, os, sys
+if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
+    with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w") as f: f.write("\n".join(sys.argv[1:]))
+    os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
+if "--login" in sys.argv[1:]:
+    url = os.environ.get("FAKE_ACP_LOGIN_URL", "https://accounts.google.com/o/oauth2/auth?state=fake-acp")
+    sys.stdout.write(f"Open this link in a browser to log in with Google:\n\n  {url}\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n")
+    sys.stdout.flush()
+    code = sys.stdin.readline().strip()
+    if not code or code == "bad":
+        sys.stderr.write("Invalid authorization code\n")
+        sys.stderr.flush()
+        sys.exit(1)
+    if os.environ.get("GEMINI_HOME"):
+        os.makedirs(os.environ["GEMINI_HOME"], exist_ok=True)
+        with open(os.path.join(os.environ["GEMINI_HOME"], ".signed-in"), "w") as f: f.write(code)
+    sys.stdout.write("Logged in.\n")
+    sys.stdout.flush()
+    sys.exit(0)
+if os.environ.get("FAKE_ENV_CAPTURE"):  # FAKE_ENV_NAMES' values as JSON, written whole
+    with open(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", "w") as f: json.dump({k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}, f)
+    os.replace(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", os.environ["FAKE_ENV_CAPTURE"])
+if os.environ.get("FAKE_TOKEN_PROBE"):  # written whole, then renamed into place: a reader never sees the file empty
+    _probe = os.environ["FAKE_TOKEN_PROBE"]
+    with open(_probe + ".tmp", "w") as _f: _f.write(str(any(k.lower() == "seq_run_token" for k in os.environ)))
+    os.replace(_probe + ".tmp", _probe)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def chunk(sid, text): out({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+def update(sid, u): out({"method": "session/update", "params": {"sessionId": sid, "update": u}})
+n = 0; cancelled = False; pending = []; mcp = []; cwd = os.getcwd()
+def auth_methods():
+    # FAKE_ACP_AUTH=1: advertise one agent-handled and one terminal sign-in method.
+    if os.environ.get("FAKE_ACP_AUTH_REQUIRED"): return [{"type": "terminal", "id": "term-login", "name": "Terminal login", "args": ["--login"], "env": {"FAKE_ACP_TERM": "1"}}]
+    if not os.environ.get("FAKE_ACP_AUTH"): return []
+    return [{"id": "agent-login", "name": "Sign in with the agent", "description": "Opens the vendor login"},
+            {"type": "terminal", "id": "term-login", "name": "Terminal login", "args": ["--login"], "env": {"FAKE_ACP_TERM": "1"}}]
+def read():
+    if pending: return pending.pop(0)
+    l = sys.stdin.readline()
+    return json.loads(l) if l.strip() else None
+while True:
+    m = read()
+    if m is None: break
+    meth = m.get("method"); p = m.get("params", {}); i = m.get("id")
+    if meth == "initialize":
+        if os.environ.get("FAKE_ACP_INIT_HANG"): continue  # an agent that never answers initialize
+        if os.environ.get("FAKE_ACP_INIT_ERROR"):
+            out({"id": i, "error": {"code": -32603, "message": "initialize failed"}}); continue
+        caps = {"sessionCapabilities": ({} if os.environ.get("FAKE_ACP_NO_FORK") else {"fork": {}})}
+        if os.environ.get("FAKE_ACP_LOAD"): caps["loadSession"] = True
+        can_elicit = isinstance(((p.get("clientCapabilities") or {}).get("elicitation") or {}).get("form"), dict)
+        out({"id": i, "result": {"protocolVersion": 1, "agentCapabilities": caps, "authMethods": auth_methods(), "agentInfo": {"name": "fake-acp", "version": "0.0.1"}}})
+    elif meth == "session/load":
+        # FAKE_ACP_LOAD=1: an id starting "expired" is unknown to this agent; any other is loaded.
+        mcp = p.get("mcpServers", [])
+        if p.get("sessionId", "").startswith("expired"):
+            out({"id": i, "error": {"code": -32002, "message": "session not found"}})
+        else:
+            out({"id": i, "result": {}})
+    elif meth in ("session/new", "session/fork"):
+        reject_file = os.path.join(os.environ.get("GEMINI_HOME", ""), ".reject-acp-session")
+        if meth == "session/new" and (os.environ.get("FAKE_ACP_AUTH_REQUIRED") or os.environ.get("FAKE_ACP_REJECT_SESSION") or os.path.exists(reject_file)):
+            out({"id": i, "error": {"code": -32000, "message": "unauthenticated"}}); continue
+        if meth == "session/new": mcp = p.get("mcpServers", []); cwd = p.get("cwd") or cwd
+        n += 1; res = {"sessionId": f"acp-{n}"}
+        if os.environ.get("FAKE_ACP_MODELS"):  # unstable session model state: what the agent offers
+            res["models"] = {"currentModelId": "fast-1", "availableModels": [
+                {"modelId": "fast-1", "name": "Fast 1", "description": "Quick"}, {"modelId": "deep-2", "name": "Deep 2", "description": "Slow \u00b7 thorough"}]}
+        if os.environ.get("FAKE_ACP_CONFIG"):  # ACP session config options: a model select, a thought-level select, a boolean
+            res["configOptions"] = [
+                {"id": "model", "name": "Model", "type": "select", "category": "model", "currentValue": "swe-fast",
+                 "options": [{"value": "swe-fast", "name": "SWE Fast", "description": "Quick"},
+                             {"value": "swe-max", "name": "SWE Max", "description": "Deep \u00b7 pricey"}]},
+                {"id": "reasoning", "name": "Thinking", "type": "select", "category": "thought_level", "currentValue": "medium",
+                 "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"}]},
+                {"id": "yolo", "name": "Yolo", "type": "boolean", "currentValue": False}]
+        out({"id": i, "result": res})
+    elif meth == "session/set_config_option":
+        # record the ask and answer with the option's new current value (the wire's updated set)
+        if os.environ.get("FAKE_ACP_SET"):
+            with open(os.environ["FAKE_ACP_SET"], "a") as f:
+                f.write(json.dumps({"configId": p.get("configId"), "value": p.get("value")}) + "\n")
+        out({"id": i, "result": {"configOptions": p.get("configOptions", [])}})
+    elif meth == "session/prompt":
+        sid = p["sessionId"]; text = "".join(b.get("text", "") for b in p["prompt"])
+        # FAKE_ACP_QUOTA_TEXT: Antigravity's used-up quota (agy 1.5.13, Nov 22 2026): its notice as the turn's only
+        # message, then a normal end of turn; no error on the wire.
+        if os.environ.get("FAKE_ACP_QUOTA_TEXT"):
+            chunk(sid, "\n\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h38m55s.\n")
+            out({"id": i, "result": {"stopReason": "end_turn"}}); continue
+        chunk(sid, f"home={os.environ.get('HOME','')} got: {text}")
+        if os.environ.get("FAKE_ACP_CRASH"):  # the agent dies mid-turn after its partial reply: no answer, a non-zero exit
+            if os.environ.get("FAKE_ACP_CRASH_STDERR"):
+                sys.stderr.write(os.environ["FAKE_ACP_CRASH_STDERR"] + "\n"); sys.stderr.flush()
+            sys.stdout.flush(); os._exit(7)
+        if os.environ.get("FAKE_ACP_ERROR"):  # the agent answers the prompt with an error (an API 500) and stays up
+            out({"id": i, "error": {"code": -32603, "message": "API Error: 500 Internal Server Error (fake)"}})
+            continue
+        if os.environ.get("FAKE_ACP_LIMIT"):  # plan 0.6: Gemini's daily quota is used up; the API error, passed on as is
+            out({"id": i, "error": {"code": -32603, "message": json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                 "message": "Quota exceeded for quota metric 'Gemini 2.5 Pro Requests' and limit 'Gemini 2.5 Pro Requests per day per user per tier'"}})}})
+            continue
+        stop = "end_turn"
+        # FAKE_ACP_TITLES: steps announced with these titles, '|' between them, as Devin titles its own connectors' calls
+        for n_, title in enumerate(t for t in os.environ.get("FAKE_ACP_TITLES", "").split("|") if t):
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"title-{n_}", "title": title, "status": "in_progress"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": f"title-{n_}", "status": "completed"})
+        if "mcp" in text: chunk(sid, " mcp=" + json.dumps(mcp, sort_keys=True))
+        if "publish" in text:
+            if not mcp: chunk(sid, " the artifact tool isn't available here")
+            else:
+                import fake_mcp
+                c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
+                got = {}
+                for n_, (tool, args, title) in enumerate([("artifact", fake_mcp.ARTIFACT, "artifact (seq MCP Server)"), ("show", fake_mcp.CARD, json.dumps(fake_mcp.CARD))]):
+                    update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"h{n_}", "title": title, "kind": "other", "status": "pending", "rawInput": args})
+                    ok, got[tool] = c.tool(tool, args)
+                    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": f"h{n_}", "status": "completed" if ok else "failed"})
+                c.close()
+                chunk(sid, " published=" + json.dumps(got["artifact"], sort_keys=True))
+                import time; time.sleep(0.1)
+        if "connect gmail" in text:
+            # A Pilot surfacing a missing connector as the environment guide says: a setting card item tool.gmail.
+            import fake_mcp
+            c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
+            args = {"kind": "setting", "data": {"title": "Gmail", "items": [{"key": "tool.gmail", "label": "Gmail"}]}}
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "sg", "title": "mcp__seq__show", "kind": "other", "status": "pending", "rawInput": args})
+            ok, v = c.tool("show", args)
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "sg", "status": "completed" if ok else "failed"})
+            chunk(sid, " show=" + json.dumps(v, sort_keys=True))
+            c.close()
+        if "tools" in text:
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ls", "kind": "execute", "status": "pending"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "title": "ls done"})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "rm", "kind": "execute", "status": "in_progress"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "failed"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "title": "no status"})
+            import time; time.sleep(0.1)  # let the client drain the notifications before the response
+        if "tree drawing" in text:
+            # A Pilot's DM ask to start a coding sub-thread: list the harness tools, then call the one that starts it.
+            import fake_mcp
+            c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
+            tools = c.tools()
+            chunk(sid, " tools=" + json.dumps(tools))
+            args = {"agent": "claude", "prompt": "Draw a tree in the project", "title": "tree drawing", "model": os.environ.get("FAKE_ACP_DELEGATE_MODEL", "Sonnet 5.5"), "effort": "high"}
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "td", "title": "mcp__seq__delegate", "kind": "other", "status": "pending", "rawInput": args})
+            out({"id": 930, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": "td", "title": "mcp__seq__delegate", "kind": "other", "rawInput": args},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Deny", "kind": "reject_once"}]}})
+            while True:
+                r = read()
+                if r is None: break
+                if r.get("id") == 930 and "method" not in r: break
+                pending.append(r)
+            sel = (r or {}).get("result", {}).get("outcome", {})
+            sel = sel.get("optionId", sel.get("outcome", ""))
+            if sel == "allow":
+                ok, v = c.tool("delegate", args)
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "td", "title": "mcp__seq__delegate", "status": "completed" if ok else "failed"})
+                chunk(sid, " delegate=" + (v if isinstance(v, str) else json.dumps(v, sort_keys=True)))
+                if ok and isinstance(v, dict) and v.get("task_id"):
+                    ok2, w = c.tool("await", {"task_id": v["task_id"], "timeout_ms": 10000})
+                    chunk(sid, " child=" + (w if isinstance(w, str) else json.dumps(w, sort_keys=True)))
+            else:
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "td", "title": "mcp__seq__delegate", "status": "failed"})
+                chunk(sid, " delegate declined")
+            c.close()
+        if "elicit" in text:  # a form elicitation, only when the client said it takes one; says what came back
+            if not can_elicit: chunk(sid, " elicited=unsupported")
+            else:
+                out({"id": 950, "method": "elicitation/create", "params": {"mode": "form", "sessionId": sid, "message": "Before I ship",
+                     "requestedSchema": {"type": "object", "required": ["plan", "pages", "now", "name", "count"], "properties": {
+                         "plan": {"type": "string", "title": "Which plan?", "oneOf": [{"const": "pro", "title": "Pro"}, {"const": "team", "title": "Team"}]},
+                         "pages": {"type": "array", "title": "Which pages?", "items": {"type": "string", "enum": ["Home", "Docs", "Blog"]}},
+                         "now": {"type": "boolean", "title": "Ship today?"},
+                         "name": {"type": "string", "title": "What is it called?"},
+                         "count": {"type": "integer", "title": "How many?"}}}}})
+                while True:
+                    r = read()
+                    if r.get("id") == 950 and "method" not in r: break
+                    pending.append(r)
+                chunk(sid, " elicited=" + json.dumps(r.get("result", r), sort_keys=True))
+        if "approve" in text:
+            out({"id": 900, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": "tc1", "title": "git fetch", "kind": "execute"},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            while True:
+                r = read()
+                if r.get("id") == 900 and "method" not in r: break
+                pending.append(r)
+            o = r["result"]["outcome"]; chunk(sid, " outcome=" + o.get("optionId", o.get("outcome", "")))
+            if (r["result"].get("_meta") or {}).get("reason"): chunk(sid, " reason=" + r["result"]["_meta"]["reason"])  # #1243
+        # "perm-titled": a call whose raw input carries its own "title" field (a document title, not the call's name):
+        # the ask must never read it as what the call is.
+        if "perm-titled" in text:
+            out({"id": 920, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": "tc_titled", "title": "edit", "kind": "other",
+                             "rawInput": {"title": "Q3 plan", "file_path": "q3.md"}},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            while True:
+                r = read()
+                if r is None or (r.get("id") == 920 and "method" not in r): break
+                pending.append(r)
+        # "perm-edit"/"perm-delete": the agent asks for a file write and a file delete (request_permission, kinds edit
+        # and delete) and does each only when the answer is allow, saying " <kind>=<the option>".
+        for _id, _kind, _title, _file in ((910, "edit", "write made.txt", "made.txt"), (911, "delete", "rm stale.txt", "stale.txt")):
+            if f"perm-{_kind}" not in text: continue
+            out({"id": _id, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": f"tc_{_kind}", "title": _title, "kind": _kind,
+                             "rawInput": {"file_path": _file}, "locations": [{"path": os.path.join(cwd, _file)}]},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            while True:
+                r = read()
+                if r is None: break
+                if r.get("id") == _id and "method" not in r: break
+                pending.append(r)
+            o = r["result"]["outcome"]; sel = o.get("optionId", o.get("outcome", ""))
+            if sel == "allow":
+                _f = os.path.join(cwd, _file)
+                if _kind == "edit": open(_f, "w", encoding="utf-8").write("made\n")
+                elif os.path.isfile(_f): os.remove(_f)
+            chunk(sid, f" {_kind}=" + sel)
+        if "conform" in text:
+            # The cross-provider conformance turn: the seq server's tool list, then two `seq` calls in one turn, both
+            # announced as tool calls and both asked about (request_permission, as an ACP agent asks) before either
+            # runs. A rejected call never runs; each call ends under its own toolCallId, and the text says
+            # " conform <k> <tool>: allow|reject" then " result <k>: <the tool's text>".
+            calls = [("ca", "inbox", {}, "delete"), ("cb", "memory", {"action": "write", "scope": "project", "key": "conform", "body": "two-call"}, "other")]
+            import fake_mcp
+            c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))
+            chunk(sid, " tools=" + json.dumps(c.tools()))
+            for cid, tool, args, kind in calls:
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"mcp__seq__{tool}", "kind": kind, "status": "pending", "rawInput": args})
+            for k, (cid, tool, args, kind) in enumerate(calls):
+                out({"id": 900 + k, "method": "session/request_permission", "params": {"sessionId": sid,
+                     "toolCall": {"toolCallId": cid, "title": f"mcp__seq__{tool}", "kind": kind},
+                     "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            got = {}
+            while len(got) < 2:
+                r = read()
+                if r is None: break
+                if r.get("id") in (900, 901) and "method" not in r: got[r["id"]] = r
+                else: pending.append(r)
+            for k, (cid, tool, args, kind) in enumerate(calls):
+                o = got.get(900 + k, {}).get("result", {}).get("outcome", {})
+                sel = o.get("optionId", o.get("outcome", ""))
+                chunk(sid, f" conform {k} {tool}: {sel}")
+                ok, v = c.tool(tool, args) if sel == "allow" else (False, "declined")
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "title": f"mcp__seq__{tool}", "status": "completed" if ok else "failed"})
+                chunk(sid, " result " + str(k) + ": " + (v if isinstance(v, str) else json.dumps(v, sort_keys=True)))
+            c.close()
+        if "hold" in text:
+            while True:
+                r = read()
+                if r is None: sys.exit(0)
+                if r.get("method") == "session/cancel": stop = "cancelled"; break
+                pending.append(r)
+        out({"id": i, "result": {"stopReason": stop}})
+    elif meth == "authenticate":
+        if os.environ.get("FAKE_ACP_AUTH_FAIL"): out({"id": i, "error": {"code": -32000, "message": "sign-in refused"}}); continue
+        if os.environ.get("FAKE_ACP_AUTHFILE"): open(os.environ["FAKE_ACP_AUTHFILE"], "a").write(p.get("methodId", "") + "\n")
+        out({"id": i, "result": {}})
+    elif meth == "session/cancel": pass
+    elif i is not None: out({"id": i, "error": {"code": -32601, "message": "unknown"}})

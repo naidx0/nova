@@ -1,0 +1,67 @@
+[
+  {
+    "name": "added by A bills A; a local agent bills its owner; people bill themselves",
+    "members": [
+      { "id": "alex", "kind": "person", "name": "Alex" },
+      { "id": "ana", "kind": "person", "name": "Ana" },
+      { "id": "claude", "kind": "agent", "name": "Claude Code", "agent": "claude", "origin": { "how": "added_by", "by": "alex" } },
+      { "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "origin": { "how": "local_of", "owner": "ana" } }
+    ],
+    "expect": {
+      "alex": { "state": "person", "id": "alex" },
+      "ana": { "state": "person", "id": "ana" },
+      "claude": { "state": "person", "id": "alex" },
+      "codex": { "state": "person", "id": "ana" },
+      "missing": { "state": "unattributed", "why": "unknown_member" }
+    }
+  },
+  {
+    "name": "a local agent bills its owner even when another member added it to this chat",
+    "members": [
+      { "id": "alex", "kind": "person", "name": "Alex" },
+      { "id": "ana", "kind": "person", "name": "Ana" },
+      { "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "origin": { "how": "local_of", "owner": "ana" } }
+    ],
+    "expect": { "codex": { "state": "person", "id": "ana" } }
+  },
+  {
+    "name": "an agent added by an agent follows the chain to a person",
+    "members": [
+      { "id": "alex", "kind": "person", "name": "Alex" },
+      { "id": "ana", "kind": "person", "name": "Ana" },
+      { "id": "claude", "kind": "agent", "name": "Claude Code", "agent": "claude", "origin": { "how": "added_by", "by": "alex" } },
+      { "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "origin": { "how": "local_of", "owner": "ana" } },
+      { "id": "gemini", "kind": "agent", "name": "Gemini CLI", "agent": "gemini", "origin": { "how": "added_by", "by": "claude" } },
+      { "id": "grok", "kind": "agent", "name": "Grok", "agent": "grok", "origin": { "how": "added_by", "by": "codex" } }
+    ],
+    "expect": { "gemini": { "state": "person", "id": "alex" }, "grok": { "state": "person", "id": "ana" } }
+  },
+  {
+    "name": "fails closed: no origin, absent adder, an agent as local owner",
+    "members": [
+      { "id": "alex", "kind": "person", "name": "Alex" },
+      { "id": "claude", "kind": "agent", "name": "Claude Code", "agent": "claude", "origin": { "how": "added_by", "by": "alex" } },
+      { "id": "bare", "kind": "agent", "name": "Bare", "agent": "claude" },
+      { "id": "ghost", "kind": "agent", "name": "Ghost", "agent": "gemini", "origin": { "how": "added_by", "by": "nobody" } },
+      { "id": "orphan", "kind": "agent", "name": "Orphan", "agent": "codex", "origin": { "how": "local_of", "owner": "claude" } }
+    ],
+    "expect": {
+      "bare": { "state": "unattributed", "why": "no_origin" },
+      "ghost": { "state": "unattributed", "why": "unknown_member" },
+      "orphan": { "state": "unattributed", "why": "unknown_member" }
+    }
+  },
+  {
+    "name": "agents that added each other in a loop are unattributed",
+    "members": [
+      { "id": "a", "kind": "agent", "name": "A", "agent": "claude", "origin": { "how": "added_by", "by": "b" } },
+      { "id": "b", "kind": "agent", "name": "B", "agent": "codex", "origin": { "how": "added_by", "by": "a" } },
+      { "id": "s", "kind": "agent", "name": "S", "agent": "gemini", "origin": { "how": "added_by", "by": "s" } }
+    ],
+    "expect": {
+      "a": { "state": "unattributed", "why": "cycle" },
+      "b": { "state": "unattributed", "why": "cycle" },
+      "s": { "state": "unattributed", "why": "cycle" }
+    }
+  }
+]

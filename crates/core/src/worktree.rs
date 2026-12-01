@@ -1,0 +1,1844 @@
+//! Worktrees for writing agents (owner decision D2, docs/POLISH-PLAN.md 3.1). A writing side thread works in its own git
+//! worktree, outside the repository, in the Sequence data folder: `<data>/worktrees/<repo name>-<hash>/<thread>`, on the
+//! branch `seq/<thread>`. The hash of the repository's path keeps the folder short on Windows (`MAX_PATH`) and apart from
+//! another repository of the same name. Creation is `git worktree add`: only tracked files are checked out, so nothing
+//! like `node_modules` or `target` is copied.
+//!
+//! The agents drive the rest: [`diff`] against the merge base, [`commit`] (the author is the repository's own git
+//! config), [`merge`] (the project's push and merge gates first, then a fast-forward, else a merge commit) and [`remove`],
+//! which takes only a clean, merged worktree. [`discard`] drops a clean worktree whatever it holds; only the person may
+//! force it over uncommitted changes.
+//!
+//! Every git call goes through [`crate::process::run_bounded`] with a timeout and no console window, with the
+//! repository environment variables (`GIT_DIR` and the like) removed. The folders under the data folder are checked for
+//! links and junctions before anything is made or removed there. Calls on one repository are serialised in this process.
+use crate::control::{Gate, NewGateRun};
+use crate::process::{hide_console, run_bounded, BoundedOutput};
+use crate::writing::Written;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+/// A new worktree's branch starts with this unless Settings, Source control, "Branch prefix" names another; worktrees
+/// made under it before are always recognised.
+pub const BRANCH_PREFIX: &str = "seq/";
+/// The longest branch prefix Settings takes.
+pub const PREFIX_MAX: usize = 40;
+/// The folder under the data folder that holds the worktrees.
+pub const FOLDER: &str = "worktrees";
+const QUICK: Duration = Duration::from_secs(30);
+/// A checkout, a commit (its hooks) or a merge.
+const SLOW: Duration = Duration::from_secs(300);
+const OUT_MAX: usize = 8 * 1024 * 1024;
+/// Repository names are cut to this many characters in the folder name; the hash keeps them apart.
+const NAME_MAX: usize = 24;
+const HASH_LEN: usize = 10;
+const THREAD_MAX: usize = 40;
+const MESSAGE_MAX: usize = 8_000;
+
+/// One thread's worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Worktree {
+    /// The checkout it was made from and merges into (git's top level).
+    pub repo: PathBuf,
+    /// `<data>/worktrees/<repo name>-<hash>/<thread>`.
+    pub path: PathBuf,
+    /// `<prefix><thread>`: the branch prefix in force when it was made (`seq/` by default).
+    pub branch: String,
+    pub thread_id: String,
+    /// The data folder it lives under, as resolved when it was made (links below it are refused).
+    #[serde(skip)]
+    data: PathBuf,
+}
+
+/// One file of a [`Diff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileChange {
+    pub path: String,
+    /// added, modified, deleted, renamed, copied or changed (its type).
+    pub status: String,
+    /// Lines; `None` for a binary file.
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+    /// Not committed yet.
+    pub uncommitted: bool,
+}
+
+/// What a worktree changed against the merge base with the branch it merges into, uncommitted changes included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Diff {
+    pub branch: String,
+    /// The branch it merges into: the one checked out in the folder it was made from.
+    pub into: String,
+    /// The merge base.
+    pub base: String,
+    /// Commits on the branch since the base.
+    pub commits: u32,
+    pub files: Vec<FileChange>,
+    /// `2 files changed, +12 -3`, and how many are uncommitted.
+    pub stat: String,
+    /// The unified diff against the base, at most the size asked for.
+    pub patch: String,
+    pub patch_truncated: bool,
+}
+
+/// One gate a merge ran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GateCheck {
+    pub name: String,
+    pub event: String,
+    /// pass, fail, timeout or error.
+    pub outcome: String,
+    pub blocking: bool,
+    /// The end of its output.
+    pub output: String,
+}
+
+/// What [`merge`] did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MergeReport {
+    /// fast_forward, merge_commit, up_to_date, conflict or gate_failed.
+    pub outcome: String,
+    pub into: String,
+    /// The new head of `into`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<GateCheck>,
+    /// Each gate run, for the caller to keep in the project's gate history.
+    #[serde(skip)]
+    pub runs: Vec<NewGateRun>,
+}
+
+impl MergeReport {
+    /// The branch is in `into` now (or already was).
+    pub fn merged(&self) -> bool {
+        matches!(
+            self.outcome.as_str(),
+            "fast_forward" | "merge_commit" | "up_to_date"
+        )
+    }
+}
+
+/// One Sequence worktree of a repository, as [`list`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    pub thread_id: String,
+    pub branch: String,
+    pub path: String,
+    pub head: String,
+    /// The folder is gone (deleted by hand); `git worktree prune` forgets it.
+    pub missing: bool,
+}
+
+// ---- git ----------------------------------------------------------------------------------------------------------
+
+pub(crate) fn git_with(
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+    env: &[(&str, &Path)],
+    max_out: usize,
+) -> Result<BoundedOutput, String> {
+    let mut c = Command::new("git");
+    hide_console(&mut c);
+    // The repository is the folder named here, never one an inherited variable points at.
+    for k in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    ] {
+        c.env_remove(k);
+    }
+    c.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_MERGE_AUTOEDIT", "no")
+        .env("LC_ALL", "C");
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.arg("-C")
+        .arg(dir)
+        .args(["-c", "core.longpaths=true", "-c", "core.quotepath=false"])
+        .args(args);
+    let out = run_bounded(c, timeout, max_out).map_err(|e| format!("git is not available: {e}"))?;
+    if out.timed_out {
+        return Err(format!(
+            "git {} took longer than {} seconds and was stopped",
+            args.first().copied().unwrap_or_default(),
+            timeout.as_secs()
+        ));
+    }
+    Ok(out)
+}
+
+fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<BoundedOutput, String> {
+    git_with(dir, args, timeout, &[], OUT_MAX)
+}
+
+/// The last lines of what git said, for an error.
+fn said(out: &BoundedOutput) -> String {
+    let text = String::from_utf8_lossy(if out.stderr.is_empty() {
+        &out.stdout
+    } else {
+        &out.stderr
+    })
+    .trim()
+    .to_string();
+    let chars: Vec<char> = text.chars().collect();
+    chars[chars.len().saturating_sub(600)..].iter().collect()
+}
+
+/// `git <args>` in `dir`, which must succeed; its standard output, trimmed.
+fn run(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let out = git(dir, args, timeout)?;
+    if !out.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.first().copied().unwrap_or_default(),
+            said(&out)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn ok(dir: &Path, args: &[&str]) -> Result<bool, String> {
+    Ok(git(dir, args, QUICK)?.success())
+}
+
+fn nul_fields(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect()
+}
+
+// ---- paths --------------------------------------------------------------------------------------------------------
+
+/// A path as one comparable string: forward slashes, no `\\?\`, no trailing slash, and on Windows lower case.
+fn normalize(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.strip_prefix("//?/").unwrap_or(&s);
+    let s = s.trim_end_matches('/');
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// The canonical form of a folder that exists, without the `\\?\` prefix Windows adds to a drive path (git and the
+/// agents' CLIs are given ordinary paths).
+fn real(p: &Path) -> Result<PathBuf, String> {
+    let c =
+        std::fs::canonicalize(p).map_err(|e| format!("Could not resolve {}: {e}", p.display()))?;
+    let s = c.to_string_lossy();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => c,
+    })
+}
+
+/// `<repo name>-<hash>`: the name cut to [`NAME_MAX`] plain characters, the hash of the repository's path.
+fn folder_key(top: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let name: String = top
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .filter_map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => Some(c),
+            ' ' | '.' => Some('-'),
+            _ => None,
+        })
+        .take(NAME_MAX)
+        .collect();
+    let digest = Sha256::digest(normalize(top).as_bytes());
+    let hash: String = digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+        .chars()
+        .take(HASH_LEN)
+        .collect();
+    let name = name.trim_matches('-');
+    if name.is_empty() {
+        hash
+    } else {
+        format!("{name}-{hash}")
+    }
+}
+
+/// The worktree name of the chat an approved bot proposal starts: `bot-<bot>-<proposal>`, so its folder and its branch
+/// (`seq/bot-...`) say whose they are. The bot id is cut to fit and the proposal id, unique, always ends the name.
+pub fn bot_key(bot: &str, proposal: i64) -> String {
+    let mut slug = String::new();
+    for c in bot.chars().map(|c| c.to_ascii_lowercase()) {
+        match c {
+            'a'..='z' | '0'..='9' | '_' => slug.push(c),
+            _ if !slug.ends_with('-') => slug.push('-'),
+            _ => {}
+        }
+    }
+    let tail = format!("-{proposal}");
+    let room = THREAD_MAX - "bot-".len() - tail.len();
+    let slug: String = slug.chars().take(room).collect();
+    let slug = slug.trim_matches('-');
+    format!("bot-{}{tail}", if slug.is_empty() { "x" } else { slug })
+}
+
+/// Whether `prefix` can start a branch name (Settings, Source control, "Branch prefix"): 1 to [`PREFIX_MAX`] letters,
+/// digits, `-`, `_`, `.` and `/`, starting with a letter or digit, with no `//`, `..`, `/.` or `.lock/`. A missing
+/// trailing `/` is added by [`branch_prefix`].
+pub fn valid_prefix(prefix: &str) -> bool {
+    let p = branch_prefix(prefix);
+    !prefix.trim().is_empty()
+        && p.len() <= PREFIX_MAX + 1
+        && p.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+        && !["//", "..", "/.", ".lock/", "./"]
+            .iter()
+            .any(|bad| p.contains(bad))
+}
+
+/// The branch prefix `setting` names, trimmed and ending in `/` ("t3" and "t3/" both give "t3/", T3 Code's rule).
+pub fn branch_prefix(setting: &str) -> String {
+    let p = setting.trim();
+    if p.ends_with('/') {
+        p.to_string()
+    } else {
+        format!("{p}/")
+    }
+}
+
+/// The branch checked out in the worktree that holds `dir` (or a folder under it), read from git's own files with no
+/// process: `None` for a folder outside a linked worktree, or a detached HEAD.
+pub fn branch_at(dir: &Path) -> Option<String> {
+    let dot = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|g| g.exists())?;
+    let link = std::fs::read_to_string(&dot).ok()?;
+    let gitdir = PathBuf::from(link.trim().strip_prefix("gitdir:")?.trim());
+    let gitdir = if gitdir.is_absolute() {
+        gitdir
+    } else {
+        dot.parent()?.join(gitdir)
+    };
+    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string)
+}
+
+fn check_thread(id: &str) -> Result<(), String> {
+    let plain = id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if id.is_empty() || id.len() > THREAD_MAX || !plain || id.starts_with('-') {
+        return Err(format!(
+            "A worktree's thread id is 1 to {THREAD_MAX} letters, digits, - or _"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_link(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link(m: &std::fs::Metadata) -> bool {
+    m.file_type().is_symlink()
+}
+
+/// Refuse `path` when a folder between `root` (not included) and it is a symbolic link or a junction (a reparse point),
+/// so a worktree is never made in, or removed through, a folder that points somewhere else.
+fn refuse_links(root: &Path, path: &Path) -> Result<(), String> {
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| format!("{} is outside the data folder", path.display()))?;
+    let mut at = root.to_path_buf();
+    for part in rel.components() {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if is_link(&m) => {
+                return Err(format!(
+                    "{} is a link or junction; Sequence keeps worktrees only in real folders",
+                    at.display()
+                ))
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Could not inspect {}: {e}", at.display())),
+        }
+    }
+    Ok(())
+}
+
+/// Calls on one repository (by its git folder) run one at a time in this process: two merges never race for its index.
+fn repo_lock(top: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = git(top, &["rev-parse", "--git-common-dir"], QUICK)
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| {
+            let p = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+            normalize(&if p.is_absolute() { p } else { top.join(p) })
+        })
+        .unwrap_or_else(|| normalize(top));
+    LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+fn hold(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---- repository facts ---------------------------------------------------------------------------------------------
+
+/// The top level of the work tree `dir` is in.
+fn toplevel(dir: &Path) -> Result<PathBuf, String> {
+    let out = git(dir, &["rev-parse", "--show-toplevel"], QUICK)?;
+    if !out.success() {
+        return Err(format!("{} is not in a git repository", dir.display()));
+    }
+    let top = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    Ok(real(&top).unwrap_or(top))
+}
+
+/// Whether `dir` is in a git work tree with at least one commit (a branch can be made from it).
+pub fn is_repo(dir: &Path) -> bool {
+    dir.is_dir() && ok(dir, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).unwrap_or(false)
+}
+
+/// Where `dir` sits inside its repository (empty at the top level), so a project folder inside a repository maps to the
+/// same folder inside a worktree of it.
+pub fn subdir(dir: &Path) -> Result<PathBuf, String> {
+    let prefix = run(dir, &["rev-parse", "--show-prefix"], QUICK)?;
+    Ok(PathBuf::from(prefix.trim_end_matches('/')))
+}
+
+/// The branch checked out in `dir`.
+fn current_branch(dir: &Path) -> Result<String, String> {
+    let out = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], QUICK)?;
+    if !out.success() {
+        return Err(format!("{} is not on a branch", dir.display()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn sha_of(dir: &Path, rev: &str) -> Result<String, String> {
+    run(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+        QUICK,
+    )
+    .map_err(|_| format!("{rev} is not a commit"))
+}
+
+fn is_ancestor(dir: &Path, a: &str, b: &str) -> Result<bool, String> {
+    let out = git(dir, &["merge-base", "--is-ancestor", a, b], QUICK)?;
+    match out.code {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!("git merge-base failed: {}", said(&out))),
+    }
+}
+
+/// One entry of `git worktree list --porcelain`.
+struct Entry {
+    path: PathBuf,
+    head: String,
+    /// The short branch name; `None` when detached.
+    branch: Option<String>,
+    prunable: bool,
+}
+
+fn entries(top: &Path) -> Result<Vec<Entry>, String> {
+    let text = run(top, &["worktree", "list", "--porcelain"], QUICK)?;
+    let mut list = vec![];
+    for block in text.replace("\r\n", "\n").split("\n\n") {
+        let mut e = Entry {
+            path: PathBuf::new(),
+            head: String::new(),
+            branch: None,
+            prunable: false,
+        };
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                e.path = PathBuf::from(p);
+            } else if let Some(h) = line.strip_prefix("HEAD ") {
+                e.head = h.into();
+            } else if let Some(b) = line.strip_prefix("branch ") {
+                e.branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).into());
+            } else if line.starts_with("prunable") {
+                e.prunable = true;
+            }
+        }
+        if !e.path.as_os_str().is_empty() {
+            list.push(e);
+        }
+    }
+    Ok(list)
+}
+
+/// The paths with uncommitted changes in `dir`: staged, unstaged and untracked (ignored files are not changes).
+fn uncommitted(dir: &Path) -> Result<Vec<String>, String> {
+    changed(dir, true)
+}
+
+/// The paths with changes in `dir`, untracked files only when `untracked`.
+fn changed(dir: &Path, untracked: bool) -> Result<Vec<String>, String> {
+    let which = if untracked {
+        "--untracked-files=all"
+    } else {
+        "--untracked-files=no"
+    };
+    let out = git(dir, &["status", "--porcelain=v1", "-z", which], SLOW)?;
+    if !out.success() {
+        return Err(format!("git status failed: {}", said(&out)));
+    }
+    let mut paths = vec![];
+    let mut fields = nul_fields(&out.stdout).into_iter();
+    while let Some(f) = fields.next() {
+        if f.len() < 4 {
+            continue;
+        }
+        let (code, path) = f.split_at(3);
+        paths.push(path.to_string());
+        // A rename or copy is followed by its old path.
+        if code.starts_with('R') || code.starts_with('C') {
+            fields.next();
+        }
+    }
+    Ok(paths)
+}
+
+/// `a, b and 3 more`.
+fn names(paths: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut s = paths
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > SHOWN {
+        s.push_str(&format!(" and {} more", paths.len() - SHOWN));
+    }
+    s
+}
+
+// ---- worktrees ----------------------------------------------------------------------------------------------------
+
+fn path_in(data: &Path, top: &Path, thread_id: &str) -> PathBuf {
+    data.join(FOLDER).join(folder_key(top)).join(thread_id)
+}
+
+/// Thread `thread_id`'s worktree: on the branch its folder is registered on when git has one, else `<prefix><thread>`.
+fn worktree_of(data: &Path, top: &Path, thread_id: &str, prefix: &str) -> Result<Worktree, String> {
+    let path = path_in(data, top, thread_id);
+    let want = normalize(&path);
+    let registered = entries(top)?
+        .into_iter()
+        .find(|e| normalize(&e.path) == want)
+        .and_then(|e| e.branch);
+    Ok(Worktree {
+        repo: top.to_path_buf(),
+        branch: registered.unwrap_or_else(|| format!("{prefix}{thread_id}")),
+        path,
+        thread_id: thread_id.to_string(),
+        data: data.to_path_buf(),
+    })
+}
+
+/// The data folder, made if needed, resolved.
+fn data_dir(data: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(data).map_err(|e| format!("Could not make {}: {e}", data.display()))?;
+    real(data)
+}
+
+/// The registration of `wt`'s folder: `None` when git has none, else the branch checked out there (`None` inside:
+/// detached).
+fn registration(wt: &Worktree) -> Result<Option<Option<String>>, String> {
+    let want = normalize(&wt.path);
+    Ok(entries(&wt.repo)?
+        .into_iter()
+        .find(|e| normalize(&e.path) == want)
+        .map(|e| e.branch))
+}
+
+/// A worktree this module made, still registered and on its branch, else the reason. One left detached by a trial merge
+/// that did not finish (the process ended in it) is put back on its branch first.
+fn checked(wt: &Worktree) -> Result<(), String> {
+    refuse_links(&wt.data, &wt.path)?;
+    if !wt.path.is_dir() {
+        return Err(format!("The worktree {} is gone", wt.path.display()));
+    }
+    let mut on = registration(wt)?;
+    if on == Some(None) {
+        restore(wt);
+        on = registration(wt)?;
+    }
+    match on {
+        Some(Some(b)) if b == wt.branch => Ok(()),
+        Some(Some(b)) => Err(format!(
+            "The worktree {} is on {b}, not {}",
+            wt.path.display(),
+            wt.branch
+        )),
+        _ => Err(format!(
+            "{} is not the worktree of {} (it may have been removed)",
+            wt.path.display(),
+            wt.branch
+        )),
+    }
+}
+
+/// Make thread `thread_id`'s worktree of the repository `repo` is in: `<data>/worktrees/<repo name>-<hash>/<thread>`, on
+/// the branch `seq/<thread>` from `base` (HEAD when `None`). The thread's worktree when it already has one; its branch,
+/// when that is left from an earlier worktree. Refused for a folder that is not in a repository with a commit, and for a
+/// link or junction under the data folder.
+pub fn create(
+    data: &Path,
+    repo: &Path,
+    thread_id: &str,
+    base: Option<&str>,
+) -> Result<Worktree, String> {
+    create_from(data, repo, thread_id, base, false, BRANCH_PREFIX)
+}
+
+/// The remote copy of the branch `base` names (the checked-out branch for `HEAD`), fetched now: its tracked upstream even
+/// when that has another name, else the same-named branch on `origin` (T3 Code's "New worktrees start from origin").
+/// `None` with neither, a detached HEAD, a base that is not a branch, or a fetch that fails (offline): the caller keeps
+/// the local base.
+fn origin_base(top: &Path, base: &str) -> Option<String> {
+    let branch = if base == "HEAD" {
+        run(top, &["branch", "--show-current"], QUICK).ok()?
+    } else {
+        base.to_string()
+    };
+    if branch.is_empty()
+        || !ok(
+            top,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ],
+        )
+        .ok()?
+    {
+        return None;
+    }
+    let upstream = run(
+        top,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            &format!("{branch}@{{upstream}}"),
+        ],
+        QUICK,
+    )
+    .ok()
+    .filter(|u| !u.is_empty());
+    let (remote, theirs) = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+        Some((r, b)) => (r.to_string(), b.to_string()),
+        None => ("origin".to_string(), branch.clone()),
+    };
+    if remote.starts_with('-')
+        || theirs.starts_with('-')
+        || !ok(top, &["remote", "get-url", &remote]).ok()?
+    {
+        return None;
+    }
+    let fetched = git(
+        top,
+        &["fetch", "--quiet", "--no-tags", &remote, &theirs],
+        SLOW,
+    )
+    .ok()?;
+    if !fetched.success() {
+        return None;
+    }
+    sha_of(top, &format!("refs/remotes/{remote}/{theirs}")).ok()
+}
+
+/// [`create`], and when `from_origin` (Settings, Source control, "New worktrees start from origin") a new branch starts
+/// from `origin`'s copy of the base, fetched first; offline or with no `origin`, from the local base as before. A new
+/// branch is `<prefix><thread>` (Settings, Source control, "Branch prefix"); a worktree that already exists keeps the
+/// branch it was made on.
+pub fn create_from(
+    data: &Path,
+    repo: &Path,
+    thread_id: &str,
+    base: Option<&str>,
+    from_origin: bool,
+    prefix: &str,
+) -> Result<Worktree, String> {
+    check_thread(thread_id)?;
+    if !valid_prefix(prefix) {
+        return Err(format!("{prefix} is not a branch prefix"));
+    }
+    let prefix = branch_prefix(prefix);
+    let base = base.unwrap_or("HEAD");
+    if base.starts_with('-') {
+        return Err(format!("{base} is not a commit"));
+    }
+    let top = toplevel(repo)?;
+    let base_sha = sha_of(&top, base).map_err(|_| {
+        format!(
+            "{base} is not a commit in {}; a worktree needs one to branch from",
+            top.display()
+        )
+    })?;
+    let data = data_dir(data)?;
+    let wt = worktree_of(&data, &top, thread_id, &prefix)?;
+    refuse_links(&data, &wt.path)?;
+    let lock = repo_lock(&top);
+    let _held = hold(&lock);
+    if wt.path.exists() {
+        return match checked(&wt) {
+            Ok(()) => {
+                crate::workspace_md::created(&wt);
+                Ok(wt)
+            }
+            Err(e) => Err(format!(
+                "{e}; {} is not thread {thread_id}'s worktree",
+                wt.path.display()
+            )),
+        };
+    }
+    // This thread's folder deleted by hand is still registered: `--force` takes that one path back (git's own
+    // `worktree prune` would also forget the person's other missing worktrees).
+    let stale = registration(&wt)?.is_some();
+    let parent = wt.path.parent().unwrap_or(&data).to_path_buf();
+    std::fs::create_dir_all(&parent)
+        .map_err(|e| format!("Could not make {}: {e}", parent.display()))?;
+    refuse_links(&data, &wt.path)?;
+    let path = wt.path.to_string_lossy().into_owned();
+    let branch_ref = format!("refs/heads/{}", wt.branch);
+    let reuse = ok(&top, &["show-ref", "--verify", "--quiet", &branch_ref])?;
+    let mut args = vec!["worktree", "add", "--quiet"];
+    if stale {
+        args.push("--force");
+    }
+    let start = if from_origin && !reuse {
+        origin_base(&top, base).unwrap_or(base_sha)
+    } else {
+        base_sha
+    };
+    if reuse {
+        args.extend([path.as_str(), wt.branch.as_str()]);
+    } else {
+        args.extend(["-b", wt.branch.as_str(), path.as_str(), start.as_str()]);
+    }
+    let out = git(&top, &args, SLOW)?;
+    if !out.success() {
+        let _ = std::fs::remove_dir(&parent);
+        return Err(format!("Could not make the worktree: {}", said(&out)));
+    }
+    crate::workspace_md::created(&wt);
+    Ok(wt)
+}
+
+/// The local branches of the repository `repo` is in, for a New worktree's base: the checked-out branch first, then the
+/// rest by their newest commit. Branches checked out in another worktree (every Sequence thread's) and the legacy
+/// `seq/...` thread branches are left out.
+pub fn branches(repo: &Path) -> Result<Vec<String>, String> {
+    let top = toplevel(repo)?;
+    let current = run(&top, &["branch", "--show-current"], QUICK).unwrap_or_default();
+    let all = run(
+        &top,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+        QUICK,
+    )?;
+    let busy: HashSet<String> = entries(&top)?
+        .into_iter()
+        .skip(1)
+        .filter_map(|e| e.branch)
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    if !current.is_empty() {
+        out.push(current.clone());
+    }
+    out.extend(
+        all.lines()
+            .map(str::trim)
+            .filter(|b| {
+                !b.is_empty()
+                    && *b != current
+                    && !b.starts_with(BRANCH_PREFIX)
+                    && !busy.contains(*b)
+            })
+            .map(str::to_string),
+    );
+    Ok(out)
+}
+
+/// Whether `name` is a local branch of the repository `repo` is in (a New worktree's base must be one).
+pub fn is_branch(repo: &Path, name: &str) -> bool {
+    if name.is_empty() || name.starts_with('-') {
+        return false;
+    }
+    toplevel(repo)
+        .and_then(|top| {
+            ok(
+                &top,
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/{name}"),
+                ],
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// Thread `thread_id`'s worktree of the repository `repo` is in, when it has one.
+pub fn open(data: &Path, repo: &Path, thread_id: &str) -> Result<Worktree, String> {
+    check_thread(thread_id)?;
+    let top = toplevel(repo)?;
+    let data = real(data)?;
+    let wt = worktree_of(&data, &top, thread_id, BRANCH_PREFIX)?;
+    checked(&wt)?;
+    Ok(wt)
+}
+
+/// The Sequence worktrees of the repository `repo` is in, oldest first.
+pub fn list(data: &Path, repo: &Path) -> Result<Vec<Listed>, String> {
+    let top = toplevel(repo)?;
+    let Ok(data) = real(data) else {
+        return Ok(vec![]);
+    };
+    let dir = format!("{}/", normalize(&data.join(FOLDER).join(folder_key(&top))));
+    Ok(entries(&top)?
+        .into_iter()
+        .filter_map(|e| {
+            let branch = e.branch?;
+            let path = normalize(&e.path);
+            let thread_id = path.strip_prefix(&dir)?.to_string();
+            // Its branch is `<any prefix><thread>`: made under the prefix in force then (`seq/` before the setting).
+            let named = branch
+                .strip_suffix(&thread_id)
+                .is_some_and(|p| p.ends_with('/') && p.len() > 1);
+            (named && check_thread(&thread_id).is_ok()).then(|| Listed {
+                thread_id,
+                branch: branch.clone(),
+                path: e.path.to_string_lossy().into_owned(),
+                head: e.head,
+                missing: e.prunable || !e.path.is_dir(),
+            })
+        })
+        .collect())
+}
+
+fn status_word(letter: char) -> &'static str {
+    match letter {
+        'A' => "added",
+        'D' => "deleted",
+        'R' => "renamed",
+        'C' => "copied",
+        'T' => "changed",
+        _ => "modified",
+    }
+}
+
+/// A copy of a worktree's index, deleted when dropped: [`diff`] marks untracked files in it (intent to add, which writes
+/// no file content), so `git diff` counts them, and the real index is never touched.
+struct TempIndex(PathBuf);
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn temp_index(wt: &Worktree) -> Result<TempIndex, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let index = run(&wt.path, &["rev-parse", "--git-path", "index"], QUICK)?;
+    let index = PathBuf::from(index);
+    let index = if index.is_absolute() {
+        index
+    } else {
+        wt.path.join(index)
+    };
+    let copy = std::env::temp_dir().join(format!(
+        "seq-wt-index-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp = TempIndex(copy.clone());
+    if index.is_file() {
+        std::fs::copy(&index, &copy).map_err(|e| format!("Could not read the index: {e}"))?;
+    }
+    let out = git_with(
+        &wt.path,
+        &["add", "-A", "-N"],
+        SLOW,
+        &[("GIT_INDEX_FILE", &copy)],
+        OUT_MAX,
+    )?;
+    if !out.success() {
+        return Err(format!("git add failed: {}", said(&out)));
+    }
+    Ok(temp)
+}
+
+/// What the worktree changed against the merge base with the branch it merges into (the one checked out where it was
+/// made), uncommitted and untracked files included, with the patch cut at `patch_max` bytes (0: no patch).
+pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
+    let lock = repo_lock(&wt.repo);
+    let _held = hold(&lock);
+    checked(wt)?;
+    let into = current_branch(&wt.repo).unwrap_or_else(|_| "HEAD".into());
+    let target = sha_of(&wt.repo, "HEAD")?;
+    let base = run(&wt.path, &["merge-base", "HEAD", &target], QUICK)?;
+    let commits: u32 = run(
+        &wt.path,
+        &["rev-list", "--count", &format!("{base}..HEAD")],
+        QUICK,
+    )?
+    .parse()
+    .unwrap_or(0);
+    let open: HashSet<String> = uncommitted(&wt.path)?.into_iter().collect();
+    let index = temp_index(wt)?;
+    let env: [(&str, &Path); 1] = [("GIT_INDEX_FILE", &index.0)];
+    let numstat = git_with(
+        &wt.path,
+        &["diff", "--numstat", "-z", "-M", &base],
+        SLOW,
+        &env,
+        OUT_MAX,
+    )?;
+    let status = git_with(
+        &wt.path,
+        &["diff", "--name-status", "-z", "-M", &base],
+        SLOW,
+        &env,
+        OUT_MAX,
+    )?;
+    if !numstat.success() || !status.success() {
+        return Err(format!("git diff failed: {}", said(&numstat)));
+    }
+    // --name-status -z: "R100\0old\0new\0" or "M\0path\0".
+    let mut kinds: BTreeMap<String, String> = BTreeMap::new();
+    let mut fields = nul_fields(&status.stdout).into_iter();
+    while let Some(code) = fields.next() {
+        let letter = code.chars().next().unwrap_or('M');
+        let path = if matches!(letter, 'R' | 'C') {
+            fields.next();
+            fields.next()
+        } else {
+            fields.next()
+        };
+        if let Some(p) = path {
+            kinds.insert(p, status_word(letter).into());
+        }
+    }
+    // --numstat -z: "a\tr\tpath\0", or for a rename "a\tr\t\0old\0new\0".
+    let mut files = vec![];
+    let mut fields = nul_fields(&numstat.stdout).into_iter();
+    while let Some(f) = fields.next() {
+        let mut parts = f.splitn(3, '\t');
+        let added = parts.next().and_then(|n| n.parse().ok());
+        let removed = parts.next().and_then(|n| n.parse().ok());
+        let mut path = parts.next().unwrap_or_default().to_string();
+        if path.is_empty() {
+            fields.next();
+            path = fields.next().unwrap_or_default();
+        }
+        if path.is_empty() {
+            continue;
+        }
+        files.push(FileChange {
+            status: kinds
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| "modified".into()),
+            uncommitted: open.contains(&path),
+            path,
+            added,
+            removed,
+        });
+    }
+    let (patch, patch_truncated) = if patch_max == 0 {
+        (String::new(), false)
+    } else {
+        let out = git_with(&wt.path, &["diff", "-M", &base], SLOW, &env, patch_max)?;
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            out.truncated,
+        )
+    };
+    let added: u64 = files.iter().filter_map(|f| f.added).sum();
+    let removed: u64 = files.iter().filter_map(|f| f.removed).sum();
+    let pending = files.iter().filter(|f| f.uncommitted).count();
+    let mut stat = match files.len() {
+        0 => "no changes".to_string(),
+        1 => format!("1 file changed, +{added} -{removed}"),
+        n => format!("{n} files changed, +{added} -{removed}"),
+    };
+    if pending > 0 {
+        stat.push_str(&format!(", {pending} uncommitted"));
+    }
+    Ok(Diff {
+        branch: wt.branch.clone(),
+        into,
+        base,
+        commits,
+        files,
+        stat,
+        patch,
+        patch_truncated,
+    })
+}
+
+/// Stage everything in the worktree and commit it on its branch, through the repository's hooks; the author is the
+/// repository's own git config. `None` when there was nothing to commit.
+pub fn commit(wt: &Worktree, message: &str) -> Result<Option<String>, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("A commit needs a message".into());
+    }
+    if message.len() > MESSAGE_MAX || message.contains('\0') {
+        return Err(format!(
+            "A commit message is at most {MESSAGE_MAX} bytes of text"
+        ));
+    }
+    let lock = repo_lock(&wt.repo);
+    let _held = hold(&lock);
+    checked(wt)?;
+    run(&wt.path, &["add", "-A"], SLOW)?;
+    if ok(&wt.path, &["diff", "--cached", "--quiet"])? {
+        return Ok(None);
+    }
+    let out = git(&wt.path, &["commit", "--quiet", "-m", message], SLOW)?;
+    if !out.success() {
+        return Err(format!("git commit failed: {}", said(&out)));
+    }
+    sha_of(&wt.path, "HEAD").map(Some)
+}
+
+/// Run the project's enabled push and merge gates for `into` in `dir`: the checks, the runs, and whether a blocking one
+/// failed. A gate that cannot start or runs past its timeout fails.
+fn run_gates(dir: &Path, gates: &[Gate], into: &str) -> (Vec<GateCheck>, Vec<NewGateRun>, bool) {
+    let mut checks = vec![];
+    let mut runs = vec![];
+    let mut blocked = false;
+    for g in gates
+        .iter()
+        .filter(|g| g.enabled && crate::control::EVENTS.contains(&g.event.as_str()))
+    {
+        if !crate::gatehook::gate_branch_matches(&g.branch, into).unwrap_or(false) {
+            continue;
+        }
+        let mut run = crate::gatehook::run_gate(dir, g, into).unwrap_or_else(|e| NewGateRun {
+            gate_id: g.id.clone(),
+            event: g.event.clone(),
+            branch: into.to_string(),
+            sha: String::new(),
+            exit_code: None,
+            outcome: "error".into(),
+            blocked: false,
+            duration_ms: 0,
+            output: e,
+            source: String::new(),
+            at: crate::store::now(),
+        });
+        run.source = "worktree".into();
+        run.blocked = run.outcome != "pass" && g.blocking;
+        blocked |= run.blocked;
+        let chars: Vec<char> = run.output.chars().collect();
+        checks.push(GateCheck {
+            name: g.name.clone(),
+            event: g.event.clone(),
+            outcome: run.outcome.clone(),
+            blocking: g.blocking,
+            output: chars[chars.len().saturating_sub(1_000)..].iter().collect(),
+        });
+        runs.push(run);
+    }
+    (checks, runs, blocked)
+}
+
+/// Back on its own branch after a trial merge; what the gates wrote to tracked files there is dropped.
+fn restore(wt: &Worktree) {
+    let _ = git(&wt.path, &["merge", "--abort"], QUICK);
+    let _ = git(&wt.path, &["checkout", "--quiet", "-f", &wt.branch], SLOW);
+}
+
+/// Merge the worktree's branch into `into` (when `None`, the branch checked out where it was made). The worktree must be
+/// clean. When the branch is ahead of `into` the result is `into` fast-forwarded to it; otherwise a merge commit, made in
+/// the worktree first (a conflict stays there and is reported, never left in the person's checkout). `gates` (the
+/// project's) run on that result in the worktree, and a failing blocking one refuses the merge. Only then is the checkout
+/// of `into`, which must have no uncommitted changes to tracked files, fast-forwarded to the result.
+pub fn merge(wt: &Worktree, into: Option<&str>, gates: &[Gate]) -> Result<MergeReport, String> {
+    let lock = repo_lock(&wt.repo);
+    let _held = hold(&lock);
+    checked(wt)?;
+    let into = match into.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => {
+            if b.starts_with('-') || !ok(&wt.repo, &["check-ref-format", "--branch", b])? {
+                return Err(format!("{b} is not a branch name"));
+            }
+            b.to_string()
+        }
+        None => current_branch(&wt.repo)?,
+    };
+    if into == wt.branch {
+        return Err(format!("{} cannot be merged into itself", wt.branch));
+    }
+    let left = uncommitted(&wt.path)?;
+    if !left.is_empty() {
+        return Err(format!(
+            "{} has uncommitted changes in {}: commit or discard them first",
+            wt.branch,
+            names(&left)
+        ));
+    }
+    let target = entries(&wt.repo)?
+        .into_iter()
+        .find(|e| e.branch.as_deref() == Some(into.as_str()) && !e.prunable)
+        .map(|e| e.path)
+        .ok_or_else(|| {
+            format!(
+                "{into} is not checked out; check it out in the project folder to merge into it"
+            )
+        })?;
+    let mut report = MergeReport {
+        outcome: String::new(),
+        into: into.clone(),
+        sha: None,
+        conflicts: vec![],
+        gates: vec![],
+        runs: vec![],
+    };
+    let into_sha = sha_of(&target, "HEAD")?;
+    let tip = sha_of(&wt.path, "HEAD")?;
+    if is_ancestor(&wt.path, &tip, &into_sha)? {
+        report.outcome = "up_to_date".into();
+        report.sha = Some(into_sha);
+        return Ok(report);
+    }
+    let dirty = changed(&target, false)?;
+    if !dirty.is_empty() {
+        return Err(format!(
+            "{into} has uncommitted changes in {} ({}): commit or stash them before merging",
+            names(&dirty),
+            target.display()
+        ));
+    }
+    let fast = is_ancestor(&wt.path, &into_sha, &tip)?;
+    let result = if fast {
+        tip.clone()
+    } else {
+        // The merge commit as `git merge --no-ff` in the person's checkout would make it, made here first.
+        run(
+            &wt.path,
+            &["checkout", "--quiet", "--detach", &into_sha],
+            SLOW,
+        )?;
+        let message = format!("Merge branch '{}' into {into}", wt.branch);
+        let out = git(
+            &wt.path,
+            &["merge", "--no-ff", "--no-edit", "-m", &message, &wt.branch],
+            SLOW,
+        )?;
+        if !out.success() {
+            let conflicts = git(
+                &wt.path,
+                &["diff", "--name-only", "-z", "--diff-filter=U"],
+                QUICK,
+            )
+            .map(|o| nul_fields(&o.stdout))
+            .unwrap_or_default();
+            restore(wt);
+            if conflicts.is_empty() {
+                return Err(format!("git merge failed: {}", said(&out)));
+            }
+            report.outcome = "conflict".into();
+            report.conflicts = conflicts;
+            return Ok(report);
+        }
+        match sha_of(&wt.path, "HEAD") {
+            Ok(sha) => sha,
+            Err(e) => {
+                restore(wt);
+                return Err(e);
+            }
+        }
+    };
+    let (checks, runs, blocked) = run_gates(&wt.path, gates, &into);
+    report.gates = checks;
+    report.runs = runs;
+    if blocked {
+        if !fast {
+            restore(wt);
+        }
+        report.outcome = "gate_failed".into();
+        return Ok(report);
+    }
+    let out = git(&target, &["merge", "--ff-only", "--quiet", &result], SLOW);
+    if !fast {
+        restore(wt);
+    }
+    let out = out?;
+    if !out.success() {
+        return Err(format!("Could not move {into}: {}", said(&out)));
+    }
+    report.outcome = if fast { "fast_forward" } else { "merge_commit" }.into();
+    report.sha = Some(result);
+    Ok(report)
+}
+
+/// Remove the worktree and its branch: only when it is clean and its branch is merged into the branch checked out where
+/// it was made. Otherwise the error names what is left.
+pub fn remove(wt: &Worktree) -> Result<(), String> {
+    let lock = repo_lock(&wt.repo);
+    let _held = hold(&lock);
+    checked(wt)?;
+    let left = uncommitted(&wt.path)?;
+    if !left.is_empty() {
+        return Err(format!(
+            "{} has uncommitted changes in {}; it was not removed",
+            wt.branch,
+            names(&left)
+        ));
+    }
+    let into = current_branch(&wt.repo)?;
+    let pending = run(
+        &wt.repo,
+        &[
+            "log",
+            "--format=%s",
+            "-n",
+            "6",
+            &format!("{into}..{}", wt.branch),
+        ],
+        QUICK,
+    )?;
+    if !pending.is_empty() {
+        let subjects: Vec<String> = pending.lines().map(String::from).collect();
+        return Err(format!(
+            "Commits on {} are not merged into {into}: {}; it was not removed",
+            wt.branch,
+            names(&subjects)
+        ));
+    }
+    drop_worktree(wt, false)
+}
+
+/// What [`finish`] did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Finished {
+    /// The folder and its `seq/<id>` branch are gone.
+    pub removed: bool,
+    /// Why they are still there: what is uncommitted, or the commits not merged yet. `None` once removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+}
+
+/// Wrap up a worktree whose work was merged or whose thread ended (owner decision of Oct 29 2026): remove it and its
+/// branch when it is clean and its branch is merged ([`remove`]), so merged and finished worktrees do not pile up on disk.
+/// Anything else stays exactly as it is, never forced, and `left` says why, for the person and the lead to see.
+pub fn finish(wt: &Worktree) -> Finished {
+    match remove(wt) {
+        Ok(()) => Finished {
+            removed: true,
+            left: None,
+        },
+        Err(why) => Finished {
+            removed: false,
+            left: Some(why),
+        },
+    }
+}
+
+/// Remove the worktree and delete its branch whatever it holds; with uncommitted changes only when `force` (the
+/// person's choice, never the model's).
+pub fn discard(wt: &Worktree, force: bool) -> Result<(), String> {
+    let lock = repo_lock(&wt.repo);
+    let _held = hold(&lock);
+    checked(wt)?;
+    if !force {
+        let left = uncommitted(&wt.path)?;
+        if !left.is_empty() {
+            return Err(format!(
+                "{} has uncommitted changes in {}; only the person can discard them",
+                wt.branch,
+                names(&left)
+            ));
+        }
+    }
+    drop_worktree(wt, force)
+}
+
+fn drop_worktree(wt: &Worktree, force: bool) -> Result<(), String> {
+    let path = wt.path.to_string_lossy().into_owned();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(&path);
+    run(&wt.repo, &args, SLOW)?;
+    run(&wt.repo, &["branch", "-D", "--quiet", &wt.branch], QUICK)?;
+    if let Some(parent) = wt.path.parent() {
+        // Only an empty folder goes.
+        let _ = std::fs::remove_dir(parent);
+    }
+    Ok(())
+}
+
+/// What [`ship`] did (#1237).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shipped {
+    /// The branch pushed to `origin`: the thread's own.
+    pub branch: String,
+    /// The commit made of what was left uncommitted; `None` when everything was committed already.
+    pub sha: Option<String>,
+    /// The pull request `gh` opened.
+    pub pr: Option<String>,
+    /// One plain line for the person.
+    pub message: String,
+}
+
+/// Ship a thread (#1237): commit what is uncommitted with `message`, push the thread's own branch to `origin` (never
+/// forced, never another branch), then `gh pr create --fill` when `gh` is on `path` and `gh auth status` passes.
+/// Without `gh`, or signed out, the branch is pushed and no pull request is opened. `gh` handles its own sign-in.
+/// `gh_off` lists the hosts switched off in Settings, Source control: for an `origin` on one of them, gh is not run.
+pub fn ship(
+    wt: &Worktree,
+    message: &str,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+    written: Option<&Written>,
+) -> Result<Shipped, String> {
+    let sha = if uncommitted(&wt.path)?.is_empty() {
+        None
+    } else {
+        // A model's message when Settings, Source control asked for one and it answered; else the caller's.
+        let own = written.map(Written::message);
+        commit(wt, own.as_deref().unwrap_or(message))?
+    };
+    {
+        let lock = repo_lock(&wt.repo);
+        let _held = hold(&lock);
+        checked(wt)?;
+        // No `+`, no `--force`: a branch that moved on the remote is refused.
+        let spec = format!("refs/heads/{0}:refs/heads/{0}", wt.branch);
+        let out = git(
+            &wt.path,
+            &[
+                "push",
+                "--porcelain",
+                "--no-follow-tags",
+                "-u",
+                "origin",
+                &spec,
+            ],
+            SLOW,
+        )?;
+        if !out.success() {
+            return Err(format!("git push failed: {}", said(&out)));
+        }
+    }
+    let b = &wt.branch;
+    let shipped = |pr: Option<String>, message: String| Shipped {
+        branch: b.clone(),
+        sha: sha.clone(),
+        pr,
+        message,
+    };
+    // From here the branch is pushed: a gh that fails or cannot start is "pushed, no PR", never a failed ship.
+    let no_pr = |why: String| Ok(shipped(None, format!("Pushed {b}, no PR ({why}).")));
+    if let Some(why) = gh_off_for(&wt.path, gh_off) {
+        return no_pr(why);
+    }
+    let Some(bin) = gh_bin(path) else {
+        return no_pr("gh is not installed".into());
+    };
+    match gh_at(&bin, &wt.path, path, &["auth", "status"]) {
+        Err(e) => return no_pr(e),
+        Ok(out) if out.success() => {}
+        Ok(_) => return no_pr("gh is not signed in".into()),
+    }
+    // The written title and body when there are some, else gh's own fill from the commits.
+    let create: Vec<&str> = match written {
+        Some(w) => vec![
+            "pr", "create", "--title", &w.subject, "--body", &w.body, "--head", b,
+        ],
+        None => vec!["pr", "create", "--fill", "--head", b],
+    };
+    let out = match gh_at(&bin, &wt.path, path, &create) {
+        Ok(out) => out,
+        Err(e) => return no_pr(e),
+    };
+    let url = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .rfind(|l| l.starts_with("https://"))
+        .map(String::from);
+    match url {
+        Some(url) if out.success() => Ok(shipped(
+            Some(url.clone()),
+            format!("Pushed {b} and opened {url}"),
+        )),
+        _ => no_pr(format!("gh could not open a pull request: {}", said(&out))),
+    }
+}
+
+/// What the writer reads to describe a ship (`writing::prompt`'s change): the uncommitted work as a stat, the new files
+/// and the diff of what is tracked; when nothing is uncommitted, the subjects and bodies of the branch's last commits.
+/// Capped by the prompt, not here.
+pub fn writing_context(wt: &Worktree) -> Result<String, String> {
+    let mut text = String::new();
+    if !uncommitted(&wt.path)?.is_empty() {
+        let stat = git(&wt.path, &["diff", "HEAD", "--stat"], SLOW)?;
+        text.push_str(String::from_utf8_lossy(&stat.stdout).trim());
+        let new = git(
+            &wt.path,
+            &["ls-files", "--others", "--exclude-standard"],
+            SLOW,
+        )?;
+        let new = String::from_utf8_lossy(&new.stdout);
+        if !new.trim().is_empty() {
+            text.push_str("\n\nNew files:\n");
+            text.push_str(new.trim());
+        }
+        let diff = git(&wt.path, &["diff", "HEAD"], SLOW)?;
+        text.push_str("\n\n");
+        text.push_str(String::from_utf8_lossy(&diff.stdout).trim());
+    } else {
+        let log = git(&wt.path, &["log", "-n", "20", "--format=%s%n%b%n---"], SLOW)?;
+        text.push_str("Commits on the branch, newest first:\n");
+        text.push_str(String::from_utf8_lossy(&log.stdout).trim());
+    }
+    // What "Repository conventions" follows: how this repository's recent commits read (none on a new repository).
+    if let Ok(recent) = git(&wt.path, &["log", "-n", "10", "--format=%s"], SLOW) {
+        let recent = String::from_utf8_lossy(&recent.stdout);
+        if !recent.trim().is_empty() {
+            text.push_str("\n\nRecent commit subjects in this repository:\n");
+            text.push_str(recent.trim());
+        }
+    }
+    Ok(text)
+}
+
+/// The host `repo`'s `origin` is configured with (`https://host/o/r`, `ssh://git@host:22/o/r`, `git@host:o/r`),
+/// lowercased; `None` for a local path or no `origin`. The raw setting, so an `insteadOf` rewrite does not change it.
+pub fn origin_host(repo: &Path) -> Option<String> {
+    let out = git(repo, &["config", "--get", "remote.origin.url"], QUICK).ok()?;
+    if !out.success() {
+        return None;
+    }
+    url_host(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+/// The host a git remote URL names, lowercased, without user or port; `None` for a local path.
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = match url.split_once("://") {
+        Some((scheme, rest)) if scheme != "file" => rest,
+        Some(_) => return None,
+        // scp-like `user@host:path`; a bare path or a Windows drive (`C:\r`) has no host.
+        None => match url.split_once(':') {
+            Some((h, _)) if h.len() > 1 && !h.contains('/') && !h.contains('\\') => h,
+            _ => return None,
+        },
+    };
+    let auth = rest.split(['/', '?', '#']).next()?;
+    let host = auth.rsplit('@').next()?;
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+/// Why gh work in `repo` is refused: its `origin` host is switched off in Settings, Source control (T3 Code's
+/// per-host on/off). `None` when it may run.
+fn gh_off_for(repo: &Path, gh_off: &[String]) -> Option<String> {
+    let host = origin_host(repo)?;
+    gh_off
+        .iter()
+        .any(|h| h.eq_ignore_ascii_case(&host))
+        .then(|| format!("GitHub is off for {host} in Settings, Source control"))
+}
+
+/// `gh` resolved on `path`: the CLI handles its own sign-in; a token never passes through us.
+fn gh_bin(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["gh.exe", "gh.cmd"]
+    } else {
+        &["gh"]
+    };
+    std::env::split_paths(path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|p| p.is_file())
+}
+
+/// One `gh` call in `dir`, prompts off, bounded like a merge.
+/// Where Nova's own gh runs get a github.com token from when the person signed in with the Nova GitHub App
+/// (`seq_shell::github_app::token`, which keeps it in the OS credential store only). `None`: gh uses its own login.
+type AppTokenSource = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
+static APP_TOKEN: std::sync::RwLock<Option<AppTokenSource>> = std::sync::RwLock::new(None);
+
+/// Sets (or clears) where gh runs for a github.com repository get the Nova GitHub App's token.
+pub fn set_app_token_source(source: Option<AppTokenSource>) {
+    if let Ok(mut s) = APP_TOKEN.write() {
+        *s = source;
+    }
+}
+
+/// The token a gh run in `dir` is given: the app's, for a repository whose `origin` is github.com, and only when the
+/// person's own environment sets no GitHub token (T3 Code's order: the environment's token comes first).
+fn app_token_for(dir: &Path) -> Option<String> {
+    let source = APP_TOKEN.read().ok()?.clone()?;
+    if ["GH_TOKEN", "GITHUB_TOKEN"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+    {
+        return None;
+    }
+    if origin_host(dir).as_deref() != Some("github.com") {
+        return None;
+    }
+    source()
+}
+
+fn gh_at(
+    bin: &Path,
+    dir: &Path,
+    path: &std::ffi::OsStr,
+    args: &[&str],
+) -> Result<BoundedOutput, String> {
+    let mut c = Command::new(bin);
+    hide_console(&mut c);
+    c.args(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    if let Some(t) = app_token_for(dir) {
+        c.env("GH_TOKEN", t);
+    }
+    run_bounded(c, SLOW, OUT_MAX).map_err(|e| format!("gh could not start: {e}"))
+}
+
+/// One check on a pull request as `gh` reports it: a check run or a status context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrCheck {
+    /// The check run's `name` or the status context's `context`.
+    pub name: String,
+    /// `pass`, `fail` or `pending`.
+    pub state: String,
+    /// The check's own page (a run's `detailsUrl`, a context's `targetUrl`); empty when `gh` names none.
+    pub url: String,
+}
+
+/// One reviewer's latest word on a pull request (`latestReviews`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrReview {
+    /// The reviewer's login.
+    pub author: String,
+    /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED` or `PENDING` as GitHub reports it.
+    pub state: String,
+    /// What they wrote, unchecked length (the UI caps it); a review with no words is empty.
+    pub body: String,
+}
+
+/// A pull request read back through `gh pr view --json` (GitHub-native lane 3). `gh`'s answer is data, not
+/// instructions; a check the CLI does not report lands in `checks.2` rather than a guess.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PrStatus {
+    /// `open`, `draft`, `closed` or `merged`.
+    pub state: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// The branch the request is from.
+    pub head: String,
+    /// The branch the request wants into.
+    pub base: String,
+    /// Checks as (all, failed, pending); the rest passed.
+    pub checks: (usize, usize, usize),
+    /// One row per check `gh` reported (`statusCheckRollup`), in its order.
+    pub check_rows: Vec<PrCheck>,
+    /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` as GitHub reports it.
+    pub mergeable: String,
+    /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` or empty.
+    pub review: String,
+    /// Each reviewer's latest review, in `gh`'s order.
+    pub reviews: Vec<PrReview>,
+    /// When the request opened, ISO 8601 as GitHub wrote it.
+    pub created_at: String,
+    /// The request's body, unchecked length (the UI caps it).
+    pub body: String,
+}
+
+/// Read one pull request's state: `gh pr view <url>` when `url` is known, else the PR `repo`'s checked-out branch is
+/// for. Errors in plain words; `gh is not signed in` means the person's `gh` is signed out, nothing for us to fix.
+pub fn pr_status(
+    repo: &Path,
+    url: Option<&str>,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<PrStatus, String> {
+    if let Some(why) = gh_off_for(repo, gh_off) {
+        return Err(why);
+    }
+    let Some(bin) = gh_bin(path) else {
+        return Err("gh is not installed".into());
+    };
+    match gh_at(&bin, repo, path, &["auth", "status"])? {
+        out if out.success() => {}
+        _ => return Err("gh is not signed in".into()),
+    }
+    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,createdAt,headRefName,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body";
+    let mut args = vec!["pr", "view"];
+    if let Some(u) = url {
+        args.push(u);
+    }
+    args.extend(["--json", FIELDS]);
+    let out = gh_at(&bin, repo, path, &args)?;
+    if !out.success() {
+        let why = said(&out);
+        return Err(if why.contains("no pull") {
+            "no pull request".into()
+        } else {
+            format!("gh could not read the pull request: {why}")
+        });
+    }
+    let v: serde_json::Value =
+        crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
+    let str_at = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let state = if v["isDraft"].as_bool().unwrap_or(false) && v["state"] == "OPEN" {
+        "draft"
+    } else {
+        match v["state"].as_str().unwrap_or_default() {
+            "MERGED" => "merged",
+            "CLOSED" => "closed",
+            _ => "open",
+        }
+    };
+    let mut checks = (0usize, 0usize, 0usize);
+    let mut check_rows = vec![];
+    if let Some(rows) = v["statusCheckRollup"].as_array() {
+        checks.0 = rows.len();
+        for c in rows {
+            let state = check_state(c);
+            match state {
+                "fail" => checks.1 += 1,
+                "pending" => checks.2 += 1,
+                _ => {}
+            }
+            let name = c["name"]
+                .as_str()
+                .or_else(|| c["context"].as_str())
+                .unwrap_or_default();
+            let url = c["detailsUrl"]
+                .as_str()
+                .or_else(|| c["targetUrl"].as_str())
+                .unwrap_or_default();
+            check_rows.push(PrCheck {
+                name: name.into(),
+                state: state.into(),
+                url: url.into(),
+            });
+        }
+    }
+    let reviews = v["latestReviews"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|r| PrReview {
+                    author: r["author"]["login"].as_str().unwrap_or_default().into(),
+                    state: r["state"].as_str().unwrap_or_default().into(),
+                    body: r["body"].as_str().unwrap_or_default().into(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(PrStatus {
+        state: state.into(),
+        number: v["number"].as_u64().unwrap_or_default(),
+        title: str_at("title"),
+        url: str_at("url"),
+        head: str_at("headRefName"),
+        base: str_at("baseRefName"),
+        checks,
+        check_rows,
+        mergeable: str_at("mergeable"),
+        review: str_at("reviewDecision"),
+        reviews,
+        created_at: str_at("createdAt"),
+        body: str_at("body"),
+    })
+}
+
+/// Mark the draft pull request at `url` ready for review (`gh pr ready <url>`), run in `repo`. Errors in plain
+/// words, as `pr_status` says them.
+pub fn pr_ready(
+    repo: &Path,
+    url: &str,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<(), String> {
+    if let Some(why) = gh_off_for(repo, gh_off) {
+        return Err(why);
+    }
+    let Some(bin) = gh_bin(path) else {
+        return Err("gh is not installed".into());
+    };
+    match gh_at(&bin, repo, path, &["auth", "status"])? {
+        out if out.success() => {}
+        _ => return Err("gh is not signed in".into()),
+    }
+    let out = gh_at(&bin, repo, path, &["pr", "ready", url])?;
+    if out.success() {
+        Ok(())
+    } else {
+        Err(format!("gh could not mark it ready: {}", said(&out)))
+    }
+}
+
+/// How much of a check's log is kept: its end, where the failure is.
+pub const CHECK_LOG_MAX: usize = 48 * 1024;
+
+/// The GitHub Actions job a check's page names (`.../actions/runs/<run>/job/<job>`), if it is one.
+pub fn check_job(url: &str) -> Option<&str> {
+    let rest = url.split_once("/actions/runs/")?.1;
+    let job = rest.split_once("/job/")?.1;
+    let id = job.split(['?', '#', '/']).next()?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then_some(id)
+}
+
+/// A check's log as `gh` prints it, without each line's job, step and timestamp columns: the message only, the
+/// step named once where it changes. The end is kept when it is longer than [`CHECK_LOG_MAX`].
+pub fn check_log_text(raw: &str) -> String {
+    let mut out = String::new();
+    let mut step = "";
+    for line in raw.lines() {
+        let mut cols = line.splitn(3, '\t');
+        let (a, b, c) = (cols.next(), cols.next(), cols.next());
+        let (now, msg) = match (a, b, c) {
+            (Some(_), Some(s), Some(m)) => (s, m),
+            _ => (step, line),
+        };
+        // The message starts with an ISO timestamp and a space; a line without one is kept whole.
+        let msg = msg.trim_start_matches('\u{feff}');
+        let msg = match msg.split_once(' ') {
+            Some((t, rest)) if t.len() >= 20 && t.ends_with('Z') && t.as_bytes()[4] == b'-' => rest,
+            _ => msg,
+        };
+        if now != step {
+            step = now;
+            out.push_str(&format!("== {step}\n"));
+        }
+        out.push_str(msg.trim_end());
+        out.push('\n');
+    }
+    if out.len() > CHECK_LOG_MAX {
+        let mut cut = out.len() - CHECK_LOG_MAX;
+        while !out.is_char_boundary(cut) {
+            cut += 1;
+        }
+        let from = out[cut..].find('\n').map_or(cut, |i| cut + i + 1);
+        out = out[from..].to_string();
+    }
+    out.trim_end().to_string()
+}
+
+/// The log of the check whose page is `url`, read with `gh run view --job <id> --log-failed` in `repo` (the failed
+/// steps; the whole log when none failed). Errors in plain words: a check that is not a GitHub Actions job has no log
+/// `gh` can read.
+pub fn pr_check_log(
+    repo: &Path,
+    url: &str,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<String, String> {
+    if let Some(why) = gh_off_for(repo, gh_off) {
+        return Err(why);
+    }
+    let job = check_job(url).ok_or_else(|| {
+        "This check does not run on GitHub Actions, so its log is on its own page.".to_string()
+    })?;
+    let Some(bin) = gh_bin(path) else {
+        return Err("gh is not installed".into());
+    };
+    match gh_at(&bin, repo, path, &["auth", "status"])? {
+        out if out.success() => {}
+        _ => return Err("gh is not signed in".into()),
+    }
+    for which in ["--log-failed", "--log"] {
+        let out = gh_at(&bin, repo, path, &["run", "view", "--job", job, which])?;
+        if !out.success() {
+            return Err(format!("gh could not read the log: {}", said(&out)));
+        }
+        let text = check_log_text(&String::from_utf8_lossy(&out.stdout));
+        if !text.is_empty() {
+            return Ok(text);
+        }
+    }
+    Err("The log is empty: the check may still be starting.".into())
+}
+
+/// One rollup row's word: a check run answers `status`/`conclusion`, a status context answers `state`
+/// (`SUCCESS`, `PENDING`, `FAILURE`, `ERROR`). Anything else is `pending`, never a guess.
+fn check_state(c: &serde_json::Value) -> &'static str {
+    let concl = c["conclusion"].as_str().unwrap_or_default();
+    let stat = c["status"].as_str().unwrap_or_default();
+    let ctx = c["state"].as_str().unwrap_or_default();
+    if matches!(
+        concl,
+        "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+    ) || matches!(ctx, "FAILURE" | "ERROR")
+    {
+        "fail"
+    } else if !stat.is_empty() && stat != "COMPLETED" {
+        "pending"
+    } else if !ctx.is_empty() {
+        if ctx == "SUCCESS" {
+            "pass"
+        } else {
+            "pending"
+        }
+    } else if matches!(concl, "SUCCESS" | "SKIPPED" | "NEUTRAL") {
+        "pass"
+    } else {
+        "pending"
+    }
+}

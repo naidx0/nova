@@ -1,0 +1,8 @@
+#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo 'Grok 1.0.0'
+  exit 0
+fi
+touch "$GROK_HOME/.fake-called"
+printf 'GROK_HOME=%s\n' "$GROK_HOME" > "$GROK_FAKE_LOG"
+printf '%s\n' "$@" >> "$GROK_FAKE_LOG"

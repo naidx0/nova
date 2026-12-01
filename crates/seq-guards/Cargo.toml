@@ -1,0 +1,15 @@
+[package]
+name = "seq-guards"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+# No dependencies on purpose: the guards only read text, so they build in about a second instead of compiling the crates
+# they guard (65 to 184 s each on a cold target). Do not add a dependency here.
+[dependencies]
+
+[[test]]
+name = "guards_suite"
+path = "tests/suite.rs"

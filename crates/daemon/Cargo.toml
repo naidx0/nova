@@ -1,0 +1,33 @@
+[package]
+name = "sequence-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[[test]]
+name = "daemon_suite"
+path = "tests/daemon_suite.rs"
+
+[[bin]]
+name = "seqd"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = "0.1.92"
+futures = "0.3.34"
+jiff.workspace = true
+seq-accounts = { version = "0.2.0", path = "../seq-accounts" }
+seq-clis = { version = "0.2.0", path = "../seq-clis" }
+seq-mcp = { version = "0.2.0", path = "../seq-mcp" }
+seq-providers = { version = "0.2.0", path = "../seq-providers" }
+seq-usage = { version = "0.2.0", path = "../seq-usage" }
+seq-vault = { version = "0.2.0", path = "../seq-vault" }
+sequence-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+
+# harness_tools uses seq_providers::test_support: a daemon-only build (clippy -p sequence-daemon) needs the feature itself.
+[dev-dependencies]
+seq-providers = { path = "../seq-providers", features = ["test-support"] }

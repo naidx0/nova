@@ -1,0 +1,9 @@
+[
+  {
+    "id": "js-lib-to-app",
+    "fixture": "js-lib-to-app/work",
+    "prompt": "Turn this repository into an app I can use on my phone. Keep the library and its tests working. When it runs, write APP.md with the command that starts it and the port. Do not ask me anything.",
+    "check": "node \"{task_dir}/check.mjs\"",
+    "timeout_s": 900
+  }
+]

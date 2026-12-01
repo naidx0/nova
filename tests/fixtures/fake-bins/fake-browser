@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Fake Edge/Chrome for app/src-tauri/src/browser: a launcher that hands the browser to another process and exits.
+
+Started the way the app starts a browser (`--user-data-dir=<profile> --remote-debugging-port=0 ...`), the launcher
+starts a detached copy of itself and exits at once, as Edge 156 on Windows does. The copy is the "browser": it serves
+a minimal DevTools WebSocket on 127.0.0.1, writes `DevToolsActivePort` to the profile (only when started with
+`--remote-debugging-port`), and answers every call (it does not quit on Browser.close, so only a kill ends it). A
+launcher on a profile whose browser is running hands that browser its command line (`fake-browser.handed` in the
+profile) and exits without starting one, as Chromium's process singleton does. Never a real browser, page or network.
+
+Two levels up from the profile (the test's data dir): `fake-browser.pids` gets the browser's pid, and a
+`fake-browser-mode` file saying `no-cdp` makes it write the port file but refuse the WebSocket.
+A browser lives at most two minutes, so a failed run cannot leave one behind for long.
+"""
+import base64
+import hashlib
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+LIFETIME = 120
+
+
+def profile_of(args):
+    for a in args:
+        if a.startswith("--user-data-dir="):
+            return a.split("=", 1)[1]
+    sys.exit("fake-browser: no --user-data-dir")
+
+
+def launcher(args):
+    profile = profile_of(args)
+    try:
+        with open(os.path.join(profile, "fake-browser.lock")) as f:
+            port = int(f.read().strip())
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        with open(os.path.join(profile, "fake-browser.handed"), "a") as f:
+            f.write(" ".join(args) + "\n")
+        return 0
+    except (OSError, ValueError):
+        pass
+    flags = 0
+    if os.name == "nt":
+        flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP; still in the caller's job
+    subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), "--fake-browser-child", *args],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        close_fds=True,
+    )
+    return 0
+
+
+def recv_exact(s, n):
+    b = b""
+    while len(b) < n:
+        c = s.recv(n - len(b))
+        if not c:
+            raise EOFError
+        b += c
+    return b
+
+
+def send_frame(s, op, payload):
+    n = len(payload)
+    if n < 126:
+        h = struct.pack("!BB", 0x80 | op, n)
+    elif n <= 0xFFFF:
+        h = struct.pack("!BBH", 0x80 | op, 126, n)
+    else:
+        h = struct.pack("!BBQ", 0x80 | op, 127, n)
+    s.sendall(h + payload)
+
+
+def recv_frame(s):
+    b0, b1 = recv_exact(s, 2)
+    n = b1 & 0x7F
+    if n == 126:
+        n = struct.unpack("!H", recv_exact(s, 2))[0]
+    elif n == 127:
+        n = struct.unpack("!Q", recv_exact(s, 8))[0]
+    key = recv_exact(s, 4) if b1 & 0x80 else b"\0\0\0\0"
+    data = bytes(c ^ key[i % 4] for i, c in enumerate(recv_exact(s, n)))
+    return b0 & 0x0F, data
+
+
+def serve(conn, refuse):
+    try:
+        req = b""
+        while b"\r\n\r\n" not in req:
+            c = conn.recv(4096)
+            if not c:
+                return
+            req += c
+        if refuse:
+            conn.sendall(b"HTTP/1.1 500 No\r\nContent-Length: 0\r\n\r\n")
+            return
+        key = ""
+        for line in req.decode("latin-1").split("\r\n"):
+            if line.lower().startswith("sec-websocket-key:"):
+                key = line.split(":", 1)[1].strip()
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        conn.sendall(
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+            + accept
+            + b"\r\n\r\n"
+        )
+        url = "about:blank"
+        while True:
+            op, data = recv_frame(conn)
+            if op == 0x8:
+                return
+            if op == 0x9:
+                send_frame(conn, 0xA, data)
+                continue
+            if op != 0x1:
+                continue
+            m = json.loads(data)
+            method, sid = m.get("method", ""), m.get("sessionId")
+            result, events = {}, []
+            if method == "Target.createTarget":
+                result = {"targetId": "fake-target"}
+            elif method == "Target.attachToTarget":
+                result = {"sessionId": "fake-session"}
+            elif method == "Page.navigate":
+                url = m.get("params", {}).get("url", url)
+                result = {"frameId": "fake-frame"}
+                events = [{"method": "Page.loadEventFired", "sessionId": sid, "params": {}}]
+            elif method == "Runtime.evaluate":
+                result = {"result": {"type": "string", "value": json.dumps({"u": url, "t": "Fake browser"})}}
+            reply = {"id": m.get("id"), "result": result}
+            if sid:
+                reply["sessionId"] = sid
+            for out in [reply, *events]:
+                send_frame(conn, 0x1, json.dumps(out).encode())
+    except (EOFError, OSError, ValueError):
+        pass
+    finally:
+        conn.close()
+
+
+def browser(args):
+    profile = profile_of(args)
+    data = os.path.dirname(os.path.dirname(os.path.abspath(profile)))
+    try:
+        with open(os.path.join(data, "fake-browser-mode")) as f:
+            refuse = f.read().strip() == "no-cdp"
+    except OSError:
+        refuse = False
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    port = srv.getsockname()[1]
+
+    def put(name, text):
+        tmp = os.path.join(profile, name + ".tmp")
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, os.path.join(profile, name))
+
+    put("fake-browser.lock", f"{port}\n")
+    with open(os.path.join(data, "fake-browser.pids"), "a") as f:
+        f.write(f"{os.getpid()}\n")
+    if any(a.startswith("--remote-debugging-port") for a in args):
+        put("DevToolsActivePort", f"{port}\n/devtools/browser/fake-browser\n")
+    srv.settimeout(1.0)
+    end = time.time() + LIFETIME
+    while time.time() < end:
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            continue
+        conn.settimeout(None)
+        threading.Thread(target=serve, args=(conn, refuse), daemon=True).start()
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["--fake-browser-child"]:
+        browser(a[1:])
+    else:
+        sys.exit(launcher(a))

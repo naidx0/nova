@@ -1,0 +1,23 @@
+import { useState } from "react"
+import { Stack } from "../ui/Stack"
+import { Note } from "../ui/Note"
+import { FieldRow } from "./FieldRow"
+import { EmailField } from "./EmailField"
+import { useSignup } from "./useSignup"
+import { plural } from "./format"
+import { saveField, type Field } from "./fields"
+
+// The editor writes fields.ts and the page reloads.
+const update = (f: Field) => saveField(f)
+export function SignupForm({ fields }) {
+  const [email, setEmail] = useState("")
+  const joined = fields.length * 10
+
+  return (
+    <Stack gap={12}>
+    </Stack>
+  )
+}
+
+
+export default SignupForm

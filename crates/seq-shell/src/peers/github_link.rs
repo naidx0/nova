@@ -1,0 +1,1210 @@
+//! Linking by account: a person's computers signed in to the same GitHub account (the Nova GitHub App, Settings >
+//! Source control) find each other and link, with no server of ours. The account keeps one secret gist holding
+//! [`GIST_FILE`]: each computer lists its peer key and name there, and the computer that hosts a link leaves a device
+//! code for each listed computer it has not linked yet. The other computer redeems that code, and both say the two
+//! yeses of a device pairing (840) on their own, but only for keys the account lists: a key it does not list waits for
+//! its person's yes, as every device code does. Code pairing stays the way to link without an account.
+//!
+//! The token is the GitHub App session from the OS credential store (`github_app::token`), never a file, and it
+//! reaches curl on its standard input, never its command line. The gist holds keys, names and device codes that end in
+//! ten minutes, never a token. A secret gist is unlisted, not private: a code read from it lets a stranger ask, and the
+//! ask waits for a yes because the stranger's key is not on the account's list.
+use super::commands::{now_ms, Peers};
+use super::machine::{Machine, RedeemTicket, Redeemed, R};
+use seq_peer::code::Code;
+use seq_peer::codes::Target;
+use seq_peer::id::KeyId;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+/// GitHub's REST API.
+pub const API: &str = "https://api.github.com";
+/// The gist file the account's computers meet in.
+pub const GIST_FILE: &str = "sequence-devices.json";
+/// The gist's description, shown on the person's gist list.
+pub const GIST_DESCRIPTION: &str =
+    "Your computers signed in to this account find each other here. Deleting it unlists them.";
+/// A refused token: the app shows Sign in again.
+pub const SIGNED_OUT: &str = "GitHub refused the sign-in. Sign in again.";
+/// The app's sign-in has no gist access: the app's owner adds the Gists permission and the person approves it.
+pub const NO_GISTS: &str =
+    "GitHub did not let the app keep your device list. The app needs the Gists permission.";
+/// How many listed computers and codes a board keeps (a person's own computers, not a directory).
+const MAX_DEVICES: usize = 32;
+const MAX_INVITES: usize = 64;
+/// A computer's line is written again at least this often, so a gone computer's age shows.
+const REFRESH_MS: i64 = 6 * 60 * 60 * 1000;
+/// A code with less life than this left is not used; a new one is left instead.
+const MARGIN_MS: i64 = 60_000;
+/// A redeem step with no answer after this long is dropped and tried again on a later round.
+const REDEEM_WAIT_MS: i64 = 30_000;
+/// How often the background round reads the account's list, and steps while a link is under way.
+const ROUND_MS: i64 = 30_000;
+const BUSY_MS: i64 = 2_000;
+
+/// The account's list: its computers, and the device codes left for the ones not linked yet.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    #[serde(default)]
+    pub devices: Vec<Entry>,
+    #[serde(default)]
+    pub invites: Vec<Invite>,
+    /// The person's "Friends can find me by my GitHub name" (`github_friend`): the newest of their computers' choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub findable: Option<Findable>,
+}
+
+/// One computer's "Friends can find me by my GitHub name" and when it was set (on by default, set at 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Findable {
+    pub on: bool,
+    pub at: i64,
+}
+
+/// One computer: its peer key (hex), its name, how many devices it has linked, and when it last wrote this line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub linked: usize,
+    pub at: i64,
+}
+
+/// A device code `from` left for `to`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Invite {
+    pub from: String,
+    pub to: String,
+    pub code: String,
+    pub expires_at: i64,
+}
+
+impl Board {
+    /// What GitHub handed back, kept only where it is well formed: hex keys, short names and codes, and caps.
+    fn clean(mut self) -> Board {
+        let key = |k: &str| KeyId::from_hex(k).is_some();
+        self.devices.retain(|e| key(&e.key) && e.name.len() <= 128);
+        self.devices.truncate(MAX_DEVICES);
+        self.invites
+            .retain(|i| key(&i.from) && key(&i.to) && i.code.len() <= 256);
+        self.invites.truncate(MAX_INVITES);
+        self
+    }
+
+    fn listed(&self, me: &KeyId) -> Vec<KeyId> {
+        (self.devices.iter())
+            .filter_map(|e| KeyId::from_hex(&e.key))
+            .filter(|k| k != me)
+            .collect()
+    }
+}
+
+/// One call to GitHub's REST API at `path` (`/user`, `/gists`): its status and body. Tests answer with a fake GitHub.
+pub trait GhApi {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, String), String>;
+}
+
+/// The real calls, through the system curl (TLS stays out of the binary, as the other sign-ins do). The token and
+/// the body go in a config on its standard input, never on its command line.
+pub struct CurlGh;
+
+/// The curl [`CurlGh`] runs: the system's by its fixed path, as a sign-in's ([`seq_accounts::oauth::system_curl`]),
+/// never one found on PATH; none there fails closed.
+fn curl_command() -> Result<std::process::Command, String> {
+    let curl = seq_accounts::oauth::system_curl().ok_or(seq_accounts::oauth::NO_CURL)?;
+    let mut c = std::process::Command::new(curl);
+    sequence_core::process::hide_console(&mut c);
+    Ok(c)
+}
+
+/// A value inside a curl config's double quotes.
+fn quoted(v: &str) -> Result<String, String> {
+    if v.chars().any(|c| c.is_control()) {
+        return Err("a request to GitHub had a control character".into());
+    }
+    Ok(v.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The environment variable that points the GitHub calls at another API (a fake GitHub on this machine for a test).
+pub const API_VAR: &str = "SEQUENCE_GITHUB_API";
+
+/// Where the GitHub calls go: [`API`], or `over` ([`API_VAR`]). A test profile (`SEQUENCE_DEBUG_PROFILE`) reaches only
+/// this machine, so it never reads or writes a real gist.
+pub fn api_base_in(profile: bool, over: Option<&str>) -> Result<String, String> {
+    let base = over.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(API);
+    let base = base.trim_end_matches('/');
+    let host = (base.split_once("://"))
+        .map(|(_, rest)| rest.split(['/', ':']).next().unwrap_or_default())
+        .unwrap_or_default();
+    if !(base.starts_with("https://") || base.starts_with("http://")) {
+        return Err("not a GitHub API address".into());
+    }
+    if profile && !(host == "localhost" || host.starts_with("127.")) {
+        return Err("A test profile never reaches GitHub.".into());
+    }
+    Ok(base.to_string())
+}
+
+/// A call anyone may make with no sign-in: reading a person's public gists.
+fn public_read(method: &str, path: &str) -> bool {
+    method == "GET" && (path.starts_with("/users/") || path.starts_with("/gists/"))
+}
+
+/// The curl config for one call to [`API`]: the address, method, headers and body.
+pub fn curl_config(
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<String, String> {
+    config_at(API, method, path, token, body)
+}
+
+/// [`curl_config`] at `base`. An empty `token` is a public read, with no sign-in; DELETE removes one gist and nothing
+/// else (turning off "Friends can find me by my GitHub name").
+pub fn config_at(
+    base: &str,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<String, String> {
+    let delete = method == "DELETE" && path.starts_with("/gists/");
+    if !(matches!(method, "GET" | "POST" | "PATCH") || delete) || !path.starts_with('/') {
+        return Err("not a GitHub API call".into());
+    }
+    let anonymous = token.is_empty() && public_read(method, path);
+    if !anonymous
+        && (token.is_empty()
+            || !token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    {
+        return Err(SIGNED_OUT.into());
+    }
+    let mut c = format!(
+        "url = \"{}\"\nrequest = \"{method}\"\n",
+        quoted(&format!("{base}{path}"))?
+    );
+    let auth = format!("Authorization: Bearer {token}");
+    let mut headers = vec![
+        "Accept: application/vnd.github+json",
+        "X-GitHub-Api-Version: 2022-11-28",
+        "User-Agent: sequence-nova",
+    ];
+    if !anonymous {
+        headers.push(auth.as_str());
+    }
+    for h in headers {
+        c += &format!("header = \"{}\"\n", quoted(h)?);
+    }
+    if let Some(b) = body {
+        c += "header = \"Content-Type: application/json\"\n";
+        c += &format!("data-binary = \"{}\"\n", quoted(&b.to_string())?);
+    }
+    Ok(c)
+}
+
+impl GhApi for CurlGh {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, String), String> {
+        use std::io::{Read, Write};
+        use std::process::Stdio;
+        let base = api_base_in(
+            sequence_core::fakeguard::test_profile(),
+            std::env::var(API_VAR).ok().as_deref(),
+        )?;
+        let config = config_at(&base, method, path, token, body)?;
+        let mut c = curl_command()?;
+        c.args([
+            "-sS",
+            "--max-time",
+            "15",
+            "-w",
+            "\n%{http_code}",
+            "--config",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        let mut child = c
+            .spawn()
+            .map_err(|e| format!("could not start curl: {e}"))?;
+        if let Some(mut i) = child.stdin.take() {
+            let _ = i.write_all(config.as_bytes());
+        }
+        let mut out = Vec::new();
+        if let Some(o) = child.stdout.take() {
+            let _ = o.take(1024 * 1024 + 8).read_to_end(&mut out);
+        }
+        let _ = child.wait();
+        let cut = out.iter().rposition(|&b| b == b'\n').unwrap_or(0);
+        let code: u16 = String::from_utf8_lossy(&out[cut.min(out.len())..])
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        out.truncate(cut);
+        if code == 0 {
+            return Err("GitHub did not answer".into());
+        }
+        Ok((code, String::from_utf8_lossy(&out).into_owned()))
+    }
+}
+
+/// Who the token signs in as: the login, and the name and picture the person gave GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct GhUser {
+    pub login: String,
+    pub id: u64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+pub(super) fn ok_json<T: for<'de> Deserialize<'de>>(
+    r: Result<(u16, String), String>,
+) -> Result<T, String> {
+    match r? {
+        (200 | 201, body) => serde_json::from_str(&body)
+            .map_err(|_| "GitHub answered something Nova could not read.".to_string()),
+        (401, _) => Err(SIGNED_OUT.into()),
+        (403 | 404, _) => Err(NO_GISTS.into()),
+        (code, _) => Err(format!("GitHub answered {code}.")),
+    }
+}
+
+/// `GET /user`: the account the token signs in as.
+pub fn whoami(api: &dyn GhApi, token: &str) -> Result<GhUser, String> {
+    match api.call("GET", "/user", token, None)? {
+        (200, body) => serde_json::from_str(&body)
+            .map_err(|_| "GitHub answered something Nova could not read.".to_string()),
+        (401, _) => Err(SIGNED_OUT.into()),
+        (code, _) => Err(format!("GitHub answered {code}.")),
+    }
+}
+
+/// The account's list as read, and the gist it lives in (`None`: not made yet).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Remote {
+    pub gist: Option<String>,
+    pub board: Board,
+}
+
+#[derive(Deserialize)]
+pub(super) struct GistFile {
+    #[serde(default)]
+    pub(super) content: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Gist {
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) public: bool,
+    #[serde(default)]
+    pub(super) files: std::collections::BTreeMap<String, GistFile>,
+}
+
+pub(super) fn gist_id_ok(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Reads the account's list: its secret gist holding [`GIST_FILE`], or an empty list when there is none yet.
+pub fn fetch(api: &dyn GhApi, token: &str) -> Result<Remote, String> {
+    let gists: Vec<Gist> = ok_json(api.call("GET", "/gists?per_page=100", token, None))?;
+    let Some(found) =
+        (gists.iter()).find(|g| !g.public && gist_id_ok(&g.id) && g.files.contains_key(GIST_FILE))
+    else {
+        return Ok(Remote::default());
+    };
+    let path = format!("/gists/{}", found.id);
+    let full: Gist = ok_json(api.call("GET", &path, token, None))?;
+    let board = (full.files.get(GIST_FILE))
+        .and_then(|f| f.content.as_deref())
+        .and_then(|c| serde_json::from_str::<Board>(c).ok())
+        .unwrap_or_default()
+        .clean();
+    Ok(Remote {
+        gist: Some(found.id.clone()),
+        board,
+    })
+}
+
+/// Writes the list back: into its gist, or a new secret gist the first time.
+pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), String> {
+    let content = serde_json::to_string_pretty(&remote.board).map_err(|e| e.to_string())?;
+    let files = json!({ GIST_FILE: { "content": content } });
+    match &remote.gist {
+        Some(id) => {
+            let body = json!({ "files": files });
+            let _: Value = ok_json(api.call("PATCH", &format!("/gists/{id}"), token, Some(&body)))?;
+        }
+        None => {
+            let body = json!({ "description": GIST_DESCRIPTION, "public": false, "files": files });
+            let made: Gist = ok_json(api.call("POST", "/gists", token, Some(&body)))?;
+            if !gist_id_ok(&made.id) {
+                return Err("GitHub answered something Nova could not read.".into());
+            }
+            remote.gist = Some(made.id);
+        }
+    }
+    Ok(())
+}
+
+/// A redeem on its way: the code, the listed computer that left it, and whether this is the join (else the preview).
+struct Pending {
+    code: String,
+    from: KeyId,
+    join: bool,
+    ticket: RedeemTicket,
+    started: i64,
+}
+
+/// This computer's side of linking by account, kept between rounds.
+#[derive(Default)]
+pub struct Linker {
+    redeem: Option<Pending>,
+    /// Codes this computer has used (or found not to be what the list said): never redeemed twice.
+    used: HashSet<String>,
+}
+
+impl Linker {
+    /// One round on the machine with the account's `board` as read: lists this computer, says the yeses for listed
+    /// computers, leaves codes for listed computers this one hosts and redeems the codes left for it. `true` when the
+    /// board changed and should be written back.
+    pub fn step(&mut self, m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
+        let me = m.key();
+        let me_hex = me.to_hex();
+        let linked = m.social.devices().len();
+        let name = m.device_name();
+        let mut changed = false;
+        // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
+        // goes to off).
+        let here = m.github_findable();
+        match board.findable {
+            Some(f) if f == here => {}
+            Some(f) if (f.at, !f.on) > (here.at, !here.on) => m.set_github_findable(f)?,
+            _ => {
+                board.findable = Some(here);
+                changed = true;
+            }
+        }
+        match board.devices.iter_mut().find(|e| e.key == me_hex) {
+            Some(e) if e.name == name && e.linked == linked && now - e.at < REFRESH_MS => {}
+            Some(e) => {
+                (e.name, e.linked, e.at) = (name, linked, now);
+                changed = true;
+            }
+            None => {
+                board.devices.push(Entry {
+                    key: me_hex.clone(),
+                    name,
+                    linked,
+                    at: now,
+                });
+                changed = true;
+            }
+        }
+        let listed = board.listed(&me);
+        // The maker's yes for a listed computer's ask on a device code (one removed or blocked here before still
+        // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
+        let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
+            .filter(|r| matches!(r.target, Some(Target::Device { .. })))
+            .filter(|r| !r.was_removed && listed.contains(&r.key))
+            .map(|r| (r.id.clone(), r.key))
+            .collect();
+        for (id, key) in asks {
+            if m.approve_join_as(&id, true, None, now).is_ok() {
+                m.mark_account_link(key);
+            }
+        }
+        // The joiner's yes for the listed computer whose yes it holds.
+        let held: Vec<KeyId> = (m.device_list().confirm.iter())
+            .filter_map(|c| KeyId::from_hex(&c.request))
+            .filter(|k| listed.contains(k))
+            .collect();
+        for key in held {
+            if m.confirm_pairing(&key.to_hex(), true, now).is_ok() {
+                m.mark_account_link(key);
+            }
+        }
+        // A code for each listed computer not linked yet, left by the side that hosts the link: the one with more
+        // devices linked, else the lower key.
+        let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
+        for e in board.devices.clone() {
+            let Some(mine) = &mine else { break };
+            if e.key == me_hex || KeyId::from_hex(&e.key).is_none() || m.is_linked(&e.key) {
+                continue;
+            }
+            let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
+            let left = (board.invites.iter())
+                .any(|i| i.from == me_hex && i.to == e.key && i.expires_at > now + MARGIN_MS);
+            if hosts && !left && board.invites.len() < MAX_INVITES {
+                let pair = m.device_code(now)?;
+                board
+                    .invites
+                    .retain(|i| !(i.from == me_hex && i.to == e.key));
+                board.invites.push(Invite {
+                    from: me_hex.clone(),
+                    to: e.key.clone(),
+                    code: pair.code,
+                    expires_at: pair.expires_at,
+                });
+                changed = true;
+            }
+        }
+        // The code a listed computer left for this one: the preview, then (when its maker is that computer) the join.
+        self.drive(m, now)?;
+        if self.redeem.is_none() {
+            let next = (board.invites.iter()).find(|i| {
+                i.to == me_hex
+                    && i.expires_at > now + MARGIN_MS
+                    && !self.used.contains(&i.code)
+                    && !m.is_linked(&i.from)
+                    && KeyId::from_hex(&i.from).is_some_and(|k| listed.contains(&k))
+            });
+            if let Some(i) = next.cloned() {
+                let from = KeyId::from_hex(&i.from).ok_or("not a key")?;
+                self.begin(m, i.code, from, false, now)?;
+            }
+        }
+        // Codes that ended, and this computer's codes for computers it has linked, leave the list.
+        let before = board.invites.len();
+        board
+            .invites
+            .retain(|i| i.expires_at > now && !(i.from == me_hex && m.is_linked(&i.to)));
+        changed |= board.invites.len() != before;
+        Ok(changed)
+    }
+
+    fn begin(&mut self, m: &mut Machine, code: String, from: KeyId, join: bool, now: i64) -> R<()> {
+        match m.redeem_start(&code, join, now)? {
+            Redeemed::Again(ticket) => {
+                self.redeem = Some(Pending {
+                    code,
+                    from,
+                    join,
+                    ticket,
+                    started: now,
+                })
+            }
+            Redeemed::Done(_) => {
+                self.used.insert(code);
+            }
+        }
+        Ok(())
+    }
+
+    /// The redeem on its way, one step: its answer when it came (a preview whose maker is the listed computer goes on
+    /// to the join), or dropped when none came in [`REDEEM_WAIT_MS`] (a later round tries again).
+    fn drive(&mut self, m: &mut Machine, now: i64) -> R<()> {
+        let Some(mut p) = self.redeem.take() else {
+            return Ok(());
+        };
+        let Some(reply) = p.ticket.poll() else {
+            if now - p.started < REDEEM_WAIT_MS {
+                self.redeem = Some(p);
+            }
+            return Ok(());
+        };
+        let Pending {
+            code,
+            from,
+            join,
+            ticket,
+            started,
+        } = p;
+        match m.redeem_finish(ticket, reply, now)? {
+            Redeemed::Again(ticket) => {
+                self.redeem = Some(Pending {
+                    code,
+                    from,
+                    join,
+                    ticket,
+                    started,
+                })
+            }
+            Redeemed::Done(v) => {
+                let maker = Code::parse(&code).ok().and_then(|c| m.offered_by(&c));
+                if !join && v.get("offer").is_some() && maker == Some(from) {
+                    return self.begin(m, code, from, true, now);
+                }
+                self.used.insert(code);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The kept GitHub App session's live token, renewed when due ([`crate::github_app::token`] with the shipped client
+/// id), or `None` when signed out.
+pub fn app_token() -> Option<String> {
+    use crate::github_app as app;
+    app::token(
+        &*seq_vault::default_store(),
+        &seq_accounts::oauth::CurlExchange,
+        &app::client_id(),
+        app::now_ms(),
+    )
+}
+
+/// Runs linking by account in the background while the node runs. Every [`ROUND_MS`] it reads the list with the kept
+/// GitHub App token and steps the machine, writing the list back when it changed; while a link involving this computer
+/// is under way it steps every [`BUSY_MS`] on the list it read (no call to GitHub), so the yeses follow each other
+/// quickly. Signed out it reads the credential store once a round and does nothing else. Each full round also keeps the
+/// person's public friend card (`github_friend`).
+pub fn spawn(peers: Peers) {
+    let _ = std::thread::Builder::new()
+        .name("github-link".into())
+        .spawn(move || {
+            let mut linker = Linker::default();
+            let mut card = super::github_friend::Publisher::default();
+            let mut last: Option<(i64, Remote)> = None;
+            let mut busy = false;
+            loop {
+                let wait = if busy { BUSY_MS } else { ROUND_MS };
+                std::thread::sleep(std::time::Duration::from_millis(wait as u64));
+                let Ok(me) = peers.with_quiet(|m| Ok(m.key().to_hex())) else {
+                    continue;
+                };
+                let now = now_ms();
+                let (read_at, mut remote, token) = match last.take() {
+                    Some((at, r)) if now - at < ROUND_MS => (at, r, None),
+                    _ => {
+                        let Some(token) = app_token() else {
+                            busy = false;
+                            continue;
+                        };
+                        match fetch(&CurlGh, &token) {
+                            Ok(r) => (now, r, Some(token)),
+                            Err(_) => {
+                                busy = false;
+                                continue;
+                            }
+                        }
+                    }
+                };
+                let Ok(changed) = peers.with_quiet(|m| linker.step(m, &mut remote.board, now))
+                else {
+                    continue;
+                };
+                if changed {
+                    let Some(token) = token.clone().or_else(app_token) else {
+                        continue;
+                    };
+                    if store(&CurlGh, &token, &mut remote).is_err() {
+                        continue;
+                    }
+                }
+                if let Some(token) = &token {
+                    let _ = card.step(&peers, &CurlGh, token, now);
+                }
+                busy = linker.redeem.is_some()
+                    || (remote.board.invites.iter()).any(|i| i.from == me || i.to == me);
+                last = Some((read_at, remote));
+            }
+        });
+}
+
+/// A GitHub in memory for tests, here and in other crates' (`testing`): tokens to logins, each login's gists, and
+/// every call it was asked. An empty token reads public gists only, as anyone may.
+#[cfg(any(test, feature = "testing"))]
+pub mod fake {
+    use super::super::machine::NetFactory;
+    use super::super::net::{MemNetwork, Net};
+    use super::super::store::PeerDb;
+    use super::super::testing::MemVault;
+    use super::*;
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::Mutex;
+
+    pub const T0: i64 = 1_792_600_000_000;
+
+    pub struct FakeGist {
+        pub id: String,
+        pub owner: String,
+        pub public: bool,
+        pub files: BTreeMap<String, String>,
+    }
+
+    #[derive(Default)]
+    pub struct FakeGitHub {
+        pub tokens: HashMap<&'static str, &'static str>,
+        /// The name each login gave GitHub (`GET /user`'s `name`).
+        pub names: HashMap<&'static str, &'static str>,
+        pub gists: Mutex<Vec<FakeGist>>,
+        pub calls: Mutex<Vec<String>>,
+        pub no_gists: bool,
+    }
+
+    impl FakeGitHub {
+        pub fn new(tokens: &[(&'static str, &'static str)]) -> FakeGitHub {
+            FakeGitHub {
+                tokens: tokens.iter().copied().collect(),
+                ..FakeGitHub::default()
+            }
+        }
+        pub fn gists_of(&self, login: &str) -> Vec<(bool, String)> {
+            self.gists_of_file(login, GIST_FILE)
+        }
+        /// `login`'s gists holding `file`: whether each is public, and the file.
+        pub fn gists_of_file(&self, login: &str, file: &str) -> Vec<(bool, String)> {
+            (self.gists.lock().unwrap().iter())
+                .filter(|g| g.owner == login && g.files.contains_key(file))
+                .map(|g| (g.public, g.files[file].clone()))
+                .collect()
+        }
+        pub fn board_of(&self, login: &str) -> Board {
+            let gists = self.gists_of(login);
+            assert_eq!(gists.len(), 1, "one gist for {login}");
+            serde_json::from_str(&gists[0].1).unwrap()
+        }
+        /// A public gist of `login`'s holding one file.
+        pub fn put_public(&self, login: &str, file: &str, content: &str) {
+            let mut gists = self.gists.lock().unwrap();
+            let id = format!("g{}", gists.len() + 1);
+            let files = BTreeMap::from([(file.to_string(), content.to_string())]);
+            gists.push(FakeGist {
+                id,
+                owner: login.into(),
+                public: true,
+                files,
+            });
+        }
+    }
+
+    impl GhApi for FakeGitHub {
+        fn call(
+            &self,
+            method: &str,
+            path: &str,
+            token: &str,
+            body: Option<&Value>,
+        ) -> Result<(u16, String), String> {
+            self.calls.lock().unwrap().push(format!("{method} {path}"));
+            let not_found = || Ok((404, r#"{"message":"Not Found"}"#.to_string()));
+            let login = self.tokens.get(token).copied();
+            if login.is_none() && !(token.is_empty() && method == "GET") {
+                return Ok((401, r#"{"message":"Bad credentials"}"#.into()));
+            }
+            if path.starts_with("/gists") && self.no_gists && login.is_some() {
+                return Ok((
+                    403,
+                    r#"{"message":"Resource not accessible by integration"}"#.into(),
+                ));
+            }
+            let mut gists = self.gists.lock().unwrap();
+            let view = |g: &FakeGist, content: bool| {
+                let files: serde_json::Map<String, Value> = (g.files.iter())
+                    .map(|(n, c)| {
+                        let f = if content {
+                            json!({ "filename": n, "content": c })
+                        } else {
+                            json!({ "filename": n })
+                        };
+                        (n.clone(), f)
+                    })
+                    .collect();
+                json!({ "id": g.id, "public": g.public, "files": files })
+            };
+            let files_of = |b: Option<&Value>| -> BTreeMap<String, Option<String>> {
+                (b.and_then(|b| b["files"].as_object()).into_iter().flatten())
+                    .map(|(n, f)| (n.clone(), f["content"].as_str().map(String::from)))
+                    .collect()
+            };
+            if let Some(rest) = path.strip_prefix("/users/") {
+                let who = rest.split('/').next().unwrap_or_default();
+                let known =
+                    self.tokens.values().any(|l| *l == who) || gists.iter().any(|g| g.owner == who);
+                if method != "GET" || !known {
+                    return not_found();
+                }
+                let list: Vec<Value> = (gists.iter())
+                    .filter(|g| g.owner == who && g.public)
+                    .map(|g| view(g, false))
+                    .collect();
+                return Ok((200, Value::Array(list).to_string()));
+            }
+            if let (None, Some(id)) = (login, path.strip_prefix("/gists/")) {
+                return match gists.iter().find(|g| g.id == id && g.public) {
+                    Some(g) => Ok((200, view(g, true).to_string())),
+                    None => not_found(),
+                };
+            }
+            let Some(login) = login else {
+                return not_found();
+            };
+            match (method, path) {
+                ("GET", "/user") => Ok((
+                    200,
+                    json!({ "login": login, "id": 7, "name": self.names.get(login) }).to_string(),
+                )),
+                ("GET", p) if p.starts_with("/gists?") => {
+                    let list: Vec<Value> = (gists.iter())
+                        .filter(|g| g.owner == login)
+                        .map(|g| view(g, false))
+                        .collect();
+                    Ok((200, Value::Array(list).to_string()))
+                }
+                ("POST", "/gists") => {
+                    let id = format!("g{}", gists.len() + 1);
+                    let files = (files_of(body).into_iter())
+                        .map(|(n, c)| (n, c.unwrap_or_default()))
+                        .collect();
+                    let g = FakeGist {
+                        id,
+                        owner: login.into(),
+                        public: body.and_then(|b| b["public"].as_bool()).unwrap_or(true),
+                        files,
+                    };
+                    let v = view(&g, true);
+                    gists.push(g);
+                    Ok((201, v.to_string()))
+                }
+                (m, p) if p.starts_with("/gists/") => {
+                    let id = &p["/gists/".len()..];
+                    let Some(at) = gists
+                        .iter()
+                        .position(|g| g.id == id && (g.owner == login || (m == "GET" && g.public)))
+                    else {
+                        return not_found();
+                    };
+                    if m == "DELETE" && gists[at].owner == login {
+                        gists.remove(at);
+                        return Ok((204, String::new()));
+                    }
+                    let g = &mut gists[at];
+                    if m == "PATCH" && g.owner == login {
+                        for (n, c) in files_of(body) {
+                            match c {
+                                Some(c) => {
+                                    g.files.insert(n, c);
+                                }
+                                None => {
+                                    g.files.remove(&n);
+                                }
+                            }
+                        }
+                    }
+                    Ok((200, view(&*g, true).to_string()))
+                }
+                _ => not_found(),
+            }
+        }
+    }
+
+    /// A computer on `net` named `name`, its person "Max", past the notice.
+    pub fn machine(net: &MemNetwork, name: &str) -> Machine {
+        let mut m = person(net, "Max");
+        m.set_device_name(name);
+        m
+    }
+
+    /// A person's computer on `net`: `name` is the person's name.
+    pub fn person(net: &MemNetwork, name: &str) -> Machine {
+        let net = net.clone();
+        let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+        let mut m =
+            Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), name, f, T0).unwrap();
+        m.acknowledge(T0).unwrap();
+        m
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::net::MemNetwork;
+    use super::fake::{machine, FakeGitHub, T0};
+    use super::*;
+
+    /// A GitHub call runs the system's curl by its fixed path, the one a sign-in runs, never a `curl` found on PATH
+    /// (a planted one would get the token).
+    #[test]
+    fn a_github_call_runs_the_system_curl_never_paths() {
+        let Some(system) = seq_accounts::oauth::system_curl() else {
+            assert_eq!(curl_command().unwrap_err(), seq_accounts::oauth::NO_CURL);
+            return;
+        };
+        let c = curl_command().unwrap();
+        let program = std::path::Path::new(c.get_program());
+        assert!(program.is_absolute(), "{program:?}");
+        assert_eq!(program, system);
+    }
+
+    /// Computers, each with its linker and the token it signed in with (`None`: not signed in), pumped together.
+    struct World {
+        m: Vec<Machine>,
+        l: Vec<Linker>,
+        tok: Vec<Option<&'static str>>,
+        now: i64,
+    }
+
+    impl World {
+        fn new(net: &MemNetwork, who: &[(&str, Option<&'static str>)]) -> World {
+            World {
+                m: who.iter().map(|(n, _)| machine(net, n)).collect(),
+                l: who.iter().map(|_| Linker::default()).collect(),
+                tok: who.iter().map(|(_, t)| *t).collect(),
+                now: T0,
+            }
+        }
+        /// One round: each signed-in computer reads its account's list, steps and writes back; then every machine
+        /// pumps. `skip` computers sit this round out.
+        fn round(&mut self, gh: &FakeGitHub, skip: &[usize]) {
+            self.now += 500;
+            for i in 0..self.m.len() {
+                let Some(tok) = self.tok[i].filter(|_| !skip.contains(&i)) else {
+                    continue;
+                };
+                let mut r = fetch(gh, tok).unwrap();
+                if self.l[i]
+                    .step(&mut self.m[i], &mut r.board, self.now)
+                    .unwrap()
+                {
+                    store(gh, tok, &mut r).unwrap();
+                }
+            }
+            for m in self.m.iter_mut() {
+                m.pump(self.now).unwrap();
+            }
+        }
+        fn linked(&self, a: usize, b: usize) -> bool {
+            self.m[a].is_linked(&self.m[b].key().to_hex())
+        }
+    }
+
+    /// Owner: "log into the GitHub account on your phone or your Mac or your other device, and you're in."
+    /// Two computers signed in to one GitHub account link with no click on either; a computer signed in to another
+    /// account is never listed or linked; the account's list is one secret gist with keys and names, never a token.
+    #[test]
+    fn two_computers_on_one_github_account_link_with_no_click() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_other", "mallory"),
+        ]);
+        assert_eq!(whoami(&gh, "tok_home").unwrap().login, "octo");
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Max's laptop", Some("tok_laptop")),
+                ("Other PC", Some("tok_other")),
+            ],
+        );
+        for _ in 0..2000 {
+            if w.linked(0, 1) && w.linked(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(0, 1) && w.linked(1, 0),
+            "home and the laptop linked"
+        );
+        assert_eq!(w.m[1].devices()["devices"].as_array().unwrap().len(), 1);
+        assert!(
+            !w.linked(2, 0) && !w.linked(0, 2) && !w.linked(2, 1),
+            "another account's computer never links"
+        );
+        let (home, laptop, other) = (
+            w.m[0].key().to_hex(),
+            w.m[1].key().to_hex(),
+            w.m[2].key().to_hex(),
+        );
+        let octo = gh.gists_of("octo");
+        assert_eq!(octo.len(), 1, "one gist for the account");
+        assert!(!octo[0].0, "the list is a secret gist");
+        assert!(!octo[0].1.contains("tok_"), "no token in the list");
+        let keys: Vec<String> = gh
+            .board_of("octo")
+            .devices
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        assert!(keys.contains(&home) && keys.contains(&laptop) && !keys.contains(&other));
+        let theirs: Vec<String> = gh
+            .board_of("mallory")
+            .devices
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        assert_eq!(theirs, vec![other]);
+        for _ in 0..40 {
+            w.round(&gh, &[]);
+        }
+        assert!(
+            gh.board_of("octo").invites.is_empty(),
+            "used codes leave the list"
+        );
+    }
+
+    /// Both directions of hosting: a computer that signs in after two others linked joins each of them, though the
+    /// side that leaves the code is the one with more devices linked (not the lower key), and every pair ends linked
+    /// both ways with no click. Each linked computer's row says the account linked it; one linked by a typed device
+    /// code does not.
+    #[test]
+    fn a_computer_signing_in_later_links_to_every_one_and_its_rows_say_the_account() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_studio", "octo"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Max's laptop", Some("tok_laptop")),
+                ("Studio", Some("tok_studio")),
+                ("Old PC", None),
+            ],
+        );
+        let pairs = |w: &World, n: usize| {
+            (0..n).all(|a| (0..n).all(|b| a == b || (w.linked(a, b) && w.linked(b, a))))
+        };
+        for _ in 0..2000 {
+            if pairs(&w, 2) {
+                break;
+            }
+            w.round(&gh, &[2]);
+        }
+        assert!(pairs(&w, 2), "the first two linked");
+        assert!(
+            !w.linked(2, 0) && !w.linked(2, 1),
+            "the third had not signed in"
+        );
+        for _ in 0..4000 {
+            if pairs(&w, 3) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(pairs(&w, 3), "the late one linked to both, both ways");
+        // The old computer links to the laptop by a code typed by hand: its row is not the account's.
+        let now = w.now;
+        let code = w.m[1].device_code(now).unwrap().code;
+        let (lo, hi) = w.m.split_at_mut(3);
+        let (laptop, old) = (&mut lo[1], &mut hi[0]);
+        let r = old
+            .redeem_blocking(&code, true, now, || laptop.pump(now).unwrap())
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let ask = laptop.book.pending()[0].id.clone();
+        laptop.approve_join_as(&ask, true, None, now).unwrap();
+        for _ in 0..200 {
+            w.round(&gh, &[]);
+            let held: Vec<String> = (w.m[3].device_list().confirm.iter())
+                .map(|c| c.request.clone())
+                .collect();
+            for k in held {
+                w.m[3].confirm_pairing(&k, true, w.now).unwrap();
+            }
+            if w.linked(1, 3) && w.linked(3, 1) {
+                break;
+            }
+        }
+        assert!(w.linked(1, 3), "the old computer linked by its code");
+        let rows = w.m[1].device_list().devices;
+        let says = |key: String| (rows.iter()).find(|d| d.key == key).map(|d| d.account);
+        for other in [0, 2] {
+            assert_eq!(
+                says(w.m[other].key().to_hex()),
+                Some(true),
+                "computer {other} came through the account"
+            );
+        }
+        assert_eq!(
+            says(w.m[3].key().to_hex()),
+            Some(false),
+            "a typed code is not the account"
+        );
+        assert!(!rows[0].account, "this computer's own row");
+    }
+
+    /// A device code read from the account's list by a computer the account does not list (a leaked gist address)
+    /// asks, and the ask waits for its person's yes: the account's list is what says yes on its own.
+    #[test]
+    fn a_key_the_account_does_not_list_still_waits_for_a_yes() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Max's laptop", Some("tok_laptop")),
+                ("Stranger", None),
+            ],
+        );
+        // The lower key hosts. Both list themselves once, then the other one sits out: the host leaves it a code
+        // that nobody uses yet.
+        let (host, joiner) = if w.m[0].key().to_hex() < w.m[1].key().to_hex() {
+            (0, 1)
+        } else {
+            (1, 0)
+        };
+        w.round(&gh, &[]);
+        for _ in 0..5 {
+            w.round(&gh, &[joiner]);
+        }
+        let invites = gh.board_of("octo").invites;
+        assert_eq!(invites.len(), 1, "the host left the other computer a code");
+        assert_eq!(invites[0].from, w.m[host].key().to_hex());
+        let code = invites[0].code.clone();
+        let now = w.now;
+        let (lo, hi) = w.m.split_at_mut(2);
+        let (maker, stranger) = (&mut lo[host], &mut hi[0]);
+        let r = stranger
+            .redeem_blocking(&code, true, now, || maker.pump(now).unwrap())
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        for _ in 0..20 {
+            w.round(&gh, &[joiner]);
+        }
+        let stranger = w.m[2].key();
+        assert!(
+            (w.m[host].book.pending().iter()).any(|r| r.key == stranger),
+            "the stranger's ask still waits for a yes"
+        );
+        assert!(!w.linked(host, 2) && !w.linked(2, host));
+    }
+
+    /// A refused token reads as signed out, an app without the Gists permission says so, and the curl config carries
+    /// the token in a header line (never the command line) and refuses one that could break out of it.
+    #[test]
+    fn a_refused_token_or_missing_gists_access_says_so_and_the_token_stays_off_the_command_line() {
+        let gh = FakeGitHub::new(&[("tok_home", "octo")]);
+        assert_eq!(whoami(&gh, "tok_wrong").unwrap_err(), SIGNED_OUT);
+        assert_eq!(fetch(&gh, "tok_wrong").unwrap_err(), SIGNED_OUT);
+        let no = FakeGitHub {
+            no_gists: true,
+            ..FakeGitHub::new(&[("tok_home", "octo")])
+        };
+        assert_eq!(fetch(&no, "tok_home").unwrap_err(), NO_GISTS);
+        assert_eq!(whoami(&no, "tok_home").unwrap().login, "octo");
+        let c = curl_config(
+            "PATCH",
+            "/gists/g1",
+            "ghu_abc",
+            Some(&json!({ "a": "x\"y\\z" })),
+        )
+        .unwrap();
+        assert!(c.contains("url = \"https://api.github.com/gists/g1\"\n"));
+        assert!(c.contains("header = \"Authorization: Bearer ghu_abc\"\n"));
+        assert!(
+            c.contains(r#"data-binary = "{\"a\":\"x\\\"y\\\\z\"}""#),
+            "{c}"
+        );
+        for bad in ["", "ghu \"x", "ghu\nurl = evil", "ghu\\x"] {
+            assert_eq!(
+                curl_config("GET", "/user", bad, None).unwrap_err(),
+                SIGNED_OUT,
+                "{bad:?}"
+            );
+        }
+        // Contract change (friends by GitHub name, Max: "connect everything through there like friend"): turning it
+        // off removes the public card's gist, so DELETE is allowed on a gist, and only a gist; any other is refused.
+        assert!(curl_config("DELETE", "/gists/g1", "ghu_abc", None).is_ok());
+        assert!(curl_config("DELETE", "/user", "ghu_abc", None).is_err());
+        assert!(curl_config("GET", "https://evil.example/", "ghu_abc", None).is_err());
+    }
+
+    /// Reading someone's public gists needs no sign-in and sends no Authorization header; anything else signed out is
+    /// refused. A test profile reaches only this machine, so it never reads or writes a real gist.
+    #[test]
+    fn public_reads_go_without_a_token_and_a_test_profile_never_reaches_github() {
+        let c = curl_config("GET", "/users/ana/gists?per_page=100", "", None).unwrap();
+        assert!(
+            c.contains("url = \"https://api.github.com/users/ana/gists?per_page=100\"\n"),
+            "{c}"
+        );
+        assert!(!c.contains("Authorization"), "{c}");
+        for (method, path) in [
+            ("GET", "/user"),
+            ("GET", "/gists?per_page=100"),
+            ("POST", "/gists"),
+            ("PATCH", "/gists/g1"),
+            ("DELETE", "/gists/g1"),
+        ] {
+            assert_eq!(
+                curl_config(method, path, "", None).unwrap_err(),
+                SIGNED_OUT,
+                "{method} {path}"
+            );
+        }
+        assert_eq!(api_base_in(false, None).unwrap(), API);
+        assert_eq!(
+            api_base_in(true, Some("http://127.0.0.1:9123/")).unwrap(),
+            "http://127.0.0.1:9123"
+        );
+        assert!(
+            api_base_in(true, None).is_err(),
+            "a test profile with the real API"
+        );
+        assert!(api_base_in(true, Some("https://api.github.com.evil.example")).is_err());
+        assert!(api_base_in(false, Some("file:///etc")).is_err());
+        let at = config_at("http://127.0.0.1:9123", "GET", "/user", "ghu_abc", None).unwrap();
+        assert!(
+            at.contains("url = \"http://127.0.0.1:9123/user\"\n"),
+            "{at}"
+        );
+    }
+
+    /// "Friends can find me by my GitHub name" is the person's: turned off on one computer, the account's list
+    /// carries it to the other; turned on later there, it comes back.
+    #[test]
+    fn the_findable_choice_travels_through_the_account_list() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Max's laptop", Some("tok_laptop")),
+            ],
+        );
+        w.round(&gh, &[]);
+        assert!(
+            w.m[0].github_findable().on && w.m[1].github_findable().on,
+            "on by default"
+        );
+        w.m[0]
+            .set_github_findable(Findable {
+                on: false,
+                at: w.now,
+            })
+            .unwrap();
+        w.round(&gh, &[]);
+        w.round(&gh, &[]);
+        assert!(
+            !w.m[1].github_findable().on,
+            "off on the other computer too"
+        );
+        assert_eq!(gh.board_of("octo").findable.map(|f| f.on), Some(false));
+        w.m[1]
+            .set_github_findable(Findable {
+                on: true,
+                at: w.now + 1,
+            })
+            .unwrap();
+        w.round(&gh, &[]);
+        w.round(&gh, &[]);
+        assert!(w.m[0].github_findable().on, "on again everywhere");
+    }
+}

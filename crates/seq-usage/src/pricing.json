@@ -1,0 +1,337 @@
+{
+  "models": {
+    "claude-fable-5": {
+      "cache_read": 1.0,
+      "cache_write": 12.5,
+      "input": 10.0,
+      "output": 50.0
+    },
+    "claude-fable-5-1": {
+      "cache_read": 0.25,
+      "cache_write": 12.5,
+      "input": 10.0,
+      "output": 50.0
+    },
+    "claude-haiku-4-5": {
+      "cache_read": 0.1,
+      "cache_write": 1.25,
+      "input": 1.0,
+      "output": 5.0
+    },
+    "claude-haiku-4-5-20251001": {
+      "cache_read": 0.1,
+      "cache_write": 1.25,
+      "input": 1.0,
+      "output": 5.0
+    },
+    "claude-haiku-5-5": {
+      "cache_read": 0.01,
+      "cache_write": 0.125,
+      "input": 0.1,
+      "output": 0.5,
+      "tier": {
+        "above_tokens": 100000,
+        "cache_read": 0.05,
+        "cache_write": 0.625,
+        "input": 0.5,
+        "output": 2.5
+      }
+    },
+    "claude-opus-4-1": {
+      "cache_read": 1.5,
+      "cache_write": 18.75,
+      "input": 15.0,
+      "output": 75.0
+    },
+    "claude-opus-4-5": {
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "input": 5.0,
+      "output": 25.0
+    },
+    "claude-opus-4-6": {
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "input": 5.0,
+      "output": 25.0
+    },
+    "claude-opus-4-7": {
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "input": 5.0,
+      "output": 25.0
+    },
+    "claude-opus-4-8": {
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "input": 5.0,
+      "multipliers": {
+        "fast": 2.0
+      },
+      "output": 25.0
+    },
+    "claude-opus-5": {
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "input": 5.0,
+      "multipliers": {
+        "fast": 2.0
+      },
+      "output": 25.0
+    },
+    "claude-opus-5-5": {
+      "cache_read": 0.2,
+      "cache_write": 5.0,
+      "input": 4.0,
+      "multipliers": {
+        "fast": 2.0
+      },
+      "output": 20.0
+    },
+    "claude-sonnet-4": {
+      "cache_read": 0.3,
+      "cache_write": 3.75,
+      "input": 3.0,
+      "output": 15.0,
+      "tier": {
+        "above_tokens": 200000,
+        "cache_read": 0.6,
+        "cache_write": 7.5,
+        "input": 6.0,
+        "output": 22.5
+      }
+    },
+    "claude-sonnet-4-5": {
+      "cache_read": 0.3,
+      "cache_write": 3.75,
+      "input": 3.0,
+      "output": 15.0,
+      "tier": {
+        "above_tokens": 200000,
+        "cache_read": 0.6,
+        "cache_write": 7.5,
+        "input": 6.0,
+        "output": 22.5
+      }
+    },
+    "claude-sonnet-4-5-20250929": {
+      "cache_read": 0.3,
+      "cache_write": 3.75,
+      "input": 3.0,
+      "output": 15.0,
+      "tier": {
+        "above_tokens": 200000,
+        "cache_read": 0.6,
+        "cache_write": 7.5,
+        "input": 6.0,
+        "output": 22.5
+      }
+    },
+    "claude-sonnet-4-6": {
+      "cache_read": 0.3,
+      "cache_write": 3.75,
+      "input": 3.0,
+      "output": 15.0
+    },
+    "claude-sonnet-5": {
+      "cache_read": 0.2,
+      "cache_write": 2.5,
+      "input": 2.0,
+      "output": 10.0
+    },
+    "claude-sonnet-5-5": {
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "input": 2.0,
+      "output": 10.0
+    },
+    "gpt-5": {
+      "cache_read": 0.125,
+      "cache_write": 0.0,
+      "input": 1.25,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 10.0
+    },
+    "gpt-5-codex": {
+      "cache_read": 0.125,
+      "cache_write": 0.0,
+      "input": 1.25,
+      "output": 10.0
+    },
+    "gpt-5-mini": {
+      "cache_read": 0.025,
+      "cache_write": 0.0,
+      "input": 0.25,
+      "multipliers": {
+        "fast": 1.8,
+        "flex": 0.5
+      },
+      "output": 2.0
+    },
+    "gpt-5-nano": {
+      "cache_read": 0.005,
+      "cache_write": 0.0,
+      "input": 0.05,
+      "multipliers": {
+        "flex": 0.5
+      },
+      "output": 0.4
+    },
+    "gpt-5-pro": {
+      "cache_read": 15.0,
+      "cache_write": 0.0,
+      "input": 15.0,
+      "output": 120.0
+    },
+    "gpt-5.3-codex": {
+      "cache_read": 0.175,
+      "cache_write": 0.0,
+      "input": 1.75,
+      "multipliers": {
+        "fast": 2.0
+      },
+      "output": 14.0
+    },
+    "gpt-5.5": {
+      "cache_read": 0.5,
+      "cache_write": 0.0,
+      "input": 5.0,
+      "multipliers": {
+        "fast": 2.5,
+        "flex": 0.5
+      },
+      "output": 30.0,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 1.0,
+        "cache_write": 0.0,
+        "input": 10.0,
+        "output": 45.0
+      }
+    },
+    "gpt-5.6-luna": {
+      "cache_read": 0.02,
+      "cache_write": 0.0,
+      "input": 0.2,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 1.2,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 0.04,
+        "cache_write": 0.0,
+        "input": 0.4,
+        "output": 1.8
+      }
+    },
+    "gpt-5.6-sol": {
+      "cache_read": 0.4,
+      "cache_write": 0.0,
+      "input": 4.0,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 20.0,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 0.8,
+        "cache_write": 0.0,
+        "input": 8.0,
+        "output": 30.0
+      }
+    },
+    "gpt-5.6-terra": {
+      "cache_read": 0.2,
+      "cache_write": 0.0,
+      "input": 2.0,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 12.0,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 0.4,
+        "cache_write": 0.0,
+        "input": 4.0,
+        "output": 18.0
+      }
+    },
+    "gpt-6-astra": {
+      "cache_read": 1.0,
+      "cache_write": 0.0,
+      "input": 10.0,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 50.0,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 2.0,
+        "cache_write": 0.0,
+        "input": 20.0,
+        "output": 75.0
+      }
+    },
+    "gpt-6-luna": {
+      "cache_read": 0.01,
+      "cache_write": 0.0,
+      "input": 0.1,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 0.5,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 0.02,
+        "cache_write": 0.0,
+        "input": 0.2,
+        "output": 0.75
+      }
+    },
+    "gpt-6-sol": {
+      "cache_read": 0.2,
+      "cache_write": 0.0,
+      "input": 2.0,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 10.0,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 0.4,
+        "cache_write": 0.0,
+        "input": 4.0,
+        "output": 15.0
+      }
+    },
+    "gpt-6.1-sol": {
+      "cache_read": 0.1,
+      "cache_write": 0.0,
+      "input": 2.0,
+      "multipliers": {
+        "fast": 2.0,
+        "flex": 0.5
+      },
+      "output": 10.0,
+      "tier": {
+        "above_tokens": 272000,
+        "cache_read": 0.2,
+        "cache_write": 0.0,
+        "input": 4.0,
+        "output": 15.0
+      }
+    }
+  },
+  "note": "USD per million tokens. Generated from LiteLLM model_prices_and_context_window.json by `cargo run -p seq-usage --bin pricing-refresh`; do not edit by hand.",
+  "snapshot": "2026-10-22"
+}

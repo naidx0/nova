@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+// One command to make a Nova release on the Mac, ready for naidx0/nova:
+//
+//   node scripts/release.mjs 0.2.0
+//
+// 1. builds the Mac archives (scripts/release-local.sh, into dist-release/);
+// 2. builds the Windows archive on the PC over ssh, in its own worktree (C:/dev/wt-up, off C:/dev/next), from this very
+//    commit (sent as a git bundle of only what the PC lacks; nothing is pushed or fetched), and copies Nova-x86_64-pc-windows-msvc.zip back;
+// 3. writes nova.json (what the app's updater reads), a .sha256 for each archive, SHA256SUMS, the installers
+//    (install.sh, install.ps1, install-node.sh) and notes.md (docs/release-notes/v<version>.md) into dist-release/;
+// 4. prints the one `gh release create` command that would publish it.
+//
+// It never publishes, tags or uploads: that waits for Max's yes.
+//
+// Flags:
+//   --tag <tag>        the release tag (default v<version>; the old tool's v0.1.x tags on naidx0/nova are never reused)
+//   --repo <owner/r>   default naidx0/nova
+//   --mac-dir <dir>    take Nova-aarch64-apple-darwin.zip (and the other Mac archives) from there instead of building
+//   --win-dir <dir>    take Nova-x86_64-pc-windows-msvc.zip from there instead of building it on the PC
+//   --no-windows       a Mac-only release
+//   --base-url <url>   where the archives will be served (default https://github.com/<repo>/releases/download/<tag>);
+//                      a test's file:// folder
+//   --out <dir>        default dist-release/
+// NOVA_WIN_HOST (default pcuser@192.0.2.10) and NOVA_WIN_DIR (default C:/dev/wt-up) name the PC and its worktree.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export const MAC = "aarch64-apple-darwin";
+export const WIN = "x86_64-pc-windows-msvc";
+export const archive = (triple) => `Nova-${triple}.zip`;
+
+/** The app's version: the native workspace's, which the bundle and `sequence --version` carry. */
+export function appVersion(cargoToml) {
+  const ws = cargoToml.slice(cargoToml.indexOf("[workspace.package]"));
+  const m = ws.match(/^version\s*=\s*"([^"]+)"/m);
+  if (!m) throw new Error("native/Cargo.toml has no [workspace.package] version");
+  return m[1];
+}
+
+/** What the app shows under "What is new": the notes' opening paragraph (between the title and the first section). */
+export function summary(notesMd) {
+  const lines = notesMd.replace(/\r\n/g, "\n").split("\n");
+  const body = [];
+  for (const l of lines.slice(lines.findIndex((x) => x.startsWith("# ")) + 1)) {
+    if (l.startsWith("## ")) break;
+    body.push(l);
+  }
+  return body.join("\n").trim();
+}
+
+export const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+/** nova.json: the version, its summary, and each platform's archive with its sha256 and size. */
+export function manifest({ version, notes, baseUrl, files }) {
+  const platforms = {};
+  for (const [triple, file] of Object.entries(files)) {
+    platforms[triple] = { url: `${baseUrl.replace(/\/$/, "")}/${path.basename(file)}`, sha256: sha256(file), size: statSync(file).size };
+  }
+  return { version, notes, platforms };
+}
+
+/** The files a release uploads, in a stable order: archives, checksums, the manifest, the installers. */
+export function uploads(out) {
+  const keep = (n) => /\.(zip|tar\.gz|sha256)$/.test(n) || ["nova.json", "SHA256SUMS", "install.sh", "install.ps1", "install-node.sh"].includes(n);
+  return readdirSync(out).filter(keep).sort().map((n) => path.join(out, n));
+}
+
+/** The one command that would publish it. */
+export function ghCommand({ repo, tag, version, out }) {
+  const q = (s) => (/^[\w./@:+=-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+  const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+  const rel = (p) => path.relative(real(process.cwd()), real(p)) || p;
+  const files = uploads(out).map((f) => q(rel(f)));
+  return ["gh release create", q(tag), "--repo", q(repo), "--title", q(`Nova ${version}`), "--notes-file", q(rel(path.join(out, "notes.md"))), "--latest", ...files].join(" ");
+}
+
+function parse(argv) {
+  const o = { repo: "naidx0/nova", windows: true };
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const val = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
+    if (a === "--tag") o.tag = val();
+    else if (a === "--repo") o.repo = val();
+    else if (a === "--mac-dir") o.macDir = path.resolve(val());
+    else if (a === "--win-dir") o.winDir = path.resolve(val());
+    else if (a === "--no-windows") o.windows = false;
+    else if (a === "--base-url") o.baseUrl = val();
+    else if (a === "--out") o.out = path.resolve(val());
+    else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
+    else rest.push(a);
+  }
+  if (rest.length !== 1) throw new Error("usage: node scripts/release.mjs <version> [--tag <tag>] [--mac-dir <dir>] [--win-dir <dir> | --no-windows]");
+  o.version = rest[0].replace(/^v/, "");
+  o.tag ??= `v${o.version}`;
+  o.out ??= path.join(ROOT, "dist-release");
+  o.baseUrl ??= `https://github.com/${o.repo}/releases/download/${o.tag}`;
+  return o;
+}
+
+function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { stdio: "inherit", windowsHide: true, ...opts });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} exited ${r.status ?? r.signal}`);
+  return r;
+}
+const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true }).stdout.trim();
+
+/**
+ * The rev-list for the bundle that brings this checkout's HEAD to the PC: everything it has (`pcHeads`, those this
+ * checkout knows) is left out. The PC's git cannot fetch the private repo over ssh (no credential prompt), so nothing
+ * is fetched there. A bundle carries refs, so the tip is HEAD itself. null when the PC has HEAD already.
+ */
+export function bundleRange(cwd, pcHeads) {
+  const ok = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).status === 0;
+  const known = [...new Set(pcHeads.filter((c) => /^[0-9a-f]{7,40}$/.test(c) && ok("cat-file", "-e", `${c}^{commit}`)))];
+  if (known.some((c) => ok("merge-base", "--is-ancestor", "HEAD", c))) return null;
+  return [...known.map((c) => `^${c}`), "HEAD"];
+}
+
+/**
+ * The PowerShell steps that build the Windows pair from `sha` in the PC worktree `wt` and zip it. The app is built
+ * without sccache: its rustc line (318 -L entries, 38k chars) is past Windows' 32k limit, and cargo only falls back to
+ * an argfile when it spawns rustc itself (sccache's own spawn fails with os error 206).
+ */
+export function windowsSteps(sha, wt) {
+  const out = `${wt}/dist-release-win`;
+  return [
+    `git -C '${wt}' checkout -q --detach ${sha}; if ($LASTEXITCODE) { exit $LASTEXITCODE }`,
+    `Set-Location '${wt}'`,
+    `$env:NOVA_BUILD_COMMIT='${sha.slice(0, 12)}'`,
+    "node scripts/verify.mjs slot -- cargo build --locked --release -p sequence-daemon; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    "$env:VERIFY_NO_SCCACHE='1'; node scripts/verify.mjs slot -- cargo build --locked --release --manifest-path native/Cargo.toml -p sequence; if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    `Remove-Item -Recurse -Force '${out}' -ErrorAction SilentlyContinue; New-Item -ItemType Directory '${out}' | Out-Null`,
+    `Compress-Archive -Path target/release/seqd.exe, native/target/release/sequence.exe -DestinationPath '${out}/${archive(WIN)}'`,
+  ];
+}
+
+/** Builds sequence.exe and seqd.exe on the PC from this commit and copies the zipped pair into `dest`. */
+function buildWindows(dest) {
+  const host = process.env.NOVA_WIN_HOST || "pcuser@192.0.2.10";
+  const wt = process.env.NOVA_WIN_DIR || "C:/dev/wt-up";
+  const sha = git("rev-parse", "HEAD");
+  const tmp = mkdtempSync(path.join(tmpdir(), "nova-release-"));
+  const bundle = path.join(tmp, "head.bundle");
+  const ps = (cmd) => [host, `powershell -NoProfile -Command "$ErrorActionPreference='Stop'; ${cmd.replace(/"/g, '\\"')}"`];
+  const ssh = (cmd) => run("ssh", ps(cmd));
+  try {
+    // A worktree of its own off the PC's checkout, at whatever that checkout has; the commit comes in a bundle.
+    ssh(`if (-not (Test-Path '${wt}')) { git -C C:/dev/next worktree add -q --detach '${wt}' HEAD; if ($LASTEXITCODE) { exit $LASTEXITCODE } }`);
+    const has = run("ssh", ps(`git -C '${wt}' for-each-ref --format='%(objectname)' refs/heads/main refs/remotes/origin/main; git -C '${wt}' rev-parse HEAD`), { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+    const range = bundleRange(ROOT, has.stdout.split(/\s+/).filter(Boolean));
+    if (range) {
+      run("git", ["bundle", "create", bundle, ...range], { cwd: ROOT });
+      run("scp", ["-q", bundle, `${host}:${wt}/../wt-up-head.bundle`]);
+      ssh(`git -C '${wt}' fetch -q '${wt}/../wt-up-head.bundle' HEAD; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Remove-Item '${wt}/../wt-up-head.bundle'`);
+    }
+    const out = `${wt}/dist-release-win`;
+    ssh(windowsSteps(sha, wt).join("; "));
+    run("scp", ["-q", `${host}:${out}/${archive(WIN)}`, path.join(dest, archive(WIN))]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+export function main(argv) {
+  const o = parse(argv);
+  const declared = appVersion(readFileSync(path.join(ROOT, "native/Cargo.toml"), "utf8"));
+  if (declared !== o.version) throw new Error(`the app is ${declared} (native/Cargo.toml); bump it to ${o.version} first`);
+  const notesFile = path.join(ROOT, "docs/release-notes", `v${o.version}.md`);
+  if (!existsSync(notesFile)) throw new Error(`write ${path.relative(ROOT, notesFile)} first`);
+  if (!o.macDir && git("status", "--porcelain", "--untracked-files=no")) throw new Error("commit first: a release is built from a commit");
+
+  if (o.macDir) {
+    rmSync(o.out, { recursive: true, force: true });
+    mkdirSync(o.out, { recursive: true });
+    for (const n of readdirSync(o.macDir).filter((n) => /\.(zip|tar\.gz)$/.test(n))) copyFileSync(path.join(o.macDir, n), path.join(o.out, n));
+  } else {
+    run("sh", [path.join(ROOT, "scripts/release-local.sh")], { cwd: ROOT, env: { ...process.env, SEQ_RELEASE_OUT: o.out } });
+  }
+  if (!existsSync(path.join(o.out, archive(MAC)))) throw new Error(`no ${archive(MAC)} in ${o.out}`);
+
+  const files = { [MAC]: path.join(o.out, archive(MAC)) };
+  if (o.windows) {
+    if (o.winDir) copyFileSync(path.join(o.winDir, archive(WIN)), path.join(o.out, archive(WIN)));
+    else buildWindows(o.out);
+    files[WIN] = path.join(o.out, archive(WIN));
+  }
+
+  for (const n of ["install.sh", "install.ps1", "install-node.sh"]) copyFileSync(path.join(ROOT, "scripts", n), path.join(o.out, n));
+  const notes = readFileSync(notesFile, "utf8");
+  writeFileSync(path.join(o.out, "notes.md"), notes);
+  writeFileSync(path.join(o.out, "nova.json"), `${JSON.stringify(manifest({ version: o.version, notes: summary(notes), baseUrl: o.baseUrl, files }), null, 2)}\n`);
+  const sums = [];
+  for (const n of readdirSync(o.out).filter((n) => /\.(zip|tar\.gz)$/.test(n)).sort()) {
+    const line = `${sha256(path.join(o.out, n))}  ${n}\n`;
+    writeFileSync(path.join(o.out, `${n}.sha256`), line);
+    sums.push(line);
+  }
+  writeFileSync(path.join(o.out, "SHA256SUMS"), sums.join(""));
+  rmSync(path.join(o.out, "README.txt"), { force: true });
+
+  console.log(`\nNova ${o.version} is ready in ${path.relative(process.cwd(), o.out) || "."} (nothing was published, tagged or uploaded).`);
+  console.log("To publish it, after checking it, run:\n");
+  console.log(`  ${ghCommand({ repo: o.repo, tag: o.tag, version: o.version, out: o.out })}\n`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main(process.argv.slice(2));
+  } catch (e) {
+    console.error(`release: ${e.message}`);
+    process.exit(1);
+  }
+}

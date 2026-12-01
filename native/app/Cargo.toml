@@ -1,0 +1,75 @@
+[package]
+name = "sequence"
+description = "Sequence Nova, the native app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sequence"
+path = "src/main.rs"
+
+# Runs a real window, so it needs the main thread: its own `main`, no test harness.
+[[test]]
+name = "webview_keys"
+path = "tests/webview_keys.rs"
+harness = false
+
+[[test]]
+name = "path_texture_footprint"
+path = "tests/path_texture_footprint.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+anyhow.workspace = true
+nova-kit.workspace = true
+nova-shell.workspace = true
+nova-scenes.workspace = true
+nova-data.workspace = true
+image = { workspace = true, optional = true }
+# No logger or subscriber is ever installed in the app, so dependencies' debug and trace
+# callsites are dead code: compile them out in release (dev builds keep them).
+log = { version = "0.4", features = ["release_max_level_info"] }
+tracing = { version = "0.1", features = ["release_max_level_info"] }
+
+[features]
+default = ["terminal", "webview"]
+# A live shell in the coding pane's Terminal tab.
+terminal = ["nova-scenes/terminal"]
+# The lazy child webview (video, PDF, live web preview), created on demand.
+webview = ["nova-scenes/webview"]
+# `--scene <id>` opens the app on a catalog screen (ticket 1059: off in the shipped release build).
+catalog = ["nova-scenes/catalog"]
+# `--bench-ui`: the real window runs theme, text-size and sidebar changes and prints GPUI's own frame-time histogram per step.
+bench-ui = ["gpui/profiler"]
+# `--shot` and `--scenes`: GPUI's offscreen Window::render_to_image is behind test-support.
+shot = ["catalog", "gpui/test-support", "gpui_platform/test-support", "dep:image"]
+
+# build.rs: the app icon and version info in sequence.exe (gpui-pre already builds its manifest with the same crate).
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+
+# tests/idle_watcher.rs: the file watcher's own loop thread, found by name and read by cycle time.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nova-surfaces = { workspace = true, features = ["webview"] }
+objc2 = "0.6"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dev-dependencies]
+notify = "8.2"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_WindowsProgramming"] }
+
+# macOS: Core Text through font-kit (without it GPUI's Mac platform draws no text). The shaders
+# compile at run time (the workspace's `runtime_shaders`), so no Xcode Metal step.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit"] }
+libc = "0.2"
+
+# `log` and `tracing` are here for their release_max_level_info feature only (compiles dependencies' debug and trace logging out
+# of release), never called from the app, so cargo machete would call them unused.
+[package.metadata.cargo-machete]
+ignored = ["log", "tracing"]

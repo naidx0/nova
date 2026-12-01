@@ -1,0 +1,28 @@
+# Docs index
+
+The code and its tests are the source of truth. These docs explain it. When one disagrees with the code, the code wins
+and the doc gets fixed.
+
+## Using Nova
+
+| File | What it is |
+|---|---|
+| [README.md](../README.md) | What Nova is, install, build from source |
+| [INSTALL.md](INSTALL.md) | Install, update, start over and uninstall |
+| [USING.md](USING.md) | How to use Nova, screen by screen |
+| [release-notes/](release-notes/) | What each release changed |
+
+## Contributing
+
+| File | What it is |
+|---|---|
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | How a change is made, checked and merged |
+| [AGENTS.md](../AGENTS.md) | The repo map, commands and hard rules, for you and your coding agent |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The layout, the event protocol, approvals and the data model |
+| [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | How we treat each other |
+| [SECURITY.md](../SECURITY.md) | How to report a vulnerability privately |
+
+Reference for contributors, checked by tests: [CORE-API.md](CORE-API.md) (the JSON contract between the core, `seqd` and
+the app) and [CODEMAP.md](CODEMAP.md) (one line per crate, module and script).
+
+Naming: the product calls an agent a Pilot. Older names still work for one release (`crates/core/src/legacy.rs`).

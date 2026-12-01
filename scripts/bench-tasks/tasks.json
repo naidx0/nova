@@ -1,0 +1,50 @@
+[
+  {
+    "id": "js-off-by-one",
+    "fixture": "js-off-by-one/work",
+    "prompt": "range(start, end) in range.js should include end (see README.md). It stops one short. Fix it.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "js-add-function",
+    "fixture": "js-add-function/work",
+    "prompt": "Implement slugify(text) in slug.js exactly as README.md specifies and export it.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "js-fix-failing-test",
+    "fixture": "js-fix-failing-test/work",
+    "prompt": "Run `node --test` in this folder. One test fails. Fix the code in money.js so every test passes. Do not change money.test.js.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "js-duration-parse",
+    "fixture": "js-duration-parse/work",
+    "prompt": "parseDuration in duration.js returns the wrong number of seconds for inputs with minutes (README.md has an example). Fix it.",
+    "check": "node \"{task_dir}/check.mjs\""
+  },
+  {
+    "id": "py-off-by-one",
+    "fixture": "py-off-by-one/work",
+    "prompt": "chunk(items, n) in chunks.py drops the last partial piece (see README.md). Fix it.",
+    "check": "python \"{task_dir}/check.py\""
+  },
+  {
+    "id": "py-add-function",
+    "fixture": "py-add-function/work",
+    "prompt": "Add is_palindrome(text) to text.py as README.md specifies.",
+    "check": "python \"{task_dir}/check.py\""
+  },
+  {
+    "id": "py-fix-failing-test",
+    "fixture": "py-fix-failing-test/work",
+    "prompt": "Run `python -m unittest` in this folder. One test fails. Fix stats.py so every test passes. Do not change test_stats.py.",
+    "check": "python \"{task_dir}/check.py\""
+  },
+  {
+    "id": "py-cli-exit-code",
+    "fixture": "py-cli-exit-code/work",
+    "prompt": "countlines.py exits 0 even when the file cannot be read (see README.md). Make it exit 1 in that case, keeping the other exit codes as they are.",
+    "check": "python \"{task_dir}/check.py\""
+  }
+]

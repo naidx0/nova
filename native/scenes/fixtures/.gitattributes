@@ -1,0 +1,2 @@
+# Fixture files are read byte for byte by the surfaces (PDF offsets, CSV, diffs): no line ending conversion.
+* -text

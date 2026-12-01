@@ -1,0 +1,24 @@
+#!/bin/sh
+# Fake `npm install -g <pkg>@<version>` for seq-clis tests. Writes VERSION into the package dir
+# under $FAKE_PREFIX. When the version equals $FAKE_BROKEN the install "succeeds" but the binary
+# then reports garbage, so the smoke test fails. Every call is appended to $FAKE_PREFIX/npm.log.
+echo "npm $*" >> "$FAKE_PREFIX/npm.log"
+# `npm uninstall -g <pkg>` removes the package folder and the claude link (FAKE_EACCES fails it too).
+if [ "$1" = uninstall ] && [ "$2" = -g ]; then
+  [ -n "$FAKE_EACCES" ] && { echo "npm ERR! code EACCES" >&2; exit 243; }
+  rm -rf "$FAKE_PREFIX/lib/node_modules/$3" "$FAKE_PREFIX/bin/claude"
+  echo "removed 1 package"; exit 0
+fi
+[ "$1" = install ] && [ "$2" = -g ] || { echo "fake npm: unsupported $*" >&2; exit 2; }
+spec="$3"; pkg="${spec%@*}"; ver="${spec##*@}"
+dir="$FAKE_PREFIX/lib/node_modules/$pkg"
+if [ -n "$FAKE_EACCES" ]; then
+  echo "npm ERR! code EACCES" >&2
+  echo "npm ERR! syscall mkdir" >&2
+  echo "npm ERR! path $FAKE_PREFIX/lib/node_modules/${pkg%/*}" >&2
+  echo "npm ERR! The operation was rejected by your operating system." >&2
+  exit 243
+fi
+[ -d "$dir" ] || { echo "no such package $pkg" >&2; exit 1; }
+if [ "$ver" = "$FAKE_BROKEN" ]; then echo "garbage" > "$dir/VERSION"; else echo "$ver (Claude Code)" > "$dir/VERSION"; fi
+echo "added 1 package"

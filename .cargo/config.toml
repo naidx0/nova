@@ -1,0 +1,17 @@
+# Build-speed settings for this machine (Windows 11, MSVC). Measured in docs/VERIFICATION.md, "Speed".
+# rust-lld ships with the toolchain (no download); it links the same binaries as link.exe, faster.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+rustflags = ["-Clinker-flavor=lld-link"]
+
+# Incremental is off for the root workspace in Cargo.toml's [profile.dev], not here: a [build] key here also applied to
+# `cargo ... --manifest-path native/Cargo.toml` run from the repo root and turned the native workspace's incremental
+# builds off (factory-status/BUILDSPEED.md, change 1).
+
+# libsqlite3-sys compiles SQLite with extras no code here uses (R-tree, dbstat, soundex, FTS3/4, STAT4, load_extension,
+# the UTF-16 API (rusqlite binds only the UTF-8 entry points), deprecated entry points, shared cache, get_table,
+# the localtime modifier, math functions and the self-test and introspection diagnostics; pragma_compile_options stays, sqlite_build.rs pins the build through it).
+# FTS5, JSON, triggers, window functions, EXPLAIN and VACUUM stay: the schema and queries use them. Undefining takes
+# about 100 KB off seqd (budget: scripts/check-footprint.mjs); the OMIT set below takes more.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_SOUNDEX -USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_STAT4 -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_UTF16 -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_OMIT_GET_TABLE -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_MATH_FUNCTIONS -DSQLITE_OMIT_BUILTIN_TEST -DSQLITE_OMIT_INTROSPECTION_PRAGMAS"

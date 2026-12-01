@@ -1,0 +1,26 @@
+{
+  "name": "sequence-site",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node scripts/merge-nova.mjs && node scripts/stamp-build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "pages:build": "npm run build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173"
+  },
+  "dependencies": {
+    "open-bot-avatar": "0.2.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.4.1",
+    "playwright-core": "^1.65.0",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5"
+  }
+}

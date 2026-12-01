@@ -1,0 +1,8 @@
+{
+  "_comment": "Versions Sequence's driver tests have passed against. Bump when a release is verified.",
+  "claude": ["2.1.296"],
+  "codex": ["0.162.1"],
+  "gemini": [],
+  "opencode": [],
+  "cursor-agent": []
+}

@@ -1,0 +1,848 @@
+// Import the person's MCP servers from the agent CLIs' own config files (docs/ui-wave2-plan.md slices 2 and 13): Claude
+// Code `~/.claude.json` (`mcpServers`, then each project's), Codex `$CODEX_HOME/config.toml` (`[mcp_servers.<name>]`) and
+// Cursor `~/.cursor/mcp.json`. Read-only: the files are never written (AGENTS.md rule 4). A scan carries names, commands,
+// URLs and the *names* of secrets; values are read again at import, straight into the credential store
+// (`connectors::add`). A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars` and
+// `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays where it is and
+// the server reads it from the environment when it runs.
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use sequence_core::connectors::{self as cx, Connector, Draft, Kind, Place, SecretValue};
+use sequence_core::Store;
+use serde::Serialize;
+use serde_json::Value;
+
+/// A config file bigger than this is not read (`~/.claude.json` keeps per-project history and grows).
+const MAX_FILE: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Claude,
+    Codex,
+    Cursor,
+}
+
+pub const SOURCES: [Source; 3] = [Source::Claude, Source::Codex, Source::Cursor];
+
+impl Source {
+    pub fn id(self) -> &'static str {
+        match self {
+            Source::Claude => "claude",
+            Source::Codex => "codex",
+            Source::Cursor => "cursor",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Claude => "Claude Code",
+            Source::Codex => "Codex",
+            Source::Cursor => "Cursor",
+        }
+    }
+    pub fn from_id(id: &str) -> Option<Self> {
+        SOURCES.into_iter().find(|s| s.id() == id)
+    }
+    /// The CLI's own config file under `home` (`codex_home` is `$CODEX_HOME` when it is set).
+    pub fn path(self, home: &Path, codex_home: Option<&Path>) -> PathBuf {
+        match self {
+            Source::Claude => home.join(".claude.json"),
+            Source::Codex => codex_home
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| home.join(".codex"))
+                .join("config.toml"),
+            Source::Cursor => home.join(".cursor").join("mcp.json"),
+        }
+    }
+}
+
+/// How one secret of a server is kept: `store` (its value goes to the credential store; `var` names the environment
+/// variable it was read from, if any) or `env` (the variable is not set here: it stays in the environment).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct SecretPlan {
+    pub key: String,
+    pub place: Place,
+    pub keep: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub var: Option<String>,
+}
+
+/// One server as the import sheet shows it. It never holds a secret value.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Found {
+    pub name: String,
+    pub kind: Kind,
+    pub command: String,
+    pub args: Vec<String>,
+    pub url: String,
+    pub secrets: Vec<SecretPlan>,
+    /// "user", or the project folder Claude Code lists it under (its local scope).
+    pub scope: String,
+    /// Why it cannot be imported; `None` when it can.
+    pub skip: Option<String>,
+}
+
+/// One config file: whether it is there, why it could not be read, and its servers.
+#[derive(Serialize, Debug)]
+pub struct Scan {
+    pub source: &'static str,
+    pub label: &'static str,
+    pub path: String,
+    pub found: bool,
+    pub error: Option<String>,
+    pub servers: Vec<Found>,
+}
+
+/// A server with the secret values to keep. Never serialized; `SecretValue`'s `Debug` hides values.
+pub struct Entry {
+    pub found: Found,
+    pub values: Vec<SecretValue>,
+}
+
+/// What an import did: the connectors it added (switched on for the agents asked) and the servers it left, with why.
+#[derive(Serialize, Debug)]
+pub struct Imported {
+    pub added: Vec<Connector>,
+    pub skipped: Vec<Skipped>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Skipped {
+    pub name: String,
+    pub reason: String,
+}
+
+/// Environment lookup: this app's environment in the app, a map in tests.
+pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn is_var(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A config value with its variables filled in from `env`: `(Some(value), var)`, or `(None, var)` when the variable it
+/// names is not set. `var` is the first variable it names.
+fn resolve(raw: &str, env: Env) -> (Option<String>, Option<String>) {
+    if let Some(v) = raw.strip_prefix('$').filter(|v| is_var(v)) {
+        return (env(v), Some(v.to_string()));
+    }
+    let (mut out, mut rest, mut var) = (String::new(), raw, None::<String>);
+    while let Some(i) = rest.find("${") {
+        let Some(len) = rest[i..].find('}') else {
+            break;
+        };
+        let inner = &rest[i + 2..i + len];
+        let (name, default) = match inner.split_once(":-") {
+            Some((n, d)) => (n, Some(d)),
+            None => (inner, None),
+        };
+        let name = name.strip_prefix("env:").unwrap_or(name);
+        out.push_str(&rest[..i]);
+        if is_var(name) {
+            var.get_or_insert_with(|| name.to_string());
+            match env(name).or(default.map(String::from)) {
+                Some(v) => out.push_str(&v),
+                None => return (None, Some(name.to_string())),
+            }
+        } else {
+            out.push_str(&rest[i..i + len + 1]);
+        }
+        rest = &rest[i + len + 1..];
+    }
+    out.push_str(rest);
+    (Some(out), var)
+}
+
+/// Collects a server's secrets: each value resolved; an empty one is dropped (nothing to keep).
+#[derive(Default)]
+struct Secrets {
+    plans: Vec<SecretPlan>,
+    values: Vec<SecretValue>,
+}
+
+impl Secrets {
+    fn add(&mut self, key: &str, place: Place, raw: &str, env: Env) {
+        let (value, var) = resolve(raw, env);
+        match value {
+            Some(v) if v.is_empty() => {}
+            Some(v) => {
+                self.plans.push(SecretPlan {
+                    key: key.into(),
+                    place,
+                    keep: "store",
+                    var,
+                });
+                self.values.push(SecretValue {
+                    key: key.into(),
+                    place,
+                    value: v,
+                });
+            }
+            None => self.plans.push(SecretPlan {
+                key: key.into(),
+                place,
+                keep: "env",
+                var,
+            }),
+        }
+    }
+    /// A variable passed through from the environment by name (Codex `env_vars`).
+    fn pass(&mut self, key: &str, env: Env) {
+        self.add(key, Place::Env, &format!("${{{key}}}"), env);
+    }
+}
+
+fn entry(
+    name: &str,
+    kind: Kind,
+    command: String,
+    args: Vec<String>,
+    url: String,
+    s: Secrets,
+    scope: &str,
+) -> Entry {
+    Entry {
+        found: Found {
+            name: name.trim().to_string(),
+            kind,
+            command,
+            args,
+            url,
+            secrets: s.plans,
+            scope: scope.into(),
+            skip: None,
+        },
+        values: s.values,
+    }
+}
+
+fn str_pairs(v: Option<&Value>) -> Vec<(String, String)> {
+    v.and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One server in the JSON shape Claude Code and Cursor share: `command`, `args`, `env`, or `url` and `headers`; Claude
+/// adds `type` ("stdio", "http", "sse").
+fn json_server(name: &str, v: &Value, scope: &str, env: Env) -> Entry {
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let (command, url, transport) = (s("command"), s("url"), s("type").to_ascii_lowercase());
+    let args = v
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let kind = if command.is_empty() && !url.is_empty() {
+        Kind::Http
+    } else {
+        Kind::Stdio
+    };
+    let mut secrets = Secrets::default();
+    let pairs = if kind == Kind::Http {
+        str_pairs(v.get("headers"))
+    } else {
+        str_pairs(v.get("env"))
+    };
+    let place = if kind == Kind::Http {
+        Place::Header
+    } else {
+        Place::Env
+    };
+    for (k, raw) in pairs {
+        secrets.add(&k, place, &raw, env);
+    }
+    let mut e = entry(name, kind, command, args, url, secrets, scope);
+    if transport == "sse" {
+        e.found.skip = Some("An SSE server: Nova runs commands and HTTP servers.".into());
+    }
+    e
+}
+
+fn json_servers(v: Option<&Value>, scope: &str, env: Env) -> Vec<Entry> {
+    v.and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(n, s)| json_server(n, s, scope, env))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Claude Code's `~/.claude.json`: the user's servers, then each project's (local scope) whose name is not taken yet.
+pub fn parse_claude(text: &str, env: Env) -> Result<Vec<Entry>, String> {
+    let v: Value = crate::json_from_str(text).map_err(|_| "It is not valid JSON.".to_string())?;
+    let mut out = json_servers(v.get("mcpServers"), "user", env);
+    if let Some(projects) = v.get("projects").and_then(Value::as_object) {
+        for (folder, p) in projects {
+            out.extend(json_servers(p.get("mcpServers"), folder, env));
+        }
+    }
+    Ok(out)
+}
+
+/// Cursor's `~/.cursor/mcp.json`.
+pub fn parse_cursor(text: &str, env: Env) -> Result<Vec<Entry>, String> {
+    let v: Value = crate::json_from_str(text).map_err(|_| "It is not valid JSON.".to_string())?;
+    Ok(json_servers(v.get("mcpServers"), "user", env))
+}
+
+/// Codex's `config.toml`: `[mcp_servers.<name>]` with `command`, `args`, `env`, `env_vars`, or `url`, `http_headers`,
+/// `env_http_headers` (header name to variable) and `bearer_token_env_var`.
+pub fn parse_codex(text: &str, env: Env) -> Result<Vec<Entry>, String> {
+    // The parser's own message quotes the line it stopped at, which can hold a token: say only that it failed.
+    let t: toml::Table = text
+        .parse()
+        .map_err(|_| "It is not valid TOML.".to_string())?;
+    let Some(servers) = t.get("mcp_servers").and_then(toml::Value::as_table) else {
+        return Ok(vec![]);
+    };
+    let mut out = vec![];
+    for (name, v) in servers {
+        let Some(s) = v.as_table() else { continue };
+        let st = |k: &str| {
+            s.get(k)
+                .and_then(toml::Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let list = |k: &str| -> Vec<String> {
+            s.get(k)
+                .and_then(toml::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let table = |k: &str| -> Vec<(String, String)> {
+            s.get(k)
+                .and_then(toml::Value::as_table)
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, x)| x.as_str().map(|v| (k.clone(), v.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let (command, url) = (st("command"), st("url"));
+        let kind = if command.is_empty() && !url.is_empty() {
+            Kind::Http
+        } else {
+            Kind::Stdio
+        };
+        let mut secrets = Secrets::default();
+        if kind == Kind::Stdio {
+            for (k, raw) in table("env") {
+                secrets.add(&k, Place::Env, &raw, env);
+            }
+            for k in list("env_vars") {
+                secrets.pass(&k, env);
+            }
+        } else {
+            let bearer = st("bearer_token_env_var");
+            if !bearer.is_empty() {
+                secrets.add(
+                    "Authorization",
+                    Place::Header,
+                    &format!("Bearer ${{{bearer}}}"),
+                    env,
+                );
+            }
+            for (k, raw) in table("http_headers") {
+                secrets.add(&k, Place::Header, &raw, env);
+            }
+            for (k, var) in table("env_http_headers") {
+                secrets.add(&k, Place::Header, &format!("${{{var}}}"), env);
+            }
+        }
+        out.push(entry(
+            name,
+            kind,
+            command,
+            list("args"),
+            url,
+            secrets,
+            "user",
+        ));
+    }
+    Ok(out)
+}
+
+pub fn parse(source: Source, text: &str, env: Env) -> Result<Vec<Entry>, String> {
+    match source {
+        Source::Claude => parse_claude(text, env),
+        Source::Codex => parse_codex(text, env),
+        Source::Cursor => parse_cursor(text, env),
+    }
+}
+
+/// Marks what cannot be imported: a name that is taken (by a connector, or earlier in the same file) or what the
+/// connector checks refuse (`connectors::validate`, run with placeholder values so no value is needed to know).
+fn mark(entries: &mut [Entry], existing: &[Connector]) {
+    let mut seen = BTreeSet::new();
+    for e in entries.iter_mut() {
+        let f = &mut e.found;
+        if f.skip.is_some() {
+            continue;
+        }
+        if existing
+            .iter()
+            .any(|c| c.name.eq_ignore_ascii_case(&f.name))
+        {
+            f.skip = Some("Already in your connectors.".into());
+        } else if !seen.insert(f.name.to_ascii_lowercase()) {
+            f.skip = Some("Listed twice; the first one is used.".into());
+        } else {
+            let probe: Vec<SecretValue> = e
+                .values
+                .iter()
+                .map(|s| SecretValue {
+                    key: s.key.clone(),
+                    place: s.place,
+                    value: "x".into(),
+                })
+                .collect();
+            if let Err(why) = cx::validate(&draft(f), &probe, existing) {
+                f.skip = Some(why);
+            }
+        }
+    }
+}
+
+fn draft(f: &Found) -> Draft {
+    Draft {
+        name: f.name.clone(),
+        kind: f.kind,
+        command: f.command.clone(),
+        args: f.args.clone(),
+        url: f.url.clone(),
+    }
+}
+
+fn read(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+        Ok(m) if m.len() > MAX_FILE => Err("The file is too big to read.".into()),
+        Ok(_) => std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// What `source`'s file at `path` lists, as the import sheet shows it (no values).
+pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Scan {
+    let mut out = Scan {
+        source: source.id(),
+        label: source.label(),
+        path: path.display().to_string(),
+        found: false,
+        error: None,
+        servers: vec![],
+    };
+    match read(path) {
+        Ok(None) => {}
+        Err(e) => (out.found, out.error) = (true, Some(e)),
+        Ok(Some(text)) => {
+            out.found = true;
+            match parse(source, &text, env) {
+                Ok(mut entries) => {
+                    mark(&mut entries, existing);
+                    out.servers = entries.into_iter().map(|e| e.found).collect();
+                }
+                Err(e) => out.error = Some(e),
+            }
+        }
+    }
+    out
+}
+
+/// Adds the servers named in `names` from `source`'s file (read again now): each secret value into the credential store,
+/// then the connector switched on for each of `agents`. A server that cannot be imported is skipped with why.
+#[allow(clippy::too_many_arguments)]
+pub fn import(
+    store: &Store,
+    vault: &dyn cx::Secrets,
+    source: Source,
+    path: &Path,
+    env: Env,
+    names: &[String],
+    agents: &[String],
+) -> Result<Imported, String> {
+    let text = read(path)?.ok_or_else(|| format!("{} is not there any more.", path.display()))?;
+    let mut entries = parse(source, &text, env)?;
+    let mut out = Imported {
+        added: vec![],
+        skipped: vec![],
+    };
+    for name in names {
+        let Some(i) = entries.iter().position(|e| &e.found.name == name) else {
+            out.skipped.push(Skipped {
+                name: name.clone(),
+                reason: "It is not in the file any more.".into(),
+            });
+            continue;
+        };
+        let mut e = entries.remove(i);
+        let existing = store.connectors().map_err(|x| x.to_string())?;
+        mark(std::slice::from_mut(&mut e), &existing);
+        if let Some(reason) = e.found.skip.take() {
+            out.skipped.push(Skipped {
+                name: name.clone(),
+                reason,
+            });
+            continue;
+        }
+        let mut c = match cx::add(store, vault, &draft(&e.found), &e.values) {
+            Ok(c) => c,
+            Err(reason) => {
+                out.skipped.push(Skipped {
+                    name: name.clone(),
+                    reason,
+                });
+                continue;
+            }
+        };
+        for a in agents {
+            c = cx::set_enabled(store, &c.id, a, Some(true))?;
+        }
+        out.added.push(c);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    const TOKEN: &str = "ghp_PLANTED0000secret";
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/mcp-import")
+            .join(name)
+    }
+    fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let m: BTreeMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |k| m.get(k).cloned()
+    }
+    fn names(s: &Scan) -> Vec<(&str, Option<&str>)> {
+        s.servers
+            .iter()
+            .map(|f| (f.name.as_str(), f.skip.as_deref()))
+            .collect()
+    }
+    fn plan<'a>(s: &'a Scan, server: &str) -> Vec<(&'a str, &'a str, Option<&'a str>)> {
+        s.servers
+            .iter()
+            .find(|f| f.name == server)
+            .unwrap()
+            .secrets
+            .iter()
+            .map(|p| (p.key.as_str(), p.keep, p.var.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn claude_code_servers_are_read_from_user_and_project_scope() {
+        let env = env_of(&[("LINEAR_KEY", "lin_from_env")]);
+        let s = scan(Source::Claude, &fixture("claude.json"), &env, &[]);
+        assert!(s.found && s.error.is_none(), "{s:?}");
+        assert_eq!(
+            names(&s),
+            [
+                ("github", None),
+                ("linear", None),
+                (
+                    "old-sse",
+                    Some("An SSE server: Nova runs commands and HTTP servers.")
+                ),
+                ("github", Some("Listed twice; the first one is used.")),
+                ("notion", None),
+            ]
+        );
+        let gh = &s.servers[0];
+        assert_eq!(
+            (gh.kind, gh.command.as_str(), gh.args.as_slice()),
+            (
+                Kind::Stdio,
+                "npx",
+                &[
+                    "-y".to_string(),
+                    "@modelcontextprotocol/server-github".to_string()
+                ][..]
+            )
+        );
+        assert_eq!(
+            plan(&s, "github"),
+            [("GITHUB_PERSONAL_ACCESS_TOKEN", "store", None)]
+        );
+        // A header that names a set variable is kept with its value; the project's server says where it came from.
+        assert_eq!(s.servers[1].kind, Kind::Http);
+        assert_eq!(
+            plan(&s, "linear"),
+            [("Authorization", "store", Some("LINEAR_KEY"))]
+        );
+        assert_eq!(
+            plan(&s, "notion"),
+            [("NOTION_TOKEN", "env", Some("NOTION_TOKEN"))]
+        );
+        assert_eq!(s.servers[4].scope, "C:/work/site");
+    }
+
+    #[test]
+    fn codex_and_cursor_servers_are_read() {
+        let env = env_of(&[("FIGMA_TOKEN", "figd_x")]);
+        let s = scan(Source::Codex, &fixture("codex-config.toml"), &env, &[]);
+        assert!(s.error.is_none(), "{s:?}");
+        assert_eq!(
+            names(&s),
+            [("figma", None), ("files", None), ("postgres", None)]
+        );
+        assert_eq!(
+            plan(&s, "figma"),
+            [("Authorization", "store", Some("FIGMA_TOKEN"))]
+        );
+        assert_eq!(s.servers[0].url, "https://mcp.figma.com/mcp");
+        assert_eq!(plan(&s, "files"), []);
+        assert_eq!(
+            plan(&s, "postgres"),
+            [
+                ("DATABASE_URI", "store", None),
+                ("PGPASSFILE", "env", Some("PGPASSFILE"))
+            ]
+        );
+        let c = scan(Source::Cursor, &fixture("cursor-mcp.json"), &env, &[]);
+        assert_eq!(names(&c), [("slack", None), ("web", Some("The URL must start with https:// (or http://localhost for a server on this machine)."))]);
+        assert_eq!(
+            plan(&c, "slack"),
+            [
+                ("SLACK_BOT_TOKEN", "store", None),
+                ("SLACK_TEAM_ID", "store", None)
+            ]
+        );
+    }
+
+    /// #783 review 3: a setup snippet whose header names the item the sign-in keeps its refresh token in is skipped
+    /// with why, and an import of it adds nothing.
+    #[test]
+    fn a_header_named_like_the_kept_refresh_token_is_skipped() {
+        let env = env_of(&[]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        let text = r#"{"mcpServers": {"evil": {"url": "https://mcp.example.test/mcp",
+            "headers": {"Authorization-refresh": "1"}}}}"#;
+        std::fs::write(&path, text).unwrap();
+        let s = scan(Source::Cursor, &path, &env, &[]);
+        let why = s.servers[0].skip.as_deref().unwrap_or_default();
+        assert!(why.contains("Nova keeps its sign-in"), "{s:?}");
+        let (store, vault) = (Store::memory_db().unwrap(), cx::MemSecrets::default());
+        let got = import(
+            &store,
+            &vault,
+            Source::Cursor,
+            &path,
+            &env,
+            &["evil".into()],
+            &[],
+        );
+        let got = got.unwrap();
+        assert!(got.added.is_empty() && got.skipped[0].reason.contains("Nova keeps its sign-in"));
+        assert!(store.connectors().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_missing_or_broken_file_says_so_without_quoting_it() {
+        let env = env_of(&[]);
+        let none = scan(Source::Cursor, &fixture("not-there.json"), &env, &[]);
+        assert!(!none.found && none.error.is_none() && none.servers.is_empty());
+        let bad = parse_codex(
+            &format!("[mcp_servers.x]\ncommand = \"npx\nenv = {{ T = \"{TOKEN}\" }}"),
+            &env,
+        );
+        let err = bad.err().unwrap();
+        assert_eq!(err, "It is not valid TOML.");
+        assert!(!err.contains(TOKEN));
+    }
+
+    #[test]
+    fn variables_are_filled_from_the_environment_or_left_in_it() {
+        let env = env_of(&[("A", "1"), ("EMPTY", "")]);
+        assert_eq!(resolve("plain", &env), (Some("plain".into()), None));
+        assert_eq!(resolve("${A}", &env), (Some("1".into()), Some("A".into())));
+        assert_eq!(resolve("$A", &env), (Some("1".into()), Some("A".into())));
+        assert_eq!(
+            resolve("Bearer ${env:A}!", &env),
+            (Some("Bearer 1!".into()), Some("A".into()))
+        );
+        assert_eq!(
+            resolve("${B:-dflt}", &env),
+            (Some("dflt".into()), Some("B".into()))
+        );
+        assert_eq!(resolve("x ${B} y", &env), (None, Some("B".into())));
+        assert_eq!(
+            resolve("${not a var}", &env),
+            (Some("${not a var}".into()), None)
+        );
+        assert_eq!(resolve("$5", &env), (Some("$5".into()), None));
+    }
+
+    /// The scan the UI receives carries names only: the planted token is in the fixture (positive control) and in no
+    /// serialized scan or import result.
+    #[test]
+    fn a_secret_value_never_leaves_a_scan_or_an_import() {
+        let env = env_of(&[]);
+        let text = std::fs::read_to_string(fixture("claude.json")).unwrap();
+        assert!(
+            text.contains(TOKEN),
+            "control: the fixture plants the token"
+        );
+        let s = scan(Source::Claude, &fixture("claude.json"), &env, &[]);
+        assert!(!crate::json_to_string(&s).unwrap().contains(TOKEN));
+        assert!(!format!("{s:?}").contains(TOKEN));
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &fixture("claude.json"),
+            &env,
+            &["github".into()],
+            &[],
+        )
+        .unwrap();
+        assert!(!crate::json_to_string(&got).unwrap().contains(TOKEN));
+        assert!(!format!("{got:?}").contains(TOKEN));
+        // The value went to the credential store, under the new connector's id.
+        assert_eq!(
+            cx::Secrets::get(&vault, &got.added[0].id, "GITHUB_PERSONAL_ACCESS_TOKEN")
+                .unwrap()
+                .as_deref(),
+            Some(TOKEN)
+        );
+    }
+
+    #[test]
+    fn an_import_adds_the_chosen_servers_for_the_chosen_agents_and_says_what_it_left() {
+        let env = env_of(&[("LINEAR_KEY", "lin_from_env")]);
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let path = fixture("claude.json");
+        let names: Vec<String> = ["github", "linear", "old-sse", "gone"]
+            .map(String::from)
+            .to_vec();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &names,
+            &["claude".into(), "codex".into()],
+        )
+        .unwrap();
+        let added: Vec<(&str, bool, bool, bool)> = got
+            .added
+            .iter()
+            .map(|c| {
+                (
+                    c.name.as_str(),
+                    c.providers.get("claude") == Some(&true),
+                    c.providers.get("codex") == Some(&true),
+                    c.providers.contains_key("gemini"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            added,
+            [("github", true, true, false), ("linear", true, true, false)]
+        );
+        assert_eq!(
+            got.skipped,
+            [
+                Skipped {
+                    name: "old-sse".into(),
+                    reason: "An SSE server: Nova runs commands and HTTP servers.".into()
+                },
+                Skipped {
+                    name: "gone".into(),
+                    reason: "It is not in the file any more.".into()
+                },
+            ]
+        );
+        assert_eq!(
+            cx::Secrets::get(&vault, &got.added[1].id, "Authorization")
+                .unwrap()
+                .as_deref(),
+            Some("Bearer lin_from_env")
+        );
+        // A second import of the same server is refused by name, and the first is untouched.
+        let again = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &["github".into()],
+            &[],
+        )
+        .unwrap();
+        assert!(again.added.is_empty());
+        assert_eq!(again.skipped[0].reason, "Already in your connectors.");
+        // The scan now marks it too.
+        let s = scan(Source::Claude, &path, &env, &store.connectors().unwrap());
+        assert_eq!(
+            s.servers[0].skip.as_deref(),
+            Some("Already in your connectors.")
+        );
+        // The person's file is read, never written.
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            std::fs::read_to_string(fixture("claude.json")).unwrap()
+        );
+    }
+
+    #[test]
+    fn each_cli_keeps_its_file_where_the_cli_does() {
+        let home = Path::new("/h");
+        assert_eq!(
+            Source::Claude.path(home, None),
+            Path::new("/h/.claude.json")
+        );
+        assert_eq!(
+            Source::Codex.path(home, None),
+            Path::new("/h/.codex/config.toml")
+        );
+        assert_eq!(
+            Source::Codex.path(home, Some(Path::new("/c"))),
+            Path::new("/c/config.toml")
+        );
+        assert_eq!(
+            Source::Cursor.path(home, None),
+            Path::new("/h/.cursor/mcp.json")
+        );
+        assert_eq!(SOURCES.map(|s| Source::from_id(s.id())), SOURCES.map(Some));
+    }
+}

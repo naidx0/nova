@@ -1,0 +1,62 @@
+//! The General page's Permissions row on the person's data: the one source is `agent-settings.json` (what the
+//! approval hub seeds from at boot, what new chats and the "+" menu read through `turn::mode`), never the
+//! app-settings table it used to write. Its own test binary: `SEQUENCE_DATA` is process-wide.
+
+use gpui::TestAppContext;
+use nova_data::sequence_core::approval::Mode;
+use nova_data::Api;
+use nova_scenes::chat::turn;
+use nova_scenes::pages::settings::data::{Val, MAIN};
+use nova_scenes::pages::settings::state;
+use std::sync::Arc;
+
+/// A throwaway back end whose data folder IS the process's `SEQUENCE_DATA` (`testing::isolate`), so
+/// `agent_settings_set`'s `settings_path` is the folder the engine reads; peers on an in-memory network and key,
+/// never the OS credential store.
+fn boot_isolated(cx: &mut TestAppContext) -> (Arc<Api>, std::path::PathBuf) {
+    cx.executor().allow_parking();
+    let data = nova_data::testing::isolate();
+    let root = nova_data::testing::TestDir::new(format!("perm-settings-{}", std::process::id()));
+    let paths = nova_data::Paths { store: root.join("app"), data: data.clone(), home: root.join("home"), tauri_id: None };
+    let peers = nova_data::testing::mem_peers(&Default::default(), Arc::default(), Arc::default());
+    let booted = nova_data::boot_with(paths, Some(Box::new(Vec::new)), peers, false).unwrap();
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_data::install(booted, cx);
+    });
+    (cx.update(|cx| nova_data::api(cx).unwrap()), data.join("agent-settings.json"))
+}
+
+/// Changing Permissions in Settings writes the mode runs use: the file `turn::mode` reads, the hub's live default,
+/// and the row itself on a reload.
+#[gpui::test]
+fn the_permission_row_saves_the_mode_runs_start_with(cx: &mut TestAppContext) {
+    let (api, file) = boot_isolated(cx);
+
+    let refused = cx.update(|cx| state::save(MAIN, "permission", Val::Text("Ask first".into()), cx));
+    assert_eq!(refused, None, "the row's save is not refused");
+
+    // The file every run decides by holds the new mode.
+    let saved = std::fs::read_to_string(&file).unwrap_or_default();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&saved).unwrap_or_default()["permission"], "ask", "{saved}");
+    // What a new chat and the "+" menu read, and the approval hub's live default.
+    assert_eq!(cx.update(|cx| turn::mode(cx)), Mode::Ask);
+    assert_eq!(api.hub.mode(), Mode::Ask);
+    // The page's own reread shows the saved mode, not a stale app-settings value.
+    let shown = cx.update(|cx| state::ui(cx).store.app("permission").text().to_string());
+    assert_eq!(shown, "Ask first");
+}
+
+/// Round-3 council: the mode is global, so a workspace cannot set it. A workspace-scoped save is refused and Main's
+/// mode (the file, the hub) stays as it was; only Main changes it.
+#[gpui::test]
+fn a_workspace_cannot_change_the_global_permission(cx: &mut TestAppContext) {
+    let (api, file) = boot_isolated(cx);
+    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Ask first".into()), cx)), None);
+
+    let refused = cx.update(|cx| state::save("client-work", "permission", Val::Text("Full access".into()), cx));
+    assert!(refused.is_some(), "a workspace's Permissions save is refused");
+    let saved = std::fs::read_to_string(&file).unwrap_or_default();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&saved).unwrap_or_default()["permission"], "ask", "{saved}");
+    assert_eq!(api.hub.mode(), Mode::Ask, "the hub keeps Main's mode");
+}

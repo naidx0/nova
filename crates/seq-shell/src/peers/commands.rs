@@ -1,0 +1,2340 @@
+//! The Tauri side of peer chats: the commands (docs/CORE-API.md, "Peer chats (v-next)", "Friends, codes,
+//! invitations and profiles", "Direct connections"), the `peer://` and `peers://` events, the pump thread, peer runs
+//! through the app's own run path, and the read-only git work. Without the `peers` feature (or when the key or the
+//! store cannot be opened) every command answers "not connected yet: <why>", which the UI shows as such.
+use super::machine::{Machine, PeersSettings, Redeemed, RelaysSetting, RunRequest};
+use super::ops::NOT_CONNECTED;
+use crate::{Api, R};
+use seq_peer::id::KeyId;
+use seq_peer::prompt::RunSettings;
+use seq_peer::read::{
+    ReadRefused, ReadReply, ReadRow, ReadScope, ReadWant, MAX_READ_ITEMS, MAX_READ_ROW_BYTES,
+};
+use seq_peer::roster::MemberOp;
+use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
+use seq_peer::transport::Wake;
+use seq_peer::workspace::FetchConfig;
+use sequence_core::approval::Mode;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The machine's peer state, or why there is none.
+pub struct PeersApp {
+    m: Mutex<Option<Machine>>,
+    why: String,
+    wake: Wake,
+}
+
+pub type Peers = Arc<PeersApp>;
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+impl PeersApp {
+    pub fn off(why: &str) -> PeersApp {
+        PeersApp {
+            m: Mutex::new(None),
+            why: why.into(),
+            wake: Wake::new(),
+        }
+    }
+
+    pub fn on(m: Machine) -> PeersApp {
+        PeersApp {
+            m: Mutex::new(Some(m)),
+            why: String::new(),
+            wake: Wake::new(),
+        }
+    }
+
+    pub fn with<T>(&self, f: impl FnOnce(&mut Machine) -> R<T>) -> R<T> {
+        let result = self.with_quiet(f);
+        self.wake.notify();
+        result
+    }
+
+    /// Without waking the pump (its own thread and the device sync use it).
+    pub(crate) fn with_quiet<T>(&self, f: impl FnOnce(&mut Machine) -> R<T>) -> R<T> {
+        let mut g = self.m.lock().unwrap_or_else(|e| e.into_inner());
+        match g.as_mut() {
+            Some(m) => f(m),
+            None => Err(format!("{NOT_CONNECTED}: {}", self.why)),
+        }
+    }
+
+    fn pump_wake(&self) -> (Wake, u64) {
+        (self.wake.clone(), self.wake.generation())
+    }
+
+    /// What wakes the pump and the device sync: a command here, or the network (bridged).
+    pub fn wake(&self) -> Wake {
+        self.wake.clone()
+    }
+
+    pub fn running(&self) -> bool {
+        self.m.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// The app exits: the network closes (and the router's port mapping with it).
+    pub fn shutdown(&self) {
+        let _ = self.with(|m| {
+            m.shutdown();
+            Ok(())
+        });
+    }
+}
+
+/// Open this machine's peer state (`<data dir>/peers`), its key from the OS credential store (`seq-vault`), and start
+/// the network (iroh with the person's settings). Any failure leaves peer chats off with the reason.
+pub fn start(name: &str, home: Option<std::path::PathBuf>) -> PeersApp {
+    start_in(&crate::live::data_dir().join("peers"), name, home)
+}
+
+/// [`start`] on the peer state in `dir` (the native app starts it there on first need, not at launch).
+pub fn start_in(dir: &std::path::Path, name: &str, home: Option<std::path::PathBuf>) -> PeersApp {
+    #[cfg(feature = "peers")]
+    {
+        let factory: super::machine::NetFactory = Box::new(|id, s| {
+            Ok(Box::new(super::iroh_net::IrohNet::start(id, s)?) as Box<dyn super::net::Net>)
+        });
+        let app = start_with(dir, &super::vault::OsVault, factory, name, home);
+        // The person's own mailbox and their friends' (deploy/mailbox): reached only once an address is set.
+        match super::mailbox_net::MailboxNet::start() {
+            Ok(net) => {
+                let _ = app.with(|m| {
+                    m.set_mailboxes(Box::new(net));
+                    Ok(())
+                });
+            }
+            Err(e) => eprintln!("no mailbox client: {e}"),
+        }
+        app
+    }
+    #[cfg(not(feature = "peers"))]
+    {
+        let _ = (dir, name, home);
+        PeersApp::off("this build has no peer network")
+    }
+}
+
+/// [`start_in`] with the key vault and the network given (tests: in memory, never the OS store or the internet).
+pub fn start_with(
+    dir: &std::path::Path,
+    vault: &dyn seq_peer::id::KeyVault,
+    factory: super::machine::NetFactory,
+    name: &str,
+    home: Option<std::path::PathBuf>,
+) -> PeersApp {
+    match Machine::open(dir, vault, name, factory, now_ms()) {
+        Ok(mut m) => {
+            m.set_runner(true);
+            // A link's chat offers the agent CLIs this computer has (17d).
+            m.set_device_agents(
+                ["claude", "codex", "gemini", "opencode", "cursor"]
+                    .iter()
+                    .filter(|a| crate::live::program_for(a).is_some())
+                    .map(|a| (a.to_string(), a.to_string(), a.to_string()))
+                    .collect(),
+            );
+            m.set_home(home);
+            m.set_attachments(Some(crate::live::data_dir().join("attachments")));
+            m.set_device_frames(Some(crate::computer::frames_dir(&crate::live::data_dir())));
+            PeersApp::on(m)
+        }
+        Err(e) => PeersApp::off(&e),
+    }
+}
+
+/// Pump on transport or command notifications, bounded by the machine's next timer.
+pub fn spawn_pump(live: Arc<crate::live::Live>, peers: Peers) {
+    if !peers.running() {
+        return;
+    }
+    // Delivered person-to-person chat messages notify through the same store the notification center reads; a
+    // store that cannot be reached means no row is written (fail closed), never a stuck pump.
+    {
+        let store = live.store.clone();
+        let _ = peers.with(|m| {
+            m.set_notify_sink(Box::new(move |n| {
+                let _ = store.lock().map(|s| {
+                    s.notify_peer_message(&n.chat_id, n.host_seq, &n.title, &n.sender, &n.text)
+                });
+            }));
+            Ok(())
+        });
+    }
+    if let Ok(Some(network_wake)) = peers.with_quiet(|m| Ok(m.transport_wake())) {
+        let app_wake = peers.wake.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("peer-wake-bridge".into())
+            .spawn(move || {
+                let mut observed = network_wake.generation();
+                // Cover traffic that arrived after the pump's last pass but before this bridge started.
+                app_wake.notify();
+                loop {
+                    network_wake.wait(observed, None);
+                    observed = network_wake.generation();
+                    app_wake.notify();
+                }
+            })
+        {
+            // The main pump still has its two-second safety timeout if the bridge cannot start.
+            eprintln!("could not start peer wake bridge: {error}");
+        }
+    }
+    let mut seen = std::collections::HashMap::new();
+    std::thread::Builder::new()
+        .name("peer-pump".into())
+        .spawn(move || loop {
+            let (wake, observed) = peers.pump_wake();
+            let now = now_ms();
+            let Ok((events, runs, git, answers, deadline, links)) = peers.with_quiet(|m| {
+                m.pump(now)?;
+                Ok((
+                    m.take_events(),
+                    m.take_runs(),
+                    m.git_due(now),
+                    m.take_device_answers(),
+                    m.next_deadline(now),
+                    m.net.peers(),
+                ))
+            }) else {
+                wake.wait(observed, Some(Duration::from_secs(2)));
+                continue;
+            };
+            // A live peer link is contact too: the person whose contact card carries its key is seen now.
+            let due: Vec<KeyId> = links
+                .iter()
+                .map(|l| l.key)
+                .filter(|k| seen_due(&mut seen, *k, now))
+                .collect();
+            if !due.is_empty() {
+                if let Ok(store) = live.store.lock() {
+                    for k in &due {
+                        let _ = store.note_contact_key(&k.to_hex());
+                    }
+                }
+            }
+            for (name, payload) in events {
+                if name == "peer://team_note" {
+                    // A note the chat's host ordered: materialize it into the shared brain (S10). Deduped by
+                    // uid; a replayed log entry writes nothing twice.
+                    let chat = payload["chat_id"].as_str().unwrap_or_default();
+                    if let Ok(store) = live.store.lock() {
+                        let _ = store.mem_team_note(
+                            chat,
+                            payload["uid"].as_str().unwrap_or_default(),
+                            payload["by"].as_str().unwrap_or_default(),
+                            payload["topic"].as_str().unwrap_or_default(),
+                            payload["text"].as_str().unwrap_or_default(),
+                            now,
+                        );
+                    }
+                }
+                if name == "peer://doc_update" {
+                    // A shared doc's edit the chat's host ordered: merge it (#1677). A replay merges to the same doc.
+                    use base64::Engine;
+                    let update = base64::engine::general_purpose::STANDARD
+                        .decode(payload["update"].as_str().unwrap_or_default())
+                        .unwrap_or_default();
+                    if let Ok(store) = live.store.lock() {
+                        let _ = crate::docs::apply(
+                            &store,
+                            payload["uid"].as_str().unwrap_or_default(),
+                            payload["chat_id"].as_str().unwrap_or_default(),
+                            payload["title"].as_str().unwrap_or_default(),
+                            &update,
+                            now,
+                        );
+                    }
+                }
+                if name == "peer://doc_sync" {
+                    // A member of a chat this machine hosts lacks its doc edits: the chat's docs go out whole below.
+                    if let Ok(store) = live.store.lock() {
+                        let _ = crate::docs::resend_chat(
+                            &store,
+                            payload["chat_id"].as_str().unwrap_or_default(),
+                        );
+                    }
+                }
+                if name == "peer://message" {
+                    // Share-thread S3: a member's line in a shared thread's chat is kept in the thread itself, so
+                    // the owner reads it where they work; the open thread draws it at once.
+                    let (chat, from) = (
+                        payload["chat_id"].as_str().unwrap_or_default(),
+                        payload["from"].as_str().unwrap_or_default(),
+                    );
+                    let author = peers
+                        .with_quiet(|m| Ok(m.shared_line_author(chat, from)))
+                        .ok()
+                        .flatten();
+                    if let (Some(who), Some(seq)) = (author, payload["host_seq"].as_u64()) {
+                        let text = payload["text"].as_str().unwrap_or_default();
+                        let kept = live
+                            .store
+                            .lock()
+                            .ok()
+                            .and_then(|s| keep_shared_line(&s, chat, seq, from, &who, text));
+                        if let Some((thread, before, id)) = kept {
+                            live.thread_tools_changed(thread, before, id);
+                        }
+                    }
+                }
+                if name == "peers://device_line" {
+                    let kept = live
+                        .store
+                        .lock()
+                        .ok()
+                        .and_then(|s| keep_device_line(&s, &payload));
+                    if let Some((thread, before, id)) = kept {
+                        live.thread_tools_changed(thread, before, id);
+                    }
+                }
+                if let Some(payload) = on_device_event(&live, &peers, &name, &payload) {
+                    let _ = live.events.send(&name, payload);
+                }
+            }
+            // Shared docs edited while their chat was not live go out whole once it is (#1677).
+            let unsent = live
+                .store
+                .lock()
+                .ok()
+                .and_then(|s| s.docs_unsent().ok())
+                .unwrap_or_default();
+            for d in unsent {
+                let Ok(update) = live
+                    .store
+                    .lock()
+                    .map_err(|e| e.to_string())
+                    .and_then(|s| crate::docs::full_update(&s, &d.uid))
+                else {
+                    continue;
+                };
+                if peers
+                    .with_quiet(|m| m.doc_update(&d.chat, &d.uid, &d.title, &update, now))
+                    .is_ok()
+                {
+                    if let Ok(s) = live.store.lock() {
+                        let _ = s.doc_unsent(&d.uid, false);
+                    }
+                }
+            }
+            // Team notes a `memory_write` queued while its chat was not live go out on the chat's session;
+            // a chat that still cannot take them keeps them for the next round.
+            if let Ok((chats, me)) =
+                peers.with_quiet(|m| Ok((m.note_chats(), m.me.person_id.clone())))
+            {
+                for chat in chats {
+                    let pending = live
+                        .store
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.mem_team_pending(&chat).ok())
+                        .unwrap_or_default();
+                    for (id, topic, text) in pending {
+                        let sent = peers
+                            .with_quiet(|m| {
+                                m.team_note(&chat, &format!("tn:{me}:{id}"), &topic, &text, now)
+                            })
+                            .is_ok();
+                        if !sent {
+                            break;
+                        }
+                        if let Ok(s) = live.store.lock() {
+                            let _ = s.mem_team_sent(id);
+                        }
+                    }
+                }
+            }
+            // A linked computer's answers to approvals of runs it started here, checked by the glue.
+            if !answers.is_empty() {
+                if let Some(app) = live.api() {
+                    for (id, allow) in answers {
+                        let d = if allow {
+                            sequence_core::approval::Decision::Allow
+                        } else {
+                            sequence_core::approval::Decision::Deny
+                        };
+                        app.hub.respond(&id, d);
+                    }
+                }
+            }
+            for r in runs {
+                start_run(&live, peers.clone(), r);
+            }
+            for (chat, dir, fetch) in git {
+                let peers = peers.clone();
+                std::thread::spawn(move || {
+                    let g = super::git::SystemGit;
+                    let fetched = fetch.then(|| {
+                        super::git::Git::run(&g, &dir, &seq_peer::workspace::FETCH_ARGS)
+                            .map(|(ok, _)| ok)
+                            .unwrap_or(false)
+                    });
+                    let state = super::git::read_status(&g, &dir).ok();
+                    let _ = peers.with(|m| {
+                        m.git_done(&chat, fetched, state, now_ms());
+                        Ok(())
+                    });
+                });
+            }
+            let fallback = Duration::from_secs(2);
+            let timeout = deadline
+                .map(|at| {
+                    Duration::from_millis(at.saturating_sub(now_ms()).max(1) as u64).min(fallback)
+                })
+                .unwrap_or(fallback);
+            wake.wait(observed, Some(timeout));
+        })
+        .ok();
+}
+
+/// What a linked computer's events mean here (17d): a run asked of it shows in its side thread and ends it; a new link
+/// from the laptop's side becomes an AI teammate.
+pub(crate) fn on_device_event(
+    live: &Arc<crate::live::Live>,
+    peers: &Peers,
+    name: &str,
+    v: &Value,
+) -> Option<Value> {
+    let Some(app) = live.api() else {
+        return (name != "peers://device_done").then(|| v.clone());
+    };
+    match name {
+        "peers://device_run" => {
+            if let (Some(live), Some(t)) = (app.live.get(), v["thread_id"].as_i64()) {
+                for ev in v["events"].as_array().into_iter().flatten() {
+                    // Do not show the child as finished until its terminal event and status commit in the core Store.
+                    if remote_event_is_nonterminal(ev) {
+                        live.remote_event(t, ev);
+                    }
+                }
+            }
+        }
+        "peers://device_done" => {
+            if let (Some(live), Some(task), Some(peer), Some(chat), Some(run), Some(message)) = (
+                app.live.get(),
+                v["task_id"].as_str(),
+                v["peer_key"].as_str(),
+                v["chat_id"].as_str(),
+                v["run"].as_str(),
+                v["message_id"].as_str(),
+            ) {
+                let outcome = typed_peer_outcome(&v["outcome"]);
+                let Some(outcome) = outcome else {
+                    let why = "The peer ended without a verified typed outcome. The prompt may still run, so this child result is unresolved.";
+                    // Resolve the current-process waiter as an explicit local failure. This never claims that the remote
+                    // work stopped or succeeded; if the Store write fails, fail_remote still releases the waiter and
+                    // leaves restart recovery to mark the durable task unknown.
+                    let _ = live.fail_remote(task, why);
+                    if let Err(e) = peers.with(|m| m.device_receipt_unconfirmed(chat, run, task)) {
+                        eprintln!("could not record unverified linked-computer result: {e}");
+                        return None;
+                    }
+                    let mut unverified = v.clone();
+                    unverified["ok"] = json!(false);
+                    unverified["authoritative"] = json!(false);
+                    unverified["unknown"] = json!(true);
+                    unverified["text"] = json!("The peer did not provide a verified terminal outcome; status remains unknown.");
+                    return Some(unverified);
+                };
+                let ok = outcome.kind == PeerOutcomeKind::Finished;
+                let authoritative = true;
+                match live.end_remote(
+                    task,
+                    peer,
+                    chat,
+                    run,
+                    message,
+                    v["thread_id"].as_i64(),
+                    &outcome,
+                    v["text"].as_str().unwrap_or_default(),
+                ) {
+                    Ok(true) => {
+                        if let Err(e) = peers.with(|m| {
+                            m.device_receipt_committed_typed(
+                                chat,
+                                run,
+                                task,
+                                ok,
+                                authoritative,
+                                Some(&outcome),
+                            )
+                        }) {
+                            eprintln!("could not acknowledge linked-computer receipt: {e}");
+                            if let Some(thread) = v["thread_id"].as_i64() {
+                                live.remote_event(thread, &json!(sequence_core::AgentEvent::Error {
+                                    message: format!("The remote result is saved, but its People status could not be saved: {e}"),
+                                }));
+                            }
+                            return None;
+                        }
+                        return Some(v.clone());
+                    }
+                    Ok(false) => {
+                        if let Err(e) =
+                            peers.with(|m| m.device_receipt_unconfirmed(chat, run, task))
+                        {
+                            eprintln!("could not record unconfirmed linked-computer result: {e}");
+                            if let Some(thread) = v["thread_id"].as_i64() {
+                                live.remote_event(
+                                    thread,
+                                    &json!(sequence_core::AgentEvent::Error {
+                                        message: format!(
+                                            "The unconfirmed result could not be saved: {e}"
+                                        ),
+                                    }),
+                                );
+                            }
+                            return None;
+                        }
+                        let mut unconfirmed = v.clone();
+                        unconfirmed["ok"] = json!(false);
+                        unconfirmed["authoritative"] = json!(false);
+                        unconfirmed["unknown"] = json!(true);
+                        unconfirmed["text"] =
+                            json!("The remote result was not attached; this task remains unknown.");
+                        return Some(unconfirmed);
+                    }
+                    Err(_) => return None,
+                }
+            }
+            return None;
+        }
+        "peer://read_want" => {
+            // A granted remote read: only this store-owning layer builds the answer; the session layer routes it
+            // back. The want itself never surfaces.
+            let want = serde_json::from_value::<ReadWant>(v["want"].clone()).ok();
+            let to = v["to"].as_str().and_then(KeyId::from_hex);
+            if let (Some(chat), Some(to), Some(want)) = (v["chat_id"].as_str(), to, want) {
+                if !peers
+                    .with(|m| Ok(m.read_may_answer(&to, &want)))
+                    .unwrap_or(false)
+                {
+                    return None;
+                }
+                let reply = answer_read(&app.store.lock().unwrap(), &live.home, &want);
+                let _ = peers.with(|m| {
+                    m.send_read_reply(chat, &to, reply, now_ms());
+                    Ok(())
+                });
+            }
+            return None;
+        }
+        "peers://device" if v["linked"] == true && v["host"] == false => {
+            let (Some(key), Some(dname)) = (v["key"].as_str(), v["name"].as_str()) else {
+                return Some(v.clone());
+            };
+            let _ = device_teammate(&app.store.lock().unwrap(), key, dname);
+        }
+        _ => {}
+    }
+    Some(v.clone())
+}
+
+fn typed_peer_outcome(value: &Value) -> Option<PeerOutcome> {
+    serde_json::from_value::<PeerOutcome>(value.clone())
+        .ok()
+        .filter(|outcome| outcome.kind != PeerOutcomeKind::Unknown)
+}
+
+fn remote_event_is_nonterminal(event: &Value) -> bool {
+    !matches!(event["type"].as_str(), Some("done" | "exit"))
+}
+
+/// The laptop's teammate for a linked computer: made once per link, its runs go to that computer.
+pub fn device_teammate(s: &sequence_core::store::Store, key: &str, name: &str) -> R<()> {
+    use sequence_core::teammates as tm;
+    let all = s.teammates().map_err(|e| e.to_string())?;
+    if all
+        .iter()
+        .any(|t| t.device.as_ref().is_some_and(|d| d.key == key))
+    {
+        return Ok(());
+    }
+    let draft = |n: &str| tm::Draft {
+        name: n.into(),
+        role: "Always-on".into(),
+        color: "#30A46C".into(),
+        agent: "claude".into(),
+        ..Default::default()
+    };
+    let mut t = tm::validate(&draft(name), None, &all)
+        .or_else(|_| tm::validate(&draft("Home"), None, &all))?;
+    t.device = Some(tm::Device {
+        key: key.into(),
+        name: name.chars().take(80).collect(),
+    });
+    s.put_teammate(&t).map_err(|e| e.to_string())
+}
+
+/// Ask a teammate on a linked computer (17d): a side thread here, the prompt into the link's chat with `mode`, the run
+/// there. Refused before anything is made when the link is gone.
+pub fn ask_device(
+    live: &Arc<crate::live::Live>,
+    parent: i64,
+    t: &sequence_core::teammates::Teammate,
+    prompt: &str,
+    mode: Mode,
+) -> R<(i64, String)> {
+    ask_device_with(live, parent, t, prompt, mode, None)
+}
+
+/// [`ask_device`] with the agent, model and effort the person picked for the turn (walk r6): that computer's agent for
+/// the picked provider runs it with that model, in that computer's own work folder.
+pub fn ask_device_with(
+    live: &Arc<crate::live::Live>,
+    parent: i64,
+    t: &sequence_core::teammates::Teammate,
+    prompt: &str,
+    mode: Mode,
+    pick: Option<&crate::peers::devices::DevicePick>,
+) -> R<(i64, String)> {
+    let d = t.device.as_ref().ok_or("that teammate runs here")?;
+    // Settings, Devices: a linked computer switched off gets no asks (T3 Code's per-environment switch); nothing is made
+    // here and nothing is sent. The link, the circle and memory sync stay.
+    if sequence_core::settings::device_off(&live.store.lock().unwrap(), &d.key) {
+        let name = if d.name.trim().is_empty() {
+            t.name.as_str()
+        } else {
+            d.name.as_str()
+        };
+        return Err(sequence_core::settings::device_off_line(name));
+    }
+    let peers: Peers = live
+        .peers
+        .get()
+        .cloned()
+        .ok_or("Peer chats are not running on this computer.")?;
+    let linked = peers.with(|m| Ok(m.is_linked(&d.key))).unwrap_or(false);
+    if !linked {
+        return Err(format!("{} is unlinked.", t.name));
+    }
+    let project = live
+        .store
+        .lock()
+        .unwrap()
+        .thread(parent)
+        .ok()
+        .flatten()
+        .and_then(|t| t.project);
+    let (tid, task) = live.open_remote(parent, t, prompt)?;
+    let sent = peers.with(|m| {
+        let sent = m.device_ask_with(
+            &d.key,
+            &t.agent,
+            prompt,
+            mode,
+            Some((tid, task.clone())),
+            project,
+            pick,
+            now_ms(),
+        )?;
+        if let (Some(peer), Some(chat), Some(run), Some(message)) = (
+            Some(d.key.as_str()), sent["chat_id"].as_str(), sent["run"].as_str(), sent["id"].as_str(),
+        ) {
+            if let Err(e) = live.bind_remote_task(&task, peer, chat, run, message) {
+                live.remote_event(tid, &json!(sequence_core::AgentEvent::Error {
+                    message: format!("The linked-computer task was queued, but its restart binding could not be saved: {e}"),
+                }));
+            }
+        }
+        Ok(sent)
+    });
+    if let Err(e) = sent {
+        let why = if e == "unlinked" {
+            format!("{} is unlinked.", t.name)
+        } else {
+            e
+        };
+        live.fail_remote(&task, &why);
+        return Err(why);
+    }
+    Ok((tid, task))
+}
+
+/// Share-thread S3: keep person `from`'s line `host_seq` of thread chat `chat` (`n<id>`) in thread `<id>`, under
+/// their name as a person member of the thread's chat. Each line once: a replayed log writes nothing twice. The
+/// thread, its last row before and the new row; None for a chat that is not a thread's, or a line already kept.
+pub fn keep_shared_line(
+    s: &sequence_core::Store,
+    chat: &str,
+    host_seq: u64,
+    from: &str,
+    name: &str,
+    text: &str,
+) -> Option<(i64, i64, i64)> {
+    use sequence_core::group::ChatMember;
+    let thread = chat.strip_prefix('n')?.parse::<i64>().ok()?;
+    s.thread(thread).ok().flatten()?;
+    let mark = format!("share:kept:{chat}");
+    let last = s
+        .kv(&mark)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<u64>().ok());
+    if text.trim().is_empty() || last.is_some_and(|l| host_seq <= l) {
+        return None;
+    }
+    let members = s.chat_members(chat).ok()?;
+    if !members.iter().any(|m| m.id == from) {
+        s.add_chat_member(chat, &ChatMember::person(from, name))
+            .ok()?;
+    }
+    let before = s.thread_max_id(thread).ok()?;
+    let id = s
+        .add_message_by(thread, "user", "text", text, Some(from))
+        .ok()?;
+    let _ = s.set_kv(&mark, &host_seq.to_string());
+    let _ = s.set_kv(&kept_key(thread, from), &id.to_string());
+    Some((thread, before, id))
+}
+
+/// A linked computer's own turn, from `peers://device_line`: its person's line (`role` user, `host_seq`) or its run's
+/// reply (`role` agent, `run`), kept in the thread here that asked it last (the side thread's parent: the thread pinned
+/// to that computer). Each once: a replayed log or stream writes nothing twice. The thread, its last row before and
+/// the new row; None with no asking thread here.
+pub fn keep_device_line(s: &sequence_core::Store, v: &Value) -> Option<(i64, i64, i64)> {
+    let chat = v["chat_id"].as_str()?;
+    let asked = s.thread(v["thread_id"].as_i64()?).ok().flatten()?;
+    let thread = asked.parent_id.unwrap_or(asked.id);
+    let text = v["text"].as_str().unwrap_or_default().trim();
+    let (role, mark, value) = match v["role"].as_str()? {
+        "user" => {
+            let seq = v["host_seq"].as_u64()?;
+            let mark = format!("device:kept:{chat}");
+            let last = s
+                .kv(&mark)
+                .ok()
+                .flatten()
+                .and_then(|l| l.parse::<u64>().ok());
+            if last.is_some_and(|l| seq <= l) {
+                return None;
+            }
+            ("user", mark, seq.to_string())
+        }
+        "agent" => {
+            let mark = format!("device:reply:{chat}:{}", v["run"].as_str()?);
+            if s.kv(&mark).ok().flatten().is_some() {
+                return None;
+            }
+            ("agent", mark, "1".to_string())
+        }
+        _ => return None,
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let before = s.thread_max_id(thread).ok()?;
+    let id = s.add_message(thread, role, "text", text).ok()?;
+    let _ = s.set_kv(&mark, &value);
+    Some((thread, before, id))
+}
+
+fn kept_key(thread: i64, from: &str) -> String {
+    format!("share:line:{thread}:{from}")
+}
+
+/// The line `who` last said in shared thread `thread`, once: a guest's prompt that runs in the thread is that line,
+/// so the turn binds it instead of storing the prompt a second time.
+pub(crate) fn take_kept_line(s: &sequence_core::Store, thread: i64, who: &str) -> Option<i64> {
+    let key = kept_key(thread, who);
+    let id = s.kv(&key).ok().flatten()?.parse().ok()?;
+    let _ = s.delete_kv(&key);
+    Some(id)
+}
+
+/// The owner's own thread, when a guest's prompt comes in its chat (`n<id>`): the guest's turn runs there, as the
+/// owner's, whichever agent or Pilot it calls, so everyone reads one conversation (T3 Code's guests) and any ask is the
+/// owner's normal approval card in that thread (review 15: a guest's Pilot asked on a member thread nobody opens). A
+/// member thread or a chat that is not a thread keeps its own member thread.
+pub(crate) fn guest_thread(s: &sequence_core::Store, chat: &str) -> Option<i64> {
+    let id = chat.strip_prefix('n')?.parse::<i64>().ok()?;
+    let t = s.thread(id).ok().flatten()?;
+    (t.kind != "member").then_some(id)
+}
+
+/// The peer chats and the chat the owner's own turn in `thread_id` streams to ([`Machine::tap_chat`]): the thread is
+/// shared.
+pub(crate) fn shared_chat(app: &Api, thread_id: i64) -> Option<(Peers, String)> {
+    let peers = app.peers().ok().filter(|p| p.running())?;
+    let chat = peers.with_quiet(|m| Ok(m.tap_chat(thread_id))).ok()??;
+    Some((peers, chat))
+}
+
+/// Share-thread S2 (plan 4.1): one run at a time in a shared chat's folder, so two agents never write it at once.
+/// A peer's run and the owner's own turn on a shared thread both take the folder's turn and hold it until the run
+/// ends (the guard is dropped then, or when the run never starts). Runs in different folders do not wait on each
+/// other.
+pub(crate) async fn folder_turn(folder: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    static TURNS: std::sync::LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let key = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let turn = TURNS.lock().unwrap().entry(key).or_default().clone();
+    turn.lock_owned().await
+}
+
+/// Share-thread S2 (plan 4.2): the owner's own turn on a thread this computer hosts as a chat (`n<id>`) is copied
+/// into the chat's stream as it runs, so members watch it live. The turn runs exactly as before: the tap only copies
+/// events. The chat's run opens at the turn's first event (a turn that never emits shows members nothing), and a
+/// thread that is not shared, or peer chats that are not running, leave `emit` as it is.
+pub(crate) fn share_tap(
+    app: &Api,
+    thread_id: i64,
+    agent: &str,
+    turn: &str,
+    prompt: &str,
+    emit: crate::Emit,
+) -> crate::Emit {
+    let Some((peers, chat)) = shared_chat(app, thread_id) else {
+        return emit;
+    };
+    let protection = app.live.get().map(|live| live.account_protection(agent));
+    let (agent, turn, prompt) = (agent.to_string(), turn.to_string(), prompt.to_string());
+    // None until the first event; then the chat's run id, or None for a turn the chat cannot carry.
+    let run = Arc::new(Mutex::new(None::<Option<String>>));
+    Arc::new(move |ev| {
+        let mut opened = run.lock().unwrap();
+        if opened.is_none() {
+            let started = peers
+                .with(|m| {
+                    let started = m.own_run_started(&chat, &agent, &turn, &prompt, now_ms());
+                    if let (Some(id), Some((paths, ids))) = (&started, &protection) {
+                        m.protect_run_accounts(&chat, id, paths, ids);
+                    }
+                    Ok(started)
+                })
+                .ok()
+                .flatten();
+            *opened = Some(started);
+        }
+        if let Some(Some(id)) = opened.as_ref() {
+            let copy = ev.clone();
+            let _ = peers.with(|m| {
+                m.run_event(&chat, id, copy, now_ms());
+                Ok(())
+            });
+        }
+        drop(opened);
+        emit(ev)
+    })
+}
+
+/// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
+/// with this person's settings for it; its events go back to the chat through the glue.
+fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
+    let router = sequence_core::router::load(&crate::agents::settings_path());
+    let plan = match super::runner::plan(&req, &router) {
+        Ok(p) => p,
+        Err(why) => {
+            let _ = peers.with(|m| {
+                m.run_failed(&req.chat_id, &req.run, &why, now_ms());
+                Ok(())
+            });
+            return;
+        }
+    };
+    let live = live.clone();
+    crate::rt::spawn(async move {
+        let (chat, run, agent) = (
+            req.chat_id.clone(),
+            req.run.clone(),
+            req.prompt.agent.clone(),
+        );
+        let asked = req.prompt.from.clone();
+        let Some(app) = live.api() else {
+            let _ = peers.with(|m| {
+                m.run_failed(&chat, &run, "the app is still starting", now_ms());
+                Ok(())
+            });
+            return;
+        };
+        let guest = app.store.lock().ok().and_then(|s| guest_thread(&s, &chat));
+        let thread = match peers.with(|m| Ok(m.thread_for(&chat, &agent))) {
+            _ if guest.is_some() => guest,
+            Ok(Some(t)) => Some(t),
+            _ => {
+                let title = peers
+                    .with(|m| Ok(m.chat_meta_title(&chat)))
+                    .unwrap_or_default();
+                let folder = plan.folder.to_string_lossy().into_owned();
+                let made = app.store.lock().unwrap().create_thread_as(
+                    &format!("{title} (peer chat)"),
+                    &plan.provider,
+                    None,
+                    "member",
+                    Some(&folder),
+                );
+                match made {
+                    Ok(t) => {
+                        let _ = peers.with(|m| m.set_thread_for(&chat, &agent, t));
+                        Some(t)
+                    }
+                    Err(_) => None,
+                }
+            }
+        };
+        let Some(thread_id) = thread else {
+            let _ = peers.with(|m| {
+                m.run_failed(&chat, &run, "no thread for the run", now_ms());
+                Ok(())
+            });
+            return;
+        };
+        let (account_paths, account_ids) = live.account_protection(&plan.provider);
+        let _ = peers.with(|m| {
+            m.protect_run_accounts(&chat, &run, &account_paths, &account_ids);
+            Ok(())
+        });
+        // One run at a time in a shared thread's folder (share-thread S2): this one waits for any run or owner's turn
+        // there. Other peer chats keep running side by side as before.
+        let thread_chat = chat
+            .strip_prefix('n')
+            .is_some_and(|id| id.parse::<i64>().is_ok());
+        let held = match thread_chat {
+            true => Some(folder_turn(&plan.folder).await),
+            false => None,
+        };
+        // The Device seat is only for a prompt the link's own key sent into its chat: every other peer prompt
+        // (a friend's, a teammate's, a group chat's) keeps the Peer seat.
+        let device = peers
+            .with_quiet(|m| Ok(m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)))
+            .unwrap_or(false);
+        let turn = crate::Turn {
+            thread_id,
+            prompt: plan.prompt.clone(),
+            agent: plan.provider.clone(),
+            mode: plan.mode,
+            model: plan.model.clone(),
+            effort: plan.effort.clone(),
+            project: Some(plan.folder.to_string_lossy().into_owned()),
+            unattended: false,
+            role: None,
+            peer: true,
+            device,
+            teammate: plan.teammate.clone(),
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        let _ = live.events.send(
+            "peer://run",
+            json!({ "chat_id": chat, "run": run, "agent": agent, "thread_id": thread_id, "state": "started" }),
+        );
+        let (p1, c1, r1) = (peers.clone(), chat.clone(), run.clone());
+        let h1 = live.events.clone();
+        let pending_exit = Arc::new(Mutex::new(None::<sequence_core::AgentEvent>));
+        let saw_error = Arc::new(Mutex::new(false));
+        let saw_done = Arc::new(Mutex::new(false));
+        let event_exit = pending_exit.clone();
+        let event_error = saw_error.clone();
+        let event_done = saw_done.clone();
+        let emit: crate::Emit = Arc::new(move |ev| {
+            if matches!(ev, sequence_core::AgentEvent::Exit { .. }) {
+                // Preserve the host's local thread event stream. The network copy is buffered separately until the
+                // driver outcome below authoritatively says whether this ask finished, failed, hit a limit or stopped.
+                let _ = h1.send(
+                    "thread://event",
+                    json!({ "thread_id": thread_id, "event": &ev }),
+                );
+                *event_exit.lock().unwrap() = Some(ev);
+                return true;
+            }
+            if matches!(ev, sequence_core::AgentEvent::Done { .. }) {
+                *event_done.lock().unwrap() = true;
+            }
+            if matches!(ev, sequence_core::AgentEvent::Error { .. }) {
+                *event_error.lock().unwrap() = true;
+            }
+            // A device run's screen card names a frame under this computer's data folder, which the asker does
+            // not have (540): offer it as a blob of the link's chat first, so the streamed card's hash is one the
+            // asker can pull.
+            let hash = match &ev {
+                sequence_core::AgentEvent::Widget { kind, data } if kind == "screen" => p1
+                    .with(|m| Ok(m.offer_screen_frame(&c1, &r1, data, now_ms())))
+                    .ok()
+                    .flatten(),
+                _ => None,
+            };
+            let ev = match (ev, hash) {
+                (sequence_core::AgentEvent::Widget { kind, mut data }, Some(hash)) => {
+                    data["hash"] = json!(hash);
+                    sequence_core::AgentEvent::Widget { kind, data }
+                }
+                (ev, _) => ev,
+            };
+            let _ = h1.send(
+                "thread://event",
+                json!({ "thread_id": thread_id, "event": &ev }),
+            );
+            let _ = p1.with(|m| {
+                m.run_event(&c1, &r1, ev, now_ms());
+                Ok(())
+            });
+            true
+        });
+        let (p2, c2, r2) = (peers.clone(), chat.clone(), run.clone());
+        let (store, a2, folder) = (app.store.clone(), agent.clone(), plan.folder.clone());
+        let end: Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send> =
+            Box::new(move |outcome| {
+                let (peer_outcome, events) = peer_terminal_events(
+                    outcome,
+                    pending_exit.lock().unwrap().take(),
+                    *saw_error.lock().unwrap(),
+                    *saw_done.lock().unwrap(),
+                );
+                for ev in events {
+                    let _ = p2.with(|m| {
+                        m.set_run_outcome(&c2, &r2, peer_outcome.clone());
+                        m.run_event(&c2, &r2, ev, now_ms());
+                        Ok(())
+                    });
+                }
+                // The person who asked keeps what the run did, under this machine's signature.
+                if let Some(receipt) = run_receipt_for_peers(&store, thread_id, &folder) {
+                    let kind = peer_outcome.kind;
+                    let _ = p2.with(|m| m.post_run_receipt(&c2, &r2, &a2, kind, receipt, now_ms()));
+                }
+                drop(held);
+            });
+        if let Err(why) = crate::start_turn_by(&app, turn, &asked, emit, Some(end)).await {
+            let _ = peers.with(|m| {
+                m.run_failed(&chat, &run, &why, now_ms());
+                Ok(())
+            });
+        }
+    });
+}
+
+/// What the run that just ended on `thread` did, as the chat may read it: its own records only (from its prompt
+/// on), and a written file named inside the project `folder` or not at all, never by a path of this computer.
+fn run_receipt_for_peers(
+    store: &Mutex<sequence_core::Store>,
+    thread: i64,
+    folder: &Path,
+) -> Option<sequence_core::receipt::Receipt> {
+    use sequence_core::runlog::{Kind, RunLog};
+    let root = store.lock().ok()?.runlog_root()?.to_path_buf();
+    let records = RunLog::at(root).read(thread, 1, None).ok()?;
+    let from = records.iter().rposition(|r| r.kind == Kind::User)?;
+    let mut receipt = sequence_core::receipt::from_records(&records[from..]);
+    let real = std::fs::canonicalize(folder).ok();
+    for f in &mut receipt.files_written {
+        let p = Path::new(f.as_str());
+        let inside = [Some(folder), real.as_deref()]
+            .into_iter()
+            .flatten()
+            .find_map(|root| p.strip_prefix(root).ok())
+            .or_else(|| (p.is_relative() && !f.contains("..")).then_some(p));
+        *f = match inside {
+            Some(rel) => rel.to_string_lossy().replace('\\', "/"),
+            None => "outside the project".into(),
+        };
+    }
+    receipt.files_written.dedup();
+    receipt.files_written.truncate(200);
+    Some(receipt)
+}
+
+fn peer_terminal_events(
+    outcome: Option<seq_providers::failover::Outcome>,
+    pending_exit: Option<sequence_core::AgentEvent>,
+    saw_error: bool,
+    saw_done: bool,
+) -> (PeerOutcome, Vec<sequence_core::AgentEvent>) {
+    use sequence_core::AgentEvent;
+    let fallback_finished = outcome.is_none()
+        && saw_done
+        && !saw_error
+        && matches!(
+            pending_exit.as_ref(),
+            Some(AgentEvent::Exit {
+                code: Some(0),
+                termination: None,
+                ..
+            })
+        );
+    let outcome = if fallback_finished {
+        Some(seq_providers::failover::Outcome::Finished)
+    } else {
+        outcome
+    };
+    let (kind, reason) = match outcome {
+        Some(seq_providers::failover::Outcome::Finished) if !saw_error => {
+            (PeerOutcomeKind::Finished, None)
+        }
+        Some(seq_providers::failover::Outcome::Finished) => (
+            PeerOutcomeKind::Failed,
+            Some("The run reported an error before its terminal outcome.".into()),
+        ),
+        Some(seq_providers::failover::Outcome::Failed(message)) => {
+            (PeerOutcomeKind::Failed, Some(message))
+        }
+        Some(seq_providers::failover::Outcome::Limit(message)) => {
+            (PeerOutcomeKind::Limited, Some(message))
+        }
+        Some(seq_providers::failover::Outcome::Stopped) => (
+            PeerOutcomeKind::Stopped,
+            Some("The run was stopped before it finished.".into()),
+        ),
+        None => (
+            PeerOutcomeKind::Unknown,
+            Some("The run ended without a verified outcome.".into()),
+        ),
+    };
+    let ok = kind == PeerOutcomeKind::Finished;
+    let stopped = kind == PeerOutcomeKind::Stopped;
+    let peer_outcome = PeerOutcome {
+        kind,
+        reason: reason.clone(),
+    };
+    let (duration_ms, stderr_tail) = match pending_exit {
+        Some(AgentEvent::Exit {
+            duration_ms,
+            stderr_tail,
+            ..
+        }) => (duration_ms, stderr_tail),
+        _ => (0, String::new()),
+    };
+    let mut events = Vec::new();
+    if !ok && !stopped && !saw_error {
+        events.push(AgentEvent::Error {
+            message: reason.unwrap_or_else(|| "The run failed without a reported reason.".into()),
+        });
+    }
+    events.push(AgentEvent::Exit {
+        code: Some(if ok || stopped { 0 } else { 1 }),
+        duration_ms,
+        stderr_tail,
+        termination: stopped.then_some(sequence_core::ExitTermination::Stopped),
+    });
+    (peer_outcome, events)
+}
+
+#[cfg(test)]
+pub fn peer_emit(
+    thread_id: i64,
+    page: impl Fn(&str, Value) + Send + Sync + 'static,
+    glue: impl Fn(sequence_core::AgentEvent) + Send + Sync + 'static,
+) -> crate::Emit {
+    Arc::new(move |ev| {
+        page(
+            "thread://event",
+            json!({ "thread_id": thread_id, "event": &ev }),
+        );
+        glue(ev);
+        true
+    })
+}
+
+/// The saved permission mode (Settings, Agents): what this person's agents run with in a chat until they change it.
+fn saved_mode() -> sequence_core::approval::Mode {
+    sequence_core::router::load(&crate::agents::settings_path()).permission
+}
+
+/// Host a group chat of this app's store on this machine if it is not hosted yet (inviting into it, or a code for
+/// it): its title and its agents from the store; prompts wait until the owner gives it a project folder here.
+fn host_if_needed(app: &Api, m: &mut Machine, chat_id: &str) -> R<()> {
+    if m.has_chat(chat_id) {
+        return Ok(());
+    }
+    let (title, agents) = {
+        let s = app.store.lock().unwrap();
+        let chat = s
+            .chats()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|c| c.id == chat_id)
+            .ok_or("no such group chat")?;
+        let agents: Vec<(String, String, String)> = s
+            .chat_members(chat_id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|c| c.kind == sequence_core::group::MemberKind::Agent)
+            .filter_map(|c| Some((c.id.clone(), c.name.clone(), c.agent.clone()?)))
+            .filter(|(id, name, p)| {
+                super::views::valid_id(id)
+                    && super::views::plain_line(name, 80)
+                    && super::views::valid_id(p)
+            })
+            .collect();
+        (chat.title, agents)
+    };
+    m.host_chat(chat_id, &title, None, &agents, saved_mode(), None, now_ms())
+        .map(|_| ())
+}
+
+type P<'a> = &'a Peers;
+
+pub fn peer_notice(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.notice()))
+}
+
+pub fn peer_acknowledge(p: P<'_>) -> R<Value> {
+    p.with(|m| m.acknowledge(now_ms()).map(|c| json!(c)))
+}
+
+pub fn create_invite(
+    app: &Api,
+    p: P<'_>,
+    kind: String,
+    into: Option<Value>,
+    auto_accept: Option<bool>,
+    expires_in_ms: Option<i64>,
+    uses: Option<u8>,
+) -> R<Value> {
+    p.with(|m| {
+        if let Some(chat) = into
+            .as_ref()
+            .filter(|v| v["into"] == "chat")
+            .and_then(|v| v["chat_id"].as_str())
+        {
+            host_if_needed(app, m, chat)?;
+        }
+        m.create_invite_for(
+            &kind,
+            into,
+            auto_accept.unwrap_or(false),
+            expires_in_ms,
+            uses.unwrap_or(1),
+            now_ms(),
+        )
+    })
+}
+
+pub fn list_invites(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.list_invites()))
+}
+
+pub fn revoke_invite(p: P<'_>, id: String) -> R<bool> {
+    p.with(|m| Ok(m.revoke_invite(&id, now_ms())))
+}
+
+/// Open a code that locked after too many wrong tries.
+pub fn unlock_invite(p: P<'_>, id: String) -> R<bool> {
+    p.with(|m| Ok(m.unlock_invite(&id, now_ms())))
+}
+
+/// A code's steps travel to its maker's machine; the answer is awaited here without holding the machine (its pump
+/// keeps running), 30 seconds at most per step.
+pub async fn redeem_invite(
+    p: P<'_>,
+    code: String,
+    join: Option<bool>,
+    person_id: Option<String>,
+    name: Option<String>,
+) -> R<Value> {
+    let _ = (person_id, name);
+    let peers: Peers = p.clone();
+    let mut step = peers.with(|m| m.redeem_start(&code, join.unwrap_or(false), now_ms()))?;
+    for _ in 0..4 {
+        match step {
+            Redeemed::Done(v) => return Ok(v),
+            Redeemed::Again(mut t) => {
+                let started = std::time::Instant::now();
+                let reply = loop {
+                    if let Some(r) = t.poll() {
+                        break r;
+                    }
+                    if started.elapsed() > Duration::from_secs(30) {
+                        break Err("the code's maker did not answer: is their app open?".into());
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                };
+                step = peers.with(|m| m.redeem_finish(t, reply, now_ms()))?;
+            }
+        }
+    }
+    Err("the code's maker did not answer".into())
+}
+
+pub fn pending_joins(p: P<'_>) -> R<Vec<Value>> {
+    p.with(|m| Ok(m.pending_joins()))
+}
+
+/// `mode`: the permission mode the chat owner gives the person let into a chat (wave 18); a friend code takes none.
+pub fn approve_join(p: P<'_>, request: String, yes: bool, mode: Option<Mode>) -> R<Value> {
+    p.with(|m| {
+        m.approve_join_as(&request, yes, mode, now_ms())
+            .map(|_| json!({ "ok": true }))
+    })
+}
+
+pub fn list_friends(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.list_friends()))
+}
+
+pub fn remove_friend(p: P<'_>, key: String) -> R<bool> {
+    p.with(|m| m.remove_friend(&key))
+}
+
+/// `mode`: the permission mode the chat owner picks for the person in the add-person flow (Auto or Skip; wave 18).
+pub fn invite_to_chat(
+    app: &Api,
+    p: P<'_>,
+    chat_id: String,
+    key: String,
+    mode: Option<Mode>,
+) -> R<Value> {
+    p.with(|m| {
+        host_if_needed(app, m, &chat_id)?;
+        m.invite_to_chat_as(&chat_id, &key, mode, now_ms())
+            .map(|_| json!({ "ok": true }))
+    })
+}
+
+/// Who is invited into a chat and not in yet (`Machine::invited`): the host's list, empty on a member's machine.
+pub fn peer_invited(p: P<'_>, chat_id: String) -> R<Vec<Value>> {
+    p.with(|m| m.invited(&chat_id, now_ms()))
+}
+
+/// Take an invitation back before it is accepted (`Machine::cancel_invite`).
+pub fn cancel_invite(p: P<'_>, chat_id: String, key: String) -> R<bool> {
+    p.with(|m| m.cancel_invite(&chat_id, &key))
+}
+
+pub fn accept_invite(p: P<'_>, chat_id: String, yes: bool, project: Option<String>) -> R<Value> {
+    p.with(|m| {
+        m.accept_invite(
+            &chat_id,
+            yes,
+            project.filter(|s| !s.is_empty()).map(Into::into),
+            now_ms(),
+        )
+    })
+}
+
+pub fn peer_invitations(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.invitations_view()))
+}
+
+pub fn request_access(p: P<'_>, chat_id: String) -> R<Value> {
+    p.with(|m| m.request_access(&chat_id, now_ms()))
+}
+
+pub fn resolve_request(
+    p: P<'_>,
+    chat_id: String,
+    request: Value,
+    accept: bool,
+    mode: Option<Mode>,
+) -> R<Value> {
+    let n = request
+        .as_u64()
+        .or_else(|| request.as_str().and_then(|s| s.parse().ok()))
+        .ok_or("not a request")?;
+    p.with(|m| m.resolve_request_as(&chat_id, n, accept, mode, now_ms()))
+}
+
+pub fn access_requests(p: P<'_>) -> R<Vec<Value>> {
+    p.with(|m| Ok(m.access_requests()))
+}
+
+pub fn set_profile(
+    p: P<'_>,
+    name: String,
+    status: String,
+    activity: Option<String>,
+    picture: Option<Value>,
+) -> R<Value> {
+    let pic = match picture.filter(|v| !v.is_null()) {
+        Some(v) => {
+            use base64::Engine as _;
+            let ct = v["content_type"]
+                .as_str()
+                .ok_or("a picture needs its type")?;
+            let data = v["data"].as_str().ok_or("a picture needs its bytes")?;
+            if data.len() > 96 * 1024 {
+                return Err("a picture is at most 64 KiB".into());
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .map_err(|_| "a picture's bytes are base64")?;
+            Some((ct.to_string(), bytes))
+        }
+        None => None,
+    };
+    p.with(|m| {
+        m.set_profile(&name, &status, activity.as_deref(), pic, now_ms())
+            .map(|x| json!(x))
+    })
+}
+
+pub fn set_status(p: P<'_>, status: String, activity: Option<String>) -> R<Value> {
+    p.with(|m| m.set_status(&status, activity.as_deref(), now_ms()))
+}
+
+pub fn peers_status(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.peers_status()))
+}
+
+pub fn peers_settings(
+    p: P<'_>,
+    relays: Option<Value>,
+    lan_discovery: Option<bool>,
+    dns_discovery: Option<bool>,
+    port_mapping: Option<bool>,
+) -> R<Value> {
+    p.with(|m| {
+        let mut s: PeersSettings = m.settings.clone();
+        if let Some(r) = relays.filter(|v| !v.is_null()) {
+            s.relays = serde_json::from_value::<RelaysSetting>(r)
+                .map_err(|_| "relays are public, off or { custom: [...] }")?;
+        }
+        if let Some(b) = lan_discovery {
+            s.lan_discovery = b;
+        }
+        if let Some(b) = dns_discovery {
+            s.dns_discovery = b;
+        }
+        if let Some(b) = port_mapping {
+            s.port_mapping = b;
+        }
+        m.set_settings(s)
+    })
+}
+
+pub fn peer_team_current(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.team_current().unwrap_or(Value::Null)))
+}
+
+pub fn team_chats(p: P<'_>) -> R<Vec<Value>> {
+    p.with(|m| Ok(m.team_chats()))
+}
+
+pub fn peer_team_op(p: P<'_>, op: Value) -> R<Value> {
+    p.with(|m| m.team_op(&op, now_ms()))
+}
+
+pub fn peer_team_create(p: P<'_>, team_id: String, name: String) -> R<Value> {
+    p.with(|m| m.team_create(&team_id, &name, now_ms()))
+}
+
+/// Host a group chat on this machine (owner), with its project folder here (it never leaves this machine).
+pub fn peer_host(
+    app: &Api,
+    p: P<'_>,
+    chat_id: String,
+    title: Option<String>,
+    project: Option<String>,
+    team_id: Option<String>,
+) -> R<Value> {
+    p.with(|m| {
+        if team_id.is_none() && title.is_none() {
+            host_if_needed(app, m, &chat_id)?;
+        } else {
+            m.host_chat(
+                &chat_id,
+                title.as_deref().unwrap_or(&chat_id),
+                None,
+                &[],
+                saved_mode(),
+                team_id.as_deref(),
+                now_ms(),
+            )?;
+        }
+        if let Some(dir) = project.filter(|s| !s.is_empty()) {
+            m.chat_settings(&chat_id, Some(Some(dir.into())), None)?;
+        }
+        m.chat_status(&chat_id)
+    })
+}
+
+pub fn peer_status(p: P<'_>, chat_id: String) -> R<Value> {
+    p.with(|m| m.chat_status(&chat_id))
+}
+
+pub fn peer_members(p: P<'_>, chat_id: String) -> R<Vec<Value>> {
+    p.with(|m| m.members(&chat_id))
+}
+
+pub fn peer_send(
+    p: P<'_>,
+    chat_id: String,
+    text: String,
+    mentions: Option<Vec<String>>,
+    kind: Option<Value>,
+) -> R<Value> {
+    p.with(|m| {
+        m.send(
+            &chat_id,
+            &text,
+            &mentions.unwrap_or_default(),
+            kind.as_ref(),
+            now_ms(),
+        )
+    })
+}
+
+/// `emoji` on (`on` true) or off the message at host log entry `target` (ticket 214): the reaction rides the
+/// chat's signed log like a message; a member's waits for the host's `peer://receipt`.
+pub fn peer_react(p: P<'_>, chat_id: String, target: u64, emoji: String, on: bool) -> R<Value> {
+    p.with(|m| m.react(&chat_id, target, &emoji, on, now_ms()))
+}
+
+pub fn peer_messages(p: P<'_>, chat_id: String, limit: Option<i64>) -> R<Vec<Value>> {
+    p.with(|m| m.messages(&chat_id, limit.unwrap_or(500)))
+}
+
+/// Search a chat's kept history (`peer_search`): the items `peer_messages` serves, best match first.
+pub fn peer_search(p: P<'_>, chat_id: String, query: String, limit: Option<i64>) -> R<Vec<Value>> {
+    p.with(|m| m.search(&chat_id, &query, limit.unwrap_or(50)))
+}
+
+/// Share one of this person's Pilots into a chat (`Machine::share_pilot`).
+pub fn peer_share_pilot(app: &Api, p: P<'_>, chat_id: String, pilot: String) -> R<Value> {
+    let t = app.store.lock().unwrap().teammate(&pilot.to_lowercase());
+    let t = t.map_err(|e| e.to_string())?.ok_or("That Pilot is gone.")?;
+    p.with(|m| m.share_pilot(&chat_id, &t, now_ms()))
+}
+
+/// A chat's task board (`Machine::board`).
+pub fn peer_board(p: P<'_>, chat_id: String) -> R<Value> {
+    p.with(|m| m.board(&chat_id))
+}
+
+/// Change a chat's task board as this person (`Machine::board_op`).
+pub fn peer_board_op(p: P<'_>, chat_id: String, op: seq_peer::board::BoardOp) -> R<Value> {
+    p.with(|m| m.board_op(&chat_id, op, now_ms()))
+}
+
+pub fn peer_member_op(p: P<'_>, chat_id: String, op: MemberOp) -> R<Value> {
+    p.with(|m| m.member_op(&chat_id, op, now_ms()))
+}
+
+/// The owner overrides one person's tier on this machine (Nov 24); `None` goes back to trusted or guest.
+pub fn peer_set_tier(p: P<'_>, key: String, tier: Option<seq_peer::Inbound>) -> R<Value> {
+    p.with(|m| m.set_tier(&key, tier))
+}
+
+/// Every tier override on this machine.
+pub fn peer_tiers(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.tiers()))
+}
+
+/// This computer's own mailbox (`Machine::mailbox_view`): `{ url, state, error, linked }`.
+pub fn peer_mailbox(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.mailbox_view()))
+}
+
+/// Turn this computer's mailbox on at `url` (a Worker of `deploy/mailbox` the person deployed), or off with `None`.
+pub fn peer_mailbox_set(p: P<'_>, url: Option<String>) -> R<Value> {
+    p.with(|m| m.set_mailbox(url.as_deref(), now_ms()))
+}
+
+/// The chat owner changes a person's permission mode from the roster (wave 18). Their next prompt runs with it.
+pub fn peer_set_mode(p: P<'_>, chat_id: String, member_id: String, mode: Mode) -> R<Value> {
+    p.with(|m| m.set_mode(&chat_id, &member_id, mode, now_ms()))
+}
+
+/// A note on the thread under an approval waiting in the chat (wave 18). Talk only: it answers nothing.
+pub fn peer_approval_note(
+    p: P<'_>,
+    chat_id: String,
+    run: String,
+    id: String,
+    text: String,
+) -> R<Value> {
+    p.with(|m| m.approval_note(&chat_id, &run, &id, &text, now_ms()))
+}
+
+/// This person's other computers (17d): each link with its name, online or not, and its chat.
+pub fn peer_devices(p: P<'_>) -> R<Value> {
+    p.with(|m| Ok(m.devices()))
+}
+
+/// A device code on this (always-on) computer: 10 minutes, always waits for this person's yes.
+pub fn peer_device_code(p: P<'_>, name: Option<String>) -> R<Value> {
+    p.with(|m| {
+        m.create_invite(
+            "invitation",
+            Some(json!({ "into": "device", "name": name })),
+            false,
+            None,
+            now_ms(),
+        )
+    })
+}
+
+/// Remove a linked computer, here and (now or when it is next online) on it.
+pub fn peer_device_unlink(p: P<'_>, key: String) -> R<bool> {
+    p.with(|m| m.unlink(&key, now_ms()))
+}
+
+/// Answer an approval of a run this computer started on a linked one.
+pub fn peer_device_approve(
+    p: P<'_>,
+    chat_id: String,
+    run: String,
+    id: String,
+    allow: bool,
+) -> R<()> {
+    p.with(|m| m.device_approve(&chat_id, &run, &id, allow))
+}
+
+/// Approvals waiting in a chat's runs, each with its thread.
+pub fn peer_approvals(p: P<'_>, chat_id: String) -> R<Vec<Value>> {
+    p.with(|m| m.approvals(&chat_id))
+}
+
+pub fn peer_agent_settings(
+    p: P<'_>,
+    chat_id: String,
+    agent: String,
+    settings: Option<RunSettings>,
+) -> R<RunSettings> {
+    p.with(|m| m.agent_settings(&chat_id, &agent, settings))
+}
+
+/// This machine's project folder for a chat (`""` clears it) and its read-only fetch timer.
+pub fn peer_chat_settings(
+    p: P<'_>,
+    chat_id: String,
+    project: Option<String>,
+    fetch: Option<FetchConfig>,
+) -> R<Value> {
+    let project = project.map(|s| (!s.is_empty()).then(|| s.into()));
+    p.with(|m| m.chat_settings(&chat_id, project, fetch))
+}
+
+/// The folder prompt's answer: this machine's folder for a chat that needs one (`needs_folder` in `peers_status`,
+/// `peer_status` and `peer://needs_folder`). Prompts that waited only for it start at once.
+pub fn peer_chat_set_folder(p: P<'_>, chat_id: String, folder: String) -> R<Value> {
+    if folder.trim().is_empty() {
+        return Err("not a folder".into());
+    }
+    p.with(|m| m.set_folder(&chat_id, folder.into(), now_ms()))
+}
+
+pub fn peer_held(p: P<'_>, chat_id: String) -> R<Value> {
+    p.with(|m| m.held(&chat_id))
+}
+
+pub fn peer_release(p: P<'_>, chat_id: String, held: u64) -> R<bool> {
+    p.with(|m| m.answer_held(&chat_id, held, true, now_ms()))
+}
+
+pub fn peer_dismiss(p: P<'_>, chat_id: String, held: u64) -> R<bool> {
+    p.with(|m| m.answer_held(&chat_id, held, false, now_ms()))
+}
+
+pub fn peer_fetch(p: P<'_>, chat_id: String, hash: String) -> R<Value> {
+    p.with(|m| m.fetch_file(&chat_id, &hash, now_ms()))
+}
+
+/// A file the person picked (`peer_share`): `{"host_seq"}` on the host's own machine, `{"seq"}` on a member's, and
+/// the announcement lands in the log and history like a message does.
+pub fn peer_share(p: P<'_>, chat_id: String, path: String) -> R<Value> {
+    p.with(|m| m.share_file(&chat_id, Path::new(&path), now_ms()))
+}
+
+/// A row's text, bounded to its wire cap on a character edge.
+fn bound_row(mut s: String) -> String {
+    while s.len() > MAX_READ_ROW_BYTES {
+        s.pop();
+    }
+    s
+}
+
+/// The granted reply to a remote read (MEMORY-SYNC S10): built only here, where the store is. Rows are the
+/// conversation's text and the person's own brain, with this computer's folders hidden (`home` as `~`, a project as
+/// its name) and secrets redacted; approvals, tool records, temporary chats and `local_only` notes never leave.
+fn answer_read(store: &sequence_core::store::Store, home: &Path, want: &ReadWant) -> ReadReply {
+    let clean = |hide: &super::sanitize::Hide, text: &str| {
+        bound_row(sequence_core::proof::redact(&hide.scrub(text)))
+    };
+    let temporary = |t: i64| store.mem_is_temporary(t).unwrap_or(true);
+    let ok = |req: &String, items: Vec<ReadRow>, more: Option<u64>| ReadReply {
+        req: req.clone(),
+        allowed: true,
+        refused: None,
+        items,
+        more,
+    };
+    match want {
+        ReadWant::SessionSearch { req, query, limit } => {
+            let q = query.to_lowercase();
+            let items = store
+                .threads()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|t| t.title.to_lowercase().contains(&q) && !temporary(t.id))
+                .take(*limit as usize)
+                .map(|t| ReadRow {
+                    source: "session".into(),
+                    thread: Some(t.id.to_string()),
+                    role: None,
+                    text: clean(
+                        &super::sanitize::Hide::for_thread(store, t.id, home),
+                        &t.title,
+                    ),
+                    at: t.updated_at,
+                })
+                .collect();
+            ok(req, items, None)
+        }
+        ReadWant::SessionPage {
+            req,
+            thread,
+            cursor,
+        } => {
+            let Some(tid) = thread
+                .parse::<i64>()
+                .ok()
+                .filter(|t| store.thread(*t).ok().flatten().is_some())
+            else {
+                return ReadReply::refused(req, ReadRefused::Gone);
+            };
+            if temporary(tid) {
+                return ReadReply::refused(req, ReadRefused::LocalOnly);
+            }
+            let hide = super::sanitize::Hide::for_thread(store, tid, home);
+            // `messages` reads 0 as "the newest page"; a remote read pages from the oldest, so 0 starts below every id.
+            let after = if *cursor == 0 { -1 } else { *cursor as i64 };
+            let ms = store
+                .messages(tid, after, MAX_READ_ITEMS as i64 + 1)
+                .unwrap_or_default();
+            let page = &ms[..ms.len().min(MAX_READ_ITEMS)];
+            let more = (ms.len() > MAX_READ_ITEMS)
+                .then(|| page.last().map(|m| m.id as u64))
+                .flatten();
+            let items = page
+                .iter()
+                .filter(|m| m.kind == "text" && matches!(m.role.as_str(), "user" | "agent"))
+                .map(|m| ReadRow {
+                    source: "session".into(),
+                    thread: Some(thread.clone()),
+                    role: Some(m.role.clone()),
+                    text: clean(&hide, &m.body),
+                    at: m.created_at,
+                })
+                .collect();
+            ok(req, items, more)
+        }
+        ReadWant::Brain { req, query, limit } => {
+            let hide = super::sanitize::Hide::new(None, "", Some(home));
+            let me = sequence_core::memlayers::Who::Person("me".into());
+            let items = store
+                .mem_search(&me, &sequence_core::memlayers::Place::default(), query)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(e, _)| !e.local_only)
+                .take(*limit as usize)
+                .map(|(e, _)| ReadRow {
+                    source: "brain".into(),
+                    thread: None,
+                    role: Some(e.source.clone()),
+                    text: clean(&hide, &e.text),
+                    at: e.updated_at,
+                })
+                .collect();
+            ok(req, items, None)
+        }
+    }
+}
+
+/// `remote_access` (S10): what `device` may read of this computer's own memory — `true` an allowed grant, `false`
+/// a signed never, null not asked; plus its parked reads waiting on this person's card.
+pub fn remote_access(p: P<'_>, device: String) -> R<Value> {
+    let key = KeyId::from_hex(&device).ok_or("that key does not check out")?;
+    p.with(|m| {
+        let (session_body, brain, held) = m.remote_access(&key);
+        Ok(json!({
+            "device": device,
+            "session_body": session_body,
+            "brain": brain,
+            "held": held.iter().map(|h| json!({
+                "req": h.want.req(),
+                "scope": h.want.scope().name(),
+                "at": h.at,
+            })).collect::<Vec<_>>(),
+        }))
+    })
+}
+
+/// `remote_access_set` (S10): `allow` or deny `scope` ("session_body" | "brain") for `device`, signed by this
+/// computer's key; parked reads of that scope are answered (allow) or refused (deny) at once.
+pub fn remote_access_set(p: P<'_>, device: String, scope: String, allow: bool) -> R<Value> {
+    let key = KeyId::from_hex(&device).ok_or("that key does not check out")?;
+    let scope = match scope.as_str() {
+        "session_body" => ReadScope::SessionBody,
+        "brain" => ReadScope::Brain,
+        _ => return Err("scope is session_body or brain".into()),
+    };
+    p.with(|m| {
+        m.remote_access_set(&key, scope, allow, now_ms());
+        Ok(json!({ "ok": true }))
+    })
+}
+
+/// `remote_read_once` (S10): answer the parked read `req` this once — no grant is written.
+pub fn remote_read_once(p: P<'_>, req: String) -> R<Value> {
+    p.with(|m| {
+        m.remote_read_once(&req, now_ms());
+        Ok(json!({ "ok": true }))
+    })
+}
+
+/// A fresh read id: random, so a reply cannot be guessed and two reads in one millisecond never share one.
+fn read_req() -> String {
+    let mut b = [0u8; 12];
+    getrandom::fill(&mut b).expect("the OS random source");
+    format!("rr-{}", seq_peer::id::hex(&b))
+}
+
+/// One remote read to a linked computer: mints the `req`, sends the want on the link's chat, and answers with
+/// `{ req, device }` — the reply arrives on `peer://read_reply` and `remote_read_reply` takes it once.
+fn remote_read_send(p: P<'_>, device: &str, want: ReadWant) -> R<Value> {
+    let key = KeyId::from_hex(device).ok_or("that key does not check out")?;
+    p.with(|m| {
+        if !m.is_linked(device) {
+            return Err("that computer is unlinked".into());
+        }
+        if m.remote_read(&key, want.clone(), now_ms()) {
+            Ok(json!({ "req": want.req(), "device": device }))
+        } else {
+            Err("the link's chat is not live here".into())
+        }
+    })
+}
+
+/// `remote_session_search` (S10): search `device`'s own session index (bounded rows of {thread, text, at}).
+pub fn remote_session_search(
+    p: P<'_>,
+    device: String,
+    query: String,
+    limit: Option<u32>,
+) -> R<Value> {
+    let req = read_req();
+    let want = ReadWant::SessionSearch {
+        req,
+        query,
+        limit: limit.unwrap_or(8).clamp(1, MAX_READ_ITEMS as u32),
+    };
+    remote_read_send(p, &device, want)
+}
+
+/// `remote_session_read` (S10): the page of `device`'s session `thread` after `cursor` (0 starts; `more` is the
+/// next cursor).
+pub fn remote_session_read(
+    p: P<'_>,
+    device: String,
+    thread: String,
+    cursor: Option<u64>,
+) -> R<Value> {
+    let req = read_req();
+    let want = ReadWant::SessionPage {
+        req,
+        thread,
+        cursor: cursor.unwrap_or(0),
+    };
+    remote_read_send(p, &device, want)
+}
+
+/// `remote_brain_query` (S10): query `device`'s own brain; every row carries its provenance ({device, source}).
+pub fn remote_brain_query(p: P<'_>, device: String, query: String, limit: Option<u32>) -> R<Value> {
+    let req = read_req();
+    let want = ReadWant::Brain {
+        req,
+        query,
+        limit: limit.unwrap_or(8).clamp(1, MAX_READ_ITEMS as u32),
+    };
+    remote_read_send(p, &device, want)
+}
+
+/// `remote_read_reply` (S10): the reply a sent read collected, taken once; null while it is still out.
+pub fn remote_read_reply(p: P<'_>, req: String) -> R<Value> {
+    p.with(|m| Ok(json!({ "reply": m.read_reply(&req) })))
+}
+/// Whether the person on a live link is noted as seen now: once every half minute for each key. The roster reads
+/// last seen against five minutes, and noting it is a committed write a busy chat would pay on every frame.
+fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i64) -> bool {
+    let due = seen.get(&key).is_none_or(|at| now - at >= 30_000);
+    if due {
+        seen.insert(key, now);
+    }
+    due
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Walk r6: a linked computer's line and reply land in the thread that asked (the side thread's parent),
+    /// each once; one with no asking thread here lands nowhere.
+    #[test]
+    fn a_linked_computers_line_and_reply_are_kept_once_in_the_asking_thread() {
+        let s = sequence_core::Store::memory_db().unwrap();
+        let pinned = s.create_thread("Pinned", "claude", None).unwrap();
+        let (side, _) = s
+            .create_remote_task("Ask", "claude", pinned, None, "first", "")
+            .unwrap();
+        let line = json!({ "chat_id": "dev-1", "thread_id": side, "role": "user", "host_seq": 4, "text": "second" });
+        let reply = json!({ "chat_id": "dev-1", "thread_id": side, "role": "agent", "run": "own-t2-claude", "text": "done" });
+        assert!(keep_device_line(&s, &line).is_some_and(|(t, ..)| t == pinned));
+        assert!(keep_device_line(&s, &reply).is_some_and(|(t, ..)| t == pinned));
+        assert_eq!(keep_device_line(&s, &line), None, "a replayed line");
+        assert_eq!(keep_device_line(&s, &reply), None, "a replayed reply");
+        let mut lost = line.clone();
+        lost["thread_id"] = Value::Null;
+        lost["host_seq"] = json!(5);
+        assert_eq!(keep_device_line(&s, &lost), None, "no asking thread");
+        let rows: Vec<(String, String)> = (s.messages(pinned, 0, 10).unwrap().into_iter())
+            .map(|m| (m.role, m.body))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("user".into(), "second".into()),
+                ("agent".into(), "done".into())
+            ]
+        );
+    }
+
+    /// The receipt a friend gets covers the run that just ended, not the thread's earlier ones, and names a written
+    /// file inside the project or not at all: no path of this computer leaves it.
+    #[test]
+    fn a_peers_receipt_is_this_run_only_and_names_no_path_of_this_computer() {
+        use sequence_core::event::{StepKind, StepStatus};
+        use sequence_core::runlog::{self, RunLog};
+        let dir = std::env::temp_dir().join(format!("seq-peer-receipt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let store = Mutex::new(
+            sequence_core::Store::memory_db()
+                .unwrap()
+                .with_runlog(dir.join("runlogs")),
+        );
+        let log = RunLog::at(dir.join("runlogs"));
+        let wrote = |target: String| {
+            let step = sequence_core::AgentEvent::Step {
+                place: None,
+                kind: StepKind::Tool,
+                label: "Wrote".into(),
+                target,
+                status: StepStatus::Running,
+                id: None,
+                detail: None,
+                added: None,
+                removed: None,
+                patch: None,
+                exit_code: None,
+                output_hash: None,
+                duration_ms: None,
+                output: None,
+                output_bytes: None,
+            };
+            log.append(7, runlog::from_event("claude", &step).unwrap())
+                .unwrap();
+        };
+        assert!(
+            run_receipt_for_peers(&store, 7, &project).is_none(),
+            "no run yet"
+        );
+        log.append(7, runlog::user_record_by("claude", "earlier", None))
+            .unwrap();
+        wrote(project.join("old.rs").to_string_lossy().into_owned());
+        log.append(7, runlog::user_record_by("claude", "now", Some("alex")))
+            .unwrap();
+        wrote(
+            project
+                .join("src")
+                .join("a.rs")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        wrote("docs/b.md".into());
+        wrote(dir.join("elsewhere.txt").to_string_lossy().into_owned());
+        wrote("../up.txt".into());
+        let r = run_receipt_for_peers(&store, 7, &project).unwrap();
+        assert_eq!(
+            r.files_written,
+            ["src/a.rs", "docs/b.md", "outside the project"]
+        );
+        assert_eq!(r.tool_calls.get("Wrote"), Some(&4));
+        assert_eq!(r.asked_by.as_deref(), Some("alex"));
+        let sent = crate::json_to_string(&r).unwrap();
+        assert!(
+            !sent.contains(&*dir.to_string_lossy()) && !sent.contains("old.rs"),
+            "{sent}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_link_is_noted_as_seen_once_every_half_minute_for_each_key() {
+        let (a, b) = (KeyId([1; 32]), KeyId([2; 32]));
+        let mut seen = std::collections::HashMap::new();
+        assert!(seen_due(&mut seen, a, 1_000), "the first frame");
+        assert!(!seen_due(&mut seen, a, 1_020) && !seen_due(&mut seen, a, 30_999));
+        assert!(seen_due(&mut seen, b, 1_020), "another person's link");
+        assert!(seen_due(&mut seen, a, 31_000) && !seen_due(&mut seen, a, 31_001));
+        assert!(30_000 * 2 < sequence_core::teamview::ONLINE_SECS as i64 * 1000);
+    }
+
+    #[test]
+    fn remote_done_and_exit_are_not_forwarded_before_the_store_receipt() {
+        assert!(!remote_event_is_nonterminal(
+            &json!({ "type": "done", "summary": "finished" })
+        ));
+        assert!(!remote_event_is_nonterminal(
+            &json!({ "type": "exit", "code": 0 })
+        ));
+        assert!(remote_event_is_nonterminal(
+            &json!({ "type": "text", "delta": "working" })
+        ));
+    }
+
+    #[test]
+    fn absent_or_future_peer_outcome_is_not_authoritative() {
+        assert!(typed_peer_outcome(&json!(null)).is_none());
+        assert!(typed_peer_outcome(&json!({"kind":"future_kind","reason":"future"})).is_none());
+        assert_eq!(
+            typed_peer_outcome(&json!({"kind":"stopped"})).unwrap().kind,
+            PeerOutcomeKind::Stopped
+        );
+    }
+
+    #[test]
+    fn peer_terminal_status_uses_driver_outcome_not_exit_code_alone() {
+        use seq_providers::failover::Outcome;
+        use sequence_core::AgentEvent;
+
+        let exit_zero = Some(AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 12,
+            stderr_tail: String::new(),
+            termination: None,
+        });
+        let (failed_outcome, failed) = peer_terminal_events(
+            Some(Outcome::Failed("session ended".into())),
+            exit_zero.clone(),
+            false,
+            false,
+        );
+        assert_eq!(failed_outcome.kind, PeerOutcomeKind::Failed);
+        assert!(matches!(failed.first(), Some(AgentEvent::Error { .. })));
+        assert!(matches!(
+            failed.last(),
+            Some(AgentEvent::Exit { code: Some(1), .. })
+        ));
+
+        let (limited_outcome, limited) = peer_terminal_events(
+            Some(Outcome::Limit("limit reached".into())),
+            exit_zero.clone(),
+            false,
+            false,
+        );
+        assert_eq!(limited_outcome.kind, PeerOutcomeKind::Limited);
+        assert!(matches!(
+            limited.last(),
+            Some(AgentEvent::Exit { code: Some(1), .. })
+        ));
+        let (stopped_outcome, stopped) =
+            peer_terminal_events(Some(Outcome::Stopped), exit_zero.clone(), false, false);
+        assert_eq!(stopped_outcome.kind, PeerOutcomeKind::Stopped);
+        assert_eq!(stopped.len(), 1, "Stop does not synthesize a failure event");
+        assert!(matches!(
+            stopped.last(),
+            Some(AgentEvent::Exit {
+                code: Some(0),
+                termination: Some(sequence_core::ExitTermination::Stopped),
+                ..
+            })
+        ));
+        let (unknown_outcome, unknown) =
+            peer_terminal_events(None, exit_zero.clone(), false, false);
+        assert_eq!(unknown_outcome.kind, PeerOutcomeKind::Unknown);
+        assert!(matches!(
+            unknown.last(),
+            Some(AgentEvent::Exit { code: Some(1), .. })
+        ));
+
+        let (finished_outcome, finished) = peer_terminal_events(
+            Some(Outcome::Finished),
+            Some(AgentEvent::Exit {
+                code: Some(1),
+                duration_ms: 22,
+                stderr_tail: "tail".into(),
+                termination: None,
+            }),
+            false,
+            false,
+        );
+        assert_eq!(finished_outcome.kind, PeerOutcomeKind::Finished);
+        assert!(matches!(finished.last(), Some(AgentEvent::Exit { code: Some(0), duration_ms: 22, .. })),
+            "the verified Finished outcome controls the network terminal, not a provisional exit marker");
+
+        let (contradictory, contradictory_events) =
+            peer_terminal_events(Some(Outcome::Finished), exit_zero.clone(), true, true);
+        assert_eq!(contradictory.kind, PeerOutcomeKind::Failed);
+        assert!(matches!(
+            contradictory_events.last(),
+            Some(AgentEvent::Exit { code: Some(1), .. })
+        ));
+
+        let (_, legacy_exit_only) = peer_terminal_events(None, exit_zero.clone(), false, false);
+        assert!(
+            matches!(
+                legacy_exit_only.last(),
+                Some(AgentEvent::Exit { code: Some(1), .. })
+            ),
+            "Exit(0) without structured outcome or Done is insufficient for success"
+        );
+        let (legacy_outcome, legacy_success) =
+            peer_terminal_events(None, exit_zero.clone(), false, true);
+        assert_eq!(legacy_outcome.kind, PeerOutcomeKind::Finished);
+        assert!(matches!(legacy_success.last(), Some(AgentEvent::Exit { code: Some(0), .. })),
+            "a subprocess fallback succeeds only with both its Done marker and successful process exit");
+        let (_, legacy_with_error) = peer_terminal_events(None, exit_zero, true, true);
+        assert!(
+            matches!(
+                legacy_with_error.last(),
+                Some(AgentEvent::Exit { code: Some(1), .. })
+            ),
+            "an earlier failure keeps the fallback failed despite Done and Exit(0)"
+        );
+    }
+
+    #[test]
+    fn without_a_peer_network_every_command_says_not_connected_yet() {
+        let p = PeersApp::off("this build has no peer network");
+        let e = p.with(|m| Ok(m.notice())).unwrap_err();
+        assert_eq!(e, "not connected yet: this build has no peer network");
+        assert!(!p.running());
+        // The UI reads that answer as "not connected yet" (peopleapi.ts tauriPeople).
+        assert!(e.starts_with(NOT_CONNECTED));
+    }
+
+    #[test]
+    fn with_a_machine_the_commands_reach_it() {
+        let net = super::super::net::MemNetwork::new();
+        let factory: super::super::machine::NetFactory = Box::new(move |id, _| {
+            Ok(Box::new(net.join(id.key())) as Box<dyn super::super::net::Net>)
+        });
+        let m = Machine::with_db(
+            super::super::store::PeerDb::memory().unwrap(),
+            &super::super::testing::MemVault::default(),
+            "Alex",
+            factory,
+            1,
+        )
+        .unwrap();
+        let p = PeersApp::on(m);
+        assert!(p.running());
+        let n = p.with(|m| Ok(m.notice())).unwrap();
+        assert_eq!(n["text"], seq_peer::RISK_NOTICE);
+        assert_eq!(n["given"], Value::Null);
+    }
+
+    // Changed contract (#1676): the answer used to send every message kind unscrubbed and filtered a memory scope
+    // ("local") that nothing writes; it now carries conversation text only, folders hidden and secrets redacted, from
+    // the oldest page, and the brain is the person's own layered notes without `local_only` ones.
+    #[test]
+    fn a_remote_read_answer_carry_only_bounded_rows_and_no_local_memory() {
+        let home = Path::new("/Users/al");
+        let store = sequence_core::store::Store::memory_db().unwrap();
+        let tid = store
+            .create_thread("deploy runbook", "claude", None)
+            .unwrap();
+        for i in 0..(MAX_READ_ITEMS + 5) {
+            store
+                .add_message(tid, "agent", "text", &format!("step {i}"))
+                .unwrap();
+        }
+        let page = |cursor| {
+            answer_read(
+                &store,
+                home,
+                &ReadWant::SessionPage {
+                    req: "p".into(),
+                    thread: tid.to_string(),
+                    cursor,
+                },
+            )
+        };
+        let first = page(0);
+        assert!(first.allowed && first.valid());
+        assert_eq!(
+            first.items.len(),
+            MAX_READ_ITEMS,
+            "pages stay under the wire cap"
+        );
+        assert_eq!(
+            first.items[0].text, "step 0",
+            "a read pages from the oldest"
+        );
+        let second = page(first.more.expect("the next page is named"));
+        assert_eq!(second.items.len(), 5);
+        assert_eq!(second.items[0].text, format!("step {MAX_READ_ITEMS}"));
+        assert_eq!(second.more, None);
+
+        let gone = answer_read(
+            &store,
+            home,
+            &ReadWant::SessionPage {
+                req: "g".into(),
+                thread: "not-a-thread".into(),
+                cursor: 0,
+            },
+        );
+        assert_eq!(gone.refused, Some(ReadRefused::Gone));
+
+        let big = "y".repeat(MAX_READ_ROW_BYTES + 50);
+        store.add_message(tid, "agent", "text", &big).unwrap();
+        assert!(page(0)
+            .items
+            .iter()
+            .chain(&page(first.more.unwrap()).items)
+            .all(|i| i.text.len() <= MAX_READ_ROW_BYTES));
+    }
+
+    #[test]
+    fn a_session_page_carries_conversation_text_with_folders_hidden_and_secrets_redacted() {
+        let home = Path::new("/Users/al");
+        let store = sequence_core::store::Store::memory_db().unwrap();
+        let tid = store.create_thread("keys", "claude", None).unwrap();
+        store
+            .add_message(tid, "user", "text", "open /Users/al/notes/plan.md")
+            .unwrap();
+        store
+            .add_message(
+                tid,
+                "agent",
+                "text",
+                "token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 found",
+            )
+            .unwrap();
+        store
+            .add_message(tid, "agent", "approval", "run rm in /Users/al/code")
+            .unwrap();
+        store.add_message(tid, "system", "exit", "exit 0").unwrap();
+        let r = answer_read(
+            &store,
+            home,
+            &ReadWant::SessionPage {
+                req: "p".into(),
+                thread: tid.to_string(),
+                cursor: 0,
+            },
+        );
+        let texts: Vec<&str> = r.items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts.len(),
+            2,
+            "approvals and run records stay here: {texts:?}"
+        );
+        assert_eq!(texts[0], "open ~/notes/plan.md");
+        assert!(!texts[1].contains("sk-ant-api03"), "{}", texts[1]);
+
+        store.mem_set_temporary(tid, true).unwrap();
+        let t = answer_read(
+            &store,
+            home,
+            &ReadWant::SessionPage {
+                req: "t".into(),
+                thread: tid.to_string(),
+                cursor: 0,
+            },
+        );
+        assert_eq!(t.refused, Some(ReadRefused::LocalOnly));
+        let found = answer_read(
+            &store,
+            home,
+            &ReadWant::SessionSearch {
+                req: "s".into(),
+                query: "keys".into(),
+                limit: 8,
+            },
+        );
+        assert!(found.items.is_empty(), "a temporary chat is not listed");
+    }
+
+    #[test]
+    fn a_brain_read_is_the_persons_own_notes_never_local_only_ones() {
+        use sequence_core::memlayers::{Layer, MemOpts, Place, Who};
+        let home = Path::new("/Users/al");
+        let store = sequence_core::store::Store::memory_db().unwrap();
+        let me = Who::Person("me".into());
+        let at = Place::default();
+        store
+            .mem_remember(
+                &me,
+                &at,
+                Layer::Person,
+                "deploys are on friday",
+                &MemOpts::default(),
+            )
+            .unwrap();
+        let only_here = MemOpts {
+            local_only: true,
+            ..MemOpts::default()
+        };
+        store
+            .mem_remember(
+                &me,
+                &at,
+                Layer::Person,
+                "deploys of the vault stay on this desk",
+                &only_here,
+            )
+            .unwrap();
+        store
+            .remember("project", "old", "deploys from the legacy table", "a")
+            .unwrap();
+        let r = answer_read(
+            &store,
+            home,
+            &ReadWant::Brain {
+                req: "b".into(),
+                query: "deploys".into(),
+                limit: 8,
+            },
+        );
+        let texts: Vec<&str> = r.items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(texts, vec!["deploys are on friday"]);
+        assert_eq!(r.items[0].source, "brain");
+    }
+
+    /// Share-thread S2: two runs in one shared folder go one after the other (the same folder by another spelling
+    /// too); a run in another folder does not wait (the positive control).
+    #[test]
+    fn runs_in_one_shared_folder_take_turns_and_other_folders_do_not_wait() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        rt.block_on(async {
+            let wait = Duration::from_millis(50);
+            let first = folder_turn(one.path()).await;
+            let same = one.path().join(".");
+            assert!(
+                tokio::time::timeout(wait, folder_turn(&same))
+                    .await
+                    .is_err(),
+                "a second run in the same folder waits"
+            );
+            assert!(
+                tokio::time::timeout(wait, folder_turn(other.path()))
+                    .await
+                    .is_ok(),
+                "a run in another folder does not"
+            );
+            drop(first);
+            assert!(
+                tokio::time::timeout(wait, folder_turn(one.path()))
+                    .await
+                    .is_ok(),
+                "the next run starts when the first ends"
+            );
+        });
+    }
+}

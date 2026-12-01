@@ -1,0 +1,531 @@
+//! `seq-node`: this computer as a linked environment with no window (a server, a VPS, a build box). It opens the same
+//! store, approval hub, run engine and peer node the app does, links to the person's other computers with a device
+//! code the person types into their laptop (the same yes on both sides, with the same pairing number), and then runs
+//! the turns its linked computers send it, in its work folder, on the agent CLIs installed there. `seqd` stays free of
+//! network code (`crates/seq-guards`); this binary is where a server's network lives.
+use crate::peers::commands::{spawn_pump, Peers};
+use crate::peers::machine::Machine;
+use crate::{Api, R};
+use sequence_core::approval::ApprovalHub;
+use sequence_core::store::Store;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// What the node has shown and asked so far.
+#[derive(Default)]
+pub struct Linking {
+    /// The device code on screen and when it runs out.
+    code: Option<(String, i64)>,
+    /// The join it asked about, waiting for a typed answer.
+    asking: Option<String>,
+    /// The computer whose code this one used (`--join`) and that said yes, waiting for this side's typed yes.
+    confirming: Option<String>,
+    /// Joined with another computer's code: this one shows no code of its own.
+    pub joining: bool,
+    /// "Linked." is on screen already (this side's typed yes), so `--until-linked` does not say it twice.
+    said_linked: bool,
+}
+
+/// The device code as text a terminal shows as a QR code (two characters per module, dark as full blocks).
+pub fn qr_text(rows: &[Vec<bool>]) -> String {
+    let mut s = String::new();
+    for row in rows {
+        for &dark in row {
+            s.push_str(if dark { "\u{2588}\u{2588}" } else { "  " });
+        }
+        s.push('\n');
+    }
+    s
+}
+
+/// One pass of linking: a device code while no computer is linked (a new one when it runs out, none after `--join`), a
+/// question for each computer that asks to link or whose code this one used and that said yes, and the typed answer
+/// to it (`yes` links once the pairing numbers match; anything else says no).
+pub fn link_step(
+    m: &mut Machine,
+    l: &mut Linking,
+    answer: Option<String>,
+    out: &mut dyn Write,
+    now: i64,
+) -> R<()> {
+    let list = m.device_list();
+    if let (Some(req), Some(a)) = (l.asking.clone(), answer.clone()) {
+        let yes = a.trim().eq_ignore_ascii_case("yes");
+        m.approve_join(&req, yes, now)?;
+        let said = if yes {
+            "Linked here. Confirm on the other computer."
+        } else {
+            "Not linked."
+        };
+        let _ = writeln!(out, "{said}");
+        l.asking = None;
+        l.code = None;
+        return Ok(());
+    }
+    if let (Some(key), Some(a)) = (l.confirming.clone(), answer) {
+        let yes = a.trim().eq_ignore_ascii_case("yes");
+        m.confirm_pairing(&key, yes, now)?;
+        let _ = writeln!(out, "{}", if yes { "Linked." } else { "Not linked." });
+        l.confirming = None;
+        l.said_linked = yes;
+        return Ok(());
+    }
+    if l.asking.is_none() && l.confirming.is_none() {
+        if let Some(c) = list.confirm.first() {
+            let _ = writeln!(
+                out,
+                "{} said yes to linking this computer. Pairing number {}. If the other screen shows the same \
+                 number, type yes:",
+                c.name, c.pair_number
+            );
+            l.confirming = Some(c.request.clone());
+            return Ok(());
+        }
+        if let Some(w) = list.waiting.first() {
+            let _ = writeln!(
+                out,
+                "{} asks to link with this computer. Pairing number {}. If the other screen shows the same number, \
+                 type yes:",
+                w.name, w.pair_number
+            );
+            l.asking = Some(w.request.clone());
+            return Ok(());
+        }
+    }
+    let linked = list.devices.iter().any(|d| !d.this);
+    let expired = l.code.as_ref().is_some_and(|(_, at)| *at <= now);
+    // A code names the relay its maker listens on: none is shown until one of this computer's relays is connected.
+    let relays = m.peers_status()["relay_list"].clone();
+    let on_relay = relays
+        .as_array()
+        .is_none_or(|l| l.is_empty() || l.iter().any(|r| r["state"] == "connected"));
+    let idle = l.asking.is_none() && l.confirming.is_none() && !l.joining;
+    if !linked && on_relay && idle && (l.code.is_none() || expired) {
+        let c = m.device_code(now)?;
+        let _ = writeln!(
+            out,
+            "To link this computer, open Devices on your laptop, choose Link a computer and enter:\n\n    {}\n\nor \
+             open {}\n\n{}",
+            c.code,
+            c.link,
+            qr_text(&c.qr)
+        );
+        l.code = Some((c.code, c.expires_at));
+    }
+    Ok(())
+}
+
+/// The app's back end without a window: the store in `store_dir`, the run engine and harness socket beside it, and
+/// `peers` started on it (its pump, the memory sync between the person's computers). The same pieces the app boots.
+pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc<Api>> {
+    std::fs::create_dir_all(store_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(data).map_err(|e| e.to_string())?;
+    sequence_core::providers::set_data_dir(data);
+    let db = store_dir.join("sequence.db");
+    let store = Arc::new(Mutex::new(Store::open(&db).map_err(|e| e.to_string())?));
+    sequence_core::connectors::flip_interim_grants(&store.lock().unwrap())
+        .map_err(|e| e.to_string())?;
+    let mode = sequence_core::router::load(&data.join("agent-settings.json")).permission;
+    let (hub, mut asks) = ApprovalHub::new(mode);
+    let rules = store.lock().unwrap().rules().unwrap_or_default();
+    let s2 = store.clone();
+    hub.load_rules(rules, move |r| {
+        let _ = s2.lock().unwrap().add_rule(r);
+    });
+    crate::rt::spawn(async move { while asks.recv().await.is_some() {} });
+    let socket = store_dir.join("approvals.sock");
+    let runs = Arc::new(sequence_core::runs::RunRegistry::default());
+    let (events, _rx) = crate::channel_events();
+    let live = crate::live::Live::new_in(
+        store.clone(),
+        hub.clone(),
+        runs.clone(),
+        socket.clone(),
+        crate::seqd_path().into(),
+        events.clone(),
+        data.to_path_buf(),
+        home,
+        Box::new(seq_clis::detect),
+    );
+    let harness: Arc<dyn seq_mcp::Harness> = Arc::new(crate::live::AppHarness(live.clone()));
+    let s2 = socket.clone();
+    crate::rt::spawn(async move {
+        if let Err(e) = seq_mcp::serve_socket(&s2, harness).await {
+            eprintln!("The approvals socket stopped: {e}. Agents cannot ask for approval here.");
+        }
+    });
+    let api = Arc::new(Api {
+        store,
+        trace_db_path: Some(db),
+        hub,
+        socket,
+        runs,
+        events,
+        live: OnceLock::from(live.clone()),
+    });
+    let _ = live.api.set(Arc::downgrade(&api));
+    api.watch_chat_changes();
+    // Requests a linked computer's runs opened here are read, settled and watched as in the app.
+    live.start_pr_poll();
+    if live.peers.set(peers.clone()).is_ok() {
+        spawn_pump(live.clone(), peers.clone());
+        crate::peers::sync::spawn(live.store.clone(), live.events.clone(), peers);
+    }
+    Ok(api)
+}
+
+/// `seq-node --host-mailbox <addr>`: serve the friends' mailbox (`memberrelay`, the server `seqd member-relay` runs)
+/// on `addr` for as long as the process lives; the address it bound.
+pub fn host_mailbox(addr: &str) -> R<std::net::SocketAddr> {
+    let l = std::net::TcpListener::bind(addr)
+        .map_err(|e| format!("cannot host the mailbox on {addr}: {e}"))?;
+    let at = l.local_addr().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || sequence_core::memberrelay::serve(l));
+    Ok(at)
+}
+
+/// The pieces only the `seq-node` binary needs: its arguments and its loop.
+#[cfg(feature = "peers")]
+mod main_loop {
+    use super::{boot, link_step, Linking};
+    use crate::peers::commands::{now_ms, redeem_invite, start_with, Peers};
+    use crate::peers::machine::NetFactory;
+    use crate::peers::RelaysSetting;
+    use crate::R;
+    use seq_peer::id::KeyVault;
+    use seq_peer::iroh::IrohOptions;
+    use std::io::BufRead;
+    use std::path::PathBuf;
+    use std::sync::{mpsc, Arc};
+
+    const NOTICE: &str = "Linking this computer lets your other computers run agents here, in the work folder, with the \
+    agent CLIs installed here and their sign-ins. Pass --accept-notice to agree.";
+
+    fn arg(args: &[String], name: &str) -> Option<String> {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1).cloned())
+    }
+
+    /// `seq-node`'s life: the arguments, the peer node and the back end, then linking for as long as it runs. `tune`
+    /// sees the transport's options before each start (the binary leaves them as they are; a test may trust its local
+    /// relay's certificate).
+    pub fn run(args: &[String], tune: fn(&mut IrohOptions)) -> R<()> {
+        if args.iter().any(|a| a == "--help" || a == "-h") {
+            println!(
+                "seq-node --work <folder> [--name <name>] [--relays public|off|<url>,...] [--join <code>] \
+                 [--until-linked] [--host-mailbox <addr>] --accept-notice"
+            );
+            return Ok(());
+        }
+        if args.iter().any(|a| a == "--version") {
+            println!("seq-node {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        let work = PathBuf::from(
+            arg(args, "--work").ok_or("--work <folder> is where linked computers' runs happen")?,
+        );
+        if !work.is_dir() {
+            return Err(format!("{} is not a folder", work.display()));
+        }
+        if !args.iter().any(|a| a == "--accept-notice") {
+            return Err(NOTICE.into());
+        }
+        let data = sequence_core::fakeguard::data_dir(None)?;
+        let home = sequence_core::fakeguard::user_home()?;
+        let name = arg(args, "--name").unwrap_or_else(|| "server".into());
+        let relays = match arg(args, "--relays").as_deref() {
+            None => None,
+            Some("public") => Some(RelaysSetting::Public),
+            Some("off") => Some(RelaysSetting::Off),
+            Some(list) => Some(RelaysSetting::Custom(
+                list.split(',').map(|u| u.trim().to_string()).collect(),
+            )),
+        };
+        // H1: a mailbox for friends' invites and accepts (`memberrelay`, the same server as `seqd member-relay`),
+        // on a local address the person puts behind their own TLS; its https address goes on their card.
+        if let Some(addr) = arg(args, "--host-mailbox") {
+            let at = super::host_mailbox(&addr)?;
+            println!("Hosting a mailbox for friends on http://{at}");
+        }
+        let factory: NetFactory = Box::new(move |id, s| {
+            let mut s = s.clone();
+            if let Some(r) = &relays {
+                s.relays = r.clone();
+            }
+            s.check()?;
+            let mut o = crate::peers::iroh_net::options(&s);
+            tune(&mut o);
+            let net = crate::peers::iroh_net::IrohNet::with_options(id, o)?;
+            Ok(Box::new(net) as Box<dyn crate::peers::net::Net>)
+        });
+        let dir = data.join("node").join("peers");
+        // The OS credential store when this computer has one; a key file only this user can read when it does not.
+        let user = crate::Api::user_name();
+        let os = crate::peers::vault::OsVault;
+        let app = match os.load("machine") {
+            Ok(_) => start_with(&dir, &os, factory, &user, Some(home.clone())),
+            #[cfg(unix)]
+            Err(_) => {
+                let keys = crate::peers::keyfile::FileVault(data.join("node").join("keys"));
+                eprintln!(
+                    "No credential store on this computer: its key is kept in {}, which only this user can read.",
+                    keys.0.display()
+                );
+                start_with(&dir, &keys, factory, &user, Some(home.clone()))
+            }
+            #[cfg(not(unix))]
+            Err(why) => return Err(why),
+        };
+        let peers: Peers = Arc::new(app);
+        if !peers.running() {
+            return Err("the peer node did not start".into());
+        }
+        peers.with(|m| {
+            m.set_device_name(&name);
+            m.acknowledge(now_ms())?;
+            m.choose_device_folder(work.clone(), now_ms())
+        })?;
+        let _api = boot(&data.join("node"), &data, home, peers.clone())?;
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let linked = |p: &Peers| {
+            p.with(|m| Ok::<_, String>(m.device_list().devices.iter().any(|d| !d.this)))
+        };
+        let mut l = Linking::default();
+        // A code made on the laptop (Devices, Link a server): this computer joins with it and shows none of its own.
+        if let Some(code) = arg(args, "--join").filter(|_| !linked(&peers).unwrap_or(false)) {
+            l.joining = true;
+            let go = |join| {
+                crate::rt::block_on(redeem_invite(&peers, code.clone(), Some(join), None, None))
+            };
+            let shown = go(false)?;
+            let reply = if shown.get("offer").is_some() {
+                go(true)?
+            } else {
+                shown
+            };
+            match reply["reply"].as_str() {
+                Some("pending") => println!(
+                    "Asked to link. Say yes on your laptop; this computer then asks for yours."
+                ),
+                _ => {
+                    return Err(format!(
+                        "the code was not taken: {}",
+                        reply["why"].as_str().unwrap_or("no answer")
+                    ))
+                }
+            }
+        }
+        let until = args.iter().any(|a| a == "--until-linked");
+        loop {
+            let answer = rx.try_recv().ok();
+            let mut out = std::io::stdout();
+            peers.with(|m| link_step(m, &mut l, answer, &mut out, now_ms()))?;
+            if until && linked(&peers)? {
+                if !l.said_linked {
+                    println!("Linked.");
+                }
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+}
+#[cfg(feature = "peers")]
+pub use main_loop::run;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::peers::machine::NetFactory;
+    use crate::peers::net::{MemNetwork, Net};
+    use crate::peers::store::PeerDb;
+    use crate::peers::testing::MemVault;
+
+    const T0: i64 = 1_792_600_000_000;
+
+    fn machine(net: &MemNetwork, name: &str) -> Machine {
+        let net = net.clone();
+        let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+        let mut m =
+            Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), name, f, T0).unwrap();
+        m.acknowledge(T0).unwrap();
+        m
+    }
+
+    #[test]
+    fn a_server_shows_a_code_asks_for_the_typed_yes_and_links() {
+        let net = MemNetwork::default();
+        let (mut node, mut laptop) = (machine(&net, "Max"), machine(&net, "Max"));
+        node.set_device_name("build-box");
+        laptop.set_device_name("Max's laptop");
+        let work = tempfile::tempdir().unwrap();
+        node.choose_device_folder(work.path().to_path_buf(), T0)
+            .unwrap();
+        let (mut l, mut out, mut now) = (Linking::default(), Vec::<u8>::new(), T0);
+        link_step(&mut node, &mut l, None, &mut out, now).unwrap();
+        let shown = String::from_utf8(out.clone()).unwrap();
+        let code = l.code.clone().unwrap().0;
+        assert!(
+            shown.contains(&code) && shown.contains('\u{2588}'),
+            "{shown}"
+        );
+        // The laptop enters the code; the node asks, with the number both screens show.
+        let r = laptop
+            .redeem_blocking(&code, true, now, || {
+                node.pump(now).unwrap();
+            })
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let ask = |node: &mut Machine, l: &mut Linking, out: &mut Vec<u8>, now: i64| {
+            node.pump(now).unwrap();
+            link_step(node, l, None, out, now).unwrap();
+            l.asking.is_some()
+        };
+        while !ask(&mut node, &mut l, &mut out, now) {
+            now += 20;
+            laptop.pump(now).unwrap();
+            assert!(now < T0 + 30_000, "the join never arrived");
+        }
+        let number = node.pair_number_with(&laptop.key());
+        assert!(String::from_utf8(out.clone()).unwrap().contains(&number));
+        // Anything but yes is a no; yes links once the laptop's person says yes too.
+        link_step(&mut node, &mut l, Some("yes\n".into()), &mut out, now).unwrap();
+        now += crate::peers::machine::REDEEM_RETRY_MS;
+        for _ in 0..1500 {
+            now += 20;
+            node.pump(now).unwrap();
+            laptop.pump(now).unwrap();
+            if !laptop.device_list().confirm.is_empty() {
+                break;
+            }
+        }
+        laptop
+            .confirm_pairing(&node.key().to_hex(), true, now)
+            .unwrap();
+        for _ in 0..1500 {
+            now += 20;
+            node.pump(now).unwrap();
+            laptop.pump(now).unwrap();
+            if node.device_list().devices.iter().any(|d| !d.this) {
+                break;
+            }
+        }
+        assert!(node
+            .device_list()
+            .devices
+            .iter()
+            .any(|d| !d.this && d.name == "Max's laptop"));
+        // Linked: no new code is shown.
+        let before = out.len();
+        link_step(&mut node, &mut l, None, &mut out, now + 10 * 60_000).unwrap();
+        assert_eq!(out.len(), before);
+    }
+
+    #[test]
+    fn a_server_that_joins_shows_no_code_and_links_on_the_typed_yes() {
+        let net = MemNetwork::default();
+        let (mut node, mut laptop) = (machine(&net, "Max"), machine(&net, "Max"));
+        node.set_device_name("build-box");
+        laptop.set_device_name("Max's laptop");
+        let work = tempfile::tempdir().unwrap();
+        node.choose_device_folder(work.path().to_path_buf(), T0)
+            .unwrap();
+        let lwork = tempfile::tempdir().unwrap();
+        laptop
+            .choose_device_folder(lwork.path().to_path_buf(), T0)
+            .unwrap();
+        let mut now = T0;
+        let code = laptop.device_code(now).unwrap().code;
+        let r = node
+            .redeem_blocking(&code, true, now, || {
+                laptop.pump(now).unwrap();
+            })
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let (mut l, mut out) = (
+            Linking {
+                joining: true,
+                ..Linking::default()
+            },
+            Vec::<u8>::new(),
+        );
+        link_step(&mut node, &mut l, None, &mut out, now).unwrap();
+        assert!(
+            out.is_empty(),
+            "a server that joined shows no code of its own"
+        );
+        // A typed line before anything asks is not an answer to anything.
+        link_step(&mut node, &mut l, Some("yes\n".into()), &mut out, now).unwrap();
+        assert!(node.device_list().devices.iter().all(|d| d.this));
+        // The laptop's person says yes; the server shows the pairing number and waits for its own typed yes.
+        while laptop.device_list().waiting.is_empty() {
+            now += 20;
+            node.pump(now).unwrap();
+            laptop.pump(now).unwrap();
+            assert!(now < T0 + 30_000, "the join never reached the laptop");
+        }
+        let req = laptop.device_list().waiting[0].request.clone();
+        laptop.approve_join(&req, true, now).unwrap();
+        while l.confirming.is_none() {
+            now += 20;
+            node.pump(now).unwrap();
+            laptop.pump(now).unwrap();
+            link_step(&mut node, &mut l, None, &mut out, now).unwrap();
+            assert!(now < T0 + 60_000, "the laptop's yes never arrived");
+        }
+        let shown = String::from_utf8(out.clone()).unwrap();
+        assert!(
+            shown.contains("Max's laptop said yes")
+                && shown.contains(&node.pair_number_with(&laptop.key())),
+            "{shown}"
+        );
+        assert!(
+            node.device_list().devices.iter().all(|d| d.this),
+            "not linked before the typed yes"
+        );
+        link_step(&mut node, &mut l, Some("yes\n".into()), &mut out, now).unwrap();
+        assert!(String::from_utf8(out.clone())
+            .unwrap()
+            .ends_with("Linked.\n"));
+        assert!(node
+            .device_list()
+            .devices
+            .iter()
+            .any(|d| !d.this && d.name == "Max's laptop"));
+    }
+
+    #[test]
+    fn the_hosted_mailbox_holds_a_post_until_its_box_is_read() {
+        use std::io::{Read, Write};
+        let at = super::host_mailbox("127.0.0.1:0").unwrap();
+        let call = |req: String| {
+            let mut c = std::net::TcpStream::connect(at).unwrap();
+            c.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            c.read_to_string(&mut out).unwrap();
+            out
+        };
+        let b = "box_0123456789abcdef0123456789abcdef01234567";
+        let body = "{\"v\":1,\"sealed\":\"00\"}";
+        let post = call(format!(
+            "POST /box/{b} HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(post.starts_with("HTTP/1.1 204"), "{post}");
+        let got = call(format!(
+            "GET /box/{b} HTTP/1.1\r\nConnection: close\r\n\r\n"
+        ));
+        assert!(got.ends_with(&format!("[{body}]")), "{got}");
+        assert!(
+            super::host_mailbox(&at.to_string()).is_err(),
+            "a taken address is refused"
+        );
+    }
+}

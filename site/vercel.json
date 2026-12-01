@@ -1,0 +1,76 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/factory",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/factory.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/threads",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/threads.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/pointcast",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/pointcast.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/benchmarks",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/benchmarks.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/app",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    }
+  ]
+}

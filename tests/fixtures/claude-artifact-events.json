@@ -1,0 +1,121 @@
+[
+  {
+    "type": "session",
+    "session_id": "7f2c1d0e-5a4b-4c3d-9e8f-0a1b2c3d4e5f",
+    "model": "claude-opus-5-5"
+  },
+  {
+    "type": "thinking",
+    "text": "Read the design, build the page, publish it."
+  },
+  {
+    "type": "text",
+    "delta": "I will read the Figma frame, build the pricing page and publish it."
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Got design context in Figma",
+    "target": "",
+    "status": "running",
+    "id": "toolu_a04"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Got design context in Figma",
+    "target": "",
+    "status": "done",
+    "id": "toolu_a04",
+    "output_hash": "0a28de20d9d68f31a3574d4f4e1e56cfe26a79c6e641a6fd5d5ceed41de671b7"
+  },
+  {
+    "type": "step",
+    "kind": "term",
+    "label": "Ran",
+    "target": "npx vite build",
+    "status": "running",
+    "id": "toolu_a07"
+  },
+  {
+    "type": "step",
+    "kind": "term",
+    "label": "Ran",
+    "target": "npx vite build",
+    "status": "failed",
+    "id": "toolu_a07",
+    "detail": "Error: Cannot find module 'vite'",
+    "exit_code": 1,
+    "output_hash": "5b77a454ac11b7e064fc4c0bf75205a7bafeb270773ed2c518cc5918f851b000"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Published artifact",
+    "target": "Pricing page",
+    "status": "running",
+    "id": "toolu_a10"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Published artifact",
+    "target": "Pricing page",
+    "status": "done",
+    "id": "toolu_a10",
+    "output_hash": "510511743935d9e23b71c017caf734c1ffe26d04a7c700ab47c247344d27809b"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Updated artifact",
+    "target": "Pricing page",
+    "status": "running",
+    "id": "toolu_a14"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Updated artifact",
+    "target": "Pricing page",
+    "status": "done",
+    "id": "toolu_a14",
+    "output_hash": "00c7f3e73160599f0fc66ab3d5ddb1cc66665b289fdc1496dd3daac615ec0031"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Listed artifacts",
+    "target": "",
+    "status": "running",
+    "id": "toolu_a17"
+  },
+  {
+    "type": "step",
+    "kind": "tool",
+    "label": "Listed artifacts",
+    "target": "",
+    "status": "done",
+    "id": "toolu_a17",
+    "output_hash": "0ea9a58f58afcfa156528d10ae27a8bf48e5b6049944352212b214de501b6f5a"
+  },
+  {
+    "type": "text",
+    "delta": "\n\nPublished the **Pricing page** artifact.\n\n1. Three plan cards from the Figma frame, the team plan highlighted.\n2. The build step failed (`vite` is not installed), so the page is plain HTML.\n3. Open it at https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000001 or see [the plan notes](https://example.com/notes).\n\n```bash\nnpm i -D vite\n```"
+  },
+  {
+    "type": "usage",
+    "input_tokens": 18,
+    "output_tokens": 312,
+    "cache_read_tokens": 17000,
+    "cache_creation_tokens": 240,
+    "reasoning_tokens": 0,
+    "context_tokens": 0,
+    "context_window": 1000000,
+    "cost_micro_usd": 31200
+  },
+  {
+    "type": "done",
+    "summary": "Published the Pricing page artifact."
+  }
+]

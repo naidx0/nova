@@ -1,0 +1,241 @@
+{
+  "at": "2026-11-19T20:50:08.184Z",
+  "commit": "e05a412c8",
+  "host": "darwin arm64 Apple M5",
+  "metrics": {
+    "size.seqd": {
+      "value": 5614080,
+      "unit": "bytes"
+    },
+    "size.seq_relay": {
+      "value": 571104,
+      "unit": "bytes"
+    },
+    "size.app": {
+      "value": 17268848,
+      "unit": "bytes"
+    },
+    "seqd.accounts_list.p50": {
+      "value": 3.5,
+      "unit": "ms"
+    },
+    "seqd.accounts_list.p95": {
+      "value": 3.7,
+      "unit": "ms"
+    },
+    "seqd.members_list.p50": {
+      "value": 4.4,
+      "unit": "ms"
+    },
+    "seqd.members_list.p95": {
+      "value": 4.9,
+      "unit": "ms"
+    },
+    "seqd.workspaces_list.p50": {
+      "value": 4.3,
+      "unit": "ms"
+    },
+    "seqd.workspaces_list.p95": {
+      "value": 4.6,
+      "unit": "ms"
+    },
+    "seqd.version.p50": {
+      "value": 2.7,
+      "unit": "ms"
+    },
+    "seqd.version.p95": {
+      "value": 3.1,
+      "unit": "ms"
+    },
+    "context.lead.tools": {
+      "value": 19,
+      "unit": "calls"
+    },
+    "context.lead.claude_tokens": {
+      "value": 2274,
+      "unit": "tokens"
+    },
+    "context.lead.codex_first_tokens": {
+      "value": 2341,
+      "unit": "tokens"
+    },
+    "context.child_max_depth.tools": {
+      "value": 13,
+      "unit": "calls"
+    },
+    "context.child_max_depth.claude_tokens": {
+      "value": 1507,
+      "unit": "tokens"
+    },
+    "context.child_max_depth.codex_first_tokens": {
+      "value": 1580,
+      "unit": "tokens"
+    },
+    "context.teammate.tools": {
+      "value": 20,
+      "unit": "calls"
+    },
+    "context.teammate.claude_tokens": {
+      "value": 2601,
+      "unit": "tokens"
+    },
+    "context.teammate.codex_first_tokens": {
+      "value": 2668,
+      "unit": "tokens"
+    },
+    "context.seqd_brief.tools": {
+      "value": 12,
+      "unit": "calls"
+    },
+    "context.seqd_brief.claude_tokens": {
+      "value": 1386,
+      "unit": "tokens"
+    },
+    "context.seqd_brief.codex_first_tokens": {
+      "value": 1386,
+      "unit": "tokens"
+    },
+    "context.lead_tools_on.tools": {
+      "value": 21,
+      "unit": "calls"
+    },
+    "context.lead_tools_on.claude_tokens": {
+      "value": 2858,
+      "unit": "tokens"
+    },
+    "context.lead_tools_on.codex_first_tokens": {
+      "value": 2925,
+      "unit": "tokens"
+    },
+    "context.child_tools_on.tools": {
+      "value": 15,
+      "unit": "calls"
+    },
+    "context.child_tools_on.claude_tokens": {
+      "value": 2091,
+      "unit": "tokens"
+    },
+    "context.child_tools_on.codex_first_tokens": {
+      "value": 2164,
+      "unit": "tokens"
+    },
+    "routines.n10.claim_pass": {
+      "value": 1.2,
+      "unit": "ms"
+    },
+    "routines.n10.steady_pass": {
+      "value": 0.4,
+      "unit": "ms"
+    },
+    "routines.n100.claim_pass": {
+      "value": 8.3,
+      "unit": "ms"
+    },
+    "routines.n100.steady_pass": {
+      "value": 1.7,
+      "unit": "ms"
+    },
+    "routines.n1000.claim_pass": {
+      "value": 64.2,
+      "unit": "ms"
+    },
+    "routines.n1000.steady_pass": {
+      "value": 8.5,
+      "unit": "ms"
+    },
+    "relay.join": {
+      "value": 12.2,
+      "unit": "ms"
+    },
+    "relay.rtt.p50": {
+      "value": 0.1,
+      "unit": "ms"
+    },
+    "relay.rtt.p95": {
+      "value": 0.2,
+      "unit": "ms"
+    },
+    "app.first_frame.median": {
+      "value": 128,
+      "unit": "ms"
+    },
+    "app.idle_rss.median": {
+      "value": 104,
+      "unit": "mb"
+    },
+    "app.idle_cpu": {
+      "value": 0,
+      "unit": "pct"
+    },
+    "turn.claude.default.context_tokens": {
+      "value": 61163,
+      "unit": "tokens",
+      "info": true
+    },
+    "turn.claude.default.first_event.p50": {
+      "value": 4035,
+      "unit": "ms",
+      "info": true
+    },
+    "turn.claude.default.wall.p50": {
+      "value": 4546,
+      "unit": "ms",
+      "info": true
+    },
+    "turn.claude.no_tools.context_tokens": {
+      "value": 12572,
+      "unit": "tokens",
+      "info": true
+    },
+    "turn.claude.no_tools.first_event.p50": {
+      "value": 1663,
+      "unit": "ms",
+      "info": true
+    },
+    "turn.claude.no_tools.wall.p50": {
+      "value": 2162,
+      "unit": "ms",
+      "info": true
+    },
+    "turn.codex.default.context_tokens": {
+      "value": 22404,
+      "unit": "tokens",
+      "info": true
+    },
+    "turn.codex.default.first_event.p50": {
+      "value": 2299,
+      "unit": "ms",
+      "info": true
+    },
+    "turn.codex.default.wall.p50": {
+      "value": 2893,
+      "unit": "ms",
+      "info": true
+    },
+    "peer.iroh.event.p50": {
+      "value": 62.2,
+      "unit": "ms"
+    },
+    "peer.iroh.event.p95": {
+      "value": 65.8,
+      "unit": "ms"
+    },
+    "peer.iroh.stream_kbps": {
+      "value": 2397,
+      "unit": "kbps",
+      "higher": true
+    },
+    "agents.loop_wall.p50": {
+      "value": 143,
+      "unit": "ms"
+    },
+    "agents.loop_wall.p95": {
+      "value": 158,
+      "unit": "ms"
+    },
+    "agents.loop_calls.p50": {
+      "value": 1,
+      "unit": "calls"
+    }
+  }
+}

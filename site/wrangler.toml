@@ -1,0 +1,4 @@
+# Static Cloudflare Pages. No Functions, R2, KV, or Durable Objects.
+name = "sequence-site"
+compatibility_date = "2026-11-06"
+pages_build_output_dir = "dist"

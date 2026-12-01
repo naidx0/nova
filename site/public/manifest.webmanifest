@@ -1,0 +1,14 @@
+{
+  "name": "Sequence Nova",
+  "short_name": "Nova",
+  "description": "Where people and AI Pilots work in one conversation.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/brand/nova-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/brand/nova-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/brand/nova-icon-day.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

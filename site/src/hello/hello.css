@@ -1,0 +1,756 @@
+/*
+ * The top of the front page. It opens on the sky with Nova and one question; the first answer opens
+ * the app in a window that floats over the sky, and the page goes on under it. The measures are the
+ * product's own, a little tighter: a 248 sidebar, a 680 reading column, a 56 top bar, a 48 composer.
+ */
+.hl {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: max(100svh, 720px);
+  padding: 80px var(--gut, 16px) 72px;
+  --side-w: 248px;
+  --pane-w: 360px;
+}
+
+/* ---------- The sky ---------- */
+.hl-sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #bfe1ff url('/brand/sky-day.jpg') center / cover;
+  -webkit-mask-image: linear-gradient(var(--ink) calc(100% - 220px), transparent);
+  mask-image: linear-gradient(var(--ink) calc(100% - 220px), transparent);
+  pointer-events: none;
+}
+:root[data-mode='dark'] .hl-sky {
+  background: var(--night) url('/brand/sky-night.jpg') center / cover;
+}
+/* A phone is given the same sky at half the size: it is a fifth of the bytes. */
+@media (max-width: 760px) {
+  .hl-sky {
+    background-image: url('/brand/sky-day-s.jpg');
+  }
+  :root[data-mode='dark'] .hl-sky {
+    background-image: url('/brand/sky-night-s.jpg');
+  }
+}
+
+/* ---------- Arriving ---------- */
+.hl-arrival {
+  grid-area: 1 / 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: 24px;
+  padding-bottom: 24px;
+  text-align: center;
+  color: var(--text);
+  transition: opacity 320ms ease, transform 520ms var(--ease), visibility 0s;
+}
+.hl[data-phase='app'] .hl-arrival {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-24px) scale(0.98);
+  pointer-events: none;
+  transition: opacity 320ms ease, transform 520ms var(--ease), visibility 0s 320ms;
+}
+/* Nova's name in the greeting is the logo itself, set on the line like a word. */
+.hl-arrival .hl-name {
+  display: inline-block;
+  width: 2.9em;
+  margin: 0 -0.06em 0 -0.02em;
+  vertical-align: -0.035em;
+}
+.hl-arrival-lead {
+  max-width: 520px;
+  margin-top: -8px;
+  font: 400 20px/28px var(--read);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+/* The question is the thing to answer: it stands over the box, and the choices stand under it. */
+.hl-arrival-q {
+  margin-top: 16px;
+  font: 500 32px/38px var(--display);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.hl-arrival .hl-composer {
+  width: min(720px, 100%);
+  height: 72px;
+  gap: 8px;
+  padding: 0 14px;
+  box-shadow: var(--float);
+}
+.hl-arrival .hl-composer:focus-within {
+  box-shadow: var(--float), inset 0 0 0 2px var(--link);
+}
+.hl-arrival .hl-composer input {
+  font-size: 20px;
+  line-height: 28px;
+}
+.hl-arrival .hl-composer .nv-round {
+  width: 44px;
+  height: 44px;
+}
+.hl-arrival .hl-tiles {
+  justify-content: center;
+  gap: 10px;
+  max-width: 760px;
+  margin-top: 0;
+}
+.hl-arrival .hl-tiles button {
+  height: 52px;
+  gap: 10px;
+  padding: 0 14px;
+  background: var(--ground);
+  box-shadow: none;
+  font-size: 16px;
+  color: var(--text);
+}
+
+/* ---------- The window ---------- */
+.hl-win {
+  grid-area: 1 / 1;
+  position: relative;
+  align-self: center;
+  justify-self: center;
+  display: none;
+  grid-template-columns: var(--side-w) minmax(0, 1fr) var(--pane-w);
+  width: min(1280px, 100%);
+  height: clamp(560px, calc(100svh - 152px), 800px);
+  border-radius: var(--r-card);
+  background: var(--ground);
+  box-shadow: var(--float);
+  overflow: hidden;
+}
+.hl[data-phase='app'] .hl-win {
+  display: grid;
+  animation: hl-win 640ms var(--ease) 80ms both;
+}
+@keyframes hl-win {
+  from {
+    opacity: 0;
+    transform: translateY(32px) scale(0.97);
+  }
+}
+.hl-side {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.hl-side button.nv-row {
+  width: 100%;
+  text-align: left;
+}
+.hl-side .nv-row[data-on='true'] {
+  background: var(--selected);
+  color: var(--text);
+}
+.hl-again {
+  cursor: pointer;
+}
+.hl-plain {
+  display: block;
+  width: 100%;
+  border-radius: var(--r-row);
+  text-align: left;
+}
+.hl-plain[data-on='true'] {
+  background: var(--selected);
+}
+.hl-add-friend {
+  color: var(--text2);
+}
+.hl-mode {
+  margin-top: auto;
+}
+.hl-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.hl-top-left {
+  grid-column: 1;
+  display: flex;
+  color: var(--text2);
+}
+.hl .nv-room {
+  animation: hl-in 300ms var(--ease) both;
+}
+.hl-scroll {
+  overflow-y: auto;
+  padding: 24px 24px 8px;
+  scrollbar-width: thin;
+}
+.hl-feed {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 24px;
+  max-width: 680px;
+  min-height: 100%;
+  margin: 0 auto;
+}
+.hl-foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: 728px;
+  margin: 0 auto;
+  padding: 8px 24px 16px;
+}
+.hl-composer input {
+  min-width: 0;
+}
+.hl-foot .hl-tiles {
+  margin-top: 0;
+}
+.hl-in {
+  animation: hl-in 360ms var(--ease) both;
+}
+@keyframes hl-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* A room after the setup: who spoke, what was noted, a thread to open. */
+.hl-said {
+  align-self: center;
+  font: 500 12px/16px var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--text3);
+}
+.hl-line {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  max-width: min(520px, 84%);
+}
+.hl-line .nv-bub {
+  max-width: none;
+}
+.nv-turn[data-from='you'] .hl-line {
+  justify-items: end;
+}
+.hl-replies {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font: 500 13px/16px var(--read);
+  color: var(--link);
+}
+.hl-thread {
+  display: grid;
+  gap: 12px;
+}
+.hl-thread > h4 {
+  font: 500 22px/28px var(--display);
+  letter-spacing: -0.02em;
+}
+.hl-thread .hl-who .t-mono {
+  margin-left: auto;
+  color: var(--text3);
+}
+.hl-thread li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--hair);
+  font: 400 14px/18px var(--read);
+}
+.hl-thread li .t-mono {
+  color: var(--text2);
+}
+.hl-thread li[data-off='true'] {
+  color: var(--text3);
+}
+
+/* The coding thread: steps that land one at a time, the change, and what it came to. */
+.hl-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: min(480px, 100%);
+  min-height: 36px;
+  border-bottom: 1px solid var(--hair);
+  font: 400 14px/18px var(--read);
+}
+.hl-step .t-mono {
+  color: var(--text2);
+}
+.hl-step[data-off='true'] {
+  color: var(--text3);
+}
+.hl-diff {
+  width: min(480px, 100%);
+  border-radius: var(--r-field);
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+.hl-diff p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--text2);
+}
+.hl-diff p span:last-child {
+  margin-left: auto;
+}
+.hl-diff pre {
+  display: grid;
+  padding: 8px 0;
+  overflow-x: auto;
+  font: 400 12.5px/22px var(--mono);
+}
+.hl-diff code {
+  padding: 0 14px;
+  white-space: pre;
+}
+.hl-diff code[data-sign='+'] {
+  background: color-mix(in srgb, var(--sky) 22%, transparent);
+}
+.hl-diff code[data-sign='-'] {
+  background: color-mix(in srgb, var(--peach) 46%, transparent);
+  color: var(--text2);
+}
+.hl-feed .nv-receipt {
+  width: min(480px, 100%);
+}
+
+/* One to one with a Pilot, your own bubble takes a little of its colour. Nova's is the sky. */
+.hl .nv-turn[data-from='you'] .nv-bub {
+  background: color-mix(in srgb, var(--sky) 16%, var(--ground));
+}
+.hl .hl-composer:focus-within {
+  box-shadow: inset 0 0 0 1px var(--text3);
+}
+
+/* What can be tapped instead of typed. */
+.hl-tiles,
+.hl-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -8px;
+}
+.hl-tiles button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px 0 12px;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font: 500 14px/18px var(--read);
+  color: var(--text2);
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 120ms var(--ease);
+}
+.hl-tiles button .pilot {
+  width: 24px;
+  height: 24px;
+}
+.hl-tiles button:active {
+  transform: scale(0.96);
+}
+/* A choice that adds up carries a ring, and the ring fills when it is picked. */
+.hl-tick {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--border);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+/* A pick lands at once: its logo changes colour with its ground, never a frame before it. */
+.hl-tiles button[aria-pressed='true'],
+.hl-arrival .hl-tiles button[aria-pressed='true'] {
+  --logo-fill: var(--ground);
+  background: var(--text);
+  box-shadow: none;
+  color: var(--ground);
+  transition: transform 120ms var(--ease);
+}
+.hl-tiles button[aria-pressed='true'] .hl-tick {
+  background: var(--ground);
+  box-shadow: none;
+}
+.hl-tiles button[aria-pressed='true'] .hl-tick::after {
+  content: '';
+  display: block;
+  width: 9px;
+  height: 5px;
+  margin: 5px 0 0 4px;
+  border-left: 2px solid var(--text);
+  border-bottom: 2px solid var(--text);
+  transform: rotate(-45deg);
+}
+/* One of these is the whole answer: they are buttons, and they look it. */
+.hl-pick button {
+  height: 48px;
+  padding: 0 20px 0 16px;
+  background: var(--grey);
+  box-shadow: none;
+  font-size: 15px;
+  color: var(--text);
+}
+@media (hover: hover) {
+  .hl-tiles button:not([aria-pressed='true']):hover {
+    background: var(--selected);
+    color: var(--text);
+  }
+  .hl-arrival .hl-tiles button:not([aria-pressed='true']):hover {
+    background: var(--ground);
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
+}
+.hl-summary {
+  width: min(480px, 100%);
+}
+.hl-summary dd {
+  font: 500 13px/20px var(--read);
+}
+.hl-faces {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.hl-faces .pilot {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---------- The pane: the thing beside the talk ---------- */
+.hl-pane {
+  position: relative;
+  margin: 12px 12px 12px 0;
+  border-radius: var(--r-card);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.hl-pane-in {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 100%;
+  padding: 24px;
+  border-radius: var(--r-card);
+  background: var(--ground);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  animation: hl-pane 520ms var(--ease) both;
+}
+.hl-pane-in > .t-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+.hl-pane-x {
+  display: none;
+}
+@keyframes hl-pane {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.hl-pane-empty {
+  position: relative;
+  display: grid;
+  align-content: end;
+  height: 100%;
+  padding: 24px;
+  border-radius: var(--r-card);
+  overflow: hidden;
+  background: #bfe1ff url('/brand/sky-day.jpg') center / cover;
+}
+:root[data-mode='dark'] .hl-pane-empty {
+  background: var(--night) url('/brand/sky-night.jpg') center / cover;
+}
+.hl-pane-empty p {
+  position: relative;
+  font: 500 30px/34px var(--display);
+  letter-spacing: -0.03em;
+  color: var(--text);
+  text-wrap: balance;
+}
+.hl-inline {
+  display: none;
+  width: 100%;
+  padding: 16px 20px;
+  border-radius: var(--r-card);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+
+/* ---------- Things ---------- */
+.hl-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  font: 400 13px/18px var(--read);
+  color: var(--text3);
+}
+.hl-note .icon {
+  margin-top: 1px;
+}
+.hl-logos {
+  display: flex;
+  gap: 8px;
+}
+.hl-add {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--grey);
+  color: var(--text2);
+}
+.hl-cap {
+  text-transform: capitalize;
+}
+.hl-badges {
+  display: grid;
+  gap: 12px;
+}
+.hl-src .nv-bar {
+  margin-top: 6px;
+}
+.hl-src .t-mono,
+.hl-db .t-mono {
+  color: var(--text2);
+}
+.hl-db {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: var(--r-field);
+  background: var(--grey);
+}
+.hl-db .nv-two {
+  flex: 1;
+}
+.hl-recall {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.hl-recall-q {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 14px/18px var(--read);
+  color: var(--text2);
+}
+.hl-recall-a {
+  font: 400 15px/24px var(--read);
+  text-wrap: pretty;
+}
+.hl-recall-by {
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+.hl-layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.hl-layers li {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font: 500 13px/16px var(--read);
+  color: var(--text2);
+}
+.hl-modes {
+  display: grid;
+  gap: 4px;
+}
+.hl-modes > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border-radius: var(--r-field);
+  color: var(--text3);
+}
+.hl-modes > div .nv-two {
+  flex: 1;
+}
+.hl-modes > div .nv-two b {
+  color: var(--text2);
+}
+.hl-modes > div .nv-two span {
+  white-space: normal;
+}
+.hl-modes > div[data-on='true'] {
+  background: var(--grey);
+  color: var(--text);
+}
+.hl-modes > div[data-on='true'] .nv-two b {
+  color: var(--text);
+}
+.hl-pane .nv-receipt,
+.hl-inline .nv-receipt {
+  width: 100%;
+  margin-top: 16px;
+}
+.hl-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 13px/16px var(--read);
+  color: var(--text2);
+}
+.hl-who .pilot {
+  width: 20px;
+  height: 20px;
+}
+.hl-board {
+  display: grid;
+}
+.hl-board section {
+  display: grid;
+  gap: 8px;
+  min-height: 64px;
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--hair);
+  align-content: start;
+}
+.hl-board section:last-child {
+  border-bottom: 0;
+}
+.hl-board h4 {
+  font: 500 12px/16px var(--read);
+  color: var(--text3);
+}
+.hl-board .mark {
+  justify-self: start;
+  background: var(--selected);
+}
+.hl-shipped {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 14px/18px var(--read);
+}
+.hl-shipped .pilot {
+  width: 20px;
+  height: 20px;
+}
+.hl-shipped span:last-child {
+  margin-left: auto;
+  font: 400 12px/16px var(--read);
+  color: var(--text3);
+}
+
+/* ---------- Narrower: the thing moves into the talk, and opens over it when asked for ---------- */
+@media (max-width: 1100px) {
+  .hl-win {
+    grid-template-columns: var(--side-w) minmax(0, 1fr);
+  }
+  .hl-pane {
+    display: none;
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 5;
+    width: min(380px, 100%);
+    margin: 0;
+    border-radius: 0;
+    background: var(--ground);
+    box-shadow: var(--float);
+  }
+  .hl[data-sheet='true'][data-pane='open'] .hl-pane {
+    display: block;
+  }
+  .hl-pane-in {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .hl-pane-x {
+    display: grid;
+  }
+  .hl-inline {
+    display: grid;
+    gap: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .hl {
+    min-height: 100svh;
+    padding: 72px 8px 48px;
+  }
+  .hl-win {
+    grid-template-columns: minmax(0, 1fr);
+    height: clamp(480px, calc(100svh - 104px), 760px);
+  }
+  .hl .hl-side {
+    display: none;
+  }
+  .hl-scroll {
+    padding: 16px 16px 8px;
+  }
+  .hl-foot {
+    padding: 8px 12px 12px;
+  }
+  .hl-arrival .t-display {
+    font-size: min(14.5vw, 64px);
+    line-height: 1;
+  }
+  .hl-arrival-lead {
+    font-size: 18px;
+    line-height: 26px;
+  }
+  .hl-arrival-q {
+    margin-top: 8px;
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .hl-arrival .hl-composer {
+    height: 60px;
+    padding: 0 10px;
+  }
+  .hl-arrival .hl-composer input {
+    font-size: 17px;
+  }
+  .hl-arrival .hl-composer .nv-round {
+    width: 40px;
+    height: 40px;
+  }
+  .hl-arrival .hl-tiles button {
+    height: 44px;
+    font-size: 15px;
+  }
+  .hl-arrival .hl-tiles li:nth-child(n + 5):not(:last-child) {
+    display: none;
+  }
+}

@@ -1,0 +1,1266 @@
+//! Provider sessions for agent CLIs. Sequence never handles plan credentials: every driver spawns the
+//! vendor CLI as a child process with an account's config dir in its env, and the CLI reads its own
+//! login. No function in this crate returns, reads or stores a credential (see `crates/seq-guards/tests/tos_lint.rs`).
+//!
+//! Three transports implement [`Session`]: Claude Code bidirectional stream-json ([`claude`]),
+//! Codex app-server JSON-RPC ([`codex`]) and the Agent Client Protocol ([`acp`]).
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tokio::sync::mpsc;
+use zeroize::Zeroize as _;
+
+pub use local::{local_models, LocalModels};
+pub use sequence_core::approval::Decision;
+pub use sequence_core::{AgentEvent, ExitTermination};
+
+/// What a session's reader sends when its process closed its output: no `done` will follow. Only the failover driver
+/// reads it (an app or a test that does not drive the turn through it sees one extra event after the last).
+pub(crate) fn exited() -> AgentEvent {
+    AgentEvent::Exit {
+        code: None,
+        duration_ms: 0,
+        stderr_tail: String::new(),
+        termination: Some(ExitTermination::Unexpected),
+    }
+}
+
+pub mod acp;
+pub mod brief;
+pub mod claude;
+pub mod codex;
+pub mod embed_ollama;
+pub mod embed_setup;
+pub mod failover;
+pub mod local;
+pub mod models;
+pub mod ollama_summary;
+pub mod pi;
+pub mod probe;
+mod proc;
+pub mod registry;
+pub mod status;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("spawn failed: {0}")]
+    Spawn(#[from] std::io::Error),
+    #[error("protocol: {0}")]
+    Protocol(String),
+    #[error("timed out waiting for {0}")]
+    Timeout(&'static str),
+    #[error("session closed")]
+    Closed,
+    #[error("unknown request id {0}")]
+    UnknownRequest(String),
+    /// The run's folder holds Sequence's own settings ([`sequence_core::runfolder`]): nothing was started.
+    #[error("{0}")]
+    Refused(String),
+    /// The agent is not signed in: an ACP `session/new` answered with the protocol's auth-required error (-32000).
+    /// Holds the agent's own words. The app offers the agent's sign-in for this error and no other.
+    #[error("sign-in needed: {0}")]
+    AuthRequired(String),
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// Whether the agent asked to be signed in before it can start (see [`Error::AuthRequired`]).
+    pub fn is_auth_required(&self) -> bool {
+        matches!(self, Error::AuthRequired(_))
+    }
+}
+
+/// A run's environment variables, `(name, value)` pairs in order. A value may be an API key: every value is wiped
+/// when this drops, and a clone is its own wiping copy (#959). Reads as the slice of pairs and has the plain list's
+/// JSON shape. The wipe lives here, not on [`AccountEnv`], so `..AccountEnv::default()` literals keep compiling.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EnvVars(Vec<(String, String)>);
+
+impl EnvVars {
+    pub fn push(&mut self, var: (String, String)) {
+        self.0.push(var);
+    }
+
+    /// Whether a variable called `name` is set.
+    pub fn has(&self, name: &str) -> bool {
+        self.0.iter().any(|(n, _)| n == name)
+    }
+}
+
+impl Drop for EnvVars {
+    fn drop(&mut self) {
+        for (_, value) in self.0.iter_mut() {
+            value.zeroize();
+        }
+    }
+}
+
+impl std::fmt::Debug for EnvVars {
+    /// The names only: a value may be a key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
+impl std::ops::Deref for EnvVars {
+    type Target = [(String, String)];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for EnvVars {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<(String, String)>> for EnvVars {
+    fn from(vars: Vec<(String, String)>) -> Self {
+        EnvVars(vars)
+    }
+}
+
+impl PartialEq<Vec<(String, String)>> for EnvVars {
+    fn eq(&self, other: &Vec<(String, String)>) -> bool {
+        &self.0 == other
+    }
+}
+
+impl FromIterator<(String, String)> for EnvVars {
+    fn from_iter<I: IntoIterator<Item = (String, String)>>(vars: I) -> Self {
+        EnvVars(vars.into_iter().collect())
+    }
+}
+
+impl Extend<(String, String)> for EnvVars {
+    fn extend<I: IntoIterator<Item = (String, String)>>(&mut self, vars: I) {
+        self.0.extend(vars);
+    }
+}
+
+impl<'a> IntoIterator for &'a EnvVars {
+    type Item = &'a (String, String);
+    type IntoIter = std::slice::Iter<'a, (String, String)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// An account's run environment. Same JSON shape as `seq_accounts::RunEnv` (docs/CORE-API.md),
+/// so the accounts crate plugs straight in. `env` is applied verbatim; inherited copies of the
+/// config-dir variables are removed first so the parent's login can never leak into a run.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct AccountEnv {
+    pub account_id: String,
+    pub provider: String,
+    pub config_dir: PathBuf,
+    pub env: EnvVars,
+}
+
+impl std::fmt::Debug for AccountEnv {
+    /// The variables' names only ([`EnvVars`]): a value may be a key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountEnv")
+            .field("account_id", &self.account_id)
+            .field("provider", &self.provider)
+            .field("config_dir", &self.config_dir)
+            .field("env", &self.env)
+            .finish()
+    }
+}
+
+impl Serialize for AccountEnv {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Safe<'a> {
+            account_id: &'a str,
+            provider: &'a str,
+            config_dir: &'a std::path::Path,
+            env: Vec<(&'a str, &'a str)>,
+        }
+        Safe {
+            account_id: &self.account_id,
+            provider: &self.provider,
+            config_dir: &self.config_dir,
+            env: self
+                .env
+                .iter()
+                .filter(|(k, _)| !is_run_token_key(k))
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect(),
+        }
+        .serialize(serializer)
+    }
+}
+
+fn redacted_env(env: &[(String, String)]) -> Vec<(&str, &str)> {
+    env.iter()
+        .map(|(key, value)| {
+            (
+                key.as_str(),
+                if is_run_token_key(key) {
+                    "[REDACTED]"
+                } else {
+                    value.as_str()
+                },
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn is_run_token_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("SEQ_RUN_TOKEN")
+}
+
+/// Variables that select a CLI's config home or credential storage mode. Always cleared before `AccountEnv::env` is applied.
+pub const HOME_VARS: &[&str] = &[
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "GEMINI_CLI_HOME",
+    "GEMINI_HOME",
+    "GROK_HOME",
+    "AGY_ACP_FORCE_FILE_STORAGE",
+    "PI_CODING_AGENT_DIR",
+];
+
+/// Receives each raw Claude stream-json `rate_limit_event` line (for seq-usage's
+/// `ingest_claude_live`). Kept as a callback so this crate stays free of storage.
+#[derive(Clone)]
+pub struct LimitSink(pub std::sync::Arc<dyn Fn(&str) + Send + Sync>);
+impl std::fmt::Debug for LimitSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LimitSink")
+    }
+}
+
+/// Receives the MCP servers the session's own init line says it loaded, once per session start
+/// (Claude's `system/init` `mcp_servers`): names and states only, for the account's record (ticket
+/// #568). Kept as a callback so this crate stays free of storage, as [`LimitSink`].
+#[derive(Clone)]
+pub struct BroughtSink(
+    pub std::sync::Arc<dyn Fn(Vec<sequence_core::connectors::BroughtServer>) + Send + Sync>,
+);
+impl std::fmt::Debug for BroughtSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BroughtSink")
+    }
+}
+
+/// The where-you-are block of the run's thread (the workspace contract, `whereami::where_you_are`),
+/// read fresh at each prompt so a card that changed reaches the agent. Kept as a callback so this
+/// crate stays free of storage, as [`LimitSink`].
+pub type WhereBlock = std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// A stdio MCP server handed to the agent at session start (ACP `NewSessionRequest.mcpServers`),
+/// e.g. `seqd mcp --socket S --run R` so the agent gets the delegate and memory tools.
+#[derive(Clone, PartialEq)]
+pub struct McpServerSpec {
+    pub name: String,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for McpServerSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServerSpec")
+            .field("name", &self.name)
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &redacted_env(&self.env))
+            .finish()
+    }
+}
+
+#[derive(Clone)]
+pub struct SessionSpec {
+    pub program: PathBuf,
+    /// Extra arguments (model, effort). Transport flags are added by the driver.
+    pub args: Vec<String>,
+    /// The person's own arguments for this provider (Settings, Providers, "Launch arguments"; T3 Code's), added after
+    /// every other argument on each spawn of a session. Checked by [`launch_args`] when saved.
+    pub launch_args: Vec<String>,
+    pub cwd: PathBuf,
+    pub account: AccountEnv,
+    /// Resume this provider session instead of starting a new one.
+    pub resume: Option<String>,
+    /// Claude only: `--settings` JSON passed on every spawn (seq-usage `statusline_settings`), so the
+    /// statusline reports `rate_limits` to `seqd statusline`. The CLI's settings files are untouched.
+    pub settings: Option<String>,
+    /// Claude only: where `rate_limit_event` lines go.
+    pub limit_sink: Option<LimitSink>,
+    /// Claude only: where the session's own server list goes when its init line is read (#568).
+    pub brought_sink: Option<BroughtSink>,
+    /// MCP servers the agent gets at session start: ACP `session/new` `mcpServers`, Codex `thread/start`
+    /// `config` (`mcp_servers.<name>`). Claude takes its own through `args` (`--mcp-config`).
+    pub mcp_servers: Vec<McpServerSpec>,
+    /// Load only `mcp_servers` (Settings > Connectors, "Use only Nova's list"): Codex gets the whole `mcp_servers`
+    /// table replaced instead of keys added next to the person's own; Claude takes `--strict-mcp-config` in `args`.
+    /// ACP agents have no such switch: their own servers still load.
+    pub mcp_strict: bool,
+    /// The Sequence approval mode the run is judged by. Codex maps it onto its own approval policy and sandbox
+    /// ([`codex::policy_for`]); `None` leaves Codex's own configuration alone.
+    pub permission: Option<sequence_core::approval::Mode>,
+    /// The access level the person chose for this agent ([`AccessLevel::id`]): its CLI takes the level's own setting
+    /// while the level's mode is `permission` ([`run_access`]); otherwise the mode's own level.
+    pub access: Option<&'static str>,
+    /// Codex only: Ask runs in Codex's read-only sandbox ([`codex::policy_for_with`]). Off until a real run on the hard set holds.
+    pub codex_ask_readonly: bool,
+    /// The tools the run's setup (profile or teammate) allows. Claude denies the built-in tools outside it at the CLI
+    /// ([`claude::setup_disallowed`]); Codex runs read-only when it names no write or shell tool. `None`: no limit.
+    pub setup_tools: Option<Vec<String>>,
+    /// The run is not a coding thread (`groupchat::routes_code`): it reads and never changes code. Claude is denied its
+    /// shell and edit tools at the CLI ([`claude::CODE_TOOLS`]); Codex runs in its read-only sandbox.
+    pub codes_elsewhere: bool,
+    /// Opaque resources that must remain alive for the provider session (for example a private
+    /// MCP config file used again by Claude when it forks).
+    pub keepalive: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+    /// ACP only (W6): the run's where-you-are block, read again at each prompt — the session gets the
+    /// stable rules and the card once, then the card alone when a fresh read changed it. `None` and
+    /// the other transports add nothing to their prompts.
+    pub where_block: Option<WhereBlock>,
+    /// What the agent is told about Nova, where it is and which tools it has (`seq_mcp::run_instructions`), for the
+    /// drivers with no MCP-instructions channel: Codex sends the whole text as `developerInstructions` on `thread/start`
+    /// and `thread/resume`; an ACP agent sends the stable part in the first prompt of a session it did not resume, with
+    /// the rules and card in `where_block`. Claude reads the same text from the `seq` server and ignores this.
+    pub instructions: Option<String>,
+}
+
+impl std::fmt::Debug for SessionSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionSpec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("launch_args", &self.launch_args)
+            .field("cwd", &self.cwd)
+            .field("account", &self.account)
+            .field("resume", &self.resume)
+            .field("settings", &self.settings)
+            .field("limit_sink", &self.limit_sink)
+            .field("brought_sink", &self.brought_sink.is_some())
+            .field("mcp_servers", &self.mcp_servers)
+            .field("mcp_strict", &self.mcp_strict)
+            .field("permission", &self.permission)
+            .field("access", &self.access)
+            .field("codex_ask_readonly", &self.codex_ask_readonly)
+            .field("codes_elsewhere", &self.codes_elsewhere)
+            .field(
+                "keepalive",
+                &format_args!("{} retained resources", self.keepalive.len()),
+            )
+            .field("where_block", &self.where_block.is_some())
+            .field("instructions", &self.instructions.as_ref().map(String::len))
+            .finish()
+    }
+}
+
+/// The most launch arguments a provider takes, and the longest one.
+pub const LAUNCH_ARGS_MAX: usize = 16;
+pub const LAUNCH_ARG_LEN: usize = 256;
+
+/// Words that switch a provider's own approvals or sandbox off: Nova's approval mode judges every run, so launch
+/// arguments never carry them.
+const LAUNCH_ARGS_REFUSED: [&str; 6] = [
+    "dangerously",
+    "permission-mode",
+    "bypass",
+    "yolo",
+    "sandbox",
+    "approval",
+];
+
+/// `text` as a provider's launch arguments: split on whitespace (no shell, no quoting), at most [`LAUNCH_ARGS_MAX`]
+/// of at most [`LAUNCH_ARG_LEN`] characters each, with no control characters and no flag that switches the provider's
+/// approvals or sandbox off. Blank is none.
+pub fn launch_args(text: &str) -> std::result::Result<Vec<String>, String> {
+    let args: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+    if args.len() > LAUNCH_ARGS_MAX {
+        return Err(format!("At most {LAUNCH_ARGS_MAX} arguments."));
+    }
+    for a in &args {
+        if a.chars().count() > LAUNCH_ARG_LEN || a.chars().any(char::is_control) {
+            return Err(format!("{a} is not an argument Sequence can pass on."));
+        }
+        let low = a.to_ascii_lowercase();
+        if a.starts_with('-') && LAUNCH_ARGS_REFUSED.iter().any(|w| low.contains(w)) {
+            return Err(format!(
+                "{a} would switch off the approvals Sequence asks for, so it is not passed on."
+            ));
+        }
+    }
+    Ok(args)
+}
+
+impl SessionSpec {
+    pub fn new(program: impl Into<PathBuf>, account: AccountEnv) -> Self {
+        SessionSpec {
+            program: program.into(),
+            args: vec![],
+            launch_args: vec![],
+            cwd: std::env::current_dir().unwrap_or_else(|_| "/".into()),
+            account,
+            resume: None,
+            settings: None,
+            limit_sink: None,
+            brought_sink: None,
+            mcp_servers: vec![],
+            mcp_strict: false,
+            permission: None,
+            access: None,
+            codex_ask_readonly: false,
+            setup_tools: None,
+            codes_elsewhere: false,
+            keepalive: vec![],
+            where_block: None,
+            instructions: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod secret_debug_tests {
+    use super::*;
+
+    /// Launch arguments split on whitespace with no shell; too many, too long, control characters and flags that
+    /// switch a provider's approvals or sandbox off are refused.
+    #[test]
+    fn launch_args_take_plain_flags_and_refuse_approval_bypasses() {
+        assert_eq!(
+            launch_args("  --profile  work ").unwrap(),
+            vec!["--profile", "work"]
+        );
+        assert!(launch_args("").unwrap().is_empty() && launch_args("   ").unwrap().is_empty());
+        for bad in [
+            "--dangerously-skip-permissions",
+            "--permission-mode bypassPermissions",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--yolo",
+            "--sandbox danger-full-access",
+            "--ask-for-approval never",
+            "a\u{7}b",
+        ] {
+            assert!(launch_args(bad).is_err(), "{bad:?} is refused");
+        }
+        assert!(launch_args(&"-x ".repeat(LAUNCH_ARGS_MAX + 1)).is_err());
+        assert!(launch_args(&"x".repeat(LAUNCH_ARG_LEN + 1)).is_err());
+        // A value (not a flag) may hold the words: only flags are judged.
+        assert_eq!(
+            launch_args("--profile sandbox-notes").unwrap(),
+            vec!["--profile", "sandbox-notes"]
+        );
+    }
+
+    #[test]
+    fn run_token_is_redacted_from_debug_and_account_serialization() {
+        let mut spec = SessionSpec::new("provider", AccountEnv::default());
+        spec.account
+            .env
+            .push(("SEQ_RUN_TOKEN".into(), "do-not-leak".into()));
+        spec.mcp_servers.push(McpServerSpec {
+            name: "seq".into(),
+            command: "seqd".into(),
+            args: vec![],
+            env: vec![("SEQ_RUN_TOKEN".into(), "do-not-leak".into())],
+        });
+        let debug = format!("{spec:?}");
+        assert!(!debug.contains("do-not-leak"));
+        assert!(debug.contains("[REDACTED]"));
+        let json = crate::json_to_string(&spec.account).unwrap();
+        assert!(!json.contains("do-not-leak"));
+        assert!(!json.contains("SEQ_RUN_TOKEN"));
+    }
+
+    #[test]
+    fn every_provider_launcher_filters_case_insensitive_run_token_names() {
+        assert!(is_run_token_key("SEQ_RUN_TOKEN"));
+        assert!(is_run_token_key("seq_run_token"));
+        assert!(is_run_token_key("Seq_Run_Token"));
+        assert!(!is_run_token_key("OTHER_TOKEN"));
+    }
+}
+
+/// One live conversation with an agent CLI.
+#[async_trait]
+pub trait Session: Send {
+    /// Provider session or thread id, once known.
+    fn id(&self) -> Option<String>;
+    /// Normalized events (text, steps, approvals, usage, done). Approvals arrive as
+    /// `AgentEvent::Approval { id, .. }`; answer them with [`Session::respond`].
+    fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent>;
+    /// Start a turn.
+    async fn prompt(&mut self, text: &str) -> Result<()>;
+    /// Add guidance to the running turn (Codex `turn/steer`; Claude queues a user line;
+    /// ACP has no steer, so it cancels and re-prompts).
+    async fn steer(&mut self, text: &str) -> Result<()>;
+    /// Stop the running turn, keep the session.
+    async fn interrupt(&mut self) -> Result<()>;
+    /// Answer a pending approval.
+    async fn respond(&mut self, approval_id: &str, decision: Decision) -> Result<()>;
+    /// [`respond`](Self::respond), with what the agent is told when the call is denied (`message`, instead of the
+    /// driver's own "rejected"): how to carry on when nobody could answer. A protocol with no room for it ignores it.
+    async fn respond_with(
+        &mut self,
+        approval_id: &str,
+        decision: Decision,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let _ = message;
+        self.respond(approval_id, decision).await
+    }
+    /// Branch the conversation. The session continues on the new branch and returns its id;
+    /// the original stays resumable by its old id.
+    async fn fork(&mut self) -> Result<String>;
+    /// Kill the child process tree.
+    async fn close(&mut self);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transport {
+    ClaudeStreamJson,
+    CodexAppServer,
+    PiRpc,
+    Acp,
+}
+
+/// How to sign in: always the CLI's own flow, run by the UI in a PTY pane.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LoginFlow {
+    Pty { argv: Vec<String>, env: EnvVars },
+}
+
+/// The login command for a provider. Delegates to the vendor CLI; returns no secret.
+pub fn login_flow(program: &str, account: &AccountEnv) -> LoginFlow {
+    let argv = match account.provider.as_str() {
+        // `claude auth login` (claude 2.1.296: `claude auth --help` lists `login`); not `claude /login`.
+        "claude" => vec![program.into(), "auth".into(), "login".into()],
+        "codex" => vec![program.into(), "login".into()],
+        // xAI CLI reference (docs.x.ai/build/cli/reference): `grok login`; no status command is documented.
+        "grok" => vec![program.into(), "login".into()],
+        "cursor" => vec![program.into(), "login".into()],
+        "opencode" => vec![program.into(), "auth".into(), "login".into()],
+        // agy 1.5: `agy acp --login` prints a Google link and reads the code the page shows (T3 Code's
+        // `AntigravityAuth`), saving the sign-in where that account's ACP runs read it.
+        "antigravity" => vec![program.into(), "acp".into(), "--login".into()],
+        _ => {
+            let mut argv = vec![program.into()];
+            if let Some(args) = sequence_core::providers::registry()
+                .provider(&account.provider)
+                .and_then(|p| p.login_args())
+            {
+                argv.extend(args.iter().cloned());
+            }
+            argv
+        }
+    };
+    LoginFlow::Pty {
+        argv,
+        env: account.env.clone(),
+    }
+}
+
+/// The sign-in flow a "Sign in" launches for an account: the first method an ACP agent advertised
+/// at `initialize` (a `terminal` method's own argv and env; an `agent` method is the provider's
+/// default login command), else the provider's default. A provider with no ACP args spawns nothing;
+/// an agent that cannot answer `initialize` fails like the sign-in it would have led to.
+pub async fn preferred_login_flow(
+    program: &std::path::Path,
+    account: &AccountEnv,
+    cwd: &std::path::Path,
+) -> Result<LoginFlow> {
+    let default = login_flow(&program.to_string_lossy(), account);
+    let Some(args) = acp_args(&account.provider) else {
+        return Ok(default);
+    };
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    Ok(models::discover_acp_auth(program, &args, account, cwd)
+        .await?
+        .into_iter()
+        .next()
+        .map(|m| m.flow)
+        .unwrap_or(default))
+}
+
+/// One access level an agent's CLI has, as the model picker offers it (Max: "when you're using that agent, it has to
+/// route properly to that agent's actual permission systems"): the id Sequence keeps for the agent, its words, and the
+/// approval mode the hub judges the run's calls by. Each driver turns the level into its CLI's own setting
+/// ([`claude::permission_mode`], [`codex::thread_start_params`]); the CLI still asks the hub before it acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccessLevel {
+    pub id: &'static str,
+    pub word: &'static str,
+    pub mode: sequence_core::approval::Mode,
+}
+
+impl AccessLevel {
+    const fn new(
+        id: &'static str,
+        word: &'static str,
+        mode: sequence_core::approval::Mode,
+    ) -> Self {
+        AccessLevel { id, word, mode }
+    }
+}
+
+/// The three levels every agent's runs are judged in, kept under the approval modes' own names.
+pub const FULL_ACCESS: AccessLevel =
+    AccessLevel::new("skip", "Full access", sequence_core::approval::Mode::Skip);
+pub const AUTO: AccessLevel = AccessLevel::new("auto", "Auto", sequence_core::approval::Mode::Auto);
+pub const ACCEPT_EDITS: AccessLevel = AccessLevel::new(
+    "edits",
+    "Accept edits",
+    sequence_core::approval::Mode::Edits,
+);
+/// What compacts a thread's context: Claude Code's own slash command, which a Codex session sends as the app-server's
+/// `thread/compact/start` ([`compacts`]).
+pub const COMPACT: &str = "/compact";
+
+/// Whether `provider`'s CLI compacts the session it holds: Claude Code (`/compact`) and Codex (`thread/compact/start`).
+pub fn compacts(provider: &str) -> bool {
+    matches!(provider, "claude" | "codex")
+}
+
+/// Claude Code's plan mode: it reads and plans, and asks before it leaves the plan.
+pub const PLAN: AccessLevel = AccessLevel::new("plan", "Plan", sequence_core::approval::Mode::Ask);
+/// Codex's read-only sandbox: it reads, and asks before each edit or command.
+pub const READ_ONLY: AccessLevel =
+    AccessLevel::new("read-only", "Read only", sequence_core::approval::Mode::Ask);
+
+/// The levels agent `provider`'s CLI has, widest first: Claude Code's add its plan mode; Codex's are its own three
+/// presets (no Accept edits); Pi has no permission system, so Full access alone; an ACP agent's runs are judged by the
+/// hub through the agent's permission requests, in the three.
+pub fn access_levels(provider: &str) -> &'static [AccessLevel] {
+    match transport_for(provider) {
+        Transport::ClaudeStreamJson => &[FULL_ACCESS, AUTO, ACCEPT_EDITS, PLAN],
+        Transport::CodexAppServer => &[FULL_ACCESS, AUTO, READ_ONLY],
+        Transport::PiRpc => &[FULL_ACCESS],
+        Transport::Acp => &[FULL_ACCESS, AUTO, ACCEPT_EDITS],
+    }
+}
+
+/// The level a run of `provider` in `mode` takes: the `kept` one while it is the mode's, else the mode's own of the
+/// three. `None`: the agent has no level for the mode (Ask, the floor a setting or a Pilot holds).
+pub fn run_access(
+    provider: &str,
+    mode: sequence_core::approval::Mode,
+    kept: Option<&str>,
+) -> Option<&'static AccessLevel> {
+    let levels = access_levels(provider);
+    levels
+        .iter()
+        .find(|l| Some(l.id) == kept && l.mode == mode)
+        .or_else(|| {
+            levels
+                .iter()
+                .find(|l| l.mode == mode && [FULL_ACCESS, AUTO, ACCEPT_EDITS].contains(l))
+        })
+}
+
+/// Which transport each provider uses by default.
+pub fn transport_for(provider: &str) -> Transport {
+    match provider {
+        "claude" => Transport::ClaudeStreamJson,
+        "codex" => Transport::CodexAppServer,
+        "pi" => Transport::PiRpc,
+        _ => Transport::Acp,
+    }
+}
+
+/// The arguments that start an agent CLI as an ACP server, from its `providers.json` row (Gemini CLI
+/// `--experimental-acp`, OpenCode `acp`). `None` for an agent whose row carries none.
+pub fn acp_args(provider: &str) -> Option<&'static [String]> {
+    acp_args_in(sequence_core::providers::registry(), provider)
+}
+
+/// The arguments an agent's session starts with: an ACP agent's own ACP switch ([`acp_args`], Gemini CLI
+/// `--experimental-acp`, `devin acp`) first, then `extra` (model and effort flags). Every path that starts a session
+/// (the app, `seqd brief` and its helpers) uses this, so none starts an ACP agent as its terminal UI.
+pub fn start_args(agent: &str, extra: Vec<String>) -> Vec<String> {
+    let mut args: Vec<String> = acp_args(agent).unwrap_or_default().to_vec();
+    args.extend(extra);
+    args
+}
+
+/// [`acp_args`] over a given registry: a test adds a row and asks again, nothing else changes.
+pub fn acp_args_in<'a>(
+    reg: &'a sequence_core::providers::Registry,
+    provider: &str,
+) -> Option<&'a [String]> {
+    reg.provider(provider).and_then(|p| p.acp_args())
+}
+
+/// Whether Sequence can run this agent in a chat: Claude and Codex over their own protocols, and the ACP agents it knows
+/// how to start ([`acp_args`]). Anything else is refused, never run as something it is not.
+pub fn chat_runnable(provider: &str) -> bool {
+    chat_runnable_in(sequence_core::providers::registry(), provider)
+}
+
+/// [`chat_runnable`] over a given registry.
+pub fn chat_runnable_in(reg: &sequence_core::providers::Registry, provider: &str) -> bool {
+    transport_for(provider) != Transport::Acp || acp_args_in(reg, provider).is_some()
+}
+
+/// Open a session with the provider's default transport.
+/// Every agent CLI starts here and holds a machine-wide slot (ticket 1054, [`sequence_core::agent_slots`]) for as long
+/// as its session lives: the one the caller put in `spec.keepalive` (with its thread and depth), else one taken here
+/// at the deepest level, waiting for it when the machine is full.
+pub async fn open(spec: SessionSpec) -> Result<Box<dyn Session>> {
+    use sequence_core::agent_slots::{global, Slot};
+    // Issue 1169: no agent of any provider starts in a folder that holds Sequence's own settings.
+    sequence_core::runfolder::check(&spec.cwd).map_err(Error::Refused)?;
+    let slot = match spec.keepalive.iter().find(|k| (**k).is::<Slot>()) {
+        Some(slot) => slot.clone(),
+        None => std::sync::Arc::new(
+            global()
+                .acquire(0, sequence_core::threadtools::MAX_DEPTH as u32)
+                .await,
+        ),
+    };
+    let inner: Box<dyn Session> = match transport_for(&spec.account.provider) {
+        Transport::ClaudeStreamJson => Box::new(claude::ClaudeSession::start(spec).await?),
+        Transport::CodexAppServer => Box::new(codex::CodexSession::start(spec).await?),
+        Transport::PiRpc => Box::new(pi::PiSession::start(spec).await?),
+        Transport::Acp => Box::new(acp::AcpSession::start(spec).await?),
+    };
+    Ok(Box::new(Slotted::new(inner, slot)))
+}
+
+/// A session and the slot its CLI holds. Its events pass through a task that frees the slot at the CLI's `Exit`
+/// (ticket 1091): a handle kept after its CLI died no longer keeps the next turn waiting. The task reads the CLI's
+/// events as they come into its own queue, so it sees the `Exit` though the caller reads nothing or dropped its
+/// receiver (ticket 1101); the caller still gets every event in order.
+struct Slotted {
+    inner: Box<dyn Session>,
+    events: mpsc::Receiver<AgentEvent>,
+    _slot: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    fork_fence: mpsc::UnboundedSender<Fence>,
+}
+
+/// What a fork asks the forwarder (ticket 1101), each answered after it has taken in every event already sent.
+/// `Begin`: an `Exit` from here on comes from the CLI the fork replaces and frees nothing. `End`: back to normal; the
+/// answer says whether such an `Exit` came (the old CLI died during the fork).
+enum Fence {
+    Begin(tokio::sync::oneshot::Sender<bool>),
+    End(tokio::sync::oneshot::Sender<bool>),
+}
+
+/// Events the forwarder holds for a caller that is slow to read before it stops taking more from the CLI.
+const FORWARD_QUEUE: usize = 16_384;
+
+impl Slotted {
+    fn new(
+        mut inner: Box<dyn Session>,
+        slot: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    ) -> Self {
+        let (tx, events) = mpsc::channel(256);
+        let (fork_fence, mut fences) = mpsc::unbounded_channel();
+        let mut from = std::mem::replace(inner.events(), mpsc::channel(1).1);
+        let held = slot.clone();
+        tokio::spawn(async move {
+            let mut queue = std::collections::VecDeque::new();
+            let (mut upstream, mut fenced, mut stale, mut reader) = (true, false, false, true);
+            // An Exit frees the slot unless a fork is under way; a caller that dropped its receiver gets nothing, but the
+            // CLI's events are still read to its Exit.
+            let take = |ev: AgentEvent,
+                        queue: &mut std::collections::VecDeque<_>,
+                        fenced: bool,
+                        reader: bool| {
+                let exit = matches!(ev, AgentEvent::Exit { .. });
+                if exit && !fenced {
+                    if let Some(s) = held.downcast_ref::<sequence_core::agent_slots::Slot>() {
+                        s.release();
+                    }
+                }
+                if reader {
+                    queue.push_back(ev);
+                }
+                exit && fenced
+            };
+            while upstream || (reader && !queue.is_empty()) {
+                tokio::select! {
+                    biased;
+                    Some(fence) = fences.recv() => {
+                        // Uncapped: an Exit already sent is taken on the side of the fence it came on. The queue may
+                        // pass the cap by at most the CLI channel's bound (256) per fence (ticket 1119).
+                        while let Ok(ev) = from.try_recv() {
+                            stale |= take(ev, &mut queue, fenced, reader);
+                        }
+                        let _ = match fence {
+                            Fence::Begin(ack) => { fenced = true; stale = false; ack.send(false) }
+                            Fence::End(ack) => { fenced = false; ack.send(stale) }
+                        };
+                    }
+                    ev = from.recv(), if upstream && queue.len() < FORWARD_QUEUE => match ev {
+                        Some(ev) => stale |= take(ev, &mut queue, fenced, reader),
+                        None => upstream = false,
+                    },
+                    permit = tx.reserve(), if reader && !queue.is_empty() => match permit {
+                        Ok(p) => p.send(queue.pop_front().expect("queue is not empty")),
+                        Err(_) => { reader = false; queue.clear(); }
+                    },
+                    else => break,
+                }
+            }
+        });
+        Slotted {
+            inner,
+            events,
+            _slot: slot,
+            fork_fence,
+        }
+    }
+}
+
+/// Sends `Fence::End` when dropped: a fork whose future is dropped after `Begin` leaves no fence up to swallow the next
+/// CLI's real Exit (ticket 1119). A second `End` after a finished one changes nothing.
+struct Unfence(Option<mpsc::UnboundedSender<Fence>>);
+
+impl Drop for Unfence {
+    fn drop(&mut self) {
+        if let Some(to) = self.0.take() {
+            let _ = to.send(Fence::End(tokio::sync::oneshot::channel().0));
+        }
+    }
+}
+
+/// Ask a session's forwarder ([`Fence`]); `None` when it has ended (the session's events are closed).
+async fn fence(
+    to: &mpsc::UnboundedSender<Fence>,
+    fence: fn(tokio::sync::oneshot::Sender<bool>) -> Fence,
+) -> Option<bool> {
+    let (ack, answer) = tokio::sync::oneshot::channel();
+    to.send(fence(ack)).ok()?;
+    answer.await.ok()
+}
+
+#[async_trait]
+impl Session for Slotted {
+    fn id(&self) -> Option<String> {
+        self.inner.id()
+    }
+    fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent> {
+        &mut self.events
+    }
+    async fn prompt(&mut self, text: &str) -> Result<()> {
+        self.inner.prompt(text).await
+    }
+    async fn steer(&mut self, text: &str) -> Result<()> {
+        self.inner.steer(text).await
+    }
+    async fn interrupt(&mut self) -> Result<()> {
+        self.inner.interrupt().await
+    }
+    async fn respond(&mut self, approval_id: &str, decision: Decision) -> Result<()> {
+        self.inner.respond(approval_id, decision).await
+    }
+    async fn respond_with(
+        &mut self,
+        approval_id: &str,
+        decision: Decision,
+        message: Option<&str>,
+    ) -> Result<()> {
+        self.inner
+            .respond_with(approval_id, decision, message)
+            .await
+    }
+    /// A fork starts a new CLI. When the old one had already exited (its slot freed at the Exit), the new one takes a
+    /// slot first, waiting for it under the cap like any other start (ticket 1091); one that fails to fork frees it.
+    async fn fork(&mut self) -> Result<String> {
+        let slot = self
+            ._slot
+            .downcast_ref::<sequence_core::agent_slots::Slot>();
+        // Every Exit the old CLI sent so far is taken in first, so the slot is freed (and renewed below) or still held.
+        // A fork that ends by any path after this (cancelled too) lifts the fence (ticket 1119).
+        let mut lift = Unfence(Some(self.fork_fence.clone()));
+        fence(&self.fork_fence, Fence::Begin).await;
+        let renewed = match slot {
+            Some(s) => {
+                s.renew(0, sequence_core::threadtools::MAX_DEPTH as u32)
+                    .await
+            }
+            None => false,
+        };
+        let forked = self.inner.fork().await;
+        // An Exit that came during the fork is the old CLI's (ticket 1101): it must not free the slot the new one holds.
+        let old_died = fence(&self.fork_fence, Fence::End).await.unwrap_or(false);
+        lift.0 = None;
+        if let (Err(_), true, Some(s)) = (&forked, renewed || old_died, slot) {
+            s.release();
+        }
+        forked
+    }
+    async fn close(&mut self) {
+        self.inner.close().await
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use sequence_core::approval::Mode;
+
+    fn ids(provider: &str) -> Vec<&'static str> {
+        access_levels(provider).iter().map(|l| l.id).collect()
+    }
+
+    /// Max on access ("when you're using that agent, it has to route properly to that agent's actual permission
+    /// systems"): each agent offers exactly its CLI's levels, and each level reaches the CLI as the CLI's own setting
+    /// on the driver's own start path (Claude Code's argv, Codex's `thread/start`), the CLI still asking the hub.
+    #[test]
+    fn each_access_level_reaches_its_cli_as_the_clis_own_setting() {
+        assert_eq!(ids("claude"), ["skip", "auto", "edits", "plan"]);
+        assert_eq!(ids("codex"), ["skip", "auto", "read-only"]);
+        assert_eq!(ids("pi"), ["skip"]);
+        for acp in ["gemini", "grok", "opencode"] {
+            assert_eq!(ids(acp), ["skip", "auto", "edits"], "{acp}");
+        }
+        let mut spec = SessionSpec::new("claude", AccountEnv::default());
+        // Full access and Auto keep the CLI's default mode, where it asks the hub before each call (slice 8: no
+        // switch takes the hub out of a run); Accept edits and Plan are the CLI's own modes.
+        for (id, want) in [
+            ("skip", None),
+            ("auto", None),
+            ("edits", Some("acceptEdits")),
+            ("plan", Some("plan")),
+        ] {
+            let level = access_levels("claude").iter().find(|l| l.id == id).unwrap();
+            (spec.permission, spec.access) = (Some(level.mode), Some(level.id));
+            let args = claude::transport_args_for(&spec, None, false);
+            let at = args.iter().position(|a| a == "--permission-mode");
+            assert_eq!(at.map(|i| args[i + 1].as_str()), want, "{id}: {args:?}");
+            let asks = args
+                .windows(2)
+                .any(|w| w == ["--permission-prompt-tool", "stdio"]);
+            assert!(asks, "{id}: the CLI still asks the hub: {args:?}");
+        }
+        // A kept level that is not the run's mode gives way to the mode's own: a Plan pick in a Full access run.
+        (spec.permission, spec.access) = (Some(Mode::Skip), Some("plan"));
+        assert!(!claude::transport_args_for(&spec, None, false)
+            .contains(&"--permission-mode".to_string()));
+        // An Accept edits run with no level kept is Claude Code's acceptEdits too.
+        (spec.permission, spec.access) = (Some(Mode::Edits), None);
+        assert_eq!(claude::permission_mode(&spec), Some("acceptEdits"));
+        // Codex: its own approval policy and sandbox, Read only even where Ask's read-only switch is off.
+        let mut spec = SessionSpec::new("codex", AccountEnv::default());
+        spec.codex_ask_readonly = false;
+        for (id, policy, sandbox) in [
+            ("skip", "never", "danger-full-access"),
+            ("auto", "on-request", "workspace-write"),
+            ("read-only", "on-request", "read-only"),
+        ] {
+            let level = access_levels("codex").iter().find(|l| l.id == id).unwrap();
+            (spec.permission, spec.access) = (Some(level.mode), Some(level.id));
+            let p = codex::thread_start_params(&spec);
+            assert_eq!(
+                (p["approvalPolicy"].as_str(), p["sandbox"].as_str()),
+                (Some(policy), Some(sandbox)),
+                "{id}"
+            );
+        }
+    }
+
+    /// A kept level holds only in its own mode; Ask, the floor a Pilot or a setting holds, is no level of the three, so
+    /// an agent whose own levels have none for it takes none.
+    #[test]
+    fn a_run_takes_its_kept_level_in_that_levels_mode_alone() {
+        assert_eq!(run_access("claude", Mode::Ask, Some("plan")), Some(&PLAN));
+        assert_eq!(
+            run_access("claude", Mode::Ask, None),
+            None,
+            "Ask is never Plan unasked"
+        );
+        assert_eq!(
+            run_access("claude", Mode::Skip, Some("plan")),
+            Some(&FULL_ACCESS)
+        );
+        assert_eq!(
+            run_access("codex", Mode::Ask, Some("read-only")),
+            Some(&READ_ONLY)
+        );
+        assert_eq!(
+            run_access("codex", Mode::Edits, None),
+            None,
+            "Codex has no Accept edits"
+        );
+        assert_eq!(
+            run_access("gemini", Mode::Edits, Some("edits")),
+            Some(&ACCEPT_EDITS)
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sequence_core::providers::{Registry, REGISTRY_JSON};
+
+    /// A fake CLI named `name` in its own folder; the returned PATH lists only that folder.
+    fn fake_bin(name: &str) -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("seq-acp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_string()
+        });
+        std::fs::write(&exe, b"fake").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = dir.to_string_lossy().into_owned();
+        (dir, path)
+    }
+
+    #[test]
+    fn only_agents_sequence_can_start_run_in_a_chat() {
+        for ok in ["claude", "codex", "gemini", "opencode", "grok"] {
+            assert!(super::chat_runnable(ok), "{ok}");
+        }
+        for no in ["cursor", "something"] {
+            assert!(!super::chat_runnable(no), "{no}");
+        }
+        assert_eq!(
+            super::acp_args("gemini").map(|a| a.join(" ")).as_deref(),
+            Some("--experimental-acp")
+        );
+        assert_eq!(
+            super::acp_args("opencode").map(|a| a.join(" ")).as_deref(),
+            Some("acp")
+        );
+        // xAI Grok Build's ACP server is `grok agent stdio`.
+        assert_eq!(
+            super::acp_args("grok").map(|a| a.join(" ")).as_deref(),
+            Some("agent stdio")
+        );
+        assert_eq!(super::acp_args("claude"), None);
+    }
+
+    /// The catalog row is the one source for a CLI's own sign-in argv; Kiro and fx once fell through
+    /// to the bare binary here while Connect passed `login` itself.
+    #[test]
+    fn kiro_and_fx_login_flows_use_the_catalog_login_argument() {
+        for provider in ["kiro", "fx"] {
+            let account = super::AccountEnv {
+                provider: provider.into(),
+                ..Default::default()
+            };
+            assert_eq!(
+                super::login_flow("vendor-cli", &account),
+                super::LoginFlow::Pty {
+                    argv: ["vendor-cli", "login"]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                    env: vec![].into()
+                },
+                "{provider}"
+            );
+        }
+    }
+
+    /// 558: a provider is one registry row. A test registry with a "zeta" row detects and runs it
+    /// with no other file changed; a row that names no ACP argv is not runnable.
+    #[test]
+    fn one_row_makes_a_provider_detectable_and_runnable() {
+        let mut reg: Registry = crate::json_from_str(REGISTRY_JSON).unwrap();
+        reg.providers.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "zeta",
+                "name": "Zeta",
+                "plan": "Zeta",
+                "bin": ["zeta"],
+                "acp": ["acp"],
+                "login": ["auth", "login"],
+                "modelArgs": [],
+                "effortArgs": [],
+                "models": []
+            }))
+            .unwrap(),
+        );
+        let (dir, path) = fake_bin("zeta");
+        let found = sequence_core::detect::detect_in(&reg, &path);
+        let zeta = found
+            .iter()
+            .find(|d| d.kind == "zeta")
+            .unwrap_or_else(|| panic!("zeta's bin is found on PATH: {found:?}"));
+        assert_eq!(zeta.name, "Zeta");
+        assert!(
+            super::chat_runnable_in(&reg, "zeta"),
+            "the acp argv starts it"
+        );
+        assert_eq!(
+            reg.provider("zeta")
+                .unwrap()
+                .login_args()
+                .unwrap()
+                .join(" "),
+            "auth login",
+            "sign-in reads the same row"
+        );
+        // Negative controls: a name with no row is neither detected nor runnable.
+        assert!(!super::chat_runnable_in(&reg, "nope"));
+        assert!(found.iter().all(|d| d.kind != "nope"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 558: OpenCode was startable over ACP but never looked for on PATH; its row fixes that.
+    #[test]
+    fn opencode_is_detected_on_path() {
+        let (dir, path) = fake_bin("opencode");
+        let found = sequence_core::detect::detect_in(sequence_core::providers::registry(), &path);
+        assert!(
+            found
+                .iter()
+                .any(|d| d.kind == "opencode" && d.name == "OpenCode"),
+            "{found:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A CLI whose events the test writes and whose fork fails.
+    struct Scripted(tokio::sync::mpsc::Receiver<super::AgentEvent>);
+    #[async_trait::async_trait]
+    impl super::Session for Scripted {
+        fn id(&self) -> Option<String> {
+            None
+        }
+        fn events(&mut self) -> &mut tokio::sync::mpsc::Receiver<super::AgentEvent> {
+            &mut self.0
+        }
+        async fn prompt(&mut self, _: &str) -> super::Result<()> {
+            Ok(())
+        }
+        async fn steer(&mut self, _: &str) -> super::Result<()> {
+            Ok(())
+        }
+        async fn interrupt(&mut self) -> super::Result<()> {
+            Ok(())
+        }
+        async fn respond(&mut self, _: &str, _: super::Decision) -> super::Result<()> {
+            Ok(())
+        }
+        async fn fork(&mut self) -> super::Result<String> {
+            Err(super::Error::Closed)
+        }
+        async fn close(&mut self) {}
+    }
+
+    /// 1119: a fork's fence drains everything already sent, past the queue cap. Unread at the cap, the CLI's Exit is
+    /// upstream; the fence takes it before fencing, so it frees the slot (it is the old CLI's), and the queue passes
+    /// FORWARD_QUEUE by at most the CLI channel's bound. A reader still gets every event in order with the Exit last.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fork_at_the_queue_cap_takes_the_exit_upstream_before_fencing() {
+        use super::{AgentEvent, Session, FORWARD_QUEUE};
+        let slots = sequence_core::agent_slots::AgentSlots::new(1);
+        let slot = std::sync::Arc::new(
+            slots
+                .try_acquire(sequence_core::threadtools::MAX_DEPTH as u32)
+                .expect("a free slot"),
+        );
+        // The CLI's channel bound, as in the real sessions: at most this much sits upstream of the forwarder.
+        let bound = 256;
+        let (tx, rx) = tokio::sync::mpsc::channel(FORWARD_QUEUE + 2 * bound);
+        let room = tx.capacity();
+        let n = FORWARD_QUEUE + 256 + bound - 1;
+        for i in 0..n {
+            tx.send(AgentEvent::Text {
+                delta: format!("t{i}"),
+            })
+            .await
+            .unwrap();
+        }
+        tx.send(super::exited()).await.unwrap();
+        let mut s = super::Slotted::new(Box::new(Scripted(rx)), slot);
+        // The forwarder parks with FORWARD_QUEUE queued and 256 in the caller's channel; the rest, Exit last, is upstream.
+        let upstream = n + 1 - FORWARD_QUEUE - 256;
+        assert!(upstream <= bound, "no more than the channel bound upstream");
+        let t = std::time::Instant::now();
+        while tx.capacity() != room - upstream && t.elapsed() < std::time::Duration::from_secs(10) {
+            // wait: the forwarder filling its queue to the cap
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(tx.capacity(), room - upstream, "parked at the cap");
+        assert_eq!(slots.running(), 1, "the Exit is upstream: the slot is held");
+        assert!(s.fork().await.is_err());
+        assert_eq!(
+            tx.capacity(),
+            room,
+            "the fence drained upstream: the queue passed the cap by at most the channel bound"
+        );
+        assert_eq!(
+            slots.running(),
+            0,
+            "the Exit upstream at the cap was taken before fencing and freed the slot"
+        );
+        let mut got = vec![];
+        while let Some(ev) = s.events().recv().await {
+            let exit = matches!(ev, AgentEvent::Exit { .. });
+            got.push(ev);
+            if exit {
+                break;
+            }
+        }
+        assert!(
+            matches!(got.last(), Some(AgentEvent::Exit { .. })),
+            "Exit last"
+        );
+        let texts: Vec<String> = got
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Text { delta } => Some(delta.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, (0..n).map(|i| format!("t{i}")).collect::<Vec<_>>());
+        assert_eq!(slots.running(), 0, "the slot stays free");
+    }
+}
+
+// serde_json instantiates each `Deserialize` impl once per deserializer type. Parsing every
+// input through `serde_json::Value` keeps one copy per type: the same impl the many `from_value`
+// callsites already link (the app binary's 17 MiB cap).
+#[allow(dead_code)] // some crates only call it under a feature or a test
+pub(crate) fn json_to_string<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::to_value(t)?)
+}
+
+#[allow(dead_code)] // some crates only call it under a feature or a test
+pub(crate) fn json_to_vec<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&serde_json::to_value(t)?)
+}
+
+#[allow(dead_code)] // some crates only call it under a feature or a test
+pub(crate) fn json_to_vec_pretty<T: serde::Serialize + ?Sized>(
+    t: &T,
+) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(&serde_json::to_value(t)?)
+}
+
+#[allow(dead_code)] // some crates only call it under a feature or a test
+pub(crate) fn json_to_string_pretty<T: serde::Serialize + ?Sized>(
+    t: &T,
+) -> serde_json::Result<String> {
+    serde_json::to_string_pretty(&serde_json::to_value(t)?)
+}
+
+#[allow(dead_code)] // some crates only call it under a feature or a test
+pub(crate) fn json_from_slice<T: serde::de::DeserializeOwned>(b: &[u8]) -> serde_json::Result<T> {
+    serde_json::from_value(serde_json::from_slice(b)?)
+}
+
+#[allow(dead_code)] // some crates only call it under a feature or a test
+pub(crate) fn json_from_str<T: serde::de::DeserializeOwned>(s: &str) -> serde_json::Result<T> {
+    serde_json::from_value(serde_json::from_slice(s.as_bytes())?)
+}

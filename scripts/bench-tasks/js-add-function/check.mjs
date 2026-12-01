@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import path from "node:path";
+const { slugify } = createRequire(path.join(process.cwd(), "x.js"))("./slug.js");
+assert.equal(typeof slugify, "function");
+assert.equal(slugify("Hello, World!"), "hello-world");
+assert.equal(slugify("  A  b  "), "a-b");
+assert.equal(slugify("---"), "");
+assert.equal(slugify("v2.0.1 (beta)"), "v2-0-1-beta");
+assert.equal(slugify("already-fine"), "already-fine");
+console.log("ok");

@@ -1,0 +1,187 @@
+//! Native continuation (plan slice 7): a thread's last finished vendor session, kept so the next turn can resume it
+//! instead of replaying packed history, when no warm session of the thread is kept (owner decision D1). On unless
+//! `AgentSettings::native_resume` is `false`.
+//!
+//! The record is the provider, account, canonical folder, opaque configuration fingerprint and session id, written
+//! only after a turn finished. The fingerprint covers Sequence's provider arguments, teammate/lead persona, approval
+//! mode and Nova connector configuration. It is consumed atomically before startup, so rejected or ambiguous IDs
+//! cannot be replayed. Legacy records without a fingerprint are discarded. Only the CLI's own session id is kept,
+//! never a credential or raw persona data.
+
+use crate::approval::Mode;
+use crate::store::{Store, ThreadStatus};
+use rusqlite::{OptionalExtension, Result};
+
+/// Fingerprint provider/persona configuration without persisting its raw description.
+pub fn config_fingerprint(identity: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(identity);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a thread may resume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resumable {
+    pub agent: String,
+    pub account_id: String,
+    pub cwd: String,
+    /// Opaque fingerprint of the provider/persona configuration used to create the session.
+    /// This is not a credential and must not contain raw profile or prompt text.
+    pub config_id: String,
+    pub session_id: String,
+}
+
+/// A closed local session a chat may reopen. Does not include the vendor session id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeOffer {
+    pub thread_id: i64,
+    pub agent: String,
+    pub cwd: String,
+}
+
+/// Who asked to reopen: the person, or a peer in a group chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeOrigin {
+    Owner,
+    Peer,
+}
+
+/// Whether resume may run, must ask, or is only a held prompt (a peer never runs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeDecision {
+    HeldPrompt,
+    Ask,
+    Run,
+}
+
+/// A peer can only ever leave a held prompt. An owner is asked unless already Auto/Skip.
+pub fn resume_decision(origin: ResumeOrigin, mode: Mode) -> ResumeDecision {
+    match origin {
+        ResumeOrigin::Peer => ResumeDecision::HeldPrompt,
+        ResumeOrigin::Owner => match mode {
+            Mode::Ask | Mode::Edits => ResumeDecision::Ask,
+            Mode::Auto | Mode::Skip => ResumeDecision::Run,
+        },
+    }
+}
+
+fn key(thread_id: i64) -> String {
+    format!("resume.{thread_id}")
+}
+
+impl Store {
+    /// Keep `r` as the session the thread's next turn may resume.
+    pub fn record_resume(&self, thread_id: i64, r: &Resumable) -> Result<()> {
+        if r.session_id.is_empty() {
+            return self.clear_resume(thread_id);
+        }
+        let line = [&r.agent, &r.account_id, &r.cwd, &r.config_id, &r.session_id]
+            .map(|s| s.replace(['\t', '\n'], " "));
+        self.set_kv(&key(thread_id), &line.join("\t"))
+    }
+
+    /// The session to resume, when the agent, account and folder are those the record was made on.
+    pub fn resume_for(
+        &self,
+        thread_id: i64,
+        agent: &str,
+        account_id: &str,
+        cwd: &str,
+        config_id: &str,
+    ) -> Result<Option<String>> {
+        let Some(line) = self.kv(&key(thread_id))? else {
+            return Ok(None);
+        };
+        let p: Vec<&str> = line.split('\t').collect();
+        Ok(match p[..] {
+            [a, acc, c, cfg, sid]
+                if a == agent
+                    && acc == account_id
+                    && c == cwd
+                    && cfg == config_id
+                    && !sid.is_empty() =>
+            {
+                Some(sid.to_string())
+            }
+            _ => None,
+        })
+    }
+
+    /// The stored resumable, without consuming it (`thread_fork` reads it before a session open that consumes
+    /// records atomically, so a fork that cannot happen can put it back). `None` when there is none to keep.
+    pub fn resume_record(&self, thread_id: i64) -> Result<Option<Resumable>> {
+        let Some(line) = self.kv(&key(thread_id))? else {
+            return Ok(None);
+        };
+        let p: Vec<&str> = line.split('\t').collect();
+        Ok(match p[..] {
+            [a, acc, c, cfg, sid] if !sid.is_empty() => Some(Resumable {
+                agent: a.into(),
+                account_id: acc.into(),
+                cwd: c.into(),
+                config_id: cfg.into(),
+                session_id: sid.into(),
+            }),
+            _ => None,
+        })
+    }
+
+    /// A reopen offer when this thread has a resume record and is not running. Does not consume it.
+    pub fn resume_offer(&self, thread_id: i64) -> Result<Option<ResumeOffer>> {
+        let Some(record) = self.resume_record(thread_id)? else {
+            return Ok(None);
+        };
+        let Some(thread) = self.thread(thread_id)? else {
+            return Ok(None);
+        };
+        if ThreadStatus::parse(&thread.status) == Some(ThreadStatus::Running) {
+            return Ok(None);
+        }
+        Ok(Some(ResumeOffer {
+            thread_id,
+            agent: record.agent,
+            cwd: record.cwd,
+        }))
+    }
+
+    /// Atomically consume a compatible resume record before attempting provider startup.
+    /// A rejected, crashed, or ambiguous attempt can therefore never replay the same vendor ID.
+    /// Incompatible and legacy records are consumed too: a later configuration switch must not
+    /// make an old session unexpectedly eligible again.
+    pub fn take_resume(
+        &self,
+        thread_id: i64,
+        agent: &str,
+        account_id: &str,
+        cwd: &str,
+        config_id: &str,
+    ) -> Result<Option<String>> {
+        let raw = self
+            .conn
+            .query_row(
+                "DELETE FROM app_kv WHERE key=?1 RETURNING value",
+                [&key(thread_id)],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(line) = raw else { return Ok(None) };
+        let p: Vec<&str> = line.split('\t').collect();
+        Ok(match p[..] {
+            [a, acc, c, cfg, sid]
+                if a == agent
+                    && acc == account_id
+                    && c == cwd
+                    && cfg == config_id
+                    && !sid.is_empty() =>
+            {
+                Some(sid.to_string())
+            }
+            _ => None,
+        })
+    }
+
+    /// Forget the thread's session (a resumed turn failed, or the person cleared the thread).
+    pub fn clear_resume(&self, thread_id: i64) -> Result<()> {
+        self.set_kv(&key(thread_id), "")
+    }
+}

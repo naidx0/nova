@@ -1,0 +1,669 @@
+//! Workspaces: a team space (one company's, say) that links many projects and many git repos. Links are many-to-many:
+//! a project or a repo can sit in several workspaces, and a workspace can reference other workspaces. Nothing is
+//! exclusive and unlinking deletes nothing but the link.
+//!
+//! Access: people are invited to a workspace and/or a project (crate::members; a workspace's members are kept as the
+//! members of the key `workspace:<id>`). A workspace invite covers the projects and repos linked into that workspace
+//! (not workspaces it merely references); a project invite covers only that project. See `Store::access`.
+use crate::members::{Invite, Member, MemberError, MemberTransport, Role};
+use crate::store::{now, Store};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+type R<T> = std::result::Result<T, MemberError>;
+
+/// The membership key for a workspace in `project_members` / `project_invites`.
+pub fn member_key(ws: &str) -> String {
+    format!("workspace:{ws}")
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub icon_id: String,
+    pub created_at: i64,
+    pub projects: Vec<String>,
+    pub repos: Vec<String>,
+    /// Other workspaces this one references.
+    pub links: Vec<String>,
+    /// The person's Personal workspace: the same on all their computers, private, never deleted or shared.
+    #[serde(default)]
+    pub personal: bool,
+}
+
+/// Personal's id on every computer of a device circle: a domain-separated hash of the circle's id (the hash of its
+/// founding entry, `seq_peer::circle::Circle::id`), so no computer has to tell another.
+pub fn personal_id(circle: &str) -> String {
+    let h =
+        crate::proof::sha256_hex(format!("sequence/v1/personal-workspace\n{circle}").as_bytes());
+    format!("personal-{}", &h[..32])
+}
+
+/// The prefix of a Personal made before this computer is in a circle (local until re-keyed, `personal_local`).
+const LOCAL: &str = "personal-local-";
+
+/// The workspace a thread belongs to: the first that linked its project, else Personal.
+fn placed(project: &str) -> String {
+    format!(
+        "COALESCE((SELECT p.workspace FROM workspace_projects p WHERE p.project={project} AND IFNULL({project},'')<>''
+           ORDER BY p.linked_at, p.workspace LIMIT 1), (SELECT id FROM workspaces WHERE personal=1))"
+    )
+}
+
+/// Schema 41: Personal and each thread placed; a new thread is placed as it is made. A store whose one workspace is
+/// nobody else's (no other member, no open invite or link) adopts it as Personal, keeping its id, links and threads;
+/// else Personal is made beside the others, owned by the store's owner. Either is local until re-keyed to a circle.
+pub(crate) fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS workspaces_one_personal ON workspaces(personal) WHERE personal=1",
+    )?;
+    if !conn
+        .prepare("SELECT 1 FROM workspaces WHERE personal=1")?
+        .exists([])?
+    {
+        let ids: Vec<String> = conn
+            .prepare("SELECT id FROM workspaces")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let shared = |id: &str| -> rusqlite::Result<bool> {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_members WHERE project=?1 AND role<>'owner')
+                     OR EXISTS(SELECT 1 FROM project_invites WHERE project=?1 AND state='pending')
+                     OR EXISTS(SELECT 1 FROM invite_links WHERE project=?1 AND state='open')",
+                [member_key(id)],
+                |r| r.get(0),
+            )
+        };
+        match ids.as_slice() {
+            [id] if !shared(id)? => {
+                conn.execute(
+                    "UPDATE workspaces SET personal=1, personal_local=1 WHERE id=?1",
+                    [id],
+                )?;
+            }
+            _ => {
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                let id = format!(
+                    "{LOCAL}{}",
+                    &crate::proof::sha256_hex(format!("{seed}:{}", std::process::id()).as_bytes())
+                        [..16]
+                );
+                // The store's owner: who owns the most of its projects and workspaces, else the app's `me`.
+                let owner: String = conn
+                    .query_row(
+                        "SELECT member_id FROM project_members WHERE role='owner'
+                         GROUP BY member_id ORDER BY COUNT(*) DESC, MIN(joined_at) LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or_else(|| "me".into());
+                conn.execute(
+                    "INSERT INTO workspaces(id,name,created_at,personal,personal_local) VALUES(?1,'Personal',?2,1,1)",
+                    params![id, now()],
+                )?;
+                conn.execute(
+                    "INSERT OR IGNORE INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES(?1,?2,?2,'owner',NULL,?3)",
+                    params![member_key(&id), owner, now()],
+                )?;
+            }
+        }
+    }
+    conn.execute_batch(&format!(
+        "UPDATE threads SET workspace={} WHERE workspace IS NULL;
+         CREATE TRIGGER IF NOT EXISTS threads_workspace AFTER INSERT ON threads WHEN NEW.workspace IS NULL
+         BEGIN UPDATE threads SET workspace={} WHERE id=NEW.id; END;",
+        placed("threads.project"),
+        placed("NEW.project")
+    ))
+}
+
+/// What a link points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    Project,
+    Repo,
+    Workspace,
+}
+
+impl LinkKind {
+    pub fn parse(s: &str) -> R<LinkKind> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "project" => Ok(LinkKind::Project),
+            "repo" => Ok(LinkKind::Repo),
+            "workspace" => Ok(LinkKind::Workspace),
+            _ => Err(MemberError::BadId(format!(
+                "{s}: use project, repo or workspace"
+            ))),
+        }
+    }
+    fn table(self) -> (&'static str, &'static str) {
+        match self {
+            LinkKind::Project => ("workspace_projects", "project"),
+            LinkKind::Repo => ("workspace_repos", "repo"),
+            LinkKind::Workspace => ("workspace_links", "other"),
+        }
+    }
+}
+
+fn slug(name: &str) -> String {
+    let s: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let s = s
+        .split('-')
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if s.is_empty() {
+        "workspace".into()
+    } else {
+        s.chars().take(40).collect()
+    }
+}
+
+fn name_ok(name: &str) -> R<&str> {
+    let t = name.trim();
+    if t.is_empty() || t.len() > 120 || t.chars().any(char::is_control) {
+        return Err(MemberError::BadId(name.into()));
+    }
+    Ok(t)
+}
+
+impl Store {
+    fn ws_list(&self, sql: &str, ws: &str) -> R<Vec<String>> {
+        let mut s = self.conn.prepare_cached(sql)?;
+        let v = s
+            .query_map([ws], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    pub fn workspace(&self, id: &str) -> R<Option<Workspace>> {
+        let row: Option<(String, String, i64, String, bool)> = self
+            .conn
+            .prepare_cached(
+                "SELECT id,name,created_at,icon_id,personal FROM workspaces WHERE id=?1",
+            )?
+            .query_row([id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .optional()?;
+        let Some((id, name, created_at, icon_id, personal)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Workspace {
+            projects: self.ws_list(
+                "SELECT project FROM workspace_projects WHERE workspace=?1 ORDER BY project",
+                &id,
+            )?,
+            repos: self.ws_list(
+                "SELECT repo FROM workspace_repos WHERE workspace=?1 ORDER BY repo",
+                &id,
+            )?,
+            links: self.ws_list(
+                "SELECT other FROM workspace_links WHERE workspace=?1 ORDER BY other",
+                &id,
+            )?,
+            id,
+            name,
+            icon_id,
+            created_at,
+            personal,
+        }))
+    }
+
+    /// Personal's id (made by the schema 41 step, so every store has one).
+    pub fn personal_workspace(&self) -> R<String> {
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM workspaces WHERE personal=1", [], |r| {
+                r.get(0)
+            })?)
+    }
+
+    /// When this computer founds or joins a device circle: a local Personal takes the circle's Personal id, with its
+    /// links, members, threads and factories. Once only: a Personal already keyed to a circle keeps its id.
+    pub fn rekey_personal(&self, circle: &str) -> R<String> {
+        let old = self.personal_workspace()?;
+        let local: bool = self.conn.query_row(
+            "SELECT personal_local FROM workspaces WHERE id=?1",
+            [&old],
+            |r| r.get(0),
+        )?;
+        if !local {
+            return Ok(old);
+        }
+        let new = personal_id(circle);
+        let tx = self.conn.unchecked_transaction()?;
+        for sql in [
+            "UPDATE workspaces SET id=?2, personal_local=0 WHERE id=?1",
+            "UPDATE workspace_projects SET workspace=?2 WHERE workspace=?1",
+            "UPDATE workspace_repos SET workspace=?2 WHERE workspace=?1",
+            "UPDATE workspace_links SET workspace=?2 WHERE workspace=?1",
+            "UPDATE workspace_links SET other=?2 WHERE other=?1",
+            "UPDATE threads SET workspace=?2 WHERE workspace=?1",
+            "UPDATE factories SET workspace_id=?2 WHERE workspace_id=?1",
+            "UPDATE project_members SET project='workspace:'||?2 WHERE project='workspace:'||?1",
+            "UPDATE app_kv SET value=?2 WHERE key='workspace.current' AND value=?1",
+        ] {
+            tx.execute(sql, params![old, new])?;
+        }
+        tx.commit()?;
+        Ok(new)
+    }
+
+    /// Personal is never deleted or shared.
+    fn not_personal(&self, ws: &str, what: &str) -> R<()> {
+        match self.workspace(ws)? {
+            Some(w) if w.personal => Err(MemberError::NotAllowed(format!(
+                "Personal cannot be {what}"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// Delete a workspace (its manager only): its links and members go, and its threads go back to Personal.
+    pub fn delete_workspace(&self, ws: &str, by: &str) -> R<()> {
+        self.not_personal(ws, "deleted")?;
+        self.ws_manager(ws, by)?;
+        let tx = self.conn.unchecked_transaction()?;
+        for sql in [
+            "UPDATE threads SET workspace=(SELECT id FROM workspaces WHERE personal=1) WHERE workspace=?1",
+            "DELETE FROM workspace_projects WHERE workspace=?1",
+            "DELETE FROM workspace_repos WHERE workspace=?1",
+            "DELETE FROM workspace_links WHERE workspace=?1 OR other=?1",
+            "DELETE FROM project_members WHERE project='workspace:'||?1",
+            "DELETE FROM project_invites WHERE project='workspace:'||?1",
+            "DELETE FROM workspaces WHERE id=?1",
+        ] {
+            tx.execute(sql, [ws])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every workspace, by name. With `person`, only those they are a member of (for the switcher).
+    pub fn workspaces(&self, person: Option<&str>) -> R<Vec<Workspace>> {
+        // Only the person's workspaces when one is named (a join, not a membership query per workspace).
+        let ids: Vec<String> = {
+            let mut s = self.conn.prepare_cached(
+                "SELECT w.id FROM workspaces w WHERE ?1 IS NULL OR EXISTS(SELECT 1 FROM project_members m
+                   WHERE m.project = 'workspace:' || w.id AND m.member_id = ?1)
+                 ORDER BY w.name COLLATE NOCASE, w.id",
+            )?;
+            let v = s
+                .query_map([person], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.extend(self.workspace(&id)?);
+        }
+        Ok(out)
+    }
+
+    /// Create and name a workspace; `by` owns it. The id is a slug of the name, made unique.
+    pub fn create_workspace(&self, name: &str, by: &str) -> R<Workspace> {
+        let name = name_ok(name)?;
+        let base = slug(name);
+        let mut id = base.clone();
+        let mut n = 1;
+        while self.workspace(&id)?.is_some() {
+            n += 1;
+            id = format!("{base}-{n}");
+        }
+        self.conn.execute(
+            "INSERT INTO workspaces(id,name,created_at) VALUES(?1,?2,?3)",
+            params![id, name, now()],
+        )?;
+        self.ensure_owner(&member_key(&id), by, by)?;
+        Ok(self.workspace(&id)?.expect("just created"))
+    }
+
+    fn ws_manager(&self, ws: &str, by: &str) -> R<()> {
+        if self.workspace(ws)?.is_none() {
+            return Err(MemberError::NoSuchMember(format!("workspace {ws}")));
+        }
+        match self.member(&member_key(ws), by)? {
+            Some(m) if m.role >= Role::Admin => Ok(()),
+            _ => Err(MemberError::NotAllowed(format!(
+                "{by} cannot manage workspace {ws}"
+            ))),
+        }
+    }
+
+    pub fn rename_workspace(&self, ws: &str, by: &str, name: &str) -> R<Workspace> {
+        let name = name_ok(name)?;
+        self.ws_manager(ws, by)?;
+        self.conn.execute(
+            "UPDATE workspaces SET name=?2 WHERE id=?1",
+            params![ws, name],
+        )?;
+        Ok(self.workspace(ws)?.expect("exists"))
+    }
+
+    /// Link (import) a project, a repo path, or another workspace into `ws`. Idempotent. Linking a project needs the
+    /// actor to manage the workspace and, when the project has members, to be at least a member of the project (so no
+    /// one pulls a project they cannot see into a space they control).
+    pub fn workspace_link(&self, ws: &str, by: &str, kind: LinkKind, target: &str) -> R<Workspace> {
+        let target = name_ok(target)?;
+        self.ws_manager(ws, by)?;
+        match kind {
+            LinkKind::Project => {
+                if !self.members(target)?.is_empty()
+                    && self
+                        .member(target, by)?
+                        .is_none_or(|m| m.role < Role::Member)
+                {
+                    return Err(MemberError::NotAllowed(format!(
+                        "{by} is not a member of {target}"
+                    )));
+                }
+            }
+            LinkKind::Workspace => {
+                if target == ws || self.workspace(target)?.is_none() {
+                    return Err(MemberError::BadId(target.into()));
+                }
+            }
+            LinkKind::Repo => {}
+        }
+        let (table, col) = kind.table();
+        self.conn.execute(
+            &format!("INSERT OR IGNORE INTO {table}(workspace,{col},linked_at) VALUES(?1,?2,?3)"),
+            params![ws, target, now()],
+        )?;
+        Ok(self.workspace(ws)?.expect("exists"))
+    }
+
+    pub fn workspace_unlink(&self, ws: &str, by: &str, kind: LinkKind, target: &str) -> R<bool> {
+        self.ws_manager(ws, by)?;
+        let (table, col) = kind.table();
+        Ok(self.conn.execute(
+            &format!("DELETE FROM {table} WHERE workspace=?1 AND {col}=?2"),
+            params![ws, target.trim()],
+        )? > 0)
+    }
+
+    /// Invite someone to a workspace (covers its linked projects and repos). Same invite and accept flow as a project.
+    pub fn workspace_invite(
+        &self,
+        t: &dyn MemberTransport,
+        ws: &str,
+        by: &str,
+        invitee: &str,
+        role: Role,
+    ) -> R<Invite> {
+        if self.workspace(ws)?.is_none() {
+            return Err(MemberError::NoSuchMember(format!("workspace {ws}")));
+        }
+        self.not_personal(ws, "shared")?;
+        self.invite(t, &member_key(ws), by, invitee, role)
+    }
+
+    /// A link anyone can open to join `ws` as `role` (never an owner), good for `max_uses` people; `by` must manage the workspace.
+    pub fn workspace_invite_link(
+        &self,
+        ws: &str,
+        by: &str,
+        role: Role,
+        max_uses: i64,
+    ) -> R<crate::members::InviteLink> {
+        if self.workspace(ws)?.is_none() {
+            return Err(MemberError::NoSuchMember(format!("workspace {ws}")));
+        }
+        self.not_personal(ws, "shared")?;
+        self.invite_link(&member_key(ws), by, role, max_uses)
+    }
+
+    /// Join a workspace with a link's code (opened or typed).
+    pub fn workspace_join(&self, code: &str, me: &str, name: &str) -> R<Member> {
+        self.accept_link(code, me, name)
+    }
+
+    /// The links made for `ws`.
+    pub fn workspace_links(&self, ws: &str) -> R<Vec<crate::members::InviteLink>> {
+        self.invite_links(&member_key(ws))
+    }
+
+    pub fn workspace_revoke_link(&self, ws: &str, by: &str, code: &str) -> R<bool> {
+        self.revoke_link(&member_key(ws), by, code)
+    }
+
+    pub fn workspace_members(&self, ws: &str) -> R<Vec<Member>> {
+        self.members(&member_key(ws))
+    }
+
+    /// Other human members of a workspace. Membership in the workspace itself gates the read;
+    /// linked projects and referenced workspaces do not widen this roster.
+    pub fn workspace_teammates(&self, ws: &str, person: &str) -> R<Vec<Member>> {
+        self.require_access(&member_key(ws), person, Role::Viewer)?;
+        Ok(self
+            .members(&member_key(ws))?
+            .into_iter()
+            .filter(|member| member.member_id != person)
+            .collect())
+    }
+
+    /// The workspaces a project is linked into: matched as one comparable folder key, so a `\\?\C:\...` or
+    /// trailing-slash spelling of the folder the link was made with finds it too.
+    pub fn workspaces_of_project(&self, project: &str) -> R<Vec<String>> {
+        self.ws_list(
+            &format!(
+                "SELECT workspace FROM workspace_projects WHERE {}=?1 ORDER BY workspace",
+                crate::store::project_key_sql("project")
+            ),
+            &crate::store::project_key(project),
+        )
+    }
+
+    /// The workspace the thread lives in (`threads.workspace`; the insert trigger keeps it): the key the run path
+    /// reads its admin policy under.
+    pub fn thread_workspace(&self, thread: i64) -> R<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT workspace FROM threads WHERE id=?1", [thread], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// The best role `person` holds over the workspaces linking `repo`; `None`: no access.
+    pub fn repo_access(&self, repo: &str, person: &str) -> R<Option<Role>> {
+        let mut best = None;
+        for ws in self.ws_list("SELECT workspace FROM workspace_repos WHERE repo=?1", repo)? {
+            best = best.max(self.member(&member_key(&ws), person)?.map(|m| m.role));
+        }
+        Ok(best)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::members::Loopback;
+
+    /// Personal is the person's undeletable default, private until shared: delete and share refuse it, while another
+    /// workspace deletes and its threads go back to Personal.
+    #[test]
+    fn personal_cannot_be_deleted_or_shared() {
+        let s = Store::memory_db().unwrap();
+        let personal = s.personal_workspace().unwrap();
+        assert!(s.workspace(&personal).unwrap().unwrap().personal);
+        let refused = |r: R<()>| matches!(r, Err(MemberError::NotAllowed(_)));
+        assert!(refused(s.delete_workspace(&personal, "me")), "delete");
+        assert!(
+            refused(
+                s.workspace_invite_link(&personal, "me", Role::Member, 1)
+                    .map(drop)
+            ),
+            "a link"
+        );
+        assert!(
+            refused(
+                s.workspace_invite(&Loopback::default(), &personal, "me", "pat", Role::Member)
+                    .map(drop)
+            ),
+            "an invite"
+        );
+        assert!(s.workspace(&personal).unwrap().is_some(), "still there");
+        let team = s.create_workspace("Team", "me").unwrap().id;
+        s.workspace_link(&team, "me", LinkKind::Project, "/p")
+            .unwrap();
+        let t = s
+            .create_thread_as("t", "claude", None, "chat", Some("/p"))
+            .unwrap();
+        s.delete_workspace(&team, "me").unwrap();
+        assert!(s.workspace(&team).unwrap().is_none());
+        let ws: String = s
+            .conn
+            .query_row("SELECT workspace FROM threads WHERE id=?1", [t], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            ws, personal,
+            "the deleted workspace's thread goes back to Personal"
+        );
+    }
+
+    /// A store as schema 40 left it: no Personal, no `threads.workspace`, no `workspaces.personal`.
+    fn v40(s: &Store) {
+        if s.conn
+            .prepare("SELECT 1 FROM pragma_table_info('workspaces') WHERE name='personal_local'")
+            .unwrap()
+            .exists([])
+            .unwrap()
+        {
+            s.conn
+                .execute_batch("ALTER TABLE workspaces DROP COLUMN personal_local")
+                .unwrap();
+        }
+        s.conn
+            .execute_batch(
+                "DROP TRIGGER IF EXISTS threads_workspace; DROP INDEX IF EXISTS workspaces_one_personal;
+                 DELETE FROM project_members WHERE project IN (SELECT 'workspace:'||id FROM workspaces WHERE personal=1);
+                 DELETE FROM workspaces WHERE personal=1;
+                 ALTER TABLE threads DROP COLUMN workspace; ALTER TABLE workspaces DROP COLUMN personal;
+                 PRAGMA user_version=40;",
+            )
+            .unwrap();
+    }
+
+    /// Round 2 (the owner's real store): a v40 store whose one workspace is nobody else's adopts it as Personal (same
+    /// id, links and threads; no second "Personal"); at most one row is Personal; the adopted one re-keys once.
+    #[test]
+    fn a_sole_unshared_workspace_is_adopted_as_personal_and_rekeys_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let solo = s.create_workspace("Personal", "devuser").unwrap().id;
+        s.workspace_link(&solo, "devuser", LinkKind::Project, "/site")
+            .unwrap();
+        let t = s
+            .create_thread_as("t", "claude", None, "chat", Some("/site"))
+            .unwrap();
+        v40(&s);
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        let all = s.workspaces(None).unwrap();
+        assert_eq!(all.len(), 1, "no second Personal: {all:?}");
+        assert!(all[0].personal && all[0].id == solo, "{all:?}");
+        let ws: String = s
+            .conn
+            .query_row("SELECT workspace FROM threads WHERE id=?1", [t], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(ws, solo);
+        assert!(
+            s.conn
+                .execute(
+                    "INSERT INTO workspaces(id,name,created_at,personal) VALUES('x','X',1,1)",
+                    []
+                )
+                .is_err(),
+            "one Personal at most"
+        );
+        let key = personal_id("circle-a");
+        assert_eq!(
+            s.rekey_personal("circle-a").unwrap(),
+            key,
+            "an adopted Personal is local until re-keyed"
+        );
+        assert_eq!(s.rekey_personal("circle-b").unwrap(), key, "once only");
+        let w = s
+            .workspace(&key)
+            .unwrap()
+            .expect("Personal under the circle's id");
+        assert!(w.personal && w.projects == ["/site"], "{w:?}");
+        assert!(
+            s.rename_workspace(&key, "devuser", "Personal").is_ok(),
+            "its owner still manages it"
+        );
+        drop(s);
+    }
+
+    /// A sole workspace someone else is in is not adopted: Personal is made beside it, owned by the store's owner.
+    #[test]
+    fn a_shared_sole_workspace_keeps_its_place_and_personal_is_made_for_the_stores_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        let team = s.create_workspace("Team", "devuser").unwrap().id;
+        s.conn
+            .execute(
+                "INSERT INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES(?1,'kim','Kim','member','devuser',1)",
+                [member_key(&team)],
+            )
+            .unwrap();
+        v40(&s);
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        let personal = s.personal_workspace().unwrap();
+        assert_ne!(personal, team);
+        assert!(!s.workspace(&team).unwrap().unwrap().personal);
+        let owner = s
+            .member(&member_key(&personal), "devuser")
+            .unwrap()
+            .map(|m| m.role);
+        assert_eq!(
+            owner,
+            Some(Role::Owner),
+            "the store's owner, not the literal me"
+        );
+        drop(s);
+    }
+
+    /// The run path reads a thread's workspace off the row the insert trigger keeps: a thread in a linked project
+    /// reports that workspace, an unlinked one reports Personal, a missing thread reports nothing.
+    #[test]
+    fn a_thread_reports_the_workspace_its_project_is_linked_into() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Team", "ana").unwrap().id;
+        s.workspace_link(&ws, "ana", LinkKind::Project, "/repo")
+            .unwrap();
+        let t = s
+            .create_thread_as("t", "claude", None, "chat", Some("/repo"))
+            .unwrap();
+        assert_eq!(s.thread_workspace(t).unwrap().as_deref(), Some(ws.as_str()));
+        let bare = s
+            .create_thread_as("b", "claude", None, "chat", Some("/elsewhere"))
+            .unwrap();
+        assert_eq!(
+            s.thread_workspace(bare).unwrap().as_deref(),
+            Some(s.personal_workspace().unwrap().as_str()),
+            "unlinked lands on Personal"
+        );
+        assert!(s.thread_workspace(999).unwrap().is_none(), "no such thread");
+    }
+}

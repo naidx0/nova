@@ -1,0 +1,635 @@
+//! A form: several questions asked one at a time on one card (docs/genui-plan.md, slice 4). A field is one pick, several
+//! picks, a short text or a toggle. There is no secret field: a token never passes through a card.
+
+use serde_json::{json, Map, Value};
+
+pub const FIELD_TYPES: [&str; 4] = ["pick", "picks", "text", "toggle"];
+pub const MAX_FIELDS: usize = 8;
+pub const MAX_OPTIONS: usize = 8;
+pub const MAX_TEXT: usize = 500;
+pub const SHAPE: &str =
+    "fields: [{id, label, type: pick|picks|text|toggle, options?: string[] (pick and picks, 2 to 8)}], 1 to 8";
+
+fn words(v: &Value, max: usize) -> Option<&str> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= max)
+}
+
+fn options(f: &Value) -> Vec<&str> {
+    f["options"]
+        .as_array()
+        .map(|o| o.iter().filter_map(|x| words(x, 80)).collect())
+        .unwrap_or_default()
+}
+
+/// The tools a vendor CLI asks the person with: Claude's `AskUserQuestion`, Codex's `request_user_input`, an ACP
+/// agent's form `elicitation` (its driver hands it over as questions).
+pub const VENDOR_ASK_TOOLS: [&str; 3] = ["AskUserQuestion", "request_user_input", "elicitation"];
+
+/// A vendor CLI's own question as our form's fields (docs/genui-plan.md, slice 5a): a question a field, `q0`, `q1`
+/// in order; its choices' labels, several picks when it says so, a short text when it offers none. `None` for any
+/// other tool and for input that is not a form we would store.
+pub fn vendor_fields(tool: &str, input: &Value) -> Option<Value> {
+    if !VENDOR_ASK_TOOLS.contains(&tool) {
+        return None;
+    }
+    let field = |(n, q): (usize, &Value)| {
+        let options: Vec<&str> = q["options"]
+            .as_array()
+            .map(|o| o.iter().filter_map(|x| x["label"].as_str()).collect())
+            .unwrap_or_default();
+        let mut f = json!({"id": format!("q{n}"), "label": q["question"], "type": "text"});
+        if !options.is_empty() {
+            f["type"] = json!(if q["multiSelect"] == true {
+                "picks"
+            } else {
+                "pick"
+            });
+            f["options"] = json!(options);
+        }
+        f
+    };
+    let questions = input["questions"].as_array()?;
+    // A card never takes a secret.
+    if questions.iter().any(|q| q["isSecret"] == true) {
+        return None;
+    }
+    let fields: Vec<Value> = questions.iter().enumerate().map(field).collect();
+    check_fields(&json!(fields)).ok()
+}
+
+/// A vendor ask's input as the CLI takes it back: its own questions, and `answers` by question text (the picked
+/// label, several picks joined with ", ", or the typed words). `None` unless every question has an answer.
+pub fn vendor_answer(tool: &str, input: &Value, answers: &Value) -> Option<Value> {
+    vendor_fields(tool, input)?;
+    let mut said = Map::new();
+    for (n, q) in input["questions"].as_array()?.iter().enumerate() {
+        let answer = match &answers[format!("q{n}").as_str()] {
+            Value::Array(picks) if !picks.is_empty() => picks
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+            Value::String(s) if !s.trim().is_empty() => s.clone(),
+            _ => return None,
+        };
+        said.insert(q["question"].as_str()?.to_string(), json!(answer));
+    }
+    let mut updated = input.clone();
+    updated["answers"] = Value::Object(said);
+    Some(updated)
+}
+
+/// One thing that waits for the person (docs/genui-plan.md, slice 6): a question, form or approval card in a thread, or
+/// a run's question in the approval hub. `id` is `card:<thread>:<message>` for a card, the hub's id (`ap7`) otherwise.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Waiting {
+    pub id: String,
+    pub kind: &'static str,
+    pub thread: Option<i64>,
+    pub title: String,
+    pub asked_at: i64,
+}
+
+/// Who answers, by the guest-links trust rule: the agent's owner answers anything; a trusted person (friend, teammate,
+/// team chat, own computer) a question or a form; a link guest nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Who {
+    Owner,
+    Trusted,
+    Guest,
+}
+
+/// Whether `who` may answer an ask of `kind`.
+pub fn may_answer(who: Who, kind: &str) -> bool {
+    match who {
+        Who::Owner => true,
+        Who::Trusted => matches!(kind, "question" | "form"),
+        Who::Guest => false,
+    }
+}
+
+/// Everything that waits for the person: open cards, oldest first, then the hub's questions.
+pub fn waiting(
+    store: &crate::Store,
+    hub: &crate::approval::ApprovalHub,
+) -> rusqlite::Result<Vec<Waiting>> {
+    let mut out = store.open_cards()?;
+    out.extend(hub.pending_requests().into_iter().map(|r| Waiting {
+        kind: if VENDOR_ASK_TOOLS.contains(&r.tool.as_str()) {
+            "question"
+        } else {
+            "approval"
+        },
+        thread: crate::runs::thread_id_from_run_id(&r.run_id),
+        title: r.label,
+        id: r.id,
+        asked_at: 0,
+    }));
+    Ok(out)
+}
+
+/// Answers ask `id` for `who`: a card's pick (`{"pick": ..}`) or a form's answers (`{"answers": {..}}`), or a hub
+/// approval's `{"decision": "allow"|"deny"}`. A vendor CLI's own question is answered through its run, not here.
+pub fn ask_answer(
+    store: &crate::Store,
+    hub: &crate::approval::ApprovalHub,
+    id: &str,
+    answer: &Value,
+    who: Who,
+) -> Result<(), String> {
+    use crate::approval::Decision;
+    let all = waiting(store, hub).map_err(|e| e.to_string())?;
+    let ask = all
+        .iter()
+        .find(|w| w.id == id)
+        .ok_or("That is no longer waiting.")?;
+    if !may_answer(who, ask.kind) {
+        return Err("Only the owner answers that.".into());
+    }
+    let by = if who == Who::Owner { "me" } else { "trusted" };
+    match id.strip_prefix("card:").and_then(|c| c.split_once(':')) {
+        Some((t, m)) => {
+            let (t, m) = (
+                t.parse().map_err(|_| "No such card.")?,
+                m.parse().map_err(|_| "No such card.")?,
+            );
+            match (&answer["answers"], answer["pick"].as_str()) {
+                (a, _) if a.is_object() => store.form_answer(t, m, a, by).map(|_| ()),
+                (_, Some(pick)) => store
+                    .card_answer(t, m, pick, by)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                _ => Err("Say a pick or the answers.".into()),
+            }
+        }
+        None if ask.kind == "approval" => {
+            let d = match answer["decision"].as_str() {
+                Some("allow") => Decision::Allow,
+                Some("deny") => Decision::Deny,
+                _ => return Err("Say allow or deny.".into()),
+            };
+            hub.respond(id, d)
+                .then_some(())
+                .ok_or_else(|| "That is no longer waiting.".into())
+        }
+        None => Err("Answer that question in its thread.".into()),
+    }
+}
+
+impl crate::Store {
+    /// The question, form and approval cards no one has answered yet, oldest first.
+    pub fn open_cards(&self) -> rusqlite::Result<Vec<Waiting>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT c.id, c.thread_id, c.body, c.created_at FROM messages c WHERE c.kind='card' AND NOT EXISTS \
+             (SELECT 1 FROM messages a WHERE a.thread_id=c.thread_id AND a.id>c.id AND a.kind='card_answer' \
+              AND json_extract(a.body,'$.ask')=c.id) ORDER BY c.id",
+        )?;
+        let rows = s.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?;
+        let mut out = vec![];
+        for row in rows {
+            let (id, thread, body, at) = row?;
+            let v: Value = crate::json_from_str(&body).unwrap_or_default();
+            let kind = match v["card"].as_str() {
+                Some("form") => "form",
+                Some("approval") => "approval",
+                Some("question") if v["options"].as_array().is_some_and(|o| !o.is_empty()) => {
+                    "question"
+                }
+                _ => continue,
+            };
+            out.push(Waiting {
+                id: format!("card:{thread}:{id}"),
+                kind,
+                thread: Some(thread),
+                title: v["title"].as_str().unwrap_or_default().to_string(),
+                asked_at: at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The trend a Pilot last showed in `thread` (a `show` card of kind `trend`), when core can draw it: what a waiting
+    /// ask's card on Home shows beside the question (Fable home digest, Max's amendment: the chart inside the card).
+    pub fn shown_trend(&self, thread: i64) -> rusqlite::Result<Option<Value>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT body FROM messages WHERE thread_id=?1 AND kind='widget' \
+             AND json_extract(body,'$.kind')='trend' ORDER BY id DESC LIMIT 1",
+        )?;
+        let body: Option<String> =
+            rusqlite::OptionalExtension::optional(s.query_row([thread], |r| r.get(0)))?;
+        Ok(body
+            .and_then(|b| crate::json_from_str::<Value>(&b).ok())
+            .map(|v| v["data"].clone())
+            .filter(|d| crate::artifacts::check_widget("trend", d).is_ok()))
+    }
+}
+
+/// The form's fields as they are stored (trimmed, nothing unknown kept), or one sentence saying what is wrong.
+pub fn check_fields(fields: &Value) -> Result<Value, String> {
+    let list = fields
+        .as_array()
+        .filter(|l| (1..=MAX_FIELDS).contains(&l.len()));
+    let list = list.ok_or_else(|| format!("A form needs {SHAPE}."))?;
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for f in list {
+        let id = words(&f["id"], 40)
+            .filter(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .ok_or("A field needs an id of letters, digits or _.")?;
+        if seen.contains(&id) {
+            return Err(format!("Two fields are called {id}."));
+        }
+        seen.push(id);
+        let label = words(&f["label"], 200).ok_or_else(|| format!("Field {id} needs a label."))?;
+        let kind = f["type"].as_str().unwrap_or_default();
+        if !FIELD_TYPES.contains(&kind) {
+            return Err(format!("Field {id} is one of {}.", FIELD_TYPES.join(", ")));
+        }
+        let mut row = json!({"id": id, "label": label, "type": kind});
+        if matches!(kind, "pick" | "picks") {
+            let opts = options(f);
+            let given = f["options"].as_array().map_or(0, Vec::len);
+            if opts.len() != given || !(2..=MAX_OPTIONS).contains(&opts.len()) {
+                return Err(format!("Field {id} needs 2 to {MAX_OPTIONS} options."));
+            }
+            row["options"] = json!(opts);
+        }
+        out.push(row);
+    }
+    Ok(Value::Array(out))
+}
+
+/// The person's answers to checked `fields`, as they are stored: every field answered, each answer of its field's
+/// type, nothing else. A pick may be the person's own words in place of an option.
+pub fn check_answers(fields: &Value, answers: &Value) -> Result<Value, String> {
+    let given = answers
+        .as_object()
+        .ok_or("Answers are {field id: answer}.")?;
+    let list = fields.as_array().cloned().unwrap_or_default();
+    if let Some(k) = given
+        .keys()
+        .find(|k| !list.iter().any(|f| f["id"] == k.as_str()))
+    {
+        return Err(format!("There is no field {k}."));
+    }
+    let mut out = Map::new();
+    for f in &list {
+        let id = f["id"].as_str().unwrap_or_default();
+        let a = given
+            .get(id)
+            .ok_or_else(|| format!("{id} is not answered."))?;
+        let opts = options(f);
+        let ok = match f["type"].as_str().unwrap_or_default() {
+            "toggle" => a.as_bool().map(Value::Bool),
+            "picks" => a
+                .as_array()
+                .filter(|p| {
+                    p.iter()
+                        .all(|x| x.as_str().is_some_and(|s| opts.contains(&s)))
+                })
+                .map(|p| Value::Array(p.clone())),
+            _ => words(a, MAX_TEXT).map(|s| json!(s)),
+        };
+        out.insert(
+            id.into(),
+            ok.ok_or_else(|| format!("{id} has an answer of the wrong kind."))?,
+        );
+    }
+    Ok(Value::Object(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form() -> Value {
+        json!([
+            {"id": "plan", "label": "Which plan?", "type": "pick", "options": [" Pro ", "Team"], "extra": 1},
+            {"id": "extras", "label": "Any extras?", "type": "picks", "options": ["SSO", "Audit log", "SLA"]},
+            {"id": "name", "label": "What should it be called?", "type": "text"},
+            {"id": "now", "label": "Start today?", "type": "toggle"},
+        ])
+    }
+
+    #[test]
+    fn every_field_type_is_kept_trimmed_and_without_extras() {
+        let f = check_fields(&form()).unwrap();
+        assert_eq!(
+            f[0],
+            json!({"id": "plan", "label": "Which plan?", "type": "pick", "options": ["Pro", "Team"]})
+        );
+        assert_eq!(
+            f[2],
+            json!({"id": "name", "label": "What should it be called?", "type": "text"})
+        );
+        let types: Vec<&str> = f
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, FIELD_TYPES);
+    }
+
+    #[test]
+    fn a_wrong_form_is_refused_in_a_sentence() {
+        let nine: Vec<Value> = (0..9)
+            .map(|i| json!({"id": format!("f{i}"), "label": "x", "type": "text"}))
+            .collect();
+        for (bad, says) in [
+            (json!([]), "A form needs"),
+            (json!(nine), "A form needs"),
+            (json!("x"), "A form needs"),
+            (
+                json!([{"id": "a b", "label": "x", "type": "text"}]),
+                "needs an id",
+            ),
+            (
+                json!([{"id": "a", "label": "x", "type": "text"}, {"id": "a", "label": "y", "type": "text"}]),
+                "Two fields",
+            ),
+            (
+                json!([{"id": "a", "label": " ", "type": "text"}]),
+                "needs a label",
+            ),
+            (
+                json!([{"id": "a", "label": "x", "type": "secret"}]),
+                "is one of",
+            ),
+            (
+                json!([{"id": "a", "label": "x", "type": "password"}]),
+                "is one of",
+            ),
+            (
+                json!([{"id": "a", "label": "x", "type": "pick", "options": ["one"]}]),
+                "2 to 8 options",
+            ),
+            (
+                json!([{"id": "a", "label": "x", "type": "picks", "options": ["one", " "]}]),
+                "2 to 8 options",
+            ),
+            (
+                json!([{"id": "a", "label": "x", "type": "pick"}]),
+                "2 to 8 options",
+            ),
+        ] {
+            let e = check_fields(&bad).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn answers_are_checked_per_field_type() {
+        let f = check_fields(&form()).unwrap();
+        let good =
+            json!({"plan": "Team", "extras": ["SSO", "SLA"], "name": " Harbor ", "now": true});
+        assert_eq!(
+            check_answers(&f, &good).unwrap(),
+            json!({"plan": "Team", "extras": ["SSO", "SLA"], "name": "Harbor", "now": true})
+        );
+        // A pick may be the person's own words; no extras picked is an answer.
+        let own = json!({"plan": "Something cheaper", "extras": [], "name": "x", "now": false});
+        assert!(check_answers(&f, &own).is_ok());
+        let with = |k: &str, v: Value| {
+            let mut a = good.clone();
+            a[k] = v;
+            check_answers(&f, &a).unwrap_err()
+        };
+        assert!(with("extras", json!(["Free beer"])).contains("wrong kind"));
+        assert!(with("extras", json!("SSO")).contains("wrong kind"));
+        assert!(with("now", json!("yes")).contains("wrong kind"));
+        assert!(with("name", json!("")).contains("wrong kind"));
+        assert!(with("name", json!("x".repeat(MAX_TEXT + 1))).contains("wrong kind"));
+        assert!(with("other", json!(1)).contains("no field other"));
+        let mut missing = good.clone();
+        missing.as_object_mut().unwrap().remove("now");
+        assert!(check_answers(&f, &missing)
+            .unwrap_err()
+            .contains("now is not answered"));
+        assert!(check_answers(&f, &json!([])).is_err());
+    }
+
+    #[test]
+    fn a_vendor_question_reads_as_our_fields_and_nothing_else_does() {
+        let input = json!({"questions": [
+            {"question": "Which plan?", "header": "Plan", "options": [{"label": "Pro", "description": "x"}, {"label": "Team"}]},
+            {"question": "Which pages?", "multiSelect": true, "options": [{"label": "Home"}, {"label": "Docs"}]},
+            {"question": "Name it"},
+        ]});
+        let fields = vendor_fields("AskUserQuestion", &input).expect("our fields");
+        assert_eq!(
+            fields,
+            json!([
+                {"id": "q0", "label": "Which plan?", "type": "pick", "options": ["Pro", "Team"]},
+                {"id": "q1", "label": "Which pages?", "type": "picks", "options": ["Home", "Docs"]},
+                {"id": "q2", "label": "Name it", "type": "text"},
+            ])
+        );
+        assert_eq!(vendor_fields("Bash", &input), None, "only a question tool");
+        for bad in [
+            json!({}),
+            json!({"questions": []}),
+            json!({"questions": [{"options": [{"label": "A"}, {"label": "B"}]}]}),
+        ] {
+            assert_eq!(vendor_fields("AskUserQuestion", &bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_vendor_answer_is_the_questions_and_the_answers_by_question_text() {
+        let input = json!({"questions": [
+            {"question": "Which plan?", "header": "Plan", "options": [{"label": "Pro"}, {"label": "Team"}]},
+            {"question": "Which pages?", "multiSelect": true, "options": [{"label": "Home"}, {"label": "Docs"}, {"label": "Blog"}]},
+            {"question": "What is it called?"},
+        ]});
+        let answers = json!({"q0": "Team", "q1": ["Home", "Docs"], "q2": "Harbor"});
+        let mut want = input.clone();
+        want["answers"] = json!({"Which plan?": "Team", "Which pages?": "Home, Docs", "What is it called?": "Harbor"});
+        assert_eq!(
+            vendor_answer("AskUserQuestion", &input, &answers),
+            Some(want)
+        );
+        for short in [
+            json!({"q0": "Team", "q1": ["Home"]}),
+            json!({"q0": "Team", "q1": [], "q2": "x"}),
+            json!({"q0": "Team", "q1": ["Home"], "q2": " "}),
+        ] {
+            assert_eq!(
+                vendor_answer("AskUserQuestion", &input, &short),
+                None,
+                "{short}"
+            );
+        }
+        assert_eq!(vendor_answer("Bash", &input, &answers), None);
+    }
+
+    #[test]
+    fn a_codex_question_reads_as_our_fields_and_a_secret_one_does_not() {
+        let input = json!({"questions": [
+            {"id": "q1", "header": "Branch", "question": "Which branch?", "isOther": false, "isSecret": false, "options": null},
+            {"id": "q2", "header": "Plan", "question": "Which plan?", "isOther": false, "isSecret": false,
+             "options": [{"label": "Pro", "description": ""}, {"label": "Team", "description": ""}]},
+        ]});
+        let fields = vendor_fields("request_user_input", &input).expect("our fields");
+        assert_eq!(fields[0]["type"], "text");
+        assert_eq!(
+            (fields[1]["type"].clone(), fields[1]["options"].clone()),
+            (json!("pick"), json!(["Pro", "Team"]))
+        );
+        let mut secret = input.clone();
+        secret["questions"][0]["isSecret"] = json!(true);
+        assert_eq!(vendor_fields("request_user_input", &secret), None);
+        assert_eq!(
+            vendor_answer(
+                "request_user_input",
+                &secret,
+                &json!({"q0": "x", "q1": "Pro"})
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_thread_gives_its_last_drawable_trend_and_nothing_else() {
+        let s = crate::Store::memory_db().unwrap();
+        let (t, other) = (
+            s.create_thread("Plans", "claude", None).unwrap(),
+            s.create_thread("Other", "claude", None).unwrap(),
+        );
+        let show = |thread: i64, kind: &str, data: Value| {
+            let w = json!({"type": "widget", "kind": kind, "data": data});
+            s.add_message(thread, "agent", "widget", &w.to_string())
+                .unwrap();
+        };
+        assert_eq!(s.shown_trend(t).unwrap(), None);
+        let old = json!({"value": "$99", "delta": 0.0, "series": [99, 99]});
+        let new = json!({"value": "$84", "previous": "$99", "delta": -15.2, "series": [99, 92, 84], "better": "down"});
+        show(t, "trend", old);
+        show(t, "trend", new.clone());
+        show(t, "stats", json!({"items": []}));
+        assert_eq!(
+            s.shown_trend(t).unwrap(),
+            Some(new),
+            "the last trend, past a later card of another kind"
+        );
+        show(
+            other,
+            "trend",
+            json!({"value": "1", "delta": 1.0, "series": [1]}),
+        );
+        assert_eq!(
+            s.shown_trend(other).unwrap(),
+            None,
+            "one it cannot draw is no trend"
+        );
+    }
+
+    /// docs/genui-plan.md slice 6a: one list of what waits (open cards and the hub's questions), and one answer that
+    /// clears it, by the trust rule. Controls: an answered card and a plain card are not listed; a guest answers nothing.
+    #[tokio::test]
+    async fn one_list_of_what_waits_and_one_answer_clears_it() {
+        use crate::approval::{ApprovalHub, Decision, Mode};
+        use crate::threadtools::Post;
+        let s = crate::Store::memory_db().unwrap();
+        let t = s.create_thread("Launch", "claude", None).unwrap();
+        let scope = crate::threadtools::Scope {
+            thread_id: t,
+            pilot: "mate:ada".into(),
+            read_only: false,
+            on_its_own: false,
+        };
+        let card = |kind: &str, options: Vec<String>, fields: Value| {
+            s.tool_thread_post(
+                &scope,
+                Post::Card {
+                    kind: kind.into(),
+                    title: format!("A {kind}"),
+                    body: "".into(),
+                    options,
+                    fields,
+                },
+            )
+            .unwrap()["message_id"]
+                .as_i64()
+                .unwrap()
+        };
+        let q = card("question", vec!["Pro".into(), "Team".into()], json!(null));
+        let f = card(
+            "form",
+            vec![],
+            json!([{"id": "now", "label": "Ship today?", "type": "toggle"}]),
+        );
+        let done = card("question", vec!["A".into(), "B".into()], json!(null));
+        s.card_answer(t, done, "A", "me").unwrap();
+        card("", vec![], json!(null));
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        let h = hub.clone();
+        let run = format!("t{t}-claude-1");
+        let call = tokio::spawn(async move {
+            h.request(&run, "Bash", json!({"command": "rm -rf build"}))
+                .await
+        });
+        let ap = asks.recv().await.unwrap().id;
+        let list = waiting(&s, &hub).unwrap();
+        let ids: Vec<(&str, &str)> = list.iter().map(|w| (w.id.as_str(), w.kind)).collect();
+        let (qid, fid) = (format!("card:{t}:{q}"), format!("card:{t}:{f}"));
+        assert_eq!(
+            ids,
+            [
+                (qid.as_str(), "question"),
+                (fid.as_str(), "form"),
+                (ap.as_str(), "approval")
+            ]
+        );
+        assert_eq!(list[2].thread, Some(t));
+        // The trust rule: a guest answers nothing, a trusted person no approval.
+        assert!(ask_answer(&s, &hub, &qid, &json!({"pick": "Team"}), Who::Guest).is_err());
+        assert!(ask_answer(&s, &hub, &ap, &json!({"decision": "allow"}), Who::Trusted).is_err());
+        assert_eq!(
+            waiting(&s, &hub).unwrap().len(),
+            3,
+            "a refusal answers nothing"
+        );
+        ask_answer(&s, &hub, &qid, &json!({"pick": "Team"}), Who::Trusted).unwrap();
+        ask_answer(
+            &s,
+            &hub,
+            &fid,
+            &json!({"answers": {"now": true}}),
+            Who::Owner,
+        )
+        .unwrap();
+        ask_answer(&s, &hub, &ap, &json!({"decision": "deny"}), Who::Owner).unwrap();
+        assert_eq!(call.await.unwrap(), Decision::Deny);
+        assert_eq!(s.card_answer_of(t, q).unwrap().as_deref(), Some("Team"));
+        assert!(waiting(&s, &hub).unwrap().is_empty(), "everything answered");
+        assert!(
+            ask_answer(&s, &hub, &qid, &json!({"pick": "Pro"}), Who::Owner).is_err(),
+            "answered once"
+        );
+    }
+
+    #[test]
+    fn the_trust_rule() {
+        for (who, kinds) in [
+            (Who::Owner, [true, true, true]),
+            (Who::Trusted, [true, true, false]),
+            (Who::Guest, [false, false, false]),
+        ] {
+            let got: Vec<bool> = ["question", "form", "approval"]
+                .iter()
+                .map(|k| may_answer(who, k))
+                .collect();
+            assert_eq!(got, kinds, "{who:?}");
+        }
+    }
+}

@@ -1,0 +1,40 @@
+[package]
+name = "seq-accounts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+autotests = false
+
+[[test]]
+name = "accounts_suite"
+path = "tests/accounts_suite.rs"
+
+[[test]]
+name = "curl_fetch"
+path = "tests/curl_fetch.rs"
+
+[[test]]
+name = "rev1254_vault"
+path = "tests/rev1254_vault.rs"
+
+[[test]]
+name = "windows_codex"
+path = "tests/windows_codex.rs"
+
+[dependencies]
+# Browser sign-in (src/oauth.rs): PKCE S256 and its random state; already in the tree (seq-shell).
+base64 = "0.22"
+getrandom = "0.4"
+sha2 = "0.10"
+sequence-core = { version = "0.2.0", path = "../core" }
+rusqlite.workspace = true
+seq-providers = { version = "0.2.0", path = "../seq-providers" }
+seq-vault = { version = "0.2.0", path = "../seq-vault" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"

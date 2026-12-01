@@ -1,0 +1,17 @@
+# cargo deny, native workspace (`cargo-deny --manifest-path native/Cargo.toml check advisories`).
+# The first four entries repeat ../deny.toml (the native app links the root crates); the last three exist only here.
+#
+# Every entry is an "unmaintained" notice with no known vulnerability and no fixed release (ticket 961).
+# Do not add a vulnerability here: update or replace the dependency.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "961: paste is unmaintained; a proc macro (build time only, not in the binary), Linux only, via netlink-packet-core under netwatch (iroh). Goes when netlink-packet-core drops it." },
+    { id = "RUSTSEC-2026-0370", reason = "961: zvariant is unmaintained (merged into zbus 6); Linux only, via zbus 5 under xcap (seq-shell). No known vulnerability. Goes when xcap moves to zbus 6." },
+    { id = "RUSTSEC-2026-0371", reason = "961: zbus_names is unmaintained (merged into zbus 6); same path and exit as RUSTSEC-2026-0370." },
+    { id = "RUSTSEC-2026-0372", reason = "961: zvariant_derive is unmaintained (merged into zbus 6); a proc macro, same path and exit as RUSTSEC-2026-0370." },
+    { id = "RUSTSEC-2024-0370", reason = "961: proc-macro-error is unmaintained; a proc macro (build time only), Linux only, via glib-macros 0.18 (gtk 0.18). Goes with the gtk 0.18 stack." },
+    { id = "RUSTSEC-2026-0206", reason = "961: rustybuzz is unmaintained; text shaping inside usvg 0.46 under the vendored gpui-pre, which shapes only the SVG icons we bundle. No known vulnerability. Goes when usvg moves to harfrust." },
+    { id = "RUSTSEC-2026-0215", reason = "1677: smallstr is unmaintained; a small-string type inside yrs (shared docs, seq-shell). No known vulnerability. Goes when yrs drops it." },
+    { id = "RUSTSEC-2026-0543", reason = "1677: chrono is unmaintained; via rmcp (seq-mcp), already in the tree before this ticket. No known vulnerability. Goes when rmcp moves to jiff or time." },
+    { id = "RUSTSEC-2026-0192", reason = "961: ttf-parser is unmaintained; font parsing under fontdb (cosmic-text, usvg) and gpui-pre. No known vulnerability. Goes when gpui-pre and fontdb move to skrifa." },
+]

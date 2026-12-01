@@ -1,0 +1,4 @@
+{"type":"user","timestamp":"2026-10-21T10:00:00.000Z","sessionId":"s1","message":{"role":"user","content":"hi"}}
+{"type":"assistant","timestamp":"2026-10-21T10:00:05.000Z","sessionId":"s1","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-4-6","usage":{"input_tokens":1200,"output_tokens":300,"cache_creation_input_tokens":5000,"cache_read_input_tokens":20000}}}
+{"type":"assistant","timestamp":"2026-10-21T10:00:06.000Z","sessionId":"s1","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-4-6","usage":{"input_tokens":1200,"output_tokens":300,"cache_creation_input_tokens":5000,"cache_read_input_tokens":20000}}}
+{"type":"assistant","timestamp":"2026-10-21T16:30:00.000Z","sessionId":"s1","requestId":"req_2","message":{"id":"msg_2","model":"claude-sonnet-4-5","usage":{"input_tokens":800,"output_tokens":900,"cache_creation_input_tokens":0,"cache_read_input_tokens":40000}}}

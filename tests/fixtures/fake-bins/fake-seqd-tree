@@ -1,0 +1,8 @@
+﻿import os, subprocess, sys, time
+root = os.environ["FAKE_SEQD_GRANDCHILD_DIR"]
+os.makedirs(root, exist_ok=True)
+with open(os.path.join(root, "parent.pid"), "w") as f: f.write(str(os.getpid()))
+time.sleep(0.5)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+with open(os.path.join(root, "grandchild.pid"), "w") as f: f.write(str(child.pid))
+time.sleep(600)

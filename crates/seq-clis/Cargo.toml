@@ -1,0 +1,37 @@
+[package]
+name = "seq-clis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+autotests = false
+
+[[test]]
+name = "clis_suite"
+path = "tests/clis_suite.rs"
+
+[[test]]
+name = "login_shell_path"
+path = "tests/login_shell_path.rs"
+
+[[test]]
+name = "path_env"
+path = "tests/path_env.rs"
+
+[[test]]
+name = "shell_env"
+path = "tests/shell_env.rs"
+
+[dependencies]
+sequence-core = { version = "0.2.0", path = "../core" }
+jiff.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+process-wrap = { version = "10", features = ["std"] }
+sha2 = "0.10"
+fs2 = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Threading"] }

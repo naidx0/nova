@@ -1,0 +1,2 @@
+{"type":"assistant","timestamp":"2026-10-21T15:00:00.000Z","sessionId":"s3","requestId":"r1","message":{"id":"m1","model":"claude-sonnet-4-5","usage":{"input_tokens":100,"output_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
+{"type":"assistant","timestamp":"2026-10-21T15:10:00.000Z","sessionId":"s3","isApiErrorMessage":true,"message":{"id":"m2","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Claude AI usage limit reached|1792612800"}]}}

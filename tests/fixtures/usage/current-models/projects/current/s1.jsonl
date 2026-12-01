@@ -1,0 +1,10 @@
+{"type":"assistant","timestamp":"2026-10-21T10:00:00Z","sessionId":"current","requestId":"req_current_0","message":{"id":"msg_current_0","model":"claude-fable-5-1","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:01:00Z","sessionId":"current","requestId":"req_current_1","message":{"id":"msg_current_1","model":"claude-fable-5","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:02:00Z","sessionId":"current","requestId":"req_current_2","message":{"id":"msg_current_2","model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:03:00Z","sessionId":"current","requestId":"req_current_3","message":{"id":"msg_current_3","model":"claude-opus-5","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:04:00Z","sessionId":"current","requestId":"req_current_4","message":{"id":"msg_current_4","model":"claude-opus-4-8","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:05:00Z","sessionId":"current","requestId":"req_current_5","message":{"id":"msg_current_5","model":"claude-opus-4-7","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:06:00Z","sessionId":"current","requestId":"req_current_6","message":{"id":"msg_current_6","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:07:00Z","sessionId":"current","requestId":"req_current_7","message":{"id":"msg_current_7","model":"claude-sonnet-5","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:08:00Z","sessionId":"current","requestId":"req_current_8","message":{"id":"msg_current_8","model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"output_tokens":100}}}
+{"type":"assistant","timestamp":"2026-10-21T10:09:00Z","sessionId":"current","requestId":"req_current_9","message":{"id":"msg_current_9","model":"claude-haiku-5-5","usage":{"input_tokens":1000,"output_tokens":100}}}

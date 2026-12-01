@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Fake lead agent. Speaks MCP over stdio to the harness server named by $SEQ_MCP (JSON argv),
+the way Claude Code does with --mcp-config. Script: remember a convention, ask to run git status,
+delegate a fetch to a Codex sub-agent, await it, then ask to git push (the human rejects)."""
+import json, os, subprocess, sys
+argv = json.loads(os.environ["SEQ_MCP"])
+p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+n = 0
+def rpc(method, params=None, notify=False):
+    global n
+    m = {"jsonrpc": "2.0", "method": method}
+    if params is not None: m["params"] = params
+    if not notify: n += 1; m["id"] = n
+    p.stdin.write(json.dumps(m) + "\n"); p.stdin.flush()
+    if notify: return None
+    while True:
+        r = json.loads(p.stdout.readline())
+        if r.get("id") == n: return r
+def tool(name, args):
+    r = rpc("tools/call", {"name": name, "arguments": args})["result"]
+    text = r["content"][0]["text"]
+    try: out = json.loads(text)
+    except ValueError: out = text
+    say({"lead": "tool_result", "tool": name, "is_error": r.get("isError", False), "result": out})
+    return out
+def say(o): print(json.dumps(o), flush=True)
+init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-lead", "version": "0.1"}})
+rpc("notifications/initialized", notify=True)
+say({"lead": "connected", "server": init["result"]["serverInfo"]["name"]})
+say({"lead": "tools", "names": [t["name"] for t in rpc("tools/list", {})["result"]["tools"]]})
+tool("memory_write", {"scope": "workspace", "key": "git", "body": "rebase on main, never merge"})
+tool("approve", {"tool_name": "Bash", "input": {"command": "git status"}})
+t = tool("delegate", {"agent": "codex", "prompt": "approve: fetch origin and summarize new commits", "account_id": "acc_codex_work"})
+r = tool("await", {"task_id": t["task_id"], "timeout_ms": 10000})
+tool("memory_read", {"query": "rebase"})
+tool("approve", {"tool_name": "Bash", "input": {"command": "git push --force"}})
+say({"lead": "done", "summary": "sub-agent " + r["status"] + "; push rejected by the human"})
+p.stdin.close(); p.wait()

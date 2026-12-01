@@ -1,0 +1,9 @@
+{
+  "name": "roman",
+  "version": "1.0.0",
+  "description": "Roman numerals: convert integers to numerals and back.",
+  "type": "module",
+  "main": "roman.js",
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}

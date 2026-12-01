@@ -1,0 +1,4 @@
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Write","input":{"file_path":"/work/hello.txt","content":"hi\nthere\n"}}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"TaskCreate","input":{"subject":"Create file","description":"Create hello.txt with lines \"hi\" and \"there\""}}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"TaskCreate","input":{"subject":"Edit file","description":"Change \"hi\" to \"hello\" in hello.txt"}}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","input":{"replace_all":false,"file_path":"/work/hello.txt","old_string":"hi\nthere","new_string":"hello\nthere"}}]}}

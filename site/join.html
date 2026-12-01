@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-mode="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Join on Nova</title>
+    <meta name="description" content="An invite to a Sequence Nova workspace." />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c0c0c" />
+    <!-- The small pages follow the system mode, and say so before the first paint. -->
+    <script>document.documentElement.dataset.mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';</script>
+    <style>html{background:#bfe1ff}html[data-mode=dark]{background:#0c0c0c}</style>
+    <link rel="icon" href="/brand/nova-icon-day.svg" type="image/svg+xml" />
+    <link rel="icon" href="/brand/nova-icon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/brand/nova-icon-180.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Nova" />
+    <meta property="og:title" content="Join on Nova" />
+    <meta property="og:description" content="An invite to a Nova workspace." />
+    <meta property="og:image" content="https://www.trysequence.app/brand/og-nova.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:alt" content="A company you can talk to. People and AI Pilots, working in one conversation. The Nova wordmark above, twelve Pilots standing below, on a blue sky." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Join on Nova" />
+    <meta name="twitter:description" content="An invite to a Nova workspace." />
+    <meta name="twitter:image" content="https://www.trysequence.app/brand/og-nova.png" />
+    <meta name="twitter:image:alt" content="A company you can talk to. People and AI Pilots, working in one conversation. The Nova wordmark above, twelve Pilots standing below, on a blue sky." />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/join.tsx"></script>
+  </body>
+</html>

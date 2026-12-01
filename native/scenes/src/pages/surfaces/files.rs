@@ -1,0 +1,1337 @@
+//! The Files tab: one viewer per file kind, read from the workspace on disk. Markdown reader
+//! (203), image (205), CSV grid (207), JSON tree and raw (208), code editor with the tree (209);
+//! PDF, media and slides are in `media`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    div, img, px, AnyElement, App, Div, ElementId, Entity, FontWeight, ImageSource,
+    InteractiveElement, IntoElement, ParentElement, RenderImage, StatefulInteractiveElement,
+    Styled, StyledText, Window,
+};
+use nova_data::sequence_core::artifacts::{ThreadOutput, ThreadOutputs};
+use nova_kit::controls::{Button, Segmented};
+use nova_kit::icons::icon;
+use nova_kit::typeface::{label, Role};
+use nova_kit::units::{sp_12, sp_16, sp_3, sp_4, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::{u, ActiveTheme};
+
+use super::code::{code_view, editor};
+use super::data::{Kind, Workspace};
+use super::parse::{self, Block, Inline, Json};
+use super::widgets::{crow, notice, role, sub_toolbar, TEXT13};
+use super::{media, source, tokens, update, PaneState};
+
+/// The file path field in the sub-toolbar.
+const PATH_FIELD_H: f32 = 30.0;
+/// The Earlier outputs header row.
+const OUTPUT_HEAD_H: f32 = 32.0;
+/// A row of the file picker.
+const PICKER_ROW_H: f32 = 28.0;
+/// The reader's bullet row.
+const READER_BULLET_H: f32 = 23.8;
+/// A table row, and its header.
+const CSV_ROW_H: f32 = 32.0;
+/// The file picker list before it scrolls.
+const PICKER_MAX_H: f32 = 380.0;
+
+// The preview column's bottom pad.
+const BODY_BOTTOM: f32 = 40.;
+pub fn view(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (file, sample, folder) = {
+        let s = st.read(cx);
+        (
+            s.file.clone(),
+            s.sample,
+            s.real.as_ref().is_some_and(|r| r.folder.is_some()),
+        )
+    };
+    if st.read(cx).outputs_list {
+        return outputs(st, window, cx);
+    }
+    if !sample && !folder {
+        return nova_kit::controls::empty_state("folder", "No folder", None::<Div>, cx)
+            .into_any_element();
+    }
+    // Nothing open yet: the tree.
+    if !sample && file.is_empty() {
+        return editor(st, ws, window, cx);
+    }
+    let kind = Kind::of(&file);
+    let viewer = viewer(st, ws, kind, window, cx);
+    if kind == Kind::Code {
+        return viewer;
+    }
+    // The person's folder keeps its tree beside the file, to pick the next one.
+    if !sample || st.read(cx).beside {
+        let editors = st.read(cx).editors.clone();
+        let tree = super::code::tree(st, ws, &file, &editors, window, cx);
+        return div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .child(tree)
+            .child(div().flex_1().min_w(px(0.)).h_full().child(viewer))
+            .into_any_element();
+    }
+    // The path in the sub-toolbar opens a list of the workspace's files.
+    let open = st.read(cx).picker_open;
+    let st2 = st.clone();
+    div()
+        .relative()
+        .size_full()
+        .child(viewer)
+        .child(
+            div()
+                .id("file-path")
+                .debug_selector(|| "file-path".into())
+                .absolute()
+                .left(u(10.))
+                .top(u(5.))
+                .w(u(320.))
+                .h(u(PATH_FIELD_H))
+                .rounded(u(nova_kit::units::radius::INPUT))
+                .cursor_pointer()
+                .on_click(move |_, w, cx| update(&st2, w, cx, |s| s.picker_open = !s.picker_open)),
+        )
+        .when(open, |d| d.child(picker(st, ws, &file, window, cx)))
+        .into_any_element()
+}
+
+/// What the pane lists in the Files tab (T52): the person's store as last read, the sample's on fixture data.
+pub fn outputs_of(st: &Entity<PaneState>, cx: &App) -> Arc<ThreadOutputs> {
+    let s = st.read(cx);
+    match &s.real {
+        Some(r) => r.outputs.clone(),
+        None if s.sample => Arc::new(sample_outputs(nova_data::now_ms())),
+        None => Default::default(),
+    }
+}
+
+/// The sample thread's outputs: three here, one from an earlier thread of the project.
+pub fn sample_outputs(now: i64) -> ThreadOutputs {
+    let o = |id: i64, thread: &str, title: &str, path: &str, by: &str, mins: i64| ThreadOutput {
+        artifact_id: id,
+        thread_id: 0,
+        thread_title: thread.into(),
+        key: path.into(),
+        title: title.into(),
+        path: path.into(),
+        kind: "file".into(),
+        by: by.into(),
+        at: now - mins * 60_000,
+    };
+    ThreadOutputs {
+        here: vec![
+            o(
+                3,
+                "Signup form",
+                "Launch plan",
+                "docs/launch-plan.md",
+                "Lead",
+                12,
+            ),
+            o(
+                2,
+                "Signup form",
+                "Hero image",
+                "assets/hero.png",
+                "Scout",
+                48,
+            ),
+            o(
+                1,
+                "Signup form",
+                "Launch checklist",
+                "research/checklist.csv",
+                "Lead",
+                180,
+            ),
+        ],
+        earlier: vec![o(
+            0,
+            "Brand refresh",
+            "Brand guide",
+            "docs/brand-guide.pdf",
+            "Scout",
+            60 * 26,
+        )],
+    }
+}
+
+/// The icon of an output: its file's kind, else what it was published as.
+pub fn output_glyph(o: &ThreadOutput) -> &'static str {
+    use super::tokens::glyph;
+    if !o.path.is_empty() {
+        return Kind::of(&o.path).glyph();
+    }
+    match o.kind.as_str() {
+        "html" => glyph::SLIDES,
+        "page" => "layout",
+        "csv" => glyph::SHEET,
+        "json" => glyph::JSON,
+        "svg" | "image" => glyph::IMAGE,
+        _ => glyph::DOC,
+    }
+}
+
+/// Who made an output, as a name: a Pilot's, or the agent program's ("claude" reads "Claude Code"). A file no run's
+/// own write made is credited to no one: it is only in the folder.
+pub(crate) fn maker_line(by: &str) -> String {
+    if by.is_empty() {
+        return "In the folder".into();
+    }
+    nova_kit::catalog::Provider::parse(by).map_or(by.to_string(), |p| p.name().to_string())
+}
+
+/// The Files tab's list (T52): this thread's outputs newest first, each with its kind, name, who made it and when, and
+/// an "Earlier threads" fold with the project's other threads' outputs. A row opens the output.
+fn outputs(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let t = cx.theme().clone();
+    let all = outputs_of(st, cx);
+    let open_earlier = st.read(cx).earlier_open;
+    let now = nova_data::now_ms();
+    let row = |i: String, o: &ThreadOutput, earlier: bool, window: &mut Window, cx: &mut App| {
+        let id = ElementId::Name(i.clone().into());
+        let hs = nova_kit::controls::hover_state(id.clone(), window, cx);
+        let k = nova_kit::controls::hover_mix(&hs, window, cx);
+        let when = crate::pages::home::backend::since(o.at, now);
+        let meta = match earlier {
+            true => format!("{} in {}, {when}", maker_line(&o.by), o.thread_title),
+            false => format!("{}, {when}", maker_line(&o.by)),
+        };
+        let (st, o2) = (st.clone(), o.clone());
+        div()
+            .id(id)
+            .debug_selector(move || i.clone())
+            .h(u(nova_kit::controls::card::TWO_LINE_ROW_H))
+            .mx(u(8.))
+            .px(u(sp_5))
+            .rounded(u(nova_kit::units::radius::ROW))
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .cursor_pointer()
+            .bg(nova_kit::controls::mix(t.hover.opacity(0.), t.hover, k))
+            .on_hover(nova_kit::controls::row_fade_listener(hs))
+            .on_click(move |_, w, cx| open_output(&st, &o2, w, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .size(u(16.))
+                    .child(icon(output_glyph(o), 16., t.text2)),
+            )
+            .child(
+                nova_kit::controls::card::title_detail(
+                    label(o.title.clone(), TEXT13, t.text1)
+                        .whitespace_nowrap()
+                        .text_ellipsis(),
+                    Some(
+                        label(meta, Role::META, t.text3)
+                            .whitespace_nowrap()
+                            .text_ellipsis(),
+                    ),
+                )
+                .flex_1()
+                .min_w_0(),
+            )
+    };
+    let mut list = div()
+        .id("outputs-list")
+        .debug_selector(|| "outputs-list".into())
+        .size_full()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .pt(u(sp_3))
+        .pb(u(sp_8));
+    for (i, o) in all.here.iter().enumerate() {
+        list = list.child(row(format!("output-{i}"), o, false, window, cx));
+    }
+    if !all.earlier.is_empty() {
+        let st2 = st.clone();
+        list = list.child(
+            div()
+                .id("outputs-earlier")
+                .debug_selector(|| "outputs-earlier".into())
+                .mt(u(10.))
+                .mx(u(8.))
+                .px(u(sp_5))
+                .h(u(OUTPUT_HEAD_H))
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .cursor_pointer()
+                .on_click(move |_, w, cx| update(&st2, w, cx, |s| s.earlier_open = !s.earlier_open))
+                .child(icon(
+                    if open_earlier {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    12.,
+                    t.text3,
+                ))
+                .child(label(
+                    format!("Earlier threads ({})", all.earlier.len()),
+                    Role::META,
+                    t.text2,
+                )),
+        );
+        if open_earlier {
+            for (i, o) in all.earlier.iter().enumerate() {
+                list = list.child(row(format!("output-earlier-{i}"), o, true, window, cx));
+            }
+        }
+    }
+    let st3 = st.clone();
+    let folder = Button::secondary("outputs-folder", "Folder")
+        .on_click(move |_, w, cx| update(&st3, w, cx, |s| s.outputs_list = false));
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(sub_toolbar(
+            "folder",
+            "Outputs",
+            Some(folder.into_any_element()),
+            cx,
+        ))
+        .child(div().flex_1().min_h_0().child(list))
+        .into_any_element()
+}
+
+/// Opens an output: a file of the folder in the Files tab, a published page in the preview, anything else written out and
+/// shown in the pane; one from another thread on that thread's pane.
+fn open_output(st: &Entity<PaneState>, o: &ThreadOutput, window: &mut Window, cx: &mut App) {
+    let here = st
+        .read(cx)
+        .real
+        .as_ref()
+        .map(|r| (r.api.clone(), r.thread_id));
+    let Some((api, thread)) = here else {
+        return update(st, window, cx, |s| s.open_file(o.path.clone().into()));
+    };
+    // A page the run left in the folder opens in Preview from the disk; any other file in Files.
+    if o.artifact_id == 0 {
+        let rel = st.read(cx).real.as_ref().and_then(|r| r.folder.clone()).and_then(|f| std::path::Path::new(&o.path).strip_prefix(f).ok().map(|p| p.to_string_lossy().replace('\\', "/")));
+        if o.kind == "html" {
+            let page = match std::fs::read_to_string(&o.path) {
+                Ok(html) => super::real::Page::Html(o.title.clone().into(), html),
+                Err(e) => super::real::Page::Failed(o.title.clone().into(), e.to_string()),
+            };
+            return update(st, window, cx, |s| {
+                if let Some(r) = s.real.as_mut() {
+                    r.page = Some(page);
+                }
+                s.tab = super::Tab::Preview;
+                s.preview = super::PreviewOf::Desktop;
+            });
+        }
+        let path = rel.unwrap_or_else(|| o.path.clone());
+        return update(st, window, cx, |s| s.open_file(path.into()));
+    }
+    let a = api
+        .store
+        .lock()
+        .ok()
+        .and_then(|s| s.artifact(o.artifact_id).ok().flatten());
+    let Some(a) = a else {
+        return nova_kit::overlays::toast(
+            nova_kit::overlays::Toast::error("That output is not in the store any more."),
+            cx,
+        );
+    };
+    if o.thread_id == thread && (a.kind == "html" || a.kind == "page") {
+        let page = match a.kind.as_str() {
+            "page" => super::real::doc_page(a.title.clone().into(), &a.key, &a.content),
+            _ => super::real::Page::Html(a.title.clone().into(), a.content.clone()),
+        };
+        return update(st, window, cx, |s| {
+            if let Some(r) = s.real.as_mut() {
+                r.page = Some(page);
+            }
+            s.tab = super::Tab::Preview;
+            s.preview = super::PreviewOf::Desktop;
+        });
+    }
+    let path = match a.path.is_empty() {
+        false if o.thread_id == thread || std::path::Path::new(&a.path).is_absolute() => {
+            a.path.clone()
+        }
+        _ => {
+            use crate::chat::products::{artifact_ext, artifact_file};
+            match artifact_file(
+                a.thread_id,
+                &a.key,
+                artifact_ext(&a.kind, &a.language),
+                &a.content,
+                cx,
+            ) {
+                Ok(p) => p.to_string_lossy().replace('\\', "/"),
+                Err(e) => {
+                    return nova_kit::overlays::toast(
+                        nova_kit::overlays::Toast::error(e.to_string()),
+                        cx,
+                    )
+                }
+            }
+        }
+    };
+    if o.thread_id == thread {
+        return update(st, window, cx, |s| s.open_file(path.into()));
+    }
+    super::go(
+        crate::chat::items::artifact_route(o.thread_id, &a.kind, std::path::Path::new(&path)),
+        window,
+        cx,
+    );
+}
+
+/// Every file in the workspace, depth first, folders before files.
+pub fn all_files(ws: &dyn Workspace) -> Vec<gpui::SharedString> {
+    let mut out = Vec::new();
+    let mut stack: Vec<super::data::Entry> = ws.list("").into_iter().rev().collect();
+    while let Some(e) = stack.pop() {
+        if out.len() > 2000 {
+            break;
+        }
+        if e.dir {
+            stack.extend(ws.list(&e.path).into_iter().rev());
+        } else {
+            out.push(e.path);
+        }
+    }
+    out
+}
+
+fn picker(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    current: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let t = cx.theme().clone();
+    let mut list = div()
+        .id("file-picker")
+        .debug_selector(|| "file-picker".into())
+        .max_h(u(PICKER_MAX_H))
+        .overflow_y_scroll()
+        .p(u(sp_3))
+        .flex()
+        .flex_col();
+    for (i, path) in all_files(ws).into_iter().enumerate() {
+        let st2 = st.clone();
+        let p = path.clone();
+        let on = path.as_ref() == current;
+        list = list.child(
+            super::widgets::hover_box(
+                ElementId::Name(format!("pick-{i}").into()),
+                t.hover,
+                window,
+                cx,
+            )
+            .debug_selector(move || format!("pick-{i}"))
+            .h(u(PICKER_ROW_H))
+            .px(u(sp_4))
+            .rounded(u(nova_kit::controls::menu::ROW_RADIUS))
+            .flex()
+            .items_center()
+            .when(on, |d| d.bg(t.hover))
+            .on_click(move |_, w, cx| {
+                let p = p.clone();
+                update(&st2, w, cx, |s| {
+                    s.picker_open = false;
+                    s.open_file(p)
+                })
+            })
+            .child(icon(Kind::of(&path).glyph(), 14., t.text2))
+            .child(label(path.clone(), TEXT13, t.text1).ml(u(8.))),
+        );
+    }
+    nova_kit::controls::popover(cx)
+        .absolute()
+        .left(u(10.))
+        .top(u(38.))
+        .w(u(340.))
+        .occlude()
+        .child(list)
+}
+
+fn viewer(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    kind: Kind,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (file, sample) = {
+        let s = st.read(cx);
+        (s.file.clone(), s.sample)
+    };
+    match kind {
+        Kind::Pdf | Kind::Media if !sample => native(st, ws, &file, kind, window, cx),
+        Kind::Slides if !sample => with_toolbar(
+            kind.glyph(),
+            &file,
+            None,
+            notice(format!("Cannot show {file}"), cx),
+            cx,
+        ),
+        Kind::Code => editor(st, ws, window, cx),
+        Kind::Markdown => markdown(st, ws, &file, cx),
+        Kind::Image => image(ws, &file, cx),
+        Kind::Csv => csv(ws, &file, cx),
+        Kind::Json => json(st, ws, &file, window, cx),
+        Kind::Pdf => media::pdf(st, ws, &file, window, cx),
+        Kind::Media => media::player(st, ws, &file, window, cx),
+        Kind::Model => with_toolbar(kind.glyph(), &file, None, super::model::view(st, ws, &file, window, cx), cx),
+        Kind::Slides => media::slides(st, &file, window, cx),
+        Kind::Page => page(st, ws, &file, window, cx),
+        Kind::Text if !sample && is_binary(ws, &file) => other(ws, &file, cx),
+        Kind::Text => text(st, ws, &file, cx),
+    }
+}
+
+/// The person's PDF or media file in the platform's own viewer: the lazy webview, opened as the file shows.
+fn native(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    file: &str,
+    kind: Kind,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let s = tokens(cx);
+    #[cfg(feature = "webview")]
+    {
+        let key = format!("{}:{file}", if kind == Kind::Pdf { "pdf" } else { "video" });
+        if let Some(slot) = super::web::slot(st, &key, cx) {
+            return with_toolbar(
+                kind.glyph(),
+                file,
+                None,
+                super::web::area(slot, window, cx),
+                cx,
+            );
+        }
+        if let Some(p) = ws.abs(file) {
+            let st = st.clone();
+            cx.defer(move |cx| {
+                super::web::open(&st, key, nova_surfaces::webview::Source::file(&p), cx)
+            });
+            return with_toolbar(kind.glyph(), file, None, div().size_full().bg(s.well), cx);
+        }
+    }
+    let _ = (st, ws, &window);
+    with_toolbar(
+        kind.glyph(),
+        file,
+        None,
+        notice(format!("Cannot show {file}"), cx).bg(s.well),
+        cx,
+    )
+}
+
+/// A web page or SVG (`Kind::Page`): drawn by the platform's web view from its file, so its relative links, styles and
+/// images load as in a browser; "Source" shows its markup. Without a web view (tests, a build without it) the source.
+fn page(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    file: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let source = st.read(cx).page_source;
+    let st2 = st.clone();
+    let seg = Segmented::view("page-mode", ["Page", "Source"], source as usize)
+        .on_change(move |i, w, cx| update(&st2, w, cx, |s| s.page_source = i == 1))
+        .into_any_element();
+    if !source {
+        #[cfg(feature = "webview")]
+        {
+            let key = format!("page:{file}");
+            if let Some(slot) = super::web::slot(st, &key, cx) {
+                let body = div()
+                    .size_full()
+                    .debug_selector(|| "page-view".into())
+                    .child(super::web::area(slot, window, cx));
+                return with_toolbar(Kind::Page.glyph(), file, Some(seg), body, cx);
+            }
+            if let Some(p) = ws.abs(file) {
+                let st = st.clone();
+                cx.defer(move |cx| {
+                    super::web::open(&st, key, nova_surfaces::webview::Source::file(&p), cx)
+                });
+                return with_toolbar(
+                    Kind::Page.glyph(),
+                    file,
+                    Some(seg),
+                    div().size_full().bg(gpui::white()),
+                    cx,
+                );
+            }
+        }
+    }
+    let _ = &window;
+    with_toolbar(
+        Kind::Page.glyph(),
+        file,
+        Some(seg),
+        lines(st, ws, file, "page-source", cx),
+        cx,
+    )
+}
+
+/// The file's lines: the sample's laid out whole, the person's a screen at a time.
+fn lines(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    file: &str,
+    id: &'static str,
+    cx: &App,
+) -> AnyElement {
+    if !st.read(cx).sample {
+        return match ws
+            .abs(file)
+            .ok_or_else(|| format!("Cannot read {file}"))
+            .and_then(|p| source::load(&p, file))
+        {
+            Ok(doc) => source::view(&format!("{id}:{file}"), doc, 9., cx),
+            Err(e) => notice(e, cx).into_any_element(),
+        };
+    }
+    match read_text(ws, file) {
+        Ok(text) => scroll(id)
+            .pt(u(sp_5))
+            .child(code_view(id, &text, cx))
+            .into_any_element(),
+        Err(e) => notice(e, cx).into_any_element(),
+    }
+}
+
+fn read_text(ws: &dyn Workspace, file: &str) -> Result<String, String> {
+    ws.read(file)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| format!("Cannot read {file}: {e}"))
+}
+
+fn with_toolbar(
+    glyph: &'static str,
+    file: &str,
+    right: Option<AnyElement>,
+    body: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(sub_toolbar(glyph, file.to_string(), right, cx))
+        .child(div().flex_1().min_h(px(0.)).relative().child(body))
+        .into_any_element()
+}
+
+fn scroll(id: &'static str) -> gpui::Stateful<Div> {
+    div().id(id).size_full().overflow_y_scroll()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Markdown (203): padding 33, H1 24/600, H2 17/600, body 14.5 text-2 on 24 px lines, bold leads
+// text-1, inline code on `--code-inline` mono 13 radius 4.
+
+/// A markdown file's body reads at the message role, its size and its line (walk-r2 lane R: Reason's 14 / 20; was 15 on 24).
+const MD_BODY: f32 = Role::MESSAGE.size;
+
+fn markdown(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
+    let source = st.read(cx).md_source;
+    let st2 = st.clone();
+    let seg = Segmented::view("md-mode", ["Read", "Source"], source as usize)
+        .on_change(move |i, w, cx| update(&st2, w, cx, |s| s.md_source = i == 1))
+        .into_any_element();
+    let body: AnyElement = match read_text(ws, file) {
+        _ if source => lines(st, ws, file, "md-source", cx),
+        Err(e) => notice(e, cx).into_any_element(),
+        Ok(text) => scroll("md-read")
+            .debug_selector(|| "md-read".into())
+            .child(reader(&parse::markdown(&text), cx))
+            .into_any_element(),
+    };
+    with_toolbar(Kind::Markdown.glyph(), file, Some(seg), body, cx)
+}
+
+/// Inline runs as text runs: Inter for prose (strong in 600 text-1), the mono face on the
+/// `--code-inline` fill for code; `color` is the block's text colour.
+fn inline_runs(runs: &[Inline], weight: FontWeight, color: gpui::Hsla, cx: &App) -> StyledText {
+    use nova_kit::typeface::{ui_features, MONO, UI};
+    let t = cx.theme();
+    let s = tokens(cx);
+    let font = |family: &'static str, weight: FontWeight| gpui::Font {
+        family: family.into(),
+        features: if family == UI {
+            ui_features()
+        } else {
+            Default::default()
+        },
+        fallbacks: None,
+        weight,
+        style: gpui::FontStyle::Normal,
+    };
+    let mut text = String::new();
+    let mut out = Vec::new();
+    for r in runs {
+        let start = text.len();
+        let (f, c, bg) = match r {
+            Inline::Text(x) => {
+                text.push_str(x);
+                (font(UI, weight), color, None)
+            }
+            Inline::Strong(x) => {
+                text.push_str(x);
+                (font(UI, FontWeight::SEMIBOLD), t.text1, None)
+            }
+            Inline::Code(x) => {
+                // Thin spaces pad the code fill a little on each side.
+                text.push('\u{2009}');
+                text.push_str(x);
+                text.push('\u{2009}');
+                (font(MONO, FontWeight::NORMAL), t.text1, Some(s.code_inline))
+            }
+        };
+        out.push(gpui::TextRun {
+            len: text.len() - start,
+            font: f,
+            color: c,
+            background_color: bg,
+            underline: None,
+            strikethrough: None,
+            font_size: None,
+        });
+    }
+    StyledText::new(text).with_runs(out)
+}
+
+fn reader(blocks: &[Block], cx: &App) -> Div {
+    md_blocks(blocks, cx)
+        .pl(u(sp_16))
+        .pr(u(sp_16))
+        .pt(u(sp_12))
+        .pb(u(BODY_BOTTOM))
+}
+
+/// Markdown blocks laid out as the reader lays them, with no padding of their own (a Page's text block uses it too).
+pub(super) fn md_blocks(blocks: &[Block], cx: &App) -> Div {
+    let t = cx.theme();
+    let mut col = div().flex().flex_col();
+    let mut prev: Option<&Block> = None;
+    for b in blocks {
+        let gap = match (prev, b) {
+            (None, _) => 0.0,
+            (Some(_), Block::Heading(..)) => 20.0,
+            (Some(Block::Heading(1, _)), _) => 9.0,
+            (Some(Block::Heading(..)), _) => 5.0,
+            _ => 10.0,
+        };
+        let el: AnyElement = match b {
+            Block::Heading(level, runs) => {
+                // A heading takes BRAND 5's sizes: display 26 for the title, the page title's 17 under it, each on its line.
+                let size = if *level == 1 { 26.0 } else { 17.0 };
+                let lh = nova_kit::typeface::line_of(Role { size, ..Role::PAGE_TITLE });
+                div()
+                    .text_size(u(size))
+                    .line_height(u(lh))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text1)
+                    .child(inline_runs(runs, FontWeight::SEMIBOLD, t.text1, cx))
+                    .into_any_element()
+            }
+            Block::Paragraph(runs) => div()
+                .text_size(u(MD_BODY))
+                .line_height(u(nova_kit::typeface::line_of(Role::MESSAGE)))
+                .text_color(t.text2)
+                .child(inline_runs(runs, FontWeight::NORMAL, t.text2, cx))
+                .into_any_element(),
+            Block::Bullets(items) => {
+                let mut list = div().flex().flex_col();
+                for item in items {
+                    list = list.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .child(
+                                div()
+                                    .w(u(27.))
+                                    .h(u(READER_BULLET_H))
+                                    .flex()
+                                    .items_center()
+                                    .pl(u(sp_4))
+                                    .child(div().size(u(5.)).rounded_full().bg(t.text1)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(u(MD_BODY))
+                                    .line_height(u(nova_kit::typeface::line_of(Role::MESSAGE)))
+                                    .text_color(t.text2)
+                                    .child(inline_runs(item, FontWeight::NORMAL, t.text2, cx)),
+                            ),
+                    );
+                }
+                list.into_any_element()
+            }
+            Block::Code(code) => div()
+                .rounded(u(nova_kit::units::radius::CARD))
+                .bg(tokens(cx).code_inline)
+                .p(u(sp_6))
+                .text_size(u(nova_kit::typeface::Role::CODE.size))
+                .line_height(u(22.))
+                .font_family(nova_kit::typeface::MONO)
+                .text_color(t.text1)
+                .child(code.trim_end().to_string())
+                .into_any_element(),
+        };
+        col = col.child(div().mt(u(gap)).child(el));
+        prev = Some(b);
+    }
+    col
+}
+
+// ---------------------------------------------------------------------------------------------
+// Image (205): the image at its 2x size centred on the well, radius 6; fits the pane.
+
+/// Decoded images by path, kept for the process (a pane shows a handful).
+pub(super) fn decoded(path: &std::path::Path) -> Option<Arc<RenderImage>> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<HashMap<std::path::PathBuf, Option<Arc<RenderImage>>>> = Default::default();
+    }
+    CACHE.with(|c| {
+        c.borrow_mut()
+            .entry(path.to_path_buf())
+            .or_insert_with(|| {
+                let mut rgba = image::open(path).ok()?.to_rgba8();
+                // GPUI's RenderImage is BGRA.
+                for p in rgba.pixels_mut() {
+                    p.0.swap(0, 2);
+                }
+                Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+            })
+            .clone()
+    })
+}
+
+/// An image file as a GPUI image source plus its size in CSS px (2x assets: pixels / 2).
+pub fn picture(ws: &dyn Workspace, file: &str) -> Option<(ImageSource, f32, f32)> {
+    let path = ws.abs(file)?;
+    let r = decoded(&path)?;
+    let sz = r.size(0);
+    Some((
+        ImageSource::Render(r),
+        sz.width.0 as f32 / 2.0,
+        sz.height.0 as f32 / 2.0,
+    ))
+}
+
+fn image(ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
+    let s = tokens(cx);
+    let body: AnyElement = match picture(ws, file) {
+        Some((src, w, h)) => div()
+            .size_full()
+            .bg(s.well)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                img(src)
+                    .w(u(w))
+                    .h(u(h))
+                    .max_w(gpui::relative(0.9))
+                    .rounded(u(6.)),
+            )
+            .into_any_element(),
+        None => notice(format!("Cannot show {file}"), cx)
+            .bg(s.well)
+            .into_any_element(),
+    };
+    let annotate = Button::secondary("image-annotate", "Annotate")
+        .icon("pencil")
+        .into_any_element();
+    with_toolbar(Kind::Image.glyph(), file, Some(annotate), body, cx)
+}
+
+// ---------------------------------------------------------------------------------------------
+// CSV (207): a grid 16 from the pane edges, header row 32 on `--table-head`, rows 32, row
+// numbers 36 wide, hairline rules, numbers right-aligned.
+
+fn csv(ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
+    let open = Button::secondary("csv-sheet", "Open as sheet")
+        .icon("table")
+        .into_any_element();
+    let rows = match read_text(ws, file) {
+        Ok(text) => parse::csv(&text),
+        Err(e) => return with_toolbar(Kind::Csv.glyph(), file, Some(open), notice(e, cx), cx),
+    };
+    let Some((head, body)) = rows.split_first() else {
+        return with_toolbar(
+            Kind::Csv.glyph(),
+            file,
+            Some(open),
+            notice("Empty file", cx),
+            cx,
+        );
+    };
+    let grid = grid(head, body, true, cx);
+    let body = scroll("csv-grid")
+        .px(u(sp_8))
+        .pt(u(sp_8))
+        .pb(u(sp_12))
+        .child(grid);
+    with_toolbar(Kind::Csv.glyph(), file, Some(open), body, cx)
+}
+
+/// A sheet: a numbered header row and up to 2,000 rows, numeric columns right-aligned, hairlines between cells. A CSV's
+/// last column (its notes) reads quieter (`quiet_last`); a JSON table's columns are all data.
+fn grid(head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -> Div {
+    let t = cx.theme().clone();
+    let s = tokens(cx);
+    let ncols = head.len();
+    let last = if quiet_last { ncols.saturating_sub(1) } else { usize::MAX };
+    let numeric: Vec<bool> = (0..ncols)
+        .map(|c| {
+            body.iter()
+                .all(|r| r.get(c).map(|v| parse::numeric(v)).unwrap_or(true))
+        })
+        .collect();
+    let cell = |text: String, c: usize, is_head: bool| {
+        let right = numeric[c] && !is_head;
+        let color = if is_head || c == last {
+            t.text3
+        } else {
+            t.text1
+        };
+        let r = if is_head {
+            TEXT13
+        } else if c == last {
+            role(12.5, FontWeight::NORMAL, false)
+        } else {
+            role(13.5, FontWeight::NORMAL, false)
+        };
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .px(u(sp_7))
+            .flex()
+            .items_center()
+            .when(right, |d| d.justify_end())
+            .border_l(u(1.))
+            .border_color(t.hairline)
+            .overflow_hidden()
+            .child(label(text, r, color))
+    };
+    let num = |text: String| {
+        div()
+            .flex_none()
+            .w(u(36.))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(label(text, TEXT13, t.text3))
+    };
+    let mut grid = div()
+        .flex()
+        .flex_col()
+        .border(u(1.))
+        .border_color(t.hairline);
+    let mut hr = div()
+        .flex()
+        .flex_row()
+        .h(u(CSV_ROW_H))
+        .bg(s.table_head)
+        .child(num(String::new()));
+    for (c, h) in head.iter().enumerate() {
+        hr = hr.child(cell(h.clone(), c, true));
+    }
+    grid = grid.child(hr);
+    // A sheet lays out every row: a long one shows its first rows.
+    for (i, r) in body.iter().take(2000).enumerate() {
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .h(u(CSV_ROW_H))
+            .border_t(u(1.))
+            .border_color(t.hairline)
+            .child(num((i + 1).to_string()));
+        for c in 0..ncols {
+            row = row.child(cell(r.get(c).cloned().unwrap_or_default(), c, false));
+        }
+        grid = grid.child(row);
+    }
+    grid
+}
+
+// ---------------------------------------------------------------------------------------------
+// JSON (208): Tree shows the document pretty-printed (small objects of scalars on one line, as
+// written) with a fold toggle on every container line; Raw shows the file as it is.
+
+/// The table a JSON document reads as, when it is a list of records: a top-level array of objects, or an object whose
+/// only field holds them (`{"items": [...]}`). The columns are the records' keys in first-seen order (at most 12);
+/// a nested value shows inline. `None` for any other shape.
+pub fn json_table(doc: &Json) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let records = match doc {
+        Json::Arr(v) => v,
+        // An envelope (`{"items": [...]}`) only: a config that holds a list among its settings stays a document.
+        Json::Obj(fields) => match fields.as_slice() {
+            [(_, Json::Arr(v))] => v,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if records.is_empty() || !records.iter().all(|r| matches!(r, Json::Obj(_))) {
+        return None;
+    }
+    let mut head: Vec<String> = Vec::new();
+    for r in records {
+        if let Json::Obj(f) = r {
+            for (k, _) in f {
+                if head.len() < 12 && !head.contains(k) {
+                    head.push(k.clone());
+                }
+            }
+        }
+    }
+    let cell = |j: &Json| match j {
+        Json::Str(s) => s.clone(),
+        Json::Null => String::new(),
+        other => inline(other),
+    };
+    let rows = records
+        .iter()
+        .map(|r| {
+            let Json::Obj(f) = r else { unreachable!() };
+            head.iter().map(|k| f.iter().find(|(x, _)| x == k).map(|(_, j)| cell(j)).unwrap_or_default()).collect()
+        })
+        .collect();
+    Some((head, rows))
+}
+
+/// One printed line: indent, text, and the path of the container it opens (foldable).
+#[derive(Clone, Debug, PartialEq)]
+pub struct JsonLine {
+    pub indent: usize,
+    pub text: String,
+    pub opens: Option<String>,
+}
+
+fn scalar(j: &Json) -> bool {
+    !matches!(j, Json::Arr(_) | Json::Obj(_))
+}
+
+fn inline(j: &Json) -> String {
+    match j {
+        Json::Obj(v) if v.is_empty() => "{}".into(),
+        Json::Arr(v) if v.is_empty() => "[]".into(),
+        Json::Obj(v) => format!(
+            "{{ {} }}",
+            v.iter()
+                .map(|(k, x)| format!("\"{k}\": {}", inline(x)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Json::Arr(v) => format!("[{}]", v.iter().map(inline).collect::<Vec<_>>().join(", ")),
+        other => other.summary(),
+    }
+}
+
+/// Pretty-prints `j`: containers whose children are all scalars and fit in 60 columns stay on
+/// one line; `folded` paths print as one line with their size.
+pub fn json_lines(j: &Json, folded: &std::collections::HashSet<String>) -> Vec<JsonLine> {
+    fn walk(
+        key: Option<&str>,
+        j: &Json,
+        path: String,
+        indent: usize,
+        comma: bool,
+        folded: &std::collections::HashSet<String>,
+        out: &mut Vec<JsonLine>,
+    ) {
+        let prefix = key.map(|k| format!("\"{k}\": ")).unwrap_or_default();
+        let tail = if comma { "," } else { "" };
+        let children = j.children();
+        let one_line = inline(j);
+        if scalar(j)
+            || (children.iter().all(|(_, c)| scalar(c))
+                && one_line.len() + prefix.len() + indent * 2 <= 60
+                && !children.is_empty())
+            || children.is_empty()
+        {
+            out.push(JsonLine {
+                indent,
+                text: format!("{prefix}{one_line}{tail}"),
+                opens: None,
+            });
+            return;
+        }
+        let (open, close) = if matches!(j, Json::Arr(_)) {
+            ("[", "]")
+        } else {
+            ("{", "}")
+        };
+        if folded.contains(&path) {
+            let n = children.len();
+            let what = if matches!(j, Json::Arr(_)) {
+                "items"
+            } else {
+                "keys"
+            };
+            out.push(JsonLine {
+                indent,
+                text: format!("{prefix}{open} {n} {what} {close}{tail}"),
+                opens: Some(path),
+            });
+            return;
+        }
+        out.push(JsonLine {
+            indent,
+            text: format!("{prefix}{open}"),
+            opens: Some(path.clone()),
+        });
+        let n = children.len();
+        for (i, (k, c)) in children.into_iter().enumerate() {
+            let key = if matches!(j, Json::Obj(_)) {
+                Some(k.as_str())
+            } else {
+                None
+            };
+            walk(
+                key,
+                c,
+                format!("{path}/{k}"),
+                indent + 1,
+                i + 1 < n,
+                folded,
+                out,
+            );
+        }
+        out.push(JsonLine {
+            indent,
+            text: format!("{close}{tail}"),
+            opens: None,
+        });
+    }
+    let mut out = Vec::new();
+    walk(None, j, String::new(), 0, false, folded, &mut out);
+    out
+}
+
+fn json(
+    st: &Entity<PaneState>,
+    ws: &dyn Workspace,
+    file: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let t = cx.theme().clone();
+    let (raw, folded) = {
+        let s = st.read(cx);
+        (s.json_raw, s.json_folded.clone())
+    };
+    let tree = st.read(cx).json_tree;
+    let text = match read_text(ws, file) {
+        Ok(t) => t,
+        Err(e) => return with_toolbar(Kind::Json.glyph(), file, None, notice(e, cx), cx),
+    };
+    // The tree parses the whole document on every frame: a large one shows as written.
+    let big = !st.read(cx).sample && text.len() > 1 << 20;
+    let raw = raw || big;
+    // Max, Nov 22: data reads as a table in the pane. A list of records (or an object holding one) opens as a Table,
+    // its keys the columns; Tree and Raw stay one click away.
+    let table = if big { None } else { parse::json(&text).ok().and_then(|d| json_table(&d)) };
+    let st2 = st.clone();
+    let seg = match table {
+        Some(_) => Segmented::view("json-mode", ["Table", "Tree", "Raw"], if raw { 2 } else if tree { 1 } else { 0 })
+            .on_change(move |i, w, cx| update(&st2, w, cx, |s| (s.json_tree, s.json_raw) = (i == 1, i == 2))),
+        None => Segmented::view("json-mode", ["Tree", "Raw"], raw as usize).on_change(move |i, w, cx| update(&st2, w, cx, |s| s.json_raw = i == 1)),
+    }
+    .into_any_element();
+    let body: AnyElement = if raw {
+        lines(st, ws, file, "json-raw", cx)
+    } else if let (Some((head, rows)), false) = (&table, tree) {
+        let grid = grid(head, rows, false, cx).debug_selector(|| "json-table".into());
+        scroll("json-table-scroll").px(u(sp_8)).pt(u(sp_8)).pb(u(sp_12)).child(grid).into_any_element()
+    } else {
+        match parse::json(&text) {
+            Err(e) => notice(format!("Not valid JSON: {e}"), cx).into_any_element(),
+            Ok(doc) => {
+                let mut col = div().flex().flex_col().w_full();
+                for (i, l) in json_lines(&doc, &folded).into_iter().take(5000).enumerate() {
+                    let row = super::widgets::code_row(
+                        i + 1,
+                        &format!("{}{}", "  ".repeat(l.indent), l.text),
+                        t.text3,
+                        t.text1,
+                        36.,
+                        52.,
+                    );
+                    let row = match l.opens {
+                        Some(path) => {
+                            let st3 = st.clone();
+                            let is_folded = folded.contains(&path);
+                            let hs = nova_kit::controls::hover_state(
+                                ElementId::Name(format!("json-fold-{i}").into()),
+                                window,
+                                cx,
+                            );
+                            let h = nova_kit::controls::hover_mix(&hs, window, cx);
+                            row.id(ElementId::Name(format!("json-row-{i}").into()))
+                                .cursor_pointer()
+                                .on_hover(nova_kit::controls::row_fade_listener(hs))
+                                .on_click(move |_, w, cx| {
+                                    let p = path.clone();
+                                    update(&st3, w, cx, |s| {
+                                        if !s.json_folded.remove(&p) {
+                                            s.json_folded.insert(p);
+                                        }
+                                    })
+                                })
+                                .child(
+                                    crow(40., 11., 22.)
+                                        .opacity(if is_folded { 1.0 } else { h })
+                                        .child(icon(
+                                            if is_folded {
+                                                "chevron-right"
+                                            } else {
+                                                "chevron-down"
+                                            },
+                                            10.,
+                                            t.text3,
+                                        )),
+                                )
+                                .into_any_element()
+                        }
+                        None => row.into_any_element(),
+                    };
+                    col = col.child(row);
+                }
+                scroll("json-tree")
+                    .pt(u(sp_5))
+                    .child(col)
+                    .into_any_element()
+            }
+        }
+    };
+    with_toolbar(Kind::Json.glyph(), file, Some(seg), body, cx)
+}
+
+// ---------------------------------------------------------------------------------------------
+
+fn text(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
+    let body = lines(st, ws, file, "text-view", cx);
+    with_toolbar(Kind::Text.glyph(), file, None, body, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_tree_prints_like_the_fixture_file_and_folds() {
+        let ws = super::super::data::DiskWorkspace::fixture();
+        let text = String::from_utf8(ws.read("config/site.json").unwrap()).unwrap();
+        let doc = parse::json(&text).unwrap();
+        let lines: Vec<String> = json_lines(&doc, &Default::default())
+            .iter()
+            .map(|l| format!("{}{}", "  ".repeat(l.indent), l.text))
+            .collect();
+        let file: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines, file,
+            "the tree prints the fixture exactly as written"
+        );
+        let folded: std::collections::HashSet<String> =
+            ["/pages".to_string()].into_iter().collect();
+        let f = json_lines(&doc, &folded);
+        assert_eq!(f[1].text, "\"pages\": [ 3 items ],");
+        assert_eq!(f.len(), 5);
+        assert_eq!(f[1].opens.as_deref(), Some("/pages"));
+    }
+
+    /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).
+    #[test]
+    fn picture_decodes_a_jpeg() {
+        let ws = super::super::data::DiskWorkspace::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("fixtures")
+                .join("codecs"),
+        );
+        let (_, w, h) = picture(&ws, "photo.jpg").expect("photo.jpg decodes");
+        assert_eq!((w, h), (4.0, 4.0));
+    }
+}
+
+/// A file with a NUL in its first 8 KB: nothing here can show it as text.
+fn is_binary(ws: &dyn Workspace, file: &str) -> bool {
+    use std::io::Read;
+    let Some(mut f) = ws.abs(file).and_then(|p| std::fs::File::open(p).ok()) else {
+        return false;
+    };
+    let mut head = [0u8; 8192];
+    let n = f.read(&mut head).unwrap_or(0);
+    head[..n].contains(&0)
+}
+
+/// "12 KB": a file's size as people read it.
+fn size_text(bytes: u64) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1024 * 1024 => format!("{} KB", b / 1024),
+        b => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+    }
+}
+
+/// A file the pane cannot draw: its name, its size and an Open pill that hands it to the system.
+fn other(ws: &dyn Workspace, file: &str, cx: &App) -> AnyElement {
+    let t = cx.theme().clone();
+    let path = ws.abs(file);
+    let size = path
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| size_text(m.len()))
+        .unwrap_or_default();
+    let open = Button::secondary_pill("file-open-button", "Open").on_click(move |_, _, cx| {
+        if let Some(p) = path.as_ref() {
+            cx.open_with_system(p);
+        }
+    });
+    let body = div()
+        .id("file-other")
+        .debug_selector(|| "file-other".into())
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(u(nova_kit::controls::card::DETAIL_GAP))
+        .child(icon(Kind::Text.glyph(), 24., t.text3))
+        .child(label(
+            super::data::file_name(file).to_string(),
+            TEXT13,
+            t.text1,
+        ))
+        .child(label(size, Role::META, t.text3))
+        .child(
+            div()
+                .mt(u(6.))
+                .debug_selector(|| "file-open".into())
+                .child(open),
+        );
+    with_toolbar(Kind::Text.glyph(), file, None, body, cx)
+}

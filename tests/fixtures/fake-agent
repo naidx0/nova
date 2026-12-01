@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Fake agent CLI for Sequence Next. Emits Sequence event-protocol JSON lines on stdout.
+
+Usage: fake-agent [-p PROMPT] [--model NAME] [--fail]
+                  [--approval stdio]                       codex app-server style: JSON-RPC request on stdout, reply on stdin
+                  [--mcp-config JSON --permission-prompt-tool NAME]   claude style: ask an MCP server over stdio
+                  [--ask "git fetch"]                      command to ask approval for (default "git fetch")
+                  [--grandchild DIR]                       write DIR/agent.pid, spawn a sleeper that writes DIR/grandchild.pid, hang
+Env: FAKE_AGENT_DELAY seconds between lines (default 0.05)
+"""
+import json, os, subprocess, sys, time
+
+a = sys.argv[1:]
+def opt(name, default=None):
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+
+prompt = opt("-p", opt("--prompt", "hello")); model = opt("--model", "fake-1")
+# A bare -p (as Sequence passes a multi-line prompt to a .cmd launcher on Windows): the prompt is on stdin.
+if "-p" in a and (a.index("-p") + 1 >= len(a) or a[a.index("-p") + 1].startswith("--")):
+    prompt = sys.stdin.read()
+delay = float(os.environ.get("FAKE_AGENT_DELAY", "0.05"))
+ask_cmd = opt("--ask", "git fetch")
+
+def emit(o):
+    sys.stdout.write((o if isinstance(o, str) else json.dumps(o)) + "\n"); sys.stdout.flush(); time.sleep(delay)
+
+def ask_stdio():
+    emit({"jsonrpc": "2.0", "id": 7, "method": "item/commandExecution/requestApproval",
+          "params": {"threadId": "t", "turnId": "u", "itemId": "i1", "command": ask_cmd, "reason": "needs network"}})
+    line = sys.stdin.readline()
+    r = json.loads(line) if line.strip() else {}
+    assert r.get("id") == 7, r
+    return r.get("result", {}).get("decision") in ("accept", "acceptForSession", "approved", "approved_for_session")
+
+def ask_mcp():
+    cfg = json.loads(opt("--mcp-config"))
+    tool = opt("--permission-prompt-tool")  # mcp__<server>__<tool>
+    _, server, name = tool.split("__", 2)
+    s = cfg["mcpServers"][server]
+    p = subprocess.Popen([s["command"], *s.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**os.environ, **s.get("env", {})})
+    def rpc(i, method, params):
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"); p.stdin.flush()
+        while True:
+            m = json.loads(p.stdout.readline())
+            if m.get("id") == i: return m
+    rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-agent", "version": "0"}})
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
+    tools = rpc(2, "tools/list", {})["result"]["tools"]
+    assert any(t["name"] == name for t in tools), tools
+    r = rpc(3, "tools/call", {"name": name, "arguments": {"tool_name": "Bash", "input": {"command": ask_cmd}, "tool_use_id": "toolu_1"}})
+    p.stdin.close(); p.wait(timeout=5)
+    verdict = json.loads(r["result"]["content"][0]["text"])
+    return verdict["behavior"] == "allow"
+
+emit({"type": "session", "session_id": f"fake-{os.getpid()}", "model": model})
+
+def hang_with_grandchild(d):
+    """Record our pid, spawn a long-sleeping grandchild that records its own, then hang."""
+    with open(os.path.join(d, "agent.pid"), "w") as f: f.write(str(os.getpid()))
+    sleeper = "import os,sys,time;open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(600)"
+    subprocess.Popen([sys.executable, "-c", sleeper, os.path.join(d, "grandchild.pid")])
+    emit({"type": "text", "delta": "spawned a grandchild"})
+    time.sleep(600)
+if opt("--grandchild"): hang_with_grandchild(opt("--grandchild"))
+emit({"type": "thinking", "text": "Reading the request and planning."})
+emit({"type": "step", "kind": "search", "label": "Searched the codebase", "target": "onboarding", "status": "done"})
+emit({"type": "step", "kind": "read", "label": "Read 3 files", "target": "src/onboarding/AgentPicker.tsx", "status": "done"})
+if "--fail" in a:
+    sys.stderr.write("fatal: simulated failure\n"); emit({"type": "error", "message": "simulated failure"}); sys.exit(3)
+ok = None
+if opt("--approval") == "stdio": ok = ask_stdio()
+elif opt("--permission-prompt-tool"): ok = ask_mcp()
+if ok is not None:
+    if ok: emit({"type": "step", "kind": "term", "label": "Ran", "target": ask_cmd, "status": "done"})
+    else: emit({"type": "text", "delta": f"Skipped {ask_cmd}, permission denied. "})
+if "--widgets" in a:
+    emit({"type": "widget", "kind": "stats", "data": {"items": [{"k": "At-risk teams", "v": "3", "d": "+1", "bars": [4, 3, 3, 5, 6, 7, 9]}]}})
+    emit({"type": "widget", "kind": "table", "data": {"cols": ["Team", "Risk"], "rows": [["Northwind", {"dots": 5}]]}})
+if "--artifact" in a:
+    plans = [("Local", "$0", "forever", "Get started", ["Unlimited agents", "Shared memory", "Capture"]),
+             ("Team", "$0", "relay, soon", "Join waitlist", ["Team spaces", "Encrypted relay", "Live teammates"]),
+             ("Pro", "$12", "per seat", "Get started", ["Snapshots", "Cloud computers", "Priority"])]
+    def page(hot):
+        cards = "".join(
+            f'<div class="plan plan2 {"hot" if n == hot else ""}" style="padding:14px 16px"><div style="display:flex;align-items:center;gap:10px">'
+            f'<div class="n" style="width:48px">{n}</div><div class="pr" style="font-size:20px;margin:0;flex:1">{p} <small>{s}</small></div>'
+            f'<div class="cta2" style="padding:0 14px">{c}</div></div><ul>' + "".join(f"<li>{x}</li>" for x in f) + "</ul></div>\n"
+            for n, p, s, c, f in plans)
+        return ('<div style="text-align:center;margin:4px 0 16px"><div style="font:700 20px var(--font);letter-spacing:-.02em">Simple pricing</div>'
+                '<div style="color:var(--text3);font-size:12.5px;margin-top:3px">Local-first. Bring your own agents.</div></div>\n'
+                '<div style="display:flex;flex-direction:column;gap:10px">\n' + cards + "</div>")
+    emit({"type": "step", "kind": "edit", "label": "Wrote", "target": "PricingSection.html", "status": "done", "added": 12, "removed": 0})
+    emit({"type": "artifact", "key": "PricingSection", "title": "PricingSection", "kind": "html", "language": "html", "content": page("")})
+    emit({"type": "artifact", "key": "PricingSection", "title": "PricingSection", "kind": "html", "language": "html", "content": page("Team")})
+emit({"type": "text", "delta": "I will split this into three threads "})
+emit({"type": "text", "delta": "and keep the picker myself."})
+emit({"type": "step", "kind": "edit", "label": "Edited", "target": "AgentPicker.tsx", "status": "done", "added": 31, "removed": 98})
+emit({"type": "step", "kind": "term", "label": "Ran", "target": "pnpm test onboarding", "status": "running"})
+emit({"type": "step", "kind": "term", "label": "Ran", "target": "pnpm test onboarding", "status": "done", "detail": "14 passed"})
+emit("not json: plain stdout line")
+emit({"type": "memory", "scope": "workspace", "key": "test-command", "body": "Run pnpm test onboarding for the first-run flow."})
+emit({"type": "usage", "input_tokens": 38211, "output_tokens": 1204, "cache_read_tokens": 30000, "context_window": 200000})
+emit({"type": "done", "summary": "Prompt was: " + prompt[:80]})
+if "--close-stdout-hang" in a:
+    marker = os.environ["FAKE_AGENT_CLOSED_STDOUT"]
+    sys.stdout.close()
+    with open(marker, "w") as f: f.write("closed")
+    time.sleep(600)

@@ -1,0 +1,3024 @@
+//! Claude Code over bidirectional stream-json, kept alive across turns:
+//! `claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio`, and with the
+//! `seq` harness attached `--disallowedTools Task,Agent` (its own sub-agents go through `delegate`).
+//! Permission asks arrive as `control_request{subtype:"can_use_tool"}` and are answered with
+//! `control_response`. Interrupt is `control_request{subtype:"interrupt"}`. Fork respawns with
+//! `--resume <id> --fork-session`.
+use crate::codex::{gone, DEATH_POLL};
+use crate::{proc, AgentEvent, Decision, Error, Result, Session, SessionSpec};
+use async_trait::async_trait;
+use process_wrap::tokio::ChildWrapper;
+use sequence_core::connectors::{self as cx, BroughtServer};
+use sequence_core::event::{edit_patch, plan_items, PlanItem, PlanStatus};
+use sequence_core::failover::is_limit_message;
+use sequence_core::{StepKind, StepStatus};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::ChildStdin;
+use tokio::sync::{mpsc, watch, Mutex as AMutex};
+
+pub struct ClaudeSession {
+    spec: SessionSpec,
+    child: Arc<AMutex<Box<dyn ChildWrapper>>>,
+    stdin: ChildStdin,
+    tx: mpsc::Sender<AgentEvent>,
+    rx: mpsc::Receiver<AgentEvent>,
+    sid: watch::Receiver<Option<String>>,
+    pending: Arc<Mutex<HashMap<String, Value>>>,
+    seq: u64,
+    /// Which child is current: a fork replaces the child, and the old one ending is not the session ending.
+    gen: Arc<AtomicU64>,
+}
+
+/// How long a dead CLI's stderr may take to close before its tail is read anyway: a process it started may hold it open.
+const TAIL_WAIT: Duration = Duration::from_millis(500);
+
+/// The built-in tools that change things. In every mode but Skip the run's `--settings` name them as `ask` rules: an
+/// `ask` rule beats any `allow`, so the person's own `~/.claude/settings.json` (`Bash(rm:*)`) cannot run one past the
+/// hub, while their hooks and other settings still load.
+const ASK_TOOLS: &[&str] = &[
+    "Bash",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "PowerShell",
+];
+
+/// Transport flags, plus one `--settings <json>`: the spec's own (statusline wiring) with, in every mode but Skip,
+/// [`ASK_TOOLS`] as `permissions.ask`.
+pub fn transport_args_for(spec: &SessionSpec, resume: Option<&str>, fork: bool) -> Vec<String> {
+    let mut a = transport_args(
+        resume,
+        fork,
+        harness_attached(&spec.args),
+        spec.setup_tools.as_deref(),
+        spec.codes_elsewhere,
+    );
+    if let Some(mode) = permission_mode(spec) {
+        a.push("--permission-mode".into());
+        a.push(mode.into());
+    }
+    let gated = spec
+        .permission
+        .is_some_and(|m| m != sequence_core::approval::Mode::Skip);
+    let settings = match (&spec.settings, gated) {
+        (s, false) => s.clone(),
+        (s, true) => {
+            let mut v = s
+                .as_deref()
+                .and_then(|s| crate::json_from_str::<Value>(s).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+            v["permissions"]["ask"] = json!(ASK_TOOLS);
+            Some(v.to_string())
+        }
+    };
+    if let Some(s) = settings {
+        a.push("--settings".into());
+        a.push(s);
+    }
+    a
+}
+
+/// Claude Code's own permission mode for the run's access level ([`crate::run_access`]): Accept edits is `acceptEdits`,
+/// Plan is `plan`. Full access and Auto pass none: in its default mode the CLI asks before each call through the
+/// permission prompt tool and the hub answers by the run's mode, so a Pilot's holds and a connector send still ask
+/// (slice 8; `auto` would let Claude Code's classifier allow a connector call unasked). The ask rules
+/// ([`ASK_TOOLS`]) resolve before any mode, so an edit still reaches the hub under `acceptEdits`.
+pub fn permission_mode(spec: &SessionSpec) -> Option<&'static str> {
+    let level = crate::run_access("claude", spec.permission?, spec.access)?;
+    match *level {
+        crate::ACCEPT_EDITS => Some("acceptEdits"),
+        crate::PLAN => Some("plan"),
+        _ => None,
+    }
+}
+
+/// The built-in tools that run commands or change files: denied at the CLI to a run that is not a coding thread
+/// ([`SessionSpec::codes_elsewhere`]), which reads and hands every change to a coding thread through `delegate`.
+pub const CODE_TOOLS: &[&str] = &[
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "KillBash",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "PowerShell",
+];
+
+/// Claude Code's own sub-agent tool, by both names it has had (`Task`, and `Agent` in newer CLIs). With the `seq` harness
+/// attached it is denied (polish 1.7): sub-agents go through `delegate`, where the person can see and re-prompt them, as
+/// Codex runs with `multi_agent` off.
+pub const BUILTIN_SUBAGENT_TOOLS: &str = "Task,Agent";
+
+/// Whether `args` attach the `seq` harness server: Nova passes it with `--mcp-config`, as inline JSON naming `seq`, or as
+/// the private config file `seq_mcp::create_claude_mcp_config_file` writes, which it writes only around a `seq` server.
+fn harness_attached(args: &[String]) -> bool {
+    args.iter()
+        .position(|a| a == "--mcp-config")
+        .and_then(|i| args.get(i + 1))
+        .is_some_and(|cfg| match crate::json_from_str::<Value>(cfg) {
+            Ok(v) => v.pointer("/mcpServers/seq").is_some(),
+            Err(_) => !cfg.trim_start().starts_with('{'),
+        })
+}
+
+/// Claude Code's built-in tools. `--allowedTools` would only make a tool skip the CLI's prompt (and the hub with it), so a
+/// setup's list is applied the other way: every built-in tool it does not name is disallowed. MCP tools are not listed;
+/// they all reach the hub through the permission prompt tool.
+const BUILTIN_TOOLS: &[&str] = &[
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+    "Read",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "TodoWrite",
+    "Task",
+    "Agent",
+    "SlashCommand",
+    "ExitPlanMode",
+    "LS",
+    "NotebookRead",
+    "Skill",
+    "PowerShell",
+    "KillBash",
+    "TaskOutput",
+    "TaskStop",
+    "ListMcpResourcesTool",
+    "ReadMcpResourceTool",
+];
+
+/// The built-in tools outside a setup's list, which the CLI is told to disallow.
+pub fn setup_disallowed(tools: &[String]) -> Vec<&'static str> {
+    BUILTIN_TOOLS
+        .iter()
+        .copied()
+        .filter(|b| !tools.iter().any(|t| t.trim().eq_ignore_ascii_case(b)))
+        .collect()
+}
+
+fn transport_args(
+    resume: Option<&str>,
+    fork: bool,
+    harness: bool,
+    setup_tools: Option<&[String]>,
+    codes_elsewhere: bool,
+) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut denied: Vec<&str> = match setup_tools.filter(|t| !t.is_empty()) {
+        Some(t) => setup_disallowed(t),
+        None => vec![],
+    };
+    if harness {
+        for t in BUILTIN_SUBAGENT_TOOLS.split(',') {
+            if !denied.contains(&t) {
+                denied.push(t);
+            }
+        }
+    }
+    if codes_elsewhere {
+        for t in CODE_TOOLS {
+            if !denied.contains(t) {
+                denied.push(t);
+            }
+        }
+    }
+    if !denied.is_empty() {
+        // Before another flag, so the CLI's list of tools ends there.
+        a.push("--disallowedTools".into());
+        a.push(denied.join(","));
+    }
+    a.push("--permission-prompt-tool".into());
+    a.push("stdio".into());
+    if let Some(r) = resume {
+        a.push("--resume".into());
+        a.push(r.into());
+        if fork {
+            a.push("--fork-session".into());
+        }
+    }
+    a
+}
+
+/// The folder name Claude Code keeps a project's session transcripts under: the working folder with every character
+/// that is not an ASCII letter or digit turned into `-` (`C:\dev\next` is `C--dev-next`).
+/// Strips a Windows `\\?\` verbatim prefix first so a canonicalized path matches the CLI's own slug.
+pub fn project_slug(cwd: &std::path::Path) -> String {
+    proc::plain_path(cwd)
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// The folder Claude Code keeps its own scratch files in for sessions working in `cwd`: `<temp>/claude/<project slug>`,
+/// with each session's scratchpad under it (`<session id>/scratchpad`, where its system prompt tells the model to put
+/// temporary files). Nothing of the person's is there; the approval hub lets an Auto run copy its files into it
+/// (`ApprovalHub::set_run_scratch`). `<temp>` is this process's temp folder, which the spawned CLI inherits.
+pub fn scratch_root(cwd: &std::path::Path) -> std::path::PathBuf {
+    std::env::temp_dir().join("claude").join(project_slug(cwd))
+}
+
+/// The CLI's own transcript of session `sid` for `spec`'s folder and account exists: the evidence, before any prompt,
+/// that `--resume` continues that conversation. Only the file's existence is checked, never its content.
+pub fn has_transcript(spec: &SessionSpec, sid: &str) -> bool {
+    if sid.is_empty()
+        || !sid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return false;
+    }
+    let config = spec
+        .account
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "CLAUDE_CONFIG_DIR")
+        .map(|(_, v)| std::path::PathBuf::from(v))
+        .or_else(|| {
+            (!spec.account.config_dir.as_os_str().is_empty())
+                .then(|| spec.account.config_dir.clone())
+        })
+        .or_else(|| {
+            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|h| std::path::PathBuf::from(h).join(".claude"))
+        });
+    config.is_some_and(|c| {
+        c.join("projects")
+            .join(project_slug(&spec.cwd))
+            .join(format!("{sid}.jsonl"))
+            .is_file()
+    })
+}
+
+impl ClaudeSession {
+    /// Start the CLI. A `resume` id is used only when the CLI's own transcript of it is present; otherwise this fails
+    /// before any prompt, so the caller can start fresh with packed history.
+    pub async fn start(spec: SessionSpec) -> Result<Self> {
+        if let Some(sid) = spec.resume.as_deref() {
+            if !has_transcript(&spec, sid) {
+                return Err(Error::Protocol(
+                    "the session to resume has no transcript in this account's folder".into(),
+                ));
+            }
+        }
+        let (tx, rx) = mpsc::channel(256);
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let resume = spec.resume.clone();
+        let gen = Arc::new(AtomicU64::new(1));
+        with_scratch(&pending, &scratch_root(&spec.cwd));
+        let (child, stdin, sid) =
+            launch(&spec, resume.as_deref(), false, &tx, &pending, (&gen, 1))?;
+        proc::watch_dead(&spec, &child);
+        Ok(ClaudeSession {
+            spec,
+            child,
+            stdin,
+            tx,
+            rx,
+            sid,
+            pending,
+            seq: 0,
+            gen,
+        })
+    }
+
+    async fn write(&mut self, v: Value) -> Result<()> {
+        // A dead CLI's input can stay open too (a process it started holds it): the write would be taken and never read.
+        if !matches!(self.child.lock().await.try_wait(), Ok(None)) {
+            return Err(Error::Closed);
+        }
+        let mut s = v.to_string();
+        s.push('\n');
+        self.stdin
+            .write_all(s.as_bytes())
+            .await
+            .map_err(|_| Error::Closed)?;
+        self.stdin.flush().await.map_err(|_| Error::Closed)
+    }
+
+    async fn user(&mut self, text: &str) -> Result<()> {
+        self.write(json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":text}]}}))
+            .await
+    }
+}
+
+type Launched = (
+    Arc<AMutex<Box<dyn ChildWrapper>>>,
+    ChildStdin,
+    watch::Receiver<Option<String>>,
+);
+
+fn launch(
+    spec: &SessionSpec,
+    resume: Option<&str>,
+    fork: bool,
+    tx: &mpsc::Sender<AgentEvent>,
+    pending: &Arc<Mutex<HashMap<String, Value>>>,
+    (gen, mine): (&Arc<AtomicU64>, u64),
+) -> Result<Launched> {
+    let (mut child, tail) = proc::spawn_tailed(spec, &transport_args_for(spec, resume, fork))?;
+    let sink = spec.limit_sink.clone();
+    let brought = spec.brought_sink.clone();
+    // The server names Nova puts in the session's own config: the init line reports them too, and they
+    // are not connectors the account brings.
+    let mut ours: HashSet<String> = spec.mcp_servers.iter().map(|m| m.name.clone()).collect();
+    ours.insert(sequence_core::approval::MCP_SERVER.into());
+    ours.insert(sequence_core::threadtools::SERVER.into());
+    let stdin = child.stdin().take().ok_or(Error::Closed)?;
+    let stdout = child.stdout().take().ok_or(Error::Closed)?;
+    let (sid_tx, sid) = watch::channel(None);
+    let tx = tx.clone();
+    let pending = pending.clone();
+    // `mine` is this CLI's generation, taken by the caller before it killed the one before (fork): that one's reader then
+    // sees it is stale and sends no Exit, which would end the new CLI's turn and free the slot it holds (ticket 1091).
+    let gen = gen.clone();
+    let child = Arc::new(AMutex::new(child));
+    // Weak: the reader must not keep a dropped session's process (and its kill on drop) alive. The end of the CLI's
+    // output alone does not say it died: a process it started (a tool, an MCP server) can hold that output open.
+    let gone = gone(Arc::downgrade(&child));
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        tokio::pin!(gone);
+        let mut dead = false;
+        loop {
+            // Output comes first; once the process is dead only what it had already written is read.
+            let next = if dead {
+                tokio::time::timeout(DEATH_POLL, lines.next_line())
+                    .await
+                    .unwrap_or(Ok(None))
+            } else {
+                tokio::select! {
+                    biased;
+                    next = lines.next_line() => next,
+                    () = &mut gone => {
+                        dead = true;
+                        continue;
+                    }
+                }
+            };
+            let Ok(Some(line)) = next else { break };
+            if let Some(s) = &sink {
+                if is_rate_limit_event(&line) {
+                    (s.0)(&line);
+                }
+            }
+            if let Some(s) = &brought {
+                if let Some(servers) = init_servers(&line, &ours) {
+                    (s.0)(servers);
+                }
+            }
+            for ev in map_line(&line, &pending) {
+                if let AgentEvent::Session { session_id, .. } = &ev {
+                    let _ = sid_tx.send(Some(session_id.clone()));
+                }
+                if tx.send(ev).await.is_err() {
+                    return;
+                }
+            }
+        }
+        // The process died or closed its output without a result: the turn in flight will never finish, and the end of its
+        // stderr says why it died (a sign-in it lost, a flag it refuses), as Codex's and ACP's Exit carry.
+        if gen.load(Ordering::SeqCst) == mine {
+            let mut exit = crate::exited();
+            if let AgentEvent::Exit { stderr_tail, .. } = &mut exit {
+                *stderr_tail = tail.settled(TAIL_WAIT).await;
+            }
+            // Checked again: a fork can start the next CLI while this one's stderr settles.
+            if gen.load(Ordering::SeqCst) == mine {
+                let _ = tx.send(exit).await;
+            }
+        }
+    });
+    Ok((child, stdin, sid))
+}
+
+/// Is this stdout line a stream-json `rate_limit_event`?
+pub fn is_rate_limit_event(line: &str) -> bool {
+    line.contains("rate_limit_event")
+        && crate::json_from_str::<Value>(line.trim()).is_ok_and(|v| v["type"] == "rate_limit_event")
+}
+
+/// The MCP servers a `system/init` line says the session loaded (`mcp_servers`), name and status only
+/// (#568): the connectors the account's own CLI brings, without the servers Nova puts in the session's
+/// config (`ours`: `seq`, `sequence`, `seqc_*` and `spec.mcp_servers`). The real shape, captured in
+/// `tests/fixtures/claude-stream-artifact.jsonl` (claude 2.1.307): `[{"name":"claude_ai_Figma","status":"connected"}]`.
+/// `None` for a line that is not an init line; `Some([])` when the init names no server.
+pub fn init_servers(line: &str, ours: &HashSet<String>) -> Option<Vec<BroughtServer>> {
+    let v: Value = crate::json_from_str(line.trim()).ok()?;
+    if v["type"] != "system" {
+        return None;
+    }
+    match v.get("subtype").and_then(Value::as_str) {
+        None | Some("init") => {}
+        _ => return None,
+    }
+    let ours = |name: &str| ours.contains(name) || name.starts_with(cx::SERVER_PREFIX);
+    Some(
+        v.get("mcp_servers")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|s| {
+                        let name = s["name"].as_str()?;
+                        (!ours(name)).then(|| BroughtServer {
+                            name: name.into(),
+                            status: s["status"].as_str().unwrap_or_default().into(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    )
+}
+
+/// Map one Claude stdout line to events. Public for fixture tests.
+///
+/// Real `stream-json` shapes (claude 2.1.x, captured in `tests/fixtures/claude-stream-real.jsonl`):
+/// one `system/init` per run, then many other `system` lines (`thinking_tokens`, `commands_changed`,
+/// `task_summary`, `post_turn_summary`) that carry no chat content, one `assistant` line per content
+/// block (`thinking`, `text`, `tool_use`), `user` lines carrying `tool_result`s, `rate_limit_event`,
+/// and `result`. Only `init` opens a session; a `tool_use` is a running step that its `tool_result`
+/// finishes; sub-agent text (`parent_tool_use_id` set) is not the answer.
+///
+/// A `rate_limit_event` whose own status is `rejected` says the plan's limit stopped the call (plan 0.6): the error that
+/// ends that turn is then a limit, whatever words it has (`overageStatus: rejected` on an allowed event is about extra
+/// usage, not this). The mark lasts until the turn ends.
+pub fn map_line(line: &str, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
+    let mut out = map_event(line, pending);
+    let rejected = pending.lock().unwrap().get(REJECTED).cloned();
+    if let Some(info) = rejected {
+        let error = out.iter_mut().find_map(|e| match e {
+            AgentEvent::Error { message } => Some(message),
+            _ => None,
+        });
+        if let Some(message) = error {
+            if !is_limit_message(message) {
+                *message = limit_words(&info, message);
+            }
+            pending.lock().unwrap().remove(REJECTED);
+        }
+    }
+    if out.iter().any(|e| matches!(e, AgentEvent::Done { .. })) {
+        pending.lock().unwrap().remove(REJECTED);
+    }
+    out
+}
+
+/// Where [`map_line`]'s pending map keeps the run's scratch folder ([`scratch_root`]) so a step that touched it can say so
+/// ([`sequence_core::scratch_place`]). Set when the session starts; a map without it marks nothing.
+const SCRATCH: &str = "scratch:root";
+
+/// Tell [`map_line`] where the run's scratch folder is.
+fn with_scratch(pending: &Mutex<HashMap<String, Value>>, dir: &std::path::Path) {
+    pending
+        .lock()
+        .unwrap()
+        .insert(SCRATCH.into(), json!(dir.to_string_lossy()));
+}
+
+/// The step's place for a call with this `input`: its scratch mark, when the run has a scratch folder and the call touched it.
+fn place_of(
+    pending: &Mutex<HashMap<String, Value>>,
+    input: &Value,
+) -> Option<sequence_core::StepPlace> {
+    let dir = pending.lock().unwrap().get(SCRATCH)?.as_str()?.to_string();
+    sequence_core::scratch_place(input, std::path::Path::new(&dir))
+}
+
+/// Where [`map_assistant`] marks a turn Claude Code refused because it is signed out.
+const SIGNED_OUT: &str = "auth:signed_out";
+/// Where [`map_assistant`] keeps the id of the assistant message whose text was shown last in this turn.
+const SAID: &str = "text:said";
+
+/// What the person reads when Claude Code is signed out: how to sign in, then the CLI's own words.
+fn signed_out_words(said: &str) -> String {
+    format!(
+        "Claude Code is not signed in on this Mac. Sign in from Settings > Accounts (or run `claude auth login` in Terminal), or pick another model. Claude said: {}",
+        said.trim()
+    )
+}
+
+/// Where [`map_line`] keeps the turn's rejected `rate_limit_event` (its `rate_limit_info`) until the turn's error or end.
+const REJECTED: &str = "limit:rejected";
+
+/// An error the rejected `rate_limit_event` before it says is the plan's limit, in words that say so (and that
+/// `is_limit_message` reads), with the window it names and the CLI's own words after.
+fn limit_words(info: &Value, said: &str) -> String {
+    let window = match info["rateLimitType"].as_str() {
+        Some("five_hour") => "5-hour ",
+        Some("seven_day") => "weekly ",
+        Some("seven_day_opus") => "Opus weekly ",
+        Some("seven_day_sonnet") => "Sonnet weekly ",
+        _ => "",
+    };
+    format!("Claude {window}usage limit reached: {said}")
+}
+
+fn map_event(line: &str, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
+    let v: Value = match crate::json_from_str(line.trim()) {
+        Ok(v) => v,
+        Err(_) => return AgentEvent::parse_lines(line),
+    };
+    match v.get("type").and_then(Value::as_str) {
+        Some("control_request")
+            if v.pointer("/request/subtype") == Some(&json!("can_use_tool")) =>
+        {
+            let id = v["request_id"].as_str().unwrap_or_default().to_string();
+            let tool = v
+                .pointer("/request/tool_name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let input = v.pointer("/request/input").cloned().unwrap_or(Value::Null);
+            let label = sequence_core::approval::label_for(tool, &input);
+            pending.lock().unwrap().insert(id.clone(), input.clone());
+            vec![AgentEvent::Approval {
+                id,
+                label,
+                tool: tool.into(),
+                input,
+            }]
+        }
+        Some("rate_limit_event") => {
+            if v.pointer("/rate_limit_info/status") == Some(&json!("rejected")) {
+                pending
+                    .lock()
+                    .unwrap()
+                    .insert(REJECTED.into(), v["rate_limit_info"].clone());
+            }
+            vec![]
+        }
+        Some("control_response") => vec![],
+        Some("system") => match v.get("subtype").and_then(Value::as_str) {
+            None | Some("init") => AgentEvent::parse_lines(line),
+            Some(_) => vec![],
+        },
+        Some("assistant") => map_assistant(&v, pending),
+        Some("user") => map_tool_results(&v, pending),
+        Some("result") => {
+            pending.lock().unwrap().remove(SAID);
+            let mut out = AgentEvent::parse_lines(line);
+            for e in &mut out {
+                if let AgentEvent::Usage { context_window, .. } = e {
+                    *context_window = v["modelUsage"]
+                        .as_object()
+                        .and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())
+                        .unwrap_or(0);
+                }
+                if let AgentEvent::Error { message } = e {
+                    if pending.lock().unwrap().remove(SIGNED_OUT).is_some() {
+                        *message = signed_out_words(message);
+                    }
+                    if message.trim().is_empty() {
+                        *message = v["subtype"]
+                            .as_str()
+                            .map(|s| s.replace('_', " "))
+                            .unwrap_or_else(|| "The run failed".into());
+                    }
+                }
+            }
+            // A `result` always ends the turn, an error result too (the CLI then waits for the next prompt): Done
+            // follows the error so the driver ends the turn as failed instead of waiting out its quiet deadline.
+            if !out.iter().any(|e| matches!(e, AgentEvent::Done { .. })) {
+                out.push(AgentEvent::Done {
+                    summary: v["result"].as_str().unwrap_or_default().into(),
+                });
+            }
+            out
+        }
+        _ => AgentEvent::parse_lines(line),
+    }
+}
+
+fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
+    // A synthetic line with `error` is the CLI talking, not the model: the turn's error result says it. Signed out is
+    // marked so that result says how to sign in.
+    if let Some(kind) = v["error"].as_str() {
+        if kind == "authentication_failed" {
+            pending
+                .lock()
+                .unwrap()
+                .insert(SIGNED_OUT.into(), json!(true));
+        }
+        return vec![];
+    }
+    let sub_agent = !v["parent_tool_use_id"].is_null();
+    let mut out = vec![];
+    for c in v
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        match c["type"].as_str() {
+            Some("text") if !sub_agent => {
+                let t = c["text"].as_str().unwrap_or_default();
+                if !t.trim().is_empty() {
+                    // Another message than the one shown before it in the turn (the words after a tool call): a
+                    // paragraph of its own, never glued to the last one's full stop (as `codex::Streamed` does).
+                    let id = v.pointer("/message/id").cloned().unwrap_or(Value::Null);
+                    let said = pending.lock().unwrap().insert(SAID.into(), id.clone());
+                    let delta = match said {
+                        Some(last) if last != id => format!("\n\n{t}"),
+                        _ => t.into(),
+                    };
+                    out.push(AgentEvent::Text { delta });
+                }
+            }
+            Some("thinking") if !sub_agent => {
+                let t = c["thinking"].as_str().unwrap_or_default();
+                if !t.trim().is_empty() {
+                    out.push(AgentEvent::Thinking { text: t.into() });
+                }
+            }
+            Some("tool_use") => {
+                let name = c["name"].as_str().unwrap_or_default();
+                let input = c.get("input").cloned().unwrap_or(Value::Null);
+                let (kind, label, target) = tool_step(name, &input);
+                let place = place_of(pending, &input);
+                if let Some(id) = c["id"].as_str() {
+                    pending.lock().unwrap().insert(
+                        format!("tool:{id}"),
+                        json!({"name": name, "kind": kind, "label": label, "target": target, "input": input, "at": timestamp_ms(v), "place": place}),
+                    );
+                }
+                // An edit knows what it changes from its input: counts and the patch the workbench shows.
+                let edit = (kind == StepKind::Edit)
+                    .then(|| edit_patch(name, &input))
+                    .flatten();
+                if name == "TodoWrite" && !sub_agent {
+                    out.push(AgentEvent::Plan {
+                        items: plan_items(&input),
+                    });
+                }
+                out.push(AgentEvent::Step {
+                    place,
+                    kind,
+                    label,
+                    target: target.clone(),
+                    status: StepStatus::Running,
+                    id: c["id"].as_str().map(String::from),
+                    detail: None,
+                    added: edit.as_ref().map(|e| e.1),
+                    removed: edit.as_ref().map(|e| e.2),
+                    patch: edit.map(|e| e.0),
+                    exit_code: None,
+                    output_hash: None,
+                    duration_ms: None,
+                    output: None,
+                    output_bytes: None,
+                });
+                if kind == StepKind::Edit {
+                    let path = input["file_path"].as_str().unwrap_or(&target);
+                    let full = input.get("content").and_then(Value::as_str);
+                    out.push(sequence_core::artifacts::artifact_event(
+                        path,
+                        full.unwrap_or_default(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !sub_agent {
+        out.extend(fold_tasks(v, pending));
+    }
+    out
+}
+
+/// A `user` line that carries `tool_result`s finishes the steps their `tool_use`s started.
+fn map_tool_results(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentEvent> {
+    let mut out = vec![];
+    for c in v
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if c["type"] != "tool_result" {
+            continue;
+        }
+        let Some(id) = c["tool_use_id"].as_str() else {
+            continue;
+        };
+        let Some(t) = pending.lock().unwrap().remove(&format!("tool:{id}")) else {
+            continue;
+        };
+        let failed = c["is_error"] == true;
+        if t["name"] == "TaskCreate" {
+            out.extend(settle_task_id(pending, id, failed, &result_text(c)));
+        }
+        // A failed call says why in its first line ("Exit code 1", "File does not exist."); the card shows that line.
+        let text = result_text(c);
+        let why = failed.then(|| first_error_line(&text));
+        let name = t["name"].as_str().unwrap_or_default();
+        let edit = edit_patch(name, &t["input"]);
+        // The proof record (docs/TRACE.md): the output's hash and a capped copy for this machine, the exit code where the
+        // stream says it, and the time between the call's line and its result's line by Claude Code's own clock.
+        let duration = match (t["at"].as_i64(), timestamp_ms(v)) {
+            (Some(a), Some(b)) if b >= a => Some((b - a) as u64),
+            _ => None,
+        };
+        out.push(AgentEvent::Step {
+            place: serde_json::from_value(t["place"].clone()).ok(),
+            kind: serde_json::from_value(t["kind"].clone()).unwrap_or(StepKind::Tool),
+            label: t["label"].as_str().unwrap_or_default().into(),
+            target: t["target"].as_str().unwrap_or_default().into(),
+            status: if failed {
+                StepStatus::Failed
+            } else {
+                StepStatus::Done
+            },
+            id: Some(id.to_string()),
+            detail: why,
+            added: if failed {
+                None
+            } else {
+                edit.as_ref().map(|e| e.1)
+            },
+            removed: if failed {
+                None
+            } else {
+                edit.as_ref().map(|e| e.2)
+            },
+            patch: if failed { None } else { edit.map(|e| e.0) },
+            exit_code: command_exit_code(name, failed, &text, &v["tool_use_result"]),
+            output_hash: Some(sequence_core::proof::sha256_hex(text.as_bytes())),
+            duration_ms: duration,
+            // Only a command's output is kept (a read's is the file itself, which the trace does not need).
+            output: matches!(name, "Bash" | "PowerShell")
+                .then(|| sequence_core::proof::keep_output(&text)),
+            output_bytes: matches!(name, "Bash" | "PowerShell").then_some(text.len() as u64),
+        });
+    }
+    out
+}
+
+/// A command's exit code as Claude Code reports it, `None` whenever it does not say. Only `Bash` and `PowerShell` run
+/// commands. A non-zero exit is an error result whose text starts "Exit code N". A zero exit has no number of its own: it is
+/// a result that is not an error, ran in the foreground (`tool_use_result` has `stdout`, no `backgroundTaskId`), was not
+/// interrupted, and was not reinterpreted (`returnCodeInterpretation`, which Claude Code adds when it reads a non-zero exit
+/// such as grep's "no matches" as a success). Anything else stays absent.
+fn command_exit_code(tool: &str, failed: bool, text: &str, result: &Value) -> Option<i32> {
+    if tool != "Bash" && tool != "PowerShell" {
+        return None;
+    }
+    if failed {
+        let first = text
+            .lines()
+            .map(|l| {
+                l.trim()
+                    .trim_start_matches("<tool_use_error>")
+                    .trim_end_matches("</tool_use_error>")
+                    .trim()
+            })
+            .find(|l| !l.is_empty())?;
+        return first.strip_prefix("Exit code ")?.trim().parse().ok();
+    }
+    let foreground = result.get("stdout").is_some_and(Value::is_string)
+        && result.get("backgroundTaskId").is_none_or(Value::is_null)
+        && result
+            .get("returnCodeInterpretation")
+            .is_none_or(Value::is_null)
+        && result.get("interrupted").and_then(Value::as_bool) == Some(false);
+    foreground.then_some(0)
+}
+
+/// The `timestamp` of a stream-json line (`2026-10-22T14:14:13.240Z`) in Unix milliseconds. Only UTC (`Z`) is read; any
+/// other form is `None`, never a guess.
+fn timestamp_ms(v: &Value) -> Option<i64> {
+    let s = v.get("timestamp")?.as_str()?.strip_suffix('Z')?;
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
+    let mut t = hms.split(':').map(|x| x.parse::<i64>().ok());
+    let (h, mi, sec) = (t.next()??, t.next()??, t.next()??);
+    if !(1..=12).contains(&m)
+        || !(1..=31).contains(&day)
+        || h > 23
+        || mi > 59
+        || sec > 60
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let ms: i64 = format!("{:0<3}", &frac[..frac.len().min(3)]).parse().ok()?;
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
+}
+
+/// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
+/// a bare "Exit code 1" when a reason follows; "failed" when there is none.
+fn first_error_line(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches("<tool_use_error>")
+                .trim_end_matches("</tool_use_error>")
+                .trim()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    let bare_exit = |l: &&str| {
+        l.strip_prefix("Exit code ")
+            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '-'))
+    };
+    let line = lines
+        .iter()
+        .find(|l| !bare_exit(l))
+        .or(lines.first())
+        .copied();
+    match line {
+        Some(l) => short(l, 160),
+        None => "failed".into(),
+    }
+}
+
+fn short(s: &str, max: usize) -> String {
+    let first = s.lines().next().unwrap_or_default().trim();
+    if first.chars().count() <= max {
+        first.to_string()
+    } else {
+        format!("{}...", first.chars().take(max).collect::<String>())
+    }
+}
+
+/// Kind, verb and target for a Claude tool call. The verb reads as a sentence start ("Ran", "Read");
+/// the target is what it acted on, and is empty when the tool has none (never a placeholder).
+pub fn tool_step(name: &str, input: &Value) -> (StepKind, String, String) {
+    let g = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
+    let step = |kind, label: &str, target: &str| (kind, label.to_string(), target.to_string());
+    match name {
+        "Read" => step(StepKind::Read, "Read", g("file_path")),
+        "NotebookRead" => step(StepKind::Read, "Read", g("notebook_path")),
+        "Grep" | "Glob" => step(StepKind::Search, "Searched", g("pattern")),
+        "Bash" | "PowerShell" => (
+            StepKind::Term,
+            "Ran".into(),
+            short(
+                if g("command").is_empty() {
+                    g("description")
+                } else {
+                    g("command")
+                },
+                120,
+            ),
+        ),
+        "Edit" | "MultiEdit" => step(StepKind::Edit, "Edited", g("file_path")),
+        "NotebookEdit" => step(StepKind::Edit, "Edited", g("notebook_path")),
+        "Write" => step(StepKind::Edit, "Wrote", g("file_path")),
+        "WebFetch" => step(StepKind::Web, "Fetched", g("url")),
+        "WebSearch" => step(StepKind::Web, "Searched the web for", g("query")),
+        "Task" | "Agent" => (
+            StepKind::Tool,
+            "Delegated".into(),
+            short(
+                if g("description").is_empty() {
+                    g("subagent_type")
+                } else {
+                    g("description")
+                },
+                80,
+            ),
+        ),
+        // The CLI's Skill tool took `{"command": name}` before `{"skill": name}`: either names the skill (slice 6).
+        "Skill" => step(
+            StepKind::Tool,
+            "Used skill",
+            if g("skill").is_empty() {
+                g("command")
+            } else {
+                g("skill")
+            },
+        ),
+        // Walk r4, 23: the raw `select:mcp__seq__delegate,...` ran off the line. How many reads; the names wait.
+        "ToolSearch" => match g("query").strip_prefix("select:") {
+            Some(list) => {
+                let names: Vec<&str> = list
+                    .split(',')
+                    .map(|n| n.trim().rsplit("__").next().unwrap_or(n))
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                let n = names.len();
+                (
+                    StepKind::Tool,
+                    format!("Loaded {n} tool{}", if n == 1 { "" } else { "s" }),
+                    names.join(", "),
+                )
+            }
+            None => step(StepKind::Tool, "Searched for tools", g("query")),
+        },
+        "TodoWrite" => {
+            let n = input["todos"].as_array().map_or(0, Vec::len);
+            (
+                StepKind::Tool,
+                "Updated the task list".into(),
+                if n > 0 {
+                    format!("{n} tasks")
+                } else {
+                    String::new()
+                },
+            )
+        }
+        "TaskCreate" => step(
+            StepKind::Tool,
+            "Added a task",
+            if g("subject").is_empty() {
+                g("description")
+            } else {
+                g("subject")
+            },
+        ),
+        "TaskUpdate" => step(StepKind::Tool, "Updated a task", g("status")),
+        "TaskList" => step(StepKind::Tool, "Checked the task list", ""),
+        "TaskGet" => step(StepKind::Tool, "Read a task", ""),
+        "TaskStop" => step(StepKind::Tool, "Stopped a task", ""),
+        "TaskOutput" => step(StepKind::Tool, "Read task output", ""),
+        "ExitPlanMode" => step(StepKind::Tool, "Proposed a plan", ""),
+        "EnterPlanMode" => step(StepKind::Tool, "Entered plan mode", ""),
+        "Artifact" => artifact_step(input),
+        "ArtifactComments" => match g("action") {
+            "reply" | "create" | "post" => {
+                step(StepKind::Tool, "Replied to an artifact comment", "")
+            }
+            "watch" | "subscribe" => step(StepKind::Tool, "Watched artifact comments", ""),
+            _ => step(StepKind::Tool, "Checked artifact comments", ""),
+        },
+        "ArtifactData" => match g("action") {
+            "get" | "list" | "query" | "" => {
+                step(StepKind::Tool, "Read artifact data", g("collection"))
+            }
+            _ => step(StepKind::Tool, "Updated artifact data", g("collection")),
+        },
+        "AskUserQuestion" => (
+            StepKind::Tool,
+            "Asked".into(),
+            short(
+                input
+                    .pointer("/questions/0/question")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                80,
+            ),
+        ),
+        "SendMessage" => step(StepKind::Tool, "Sent a message", g("to")),
+        "EnterWorktree" => step(StepKind::Tool, "Entered a worktree", g("name")),
+        "ExitWorktree" => step(StepKind::Tool, "Left the worktree", ""),
+        "Monitor" => (
+            StepKind::Term,
+            "Watched".into(),
+            short(g("description"), 80),
+        ),
+        "BashOutput" => step(StepKind::Term, "Read command output", ""),
+        "KillShell" | "KillBash" => step(StepKind::Term, "Stopped a command", ""),
+        "SlashCommand" => step(StepKind::Tool, "Ran command", g("command")),
+        "LS" => step(StepKind::Read, "Listed", g("path")),
+        "ListSkills" => step(StepKind::Tool, "Looked up skills", ""),
+        "SearchSkills" => step(StepKind::Tool, "Searched skills", g("query")),
+        "ListPlugins" => step(StepKind::Tool, "Listed plugins", ""),
+        "SearchPlugins" => (
+            StepKind::Tool,
+            "Searched plugins".into(),
+            input["keywords"]
+                .as_array()
+                .map(|k| {
+                    k.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default(),
+        ),
+        "ReadMcpResourceTool" => step(StepKind::Read, "Read an MCP resource", g("uri")),
+        "ListMcpResourcesTool" => step(StepKind::Tool, "Listed MCP resources", g("server")),
+        n if n.starts_with("mcp__") => mcp_step(n, input),
+        // A tool this list does not know yet still reads as a sentence; the name is all there is to say.
+        other => (StepKind::Tool, format!("Used {other}"), String::new()),
+    }
+}
+
+/// The Artifact tool (publish, read, list, delete, open, pin): what it did, and the page's title.
+fn artifact_step(input: &Value) -> (StepKind, String, String) {
+    let g = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
+    // The title the agent gave, else the file's name without folder or extension ("pricing-page").
+    let title = || {
+        if !g("title").is_empty() {
+            return short(g("title"), 80);
+        }
+        let file = g("file_path")
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default();
+        file.rsplit_once('.')
+            .map_or(file, |(stem, _)| stem)
+            .to_string()
+    };
+    let (label, target) = match g("action") {
+        "" | "publish" if input["asset"] == true => ("Uploaded to an artifact", String::new()),
+        "" | "publish" if !g("type_url").is_empty() => ("Started an artifact", title()),
+        "" | "publish" if !g("url").is_empty() => ("Updated artifact", title()),
+        "" | "publish" => ("Published artifact", title()),
+        "read" => ("Read artifact", String::new()),
+        "list" => ("Listed artifacts", String::new()),
+        "delete" => ("Deleted artifact", String::new()),
+        "open" => ("Opened artifact", String::new()),
+        "pin" => ("Pinned artifact", String::new()),
+        "unpin" => ("Unpinned artifact", String::new()),
+        "quickstart" => ("Looked up artifact types", String::new()),
+        _ => ("Used an artifact", String::new()),
+    };
+    (StepKind::Tool, label.into(), target)
+}
+
+/// The name a person knows an agent by, for "Delegated to Codex"; `None` when no agent was named.
+fn agent_name(id: &str) -> Option<String> {
+    let known = [
+        ("claude", "Claude Code"),
+        ("codex", "Codex"),
+        ("gemini", "Gemini CLI"),
+        ("grok", "Grok Build"),
+        ("cursor", "Cursor"),
+        ("opencode", "OpenCode"),
+    ];
+    let id = id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    Some(
+        known
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(id))
+            .map_or_else(|| id.to_string(), |(_, n)| n.to_string()),
+    )
+}
+
+/// Past tense for the first word of an MCP tool name: `get_design_context` reads "Got design context".
+pub(crate) const MCP_VERBS: &[(&str, &str)] = &[
+    ("add", "Added"),
+    ("analyze", "Analyzed"),
+    ("append", "Appended"),
+    ("apply", "Applied"),
+    ("archive", "Archived"),
+    ("ask", "Asked"),
+    ("assign", "Assigned"),
+    ("attach", "Attached"),
+    ("batch", "Batched"),
+    ("call", "Called"),
+    ("cancel", "Cancelled"),
+    ("check", "Checked"),
+    ("clear", "Cleared"),
+    ("click", "Clicked"),
+    ("clone", "Cloned"),
+    ("close", "Closed"),
+    ("comment", "Commented on"),
+    ("compare", "Compared"),
+    ("convert", "Converted"),
+    ("copy", "Copied"),
+    ("create", "Created"),
+    ("delete", "Deleted"),
+    ("describe", "Described"),
+    ("download", "Downloaded"),
+    ("edit", "Edited"),
+    ("execute", "Ran"),
+    ("export", "Exported"),
+    ("extract", "Extracted"),
+    ("fetch", "Fetched"),
+    ("fill", "Filled"),
+    ("find", "Found"),
+    ("generate", "Generated"),
+    ("get", "Got"),
+    ("import", "Imported"),
+    ("insert", "Inserted"),
+    ("inspect", "Inspected"),
+    ("install", "Installed"),
+    ("invoke", "Called"),
+    ("list", "Listed"),
+    ("load", "Loaded"),
+    ("lookup", "Looked up"),
+    ("mark", "Marked"),
+    ("merge", "Merged"),
+    ("move", "Moved"),
+    ("navigate", "Opened"),
+    ("open", "Opened"),
+    ("pin", "Pinned"),
+    ("post", "Posted"),
+    ("publish", "Published"),
+    ("query", "Queried"),
+    ("react", "Reacted to"),
+    ("read", "Read"),
+    ("remove", "Removed"),
+    ("rename", "Renamed"),
+    ("render", "Rendered"),
+    ("replace", "Replaced"),
+    ("reply", "Replied to"),
+    ("request", "Requested"),
+    ("resolve", "Resolved"),
+    ("run", "Ran"),
+    ("save", "Saved"),
+    ("schedule", "Scheduled"),
+    ("search", "Searched"),
+    ("send", "Sent"),
+    ("set", "Set"),
+    ("share", "Shared"),
+    ("show", "Showed"),
+    ("start", "Started"),
+    ("stop", "Stopped"),
+    ("submit", "Submitted"),
+    ("suggest", "Suggested"),
+    ("switch", "Switched"),
+    ("sync", "Synced"),
+    ("take", "Took"),
+    ("trash", "Trashed"),
+    ("type", "Typed"),
+    ("unpin", "Unpinned"),
+    ("update", "Updated"),
+    ("upload", "Uploaded"),
+    ("use", "Used"),
+    ("validate", "Validated"),
+    ("verify", "Verified"),
+    ("view", "Viewed"),
+    ("write", "Wrote"),
+];
+
+/// Words of a tool or server name: split at `_`, `-` and lower-to-upper case changes, lower-cased.
+fn name_words(s: &str) -> Vec<String> {
+    let mut words: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in s.chars() {
+        if c == '_' || c == '-' || c == ' ' {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !cur.is_empty() {
+            words.push(std::mem::take(&mut cur));
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        cur.extend(c.to_lowercase());
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
+/// A server name a person reads: `claude_ai_Figma` is "Figma", `plugin_design_google_calendar` is "Google Calendar".
+/// A server registered under an id (a UUID) has no name worth showing, so it is empty.
+fn mcp_server_name(raw: &str) -> String {
+    let s = raw.strip_prefix("claude_ai_").unwrap_or(raw);
+    let s = match s.strip_prefix("plugin_") {
+        Some(rest) => rest.split_once('_').map_or(rest, |(_, server)| server),
+        None => s,
+    };
+    let hex = s.chars().filter(char::is_ascii_hexdigit).count();
+    if hex >= 16 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return String::new();
+    }
+    s.split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `mcp__<server>__<tool>` as a sentence: "Got design context in Figma", "Created issue in Linear" plus what it acted on.
+/// The harness server (`seq`) names its calls by what they are for ("Recalled", "Started a thread").
+fn mcp_step(name: &str, input: &Value) -> (StepKind, String, String) {
+    let g = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
+    let mut parts = name.splitn(3, "__").skip(1);
+    let (server, tool) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
+    let step = |label: &str, target: &str| (StepKind::Tool, label.to_string(), target.to_string());
+    if server == "seq" || server == "sequence" {
+        let first = |k: &str| short(g(k), 80);
+        return match tool {
+            "memory_read" => step(
+                "Recalled",
+                if g("query").is_empty() {
+                    g("key")
+                } else {
+                    g("query")
+                },
+            ),
+            "memory_write" => step("Remembered", g("key")),
+            // Polish 1.5: one `memory` tool with an action, read like the two it replaced.
+            "memory" => match g("action") {
+                "write" => step("Remembered", g("key")),
+                _ => step(
+                    "Recalled",
+                    if g("query").is_empty() {
+                        g("key")
+                    } else {
+                        g("query")
+                    },
+                ),
+            },
+            // And one `thread` tool for the lead's earlier sub-agent threads.
+            "thread" => {
+                let id = input
+                    .get("thread_id")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+                match g("action") {
+                    "list" => step("Listed threads", ""),
+                    "read" => step("Read a thread", &id),
+                    "message" => step("Messaged a thread", &first("prompt")),
+                    "archive" => step("Archived a thread", &id),
+                    _ => step("Used a thread", &id),
+                }
+            }
+            "teammate_memory" => {
+                let (label, target) = sequence_core::event::teammate_memory_phrase(input);
+                step(&label, &target)
+            }
+            "team" => {
+                let (label, target) = sequence_core::event::team_phrase(input);
+                step(&label, &target)
+            }
+            "memory_search" => step("Searched memory", g("query")),
+            "memory_forget" => step("Forgot", g("key")),
+            // "Delegated to Codex" plus the task, which the chat draws as a card that opens the side thread.
+            "delegate" => step(
+                &match agent_name(g("agent")) {
+                    Some(a) => format!("Delegated to {a}"),
+                    None => "Started a thread".into(),
+                },
+                &if g("title").is_empty() {
+                    first("prompt")
+                } else {
+                    first("title")
+                },
+            ),
+            "await" => step("Waited for a thread", ""),
+            // The harness browser: what the step does, and the address or words it acts on.
+            "browser" => match g("action") {
+                "open" => step("Opened", &first("url")),
+                "search" => step("Searched the web for", &first("query")),
+                "read" => step("Read the page", ""),
+                "snapshot" => step("Looked at the page", ""),
+                a => step("Used the browser", a),
+            },
+            "approve" => step("Asked to approve", ""),
+            // The harness tools every agent gets: the same phrases as Codex and ACP calls (`event::mcp_call_phrase`).
+            "artifact" | "show" => {
+                let (label, target) = sequence_core::event::mcp_call_phrase(server, tool, input);
+                (StepKind::Tool, label, short(&target, 80))
+            }
+            // Computer use draws with its own icon: "Clicked in Notepad".
+            "computer" => {
+                let (label, target) = sequence_core::event::computer_phrase(input);
+                (StepKind::Computer, label, short(&target, 80))
+            }
+            // The other harness tools read as Codex and ACP calls do ("Read the thread"); a tool with no phrase reads
+            // as its words.
+            _ => match sequence_core::event::mcp_call_phrase(server, tool, input) {
+                (label, _) if label.starts_with("Used ") => {
+                    step(&format!("Used {}", name_words(tool).join(" ")), "")
+                }
+                (label, target) => (StepKind::Tool, label, short(&target, 80)),
+            },
+        };
+    }
+    let words = name_words(tool);
+    let phrase = match words.split_first() {
+        Some((verb, rest)) => match MCP_VERBS.iter().find(|(w, _)| w == verb) {
+            Some((_, past)) if rest.is_empty() => past.to_string(),
+            Some((_, past)) => format!("{past} {}", rest.join(" ")),
+            None => format!("Used {}", words.join(" ")),
+        },
+        None => "Used a tool".to_string(),
+    };
+    let server = mcp_server_name(server);
+    let label = if server.is_empty() {
+        phrase
+    } else {
+        format!("{phrase} in {server}")
+    };
+    // What it acted on, when the input names it plainly.
+    let target = [
+        "title",
+        "name",
+        "query",
+        "subject",
+        "path",
+        "file_path",
+        "url",
+        "uri",
+        "key",
+        "channel",
+    ]
+    .iter()
+    .map(|k| g(k))
+    .find(|v| !v.trim().is_empty())
+    .map(|v| short(v, 80))
+    .unwrap_or_default();
+    (StepKind::Tool, label, target)
+}
+
+/// Claude Code 2.1 keeps its to-do list with `TaskCreate` and `TaskUpdate` calls (one task per call) instead of one
+/// `TodoWrite` with the whole list. Fold those calls into the whole-list `Plan` event the UI reads. A task's id is
+/// the one Claude Code reports in the `tool_result` of its `TaskCreate` ("Task #4 created successfully"): ids count up
+/// from a high-water mark and are not reused after a delete, so they cannot be derived from the list. Until that result
+/// arrives a new task carries a provisional id (the next one after the largest) and the id of its call, and
+/// [`settle_task_id`] replaces it. A later `TaskUpdate { taskId }` finds its task by that id. The list lives in `state`
+/// under a key no request id can have. An update for a task this session never created (a resumed session) is ignored
+/// rather than guessed at.
+const PLAN_KEY: &str = "\0plan";
+
+/// `Task #N` from a `TaskCreate` result.
+fn created_task_id(text: &str) -> Option<u64> {
+    let rest = &text[text.find("Task #")? + "Task #".len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The text of a `tool_result` block (a string, or blocks with `text`).
+fn result_text(c: &Value) -> String {
+    match &c["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The result of a `TaskCreate` call arrived: give its task the real id, or drop the task when the call failed.
+/// Returns the new plan when the list changed visibly.
+fn settle_task_id(
+    state: &Mutex<HashMap<String, Value>>,
+    call: &str,
+    failed: bool,
+    result: &str,
+) -> Option<AgentEvent> {
+    let mut st = state.lock().unwrap();
+    let mut list: Vec<Value> = st.get(PLAN_KEY)?.as_array()?.clone();
+    let at = list.iter().position(|x| x["call"].as_str() == Some(call))?;
+    let mut shown = false;
+    if failed {
+        list.remove(at);
+        shown = true;
+    } else {
+        if let Some(id) = created_task_id(result) {
+            list[at]["id"] = json!(id);
+        }
+        if let Some(o) = list[at].as_object_mut() {
+            o.remove("call");
+        }
+    }
+    let items = plan_of(&list);
+    st.insert(PLAN_KEY.to_string(), Value::Array(list));
+    shown.then_some(AgentEvent::Plan { items })
+}
+
+fn plan_of(list: &[Value]) -> Vec<PlanItem> {
+    list.iter()
+        .map(|x| PlanItem {
+            text: x["text"].as_str().unwrap_or_default().to_string(),
+            status: match x["status"].as_str() {
+                Some("active") => PlanStatus::Active,
+                Some("done") => PlanStatus::Done,
+                _ => PlanStatus::Pending,
+            },
+        })
+        .collect()
+}
+
+fn fold_tasks(v: &Value, state: &Mutex<HashMap<String, Value>>) -> Option<AgentEvent> {
+    const KEY: &str = PLAN_KEY;
+    let blocks = v.pointer("/message/content")?.as_array()?;
+    let mut changed = false;
+    let mut st = state.lock().unwrap();
+    let mut list: Vec<Value> = st
+        .get(KEY)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for b in blocks {
+        if b.get("type").and_then(Value::as_str) != Some("tool_use") {
+            continue;
+        }
+        let input = b.get("input").unwrap_or(&Value::Null);
+        let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim);
+        match b.get("name").and_then(Value::as_str) {
+            Some("TaskCreate") => {
+                let Some(t) = text("subject")
+                    .filter(|t| !t.is_empty())
+                    .or(text("description"))
+                else {
+                    continue;
+                };
+                let id = list
+                    .iter()
+                    .filter_map(|x| x["id"].as_u64())
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                list.push(json!({"id": id, "text": t, "status": "pending", "call": b["id"]}));
+                changed = true;
+            }
+            Some("TaskUpdate") => {
+                let id = input.get("taskId").and_then(|x| {
+                    x.as_u64().or_else(|| {
+                        x.as_str()
+                            .and_then(|s| s.trim_start_matches('#').parse().ok())
+                    })
+                });
+                let Some(i) =
+                    id.and_then(|id| list.iter().position(|x| x["id"].as_u64() == Some(id)))
+                else {
+                    continue;
+                };
+                match text("status") {
+                    Some("deleted") => {
+                        list.remove(i);
+                    }
+                    Some(s) => {
+                        list[i]["status"] = json!(match s {
+                            "in_progress" | "active" => "active",
+                            "completed" | "done" => "done",
+                            _ => "pending",
+                        });
+                    }
+                    None => {}
+                }
+                if let Some(t) = text("subject").filter(|t| !t.is_empty()) {
+                    if let Some(x) = list.get_mut(i) {
+                        x["text"] = json!(t);
+                    }
+                }
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let items = plan_of(&list);
+    st.insert(KEY.to_string(), Value::Array(list));
+    Some(AgentEvent::Plan { items })
+}
+
+#[async_trait]
+impl Session for ClaudeSession {
+    fn id(&self) -> Option<String> {
+        self.sid.borrow().clone()
+    }
+    fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent> {
+        &mut self.rx
+    }
+    async fn prompt(&mut self, text: &str) -> Result<()> {
+        self.user(text).await
+    }
+    async fn steer(&mut self, text: &str) -> Result<()> {
+        // Claude reads queued user lines between tool calls, which is its form of steering.
+        self.user(text).await
+    }
+    async fn interrupt(&mut self) -> Result<()> {
+        self.seq += 1;
+        let id = format!("seq-int-{}", self.seq);
+        self.write(
+            json!({"type":"control_request","request_id":id,"request":{"subtype":"interrupt"}}),
+        )
+        .await
+    }
+    async fn respond(&mut self, approval_id: &str, decision: Decision) -> Result<()> {
+        self.respond_with(approval_id, decision, None).await
+    }
+    async fn respond_with(
+        &mut self,
+        approval_id: &str,
+        decision: Decision,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let input = self
+            .pending
+            .lock()
+            .unwrap()
+            .remove(approval_id)
+            .ok_or_else(|| Error::UnknownRequest(approval_id.into()))?;
+        // A vendor ask's Allow carries its input back with the person's answers: the same questions, nothing else.
+        let input = match message.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) {
+            Some(v) if v["answers"].is_object() && v["questions"] == input["questions"] => v,
+            _ => input,
+        };
+        let response = if decision.allowed() {
+            json!({"behavior":"allow","updatedInput":input})
+        } else {
+            json!({"behavior":"deny","message":message.unwrap_or("Rejected by the user")})
+        };
+        // Announced before the answer is written: the CLI continues the moment it has it, and its next events
+        // (the turn's end included) must not overtake the resolution in the queue.
+        let _ = self
+            .tx
+            .send(AgentEvent::ApprovalResolved {
+                id: approval_id.into(),
+                decision,
+            })
+            .await;
+        self.write(json!({"type":"control_response","response":{"subtype":"success","request_id":approval_id,"response":response}}))
+            .await
+    }
+    async fn fork(&mut self) -> Result<String> {
+        // The CLI emits system/init only after the first stdin line, so before a turn there is
+        // nothing to fork. Fail now rather than wait out the id timeout.
+        let old = self.id().ok_or_else(|| {
+            Error::Protocol(
+                "cannot fork before the first prompt: claude reports its session id only after the first turn"
+                    .into(),
+            )
+        })?;
+        let mine = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.child.lock().await.start_kill();
+        let (child, stdin, mut sid) = launch(
+            &self.spec,
+            Some(&old),
+            true,
+            &self.tx,
+            &self.pending,
+            (&self.gen, mine),
+        )?;
+        proc::watch_dead(&self.spec, &child);
+        self.child = child;
+        self.stdin = stdin;
+        // The forked child stays silent until it reads a line; this control request is that line,
+        // so the fork's init (and id) arrives without spending a user turn.
+        self.seq += 1;
+        let req = format!("seq-init-{}", self.seq);
+        self.write(
+            json!({"type":"control_request","request_id":req,"request":{"subtype":"initialize"}}),
+        )
+        .await?;
+        let new = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(s) = sid.borrow_and_update().clone() {
+                    return Ok::<String, Error>(s);
+                }
+                sid.changed().await.map_err(|_| Error::Closed)?;
+            }
+        })
+        .await
+        .map_err(|_| Error::Timeout("forked session id"))??;
+        self.sid = sid;
+        Ok(new)
+    }
+    async fn close(&mut self) {
+        let mut child = self.child.lock().await;
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sequence_core::{StepKind, StepStatus};
+
+    fn map_all(text: &str) -> Vec<AgentEvent> {
+        let pending = Mutex::new(HashMap::new());
+        text.lines().flat_map(|l| map_line(l, &pending)).collect()
+    }
+    const REAL: &str = include_str!("../../../tests/fixtures/claude-stream-real.jsonl");
+    const LONG: &str = include_str!("../../../tests/fixtures/claude-stream-long.jsonl");
+
+    /// The hard bench of Oct 29 2026: Claude Code put its scratchpad for a run in
+    /// `C:\dev\bench-reports\hard-haiku-runs\js-flaky-queue-B-r1\work` at
+    /// `<temp>/claude/C--dev-bench-reports-hard-haiku-runs-js-flaky-queue-B-r1-work/<session>/scratchpad`.
+    #[test]
+    fn the_scratch_root_is_claude_codes_temp_folder_for_the_projects_slug() {
+        let cwd =
+            std::path::Path::new(r"C:\dev\bench-reports\hard-haiku-runs\js-flaky-queue-B-r1\work");
+        assert_eq!(
+            scratch_root(cwd),
+            std::env::temp_dir()
+                .join("claude")
+                .join("C--dev-bench-reports-hard-haiku-runs-js-flaky-queue-B-r1-work")
+        );
+        assert_eq!(
+            project_slug(std::path::Path::new(r"\\?\C:\dev\next")),
+            "C--dev-next"
+        );
+        assert_eq!(
+            project_slug(std::path::Path::new(r"\\?\UNC\srv\share\work")),
+            "--srv-share-work"
+        );
+    }
+
+    fn sessions(evs: &[AgentEvent]) -> usize {
+        evs.iter()
+            .filter(|e| matches!(e, AgentEvent::Session { .. }))
+            .count()
+    }
+
+    /// #568: the recorded real init line (claude 2.1.307, `claude-stream-artifact.jsonl`) reports the
+    /// session's own server list: name and status only, without the servers Nova put in its config.
+    /// An init that names no server gives the empty list, not silence.
+    #[test]
+    fn init_servers_reads_the_session_list_and_drops_novas_own() {
+        let init = ARTIFACT_RUN.lines().next().unwrap();
+        let ours: HashSet<String> = ["seq", "sequence", "seqc_docs"].map(String::from).into();
+        assert_eq!(
+            init_servers(init, &ours),
+            Some(vec![BroughtServer {
+                name: "claude_ai_Figma".into(),
+                status: "connected".into(),
+            }])
+        );
+        // Nova's own servers and anything under the seqc_ prefix never reach the record; a needs-auth
+        // state is kept as the CLI said it, and fields beyond name and status are not stored.
+        let line = r#"{"type":"system","subtype":"init","mcp_servers":[{"name":"seq","status":"connected"},{"name":"sequence","status":"connected"},{"name":"seqc_github","status":"connected"},{"name":"claude_ai_Gmail","status":"connected","tools":["x"],"url":"https://x"},{"name":"claude_ai_Slack","status":"needs-auth"},{"name":"own","status":"failed"}]}"#;
+        assert_eq!(
+            init_servers(line, &ours),
+            Some(vec![
+                BroughtServer {
+                    name: "claude_ai_Gmail".into(),
+                    status: "connected".into()
+                },
+                BroughtServer {
+                    name: "claude_ai_Slack".into(),
+                    status: "needs-auth".into()
+                },
+                BroughtServer {
+                    name: "own".into(),
+                    status: "failed".into()
+                },
+            ])
+        );
+        // No `mcp_servers` field (as in claude-stream-real.jsonl's init) is the empty list; a non-init
+        // `system` line and a non-init line are not the session's server list.
+        assert_eq!(
+            init_servers(REAL.lines().next().unwrap(), &ours),
+            Some(vec![])
+        );
+        assert_eq!(
+            init_servers(r#"{"type":"system","subtype":"thinking_tokens"}"#, &ours),
+            None
+        );
+        assert_eq!(init_servers(r#"{"type":"assistant"}"#, &ours), None);
+    }
+
+    fn finished(
+        evs: &[AgentEvent],
+        tool: &str,
+    ) -> (Option<i32>, Option<u64>, Option<String>, Option<String>) {
+        evs.iter()
+            .find_map(|e| match e {
+                AgentEvent::Step {
+                    id: Some(i),
+                    status,
+                    exit_code,
+                    duration_ms,
+                    output_hash,
+                    output,
+                    ..
+                } if i == tool && *status != StepStatus::Running => Some((
+                    *exit_code,
+                    *duration_ms,
+                    output_hash.clone(),
+                    output.clone(),
+                )),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no finished step {tool}"))
+    }
+
+    /// Owner decision of Oct 29 2026: the run's scratch folder is inside bounds for Auto, and the trace says where each
+    /// step worked. A tool call that names a path under the scratch folder (a file field or a command) makes both its
+    /// running and its finished step carry `place: {area: scratch, path}`; a step in the project, one that only shares
+    /// the folder's prefix, and any step of a run with no scratch folder carry none.
+    #[test]
+    fn a_step_that_touched_the_scratch_folder_carries_the_mark_on_running_and_finished() {
+        let scratch = std::env::temp_dir().join("claude").join("work-slug");
+        let s = scratch
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let pad = format!("{s}/e521e245/scratchpad");
+        let calls = [
+            (
+                "t1",
+                "Write",
+                json!({"file_path": format!("{pad}/orig.js"), "content": "x"}),
+            ),
+            (
+                "t2",
+                "Bash",
+                json!({"command": format!("cd proj && node --test \"{pad}/a.test.js\" 2>&1")}),
+            ),
+            (
+                "t3",
+                "Edit",
+                json!({"file_path": "C:/proj/src/a.js", "old_string": "a", "new_string": "b"}),
+            ),
+            (
+                "t4",
+                "Bash",
+                json!({"command": format!("cp q.js {s}2/q.js")}),
+            ),
+            ("t5", "Read", json!({"file_path": format!("{pad}/orig.js")})),
+        ];
+        let lines: Vec<String> = calls
+            .iter()
+            .flat_map(|(id, name, input)| {
+                [
+                    json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}}).to_string(),
+                    json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}}).to_string(),
+                ]
+            })
+            .collect();
+        let places = |pending: &Mutex<HashMap<String, Value>>| {
+            let mut out: HashMap<(String, bool), Option<sequence_core::StepPlace>> = HashMap::new();
+            for e in lines.iter().flat_map(|l| map_line(l, pending)) {
+                if let AgentEvent::Step {
+                    id: Some(id),
+                    status,
+                    place,
+                    ..
+                } = e
+                {
+                    out.insert((id, status == StepStatus::Running), place);
+                }
+            }
+            out
+        };
+        let pending = Mutex::new(HashMap::new());
+        with_scratch(&pending, &scratch);
+        let got = places(&pending);
+        let mark = |path: &str| {
+            Some(sequence_core::StepPlace {
+                area: sequence_core::StepArea::Scratch,
+                path: path.to_string(),
+            })
+        };
+        for running in [true, false] {
+            let at = |id: &str| got[&(id.to_string(), running)].clone();
+            assert_eq!(
+                at("t1"),
+                mark(&format!("{pad}/orig.js")),
+                "running={running}"
+            );
+            assert_eq!(
+                at("t2"),
+                mark(&format!("{pad}/a.test.js")),
+                "running={running}"
+            );
+            assert_eq!(at("t3"), None, "running={running}");
+            assert_eq!(at("t4"), None, "running={running}");
+            assert_eq!(
+                at("t5"),
+                mark(&format!("{pad}/orig.js")),
+                "running={running}"
+            );
+        }
+        // Without a scratch folder nothing is marked.
+        let none = Mutex::new(HashMap::new());
+        assert!(places(&none).values().all(Option::is_none));
+    }
+    /// Walk r2 T2, finding 10: the parts of one answer were glued ("...as Claude Code.tool allow Starting a Codex
+    /// thread"). Text from another assistant message than the one shown before it starts a paragraph of its own, as
+    /// Codex's does; blocks of one message stay as they came, and the next turn starts clean.
+    #[test]
+    fn text_of_another_message_starts_a_paragraph_of_its_own() {
+        let line = |id: &str, text: &str| {
+            json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[{"type":"text","text":text}]},"session_id":"s"}).to_string()
+        };
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#.to_string();
+        let said = |events: &[AgentEvent]| -> String {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let pending = Mutex::new(HashMap::new());
+        let turn = [
+            line("m1", "Reply once, as Claude Code."),
+            line("m2", "tool allow"),
+            line("m2", " and more"),
+            line("m3", " Starting a Codex thread."),
+            result.clone(),
+        ];
+        let got: Vec<AgentEvent> = turn.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            said(&got),
+            "Reply once, as Claude Code.\n\ntool allow and more\n\n Starting a Codex thread."
+        );
+        let next: Vec<AgentEvent> = [line("m4", "Second turn.")]
+            .iter()
+            .flat_map(|l| map_line(l, &pending))
+            .collect();
+        assert_eq!(said(&next), "Second turn.", "the next turn starts clean");
+    }
+
+    /// Claude Code signed out (claude 2.1, captured Nov 21 2026 from a fresh config folder) answers with a synthetic
+    /// assistant line carrying `"error":"authentication_failed"`, then an error result. That line is no reply: the
+    /// person sees one error that says how to sign in, never "Not logged in" as the Pilot's words.
+    #[test]
+    fn a_signed_out_claude_is_an_error_that_says_how_to_sign_in_never_a_reply() {
+        let said = r#"{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Not logged in \u00b7 Please run /login"}]},"session_id":"s","error":"authentication_failed"}"#;
+        let result = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in \u00b7 Please run /login","session_id":"s"}"#;
+        let got = map_all(&format!("{said}\n{result}"));
+        assert!(
+            !got.iter().any(|e| matches!(e, AgentEvent::Text { .. })),
+            "{got:?}"
+        );
+        let errs = errors(&got);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("Claude Code is not signed in"), "{errs:?}");
+        assert!(errs[0].contains("Settings > Accounts"), "{errs:?}");
+        // Negative control: a plain error result keeps the CLI's own words.
+        let plain = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500","session_id":"s"}"#;
+        assert_eq!(errors(&map_all(plain)), vec!["API Error: 500".to_string()]);
+    }
+    /// A `result` with `is_error` ends the turn like any other `result` (POLISH-PLAN 0.1): the error, then Done, so the
+    /// driver ends the turn as failed at once instead of waiting out the quiet deadline. A result's subtype stands in for
+    /// an empty message.
+    #[test]
+    fn an_error_result_is_an_error_then_the_end_of_the_turn() {
+        let evs = map_all(
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500 Internal server error","session_id":"s"}"#,
+        );
+        assert!(
+            matches!(
+                evs.as_slice(),
+                [AgentEvent::Error { message }, AgentEvent::Done { .. }]
+                    if message == "API Error: 500 Internal server error"
+            ),
+            "{evs:?}"
+        );
+        let evs = map_all(
+            r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s"}"#,
+        );
+        assert!(
+            matches!(
+                evs.as_slice(),
+                [AgentEvent::Error { message }, AgentEvent::Done { .. }]
+                    if message == "error during execution"
+            ),
+            "{evs:?}"
+        );
+    }
+
+    /// The proof fields from a real run (docs/TRACE.md): the `echo done` command exits 0 (a foreground result that is no
+    /// error), its output is hashed and kept, and its time is the gap between Claude Code's own timestamps on the two lines;
+    /// the Read has a hash and a time but no exit code and keeps no output.
+    #[test]
+    fn a_real_run_carries_exit_codes_hashes_and_times_where_the_stream_says_them() {
+        let evs = map_all(REAL);
+        let sha = sequence_core::proof::sha256_hex;
+        assert_eq!(
+            finished(&evs, "toolu_013jDyXcYSaisXDsKksYaEkG"),
+            (Some(0), Some(3004), Some(sha(b"done")), Some("done".into()))
+        );
+        let (code, ms, hash, out) = finished(&evs, "toolu_01D76KkVpcTtJ8tCMG2edVMQ");
+        assert_eq!((code, ms, out), (None, Some(814), None));
+        assert_eq!(hash.map(|h| h.len()), Some(64));
+    }
+
+    /// Security review of ux-w17, M2: a long command output is cut in the event, and the event says how big the whole
+    /// output was, so the proof record does not report the cut copy's size.
+    #[test]
+    fn a_long_command_output_carries_its_whole_size() {
+        let big = "a".repeat(100_000);
+        let lines = [
+            serde_json::json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_big",
+                "name":"Bash","input":{"command":"cargo build"}}]}}),
+            serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_big",
+                "content":big,"is_error":false}]}}),
+        ];
+        let text = lines
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let evs = map_all(&text);
+        let got = evs.iter().find_map(|e| match e {
+            AgentEvent::Step {
+                id: Some(i),
+                status,
+                output,
+                output_bytes,
+                ..
+            } if i == "toolu_big" && *status != StepStatus::Running => {
+                Some((output.as_ref().map(|o| o.len()), *output_bytes))
+            }
+            _ => None,
+        });
+        let (kept, whole) = got.expect("a finished step");
+        assert_eq!(whole, Some(100_000));
+        assert!(
+            kept.is_some_and(|k| k <= sequence_core::proof::OUTPUT_MAX),
+            "{kept:?}"
+        );
+    }
+
+    /// A failed command says its exit code in its first line; anything Claude Code does not state stays absent: a reread
+    /// return code (grep's "no matches"), an interrupted or background command, a line with no timestamp.
+    #[test]
+    fn an_exit_code_is_read_from_the_result_and_never_guessed() {
+        let call = |id: &str, cmd: &str, ts: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"{ts}","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"{cmd}"}}}}]}},"parent_tool_use_id":null}}"#
+            )
+        };
+        let res = |id: &str, err: bool, text: &str, extra: &str, ts: &str| {
+            format!(
+                r#"{{"type":"user","timestamp":"{ts}","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}","content":"{text}","is_error":{err}}}]}},"tool_use_result":{{{extra}}}}}"#
+            )
+        };
+        let lines = [
+            call("a", "cargo test", "2026-10-22T14:00:00.000Z"),
+            res(
+                "a",
+                true,
+                "Exit code 101\\nerror: test failed",
+                r#""stdout":"","interrupted":false"#,
+                "2026-10-22T14:01:02.500Z",
+            ),
+            call("b", "grep x y", "2026-10-22T14:02:00Z"),
+            res(
+                "b",
+                false,
+                "No matches found",
+                r#""stdout":"","interrupted":false,"returnCodeInterpretation":"No matches found""#,
+                "2026-10-22T14:02:00.250Z",
+            ),
+            call("c", "sleep 99", "2026-10-22T14:03:00Z"),
+            res(
+                "c",
+                false,
+                "interrupted",
+                r#""stdout":"","interrupted":true"#,
+                "2026-10-22T14:03:05Z",
+            ),
+            call("d", "npm run dev", "2026-10-22T14:04:00Z"),
+            res(
+                "d",
+                false,
+                "Command running in background with ID: 1",
+                r#""stdout":"","interrupted":false,"backgroundTaskId":"1""#,
+                "2026-10-22T14:04:01Z",
+            ),
+            call("e", "ls", "not a time"),
+            res(
+                "e",
+                false,
+                "a b",
+                r#""stdout":"a b","interrupted":false"#,
+                "2026-10-22T14:05:00Z",
+            ),
+            call("f", "false", "2026-10-22T14:06:00Z"),
+            res(
+                "f",
+                true,
+                "<tool_use_error>Exit code 1</tool_use_error>",
+                r#""stdout":"","interrupted":false"#,
+                "2026-10-22T14:06:00Z",
+            ),
+        ];
+        let evs = map_all(&lines.join("\n"));
+        assert_eq!(finished(&evs, "a").0, Some(101));
+        assert_eq!(finished(&evs, "a").1, Some(62_500));
+        assert_eq!(finished(&evs, "b").0, None, "a reread return code is not 0");
+        assert_eq!(finished(&evs, "c").0, None, "interrupted");
+        assert_eq!(
+            finished(&evs, "d").0,
+            None,
+            "still running in the background"
+        );
+        assert_eq!(
+            finished(&evs, "e"),
+            (
+                Some(0),
+                None,
+                Some(sequence_core::proof::sha256_hex(b"a b")),
+                Some("a b".into())
+            ),
+            "no time without both stamps"
+        );
+        assert_eq!(finished(&evs, "f").0, Some(1));
+        assert_eq!(
+            timestamp_ms(&json!({"timestamp": "1970-01-01T00:00:01.5Z"})),
+            Some(1500)
+        );
+        assert_eq!(
+            timestamp_ms(&json!({"timestamp": "2026-10-22T14:14:13.240+02:00"})),
+            None
+        );
+    }
+
+    #[test]
+    fn a_real_run_opens_exactly_one_session() {
+        // The real run has 7 `system` lines (init, commands_changed, 2 thinking_tokens, 2 task_summary,
+        // post_turn_summary): each used to become a Session event and a new "Claude Code" header.
+        let evs = map_all(REAL);
+        assert_eq!(sessions(&evs), 1, "{evs:#?}");
+        assert!(matches!(evs[0], AgentEvent::Session { .. }));
+    }
+
+    #[test]
+    fn a_real_run_finishes_every_step_it_starts() {
+        let evs = map_all(REAL);
+        let steps: Vec<_> = evs
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Step {
+                    label,
+                    target,
+                    status,
+                    ..
+                } => Some((label.as_str(), target.as_str(), *status)),
+                _ => None,
+            })
+            .collect();
+        let running = steps.iter().filter(|s| s.2 == StepStatus::Running).count();
+        let done = steps.iter().filter(|s| s.2 == StepStatus::Done).count();
+        assert_eq!((running, done), (3, 3), "{steps:?}");
+        assert!(
+            steps.contains(&("Ran", "echo done", StepStatus::Done)),
+            "{steps:?}"
+        );
+        assert!(steps
+            .iter()
+            .any(|s| s.0 == "Read" && s.1.ends_with("package.json")));
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("solid-js"))));
+        assert!(evs.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
+        let window = evs.iter().find_map(|e| match e {
+            AgentEvent::Usage { context_window, .. } => Some(*context_window),
+            _ => None,
+        });
+        assert_eq!(window, Some(1_000_000));
+    }
+
+    #[test]
+    fn the_context_is_the_last_calls_prompt_with_cache_writes_counted() {
+        // The real run's result: input 6, cache read 118,336 and cache write 63,869 summed over its calls; its last call
+        // sent 2 + 63,490 read + 379 written. The meter read "2 of 1M" when only input and cache reads were counted.
+        let usage = map_all(REAL)
+            .into_iter()
+            .find_map(|e| match e {
+                AgentEvent::Usage {
+                    input_tokens,
+                    cache_read_tokens,
+                    cache_creation_tokens,
+                    context_tokens,
+                    reasoning_tokens,
+                    context_window,
+                    ..
+                } => Some((
+                    input_tokens,
+                    cache_read_tokens,
+                    cache_creation_tokens,
+                    reasoning_tokens,
+                    context_tokens,
+                    context_window,
+                )),
+                _ => None,
+            })
+            .expect("a usage event");
+        assert_eq!(
+            usage,
+            (6, 118_336, 63_869, 154, 2 + 63_490 + 379, 1_000_000)
+        );
+    }
+
+    #[test]
+    fn a_result_carries_the_id_of_its_tool_use() {
+        // Parallel calls of the same command cannot be told apart by label and target; the UI pairs them by this id.
+        let evs = map_all(LONG);
+        let (mut open, mut seen): (Vec<String>, Vec<String>) = (vec![], vec![]);
+        for e in &evs {
+            if let AgentEvent::Step { id, status, .. } = e {
+                let id = id.clone().expect("every Claude step carries its tool id");
+                if *status == StepStatus::Running {
+                    assert!(!seen.contains(&id), "tool id {id} started twice");
+                    seen.push(id.clone());
+                    open.push(id);
+                } else {
+                    let at = open.iter().position(|k| *k == id);
+                    assert!(at.is_some(), "result {id} has no start with that id");
+                    open.remove(at.unwrap());
+                }
+            }
+        }
+        assert!(!seen.is_empty() && open.is_empty(), "{open:?}");
+    }
+
+    #[test]
+    fn a_long_run_pairs_steps_and_names_every_tool() {
+        let evs = map_all(LONG);
+        assert_eq!(sessions(&evs), 1);
+        assert!(evs.len() >= 30, "{}", evs.len());
+        let mut open: Vec<(String, String)> = vec![];
+        for e in &evs {
+            if let AgentEvent::Step {
+                label,
+                target,
+                status,
+                ..
+            } = e
+            {
+                let key = (label.clone(), target.clone());
+                if *status == StepStatus::Running {
+                    open.push(key);
+                } else {
+                    let i = open.iter().position(|k| *k == key);
+                    assert!(i.is_some(), "finished {key:?} that never started");
+                    open.remove(i.unwrap());
+                }
+                for raw in [
+                    "Skill",
+                    "Task",
+                    "Bash",
+                    "Grep",
+                    "Glob",
+                    "Edit",
+                    "Write",
+                    "WebSearch",
+                    "TodoWrite",
+                    "ToolSearch",
+                ] {
+                    assert_ne!(label, raw, "raw tool name used as the verb");
+                }
+                assert!(!label.contains("-1"), "{label}");
+            }
+        }
+        assert!(open.is_empty(), "never finished: {open:?}");
+        let has = |label: &str, target: &str, status: StepStatus| {
+            evs.iter().any(|e| matches!(e, AgentEvent::Step { label: l, target: t, status: s, .. } if l == label && t == target && *s == status))
+        };
+        assert!(has("Used skill", "impeccable", StepStatus::Done));
+        assert!(has("Ran", "npm test", StepStatus::Failed));
+        assert!(has(
+            "Searched the web for",
+            "solid js reducer",
+            StepStatus::Done
+        ));
+        assert!(has("Delegated", "Check types", StepStatus::Done));
+        assert!(has("Updated the task list", "2 tasks", StepStatus::Done));
+        // Changed contract (wave 4 chat lane): an MCP call reads as what it did and where ("Got design context in
+        // Figma"), not "Used" plus the raw server and tool names ("Figma: get_design_context").
+        assert!(has("Got design context in Figma", "", StepStatus::Done));
+        // The sub-agent's own commentary is not the answer.
+        assert!(!evs
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("sub agent"))));
+        // Edit counts come from the tool input and count only the lines that changed: the edit turns "a b" into "a b c d", so
+        // two lines were added and none removed (this assertion first counted every line of both sides, +4 -2, before the
+        // workbench lane's patch counts replaced that).
+        assert!(evs.iter().any(|e| matches!(e, AgentEvent::Step { label, status: StepStatus::Done, added: Some(2), removed: Some(0), .. } if label == "Edited")));
+        assert!(evs.iter().any(|e| matches!(e, AgentEvent::Step { label, status: StepStatus::Done, added: Some(3), removed: Some(0), .. } if label == "Wrote")));
+    }
+
+    #[test]
+    fn tool_labels_have_no_range_text_when_there_is_no_target() {
+        let (k, l, t) = tool_step("Skill", &json!({"skill": "review"}));
+        assert_eq!(
+            (k, l.as_str(), t.as_str()),
+            (StepKind::Tool, "Used skill", "review")
+        );
+        let (_, l, t) = tool_step("ExitPlanMode", &json!({}));
+        assert_eq!((l.as_str(), t.as_str()), ("Proposed a plan", ""));
+        // Changed contract (wave 4 chat lane): a tool the mapper does not know reads as a sentence ("Used SomethingNew"),
+        // since a bare name ("Artifact") told the owner nothing.
+        let (_, l, t) = tool_step("SomethingNew", &json!({"x": 1}));
+        assert_eq!((l.as_str(), t.as_str()), ("Used SomethingNew", ""));
+    }
+
+    /// Walk r4 (owner, Nov 28, 23: "Loaded tools select:mcp__seq__delegate,..." ran off the line): loading tools reads
+    /// as how many, the names (without their server prefix) are what the opened row shows; a keyword search says so.
+    #[test]
+    fn loading_tools_reads_as_how_many_not_the_raw_query() {
+        let (k, l, t) = tool_step(
+            "ToolSearch",
+            &json!({"query": "select:mcp__seq__delegate,mcp__seq__await,Read"}),
+        );
+        assert_eq!(
+            (k, l.as_str(), t.as_str()),
+            (StepKind::Tool, "Loaded 3 tools", "delegate, await, Read")
+        );
+        let (_, l, t) = tool_step("ToolSearch", &json!({"query": "select:WebFetch"}));
+        assert_eq!((l.as_str(), t.as_str()), ("Loaded 1 tool", "WebFetch"));
+        let (_, l, t) = tool_step("ToolSearch", &json!({"query": "notebook jupyter"}));
+        assert_eq!(
+            (l.as_str(), t.as_str()),
+            ("Searched for tools", "notebook jupyter")
+        );
+    }
+
+    fn label(name: &str, input: Value) -> (String, String) {
+        let (_, l, t) = tool_step(name, &input);
+        (l, t)
+    }
+
+    /// Walk r4, 29: a harness thread tool reads as the same phrase Codex and ACP calls get, never its raw name
+    /// ("Used thread read").
+    #[test]
+    fn a_thread_tool_call_reads_as_its_harness_phrase() {
+        assert_eq!(
+            label("mcp__seq__thread_read", json!({})),
+            ("Read the thread".into(), String::new())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__thread_child",
+                json!({"goal": "Check the pricing page"})
+            ),
+            (
+                "Opened a sub-thread".into(),
+                "Check the pricing page".into()
+            )
+        );
+        assert_eq!(label("mcp__seq__whereami", json!({})).0, "Checked location");
+        assert_eq!(
+            label("mcp__seq__not_a_tool", json!({})).0,
+            "Used not a tool"
+        );
+    }
+
+    /// Polish 1.5: the merged harness tools read by their action, like the tools they replaced.
+    #[test]
+    fn the_merged_harness_tools_read_by_their_action() {
+        assert_eq!(
+            label(
+                "mcp__seq__memory",
+                json!({"action": "search", "query": "deploy"})
+            ),
+            ("Recalled".into(), "deploy".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__memory",
+                json!({"action": "write", "key": "deploy", "body": "x"})
+            ),
+            ("Remembered".into(), "deploy".into())
+        );
+        assert_eq!(
+            label("mcp__seq__thread", json!({"action": "list"})),
+            ("Listed threads".into(), String::new())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__thread",
+                json!({"action": "read", "thread_id": 12})
+            ),
+            ("Read a thread".into(), "12".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__thread",
+                json!({"action": "message", "thread_id": 12, "prompt": "Check again
+more"})
+            ),
+            ("Messaged a thread".into(), "Check again".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__thread",
+                json!({"action": "archive", "thread_id": 12})
+            ),
+            ("Archived a thread".into(), "12".into())
+        );
+    }
+
+    #[test]
+    fn the_artifact_tool_reads_as_a_published_artifact_with_its_title() {
+        // The real stream names the native tool "Artifact" (it showed as a bare "Artifact" row); its title is in the
+        // input or, failing that, the file name without folder or extension.
+        assert_eq!(
+            label(
+                "Artifact",
+                json!({"file_path": "C:\\w\\pricing-page.html", "title": "Pricing page", "icon": "chart"})
+            ),
+            ("Published artifact".into(), "Pricing page".into())
+        );
+        assert_eq!(
+            label(
+                "Artifact",
+                json!({"file_path": "C:\\w\\scratch\\pricing-page.html"})
+            ),
+            ("Published artifact".into(), "pricing-page".into())
+        );
+        assert_eq!(
+            label("Artifact", json!({"file_path": "out/report.v2.html"})).1,
+            "report.v2"
+        );
+        assert_eq!(
+            label(
+                "Artifact",
+                json!({"file_path": "a.html", "url": "https://claude.ai/artifact/x"})
+            ),
+            ("Updated artifact".into(), "a".into())
+        );
+        assert_eq!(
+            label("Artifact", json!({"action": "list"})),
+            ("Listed artifacts".into(), String::new())
+        );
+        assert_eq!(
+            label(
+                "Artifact",
+                json!({"action": "read", "url": "https://claude.ai/artifact/abc"})
+            )
+            .0,
+            "Read artifact"
+        );
+        assert_eq!(
+            label("Artifact", json!({"action": "delete", "url": "u"})).0,
+            "Deleted artifact"
+        );
+    }
+
+    #[test]
+    fn the_harness_artifact_and_show_tools_read_as_what_they_did() {
+        assert_eq!(
+            label(
+                "mcp__seq__artifact",
+                json!({"title": "Landing page", "kind": "html", "content": "<h1>x</h1>"})
+            ),
+            ("Published artifact".into(), "Landing page".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__artifact",
+                json!({"id": "landing-page", "kind": "html", "content": "x"})
+            ),
+            ("Updated artifact".into(), "landing-page".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__show",
+                json!({"kind": "checklist", "data": {"title": "Release 0.4", "items": []}})
+            ),
+            ("Showed checklist".into(), "Release 0.4".into())
+        );
+        // Negative control: the other harness tools keep their own phrases.
+        assert_eq!(label("mcp__seq__await", json!({})).0, "Waited for a thread");
+        // Computer use is its own kind, so the chat draws its icon.
+        let (kind, l, t) = tool_step(
+            "mcp__seq__computer",
+            &json!({"action": "type", "text": "hi", "target": {"app": "Notepad"}}),
+        );
+        assert_eq!(
+            (kind, l.as_str(), t.as_str()),
+            (StepKind::Computer, "Typed in Notepad", "hi")
+        );
+    }
+
+    #[test]
+    fn an_mcp_tool_reads_as_what_it_did_and_where() {
+        assert_eq!(
+            label(
+                "mcp__claude_ai_Figma__get_design_context",
+                json!({"nodeId": "1:2"})
+            ),
+            ("Got design context in Figma".into(), String::new())
+        );
+        assert_eq!(
+            label("mcp__plugin_design_google_calendar__list_events", json!({})),
+            ("Listed events in Google Calendar".into(), String::new())
+        );
+        assert_eq!(
+            label(
+                "mcp__claude_ai_Linear__create_issue",
+                json!({"title": "Fix the picker"})
+            ),
+            ("Created issue in Linear".into(), "Fix the picker".into())
+        );
+        assert_eq!(
+            label("mcp__github__createPullRequest", json!({"title": "Wave 4"})),
+            ("Created pull request in Github".into(), "Wave 4".into())
+        );
+        // A tool whose name starts with no verb is "Used" plus its name; never the raw mcp__ string.
+        assert_eq!(
+            label("mcp__x__whoami", json!({})),
+            ("Used whoami in X".into(), String::new())
+        );
+        // A server registered under an id has no name worth showing.
+        assert_eq!(
+            label(
+                "mcp__1a59c906-04da-521d-bda7-7f71b9f9e01c__batch",
+                json!({})
+            )
+            .0,
+            "Batched"
+        );
+        // The harness server names its calls by what they are for.
+        assert_eq!(
+            label("mcp__seq__memory_read", json!({"query": "deploy"})),
+            ("Recalled".into(), "deploy".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__memory_write",
+                json!({"key": "deploy", "body": "x"})
+            ),
+            ("Remembered".into(), "deploy".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__delegate",
+                json!({"agent": "codex", "prompt": "Wire detection\nmore"})
+            ),
+            ("Delegated to Codex".into(), "Wire detection".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__browser",
+                json!({"action": "open", "url": "https://a.test/"})
+            ),
+            ("Opened".into(), "https://a.test/".into())
+        );
+        assert_eq!(
+            label(
+                "mcp__seq__browser",
+                json!({"action": "click", "element": 3})
+            )
+            .0,
+            "Used the browser"
+        );
+        // Lane BR1: the eight browser tools read as the step they take.
+        assert_eq!(
+            label("mcp__seq__browser_open", json!({"url": "https://a.test/"})),
+            ("Opened".into(), "https://a.test/".into())
+        );
+        assert_eq!(
+            label("mcp__seq__browser_click", json!({"ref": "e3"})).0,
+            "Clicked on the page"
+        );
+    }
+
+    #[test]
+    fn every_native_tool_has_a_sentence_label() {
+        let cases: [(&str, Value, &str); 14] = [
+            (
+                "AskUserQuestion",
+                json!({"questions": [{"question": "Which agent?"}]}),
+                "Asked",
+            ),
+            (
+                "SendMessage",
+                json!({"to": "lead", "message": "hi"}),
+                "Sent a message",
+            ),
+            ("EnterWorktree", json!({"name": "w4"}), "Entered a worktree"),
+            ("ExitWorktree", json!({}), "Left the worktree"),
+            ("Monitor", json!({"description": "build log"}), "Watched"),
+            ("TaskStop", json!({"task_id": "t1"}), "Stopped a task"),
+            ("TaskOutput", json!({"task_id": "t1"}), "Read task output"),
+            ("LS", json!({"path": "src"}), "Listed"),
+            ("EnterPlanMode", json!({}), "Entered plan mode"),
+            ("ListSkills", json!({}), "Looked up skills"),
+            (
+                "SearchPlugins",
+                json!({"keywords": ["lint"]}),
+                "Searched plugins",
+            ),
+            (
+                "ArtifactComments",
+                json!({"action": "read", "url": "u"}),
+                "Checked artifact comments",
+            ),
+            (
+                "ArtifactData",
+                json!({"action": "set", "url": "u"}),
+                "Updated artifact data",
+            ),
+            (
+                "ReadMcpResourceTool",
+                json!({"uri": "file:///x"}),
+                "Read an MCP resource",
+            ),
+        ];
+        for (name, input, want) in cases {
+            assert_eq!(label(name, input).0, want, "{name}");
+        }
+        assert_eq!(
+            label(
+                "AskUserQuestion",
+                json!({"questions": [{"question": "Which agent?"}]})
+            )
+            .1,
+            "Which agent?"
+        );
+        assert_eq!(label("SendMessage", json!({"to": "lead"})).1, "lead");
+        assert_eq!(
+            label("SearchPlugins", json!({"keywords": ["lint", "format"]})).1,
+            "lint, format"
+        );
+    }
+
+    const ARTIFACT_RUN: &str = include_str!("../../../tests/fixtures/claude-stream-artifact.jsonl");
+
+    #[test]
+    fn a_real_shape_artifact_run_names_every_tool_and_says_why_one_failed() {
+        // tests/fixtures/claude-stream-artifact.jsonl: stream-json lines in the shape Claude Code 2.1 writes for the
+        // native Artifact tool and for MCP tools (the run the owner saw as rows that said only "Artifact").
+        let evs = map_all(ARTIFACT_RUN);
+        let done: Vec<(String, String, Option<String>)> = evs
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Step {
+                    label,
+                    target,
+                    status,
+                    detail,
+                    ..
+                } if *status != StepStatus::Running => {
+                    Some((label.clone(), target.clone(), detail.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let has = |l: &str, t: &str| done.iter().any(|d| d.0 == l && d.1 == t);
+        assert!(has("Published artifact", "Pricing page"), "{done:?}");
+        assert!(has("Updated artifact", "Pricing page"), "{done:?}");
+        assert!(has("Got design context in Figma", ""), "{done:?}");
+        assert!(has("Listed artifacts", ""), "{done:?}");
+        for d in &done {
+            assert!(
+                !d.0.starts_with("mcp__") && d.0 != "Artifact" && d.0 != "Used",
+                "{d:?}"
+            );
+        }
+        // The failed call keeps its first error line, not the word "failed".
+        let failed = done
+            .iter()
+            .find(|d| d.0 == "Ran")
+            .expect("a failed command");
+        assert_eq!(
+            failed.2.as_deref(),
+            Some("Error: Cannot find module 'vite'")
+        );
+        assert_eq!(sessions(&evs), 1);
+    }
+
+    #[test]
+    fn the_ui_replay_fixture_is_what_the_mapper_emits() {
+        // tests/fixtures/claude-turn-events.json is the long run as the UI receives it, and
+        // claude-artifact-events.json the Artifact and MCP run. Rewrite both with SEQ_WRITE_FIXTURE=1 cargo test -p seq-providers.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/");
+        for (lines, name) in [
+            (LONG, "claude-turn-events.json"),
+            (ARTIFACT_RUN, "claude-artifact-events.json"),
+        ] {
+            let evs = map_all(lines);
+            let json = crate::json_to_string_pretty(&evs).unwrap() + "\n";
+            let path = format!("{dir}{name}");
+            if std::env::var_os("SEQ_WRITE_FIXTURE").is_some() {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(&path, &json).unwrap();
+            }
+            let have = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            assert_eq!(have, json, "{name}");
+        }
+    }
+
+    /// Polish 1.7: with the `seq` harness attached (Nova passes it with `--mcp-config`: inline JSON naming `seq`, or the
+    /// private config file `seq_mcp::create_claude_mcp_config_file` writes), Claude Code's own sub-agent tool is denied
+    /// (`Task`, and `Agent`, the name newer CLIs give it), so sub-agents go through `delegate` where the person sees them,
+    /// as Codex runs with `multi_agent` off. Without the harness, or with a config naming no `seq` server, it stays.
+    #[tokio::test]
+    async fn claude_denies_its_own_sub_agent_tool_only_when_the_harness_is_attached() {
+        let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins")
+            .join(if cfg!(windows) {
+                "fake-claude.cmd"
+            } else {
+                "fake-claude"
+            });
+        let dir = std::env::temp_dir().join(format!("seqp-disallow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let seq = json!({"mcpServers": {"seq": {"command": "seqd", "args": ["mcp"]}}}).to_string();
+        let other = json!({"mcpServers": {"figma": {"command": "figma-mcp"}}}).to_string();
+        let file = dir.join("private-config.json");
+        std::fs::write(&file, &seq).unwrap();
+        let cfg = |c: &str| vec!["--mcp-config".to_string(), c.to_string()];
+        for (case, extra, denied) in [
+            ("inline", cfg(&seq), true),
+            ("file", cfg(&file.to_string_lossy()), true),
+            ("none", vec![], false),
+            ("other-server", cfg(&other), false),
+        ] {
+            let capture = dir.join(format!("{case}.txt"));
+            let _ = std::fs::remove_file(&capture);
+            let mut spec = SessionSpec::new(
+                &bin,
+                crate::AccountEnv {
+                    provider: "claude".into(),
+                    env: vec![(
+                        "FAKE_ARG_CAPTURE".into(),
+                        capture.to_string_lossy().into_owned(),
+                    )]
+                    .into(),
+                    ..Default::default()
+                },
+            );
+            spec.args = extra;
+            let mut session = ClaudeSession::start(spec).await.unwrap();
+            let got = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Ok(t) = std::fs::read_to_string(&capture) {
+                        if !t.is_empty() {
+                            return t;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{case}: fake-claude wrote no arguments"));
+            session.close().await;
+            let args: Vec<&str> = got.lines().map(str::trim_end).collect();
+            let at = args.iter().position(|a| *a == "--disallowedTools");
+            if denied {
+                let i = at.unwrap_or_else(|| panic!("{case}: {args:?}"));
+                assert_eq!(args[i + 1], "Task,Agent", "{case}: {args:?}");
+                // The list ends at the next flag, so the CLI never reads a later argument as a tool name.
+                assert!(args[i + 2].starts_with("--"), "{case}: {args:?}");
+            } else {
+                assert!(at.is_none(), "{case}: {args:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The fake CLI writes its env capture whole (a tmp file renamed into place), but under load a read can still
+    /// land between create and write: poll until the JSON parses (353).
+    async fn read_env_capture(path: &std::path::Path) -> serde_json::Value {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(path) {
+                    if let Ok(v) = crate::json_from_str(&text) {
+                        return v;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    /// 353: the capture read polls until the JSON parses — a file caught half written completes on a later poll,
+    /// not an `EOF while parsing a value` panic.
+    #[tokio::test]
+    async fn the_env_capture_read_waits_for_the_whole_json() {
+        let dir = std::env::temp_dir().join(format!("seqp-envread-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("env.json");
+        let whole = json!({"CLAUDE_CODE_ENTRYPOINT": "Sequence Nova"});
+        let text = crate::json_to_string(&whole).unwrap();
+        let cut = text.len() / 2;
+        std::fs::write(&path, &text[..cut]).unwrap();
+        let (p, rest) = (path.clone(), text[cut..].to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            use std::io::Write;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&p)
+                .unwrap()
+                .write_all(rest.as_bytes())
+                .unwrap();
+        });
+        assert_eq!(read_env_capture(&path).await, whole);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn claude_spawn_sets_entrypoint_only_for_configured_label() {
+        let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins")
+            .join(if cfg!(windows) {
+                "fake-claude.cmd"
+            } else {
+                "fake-claude"
+            });
+        let dir = std::env::temp_dir().join(format!("seqp-entrypoint-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (suffix, label) in [("unset", None), ("set", Some("Sequence Nova"))] {
+            let capture = dir.join(suffix);
+            let mut env = vec![(
+                "FAKE_ENV_CAPTURE".into(),
+                capture.to_string_lossy().into_owned(),
+            )];
+            if let Some(label) = label {
+                env.push(("CLAUDE_CODE_ENTRYPOINT".into(), label.into()));
+            }
+            let spec = SessionSpec::new(
+                &bin,
+                crate::AccountEnv {
+                    provider: "claude".into(),
+                    env: env.into(),
+                    ..Default::default()
+                },
+            );
+            let mut session = ClaudeSession::start(spec).await.unwrap();
+            let got = read_env_capture(&capture).await;
+            session.close().await;
+            assert_eq!(
+                got.get("CLAUDE_CODE_ENTRYPOINT").and_then(|v| v.as_str()),
+                label
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A setup's tool list reaches the CLI: the built-in tools outside it are disallowed, so ones the CLI would run
+    /// without asking (Read, Grep, Glob) cannot slip past the hub. The list is never passed as `--allowedTools`, which
+    /// would let those tools skip the hub's own approval.
+    #[test]
+    fn setup_tools_disallow_the_built_ins_outside_the_list() {
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        assert!(!transport_args_for(&spec, None, false).contains(&"--disallowedTools".to_string()));
+        spec.setup_tools = Some(vec!["read".into(), "Grep".into()]);
+        let a = transport_args_for(&spec, None, false);
+        assert!(!a.iter().any(|x| x == "--allowedTools"), "{a:?}");
+        let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
+        let denied: Vec<&str> = a[i + 1].split(',').collect();
+        for t in [
+            "Bash",
+            "Write",
+            "Edit",
+            "Glob",
+            "WebFetch",
+            "Task",
+            "Agent",
+            "LS",
+            "NotebookRead",
+            "Skill",
+            "PowerShell",
+            "KillBash",
+            "TaskOutput",
+            "TaskStop",
+            "ListMcpResourcesTool",
+            "ReadMcpResourceTool",
+        ] {
+            assert!(denied.contains(&t), "{t} in {denied:?}");
+        }
+        for t in ["Read", "Grep"] {
+            assert!(!denied.contains(&t), "{t} in {denied:?}");
+        }
+        assert!(a[i + 2].starts_with("--"), "{a:?}");
+        // With the harness attached the sub-agent tools are denied once, not twice.
+        spec.args = vec![
+            "--mcp-config".into(),
+            json!({"mcpServers": {"seq": {"command": "seqd"}}}).to_string(),
+        ];
+        let a = transport_args_for(&spec, None, false);
+        assert_eq!(
+            a.iter().filter(|x| *x == "--disallowedTools").count(),
+            1,
+            "{a:?}"
+        );
+    }
+
+    /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A run that is not a coding
+    /// thread lists no shell or edit tool: the CLI is told to disallow them, before any other flag ends the list, and
+    /// still reads; a coding thread's run lists them all.
+    #[test]
+    fn a_run_outside_a_coding_thread_lists_no_shell_or_edit_tool() {
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        assert!(!transport_args_for(&spec, None, false).contains(&"--disallowedTools".to_string()));
+        spec.codes_elsewhere = true;
+        let a = transport_args_for(&spec, None, false);
+        let i = a
+            .iter()
+            .position(|x| x == "--disallowedTools")
+            .expect("a deny list");
+        let denied: Vec<&str> = a[i + 1].split(',').collect();
+        for t in [
+            "Bash",
+            "Edit",
+            "MultiEdit",
+            "Write",
+            "NotebookEdit",
+            "PowerShell",
+        ] {
+            assert!(denied.contains(&t), "{t} in {denied:?}");
+        }
+        for t in ["Read", "Grep", "Glob", "WebSearch", "ExitPlanMode"] {
+            assert!(!denied.contains(&t), "{t} in {denied:?}");
+        }
+        assert!(a[i + 2].starts_with("--"), "{a:?}");
+        spec.args = vec![
+            "--mcp-config".into(),
+            json!({"mcpServers": {"seq": {"command": "seqd"}}}).to_string(),
+        ];
+        let a = transport_args_for(&spec, None, false);
+        assert_eq!(
+            a.iter().filter(|x| *x == "--disallowedTools").count(),
+            1,
+            "{a:?}"
+        );
+        let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
+        assert!(
+            a[i + 1].split(',').any(|t| t == "Agent") && a[i + 1].split(',').any(|t| t == "Write")
+        );
+    }
+
+    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a run's
+    /// arguments carry no plan mode by default, in every mode. Was the_plan_switch_runs_claude_code_in_its_plan_mode
+    /// (walk r6 RT). Control: Accept edits still passes its own mode.
+    #[test]
+    fn a_claude_run_carries_no_plan_mode_by_default() {
+        use sequence_core::approval::Mode;
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        for mode in [
+            None,
+            Some(Mode::Ask),
+            Some(Mode::Auto),
+            Some(Mode::Skip),
+            Some(Mode::Edits),
+        ] {
+            spec.permission = mode;
+            assert_ne!(permission_mode(&spec), Some("plan"), "{mode:?}");
+            let a = transport_args_for(&spec, None, false);
+            assert!(
+                !a.windows(2)
+                    .any(|w| w[0] == "--permission-mode" && w[1] == "plan"),
+                "{mode:?}: {a:?}"
+            );
+        }
+        spec.permission = Some(Mode::Edits);
+        assert_eq!(permission_mode(&spec), Some("acceptEdits"), "control");
+    }
+
+    /// The person's own Claude settings may allow a tool outright (`Bash(rm:*)` in `~/.claude/settings.json`), and an
+    /// allowed call never reaches the hub, so a delete ran in Ask with no card (real CLI, Nov 22 2026). In every mode
+    /// but Skip the run's `--settings` carry `ask` rules for the tools that change things; an `ask` rule beats any
+    /// `allow` (real claude: the same `rm` then waits). The statusline wiring stays in the same JSON, and the
+    /// person's hooks and other settings still load. Skip leaves the person's rules alone.
+    #[test]
+    fn every_mode_but_skip_asks_before_a_change_whatever_the_persons_settings_allow() {
+        use sequence_core::approval::Mode;
+        let settings = |a: &[String]| -> Option<Value> {
+            let i = a.iter().position(|x| x == "--settings")?;
+            assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1, "{a:?}");
+            Some(serde_json::from_str(&a[i + 1]).unwrap())
+        };
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        spec.settings = Some(
+            json!({"statusLine": {"type": "command", "command": "seqd statusline"}}).to_string(),
+        );
+        for mode in [Mode::Ask, Mode::Edits, Mode::Auto] {
+            spec.permission = Some(mode);
+            let v = settings(&transport_args_for(&spec, None, false)).unwrap();
+            let ask: Vec<&str> = v["permissions"]["ask"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap())
+                .collect();
+            for t in [
+                "Bash",
+                "Edit",
+                "MultiEdit",
+                "Write",
+                "NotebookEdit",
+                "PowerShell",
+            ] {
+                assert!(ask.contains(&t), "{mode:?}: {t} in {ask:?}");
+            }
+            assert!(!ask.contains(&"Read"), "reads are not changes: {ask:?}");
+            assert_eq!(
+                v["statusLine"]["command"], "seqd statusline",
+                "{mode:?} keeps the statusline"
+            );
+        }
+        // Without a statusline the rules still go, on their own.
+        spec.settings = None;
+        spec.permission = Some(Mode::Ask);
+        assert!(
+            settings(&transport_args_for(&spec, None, false)).unwrap()["permissions"]["ask"]
+                .is_array()
+        );
+        // Skip, and a spec with no mode (a probe), add no rules.
+        spec.permission = Some(Mode::Skip);
+        assert_eq!(settings(&transport_args_for(&spec, None, false)), None);
+        spec.permission = None;
+        assert_eq!(settings(&transport_args_for(&spec, None, false)), None);
+        spec.settings =
+            Some(json!({"statusLine": {"type": "command", "command": "s"}}).to_string());
+        spec.permission = Some(Mode::Skip);
+        assert!(settings(&transport_args_for(&spec, None, false))
+            .unwrap()
+            .get("permissions")
+            .is_none());
+    }
+
+    fn errors(evs: &[AgentEvent]) -> Vec<String> {
+        evs.iter()
+            .filter_map(|e| match e {
+                AgentEvent::Error { message } => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Plan 0.6: a `rate_limit_event` whose status is `rejected` says the plan's limit stopped the call, whatever the
+    /// error that ends the turn says, so that error is a limit. Only the event's own status counts (a normal event carries
+    /// `overageStatus: rejected` when extra usage is off), and only until the turn ends.
+    #[test]
+    fn a_rejected_rate_limit_event_makes_the_turns_next_error_a_limit() {
+        let event = |status: &str, extra: &str| {
+            format!(
+                r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"{status}","resetsAt":1893456000,"rateLimitType":"five_hour"{extra},"unifiedWindows":{{"five_hour":{{"utilization":0.97,"resetsAt":1893456000}}}}}},"session_id":"s"}}"#
+            )
+        };
+        let error = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: Request failed (fake)","session_id":"s"}"#;
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s"}"#;
+        let limits = |text: String| {
+            errors(&map_all(&text))
+                .iter()
+                .map(|m| is_limit_message(m))
+                .collect::<Vec<_>>()
+        };
+        // The rejected event, then an error that names no limit: a limit, and the CLI's own words are kept.
+        let got = errors(&map_all(&format!("{}\n{error}", event("rejected", ""))));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(is_limit_message(&got[0]), "{got:?}");
+        assert!(
+            got[0].contains("API Error: Request failed (fake)"),
+            "{got:?}"
+        );
+        // An error already in limit words is left as the CLI said it.
+        let said = r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit","session_id":"s"}"#;
+        assert_eq!(
+            errors(&map_all(&format!("{}\n{said}", event("rejected", "")))),
+            vec!["You've hit your limit".to_string()]
+        );
+        // Negative controls: an allowed event whose overage is rejected; a warning; no event at all.
+        let overage =
+            r#","overageStatus":"rejected","overageDisabledReason":"org_level_disabled_until""#;
+        assert_eq!(
+            limits(format!("{}\n{error}", event("allowed", overage))),
+            [false]
+        );
+        assert_eq!(
+            limits(format!("{}\n{error}", event("allowed_warning", ""))),
+            [false]
+        );
+        assert_eq!(limits(error.to_string()), [false]);
+        // The mark lasts one turn: a rejected event, a turn that ends well, then an error in the next turn.
+        assert_eq!(
+            limits(format!("{}\n{ok}\n{error}", event("rejected", ""))),
+            [false]
+        );
+        // And it marks one error: the next turn's error is its own.
+        assert_eq!(
+            limits(format!("{}\n{error}\n{error}", event("rejected", ""))),
+            [true, false]
+        );
+    }
+}

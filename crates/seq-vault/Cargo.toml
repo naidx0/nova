@@ -1,0 +1,29 @@
+[package]
+name = "seq-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "This machine's own secrets (the peer key) in the OS credential store: Windows Credential Manager, the macOS Keychain, the Secret Service. Never a file, except a throwaway debug profile's test-only store (SEQUENCE_DEBUG_PROFILE). No Tauri, no network."
+
+# Each system's store through its own small, maintained binding, so every target builds only its own. Measured: the
+# Windows app is unchanged (the same Credential Manager code, moved here). On macOS security-framework is already in
+# the app's tree (the TLS stacks' certificate checks); on Linux and the BSDs the `dbus` binding (libdbus) is already in
+# it through tao. Considered: keyring 4 (keyring-core and its store crates): MIT or Apache-2.0, small, and its macOS and
+# Secret Service stores wrap these same two crates; not used, because its errors fold "no Secret Service running" into
+# a generic platform failure (the app must say exactly that, fail closed) and it names items its own way.
+[features]
+# A Linux build with libdbus compiled in (a static seq-node for any distribution, glibc or musl). Off in the app.
+vendored-dbus = ["dep:dbus"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+
+# The Secret Service session is encrypted (a Diffie-Hellman exchange and AES, pure Rust: no OpenSSL), so the key does
+# not cross the session bus in clear.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
+# Only to turn on libdbus compiled in for `vendored-dbus` (the same dbus crate the Secret Service binding uses).
+dbus = { version = "0.9", features = ["vendored"], optional = true }

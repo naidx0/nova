@@ -1,0 +1,1 @@
+# Empty on purpose: deny.toml and native/deny.toml are the record of every accepted advisory, each with its reason.

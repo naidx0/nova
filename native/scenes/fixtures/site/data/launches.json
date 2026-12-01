@@ -1,0 +1,8 @@
+[
+  { "page": "Signup form", "owner": "Lead", "status": "Shipped", "visits": 12480, "signups": 1312, "conversion": 0.105 },
+  { "page": "Plans", "owner": "Scout", "status": "Review", "visits": 9120, "signups": 604, "conversion": 0.066 },
+  { "page": "Launch film", "owner": "Shipper", "status": "Shipped", "visits": 22310, "signups": 2011, "conversion": 0.09 },
+  { "page": "Changelog", "owner": "Lead", "status": "Draft", "visits": 3044, "signups": 87, "conversion": 0.029 },
+  { "page": "Docs home", "owner": "Scout", "status": "Shipped", "visits": 15602, "signups": 940, "conversion": 0.06 },
+  { "page": "Careers", "owner": "Shipper", "status": "Review", "visits": 1880, "signups": 41, "conversion": 0.022 }
+]

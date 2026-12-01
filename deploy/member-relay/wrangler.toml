@@ -1,0 +1,12 @@
+name = "sequence-member-relay"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "BOX"
+class_name = "Box"
+
+# SQLite-backed objects are the ones the free plan allows.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Box"]

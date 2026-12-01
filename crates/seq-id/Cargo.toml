@@ -1,0 +1,12 @@
+[package]
+name = "seq-id"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The optional Sequence account registry (coordination, never data): persons, machine-key attestations and pending links. Holds no private key and no payload."
+
+[dependencies]
+seq-peer = { path = "../seq-peer" }
+rusqlite.workspace = true
+serde.workspace = true
+getrandom = "0.4"

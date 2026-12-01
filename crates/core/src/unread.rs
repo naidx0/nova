@@ -1,0 +1,659 @@
+//! What the person has not seen in a thread, and the replies a message drew (docs/redesign/GAPS.md 2.1): the sidebar's
+//! unread counts and "12 replies, last reply 2m ago" under a message. Read from `messages`; the only state kept is the
+//! newest message the person has seen in each thread (`thread_seen`, schema 36).
+use crate::changes::Change;
+use crate::chatapi::ApiError;
+use crate::store::{now, Store};
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+use serde_json::Value;
+
+/// Rows read per thread at most: a thread unseen for longer counts what fits.
+const ROWS_MAX: i64 = 5000;
+const PREVIEW_CHARS: usize = 140;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unread {
+    pub thread_id: i64,
+    pub unread: usize,
+    pub last_seen_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReplyPreview {
+    pub thread_id: i64,
+    pub who: String,
+    pub text: String,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replies {
+    pub message_id: i64,
+    pub replies: usize,
+    pub last_reply_at: Option<i64>,
+    pub thread_ids: Vec<i64>,
+    /// The newest reply of each thread, newest first (Max, Nov 16: every side thread lists, Slack-style).
+    pub preview: Vec<ReplyPreview>,
+}
+
+/// One message as a person reads it.
+pub(crate) struct Said {
+    /// The newest row the message joined (`msg:` items mark the thread seen to it).
+    pub(crate) id: i64,
+    pub(crate) person: bool,
+    pub(crate) author: Option<String>,
+    pub(crate) text: String,
+    pub(crate) at: i64,
+}
+
+pub(crate) fn text_of(body: &str) -> String {
+    match crate::json_from_str::<Value>(body) {
+        Ok(v) if v["type"] == "text" => v["delta"].as_str().unwrap_or_default().to_string(),
+        _ => body.to_string(),
+    }
+}
+
+impl Store {
+    /// A thread's text and turn-end rows after `after` (the first [`ROWS_MAX`], or with `tail` the newest), as
+    /// messages: each person's text is one message; an agent's streamed rows are one until its turn ends (`exit`), a
+    /// person speaks, or another author starts.
+    pub(crate) fn said(
+        &self,
+        thread_id: i64,
+        after: i64,
+        tail: bool,
+    ) -> rusqlite::Result<Vec<Said>> {
+        let order = if tail { "DESC" } else { "ASC" };
+        let mut st = self.conn.prepare_cached(&format!(
+            "SELECT id, role, kind, author, body, created_at FROM (SELECT id, role, kind, author, body, created_at
+             FROM messages WHERE thread_id=?1 AND id>?2 AND kind IN ('text','exit') ORDER BY id {order} LIMIT ?3)
+             ORDER BY id"
+        ))?;
+        let rows = st.query_map(params![thread_id, after, ROWS_MAX], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut out: Vec<Said> = vec![];
+        let mut open = false;
+        for row in rows {
+            let (id, role, kind, author, body, at) = row?;
+            if kind == "exit" {
+                open = false;
+                continue;
+            }
+            let person = role == "user";
+            let joins = open && !person && out.last().is_some_and(|l| l.author == author);
+            match out.last_mut() {
+                Some(l) if joins => {
+                    l.text.push_str(&text_of(&body));
+                    l.id = id;
+                    l.at = at;
+                }
+                _ => {
+                    let text = text_of(&body);
+                    out.push(Said {
+                        id,
+                        person,
+                        author,
+                        text,
+                        at,
+                    })
+                }
+            }
+            open = !person;
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn last_seen(&self, thread_id: i64) -> rusqlite::Result<i64> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT last_seen_id FROM thread_seen WHERE thread_id=?1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    /// Counts unread messages after `after` without reading message bodies or parsing JSON.
+    fn count_unread(&self, thread_id: i64, after: i64) -> rusqlite::Result<usize> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT role, kind, author FROM messages
+             WHERE thread_id=?1 AND id>?2 AND kind IN ('text','exit') ORDER BY id ASC LIMIT ?3",
+        )?;
+        let rows = st.query_map(params![thread_id, after, ROWS_MAX], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut open = false;
+        let mut last_author: Option<String> = None;
+        let mut count = 0usize;
+        for row in rows {
+            let (role, kind, author) = row?;
+            if kind == "exit" {
+                open = false;
+                continue;
+            }
+            let person = role == "user";
+            let joins = open && !person && last_author == author;
+            if !joins {
+                // The person's own words are never news to them: unsigned in their own thread, or signed `me` (the
+                // composer signs a thread's first message so; Activity reads it as theirs too).
+                let own = person && (author.is_none() || author.as_deref() == Some("me"));
+                if !own {
+                    count += 1;
+                }
+                last_author = author;
+            }
+            open = !person;
+        }
+        Ok(count)
+    }
+
+    fn unread_of(&self, thread_id: i64) -> rusqlite::Result<Unread> {
+        let last_seen_id = self.last_seen(thread_id)?;
+        let unread = self.count_unread(thread_id, last_seen_id)?;
+        Ok(Unread {
+            thread_id,
+            unread,
+            last_seen_id,
+        })
+    }
+
+    /// Unread messages per thread: the given ones, else every thread that is not a side thread.
+    pub fn thread_unread(&self, thread_ids: Option<&[i64]>) -> rusqlite::Result<Vec<Unread>> {
+        if let Some(ids) = thread_ids {
+            return ids.iter().map(|&id| self.unread_of(id)).collect();
+        }
+        // One pass over top-level threads: seen threads with no newer text row skip `count_unread`.
+        let mut st = self.conn.prepare_cached(
+            "SELECT t.id, COALESCE(s.last_seen_id, 0),
+                    EXISTS(SELECT 1 FROM messages m
+                           WHERE m.thread_id=t.id AND m.id>COALESCE(s.last_seen_id, 0) AND m.kind='text')
+             FROM threads t
+             LEFT JOIN thread_seen s ON s.thread_id=t.id
+             WHERE t.parent_id IS NULL
+             ORDER BY t.id",
+        )?;
+        let rows: Vec<(i64, i64, bool)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(st);
+        rows.into_iter()
+            .map(|(thread_id, last_seen_id, has_new)| {
+                let unread = if has_new {
+                    self.count_unread(thread_id, last_seen_id)?
+                } else {
+                    0
+                };
+                Ok(Unread {
+                    thread_id,
+                    unread,
+                    last_seen_id,
+                })
+            })
+            .collect()
+    }
+
+    /// The newest agent message of a thread as a person reads it (1236): its streamed text rows joined, each decoded
+    /// from its stored `{"type":"text","delta":..}` (a reply folds into one such row when its turn ends). Rows the
+    /// person wrote after it are passed over; `None` when no agent has spoken.
+    pub fn last_reply(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT role, kind, author, body FROM messages
+             WHERE thread_id=?1 AND kind IN ('text','exit') ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![thread_id, ROWS_MAX], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut who: Option<Option<String>> = None;
+        let mut parts: Vec<String> = vec![];
+        for row in rows {
+            let (role, kind, author, body) = row?;
+            let agent_text = role == "agent" && kind == "text";
+            match &who {
+                None if agent_text => {
+                    parts.push(text_of(&body));
+                    who = Some(author);
+                }
+                None => {}
+                Some(a) if agent_text && *a == author => parts.push(text_of(&body)),
+                Some(_) => break,
+            }
+        }
+        Ok(who.map(|_| parts.into_iter().rev().collect()))
+    }
+
+    /// The newest message of a thread whoever said it, the person included (a channel's sidebar line). `None` when
+    /// nothing has been said.
+    pub fn last_said(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        Ok(self.said(thread_id, 0, true)?.pop().map(|s| s.text))
+    }
+
+    /// The person has seen `thread_id` up to `message_id` (its newest message when absent). The mark never moves back.
+    pub fn thread_mark_seen(
+        &self,
+        thread_id: i64,
+        message_id: Option<i64>,
+    ) -> Result<Unread, ApiError> {
+        if self.thread(thread_id)?.is_none() {
+            return Err(ApiError::not_found(format!(
+                "There is no thread {thread_id}."
+            )));
+        }
+        let upto: i64 = match message_id {
+            Some(m) => self
+                .conn
+                .query_row(
+                    "SELECT id FROM messages WHERE id=?1 AND thread_id=?2",
+                    params![m, thread_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    ApiError::invalid(format!("Message {m} is not in thread {thread_id}."))
+                })?,
+            None => self.conn.query_row(
+                "SELECT COALESCE(MAX(id),0) FROM messages WHERE thread_id=?1",
+                [thread_id],
+                |r| r.get(0),
+            )?,
+        };
+        self.conn.execute(
+            "INSERT INTO thread_seen(thread_id,last_seen_id,seen_at) VALUES(?1,?2,?3)
+             ON CONFLICT(thread_id) DO UPDATE SET last_seen_id=MAX(last_seen_id,excluded.last_seen_id),seen_at=excluded.seen_at",
+            params![thread_id, upto, now()],
+        )?;
+        self.changed(Change::Unread { thread_id });
+        Ok(self.unread_of(thread_id)?)
+    }
+
+    /// Mark as unread (the thread's right-click menu, as T3 Code has it): the newest message that is news to the person
+    /// (anything but their own words in their own thread) is unread again, so the row reads bold with one new message.
+    /// The only call that moves the seen mark back. With no such message nothing changes and the count stays 0.
+    pub fn thread_mark_unread(&self, thread_id: i64) -> Result<Unread, ApiError> {
+        if self.thread(thread_id)?.is_none() {
+            return Err(ApiError::not_found(format!(
+                "There is no thread {thread_id}."
+            )));
+        }
+        let said = self.said(thread_id, 0, true)?;
+        let news = |s: &Said| !(s.person && s.author.is_none());
+        if let Some(i) = said.iter().rposition(news) {
+            // Seen up to the message before it; a message that starts the window is seen up to its own last row but one.
+            let upto = match i.checked_sub(1) {
+                Some(j) => said[j].id,
+                None => said[i].id - 1,
+            };
+            self.conn.execute(
+                "INSERT INTO thread_seen(thread_id,last_seen_id,seen_at) VALUES(?1,?2,?3)
+                 ON CONFLICT(thread_id) DO UPDATE SET last_seen_id=excluded.last_seen_id,seen_at=excluded.seen_at",
+                params![thread_id, upto, now()],
+            )?;
+            self.changed(Change::Unread { thread_id });
+        }
+        Ok(self.unread_of(thread_id)?)
+    }
+
+    /// Who a side thread speaks as: its pilot's name, else the model it was started on, else its agent.
+    fn speaker(&self, thread_id: i64, agent: &str) -> rusqlite::Result<String> {
+        let marks: Vec<(String, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT kind, body FROM messages WHERE thread_id=?1 AND kind IN ('teammate','model') ORDER BY id LIMIT 4",
+            )?
+            .query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let pick = |kind: &str, key: &str| {
+            marks.iter().filter(|(k, _)| k == kind).find_map(|(_, b)| {
+                crate::json_from_str::<Value>(b).ok()?[key]
+                    .as_str()
+                    .map(String::from)
+            })
+        };
+        Ok(pick("teammate", "name")
+            .or_else(|| pick("model", "label"))
+            .unwrap_or_else(|| agent.to_string()))
+    }
+
+    /// The replies each message drew: the side threads started in the turn that holds it (from the person's message that
+    /// opened the turn to the next one), with their reply count, newest reply time and a preview of each.
+    pub fn thread_replies_summary(&self, message_ids: &[i64]) -> Result<Vec<Replies>, ApiError> {
+        use std::collections::HashMap;
+        let mut out = Vec::with_capacity(message_ids.len());
+        // Load child threads once per parent instead of scanning `threads` on every message id.
+        let mut children_by_parent: HashMap<i64, Vec<(i64, String, Option<i64>)>> = HashMap::new();
+        let mut side_cache: HashMap<i64, (usize, Option<i64>, Option<ReplyPreview>)> =
+            HashMap::new();
+        for &mid in message_ids {
+            let thread: i64 = self
+                .conn
+                .prepare_cached("SELECT thread_id FROM messages WHERE id=?1")?
+                .query_row([mid], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| ApiError::not_found(format!("There is no message {mid}.")))?;
+            let children = match children_by_parent.entry(thread) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let list: Vec<(i64, String, Option<i64>)> = self
+                        .conn
+                        .prepare_cached(
+                            "SELECT t.id, t.agent, (SELECT MIN(id) FROM messages WHERE thread_id=t.id)
+                             FROM threads t WHERE t.parent_id=?1 ORDER BY t.id",
+                        )?
+                        .query_map([thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    e.insert(list)
+                }
+            };
+            if children.is_empty() {
+                out.push(Replies {
+                    message_id: mid,
+                    replies: 0,
+                    last_reply_at: None,
+                    thread_ids: vec![],
+                    preview: vec![],
+                });
+                continue;
+            }
+            let (start, end): (i64, i64) = self
+                .conn
+                .prepare_cached(
+                    "SELECT COALESCE((SELECT MAX(id) FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' AND id<=?2),0),
+                            COALESCE((SELECT MIN(id) FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' AND id>?2),9223372036854775807)",
+                )?
+                .query_row(params![thread, mid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let sides: Vec<(i64, String)> = children
+                .iter()
+                .filter(|(_, _, first)| first.is_some_and(|m| m > start && m < end))
+                .map(|(id, agent, _)| (*id, agent.clone()))
+                .collect();
+            let mut r = Replies {
+                message_id: mid,
+                replies: 0,
+                last_reply_at: None,
+                thread_ids: sides.iter().map(|(id, _)| *id).collect(),
+                preview: vec![],
+            };
+            for (tid, agent) in &sides {
+                let (cnt, last_at, preview) = match side_cache.entry(*tid) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let said = self.said(*tid, 0, false)?;
+                        // A side thread opens with the words that started it; what follows are its replies.
+                        let replies = &said[usize::from(said.first().is_some_and(|s| s.person))..];
+                        let cnt = replies.len();
+                        let last_at = replies.last().map(|s| s.at);
+                        let preview = if let Some(last) = replies.iter().rev().find(|s| !s.person) {
+                            let text = last.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                            Some(ReplyPreview {
+                                thread_id: *tid,
+                                who: self.speaker(*tid, agent)?,
+                                text: text.chars().take(PREVIEW_CHARS).collect(),
+                                at: last.at,
+                            })
+                        } else {
+                            None
+                        };
+                        e.insert((cnt, last_at, preview)).clone()
+                    }
+                };
+                r.replies += cnt;
+                r.last_reply_at = r.last_reply_at.max(last_at);
+                if let Some(p) = preview {
+                    r.preview.push(p);
+                }
+            }
+            r.preview
+                .sort_by_key(|p| std::cmp::Reverse((p.at, p.thread_id)));
+            out.push(r);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn turn(s: &Store, t: i64, deltas: &[&str]) {
+        s.add_text_events(t, &deltas.iter().map(|d| d.to_string()).collect::<Vec<_>>())
+            .unwrap();
+        s.add_message(t, "agent", "exit", "{}").unwrap();
+    }
+
+    /// Mark as unread brings back exactly the newest message that is news (a streamed answer counts once), skips the
+    /// person's own words after it, and leaves a thread with nothing but the person's words at 0.
+    #[test]
+    fn mark_unread_brings_back_the_newest_news_and_nothing_of_the_persons_own() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("pricing", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "Draft three tiers")
+            .unwrap();
+        assert_eq!(
+            s.thread_mark_unread(t).unwrap().unread,
+            0,
+            "only the person's own words: nothing to mark"
+        );
+        turn(&s, t, &["Three ", "tiers."]);
+        turn(&s, t, &["Pricing ", "page ", "updated."]);
+        s.add_message(t, "user", "text", "Thanks").unwrap();
+        s.thread_mark_seen(t, None).unwrap();
+        let u = s.thread_mark_unread(t).unwrap();
+        assert_eq!(
+            u.unread, 1,
+            "the newest answer, streamed in three rows, is one unread message"
+        );
+        assert_eq!(
+            s.thread_unread(Some(&[t])).unwrap()[0].unread,
+            1,
+            "and the sidebar's count reads it"
+        );
+        assert_eq!(
+            s.thread_mark_seen(t, None).unwrap().unread,
+            0,
+            "Mark as read clears it again"
+        );
+        assert_eq!(s.thread_mark_unread(999).unwrap_err().code, "not_found");
+    }
+
+    /// Max's walkthrough, Nov 21 2026: a thread where he said "hi" and nothing answered wore an unread mark, because
+    /// the composer signs his words `me` and only unsigned ones were his.
+    #[test]
+    fn a_thread_holding_only_the_persons_own_words_is_not_unread() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("hi", "claude", None).unwrap();
+        s.add_message_by(t, "user", "text", "hi", Some("me"))
+            .unwrap();
+        assert_eq!(
+            s.thread_unread(Some(&[t])).unwrap()[0].unread,
+            0,
+            "his own words, signed me"
+        );
+        s.add_message_by(t, "user", "text", "Looks good", Some("kim"))
+            .unwrap();
+        assert_eq!(
+            s.thread_unread(Some(&[t])).unwrap()[0].unread,
+            1,
+            "another person's words are news"
+        );
+    }
+
+    #[test]
+    fn unread_counts_messages_not_rows_and_the_seen_mark_only_moves_forward() {
+        let mut s = Store::memory_db().unwrap();
+        let seen = Arc::new(Mutex::new(vec![]));
+        let to = seen.clone();
+        s.set_change_hook(move |c| to.lock().unwrap().push(c.clone()));
+        let t = s.create_thread("nova-pricing", "claude", None).unwrap();
+        let other = s.create_thread("launch-film", "claude", None).unwrap();
+        let mine = s
+            .add_message(t, "user", "text", "Draft three tiers")
+            .unwrap();
+        assert_eq!(
+            s.thread_unread(Some(&[t])).unwrap()[0].unread,
+            0,
+            "the person's own words"
+        );
+        turn(&s, t, &["Three ", "tiers, ", "free stays small."]);
+        assert_eq!(
+            s.thread_unread(Some(&[t])).unwrap()[0].unread,
+            1,
+            "one streamed answer"
+        );
+        turn(&s, t, &["Pricing page ", "updated."]);
+        s.add_message_by(t, "assistant", "text", "Copy reviewed.", Some("mate:ada"))
+            .unwrap();
+        s.add_message_by(t, "user", "text", "Looks good", Some("kim"))
+            .unwrap();
+        let all = s.thread_unread(None).unwrap();
+        assert_eq!(
+            all.iter()
+                .map(|u| (u.thread_id, u.unread))
+                .collect::<Vec<_>>(),
+            [(t, 4), (other, 0)]
+        );
+
+        let u = s.thread_mark_seen(t, None).unwrap();
+        assert_eq!(u.unread, 0);
+        let back = s.thread_mark_seen(t, Some(mine)).unwrap();
+        assert_eq!(
+            (back.unread, back.last_seen_id),
+            (0, u.last_seen_id),
+            "never moves back"
+        );
+        assert_eq!(
+            s.thread_mark_seen(other, Some(mine)).unwrap_err().code,
+            "invalid"
+        );
+        assert_eq!(s.thread_mark_seen(999, None).unwrap_err().code, "not_found");
+        turn(&s, t, &["Done."]);
+        assert_eq!(s.thread_unread(Some(&[t])).unwrap()[0].unread, 1);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                Change::Unread { thread_id: t },
+                Change::Unread { thread_id: t }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_counts_the_side_threads_its_turn_started() {
+        let s = Store::memory_db().unwrap();
+        let chat = s.create_thread("nova-pricing", "claude", None).unwrap();
+        s.add_message(chat, "user", "text", "@Researcher build the editor")
+            .unwrap();
+        let said = s.add_message(chat, "agent", "text", "On it.").unwrap();
+        let ada: crate::teammates::Teammate = serde_json::from_value(
+            serde_json::json!({ "id": "ada", "name": "Ada", "agent": "claude" }),
+        )
+        .unwrap();
+        let one = s
+            .create_thread("pricing-editor", "claude", Some(chat))
+            .unwrap();
+        s.add_message(one, "user", "text", "Build the editor")
+            .unwrap();
+        s.add_message(one, "agent", "teammate", &crate::teammates::marker(&ada))
+            .unwrap();
+        turn(&s, one, &["Editor saves ", "to the plans table."]);
+        turn(&s, one, &["3 files changed."]);
+        let two = s.create_thread("review", "claude", Some(chat)).unwrap();
+        s.add_message(two, "user", "text", "Review the copy")
+            .unwrap();
+        s.add_message(
+            two,
+            "agent",
+            "model",
+            r#"{"type":"model","model":"sonnet","label":"Sonnet 4.5"}"#,
+        )
+        .unwrap();
+        turn(&s, two, &["Copy reviewed. Two small fixes applied."]);
+        let next = s
+            .add_message(chat, "user", "text", "Now the email")
+            .unwrap();
+        let three = s.create_thread("email", "codex", Some(chat)).unwrap();
+        s.add_message(three, "user", "text", "Draft the email")
+            .unwrap();
+
+        let r = s.thread_replies_summary(&[said, next]).unwrap();
+        assert_eq!(
+            (r[0].thread_ids.as_slice(), r[0].replies),
+            ([one, two].as_slice(), 3)
+        );
+        assert_eq!(r[0].last_reply_at, Some(r[0].preview[0].at));
+        let who: Vec<(&str, &str)> = r[0]
+            .preview
+            .iter()
+            .map(|p| (p.who.as_str(), p.text.as_str()))
+            .collect();
+        assert_eq!(
+            who,
+            [
+                ("Sonnet 4.5", "Copy reviewed. Two small fixes applied."),
+                ("Ada", "3 files changed.")
+            ]
+        );
+        assert_eq!(
+            (r[1].thread_ids.as_slice(), r[1].replies, r[1].last_reply_at),
+            ([three].as_slice(), 0, None)
+        );
+        assert!(r[1].preview.is_empty());
+        assert_eq!(
+            s.thread_replies_summary(&[424242]).unwrap_err().code,
+            "not_found"
+        );
+    }
+
+    #[test]
+    fn threads_parent_index_backs_child_lookup_and_unread_skips_seen_threads() {
+        let s = Store::memory_db().unwrap();
+        let plan: String = s
+            .conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id FROM threads WHERE parent_id=?1",
+                [1i64],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(
+            plan.contains("threads_parent"),
+            "expected index seek on threads_parent, got: {plan}"
+        );
+        let parent = s.create_thread("parent", "claude", None).unwrap();
+        let empty = s.create_thread("empty", "claude", None).unwrap();
+        assert!(!s.has_child_threads(parent).unwrap());
+        let child = s.create_thread("side", "claude", Some(parent)).unwrap();
+        assert!(s.has_child_threads(parent).unwrap());
+        assert!(!s.has_child_threads(empty).unwrap());
+
+        turn(&s, parent, &["hello ", "world"]);
+        turn(&s, empty, &["seen message"]);
+        s.thread_mark_seen(empty, None).unwrap();
+        let all = s.thread_unread(None).unwrap();
+        assert_eq!(all.len(), 2, "side thread {child} excluded");
+        assert_eq!(
+            all.iter().find(|u| u.thread_id == parent).unwrap().unread,
+            1
+        );
+        assert_eq!(all.iter().find(|u| u.thread_id == empty).unwrap().unread, 0);
+    }
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Fake `claude -p --input-format stream-json --output-format stream-json` whose process ends mid-turn (ticket 985). For
+each user line it sends init (once) and one assistant text, then does what FAKE_END says:
+  exit  it exits 7 with no result line.
+  wait  it writes its pid to FAKE_PID_FILE and waits to be killed.
+  slow  it stays alive, silent for FAKE_HOLD seconds, then sends the result.
+FAKE_HOLDER (seconds): before ending, it starts a process of its own that inherits stdin, stdout and stderr and outlives it
+by that long, as a tool or MCP server the real CLI started does. The pipes then stay open after the CLI is gone.
+"""
+import json, os, subprocess, sys, time
+def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+end = os.environ.get("FAKE_END", "exit"); sid = "sess_dies"; n = 0
+for line in sys.stdin:
+    if not line.strip(): continue
+    if json.loads(line).get("type") != "user": continue
+    n += 1
+    if n == 1: out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake-sonnet"})
+    out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": "working"}]}})
+    if end == "slow":
+        time.sleep(float(os.environ.get("FAKE_HOLD", "0")))
+        out({"type": "result", "subtype": "success", "result": "ok", "session_id": sid,
+             "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}})
+        continue
+    if os.environ.get("FAKE_HOLDER"):
+        subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(float(sys.argv[1]))", os.environ["FAKE_HOLDER"]])
+    if end == "exit": sys.stdout.flush(); os._exit(7)
+    with open(os.environ["FAKE_PID_FILE"] + ".tmp", "w") as f: f.write(str(os.getpid()))
+    os.replace(os.environ["FAKE_PID_FILE"] + ".tmp", os.environ["FAKE_PID_FILE"])

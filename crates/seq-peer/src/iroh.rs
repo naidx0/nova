@@ -1,0 +1,1898 @@
+//! The iroh transport (feature `iroh`): two machines connect directly, even behind home routers, with nobody running
+//! a server.
+//!
+//! In plain words: each machine opens one QUIC endpoint whose key is its machine key, so the handshake itself proves
+//! which machine is on the other end. When both are behind routers, iroh punches a hole through them; a public relay
+//! (n0's, by default) is used only so the two can meet, and to carry the traffic when hole punching fails. Either way
+//! the traffic is QUIC encrypted between the two machines, and every frame inside is sealed again by [`crate::seal`]
+//! (iroh only moves ciphertext), so a relay sees neither words nor names.
+//!
+//! What a relay or a lookup service can see, exactly (default settings, `Relays::Public`):
+//! - n0's relays: this machine's IP address and machine key while it is online (it keeps one connection to its
+//!   nearest relay, and checks the latency of the others now and then), which other machine keys it exchanges packets
+//!   with through the relay, when, and how much, until a direct path takes over. Never what is inside.
+//! - Nobody else: no address lookup is published (`dns_discovery` off; when on, n0's DNS server and anyone who asks it
+//!   learn which relay this machine key uses), and nothing is announced on the LAN (`lan_discovery` off; when on,
+//!   everyone on the network sees this machine's key and addresses). Friends learn each other's addresses inside
+//!   sealed frames, and a code's holder from the code's maker.
+//! - Your DNS resolver: the relays' names. Only this computer's own resolver is asked (iroh's fallback to public
+//!   resolvers is turned off).
+//! - A machine connected directly learns the other's IP addresses (that is what direct means).
+//! - `Relays::Custom` uses only the team's own `iroh-relay`; `Relays::Off` uses none (the LAN, known addresses).
+//!
+//! Who may connect: only machine keys on the allow list (friends, teammates, people of hosted chats); a stranger's
+//! connection is closed right after the handshake, before a single frame, unless `accept_strangers`. Before any
+//! handshake work, a new direct address must prove it receives (a QUIC Retry) and may start at most
+//! `handshakes_per_ip` handshakes a minute (`handshakes_total` in all); over that it gets no answer.
+//!
+//! Port mapping (`port_mapping`, off by default): the home router is asked to forward the endpoint's port
+//! (NAT-PMP or PCP, [`crate::portmap`]), the mapped address joins this machine's direct addresses, and the mapping is
+//! deleted when the node is dropped (or its lease of 10 minutes runs out). docs/PEER-CHATS-PLAN.md section 10d. Codes get their
+//! own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
+//! holding the code and answers only through the app's [`crate::codes::CodeBook`].
+//!
+//! The endpoint lives on its own thread with a small tokio runtime; the app talks to it through bounded queues, so the
+//! [`Transport`] stays non-blocking. One machine can be in many chats over one endpoint: each chat (and the social
+//! frames of [`crate::social`]) is a **channel**, named inside the encrypted connection. A channel can be kept to some
+//! of the allowed machines ([`IrohNode::restrict`]): the `sync` channel that carries a person's memory between their
+//! own computers (seq-sync) takes frames only from the members of their device circle and sends only to them, though a
+//! friend or teammate is let in for chats.
+//!
+//! The machine key also signs seq-peer records, behind their own domain strings (`seq-peer/v1/...`), and iroh signs
+//! only TLS 1.3 handshakes (64 spaces and a context string first) and a relay's 16- or 32-byte challenges, so no
+//! signature made for one can be taken for the other.
+use crate::code::{Code, MAX_RELAY_HINT};
+use crate::codes::{RedeemReply, RedeemStep};
+use crate::id::{Identity, KeyId};
+use crate::portmap::{Gateway, MapState, Mapper};
+use crate::seal::MAX_SEALED_BYTES;
+use crate::transport::{
+    LinkEvent, LinkStatus, PeerAddr, Received, RelayHealth, Route, Rung, Transport, TransportError,
+    Wake,
+};
+use ::iroh::endpoint::{
+    presets, AfterHandshakeOutcome, Connection, ConnectionError, EndpointHooks, Incoming,
+    IncomingAddr, RecvStream, SendStream, Side, VarInt,
+};
+use ::iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The chat protocol between machines.
+pub const ALPN: &[u8] = b"seq-peer/1";
+/// A code's rendezvous.
+pub const JOIN_ALPN: &[u8] = b"seq-peer/join/1";
+const MAGIC: &[u8; 4] = b"SQP1";
+pub const MAX_CHANNEL: usize = 64;
+/// The largest frame on a connection: a sealed envelope and its channel's name.
+pub const MAX_WIRE_FRAME: usize = MAX_SEALED_BYTES + 1 + MAX_CHANNEL;
+/// The largest redeem step or reply.
+pub const MAX_REDEEM_FRAME: usize = 64 * 1024;
+/// Steps one rendezvous connection may carry, and connections a rendezvous serves at once.
+const MAX_STEPS: usize = 8;
+const MAX_JOINERS: usize = 8;
+const STEP_TIMEOUT: Duration = Duration::from_secs(30);
+const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
+/// The close code for a machine that is not on the allow list.
+const NOT_ALLOWED: u32 = 403;
+
+const ONLINE: u8 = 0;
+const CONNECTING: u8 = 1;
+const OFFLINE: u8 = 2;
+
+/// Which relays help machines meet (and carry traffic when hole punching fails).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Relays {
+    /// n0's public relays: works for friends anywhere with no setup. They see machine keys, IP addresses, and who
+    /// exchanges packets with whom through them; never contents.
+    Public,
+    /// The team's own `iroh-relay` servers (`https://...`).
+    Custom(Vec<String>),
+    /// No relay: the LAN and addresses already known only (and tests).
+    Off,
+}
+
+impl Relays {
+    /// The relay URLs, sorted: what a code's relay hint counts (hint `n` is the `n`-th, from 1; at most 7).
+    pub fn list(&self) -> Vec<String> {
+        let mut v: Vec<String> = match self {
+            Relays::Public => RelayMode::Default
+                .relay_map()
+                .urls::<Vec<RelayUrl>>()
+                .into_iter()
+                .map(|u| u.to_string())
+                .collect(),
+            // Spelled as iroh spells them, so a home relay matches its place in the list.
+            Relays::Custom(v) => v
+                .iter()
+                .filter_map(|u| u.parse::<RelayUrl>().ok())
+                .map(|u| u.to_string())
+                .collect(),
+            Relays::Off => vec![],
+        };
+        v.sort();
+        v.dedup();
+        v.truncate(MAX_RELAY_HINT as usize);
+        v
+    }
+
+    fn mode(&self) -> Result<RelayMode, String> {
+        match self {
+            Relays::Public => Ok(RelayMode::Default),
+            Relays::Off => Ok(RelayMode::Disabled),
+            Relays::Custom(urls) => {
+                let mut parsed = vec![];
+                for u in urls {
+                    if !u.starts_with("https://") {
+                        return Err(format!("a relay address starts with https:// ({u})"));
+                    }
+                    parsed.push(
+                        u.parse::<RelayUrl>()
+                            .map_err(|e| format!("not a relay address: {u}: {e}"))?,
+                    );
+                }
+                if parsed.is_empty() {
+                    return Err("a custom relay list needs at least one relay".into());
+                }
+                Ok(RelayMode::custom(parsed))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct IrohOptions {
+    pub relays: Relays,
+    /// Bind to this address only (tests: `127.0.0.1:0`). `None`: every interface, a random port.
+    pub bind: Option<SocketAddr>,
+    /// Find machines on the same network by mDNS (feature `iroh-mdns`). Off: it would tell everyone on the network
+    /// this machine's key and addresses.
+    pub lan_discovery: bool,
+    /// Publish this machine's relay to n0's DNS and look others up there. Off: friends exchange addresses sealed.
+    pub dns_discovery: bool,
+    /// Let machines not on the allow list connect (their frames still go through the sessions' checks). Off.
+    pub accept_strangers: bool,
+    /// Frames waiting in one channel before new ones are dropped (the sessions resend).
+    pub channel_queue: usize,
+    /// Frames waiting to go to one machine before `send` says `Full`.
+    pub peer_queue: usize,
+    pub redial_min: Duration,
+    pub redial_max: Duration,
+    /// How long one dial waits before the peer is called down. Tests set it short; the app keeps the network margin.
+    pub dial_timeout: Duration,
+    /// Ask the home router to forward the endpoint's port (NAT-PMP or PCP). Off: while a mapping lasts, anyone on the
+    /// internet can reach the endpoint's handshake (strangers are still closed right after it).
+    pub port_mapping: bool,
+    /// Bind no direct transport at all: the endpoint meets everyone on the relay and has no address to give out
+    /// (`bind` is then unused). For a check that the relay path carries everything (the app never sets it).
+    pub relay_only: bool,
+    /// Trust any TLS certificate a relay shows: only for tests on a local self-signed relay. The sealing above
+    /// iroh still protects the traffic; never set in the app.
+    #[cfg(feature = "insecure-relay-tls")]
+    pub relay_tls_skip_verify: bool,
+    /// Handshakes one address may start in a minute, and all addresses together, on a direct path.
+    pub handshakes_per_ip: u32,
+    pub handshakes_total: u32,
+}
+
+impl Default for IrohOptions {
+    fn default() -> IrohOptions {
+        IrohOptions {
+            relays: Relays::Public,
+            bind: None,
+            lan_discovery: false,
+            dns_discovery: false,
+            accept_strangers: false,
+            channel_queue: 4096,
+            peer_queue: 512,
+            redial_min: Duration::from_millis(250),
+            redial_max: Duration::from_secs(15),
+            dial_timeout: DIAL_TIMEOUT,
+            port_mapping: false,
+            relay_only: false,
+            #[cfg(feature = "insecure-relay-tls")]
+            relay_tls_skip_verify: false,
+            handshakes_per_ip: 20,
+            handshakes_total: 240,
+        }
+    }
+}
+
+const LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const LIMIT_TRACKED: usize = 4096;
+
+/// Handshakes started per address and in all, in one-minute windows.
+#[derive(Debug, Default)]
+struct HandshakeLimit {
+    per_ip: HashMap<IpAddr, (Instant, u32)>,
+    total: Option<(Instant, u32)>,
+}
+
+impl HandshakeLimit {
+    fn allow(&mut self, ip: IpAddr, now: Instant, per_ip: u32, total: u32) -> bool {
+        let t = self.total.get_or_insert((now, 0));
+        if now.duration_since(t.0) >= LIMIT_WINDOW {
+            *t = (now, 0);
+        }
+        if t.1 >= total {
+            return false;
+        }
+        if self.per_ip.len() >= LIMIT_TRACKED {
+            self.per_ip
+                .retain(|_, (at, _)| now.duration_since(*at) < LIMIT_WINDOW);
+            if self.per_ip.len() >= LIMIT_TRACKED {
+                return false;
+            }
+        }
+        let e = self.per_ip.entry(ip).or_insert((now, 0));
+        if now.duration_since(e.0) >= LIMIT_WINDOW {
+            *e = (now, 0);
+        }
+        if e.1 >= per_ip {
+            return false;
+        }
+        e.1 += 1;
+        t.1 += 1;
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IrohStats {
+    pub frames_in: u64,
+    pub frames_out: u64,
+    /// Frames for a channel nobody opened, or a channel whose queue was full.
+    pub dropped_in: u64,
+    /// Connections closed at the handshake: the machine is not on the allow list.
+    pub refused: u64,
+    /// Frames on a restricted channel from a machine that may not use it (dropped).
+    pub channel_refused: u64,
+    pub dials: u64,
+    pub dial_failures: u64,
+}
+
+/// One machine this node is connected to, for the app's status line.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PeerLink {
+    pub key: KeyId,
+    /// The path in use goes straight between the two machines (not through a relay).
+    pub direct: bool,
+    /// The nearest rung any of its connections is on; none until one has picked its path.
+    pub rung: Option<Rung>,
+    pub connections: usize,
+}
+
+struct ConnEntry {
+    id: u64,
+    conn: Connection,
+    tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    /// Who dialed: on a double connection both ends send on the one the lower key dialed.
+    dialer: KeyId,
+}
+
+struct Dialing {
+    busy: bool,
+    next: Instant,
+    backoff: Duration,
+}
+
+/// A step a joiner sent to one of this machine's codes. Answer it with the code book's reply.
+pub struct RedeemCall {
+    /// The rendezvous key of the code (`CodeBook::code_at`).
+    pub rendezvous: KeyId,
+    /// The machine key the joiner's connection proved.
+    pub from: KeyId,
+    pub step: RedeemStep,
+    reply: tokio::sync::oneshot::Sender<RedeemReply>,
+}
+
+impl RedeemCall {
+    pub fn answer(self, reply: RedeemReply) {
+        let _ = self.reply.send(reply);
+    }
+}
+
+/// A code's rendezvous while it is open. Closing it (or dropping it) closes the endpoint.
+pub struct CodeHandle {
+    key: KeyId,
+    addr: Arc<Mutex<Option<Result<PeerAddr, String>>>>,
+    cmd: tokio::sync::mpsc::UnboundedSender<Cmd>,
+}
+
+impl CodeHandle {
+    pub fn rendezvous(&self) -> KeyId {
+        self.key
+    }
+
+    /// Where the rendezvous waits, once it is bound (`Err` if it could not be opened).
+    pub fn addr(&self) -> Option<Result<PeerAddr, String>> {
+        lock(&self.addr).clone()
+    }
+}
+
+impl Drop for CodeHandle {
+    fn drop(&mut self) {
+        let _ = self.cmd.send(Cmd::CloseCode(self.key));
+    }
+}
+
+/// A step this machine sent to someone else's code; poll it from the app's loop.
+pub struct Redeeming {
+    rx: mpsc::Receiver<Result<RedeemReply, String>>,
+    done: Option<Result<RedeemReply, String>>,
+}
+
+impl Redeeming {
+    /// The answer, once it is there.
+    pub fn poll(&mut self) -> Option<&Result<RedeemReply, String>> {
+        if self.done.is_none() {
+            match self.rx.try_recv() {
+                Ok(r) => self.done = Some(r),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.done = Some(Err("the redeem was cancelled".into()))
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        self.done.as_ref()
+    }
+}
+
+enum Cmd {
+    Dial(KeyId),
+    DropPeer(KeyId),
+    OpenCode {
+        seed: [u8; 32],
+        key: KeyId,
+        relay: Option<String>,
+        addr: Arc<Mutex<Option<Result<PeerAddr, String>>>>,
+    },
+    CloseCode(KeyId),
+    Redeem {
+        rendezvous: KeyId,
+        hint: PeerAddr,
+        step: Vec<u8>,
+        reply: mpsc::Sender<Result<RedeemReply, String>>,
+    },
+    Shutdown,
+}
+
+struct Shared {
+    key: KeyId,
+    opts: IrohOptions,
+    status: AtomicU8,
+    last_error: Mutex<Option<String>>,
+    allowed: Mutex<HashSet<KeyId>>,
+    kept: Mutex<HashSet<KeyId>>,
+    addrs: Mutex<HashMap<KeyId, PeerAddr>>,
+    channels: Mutex<HashMap<String, mpsc::SyncSender<Received>>>,
+    /// Channels kept to some machines: their frames are taken only from these, and sent only to these.
+    restricted: Mutex<HashMap<String, HashSet<KeyId>>>,
+    conns: Mutex<HashMap<KeyId, Vec<ConnEntry>>>,
+    pending: Mutex<HashMap<KeyId, VecDeque<Vec<u8>>>>,
+    dialing: Mutex<HashMap<KeyId, Dialing>>,
+    my_addr: Mutex<Option<PeerAddr>>,
+    /// Every relay of this machine's list, as the endpoint's last check and its own connection say.
+    relay_seen: Mutex<Vec<RelayHealth>>,
+    redeems: Mutex<VecDeque<RedeemCall>>,
+    stats: Mutex<IrohStats>,
+    next_conn: AtomicU64,
+    limit: Mutex<HandshakeLimit>,
+    /// The router to ask for a mapping (taken when the endpoint is bound), and the mapping while it lasts.
+    gateway: Mutex<Option<Box<dyn Gateway>>>,
+    mapper: Mutex<Option<Mapper>>,
+    wake: Wake,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "iroh::Shared({})", self.key.short())
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn key_of(id: EndpointId) -> KeyId {
+    KeyId(*id.as_bytes())
+}
+
+fn endpoint_id(k: &KeyId) -> Result<EndpointId, String> {
+    EndpointId::from_bytes(&k.0).map_err(|e| format!("not an endpoint key: {e}"))
+}
+
+/// An iroh address from a machine key and what is known about where it is.
+fn endpoint_addr(k: &KeyId, a: Option<&PeerAddr>) -> Result<EndpointAddr, String> {
+    let mut addrs = std::collections::BTreeSet::new();
+    if let Some(a) = a {
+        if let Some(r) = a.relay.as_deref().and_then(|r| r.parse::<RelayUrl>().ok()) {
+            addrs.insert(TransportAddr::Relay(r));
+        }
+        for d in a.direct.iter().filter_map(|d| d.parse::<SocketAddr>().ok()) {
+            addrs.insert(TransportAddr::Ip(d));
+        }
+    }
+    Ok(EndpointAddr::from_parts(endpoint_id(k)?, addrs))
+}
+
+fn peer_addr(ep: &Endpoint) -> PeerAddr {
+    let a = ep.addr();
+    let mut direct: Vec<String> = a.ip_addrs().map(|s| s.to_string()).collect();
+    if direct.is_empty() {
+        direct = ep
+            .bound_sockets()
+            .into_iter()
+            .filter(|s| !s.ip().is_unspecified())
+            .map(|s| s.to_string())
+            .collect();
+    }
+    direct.truncate(crate::transport::MAX_DIRECT_ADDRS);
+    let relay = a.relay_urls().next().map(|u| u.to_string());
+    PeerAddr { relay, direct }
+}
+
+/// This machine's address: the endpoint's, with the router's mapping first while there is one. `relay_only`
+/// advertises none of it direct, so every dial meets on the relay.
+fn main_addr(ep: &Endpoint, shared: &Shared) -> PeerAddr {
+    let mut a = peer_addr(ep);
+    let mapped = lock(&shared.mapper)
+        .as_ref()
+        .and_then(|m| m.state().external);
+    if let Some(ext) = mapped.map(|e| e.to_string()) {
+        a.direct.retain(|d| *d != ext);
+        a.direct.insert(0, ext);
+        a.direct.truncate(crate::transport::MAX_DIRECT_ADDRS);
+    }
+    if shared.opts.relay_only {
+        a.direct.clear();
+    }
+    a
+}
+
+/// Before any handshake work on a direct path: an address that has not shown it receives gets a QUIC Retry (so a
+/// forged source address gets nothing more), and one over its limit gets no answer at all. A relayed connection passes
+/// (the relay is in between); every connection still meets the [`Gate`] after its handshake.
+fn admit(shared: &Shared, inc: Incoming) -> Option<Incoming> {
+    let IncomingAddr::Ip(addr) = inc.remote_addr() else {
+        return Some(inc);
+    };
+    if !inc.remote_addr_validated() {
+        let _ = inc.retry();
+        return None;
+    }
+    let ok = lock(&shared.limit).allow(
+        addr.ip(),
+        Instant::now(),
+        shared.opts.handshakes_per_ip,
+        shared.opts.handshakes_total,
+    );
+    if ok {
+        Some(inc)
+    } else {
+        lock(&shared.stats).refused += 1;
+        inc.ignore();
+        None
+    }
+}
+
+impl Shared {
+    fn fail(&self, why: impl Into<String>) {
+        *lock(&self.last_error) = Some(why.into());
+        self.wake.notify();
+    }
+
+    fn broadcast(&self, ev: LinkEvent) {
+        let chans = lock(&self.channels);
+        for tx in chans.values() {
+            let _ = tx.try_send(Received::Link(ev.clone()));
+        }
+        self.wake.notify();
+    }
+
+    /// Whether `k` may use the channel `name` (every allowed machine, unless it is restricted).
+    fn may_use(&self, name: &str, k: &KeyId) -> bool {
+        lock(&self.restricted)
+            .get(name)
+            .is_none_or(|keys| keys.contains(k))
+    }
+
+    fn may_connect(&self, k: &KeyId) -> bool {
+        self.opts.accept_strangers || lock(&self.allowed).contains(k)
+    }
+
+    fn connected(&self, k: &KeyId) -> bool {
+        lock(&self.conns).get(k).is_some_and(|v| !v.is_empty())
+    }
+
+    /// The connection both ends send on: the one the lower key dialed, else the newest.
+    fn writer(&self, k: &KeyId) -> Option<tokio::sync::mpsc::Sender<Vec<u8>>> {
+        let conns = lock(&self.conns);
+        let v = conns.get(k)?;
+        let low = (*k).min(self.key);
+        v.iter()
+            .find(|c| c.dialer == low)
+            .or_else(|| v.last())
+            .map(|c| c.tx.clone())
+    }
+
+    fn dialable(&self, k: &KeyId) -> bool {
+        *k != self.key
+            && self.status.load(Ordering::SeqCst) == ONLINE
+            && (lock(&self.addrs).contains_key(k)
+                || self.opts.dns_discovery
+                || self.opts.lan_discovery)
+    }
+
+    fn register(&self, k: KeyId, entry: ConnEntry) {
+        let first = {
+            let mut conns = lock(&self.conns);
+            let v = conns.entry(k).or_default();
+            v.push(entry);
+            v.len() == 1
+        };
+        if first {
+            self.broadcast(LinkEvent::PeerUp(k));
+        }
+        let waiting: Vec<Vec<u8>> = lock(&self.pending)
+            .remove(&k)
+            .map(Vec::from)
+            .unwrap_or_default();
+        if let Some(tx) = self.writer(&k) {
+            for f in waiting {
+                let _ = tx.try_send(f);
+            }
+        }
+        if let Some(d) = lock(&self.dialing).get_mut(&k) {
+            d.backoff = self.opts.redial_min;
+        }
+    }
+
+    fn unregister(&self, k: KeyId, id: u64) {
+        let last = {
+            let mut conns = lock(&self.conns);
+            let Some(v) = conns.get_mut(&k) else {
+                return;
+            };
+            v.retain(|c| c.id != id);
+            let empty = v.is_empty();
+            if empty {
+                conns.remove(&k);
+            }
+            empty
+        };
+        if last {
+            self.broadcast(LinkEvent::PeerDown(k));
+        }
+    }
+
+    fn deliver(&self, from: KeyId, frame: &[u8]) {
+        let Some((&n, rest)) = frame.split_first() else {
+            return;
+        };
+        let n = n as usize;
+        if n == 0 || n > MAX_CHANNEL || rest.len() < n {
+            lock(&self.stats).dropped_in += 1;
+            return;
+        }
+        let Ok(name) = std::str::from_utf8(&rest[..n]) else {
+            lock(&self.stats).dropped_in += 1;
+            return;
+        };
+        if !self.may_use(name, &from) {
+            lock(&self.stats).channel_refused += 1;
+            return;
+        }
+        let ok = lock(&self.channels).get(name).is_some_and(|tx| {
+            tx.try_send(Received::Frame {
+                from,
+                bytes: rest[n..].to_vec(),
+            })
+            .is_ok()
+        });
+        let mut st = lock(&self.stats);
+        if ok {
+            st.frames_in += 1;
+            self.wake.notify();
+        } else {
+            st.dropped_in += 1;
+        }
+    }
+
+    fn send_to(
+        &self,
+        k: KeyId,
+        frame: Vec<u8>,
+        cmd: &tokio::sync::mpsc::UnboundedSender<Cmd>,
+    ) -> Result<(), TransportError> {
+        if self.status.load(Ordering::SeqCst) != ONLINE {
+            return Err(TransportError::Offline);
+        }
+        if let Some(tx) = self.writer(&k) {
+            return match tx.try_send(frame) {
+                Ok(()) => {
+                    lock(&self.stats).frames_out += 1;
+                    Ok(())
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Err(TransportError::Full),
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                    Err(TransportError::Offline)
+                }
+            };
+        }
+        if !self.dialable(&k) {
+            return Err(TransportError::Offline);
+        }
+        {
+            let mut p = lock(&self.pending);
+            let q = p.entry(k).or_default();
+            if q.len() >= self.opts.peer_queue {
+                return Err(TransportError::Full);
+            }
+            q.push_back(frame);
+        }
+        let _ = cmd.send(Cmd::Dial(k));
+        Ok(())
+    }
+}
+
+/// This machine's iroh endpoint. Opens at once and binds in the background; dropping it closes everything.
+pub struct IrohNode {
+    shared: Arc<Shared>,
+    cmd: tokio::sync::mpsc::UnboundedSender<Cmd>,
+}
+
+/// One chat (or the social frames) over the node: a [`Transport`]. Wrap it in [`crate::seal::Sealed`].
+pub struct IrohChannel {
+    name: String,
+    shared: Arc<Shared>,
+    cmd: tokio::sync::mpsc::UnboundedSender<Cmd>,
+    inbox: mpsc::Receiver<Received>,
+}
+
+impl IrohNode {
+    /// Start this machine's endpoint, keyed by its machine key. Refuses at once what can never work (a custom relay
+    /// that is not `https://`, LAN discovery without the `iroh-mdns` feature). With `port_mapping`, the home router is
+    /// found and asked once the endpoint is bound.
+    pub fn start(id: &Identity, opts: IrohOptions) -> Result<IrohNode, String> {
+        let gw: Option<Box<dyn Gateway>> = opts
+            .port_mapping
+            .then(|| Box::new(crate::portmap::HomeRouter::default()) as Box<dyn Gateway>);
+        IrohNode::start_with_gateway(id, opts, gw)
+    }
+
+    /// [`IrohNode::start`] with the router to ask for a mapping given (tests: a fake one; no test asks a real router).
+    pub fn start_with_gateway(
+        id: &Identity,
+        opts: IrohOptions,
+        gateway: Option<Box<dyn Gateway>>,
+    ) -> Result<IrohNode, String> {
+        opts.relays.mode()?;
+        if opts.lan_discovery && !cfg!(feature = "iroh-mdns") {
+            return Err("LAN discovery needs the iroh-mdns feature, which is not built in".into());
+        }
+        let shared = Arc::new(Shared {
+            key: id.key(),
+            opts,
+            status: AtomicU8::new(CONNECTING),
+            last_error: Mutex::new(None),
+            allowed: Mutex::new(HashSet::new()),
+            kept: Mutex::new(HashSet::new()),
+            addrs: Mutex::new(HashMap::new()),
+            channels: Mutex::new(HashMap::new()),
+            restricted: Mutex::new(HashMap::new()),
+            conns: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
+            dialing: Mutex::new(HashMap::new()),
+            my_addr: Mutex::new(None),
+            relay_seen: Mutex::new(vec![]),
+            redeems: Mutex::new(VecDeque::new()),
+            stats: Mutex::new(IrohStats::default()),
+            next_conn: AtomicU64::new(1),
+            limit: Mutex::new(HandshakeLimit::default()),
+            gateway: Mutex::new(gateway),
+            mapper: Mutex::new(None),
+            wake: Wake::new(),
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut seed = id.secret_seed();
+        let secret = SecretKey::from_bytes(&seed);
+        seed.fill(0);
+        let sh = shared.clone();
+        std::thread::Builder::new()
+            .name("seq-peer-iroh".into())
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    sh.fail("no async runtime");
+                    sh.status.store(OFFLINE, Ordering::SeqCst);
+                    return;
+                };
+                rt.block_on(run(secret, sh, rx));
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(IrohNode { shared, cmd: tx })
+    }
+
+    /// A shared notification for channel frames, link events, endpoint status and rendezvous calls.
+    pub fn wake(&self) -> Wake {
+        self.shared.wake.clone()
+    }
+
+    pub fn key(&self) -> KeyId {
+        self.shared.key
+    }
+
+    pub fn status(&self) -> LinkStatus {
+        match self.shared.status.load(Ordering::SeqCst) {
+            ONLINE => LinkStatus::Online,
+            CONNECTING => LinkStatus::Connecting,
+            _ => LinkStatus::Offline,
+        }
+    }
+
+    /// Why the last thing failed (binding, a dial, a refused connection), if it did.
+    pub fn last_error(&self) -> Option<String> {
+        lock(&self.shared.last_error).clone()
+    }
+
+    pub fn stats(&self) -> IrohStats {
+        *lock(&self.shared.stats)
+    }
+
+    /// Where this machine can be reached now (its relay and direct addresses), to share sealed with friends.
+    pub fn addr(&self) -> Option<PeerAddr> {
+        lock(&self.shared.my_addr).clone()
+    }
+
+    /// Every relay of this machine's list and how it is doing (none listed with relays off).
+    pub fn relays(&self) -> Vec<RelayHealth> {
+        lock(&self.shared.relay_seen).clone()
+    }
+
+    /// The router's mapping: the external address while there is one, and why the last request failed. `None` when
+    /// port mapping is off (or the endpoint is not bound yet).
+    pub fn mapping(&self) -> Option<MapState> {
+        lock(&self.shared.mapper).as_ref().map(|m| m.state())
+    }
+
+    /// The relay hint for a code made here: this machine's relay's place in the relay list (1..=7), 0 for none.
+    pub fn relay_hint(&self) -> u8 {
+        let mine = self.addr().and_then(|a| a.relay);
+        let list = self.shared.opts.relays.list();
+        mine.and_then(|m| list.iter().position(|u| *u == m))
+            .map_or(0, |i| i as u8 + 1)
+    }
+
+    /// Let this machine connect (a friend, a teammate, a person of a chat hosted here).
+    pub fn allow(&self, k: KeyId) {
+        lock(&self.shared.allowed).insert(k);
+    }
+
+    /// No longer: its connections are closed now.
+    pub fn forbid(&self, k: &KeyId) {
+        lock(&self.shared.allowed).remove(k);
+        lock(&self.shared.kept).remove(k);
+        let _ = self.cmd.send(Cmd::DropPeer(*k));
+    }
+
+    pub fn is_allowed(&self, k: &KeyId) -> bool {
+        lock(&self.shared.allowed).contains(k)
+    }
+
+    /// Where `k` was last known to be (from a code, a friend's sealed frame, an invitation).
+    pub fn add_addr(&self, k: KeyId, a: PeerAddr) {
+        if a.valid() {
+            lock(&self.shared.addrs).insert(k, a);
+        }
+    }
+
+    /// Keep a connection to `k` (a chat's host): dial now and again after every drop, with backoff.
+    pub fn keep(&self, k: KeyId) {
+        lock(&self.shared.kept).insert(k);
+        let _ = self.cmd.send(Cmd::Dial(k));
+    }
+
+    pub fn unkeep(&self, k: &KeyId) {
+        lock(&self.shared.kept).remove(k);
+    }
+
+    pub fn connected(&self, k: &KeyId) -> bool {
+        self.shared.connected(k)
+    }
+
+    /// The machines connected now, and whether each connection is direct or goes through a relay.
+    pub fn peers(&self) -> Vec<PeerLink> {
+        let relays = &self.shared.opts.relays;
+        let own = (matches!(relays, Relays::Custom(_)).then(|| relays.list())).unwrap_or_default();
+        let rung = |c: &ConnEntry| {
+            let paths = c.conn.paths();
+            let at = paths.iter().find(|p| p.is_selected())?;
+            Some(match at.remote_addr() {
+                TransportAddr::Ip(a) => Rung::of(Some(a.ip()), false),
+                TransportAddr::Relay(u) => Rung::of(None, own.contains(&u.to_string())),
+                _ => Rung::Relay,
+            })
+        };
+        let conns = lock(&self.shared.conns);
+        let mut v: Vec<PeerLink> = conns
+            .iter()
+            .map(|(k, cs)| {
+                let rung = cs.iter().filter_map(rung).min();
+                PeerLink {
+                    key: *k,
+                    direct: rung.is_some_and(Rung::direct),
+                    rung,
+                    connections: cs.len(),
+                }
+            })
+            .collect();
+        v.sort_by_key(|p| p.key);
+        v
+    }
+
+    /// Close the connections to `k` now (both ends hear `PeerDown`; a kept peer is dialed again).
+    pub fn drop_peer(&self, k: &KeyId) {
+        let _ = self.cmd.send(Cmd::DropPeer(*k));
+    }
+
+    /// Keep the channel `name` to `keys`: frames from any other machine are dropped on arrival (counted in
+    /// `channel_refused`) and sending to one is refused, though it stays connected for other channels. Called again, the
+    /// set is replaced (a device circle that changed).
+    pub fn restrict(&self, name: &str, keys: impl IntoIterator<Item = KeyId>) {
+        lock(&self.shared.restricted).insert(name.into(), keys.into_iter().collect());
+    }
+
+    /// A channel for one chat (its id) or `"social"`. Opening a name again replaces the old channel.
+    pub fn channel(&self, name: &str) -> Result<IrohChannel, String> {
+        if name.is_empty() || name.len() > MAX_CHANNEL {
+            return Err("a channel name has 1 to 64 bytes".into());
+        }
+        let (tx, rx) = mpsc::sync_channel(self.shared.opts.channel_queue.max(1));
+        if self.shared.status.load(Ordering::SeqCst) == ONLINE {
+            let _ = tx.try_send(Received::Link(LinkEvent::Up));
+            let up: Vec<KeyId> = lock(&self.shared.conns).keys().copied().collect();
+            for k in up {
+                let _ = tx.try_send(Received::Link(LinkEvent::PeerUp(k)));
+            }
+        }
+        lock(&self.shared.channels).insert(name.into(), tx);
+        Ok(IrohChannel {
+            name: name.into(),
+            shared: self.shared.clone(),
+            cmd: self.cmd.clone(),
+            inbox: rx,
+        })
+    }
+
+    /// Open a code's rendezvous: a throwaway endpoint keyed from the code, on the code's hinted relay (or none).
+    pub fn open_code(&self, code: &Code) -> CodeHandle {
+        let relay = match code.relay_hint() {
+            0 => None,
+            n => self.shared.opts.relays.list().get(n as usize - 1).cloned(),
+        };
+        let addr = Arc::new(Mutex::new(None));
+        let key = code.rendezvous_key();
+        let _ = self.cmd.send(Cmd::OpenCode {
+            seed: code.rendezvous_seed(),
+            key,
+            relay,
+            addr: addr.clone(),
+        });
+        CodeHandle {
+            key,
+            addr,
+            cmd: self.cmd.clone(),
+        }
+    }
+
+    /// The next step a joiner sent to one of this machine's codes.
+    pub fn next_redeem(&self) -> Option<RedeemCall> {
+        lock(&self.shared.redeems).pop_front()
+    }
+
+    /// Send one step to someone else's code. `hint` adds what is known about where its rendezvous waits (tests:
+    /// its direct address); the code's own relay hint is always used.
+    pub fn redeem(&self, code: &Code, hint: Option<PeerAddr>, step: &RedeemStep) -> Redeeming {
+        let (tx, rx) = mpsc::channel();
+        let mut hint = hint.unwrap_or_default();
+        if hint.relay.is_none() && code.relay_hint() > 0 {
+            hint.relay = self
+                .shared
+                .opts
+                .relays
+                .list()
+                .get(code.relay_hint() as usize - 1)
+                .cloned();
+        }
+        match crate::json_to_vec(step) {
+            Ok(step) => {
+                let _ = self.cmd.send(Cmd::Redeem {
+                    rendezvous: code.rendezvous_key(),
+                    hint,
+                    step,
+                    reply: tx,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(Err(e.to_string()));
+            }
+        }
+        Redeeming { rx, done: None }
+    }
+}
+
+impl Drop for IrohNode {
+    fn drop(&mut self) {
+        // The router's mapping goes first (waiting for the router at most portmap::STOP_WAIT), then the endpoint.
+        let mapper = lock(&self.shared.mapper).take();
+        drop(mapper);
+        let _ = self.cmd.send(Cmd::Shutdown);
+    }
+}
+
+fn encode(channel: &str, payload: &[u8]) -> Vec<u8> {
+    let mut f = Vec::with_capacity(1 + channel.len() + payload.len());
+    f.push(channel.len() as u8);
+    f.extend_from_slice(channel.as_bytes());
+    f.extend_from_slice(payload);
+    f
+}
+
+impl Transport for IrohChannel {
+    fn local(&self) -> KeyId {
+        self.shared.key
+    }
+
+    fn send(&mut self, to: &Route, bytes: Vec<u8>) -> Result<(), TransportError> {
+        if bytes.len() > MAX_SEALED_BYTES {
+            return Err(TransportError::TooLarge);
+        }
+        let frame = encode(&self.name, &bytes);
+        match to {
+            Route::Peer(k) if !self.shared.may_use(&self.name, k) => Err(TransportError::Closed),
+            Route::Peer(k) => self.shared.send_to(*k, frame, &self.cmd),
+            Route::Room => {
+                let peers: Vec<KeyId> = lock(&self.shared.conns)
+                    .keys()
+                    .copied()
+                    .filter(|k| self.shared.may_use(&self.name, k))
+                    .collect();
+                let mut r = Err(TransportError::Offline);
+                for k in peers {
+                    if self.shared.send_to(k, frame.clone(), &self.cmd).is_ok() {
+                        r = Ok(());
+                    }
+                }
+                r
+            }
+        }
+    }
+
+    fn try_recv(&mut self) -> Option<Received> {
+        self.inbox.try_recv().ok()
+    }
+
+    fn status(&self) -> LinkStatus {
+        match self.shared.status.load(Ordering::SeqCst) {
+            ONLINE => LinkStatus::Online,
+            CONNECTING => LinkStatus::Connecting,
+            _ => LinkStatus::Offline,
+        }
+    }
+
+    fn wake(&self) -> Option<Wake> {
+        Some(self.shared.wake.clone())
+    }
+}
+
+/// Closes a machine's connection right after the handshake unless it is allowed (incoming, main protocol only).
+#[derive(Debug)]
+struct Gate {
+    shared: Arc<Shared>,
+}
+
+impl EndpointHooks for Gate {
+    fn after_handshake<'a>(
+        &'a self,
+        conn: &'a Connection,
+    ) -> impl std::future::Future<Output = AfterHandshakeOutcome> + Send + 'a {
+        let incoming = conn.side() == Side::Server;
+        let ok =
+            !incoming || conn.alpn() != ALPN || self.shared.may_connect(&key_of(conn.remote_id()));
+        if !ok {
+            lock(&self.shared.stats).refused += 1;
+        }
+        async move {
+            if ok {
+                AfterHandshakeOutcome::accept()
+            } else {
+                AfterHandshakeOutcome::Reject {
+                    error_code: VarInt::from_u32(NOT_ALLOWED),
+                    reason: b"not allowed".to_vec(),
+                }
+            }
+        }
+    }
+}
+
+async fn read_frame(r: &mut RecvStream, max: usize) -> Option<Vec<u8>> {
+    let mut len = [0u8; 4];
+    r.read_exact(&mut len).await.ok()?;
+    let n = u32::from_be_bytes(len) as usize;
+    if n == 0 || n > max {
+        return None;
+    }
+    let mut buf = vec![0u8; n];
+    r.read_exact(&mut buf).await.ok()?;
+    Some(buf)
+}
+
+async fn write_frame(w: &mut SendStream, b: &[u8]) -> bool {
+    w.write_all(&(b.len() as u32).to_be_bytes()).await.is_ok() && w.write_all(b).await.is_ok()
+}
+
+fn close_reason(e: &ConnectionError) -> String {
+    match e {
+        ConnectionError::ApplicationClosed(c) if c.error_code == VarInt::from_u32(NOT_ALLOWED) => {
+            "the other machine does not let this one in".into()
+        }
+        e => format!("the connection closed: {e}"),
+    }
+}
+
+/// `relay_tls_skip_verify` accepts every relay certificate (a local dev relay's self-signed one). iroh keeps its own
+/// `insecure_skip_verify` behind test-only features, so the same no-verify is spelled out here through the public
+/// custom-verifier hook.
+#[cfg(feature = "insecure-relay-tls")]
+mod no_verify {
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::crypto::CryptoProvider;
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use rustls::{DigitallySignedStruct, Error, SignatureScheme};
+    use std::io;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct NoVerify(Arc<CryptoProvider>);
+
+    impl ServerCertVerifier for NoVerify {
+        fn verify_server_cert(
+            &self,
+            _end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
+            _server_name: &ServerName<'_>,
+            _ocsp_response: &[u8],
+            _now: UnixTime,
+        ) -> Result<ServerCertVerified, Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    pub fn config() -> ::iroh::tls::CaTlsConfig {
+        ::iroh::tls::CaTlsConfig::custom_server_cert_verifier(Arc::new(
+            |provider| -> io::Result<_> { Ok(Arc::new(NoVerify(provider))) },
+        ))
+    }
+}
+
+/// This computer's own DNS only. iroh would otherwise ask Cloudflare, Google and Quad9 when the system's resolver
+/// does not answer; that would tell them which relays this machine looks for.
+fn system_dns() -> ::iroh::dns::DnsResolver {
+    ::iroh::dns::DnsResolver::builder()
+        .with_system_defaults()
+        .disable_fallback()
+        .build()
+}
+
+async fn bind_main(secret: SecretKey, shared: &Arc<Shared>) -> Result<Endpoint, String> {
+    let opts = &shared.opts;
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(secret)
+        .alpns(vec![ALPN.to_vec()])
+        .dns_resolver(system_dns())
+        .relay_mode(opts.relays.mode()?)
+        .hooks(Gate {
+            shared: shared.clone(),
+        });
+    #[cfg(feature = "insecure-relay-tls")]
+    if opts.relay_tls_skip_verify {
+        b = b.ca_tls_config(no_verify::config());
+    }
+    if opts.relay_only {
+        b = b.clear_ip_transports();
+    } else if let Some(a) = opts.bind {
+        b = b
+            .clear_ip_transports()
+            .bind_addr(a)
+            .map_err(|e| format!("cannot bind {a}: {e}"))?;
+    }
+    if opts.dns_discovery {
+        b = b
+            .address_lookup(::iroh::address_lookup::PkarrPublisher::n0_dns())
+            .address_lookup(::iroh::address_lookup::DnsAddressLookup::n0_dns());
+    }
+    #[cfg(feature = "iroh-mdns")]
+    if opts.lan_discovery {
+        b = b.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
+    }
+    b.bind()
+        .await
+        .map_err(|e| format!("cannot open the iroh endpoint: {e}"))
+}
+
+async fn bind_rendezvous(
+    seed: [u8; 32],
+    relay: Option<String>,
+    opts: &IrohOptions,
+) -> Result<Endpoint, String> {
+    let mode = match relay {
+        Some(r) => RelayMode::custom([r
+            .parse::<RelayUrl>()
+            .map_err(|e| format!("not a relay address: {e}"))?]),
+        None => RelayMode::Disabled,
+    };
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&seed))
+        .alpns(vec![JOIN_ALPN.to_vec()])
+        .dns_resolver(system_dns())
+        .relay_mode(mode);
+    #[cfg(feature = "insecure-relay-tls")]
+    if opts.relay_tls_skip_verify {
+        b = b.ca_tls_config(no_verify::config());
+    }
+    if opts.relay_only {
+        b = b.clear_ip_transports();
+    } else if let Some(a) = opts.bind {
+        let a = SocketAddr::new(a.ip(), 0);
+        b = b
+            .clear_ip_transports()
+            .bind_addr(a)
+            .map_err(|e| format!("cannot bind {a}: {e}"))?;
+    }
+    #[cfg(feature = "iroh-mdns")]
+    if opts.lan_discovery {
+        b = b.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
+    }
+    b.bind()
+        .await
+        .map_err(|e| format!("cannot open the code's rendezvous: {e}"))
+}
+
+/// One connection on the main protocol, after the handshake: the stream setup, then frames both ways.
+async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
+    let k = key_of(conn.remote_id());
+    let setup = async {
+        if dialed_by_me {
+            let (mut s, mut r) = conn.open_bi().await.ok()?;
+            s.write_all(MAGIC).await.ok()?;
+            let mut m = [0u8; 4];
+            r.read_exact(&mut m).await.ok()?;
+            (&m == MAGIC).then_some((s, r))
+        } else {
+            let (mut s, mut r) = conn.accept_bi().await.ok()?;
+            let mut m = [0u8; 4];
+            r.read_exact(&mut m).await.ok()?;
+            if &m != MAGIC {
+                return None;
+            }
+            s.write_all(MAGIC).await.ok()?;
+            Some((s, r))
+        }
+    };
+    let streams = tokio::time::timeout(SETUP_TIMEOUT, setup)
+        .await
+        .ok()
+        .flatten();
+    let Some((mut send, mut recv)) = streams else {
+        if let Some(e) = conn.close_reason() {
+            shared.fail(close_reason(&e));
+        }
+        conn.close(VarInt::from_u32(0), b"setup");
+        return;
+    };
+    let id = shared.next_conn.fetch_add(1, Ordering::SeqCst);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(shared.opts.peer_queue.max(1));
+    let dialer = if dialed_by_me { shared.key } else { k };
+    shared.register(
+        k,
+        ConnEntry {
+            id,
+            conn: conn.clone(),
+            tx,
+            dialer,
+        },
+    );
+    let writer = async {
+        while let Some(f) = rx.recv().await {
+            if !write_frame(&mut send, &f).await {
+                break;
+            }
+        }
+    };
+    let sh = shared.clone();
+    let reader = async move {
+        while let Some(f) = read_frame(&mut recv, MAX_WIRE_FRAME).await {
+            sh.deliver(k, &f);
+        }
+    };
+    tokio::select! {
+        _ = writer => {}
+        _ = reader => {}
+        e = conn.closed() => shared.fail(close_reason(&e)),
+    }
+    conn.close(VarInt::from_u32(0), b"bye");
+    shared.unregister(k, id);
+}
+
+fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
+    if k == shared.key || shared.connected(&k) {
+        return;
+    }
+    {
+        let mut d = lock(&shared.dialing);
+        let e = d.entry(k).or_insert(Dialing {
+            busy: false,
+            next: Instant::now(),
+            backoff: shared.opts.redial_min,
+        });
+        if e.busy {
+            return;
+        }
+        e.busy = true;
+    }
+    lock(&shared.stats).dials += 1;
+    let addr = endpoint_addr(&k, lock(&shared.addrs).get(&k));
+    let (ep, sh) = (ep.clone(), shared.clone());
+    tokio::spawn(async move {
+        let result = match addr {
+            Ok(a) => match tokio::time::timeout(sh.opts.dial_timeout, ep.connect(a, ALPN)).await {
+                Ok(Ok(conn)) => Ok(conn),
+                Ok(Err(e)) => Err(format!("cannot reach {}: {e}", k.short())),
+                Err(_) => Err(format!("{} did not answer", k.short())),
+            },
+            Err(e) => Err(e),
+        };
+        let ok = result.is_ok();
+        match result {
+            Ok(conn) => {
+                if let Some(d) = lock(&sh.dialing).get_mut(&k) {
+                    d.busy = false;
+                }
+                run_conn(conn, true, sh.clone()).await;
+            }
+            Err(e) => {
+                sh.fail(e);
+                lock(&sh.stats).dial_failures += 1;
+                // Frames a session handed over for `k` never left: say so now (system design slice 6, "offline said
+                // at once"), so its outbox stops counting them as sent and the chat shows the friend offline, instead
+                // of each resend queueing behind another dial. A background redial with nothing waiting says nothing.
+                let dropped = lock(&sh.pending).remove(&k).is_some_and(|q| !q.is_empty());
+                if dropped && !sh.connected(&k) {
+                    sh.broadcast(LinkEvent::PeerDown(k));
+                }
+            }
+        }
+        let mut d = lock(&sh.dialing);
+        if let Some(e) = d.get_mut(&k) {
+            e.busy = false;
+            if !ok {
+                e.next = Instant::now() + e.backoff;
+                e.backoff = (e.backoff * 2).min(sh.opts.redial_max);
+            } else {
+                e.next = Instant::now() + sh.opts.redial_min;
+            }
+        }
+    });
+}
+
+/// Serve one joiner at a code's rendezvous: up to 8 steps, each answered by the app's code book.
+async fn serve_join(conn: Connection, rendezvous: KeyId, shared: Arc<Shared>) {
+    let from = key_of(conn.remote_id());
+    let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(STEP_TIMEOUT, conn.accept_bi()).await
+    else {
+        return;
+    };
+    for _ in 0..MAX_STEPS {
+        let Ok(Some(bytes)) =
+            tokio::time::timeout(STEP_TIMEOUT, read_frame(&mut recv, MAX_REDEEM_FRAME)).await
+        else {
+            break;
+        };
+        let Ok(step) = crate::json_from_slice::<RedeemStep>(&bytes) else {
+            break;
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        {
+            let mut q = lock(&shared.redeems);
+            if q.len() >= 64 {
+                break;
+            }
+            q.push_back(RedeemCall {
+                rendezvous,
+                from,
+                step,
+                reply: tx,
+            });
+        }
+        shared.wake.notify();
+        let Ok(Ok(reply)) = tokio::time::timeout(STEP_TIMEOUT, rx).await else {
+            break;
+        };
+        let Ok(b) = crate::json_to_vec(&reply) else {
+            break;
+        };
+        if !write_frame(&mut send, &b).await {
+            break;
+        }
+    }
+    let _ = send.finish();
+    let _ = tokio::time::timeout(Duration::from_secs(5), conn.closed()).await;
+}
+
+async fn redeem_once(
+    ep: Endpoint,
+    rendezvous: KeyId,
+    hint: PeerAddr,
+    step: Vec<u8>,
+) -> Result<RedeemReply, String> {
+    let addr = endpoint_addr(&rendezvous, Some(&hint))?;
+    let conn = tokio::time::timeout(DIAL_TIMEOUT, ep.connect(addr, JOIN_ALPN))
+        .await
+        .map_err(|_| "nobody answered at this code: check it, or ask for a new one".to_string())?
+        .map_err(|e| format!("cannot reach this code's maker: {e}"))?;
+    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+    if !write_frame(&mut send, &step).await {
+        return Err("the code's maker closed the connection".into());
+    }
+    let reply = tokio::time::timeout(STEP_TIMEOUT, read_frame(&mut recv, MAX_REDEEM_FRAME))
+        .await
+        .map_err(|_| "the code's maker did not answer".to_string())?
+        .ok_or_else(|| "the code's maker closed the connection".to_string())?;
+    let _ = send.finish();
+    conn.close(VarInt::from_u32(0), b"done");
+    crate::json_from_slice(&reply).map_err(|e| format!("a reply that does not parse: {e}"))
+}
+
+async fn run(
+    secret: SecretKey,
+    shared: Arc<Shared>,
+    mut cmds: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
+) {
+    let ep = match bind_main(secret, &shared).await {
+        Ok(ep) => ep,
+        Err(e) => {
+            shared.fail(e);
+            shared.status.store(OFFLINE, Ordering::SeqCst);
+            return;
+        }
+    };
+    if shared.opts.port_mapping {
+        start_mapping(&ep, &shared);
+    }
+    *lock(&shared.my_addr) = Some(main_addr(&ep, &shared));
+    shared.status.store(ONLINE, Ordering::SeqCst);
+    shared.broadcast(LinkEvent::Up);
+    let mut codes: HashMap<KeyId, (Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
+    // Redial and address changes are checked once a second: 4 wakeups a second at idle bought nothing (audit 2026-11-18).
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let (mut home_w, mut report_w) = (ep.home_relay_status(), ep.net_report());
+    let (listed, mut unread) = (shared.opts.relays.list(), true);
+    loop {
+        tokio::select! {
+            inc = ep.accept() => {
+                let Some(inc) = inc else { break };
+                let Some(inc) = admit(&shared, inc) else { continue };
+                let sh = shared.clone();
+                tokio::spawn(async move {
+                    if let Ok(conn) = inc.await {
+                        run_conn(conn, false, sh).await;
+                    }
+                });
+            }
+            c = cmds.recv() => match c {
+                None | Some(Cmd::Shutdown) => break,
+                Some(Cmd::Dial(k)) => {
+                    if shared.dialable(&k) {
+                        start_dial(&ep, &shared, k);
+                    }
+                }
+                Some(Cmd::DropPeer(k)) => close_all(&shared, Some(k)),
+                Some(Cmd::OpenCode { seed, key, relay, addr }) => {
+                    if codes.len() >= crate::codes::MAX_OPEN_CODES || codes.contains_key(&key) {
+                        *lock(&addr) = Some(Err("too many codes open".into()));
+                        continue;
+                    }
+                    match bind_rendezvous(seed, relay, &shared.opts).await {
+                        Ok(rv) => {
+                            *lock(&addr) = Some(Ok(peer_addr(&rv)));
+                            let (rv2, sh) = (rv.clone(), shared.clone());
+                            let task = tokio::spawn(async move {
+                                let open = Arc::new(AtomicU64::new(0));
+                                while let Some(inc) = rv2.accept().await {
+                                    if open.load(Ordering::SeqCst) as usize >= MAX_JOINERS {
+                                        inc.refuse();
+                                        continue;
+                                    }
+                                    let (sh, open) = (sh.clone(), open.clone());
+                                    open.fetch_add(1, Ordering::SeqCst);
+                                    tokio::spawn(async move {
+                                        if let Ok(conn) = inc.await {
+                                            serve_join(conn, key, sh).await;
+                                        }
+                                        open.fetch_sub(1, Ordering::SeqCst);
+                                    });
+                                }
+                            });
+                            codes.insert(key, (rv, task));
+                        }
+                        Err(e) => *lock(&addr) = Some(Err(e)),
+                    }
+                }
+                Some(Cmd::CloseCode(key)) => {
+                    if let Some((rv, task)) = codes.remove(&key) {
+                        task.abort();
+                        // A graceful close may wait on a joiner; the endpoint's own loop never does.
+                        tokio::spawn(async move { rv.close().await });
+                    }
+                }
+                Some(Cmd::Redeem { rendezvous, hint, step, reply }) => {
+                    let ep = ep.clone();
+                    let wake = shared.wake.clone();
+                    tokio::spawn(async move {
+                        let _ = reply.send(redeem_once(ep, rendezvous, hint, step).await);
+                        wake.notify();
+                    });
+                }
+            },
+            _ = tick.tick() => {
+                let next_addr = main_addr(&ep, &shared);
+                let mut changed = {
+                    let mut addr = lock(&shared.my_addr);
+                    if addr.as_ref() == Some(&next_addr) {
+                        false
+                    } else {
+                        *addr = Some(next_addr);
+                        true
+                    }
+                };
+                // Read again only when the endpoint said something new.
+                if std::mem::take(&mut unread) | home_w.update() | report_w.update() {
+                    let (home, report) = (home_w.peek(), report_w.peek());
+                    let health = |url: &String| {
+                        let at = home.iter().find(|s| s.url().to_string() == *url);
+                        let why = |s: &::iroh::endpoint::RelayStatus| {
+                            s.last_error().map(|e| e.to_string().chars().take(200).collect())
+                        };
+                        let ms = report.as_ref().map(|r| {
+                            let of = r.relay_latency.iter().filter(|(_, u, _)| u.to_string() == *url);
+                            of.map(|(_, _, d)| d.as_millis() as u64).min()
+                        });
+                        RelayHealth::of(url.clone(), at.map(|s| (s.is_connected(), why(s))), ms)
+                    };
+                    let seen: Vec<RelayHealth> = listed.iter().map(health).collect();
+                    if *lock(&shared.relay_seen) != seen {
+                        *lock(&shared.relay_seen) = seen;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    shared.wake.notify();
+                }
+                let now = Instant::now();
+                let due: Vec<KeyId> = lock(&shared.kept)
+                    .iter()
+                    .copied()
+                    .filter(|k| !shared.connected(k))
+                    .filter(|k| {
+                        lock(&shared.dialing)
+                            .get(k)
+                            .is_none_or(|d| !d.busy && now >= d.next)
+                    })
+                    .collect();
+                for k in due {
+                    if shared.dialable(&k) {
+                        start_dial(&ep, &shared, k);
+                    }
+                }
+            }
+        }
+    }
+    shared.status.store(OFFLINE, Ordering::SeqCst);
+    shared.broadcast(LinkEvent::Down);
+    let mapper = lock(&shared.mapper).take();
+    drop(mapper);
+    for (_, (rv, task)) in codes.drain() {
+        task.abort();
+        rv.close().await;
+    }
+    close_all(&shared, None);
+    ep.close().await;
+}
+
+/// Ask the router for the endpoint's IPv4 port, on the mapper's own thread (it never blocks this loop).
+fn start_mapping(ep: &Endpoint, shared: &Arc<Shared>) {
+    let Some(gw) = lock(&shared.gateway).take() else {
+        return;
+    };
+    let port = ep
+        .bound_sockets()
+        .into_iter()
+        .find(|s| s.is_ipv4() && s.port() != 0)
+        .map(|s| s.port());
+    let Some(port) = port else {
+        shared.fail("port mapping: the endpoint has no IPv4 port");
+        return;
+    };
+    match Mapper::start(gw, port) {
+        Ok(m) => *lock(&shared.mapper) = Some(m),
+        Err(e) => shared.fail(format!("port mapping: {e}")),
+    }
+}
+
+/// Close the connections to `k` (or to everyone): the other end hears it at once, and each connection's task says
+/// `PeerDown` here when it ends.
+fn close_all(shared: &Arc<Shared>, k: Option<KeyId>) {
+    let conns: Vec<Connection> = lock(&shared.conns)
+        .iter()
+        .filter(|(key, _)| k.is_none_or(|k| **key == k))
+        .flat_map(|(_, v)| v.iter().map(|c| c.conn.clone()))
+        .collect();
+    for c in conns {
+        c.close(VarInt::from_u32(0), b"closed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_lists_are_sorted_and_custom_relays_are_https_only() {
+        let public = Relays::Public.list();
+        assert!(!public.is_empty() && public.len() <= MAX_RELAY_HINT as usize);
+        let mut sorted = public.clone();
+        sorted.sort();
+        assert_eq!(
+            public, sorted,
+            "both ends count a relay hint in the same order"
+        );
+        assert!(public.iter().all(|u| u.starts_with("https://")));
+        assert!(Relays::Off.list().is_empty());
+        let team = Relays::Custom(vec![
+            "https://relay-b.example.com".into(),
+            "https://relay-a.example.com".into(),
+        ]);
+        assert_eq!(team.list()[0], "https://relay-a.example.com/");
+        assert!(team.mode().is_ok());
+        for bad in [
+            Relays::Custom(vec!["http://relay.example.com".into()]),
+            Relays::Custom(vec![]),
+            Relays::Custom(vec!["https://".into()]),
+        ] {
+            assert!(bad.mode().is_err(), "{bad:?}");
+            let id = Identity::from_seed(&[1; 32]);
+            let o = IrohOptions {
+                relays: bad,
+                ..IrohOptions::default()
+            };
+            assert!(
+                IrohNode::start(&id, o).is_err(),
+                "refused before anything starts"
+            );
+        }
+    }
+
+    #[test]
+    fn the_defaults_are_the_most_private_that_still_work() {
+        let o = IrohOptions::default();
+        assert_eq!(
+            o.relays,
+            Relays::Public,
+            "needed to meet behind home routers"
+        );
+        assert!(!o.lan_discovery, "nothing announced on the network");
+        assert!(!o.dns_discovery, "nothing published to a lookup service");
+        assert!(!o.accept_strangers, "only allowed machines connect");
+    }
+
+    #[test]
+    fn no_port_is_mapped_unless_the_person_turns_it_on() {
+        let o = IrohOptions::default();
+        assert!(!o.port_mapping);
+        assert_eq!((o.handshakes_per_ip, o.handshakes_total), (20, 240));
+        let id = Identity::from_seed(&[5; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let t = Instant::now();
+        while node.status() != LinkStatus::Online && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(node.mapping().is_none(), "no mapper, no router asked");
+    }
+
+    #[test]
+    fn handshakes_are_limited_per_address_and_in_all_per_minute() {
+        let mut l = HandshakeLimit::default();
+        let t0 = Instant::now();
+        let a: IpAddr = "203.0.113.1".parse().unwrap();
+        let b: IpAddr = "203.0.113.2".parse().unwrap();
+        assert!((0..3).all(|_| l.allow(a, t0, 3, 5)));
+        assert!(!l.allow(a, t0, 3, 5), "a's fourth in the minute");
+        assert!(
+            l.allow(b, t0, 3, 5),
+            "another address is not held back by a"
+        );
+        assert!(l.allow(b, t0, 3, 5));
+        let c: IpAddr = "203.0.113.3".parse().unwrap();
+        assert!(!l.allow(c, t0, 3, 5), "five in all");
+        let t1 = t0 + LIMIT_WINDOW;
+        assert!(l.allow(a, t1, 3, 5) && l.allow(c, t1, 3, 5), "a new minute");
+    }
+
+    /// A router in memory for the node: what it was asked, and a fixed answer.
+    #[derive(Clone, Default)]
+    struct FakeRouter(Arc<Mutex<Vec<String>>>);
+
+    impl Gateway for FakeRouter {
+        fn map(
+            &mut self,
+            internal: u16,
+            _external: u16,
+            lifetime: u32,
+            _renew: Option<&crate::portmap::Lease>,
+        ) -> Result<crate::portmap::Lease, String> {
+            lock(&self.0).push(format!("map {internal} {lifetime}"));
+            Ok(crate::portmap::Lease {
+                external: "198.51.100.9:40000".parse().unwrap(),
+                internal,
+                lifetime,
+                how: crate::portmap::How::NatPmp,
+            })
+        }
+        fn unmap(&mut self, lease: &crate::portmap::Lease) -> Result<(), String> {
+            lock(&self.0).push(format!("unmap {}", lease.external));
+            Ok(())
+        }
+    }
+
+    /// With the switch on, the endpoint's own port is mapped and the mapped address leads this machine's addresses;
+    /// dropping the node (the app's exit, the switch going off, new settings) deletes the mapping before it returns.
+    #[test]
+    fn a_mapped_port_is_published_and_deleted_when_the_node_goes() {
+        let fake = FakeRouter::default();
+        let id = Identity::from_seed(&[6; 32]);
+        let node = IrohNode::start_with_gateway(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                port_mapping: true,
+                ..IrohOptions::default()
+            },
+            Some(Box::new(fake.clone())),
+        )
+        .unwrap();
+        let t = Instant::now();
+        while !node
+            .addr()
+            .is_some_and(|a| a.direct.first().map(String::as_str) == Some("198.51.100.9:40000"))
+        {
+            assert!(t.elapsed() < Duration::from_secs(10), "never published");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let port = node.addr().unwrap().direct[1]
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            lock(&fake.0)[0],
+            format!("map {port} 600"),
+            "its own port, ten minutes"
+        );
+        assert_eq!(
+            node.mapping()
+                .and_then(|m| m.external)
+                .map(|e| e.to_string()),
+            Some("198.51.100.9:40000".to_string())
+        );
+        drop(node);
+        assert_eq!(
+            lock(&fake.0).last().map(String::as_str),
+            Some("unmap 198.51.100.9:40000"),
+            "deleted before the node is gone"
+        );
+        assert_eq!(
+            lock(&fake.0)
+                .iter()
+                .filter(|c| c.starts_with("unmap"))
+                .count(),
+            1
+        );
+    }
+
+    /// Slice 6, "offline said at once": a frame sent to a known address nobody answers is queued (`send` is `Ok`),
+    /// and when that dial fails the channel hears `PeerDown` for the key, so its session marks the friend offline.
+    #[test]
+    fn a_failed_dial_with_frames_waiting_says_the_peer_is_down() {
+        let id = Identity::from_seed(&[5; 32]);
+        let o = IrohOptions {
+            relays: Relays::Off,
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            dial_timeout: Duration::from_millis(500),
+            ..IrohOptions::default()
+        };
+        let node = IrohNode::start(&id, o).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while node.status() != LinkStatus::Online && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut ch = node.channel("c1").unwrap();
+        let to = Identity::from_seed(&[6; 32]).key();
+        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let addr = PeerAddr {
+            relay: None,
+            direct: vec![format!("127.0.0.1:{port}")],
+        };
+        node.add_addr(to, addr);
+        assert_eq!(ch.send(&Route::Peer(to), b"hi".to_vec()), Ok(()));
+        let deadline = Instant::now() + DIAL_TIMEOUT + Duration::from_secs(5);
+        let down = loop {
+            match ch.try_recv() {
+                Some(Received::Link(LinkEvent::PeerDown(k))) => break Some(k),
+                Some(_) => {}
+                None if Instant::now() > deadline => break None,
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        assert_eq!(down, Some(to));
+        assert!(node.stats().dial_failures >= 1, "{:?}", node.stats());
+    }
+
+    #[test]
+    fn frames_name_their_channel_and_junk_is_dropped() {
+        let id = Identity::from_seed(&[3; 32]);
+        let o = IrohOptions {
+            relays: Relays::Off,
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            ..IrohOptions::default()
+        };
+        let node = IrohNode::start(&id, o).unwrap();
+        let mut ch = node.channel("c1").unwrap();
+        assert!(node.channel("").is_err());
+        assert!(node.channel(&"x".repeat(MAX_CHANNEL + 1)).is_err());
+        let from = Identity::from_seed(&[4; 32]).key();
+        node.shared.deliver(from, &encode("c1", b"hello"));
+        node.shared
+            .deliver(from, &encode("other", b"nobody listens"));
+        node.shared.deliver(from, &[200, b'c']);
+        node.shared.deliver(from, &[]);
+        let got: Vec<Received> = std::iter::from_fn(|| ch.try_recv())
+            .filter(|r| matches!(r, Received::Frame { .. }))
+            .collect();
+        assert_eq!(
+            got,
+            [Received::Frame {
+                from,
+                bytes: b"hello".to_vec()
+            }]
+        );
+        assert_eq!(node.stats().dropped_in, 2, "{:?}", node.stats());
+        // Too large for any transport: refused before it is queued.
+        assert_eq!(
+            ch.send(&Route::Peer(from), vec![0; MAX_SEALED_BYTES + 1]),
+            Err(TransportError::TooLarge)
+        );
+        // Not connected and no address known: offline, nothing queued, nothing dialed.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while node.status() != LinkStatus::Online && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            ch.send(&Route::Peer(from), b"x".to_vec()),
+            Err(TransportError::Offline)
+        );
+        assert_eq!(node.stats().dials, 0);
+        assert_eq!(node.relay_hint(), 0);
+    }
+
+    /// The sync channel is the device circle's: a friend let in for chats gets nothing on it and is heard on it by
+    /// nobody, while the chats still take its frames.
+    #[test]
+    fn a_restricted_channel_takes_and_sends_frames_for_its_members_only() {
+        let id = Identity::from_seed(&[7; 32]);
+        let node = IrohNode::start(
+            &id,
+            IrohOptions {
+                relays: Relays::Off,
+                bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..IrohOptions::default()
+            },
+        )
+        .unwrap();
+        let (member, friend) = (
+            Identity::from_seed(&[8; 32]).key(),
+            Identity::from_seed(&[9; 32]).key(),
+        );
+        node.allow(member);
+        node.allow(friend);
+        let mut sync = node.channel("sync").unwrap();
+        let mut chat = node.channel("c1").unwrap();
+        node.restrict("sync", [member]);
+        node.shared.deliver(friend, &encode("sync", b"not yours"));
+        node.shared.deliver(member, &encode("sync", b"hello"));
+        node.shared.deliver(friend, &encode("c1", b"a chat line"));
+        let frames = |t: &mut IrohChannel| -> Vec<Received> {
+            std::iter::from_fn(|| t.try_recv())
+                .filter(|r| matches!(r, Received::Frame { .. }))
+                .collect()
+        };
+        assert_eq!(
+            frames(&mut sync),
+            [Received::Frame {
+                from: member,
+                bytes: b"hello".to_vec()
+            }]
+        );
+        assert_eq!(
+            frames(&mut chat),
+            [Received::Frame {
+                from: friend,
+                bytes: b"a chat line".to_vec()
+            }]
+        );
+        assert_eq!(node.stats().channel_refused, 1);
+        assert_eq!(node.stats().dropped_in, 0);
+        assert_eq!(
+            sync.send(&Route::Peer(friend), b"x".to_vec()),
+            Err(TransportError::Closed),
+            "nothing goes to a machine outside the circle"
+        );
+        // The circle grows: the same machine may use it now.
+        node.restrict("sync", [member, friend]);
+        node.shared.deliver(friend, &encode("sync", b"joined"));
+        assert_eq!(frames(&mut sync).len(), 1);
+    }
+}

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake `gh` for seq-clis tests. FAKE_GH_AUTH: ok | none | invalid. Prints a masked token line like
+# the real CLI so tests can check that it never reaches Sequence's output.
+case "$1" in
+  --version) echo "gh version ${FAKE_GH_VERSION:-2.81.0} (2025-10-01)"; echo "https://github.com/cli/cli/releases/tag/v${FAKE_GH_VERSION:-2.81.0}"; exit 0 ;;
+  auth)
+    [ "$2" = status ] || { echo "unsupported" >&2; exit 2; }
+    case "${FAKE_GH_AUTH:-none}" in
+      ok) printf 'github.com\n  \342\234\223 Logged in to github.com account octocat (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_************************************\n  - Token scopes: '"'"'gist'"'"', '"'"'read:org'"'"', '"'"'repo'"'"'\n'; exit 0 ;;
+      invalid) printf 'github.com\n  X Failed to log in to github.com account octocat (default)\n  - Active account: true\n  - The token in default is invalid.\n  - To re-authenticate, run: gh auth login -h github.com\n' >&2; exit 1 ;;
+      *) echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1 ;;
+    esac ;;
+esac
+echo "fake gh: unsupported $*" >&2; exit 2

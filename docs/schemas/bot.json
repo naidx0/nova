@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["id", "name", "schedule", "sources", "budget", "enabled"],
+  "properties": {
+    "id": { "type": "string" },
+    "name": { "type": "string" },
+    "home": { "type": ["string", "null"] },
+    "schedule": {},
+    "sources": { "type": "array", "items": { "type": "string" } },
+    "budget": {
+      "type": "object",
+      "required": ["runs_per_day", "facts_per_run"],
+      "properties": {
+        "runs_per_day": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "facts_per_run": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      }
+    },
+    "approval": { "enum": ["ask"] },
+    "enabled": { "type": "boolean" },
+    "project": { "type": ["string", "null"] },
+    "agent": { "type": ["string", "null"] },
+    "instructions": { "type": "string" },
+    "provider": { "type": ["string", "null"] },
+    "model": { "type": ["string", "null"] },
+    "definition": { "type": "string" },
+    "accepted_append_keys": { "type": "array", "items": { "type": "string" } }
+  }
+}

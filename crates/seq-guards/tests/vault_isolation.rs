@@ -1,0 +1,491 @@
+//! The OS credential store is reached only through seq-vault's isolation switch (docs/VERIFICATION.md, "Secrets in a
+//! debug profile"). A run with a debug profile (`SEQUENCE_DEBUG_PROFILE`: scripts/drive.mjs, `verify real`, the app's
+//! debug hook, and every seqd such an app starts) keeps its secrets in a test-only file store inside the profile; the
+//! switch (`seq_vault::default_store`) picks the OS store only without that signal. These checks keep code from going
+//! around it:
+//! 1. The OS credential APIs (Credential Manager, Keychain, Secret Service, and the tools and packages that wrap them)
+//!    are named only inside seq-vault's `mod os` blocks and in its manifest, across every source, script and manifest.
+//! 2. In seq-vault the OS store is private, only its own `Store` impl calls `os::*`, and it is built in one place: the
+//!    switch, `default_store`.
+//! 3. No other crate names the OS store.
+//! 4. Tests never reach the person's store: a test that has seqd keep a key sets a debug profile, and no test calls the
+//!    environment-switched entry points (they pick the OS store when no profile is set).
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+/// Names only an OS credential store call, binding or tool contains. Whole identifiers, so prose ("Credential Manager",
+/// "keyring") is not a hit.
+const OS_API: &[&str] = &[
+    "CredWriteW",
+    "CredReadW",
+    "CredDeleteW",
+    "CredEnumerateW",
+    "CredWriteA",
+    "CredReadA",
+    "CredDeleteA",
+    "CredEnumerateA",
+    "Win32_Security_Credentials",
+    "Windows.Security.Credentials",
+    "PasswordVault",
+    "security_framework::passwords",
+    "security-framework",
+    "set_generic_password",
+    "delete_generic_password",
+    "SecItemAdd",
+    "SecItemUpdate",
+    "SecItemDelete",
+    "dbus_secret_service",
+    "dbus-secret-service",
+    "keyring::",
+    "keytar",
+    "cmdkey",
+    "secret-tool",
+    "add-generic-password",
+    "delete-generic-password",
+    "StoredCredential",
+];
+
+/// The entry points that read the environment to pick a store: called from a test without a profile, they pick the
+/// person's OS store.
+const SWITCHED: &[&str] = &[
+    "seq_vault::load(",
+    "seq_vault::store(",
+    "seq_vault::connector_load(",
+    "seq_vault::connector_store(",
+    "seq_vault::connector_delete(",
+    "seq_vault::default_store(",
+];
+
+const VAULT_SRC: &str = "crates/seq-vault/src/lib.rs";
+const VAULT_MANIFEST: &str = "crates/seq-vault/Cargo.toml";
+const SCAN: &[&str] = &[
+    "crates",
+    "app/src-tauri",
+    "app/ui/src",
+    "app/ui/scripts",
+    "app/ui/tests",
+    "app/ui/package.json",
+    "scripts",
+    "tools",
+    "tests",
+];
+/// Build output, dependencies, generated schemas, the sidecar copy, and this crate (its lists name what it bans).
+const SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "gen",
+    ".git",
+    "binaries",
+    "seq-guards",
+];
+const CODE: &[&str] = &[
+    "rs", "toml", "mjs", "js", "cjs", "ts", "tsx", "ps1", "psm1", "sh", "py", "cmd", "bat",
+];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn walk(p: &Path, out: &mut Vec<PathBuf>) {
+    if p.is_file() {
+        out.push(p.to_path_buf());
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(p) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !SKIP_DIRS.contains(&name.as_str()) {
+                walk(&path, out);
+            }
+        } else {
+            let ext = path.extension().and_then(|x| x.to_str());
+            // Files with no extension are the fake binaries (scripts).
+            if ext.is_none_or(|x| CODE.contains(&x)) || name == "package.json" {
+                out.push(path);
+            }
+        }
+    }
+}
+
+/// Every source, script and manifest the rules cover: (path relative to the root with `/`, text).
+fn sources() -> Vec<(String, String)> {
+    let r = root();
+    let mut files = vec![];
+    for s in SCAN {
+        walk(&r.join(s), &mut files);
+    }
+    files
+        .into_iter()
+        .filter_map(|p| {
+            let text = String::from_utf8_lossy(&std::fs::read(&p).ok()?).into_owned();
+            let rel = p
+                .strip_prefix(&r)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
+            Some((rel, text))
+        })
+        .collect()
+}
+
+/// The text with whole-line comments blanked (same length, same lines): `//` everywhere, `#` outside Rust.
+fn code(text: &str, rust: bool) -> String {
+    text.split_inclusive('\n')
+        .map(|l| {
+            let t = l.trim_start();
+            if t.starts_with("//") || (!rust && t.starts_with('#')) {
+                l.chars()
+                    .map(|c| if c == '\n' || c == '\r' { c } else { ' ' })
+                    .collect()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Everything before the first test module (all of it when there is none).
+fn production(text: &str) -> &str {
+    text.split("#[cfg(test)]").next().unwrap_or(text)
+}
+
+/// The braces of the block opened by the first `{` at or after `from` (naive counting: the guarded code has no
+/// unbalanced brace in a string).
+fn block(text: &str, from: usize) -> Option<Range<usize>> {
+    let open = from + text[from..].find('{')?;
+    let mut depth = 0usize;
+    for (i, c) in text[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open..open + i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The blocks that follow each `head` in `text`.
+fn blocks(text: &str, head: &str) -> Vec<Range<usize>> {
+    text.match_indices(head)
+        .filter_map(|(i, _)| block(text, i))
+        .collect()
+}
+
+/// OS API names in `text` that are not inside one of `allowed`: (name, byte offset).
+fn os_calls_outside(text: &str, allowed: &[Range<usize>]) -> Vec<(&'static str, usize)> {
+    let mut out = vec![];
+    for api in OS_API {
+        for (i, _) in text.match_indices(api) {
+            if !allowed.iter().any(|r| r.contains(&i)) {
+                out.push((*api, i));
+            }
+        }
+    }
+    out
+}
+
+/// Rule 1 for one file: the OS API names it uses where it may not.
+fn os_api_violations(rel: &str, text: &str) -> Vec<&'static str> {
+    if rel == VAULT_MANIFEST {
+        return vec![];
+    }
+    let c = code(text, rel.ends_with(".rs"));
+    let allowed = if rel == VAULT_SRC {
+        blocks(&c, "mod os {")
+    } else {
+        vec![]
+    };
+    os_calls_outside(&c, &allowed)
+        .into_iter()
+        .map(|(a, _)| a)
+        .collect()
+}
+
+/// Rule 2: what is wrong with seq-vault's OS store and its switch, in the production part of its source.
+fn switch_problems(src: &str) -> Vec<String> {
+    let c = code(production(src), true);
+    let mut out = vec![];
+    if c.contains("pub struct OsStore") {
+        out.push("OsStore is public: code outside seq-vault could skip the switch".into());
+    }
+    if !c.contains("struct OsStore;") {
+        out.push("no OsStore found: is the scan reading the right file?".into());
+    }
+    let imp = blocks(&c, "impl Store for OsStore");
+    if imp.len() != 1 {
+        out.push(format!("{} `impl Store for OsStore` blocks", imp.len()));
+    }
+    for call in ["os::get(", "os::put(", "os::delete("] {
+        for (i, _) in c.match_indices(call) {
+            if !imp.iter().any(|r| r.contains(&i)) {
+                out.push(format!("{call} outside the OS store's own impl"));
+            }
+        }
+    }
+    let switch = blocks(&c, "pub fn default_store(");
+    let mut built = 0;
+    for (i, _) in c.match_indices("OsStore") {
+        let line_start = c[..i].rfind('\n').map_or(0, |n| n + 1);
+        let line = &c[line_start..c[i..].find('\n').map_or(c.len(), |n| i + n)];
+        if line.contains("struct OsStore;") || line.contains("impl Store for OsStore") {
+            continue;
+        }
+        if switch.iter().any(|r| r.contains(&i)) {
+            built += 1;
+        } else {
+            out.push(format!("OsStore used outside the switch: {}", line.trim()));
+        }
+    }
+    if built != 1 {
+        out.push(format!(
+            "the switch (`pub fn default_store`) builds the OS store {built} times, not once"
+        ));
+    }
+    out
+}
+
+/// Rule 3: a file outside seq-vault that names the OS store.
+fn names_os_store(rel: &str, text: &str) -> bool {
+    !rel.starts_with("crates/seq-vault/") && code(text, rel.ends_with(".rs")).contains("OsStore")
+}
+
+fn is_test_file(rel: &str) -> bool {
+    rel.ends_with(".rs") && rel.contains("/tests/")
+}
+
+/// Rule 4a: a test that has seqd keep a key (an endpoint key on stdin) without a debug profile.
+fn key_test_without_profile(rel: &str, text: &str) -> bool {
+    is_test_file(rel)
+        && (text.contains("--key-stdin") || text.contains("add-endpoint"))
+        && !text.contains("SEQUENCE_DEBUG_PROFILE")
+}
+
+/// Rule 4b: calls of the environment-switched entry points in test code (a test file, or a source's test module).
+/// A name inside a string (a scan's own pattern) is not a call.
+fn switched_calls_in_tests(rel: &str, text: &str) -> Vec<&'static str> {
+    if !rel.ends_with(".rs") || rel.starts_with("crates/seq-vault/") {
+        return vec![];
+    }
+    let tests = if is_test_file(rel) {
+        text
+    } else {
+        match text.find("#[cfg(test)]") {
+            Some(i) => &text[i..],
+            None => return vec![],
+        }
+    };
+    let c = code(tests, true);
+    SWITCHED
+        .iter()
+        .copied()
+        .filter(|s| c.match_indices(s).any(|(i, _)| !c[..i].ends_with('"')))
+        .collect()
+}
+
+#[test]
+fn os_credential_apis_are_named_only_in_seq_vaults_os_module() {
+    let src = sources();
+    assert!(
+        src.len() > 300,
+        "only {} files scanned: is the root right?",
+        src.len()
+    );
+    let mut hits = vec![];
+    for (rel, text) in &src {
+        for api in os_api_violations(rel, text) {
+            hits.push(format!("{rel}: {api}"));
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "OS credential API outside seq-vault's `mod os`: {hits:?}"
+    );
+    // The scan sees the real calls: they are in the allowed blocks of seq-vault.
+    let (_, vault) = src
+        .iter()
+        .find(|(r, _)| r == VAULT_SRC)
+        .expect("seq-vault source scanned");
+    let c = code(vault, true);
+    let os = blocks(&c, "mod os {");
+    assert!(!os.is_empty(), "no `mod os` block found in {VAULT_SRC}");
+    for api in [
+        "CredWriteW",
+        "CredReadW",
+        "CredDeleteW",
+        "set_generic_password",
+        "dbus_secret_service",
+    ] {
+        let at: Vec<usize> = c.match_indices(api).map(|(i, _)| i).collect();
+        assert!(
+            !at.is_empty() && at.iter().all(|i| os.iter().any(|r| r.contains(i))),
+            "{api}: expected inside `mod os`, at {at:?}"
+        );
+    }
+}
+
+#[test]
+fn the_os_store_is_private_and_built_only_by_the_switch() {
+    let src = std::fs::read_to_string(root().join(VAULT_SRC)).unwrap();
+    let problems = switch_problems(&src);
+    assert!(problems.is_empty(), "{VAULT_SRC}: {problems:#?}");
+}
+
+#[test]
+fn no_other_crate_names_the_os_store() {
+    let hits: Vec<String> = sources()
+        .into_iter()
+        .filter(|(rel, text)| names_os_store(rel, text))
+        .map(|(rel, _)| rel)
+        .collect();
+    assert!(
+        hits.is_empty(),
+        "these name seq_vault's OS store; use seq_vault::default_store() (the switch) instead: {hits:?}"
+    );
+}
+
+#[test]
+fn tests_never_reach_the_persons_credential_store() {
+    let src = sources();
+    let tests = src.iter().filter(|(rel, _)| is_test_file(rel)).count();
+    assert!(tests > 20, "only {tests} test files scanned");
+    let mut hits = vec![];
+    for (rel, text) in &src {
+        if key_test_without_profile(rel, text) {
+            hits.push(format!(
+                "{rel}: has seqd keep a key without SEQUENCE_DEBUG_PROFILE (it would land in the real store)"
+            ));
+        }
+        for s in switched_calls_in_tests(rel, text) {
+            hits.push(format!(
+                "{rel}: test calls {s} (picks the real store without a profile; use the *_in/*_from form with a MemStore)"
+            ));
+        }
+    }
+    assert!(hits.is_empty(), "{hits:#?}");
+}
+
+/// Each rule finds a planted violation (positive control) and passes its clean twin (negative control).
+#[test]
+fn controls_every_rule_finds_a_planted_violation() {
+    // Rule 1: a call outside `mod os`, in another file, in a script and in a manifest; a comment and prose are not.
+    let lib = "mod os {\n    fn put() { unsafe { CredWriteW(&c, 0) } }\n}\nfn sneak() { unsafe { CredReadW(t, 1, None, &mut c) } }\n";
+    assert_eq!(os_api_violations(VAULT_SRC, lib), ["CredReadW"]);
+    assert_eq!(
+        os_api_violations(
+            "crates/x/src/a.rs",
+            "fn f() { unsafe { CredWriteW(&c, 0) } }"
+        ),
+        ["CredWriteW"]
+    );
+    assert_eq!(
+        os_api_violations("scripts/x.mjs", "spawnSync(\"cmdkey\", [\"/list\"]);"),
+        ["cmdkey"]
+    );
+    assert_eq!(
+        os_api_violations(
+            "app/src-tauri/Cargo.toml",
+            "windows = { features = [\"Win32_Security_Credentials\"] }"
+        ),
+        ["Win32_Security_Credentials"]
+    );
+    assert!(os_api_violations(
+        "crates/x/src/a.rs",
+        "/// Calls CredWriteW through seq-vault.\nfn f() {}"
+    )
+    .is_empty());
+    assert!(os_api_violations(
+        "app/ui/src/a.ts",
+        "const s = \"Windows Credential Manager\";"
+    )
+    .is_empty());
+    assert!(os_api_violations(
+        VAULT_MANIFEST,
+        "windows = { features = [\"Win32_Security_Credentials\"] }"
+    )
+    .is_empty());
+
+    // Rule 2: a public OS store, a direct `os::put` and a second construction are found; the switch alone is clean.
+    let good = "struct OsStore;\nimpl Store for OsStore {\n    fn put(&self) { os::put(n) }\n}\npub fn default_store() -> Box<dyn Store> {\n    Box::new(Switch::new(backend(), OsStore))\n}\n";
+    assert_eq!(switch_problems(good), Vec::<String>::new());
+    let public = good.replace("struct OsStore;", "pub struct OsStore;");
+    assert_eq!(
+        switch_problems(&public).len(),
+        1,
+        "{:?}",
+        switch_problems(&public)
+    );
+    let direct = format!("{good}pub fn store(l: &str) {{ store_in(&OsStore, l) }}\n");
+    assert_eq!(
+        switch_problems(&direct).len(),
+        1,
+        "{:?}",
+        switch_problems(&direct)
+    );
+    let raw = format!("{good}pub fn sneak() {{ os::put(n) }}\n");
+    assert_eq!(
+        switch_problems(&raw).len(),
+        1,
+        "{:?}",
+        switch_problems(&raw)
+    );
+    // The test module is not production: a test may name the OS store in a string.
+    assert!(switch_problems(&format!(
+        "{good}#[cfg(test)]\nmod tests {{ const X: &str = \"store_in(&OsStore\"; }}"
+    ))
+    .is_empty());
+
+    // Rule 3.
+    assert!(names_os_store(
+        "crates/seq-accounts/src/lib.rs",
+        "store: Box::new(seq_vault::OsStore),"
+    ));
+    assert!(!names_os_store(
+        "crates/seq-accounts/src/lib.rs",
+        "store: seq_vault::default_store(),"
+    ));
+    assert!(!names_os_store(
+        "crates/seq-vault/src/lib.rs",
+        "struct OsStore;"
+    ));
+
+    // Rule 4a.
+    let t = "crates/daemon/tests/x.rs";
+    assert!(key_test_without_profile(
+        t,
+        "seqd(&[\"add-endpoint\", \"claude\", \"--key-stdin\"])"
+    ));
+    assert!(!key_test_without_profile(
+        t,
+        "c.env(\"SEQUENCE_DEBUG_PROFILE\", &p); seqd(&[\"add-endpoint\", \"--key-stdin\"])"
+    ));
+    assert!(!key_test_without_profile(
+        "crates/daemon/src/cli.rs",
+        "\"--key-stdin\""
+    ));
+
+    // Rule 4b: a call in a test module or a test file; a pattern in a string and production code are not.
+    assert_eq!(
+        switched_calls_in_tests("app/src-tauri/src/a.rs", "fn p() { seq_vault::store(l, s) }\n#[cfg(test)]\nmod tests { fn t() { seq_vault::connector_store(\"c\", \"K\", \"v\").unwrap(); } }"),
+        ["seq_vault::connector_store("]
+    );
+    assert_eq!(
+        switched_calls_in_tests(t, "let s = seq_vault::default_store();"),
+        ["seq_vault::default_store("]
+    );
+    assert!(switched_calls_in_tests("app/src-tauri/src/a.rs", "#[cfg(test)]\nmod tests { fn t() { assert_eq!(b.matches(\"seq_vault::load(label)\").count(), 1); } }").is_empty());
+    assert!(switched_calls_in_tests(
+        "app/src-tauri/src/a.rs",
+        "fn p() { seq_vault::store(l, s) }"
+    )
+    .is_empty());
+}

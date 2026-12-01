@@ -1,0 +1,737 @@
+#!/usr/bin/env python3
+"""Fake `claude -p --input-format stream-json --output-format stream-json`. Bidirectional NDJSON.
+User turns on stdin; control_request interrupt; can_use_tool permission asks over stdio when the
+prompt contains "approve". Never reads credentials. Reports CLAUDE_CONFIG_DIR so tests can check env.
+One-shot `claude -p [prompt] --output-format stream-json` (no --input-format): the one turn is the prompt argument, or
+all of stdin when there is none, then the process exits, as the real CLI does.
+Transcript: like the real CLI, every answered turn is logged under CLAUDE_CONFIG_DIR/projects/<slug of the cwd>/<session
+id>.jsonl as an assistant line with message.usage (input 10, output 5, cache creation 3, cache read 100, the --model it was
+started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home."""
+import json, os, re as _re, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+a = sys.argv[1:]
+# The default home as the real CLI finds it (Node os.homedir): USERPROFILE on Windows, where Git Bash also sets HOME.
+_user_home = lambda: os.environ.get("USERPROFILE", "") if os.name == "nt" else os.environ.get("HOME") or os.environ.get("USERPROFILE", "")
+def load_mcp_config_arg():
+    raw = a[a.index("--mcp-config") + 1]
+    return json.load(open(raw, encoding="utf-8")) if os.path.isfile(raw) else json.loads(raw)
+if os.environ.get("FAKE_ARG_CAPTURE"):  # whole file or none, as the probe below
+    with open(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: f.write("\n".join(a))
+    os.replace(os.environ["FAKE_ARG_CAPTURE"] + ".tmp", os.environ["FAKE_ARG_CAPTURE"])
+if os.environ.get("FAKE_MCP_CAPTURE") and "--mcp-config" in a:  # the run's --mcp-config as Claude reads it (test secrets only)
+    with open(os.environ["FAKE_MCP_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump(load_mcp_config_arg(), f)
+    os.replace(os.environ["FAKE_MCP_CAPTURE"] + ".tmp", os.environ["FAKE_MCP_CAPTURE"])
+if os.environ.get("FAKE_MCP_CAPTURE_DIR") and "--mcp-config" in a:  # per-run: <dir>/<seq's thread scope or noscope>.json
+    _cfg = load_mcp_config_arg(); _env = (_cfg.get("mcpServers", {}).get("seq") or {}).get("env", {})
+    _name = str(_env.get("SEQUENCE_THREAD_ID") or "noscope")
+    with open(os.path.join(os.environ["FAKE_MCP_CAPTURE_DIR"], _name + ".tmp"), "w", encoding="utf-8") as f: json.dump(_cfg, f)
+    os.replace(os.path.join(os.environ["FAKE_MCP_CAPTURE_DIR"], _name + ".tmp"), os.path.join(os.environ["FAKE_MCP_CAPTURE_DIR"], _name + ".json"))
+if os.environ.get("FAKE_TOKEN_PROBE"):  # written whole, then renamed into place: a reader never sees the file empty
+    _probe = os.environ["FAKE_TOKEN_PROBE"]
+    with open(_probe + ".tmp", "w") as _f: _f.write(str(any(k.lower() == "seq_run_token" for k in os.environ)))
+    os.replace(_probe + ".tmp", _probe)
+if os.environ.get("FAKE_HOME_CAPTURE"):
+    _capture = {k: os.environ.get(k) for k in ("GROK_HOME", "CLAUDE_CONFIG_DIR", "HOME", "USERPROFILE")}
+    _capture["EFFECTIVE_CLAUDE_CONFIG_DIR"] = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(_user_home(), ".claude")
+    with open(os.environ["FAKE_HOME_CAPTURE"], "w", encoding="utf-8") as f: json.dump(_capture, f)
+if os.environ.get("FAKE_ENV_CAPTURE"):
+    # Write then rename: a test polls for this file and must never read it half written (ticket 919).
+    with open(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", "w", encoding="utf-8") as f: json.dump({"CLAUDE_CODE_ENTRYPOINT": os.environ.get("CLAUDE_CODE_ENTRYPOINT")}, f)
+    os.replace(os.environ["FAKE_ENV_CAPTURE"] + ".tmp", os.environ["FAKE_ENV_CAPTURE"])
+if "--version" in a:
+    print(os.environ.get("FAKE_VERSION", "2.1.296 (Claude Code)")); sys.exit(0)
+if "--help" in a:  # the CLI's own help, with the permission modes it lists (Settings > Agents reads them)
+    print("Options:\n  --permission-mode <mode>   Permission mode to use for the session (choices: \"acceptEdits\", \"bypassPermissions\", \"default\", \"plan\")\n  --model <model>  Model"); sys.exit(0)
+if a[:2] == ["auth", "status"]:
+    # No CLAUDE_CONFIG_DIR: the CLI's own default home, `$HOME/.claude`, as the real CLI reads it (existence only).
+    d = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(_user_home(), ".claude")
+    # `.shared-signed-in` next to the accounts' homes: a login held outside the account's own home (the OS store).
+    ok = os.path.exists(os.path.join(d, ".signed-in")) or os.path.exists(os.path.join(d, "..", ".shared-signed-in"))
+    st = {"loggedIn": ok, "authMethod": "claude.ai" if ok else "none"}
+    extra = os.path.join(d, ".fake-status.json")  # test fixture: extra fields real `auth status` prints
+    if ok and os.path.exists(extra): st.update(json.load(open(extra)))
+    if os.path.exists(os.path.join(d, ".fake-expired")): st["error"] = "OAuth token expired"
+    print(json.dumps(st, indent=2)); sys.exit(0 if ok else 1)
+# The CLI's own sign-in and sign-out (`claude auth login`, `claude auth logout`). The browser step is simulated: the signed-in
+# marker appears in CLAUDE_CONFIG_DIR. FAKE_LOGIN_HOLD: seconds the sign-in takes; FAKE_LOGIN_FAIL: it is cancelled (exit 1).
+# Headless, as the real CLI: it says it opens the browser and prints the link for when it does not.
+# FAKE_LOGIN_PLAN: the `auth status` fields the signed-in account then reports (its plan), as JSON.
+if a[:2] == ["auth", "login"] or a[:1] == ["login"]:
+    # FAKE_LOGIN_SILENT: the CLI says something but never prints a link or code, and keeps waiting (a TTY-only login).
+    if os.environ.get("FAKE_LOGIN_SILENT"):
+        print("Choose how to sign in", flush=True)
+        import time; time.sleep(30); sys.exit(0)
+    if os.path.exists(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".signed-in")):  # a stale login in the home: no browser
+        print("Already logged in."); sys.exit(0)
+    # FAKE_LOGIN_CODE=<code>: the sign-in that ends on a code pasted back (the page Anthropic shows after the browser step).
+    # The real CLI draws that prompt with Ink, which needs a terminal ("Raw mode is not supported" on a pipe); the prompt
+    # has no newline. A wrong code is refused with the code in the message (a client must never repeat it).
+    if os.environ.get("FAKE_LOGIN_CODE"):
+        if not os.isatty(0):
+            print("Error: Raw mode is not supported on the current process.stdin", file=sys.stderr); sys.exit(1)
+        print("Opening browser to sign in...")
+        print("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=fake", flush=True)
+        sys.stdout.write("Paste code here if prompted > "); sys.stdout.flush()
+        got = sys.stdin.readline().strip()
+        if got != os.environ["FAKE_LOGIN_CODE"]:
+            print(f"Login failed: invalid code {got}", file=sys.stderr); sys.exit(1)
+        d = os.environ.get("CLAUDE_CONFIG_DIR", "")
+        if d: open(os.path.join(d, ".signed-in"), "w").close()
+        print("Login successful."); sys.exit(0)
+    print("Opening browser to sign in...")
+    print("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=fake", flush=True)
+    import time; time.sleep(float(os.environ.get("FAKE_LOGIN_HOLD", "0")))
+    if os.environ.get("FAKE_LOGIN_FAIL"): print("Login cancelled", file=sys.stderr); sys.exit(1)
+    d = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    if d: open(os.path.join(d, ".signed-in"), "w").close()
+    if d and os.environ.get("FAKE_LOGIN_PLAN"):
+        with open(os.path.join(d, ".fake-status.json"), "w") as f: f.write(os.environ["FAKE_LOGIN_PLAN"])
+    print("Login successful."); sys.exit(0)
+if a[:2] == ["auth", "logout"]:
+    try: os.remove(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".signed-in"))
+    except OSError: pass
+    print("Successfully logged out."); sys.exit(0)
+# Claude Code's own config, `.claude.json` in CLAUDE_CONFIG_DIR (else the home), and the servers it sets up.
+_claude_json = lambda: os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or _user_home(), ".claude.json")
+def _own_servers():
+    p = _claude_json()
+    return json.load(open(p, encoding="utf-8")).get("mcpServers", {}) if os.path.exists(p) else {}
+# `claude mcp list`: one `name: url (transport) - status` line per server the session carries. The
+# subscription's own (claude.ai-hosted) connectors are named `claude_ai_<Name>`. Signed out it fails
+# on stderr. FAKE_MCP_LIST / FAKE_MCP_LIST_ERR override both branches.
+if a[:2] == ["mcp", "list"]:
+    if os.environ.get("FAKE_MCP_LIST_ERR"):
+        print(os.environ["FAKE_MCP_LIST_ERR"], file=sys.stderr); sys.exit(1)
+    if os.environ.get("FAKE_MCP_LIST") is not None:
+        print(os.environ["FAKE_MCP_LIST"]); sys.exit(0)
+    d = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    if d and os.path.exists(os.path.join(d, ".signed-in")):
+        # The servers in its own config (`.claude.json`), as the real CLI lists them.
+        own = _own_servers()
+        if not own: print("No MCP servers configured."); sys.exit(0)
+        print("Checking MCP server health…\n")
+        for k, v in own.items():
+            target = f"{v['url']} (HTTP)" if v.get("url") else " ".join([v.get("command", "")] + v.get("args", []))
+            print(f"{k}: {target} - ✓ Connected")
+        sys.exit(0)
+    print("Not logged in. Please run /login.", file=sys.stderr); sys.exit(1)
+# `claude mcp remove <name>`: that server goes from Claude Code's own config, the rest of it kept; an unknown name fails.
+if a[:2] == ["mcp", "remove"]:
+    name = a[2] if len(a) > 2 else ""
+    p = _claude_json()
+    cfg = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+    if name not in cfg.get("mcpServers", {}):
+        print(f'No MCP server found with name: "{name}"', file=sys.stderr); sys.exit(1)
+    del cfg["mcpServers"][name]
+    with open(p + ".tmp", "w", encoding="utf-8") as f: json.dump(cfg, f, indent=2)
+    os.replace(p + ".tmp", p)
+    print(f'Removed MCP server "{name}" from user config'); sys.exit(0)
+# FAKE_SPAWN_LOG: one JSON line per session process (its pid and argv, --resume included), so a test can count spawns.
+if os.environ.get("FAKE_SPAWN_LOG"):
+    _env = {k: os.environ.get(k) for k in os.environ.get("FAKE_ENV_NAMES", "").split(",") if k}
+    with open(os.environ["FAKE_SPAWN_LOG"], "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "argv": a, "env": _env}) + "\n")
+sid = "claude-s1"
+if "--resume" in a:
+    sid = a[a.index("--resume") + 1] + ("-fork" if "--fork-session" in a else "")
+def stream_text(n):
+    """A long markdown answer (headings, bold, a list, a table, a js code block) of about 14 characters per delta, ending in a sentinel."""
+    k = max(1, n * 14 // 620)
+    parts = []
+    for i in range(1, k + 1):
+        parts.append(
+            f"## Section {i}\n\nThis is **part {i}** of a long answer with `inline code {i}` and a [link](https://example.com/{i}). "
+            f"It keeps going for a while so the reply grows the way a real one does.\n\n"
+            f"- first point of {i}\n- second point of {i}\n- third point of {i}\n\n"
+            f"| key | value |\n|---|---|\n| section | {i} |\n| square | {i * i} |\n\n"
+            f"```js\nfunction step{i}(x) {{\n  const y = x + {i};\n  return y * 2;\n}}\n```\n\n")
+    return "".join(parts) + f"Done. STREAM-END {k}\n"
+def stream_deltas(n):
+    """The answer cut into n pieces that join back to exactly stream_text(n) (fewer when the text is shorter than n)."""
+    t = stream_text(n)
+    n = max(1, min(n, len(t)))
+    cut = [len(t) * j // n for j in range(n + 1)]
+    return [t[cut[j]:cut[j + 1]] for j in range(n)]
+def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+MODEL = a[a.index("--model") + 1] if "--model" in a else "fake-sonnet"
+def log_usage(n):
+    """The CLI's own transcript line for one model call: what `seqd usage` and a brief report count."""
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not cfg: return
+    import datetime
+    slug = "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd())
+    d = os.path.join(cfg, "projects", slug)
+    os.makedirs(d, exist_ok=True)
+    ts = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    uid = f"{os.getpid()}-{n}"  # unique across the sessions of one run (a lead and its helpers share a folder)
+    line = {"type": "assistant", "sessionId": sid, "timestamp": ts, "requestId": f"req_{uid}", "cwd": os.getcwd(),
+            "message": {"id": f"msg_{uid}", "model": MODEL, "role": "assistant",
+                        "usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 100}}}
+    with open(os.path.join(d, sid + ".jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps(line) + "\n")
+# One-shot print mode: the turn is the -p argument (or stdin as plain text), never stream-json lines.
+oneshot = None
+if "-p" in a and "--input-format" not in a:
+    j = a.index("-p") + 1
+    oneshot = a[j] if j < len(a) and not a[j].startswith("-") else sys.stdin.read()
+# `-p ... --output-format json`: one result object and out, as the real CLI answers. `result` is the
+# model's text; FAKE_IMPORT_RESULT supplies it (FAKE_IMPORT_ERR fails the call on stderr).
+if oneshot is not None and "--output-format" in a and a[a.index("--output-format") + 1] == "json":
+    if os.environ.get("FAKE_IMPORT_ERR"):
+        print(os.environ["FAKE_IMPORT_ERR"], file=sys.stderr); sys.exit(1)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                      "duration_ms": 12, "num_turns": 1, "session_id": sid,
+                      "result": os.environ.get("FAKE_IMPORT_RESULT", "got: " + oneshot)}))
+    sys.exit(0)
+# Test hook: leave a long-lived grandchild and record both pids so a test can prove the tree dies.
+gdir = os.environ.get("FAKE_CLAUDE_GRANDCHILD")
+if gdir:
+    import subprocess
+    open(os.path.join(gdir, "cli.pid"), "w").write(str(os.getpid()))
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    open(os.path.join(gdir, "grandchild.pid"), "w").write(str(g.pid))
+# Epoch seconds far enough in the future that wall-clock live_limits stays server-sourced.
+# 1792630000 (2026-10-22 00:46 UTC) expired and made limits() report estimate/0.
+RESET_5H = 1893456000  # 2030-01-01
+RESET_7D = 1894060800  # 2030-01-08
+# Like the real CLI: a statusLine command from --settings gets the statusline JSON on stdin.
+if "--settings" in a:
+    import subprocess
+    cfg = json.loads(a[a.index("--settings") + 1])
+    cmd = cfg.get("statusLine", {}).get("command")
+    if cmd:
+        sl = {"session_id": sid, "rate_limits": {"five_hour": {"used_percentage": 30, "resets_at": RESET_5H},
+                                                  "seven_day": {"used_percentage": 12, "resets_at": RESET_7D}}}
+        subprocess.run(cmd, shell=True, input=json.dumps(sl), text=True, stdout=subprocess.DEVNULL)
+def _effort(l): return {"supportsEffort": True, "supportedEffortLevels": l}
+FAKE_MODELS = [
+    dict(value="default", resolvedModel="claude-opus-5-5", displayName="Default (recommended)", description="Opus 5.5 \u00b7 Best for everyday, complex tasks", **_effort(["low", "medium", "high", "xhigh", "max"])),
+    dict(value="sonnet", resolvedModel="claude-sonnet-4-6", displayName="Sonnet", description="Sonnet 4.6 \u00b7 Efficient for routine tasks", **_effort(["low", "medium", "high", "max"])),
+    dict(value="haiku", resolvedModel="claude-haiku-4-5", displayName="Haiku", description="Haiku 4.5 \u00b7 Fastest for quick answers", supportsEffort=False),
+    dict(value="opus", resolvedModel="claude-opus-5-5", displayName="Opus", description="Opus 5.5 \u00b7 Best for everyday, complex tasks \u00b7 ~2× usage vs Sonnet", **_effort(["low", "medium", "high", "xhigh", "max"])),
+]
+inited = [False]
+def init():
+    if not inited[0]:
+        inited[0] = True
+        # Like the real CLI, init names the model it runs: the --model it was started with (delegation tests read it).
+        line = {"type": "system", "subtype": "init", "session_id": sid, "model": a[a.index("--model") + 1] if "--model" in a else "fake-sonnet"}
+        # Like the real CLI's mcp_servers list (the claude-stream-artifact.jsonl capture): FAKE_CLAUDE_MCP is its JSON.
+        if os.environ.get("FAKE_CLAUDE_MCP") is not None:
+            line["mcp_servers"] = json.loads(os.environ["FAKE_CLAUDE_MCP"])
+        out(line)
+# Like the real CLI with --input-format stream-json: init only appears once the first stdin line
+# (a user turn or a control_request) arrives. --lazy-init selects that; the default is eager.
+if "--lazy-init" not in a: init()
+
+def mcp_delegate(agent, prompt, extra=None):
+    """Like Claude calling the harness MCP tools from --mcp-config: delegate, then await."""
+    import fake_mcp
+    cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+    c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+    args = {"agent": agent, "prompt": prompt}
+    args.update(extra or {})
+    ok, t = c.tool("delegate", args)
+    if not ok or not isinstance(t, dict):
+        c.close()
+        return "delegate failed: " + str(t)
+    ok, r = c.tool("await", {"task_id": t["task_id"], "timeout_ms": 30000})
+    c.close()
+    if not ok or not isinstance(r, dict): return "await failed: " + str(r)
+    return r.get("status", "?") + ": " + r.get("result", "")
+def mcp_tree(k, prompt):
+    """Start k Claude helpers through the harness before awaiting any, so they all run (and hold their CLIs) at once."""
+    import fake_mcp
+    cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+    c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+    ids = []
+    for _ in range(k):
+        ok, t = c.tool("delegate", {"agent": "claude", "prompt": prompt})
+        if not ok or not isinstance(t, dict): c.close(); return "delegate failed: " + str(t)
+        ids.append(t["task_id"])
+    got = [c.tool("await", {"task_id": i, "timeout_ms": 600000})[1] for i in ids]
+    c.close()
+    return ",".join(g.get("status", "?") if isinstance(g, dict) else str(g) for g in got)
+n = 0
+# How full the session's context is after each turn (FAKE_CONTEXT_TOKENS, default 24,000 of the 200,000 window); /compact
+# shrinks it as the real CLI's compaction does.
+ctx = int(os.environ.get("FAKE_CONTEXT_TOKENS", "24000"))
+turns = [json.dumps({"type": "user", "message": {"content": [{"type": "text", "text": oneshot}]}})] if oneshot is not None else sys.stdin
+for line in turns:
+    if not line.strip(): continue
+    m = json.loads(line)
+    init()
+    if m.get("type") == "control_request" and m["request"]["subtype"] == "initialize":
+        # Like the real CLI: the Agent SDK initialize response lists the models and the account (the provider probe reads
+        # it). FAKE_ACCOUNT: that account as JSON (email, subscriptionType, tokenSource, apiKeySource, apiProvider).
+        # FAKE_INIT_HANG: never answer, so a probe's timeout is what ends the wait.
+        if os.environ.get("FAKE_MODELS_FAIL"): sys.exit(3)
+        if os.environ.get("FAKE_INIT_HANG"):
+            while True: time.sleep(1)
+        account = json.loads(os.environ["FAKE_ACCOUNT"]) if os.environ.get("FAKE_ACCOUNT") else {"email": "dev@example.com"}
+        d = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(_user_home(), ".claude")
+        if not os.environ.get("FAKE_ACCOUNT"):  # signed in as `auth status` says: its home's marker, its fields
+            if os.path.exists(os.path.join(d, ".signed-in")) or os.path.exists(os.path.join(d, "..", ".shared-signed-in")):
+                account = {"tokenSource": "claude.ai"}
+                extra = os.path.join(d, ".fake-status.json")
+                if os.path.exists(extra):
+                    st = json.load(open(extra))
+                    account.update({k: st[k] for k in ("email", "subscriptionType", "apiProvider", "apiKeySource") if k in st})
+            else: account = {"tokenSource": "none", "apiKeySource": "none"}
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": {
+            "models": FAKE_MODELS, "account": account, "claude_code_version": "2.1.296"}}})
+        continue
+    if m.get("type") == "control_request" and m["request"]["subtype"] == "get_usage":
+        # Like the real CLI's free usage control answer: percent windows with RFC 3339 resets, no model call.
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda t: t.isoformat(timespec="seconds").replace("+00:00", "Z")
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": {
+            "rate_limits_available": True,
+            "rate_limits": {"five_hour": {"utilization": 40.0, "resets_at": iso(now + datetime.timedelta(hours=2))},
+                            "seven_day": {"utilization": 12.0, "resets_at": iso(now + datetime.timedelta(days=4))}}}}})
+        continue
+    if m.get("type") == "control_request" and m["request"]["subtype"] == "interrupt":
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"]}})
+        out({"type": "result", "subtype": "error_during_execution", "is_error": False, "result": "interrupted", "session_id": sid})
+        continue
+    if m.get("type") != "user": continue
+    text = "".join(c.get("text", "") for c in m["message"]["content"])
+    if os.environ.get("FAKE_PROMPT_LOG"):  # every user message as it arrived on stdin: its process and text
+        with open(os.environ["FAKE_PROMPT_LOG"], "a", encoding="utf-8") as f:
+            f.write(json.dumps({"pid": os.getpid(), "text": text}) + "\n")
+    n += 1
+    if text.strip() == "/compact":  # Claude Code's own command: a compact boundary, then a result with the smaller context
+        out({"type": "system", "subtype": "compact_boundary", "session_id": sid, "compact_metadata": {"trigger": "manual", "pre_tokens": ctx}})
+        ctx = 6000
+        out({"type": "result", "subtype": "success", "result": "", "session_id": sid,
+             "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100,
+                       "iterations": [{"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": ctx - 1000, "cache_creation_input_tokens": 998, "type": "message"}]},
+             "modelUsage": {MODEL: {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 0, "contextWindow": 200000}}})
+        continue
+    # FAKE_SCRIPT_FILE (a demo run of the real app): lines the person never typed, added to this turn's message.
+    # "PILOT <line>" goes to a room Pilot's run ("Reply once, as"), "CODER <line>" to any other run; a "REPLY <words>"
+    # line is the run's own answer in place of the echo.
+    _says = ""
+    if os.environ.get("FAKE_SCRIPT_FILE") and text.startswith("You edited files after your last test or build run"):
+        # The harness's check after an edit: a project with no tests says so, as an agent would, and edits nothing again.
+        _says = "This project has no tests or build to run."
+    elif os.environ.get("FAKE_SCRIPT_FILE") and "Name this chat in 2 to 6 words" not in text:
+        _pilot = "Reply once, as " in text
+        for _l in open(os.environ["FAKE_SCRIPT_FILE"], encoding="utf-8").read().splitlines():
+            _w, _, _rest = _l.partition(" ")
+            if (_w == "PILOT") == _pilot and _w in ("PILOT", "CODER"):
+                if _rest.startswith("REPLY "): _says = _rest[len("REPLY "):]
+                else: text += "\n" + _rest
+        # Its "WRITE" blocks edit the way real Claude Code does, before its answer: an Edit tool_use (Write for a new
+        # file) and its tool_result, never a "wrote" line of text. The blocks leave the turn, so nothing below rewrites.
+        import difflib
+        _root = os.path.realpath(os.getcwd())
+        for _k, (_rel, _body) in enumerate(_re.findall(r"^WRITE (\S+)\n(.*?)\nEND$", text, _re.S | _re.M)):
+            _f = os.path.realpath(os.path.join(_root, _rel))
+            if not _f.startswith(_root + os.sep): continue
+            _old = open(_f, encoding="utf-8").read() if os.path.isfile(_f) else None
+            if _old is None:
+                _tool, _input = "Write", {"file_path": _f, "content": _body + "\n"}
+            else:
+                _a, _b = _old.splitlines(), (_body + "\n").splitlines()
+                _ops = [o for o in difflib.SequenceMatcher(None, _a, _b).get_opcodes() if o[0] != "equal"]
+                _i1, _j1 = (_ops[0][1], _ops[0][3]) if _ops else (0, 0)
+                _i2, _j2 = (_ops[-1][2], _ops[-1][4]) if _ops else (0, 0)
+                _tool, _input = "Edit", {"file_path": _f, "old_string": "\n".join(_a[_i1:_i2]), "new_string": "\n".join(_b[_j1:_j2]), "replace_all": False}
+            _tu = f"tu_edit_{n}_{_k}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}e{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _tool, "input": _input}]}})
+            os.makedirs(os.path.dirname(_f), exist_ok=True)
+            with open(_f, "w", encoding="utf-8") as _h: _h.write(_body + "\n")
+            _said = f"The file {_f} has been updated successfully." if _old is not None else f"File created successfully at: {_f}"
+            out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said}]}})
+        text = _re.sub(r"^WRITE \S+\n.*?\nEND$\n?", "", text, flags=_re.S | _re.M)
+    _da = _re.search(r"DONEAFTER (\d+)", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S))
+    if _da:
+        open(os.path.join(os.path.realpath(os.getcwd()), ".fake-auto"), "w").write(f"0 {_da.group(1)}")
+    if "Name this chat in 2 to 6 words" in text:
+        # Like a cheap model naming a chat (app naming.rs): the request's words that say what the work is, never a greeting.
+        import re
+        req = re.search(r"<request>(.*?)</request>", text, re.S)
+        skip = {"hello", "hi", "hey", "can", "you", "please", "the", "a", "an", "on", "in", "of", "to", "for", "and", "my", "me", "i", "could", "would"}
+        words = [w for w in re.findall(r"[a-z0-9]+", (req.group(1) if req else "").lower()) if w not in skip][:4]
+        name = " ".join(words).capitalize() if words else "Hello"
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": name}]}})
+    elif "You tidy a memory of short notes." in text:
+        # Like a cheap model reading the notes for a dream (seq-shell dream.rs): notes with one tag and the same words in
+        # any order are the same, and a run's note that says "one-off" is done.
+        import re
+        seen, same, done = {}, [], []
+        for num, tag, note in re.findall(r"^(\d+) \[(p\d+)(?: run)?\] (.*)$", text, re.M):
+            key = (tag, " ".join(sorted(re.findall(r"[a-z0-9]+", note.lower()))))
+            seen.setdefault(key, []).append(num)
+        for nums in seen.values():
+            if len(nums) > 1:
+                same.append("same: " + " ".join(nums))
+        for num, note in re.findall(r"^(\d+) \[p\d+ run\] (.*)$", text, re.M):
+            if "one-off" in note.lower():
+                done.append("done: " + num)
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": chr(10).join(same + done) or "none"}]}})
+    elif "Split this conversation into tickets" in text:
+        # Like a planner turning a channel into tickets (seq-shell tickets_propose): each thing the person asked is one
+        # ticket (its first words), worked by the first worker listed.
+        import re
+        workers = re.search(r"<workers>(.*?)</workers>", text, re.S)
+        worker = (workers.group(1).split(",")[0].strip() if workers else "")
+        convo = re.search(r"<conversation>(.*?)</conversation>", text, re.S)
+        lines = [l[len("person: "):] for l in (convo.group(1) if convo else "").splitlines() if l.startswith("person: ")]
+        answer = chr(10).join("TICKET: " + " ".join(l.split()[:5]).rstrip(".").capitalize() + " | " + worker for l in lines if l.strip())
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": answer}]}})
+    elif _re.search(r"^STREAM(?: \d+)?(?: \d+)?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M):
+        # "STREAM <deltas> <ms>": one long markdown answer as <deltas> small text events <ms> apart (default 300 at 10 ms).
+        _a = _re.search(r"^STREAM(?: (\d+))?(?: (\d+))?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M).groups()
+        _ms = int(_a[1]) if _a[1] else 10
+        for _k, _d in enumerate(stream_deltas(min(int(_a[0]) if _a[0] else 300, 200000))):
+            if _k and _ms: time.sleep(_ms / 1000)
+            out({"type": "assistant", "message": {"id": f"msg_{n}d{_k}", "content": [{"type": "text", "text": _d}]}})
+    elif "Continue on your own with the next step" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S):
+        # An Auto turn's continue prompt (T56): "step <k>", and "step <k> DONE" once a turn's "DONEAFTER <k>" is reached;
+        # the count lives in the working folder, so a respawned session keeps it.
+        _f = os.path.join(os.path.realpath(os.getcwd()), ".fake-auto")
+        _k, _done = (open(_f).read().split() + ["0", "0"])[:2] if os.path.exists(_f) else ("0", "0")
+        _k = int(_k) + 1
+        open(_f, "w").write(f"{_k} {_done}")
+        _end = " DONE" if int(_done) and _k >= int(_done) else ""
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": f"step {_k}{_end}"}]}})
+    elif _re.search(r"\bSLOWSTEP \d+\b|two threads", text.split("Your task:")[-1]):
+        # The delegation scenario writes its own lines below, never an echo of its prompt; a steer into it gets an answer.
+        if "two threads" not in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S) and "SLOWSTEP" not in text:
+            out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": "The launch docs are the oldest: last changed in March."}]}})
+    elif _says:
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _says}]}})
+    elif os.environ.get("FAKE_REPLY_FILE"):
+        # A plain reply for shots of a live stream: that file's words as small text events (a word or two
+        # each) FAKE_REPLY_MS apart (default 40), the way a real answer arrives.
+        _words = _re.findall(r"\S+\s*", open(os.environ["FAKE_REPLY_FILE"], encoding="utf-8").read())
+        _ms = int(os.environ.get("FAKE_REPLY_MS", "40"))
+        for _k in range(0, len(_words), 2):
+            if _k and _ms: time.sleep(_ms / 1000)
+            out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": "".join(_words[_k:_k + 2])}]}})
+    else:
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": f"config_dir={os.environ.get('CLAUDE_CONFIG_DIR','')} got: {text}".replace("[[react:", "[ react:")}]}})
+    log_usage(n)
+    # File hooks for hand-off scenarios, in the session's working folder only (never outside it):
+    # "WRITE <rel path>" lines, each followed by its content up to "END", are written like an agent editing files;
+    # every "@<rel path>" in the prompt that names a file is read back as "read <path>: <its first line>".
+    import re as _re
+    root = os.path.realpath(os.getcwd())
+    def _inside(rel):
+        f = os.path.realpath(os.path.join(root, rel))
+        return f if f.startswith(root + os.sep) else None
+    # Only the new turn acts: a replayed <history> block is what already happened.
+    new = _re.sub(r"<history>.*?</history>", "", text, flags=_re.S)
+    wrote = []
+    for rel, body in _re.findall(r"^WRITE (\S+)\n(.*?)\nEND$", new, _re.S | _re.M):
+        f = _inside(rel)
+        if not f: continue
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8") as h: h.write(body + "\n")
+        wrote.append(rel)
+    if wrote:
+        out({"type": "assistant", "message": {"id": f"msg_{n}w", "content": [{"type": "text", "text": " wrote " + ",".join(wrote)}]}})
+    for rel in dict.fromkeys(_re.findall(r"@([\w./-]+\w)", new)):
+        f = _inside(rel)
+        if f and os.path.isfile(f):
+            first = open(f, encoding="utf-8").read().splitlines()[:1]
+            out({"type": "assistant", "message": {"id": f"msg_{n}r{abs(hash(rel)) % 997}", "content": [{"type": "text", "text": f" read {rel}: {first[0] if first else ''}"}]}})
+    # Harness hooks, as the agent itself through its --mcp-config server (so as its own run id and depth):
+    # "INBOX" reports whose inbox it sees; "HANDOFF <to> <stage>" lines, each followed by the body up to "END", hand work on.
+    asks = _re.findall(r"^HANDOFF (\d+) (\S+)\n(.*?)\nEND$", new, _re.S | _re.M)
+    if (asks or _re.search(r"^INBOX$", new, _re.M)) and "--mcp-config" in a:
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        said = []
+        if _re.search(r"^INBOX$", new, _re.M):
+            ok, v = c.tool("inbox", {})
+            said.append(
+                f"inbox of {v['thread_id']}: pending={len(v['pending'])} delivered={len(v['delivered'])}"
+                if ok
+                else f"inbox refused: {v}"
+            )
+        for to, stage, body in asks:
+            ok, v = c.tool("handoff", {"to": int(to), "stage": stage, "body": body})
+            said.append(f"handed {stage} to {to}" if ok else f"handoff refused: {v}")
+        c.close()
+        out({"type": "assistant", "message": {"id": f"msg_{n}h", "content": [{"type": "text", "text": " " + "; ".join(said)}]}})
+    # Test hooks (set through the account env): FAKE_LIMIT ends the turn the way the CLI does when the
+    # plan's usage limit is used up; FAKE_HOLD never finishes the turn.
+    if os.environ.get("FAKE_LIMIT"):
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
+             "result": f"Claude AI usage limit reached|{RESET_5H}"})
+    # FAKE_RATE_LIMIT: the CLI gives up on a rate limit (a 429 that outlived its retries), not a used-up plan.
+    if os.environ.get("FAKE_RATE_LIMIT"):
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
+             "result": "API Error: 429 Rate limit reached for requests"})
+    # FAKE_LIMIT_V2 (plan 0.6): a used-up plan the way the current CLI ends the turn: a rate_limit_event whose own status
+    # is "rejected" (its unifiedWindows still read under 100 %), then an error result in the current wording, and nothing
+    # until the next prompt. "event": the error names no limit, so only the event says what it was. "overage": a negative
+    # control, an allowed event whose overage (not its status) is rejected, then that same error.
+    v2 = os.environ.get("FAKE_LIMIT_V2")
+    if v2:
+        info = {"status": "rejected", "resetsAt": RESET_5H, "rateLimitType": "five_hour", "isUsingOverage": False,
+                "unifiedWindows": {"five_hour": {"utilization": 0.97, "resetsAt": RESET_5H},
+                                   "seven_day": {"utilization": 0.4, "resetsAt": RESET_7D}}}
+        if v2 == "overage":
+            info.update(status="allowed", overageStatus="rejected", overageDisabledReason="org_level_disabled_until")
+        out({"type": "rate_limit_event", "rate_limit_info": info, "uuid": f"rl-v2-{n}", "session_id": sid})
+        said = "You've hit your limit ∙ resets 3pm (UTC)" if v2 == "1" else "API Error: Request failed (fake)"
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid, "result": said})
+        continue
+    # FAKE_ERROR: the turn ends on an error that is no limit (an API 500): its result line, then nothing until the
+    # next prompt (the process stays up, as the CLI does).
+    if os.environ.get("FAKE_ERROR"):
+        out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
+             "result": "API Error: 500 Internal server error (fake)"})
+        continue
+    # FAKE_CRASH: the process dies mid-run after its partial reply: no result line, a non-zero exit.
+    # FAKE_CRASH_STDERR: what it says on stderr as it dies (the reason a real CLI leaves there).
+    if os.environ.get("FAKE_CRASH"):
+        if os.environ.get("FAKE_CRASH_STDERR"):
+            sys.stderr.write(os.environ["FAKE_CRASH_STDERR"] + "\n"); sys.stderr.flush()
+        sys.stdout.flush(); os._exit(7)
+        continue
+    if os.environ.get("FAKE_HOLD"): continue
+    # FAKE_ASKS_FILE (ticket 26, what an approved bot chat can do): a JSON list of [tool, input] calls the agent asks
+    # permission for in every turn, in order, the way the CLI asks under its permission prompt. It says what it was told,
+    # " call <k> <tool>: allow|deny", and after a deny " told <k>: <message>". An allowed Edit or Write whose input has
+    # file_path and content writes that file, and an allowed Bash `rm <path>` removes it, inside the working folder
+    # only, as the real tool would; nothing else is run.
+    if os.environ.get("FAKE_ASKS_FILE"):
+        # "{ROOT}" in a call's input is the folder the agent was started in (a worktree's path is only known to the run).
+        asks = json.loads(open(os.environ["FAKE_ASKS_FILE"], encoding="utf-8").read().replace("{ROOT}", json.dumps(root)[1:-1]))
+        for k, (tool, inp) in enumerate(asks):
+            out({"type": "control_request", "request_id": f"perm-call-{n}-{k}", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": inp}})
+            r = json.loads(sys.stdin.readline())
+            beh = r["response"]["response"]["behavior"]
+            out({"type": "assistant", "message": {"id": f"msg_{n}c{k}", "content": [{"type": "text", "text": f" call {k} {tool}: {beh}"}]}})
+            if "answers" in r["response"]["response"].get("updatedInput", {}):
+                out({"type": "assistant", "message": {"id": f"msg_{n}q{k}", "content": [{"type": "text", "text": f" answers {k}: {json.dumps(r['response']['response']['updatedInput'], sort_keys=True)}"}]}})
+            if beh == "deny":
+                out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "text", "text": f" told {k}: {r['response']['response'].get('message', '')}"}]}})
+            elif tool in ("Edit", "Write") and "file_path" in inp and "content" in inp:
+                f = os.path.realpath(inp["file_path"])
+                if f.startswith(root + os.sep):
+                    with open(f, "w", encoding="utf-8", newline="") as h: h.write(inp["content"])
+            elif tool == "Bash" and str(inp.get("command", "")).startswith("rm "):
+                f = os.path.realpath(inp["command"].split()[-1])
+                if f.startswith(root + os.sep) and os.path.isfile(f):
+                    os.remove(f)
+    # "ASK <tool> <command>" lines (the completion bench of Oct 29 2026): the agent asks to run each command with that tool
+    # (Bash, PowerShell) the way the real CLI asks under its permission prompt, and says what it was told, in order:
+    # "ask <k> <tool>: allow|deny", and after a deny what it was told: " told <k>: <message>". Nothing is run.
+    for k, (tool, cmd) in enumerate(_re.findall(r"^ASK (\w+) (.+?)\r?$", new, _re.M)):
+        out({"type": "control_request", "request_id": f"perm-ask-{n}-{k}", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": cmd}}})
+        r = json.loads(sys.stdin.readline())
+        beh = r["response"]["response"]["behavior"]
+        out({"type": "assistant", "message": {"id": f"msg_{n}a{k}", "content": [{"type": "text", "text": f" ask {k} {tool}: {beh}"}]}})
+        if beh == "deny":
+            told = r["response"]["response"].get("message", "")
+            out({"type": "assistant", "message": {"id": f"msg_{n}w{k}", "content": [{"type": "text", "text": f" told {k}: {told}"}]}})
+    # "MCP <tool> <json input>" lines (ticket 80): the agent calls a harness tool the way the real CLI does under its
+    # permission prompt: it asks for mcp__seq__<tool> first, then on a yes calls it through its --mcp-config server, with
+    # its tool_use and tool_result, and says " mcp <k> <tool>: allow|deny" then " result <k>: <the tool's text>".
+    for k, (tool, raw) in enumerate(_re.findall(r"^MCP (\w+) (\{.*\})\r?$", new, _re.M)):
+        inp = json.loads(raw)
+        out({"type": "control_request", "request_id": f"perm-mcp-{n}-{k}", "request": {"subtype": "can_use_tool", "tool_name": f"mcp__seq__{tool}", "input": inp}})
+        r = json.loads(sys.stdin.readline())
+        beh = r["response"]["response"]["behavior"]
+        out({"type": "assistant", "message": {"id": f"msg_{n}m{k}", "content": [{"type": "text", "text": f" mcp {k} {tool}: {beh}"}]}})
+        if beh != "allow" or "--mcp-config" not in a:
+            continue
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        tu = f"tu_mcp_{n}_{k}"
+        out({"type": "assistant", "message": {"id": f"msg_{n}u{k}", "content": [{"type": "tool_use", "id": tu, "name": f"mcp__seq__{tool}", "input": inp}]}})
+        ok, v = c.tool(tool, inp)
+        c.close()
+        said = v if isinstance(v, str) else json.dumps(v, sort_keys=True)
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": not ok}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}v{k}", "content": [{"type": "text", "text": f" result {k}: {said}"}]}})
+    # "MCPS <server> <tool> <json>" lines: like "MCP", but the call goes to the named --mcp-config server —
+    # a person's connector (seqc_*), whose seqd connector-run wrapper gates the call on its own approval.
+    for k, (srv, tool, raw) in enumerate(_re.findall(r"^MCPS (\S+) (\w+) (\{.*\})\r?$", new, _re.M)):
+        inp = json.loads(raw)
+        out({"type": "control_request", "request_id": f"perm-mcps-{n}-{k}", "request": {"subtype": "can_use_tool", "tool_name": f"mcp__{srv}__{tool}", "input": inp}})
+        r = json.loads(sys.stdin.readline())
+        beh = r["response"]["response"]["behavior"]
+        out({"type": "assistant", "message": {"id": f"msg_{n}c{k}", "content": [{"type": "text", "text": f" mcps {k} {srv}.{tool}: {beh}"}]}})
+        if beh != "allow" or "--mcp-config" not in a:
+            continue
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"][srv]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        tu = f"tu_mcps_{n}_{k}"
+        out({"type": "assistant", "message": {"id": f"msg_{n}u{k}", "content": [{"type": "tool_use", "id": tu, "name": f"mcp__{srv}__{tool}", "input": inp}]}})
+        ok, v = c.tool(tool, inp)
+        c.close()
+        said = v if isinstance(v, str) else json.dumps(v, sort_keys=True)
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": not ok}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}v{k}", "content": [{"type": "text", "text": f" result {k}: {said}"}]}})
+    # "conform" (the cross-provider conformance turn): the seq server's tool list, then two `seq` calls in one turn,
+    # both announced and both asked about before either runs. A denied call never runs; each result carries its own
+    # tool_use id, and the text says " conform <k> <tool>: allow|deny" then " result <k>: <the tool's text>".
+    if "conform" in new and "--mcp-config" in a:
+        calls = [("inbox", {}), ("memory", {"action": "write", "scope": "project", "key": "conform", "body": "two-call"})]
+        tus = [f"tu_par_{n}_0", f"tu_par_{n}_1"]
+        out({"type": "assistant", "message": {"id": f"msg_{n}p", "content": [
+            {"type": "tool_use", "id": t, "name": f"mcp__seq__{tool}", "input": inp} for t, (tool, inp) in zip(tus, calls)]}})
+        reqs = [f"par-{n}-0", f"par-{n}-1"]
+        for req, (tool, inp) in zip(reqs, calls):
+            out({"type": "control_request", "request_id": req, "request": {"subtype": "can_use_tool", "tool_name": f"mcp__seq__{tool}", "input": inp}})
+        got = {}
+        for _ in reqs:
+            r = json.loads(sys.stdin.readline())
+            got[r["response"]["request_id"]] = r["response"]["response"]
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        out({"type": "assistant", "message": {"id": f"msg_{n}tl", "content": [{"type": "text", "text": " tools=" + json.dumps(c.tools())}]}})
+        for k, ((tool, inp), tu, req) in enumerate(zip(calls, tus, reqs)):
+            beh = got[req]["behavior"]
+            out({"type": "assistant", "message": {"id": f"msg_{n}k{k}", "content": [{"type": "text", "text": f" conform {k} {tool}: {beh}"}]}})
+            if beh == "allow":
+                ok, v = c.tool(tool, inp)
+            else:
+                ok, v = False, "The user denied this call"
+            said = v if isinstance(v, str) else json.dumps(v, sort_keys=True)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": not ok}]}})
+            out({"type": "assistant", "message": {"id": f"msg_{n}v{k}", "content": [{"type": "text", "text": f" result {k}: {said}"}]}})
+        c.close()
+    # "TOOL <name> <json input>" lines (completion gate, slice A): the agent uses that tool (Edit, Bash) the way the CLI
+    # reports it, its tool_use then a tool_result that succeeded. Nothing is run or written.
+    for k, (name, raw) in enumerate(_re.findall(r"^TOOL (\w+) (\{.*\})\r?$", new, _re.M)):
+        tu = f"tu_tool_{n}_{k}"
+        out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": tu, "name": name, "input": json.loads(raw)}]}})
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": "ok"}]}})
+    # "SKILL <name>" lines (ui-wave2 slice 6): the agent loads a skill the way the CLI does, with its Skill tool (input
+    # {"skill": name}; "SKILLCMD <name>" sends the older {"command": name} shape), then the tool's result. Nothing is read.
+    for k, (shape, name) in enumerate(_re.findall(r"^SKILL(CMD)? (\S+)\r?$", new, _re.M)):
+        tu = f"tu_skill_{n}_{k}"
+        out({"type": "assistant", "message": {"id": f"msg_{n}s{k}", "content": [{"type": "tool_use", "id": tu, "name": "Skill", "input": {"command" if shape else "skill": name}}]}})
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": f"Launching skill: {name}"}]}})
+    # "SAY <name>: <words>" and "REPORT <name>: <words>" lines (a room's Pilots): the Pilot the prompt names ("Reply once,
+    # as <name>.") ends its answer on those words after its tool steps, or its report when it is asked to report. "{AT}"
+    # writes "@", so a mention it makes is its own words, never an echo of the prompt.
+    _as = _re.findall(r"Reply once, as ([^.\n]+)\.", text)
+    # "HANDOFF <name>: <folder> | <task>" lines (coding goes to coding threads): the Pilot the prompt names hands the
+    # task to a coding thread in that folder through the harness's delegate, awaits it, and says what came back.
+    if _as and "--mcp-config" in a:
+        _ho = _re.findall(rf"^HANDOFF {_re.escape(_as[-1])}: (\S+) \| (.+?)\r?$", new, _re.M)
+        if _ho:
+            import fake_mcp
+            cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+            c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+            for k, (folder, job) in enumerate(_ho):
+                args = {"prompt": job, "folder": folder}
+                tu = f"tu_ho_{n}_{k}"
+                out({"type": "assistant", "message": {"id": f"msg_{n}h{k}", "content": [{"type": "tool_use", "id": tu, "name": "mcp__seq__delegate", "input": args}]}})
+                ok, t = c.tool("delegate", args)
+                out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": json.dumps(t), "is_error": not ok}]}})
+                if ok and isinstance(t, dict):
+                    tw = f"tu_ho_{n}_{k}_await"
+                    out({"type": "assistant", "message": {"id": f"msg_{n}hw{k}", "content": [{"type": "tool_use", "id": tw, "name": "mcp__seq__await", "input": {"task_id": t["task_id"]}}]}})
+                    ok, r = c.tool("await", {"task_id": t["task_id"], "timeout_ms": 60000})
+                    out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tw, "content": json.dumps(r), "is_error": not ok}]}})
+                else:
+                    out({"type": "assistant", "message": {"id": f"msg_{n}hx{k}", "content": [{"type": "text", "text": "delegate failed: " + str(t)}]}})
+            c.close()
+    if _as:
+        _hook = "REPORT" if "You report:" in text else "SAY"
+        for k, words in enumerate(_re.findall(rf"^{_hook} {_re.escape(_as[-1])}: (.+?)\r?$", new, _re.M)):
+            out({"type": "assistant", "message": {"id": f"msg_{n}y{k}", "content": [{"type": "text", "text": "\n\n" + words.replace("{AT}", "@")}]}})
+    # A delegated run is told the end of the chat that asked, then "Your task:"; it acts on its own task only.
+    task = text.split("Your task:")[-1]
+    if os.environ.get("FAKE_WAKE_ASKS") and "The tasks you delegated have ended" in new:
+        # FAKE_WAKE_ASKS: a lead woken by its threads' results uses a tool that asks, so the mode the wake runs in shows.
+        out({"type": "control_request", "request_id": "perm-wake", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "git push"}}})
+        r = json.loads(sys.stdin.readline())
+        out({"type": "assistant", "message": {"id": f"msg_{n}wk", "content": [{"type": "text", "text": "wake tool " + r["response"]["response"]["behavior"]}]}})
+    if "approve" in task and not os.environ.get("FAKE_ASKS_FILE"):  # a brief says "approved" without asking for git fetch
+        out({"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "git fetch"}}})
+        r = json.loads(sys.stdin.readline())
+        beh = r["response"]["response"]["behavior"]
+        out({"type": "assistant", "message": {"id": f"msg_{n}b", "content": [{"type": "text", "text": f"tool {beh}"}]}})
+    _tree = _re.search(r"\bTREE (\d+) (\d+)\b", task)
+    if _tree and int(_tree.group(1)) and "--mcp-config" in a:
+        # "TREE <k> <m>": start <k> Claude helpers at once, each told "TREE <m> 0", then await them all (ticket 1054).
+        res = mcp_tree(int(_tree.group(1)), f"TREE {_tree.group(2)} 0")
+        out({"type": "assistant", "message": {"id": f"msg_{n}t", "content": [{"type": "text", "text": " tree: " + res}]}})
+    _slow = _re.search(r"\bSLOWSTEP (\d+)\b", task)
+    if _slow:
+        # "SLOWSTEP <n>": a sub-thread that works n visible steps, a second and a half each, then answers.
+        import time
+        for k in range(int(_slow.group(1))):
+            tu = f"tu_slow_{n}_{k}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}w{k}", "content": [{"type": "tool_use", "id": tu, "name": "Bash", "input": {"command": f"grep -n price docs/page{k}.md"}}]}})
+            time.sleep(1.5)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": "ok"}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}wa", "content": [{"type": "text", "text": "Two prices differ: the page says 12 a month, the plan table says 15."}]}})
+    if "two threads" in new.split("Your task:")[-1] and "SLOWSTEP" not in task and "--mcp-config" in a:
+        # "two threads" (in the new message of its own task, not the history or the chat it was asked from): the lead starts two sub-threads through the harness (a quick one and a slow one), awaits the quick
+        # one and reports it, and leaves the slow one working.
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        out({"type": "assistant", "message": {"id": f"msg_{n}f", "content": [{"type": "text", "text": "I'll split this into two threads."}]}})
+        tasks = []
+        for k, (title, task) in enumerate([("Pricing check", "SLOWSTEP 6 Check the pricing page against the plan table."), ("Launch docs", "SLOWSTEP 40 Read the launch docs and list what is missing.")]):
+            args = {"agent": "claude", "prompt": task, "title": title}
+            tu = f"tu_fan_{n}_{k}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}f{k}", "content": [{"type": "tool_use", "id": tu, "name": "mcp__seq__delegate", "input": args}]}})
+            ok, t = c.tool("delegate", args)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": json.dumps(t), "is_error": not ok}]}})
+            if ok and isinstance(t, dict): tasks.append(t["task_id"])
+        res = "no thread started"
+        if tasks:
+            tu = f"tu_fan_{n}_await"
+            out({"type": "assistant", "message": {"id": f"msg_{n}fw", "content": [{"type": "tool_use", "id": tu, "name": "mcp__seq__await", "input": {"task_id": tasks[0]}}]}})
+            ok, r = c.tool("await", {"task_id": tasks[0], "timeout_ms": 120000})
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": json.dumps(r), "is_error": not ok}]}})
+            res = r.get("result", "") if isinstance(r, dict) else str(r)
+        c.close()
+        out({"type": "assistant", "message": {"id": f"msg_{n}fr", "content": [{"type": "text", "text": " Pricing check reported back: " + res + " Launch docs is still reading."}]}})
+    _leave = _re.search(r"^LEAVE (.+)$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M)
+    if _leave and "--mcp-config" in a:
+        # "LEAVE <prompt>": the lead starts a Claude thread with that prompt and ends its reply without awaiting it.
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        ok, t = c.tool("delegate", {"agent": "claude", "prompt": _leave.group(1), "title": "Left running"})
+        c.close()
+        out({"type": "assistant", "message": {"id": f"msg_{n}lv", "content": [{"type": "text", "text": " Started a thread and left it running." if ok else " delegate failed: " + str(t)}]}})
+    # The word in the person's ask, not in a Pilot's own notice (its <sequence> block names the delegate tool).
+    if "delegate" in _re.sub(r"<sequence>.*?</sequence>", "", task, flags=_re.S) and "two threads" not in task and "--mcp-config" in a and not os.environ.get("FAKE_REPLY_FILE"):
+        out({"type": "assistant", "message": {"id": f"msg_{n}d", "content": [{"type": "text", "text": " Starting a Codex thread for CLI detection."}]}})
+        # "called tree drawing": the model-aware delegate Max asked for, on Claude Sonnet 5.5 with that title.
+        if "called tree drawing" in task:
+            res = mcp_delegate("claude", "Draw a tree as a small page.", {"title": "tree drawing", "model": "Sonnet 5.5", "effort": "high"})
+        else:
+            # "with a patch": the child's task also asks for a patch ("change files"), so it streams an edit step.
+            res = mcp_delegate("codex", "CLI detection: approve git fetch origin ana/tokens" + (" change files" if "with a patch" in task else ""))
+        out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": " Codex reported back: " + res}]}})
+    if "publish" in task and "--mcp-config" in a:
+        # Like Claude calling the harness artifact and show tools from --mcp-config: tool_use, then its tool_result.
+        import fake_mcp
+        cfg = load_mcp_config_arg()["mcpServers"]["seq"]
+        c = fake_mcp.Client([cfg["command"]] + cfg["args"], fake_mcp.configured_env(cfg.get("env")))
+        got = {}
+        for k, (tool, args) in enumerate([("artifact", fake_mcp.ARTIFACT), ("show", fake_mcp.CARD)]):
+            tu = f"tu_{n}_{k}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "tool_use", "id": tu, "name": f"mcp__seq__{tool}", "input": args}]}})
+            ok, got[tool] = c.tool(tool, args)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": json.dumps(got[tool]), "is_error": not ok}]}})
+        c.close()
+        out({"type": "assistant", "message": {"id": f"msg_{n}p", "content": [{"type": "text", "text": " published=" + json.dumps(got["artifact"], sort_keys=True)}]}})
+    out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "five_hour",
+         "utilization": 0.8 + 0.05 * n, "resetsAt": RESET_5H}, "uuid": f"rl-{n}", "session_id": sid})
+    # As the real CLI's result: the turn's last model call in usage.iterations (the context it filled, `ctx`: 24,000 of a
+    # 200,000 window, 12%, by default) and the model's window in modelUsage.
+    out({"type": "result", "subtype": "success", "result": "ok", "session_id": sid,
+         "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100, "output_tokens_details": {"thinking_tokens": 2},
+                   "iterations": [{"input_tokens": 2, "output_tokens": 5, "cache_read_input_tokens": ctx - 1000, "cache_creation_input_tokens": 998, "type": "message"}]},
+         "modelUsage": {MODEL: {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 0, "contextWindow": 200000}}})

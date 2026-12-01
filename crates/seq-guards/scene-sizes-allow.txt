@@ -1,0 +1,23 @@
+# #1029: hand-set height and padding literals in native/scenes/src, per file (crates/seq-guards/tests/scene_sizes.rs).
+# A count may only go down. Never raise one or add a file: use a button role, a sp_* step or a named constant.
+chat/dm.rs 1
+chat/mod.rs 7
+chat/reactions.rs 5
+chat/search.rs 20
+chat/tray.rs 6
+chat/view.rs 7
+pages/chat.rs 4
+pages/settings/account.rs 5
+pages/settings/agent_page.rs 7
+pages/settings/pilots.rs 15
+pages/settings/developer.rs 6
+pages/settings/general.rs 5
+pages/settings/mod.rs 2
+pages/settings/people.rs 2
+pages/settings/skills.rs 3
+pages/settings/system.rs 3
+pages/settings/tools.rs 20
+pages/settings/ui.rs 4
+pages/settings/where_.rs 1
+pages/settings/workspaces.rs 10
+pages/settings/you.rs 13

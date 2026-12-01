@@ -1,0 +1,18 @@
+# The mailbox Worker: one SQLite-backed Durable Object per owner key, one for who claimed it.
+# Limits have defaults in worker.js; set TTL_MS, MAX_ITEMS, MAX_BYTES, MAX_PER_SENDER, MAX_ITEM_BYTES, DROPS_PER_MIN,
+# AT_SKEW_MS or OWNER (a 64 hex key that alone may claim this Worker) as variables in the dashboard to change them.
+name = "sequence-mailbox"
+main = "worker.js"
+compatibility_date = "2026-07-30"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[durable_objects.bindings]]
+name = "ROOT"
+class_name = "Root"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox", "Root"]
