@@ -1506,6 +1506,43 @@ mod tests {
         assert!(vcx.debug_bounds("first-other-more-on").is_some(), "More in Settings is taken: Settings > Coding apps opens after the run");
     }
 
+    /// One list, one row: every row on the sign-in step (the common apps, Other, the apps under it, More in Settings) is
+    /// the kit's item row, one height; every button at a row's end is the row size, whether the row built it for the
+    /// first run or Settings gave it; and a done app says so in a word beside its check, never a bare check.
+    #[gpui::test]
+    fn the_sign_in_rows_are_one_height_with_row_size_buttons(cx: &mut gpui::TestAppContext) {
+        use crate::pages::settings::clis;
+        let (_api, vcx) = walk(cx, "first-run-one-row");
+        let list = vec![found("claude", false, false), found("codex", false, false), found("antigravity", false, false)];
+        let known = clis::known();
+        let apps: Vec<clis::Cli> = known.into_iter().map(|c| if c.kind == "kiro" { clis::Cli { path: Some("kiro-cli".into()), version: Some("1.0.0".into()), sign_in: clis::SignIn::SignedIn, ..c } } else { c }).collect();
+        vcx.update(|_, cx| {
+            cx.set_global(Staged(list));
+            clis::set(cx, apps.clone());
+        });
+        redraw(vcx);
+        click(vcx, "first-sign-in-other");
+        let mut rows: Vec<String> = ["antigravity", "codex", "claude"].iter().map(|k| format!("first-sign-in-{k}")).collect();
+        rows.push("first-sign-in-other".into());
+        rows.push("first-other-more".into());
+        rows.extend(apps.iter().map(|c| format!("first-other-{}", c.kind)).filter(|s| vcx.debug_bounds(leak(s.clone())).is_some()));
+        assert!(rows.len() >= 7, "control: three apps, Other, three under it and More: {rows:?}");
+        let css = |p: gpui::Pixels| f32::from(p) / f32::from(nova_kit::units::u(1.));
+        for r in &rows {
+            let b = vcx.debug_bounds(leak(r.clone())).unwrap_or_else(|| panic!("{r} is drawn"));
+            assert_eq!(css(b.size.height), nova_kit::controls::ITEM_H, "{r}: the one row height");
+        }
+        let mut buttons: Vec<String> = ["antigravity", "codex", "claude"].iter().map(|k| format!("first-sign-in-{k}-go")).collect();
+        buttons.extend((0..apps.len()).flat_map(|i| [format!("agent-get-{i}"), format!("agent-install-{i}")]).filter(|s| vcx.debug_bounds(leak(s.clone())).is_some()));
+        assert!(buttons.len() >= 5, "control: three Sign in and two of Settings' controls: {buttons:?}");
+        for btn in &buttons {
+            let b = vcx.debug_bounds(leak(btn.clone())).unwrap_or_else(|| panic!("{btn} is drawn"));
+            assert_eq!(css(b.size.height), nova_kit::controls::PillSize::Small.height(), "{btn}: the row button size");
+        }
+        assert!(vcx.debug_bounds("first-other-done-kiro").is_some(), "control: Kiro is done");
+        assert!(vcx.debug_bounds("status-first-other-done-kiro-label").is_some(), "a done app says it in a word");
+    }
+
     /// The signed-out row has no line, but a failed sign-in still says why under it (the control for the line check).
     #[gpui::test]
     fn the_github_row_has_no_line_until_a_sign_in_fails(cx: &mut gpui::TestAppContext) {
