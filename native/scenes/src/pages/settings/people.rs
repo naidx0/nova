@@ -419,20 +419,32 @@ fn person_row(sel: String, f: &Person, right: Option<AnyElement>, cx: &App) -> A
         .sub(sub)
         .right(status_dot(f.online, cx))
         .when_some(right, |r, e| r.right(e))
-        .last(true);
+        .last(true)
+        .on_click({
+            let f = f.clone();
+            move |_, w, cx| details(&f, w, cx)
+        });
     div().debug_selector(move || sel.clone()).child(r).into_any_element()
 }
 
-/// A person's second line: their status and fingerprint. Online is said once, by the row's right-hand mark
-/// ([`status_dot`]); "Offline" only when they are away with no status, where the mark shows nothing.
+/// A person's second line: their status in words. Online is said once, by the row's right-hand mark
+/// ([`status_dot`]); "Offline" only when they are away with no status, where the mark shows nothing. Their key's
+/// fingerprint is never on the row (walk Dec 1, 09.png); the row's details sheet has it ([`details`]).
 fn person_sub(f: &Person) -> String {
-    let presence = match (f.online, f.status.as_str()) {
-        (_, s) if !s.is_empty() => Some(s),
-        (false, _) => Some("Offline"),
-        (true, _) => None,
-    };
-    let parts: Vec<&str> = presence.into_iter().chain((!f.fingerprint.is_empty()).then_some(f.fingerprint.as_str())).collect();
-    parts.join(", ")
+    match (f.online, f.status.trim()) {
+        (_, s) if !s.is_empty() => {
+            let mut c = s.chars();
+            c.next().map(|h| h.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+        (false, _) => "Offline".into(),
+        (true, _) => String::new(),
+    }
+}
+
+/// A person's details, where their key is checked: whose key it is and the whole fingerprint, and Message.
+fn details(f: &Person, window: &mut Window, cx: &mut App) {
+    let (key, name) = (f.key.clone(), f.name.clone());
+    who_sheet("person-details", f.name.clone(), &f.key, &f.fingerprint, MESSAGE, move |w, cx| message(&key, &name, w, cx), window, cx);
 }
 
 /// What a friend's or teammate's row says to open your chat with them.
@@ -458,7 +470,10 @@ pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
 fn message_button(sel: String, f: &Person) -> Div {
     let (key, name) = (f.key.clone(), f.name.clone());
     let id = gpui::ElementId::Name(sel.clone().into());
-    div().debug_selector(move || sel.clone()).child(Button::setting(id, MESSAGE, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| message(&key, &name, w, cx)))
+    div().debug_selector(move || sel.clone()).child(Button::setting(id, MESSAGE, nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| {
+        cx.stop_propagation();
+        message(&key, &name, w, cx)
+    }))
 }
 
 /// The peer-chats notice until the person accepts it (the same words Devices shows).
@@ -604,6 +619,12 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
         Ok(())
     }, window, cx);
     state(cx).field = Some(f);
+}
+
+/// Add friend from anywhere (the sidebar's People, a Personal invite): its sheet over the page that is open.
+pub fn add_friend(window: &mut Window, cx: &mut App) {
+    let p = node(cx);
+    join_sheet(p, window, cx);
 }
 
 /// The Friends header's way in, and its sheet's title.
@@ -780,6 +801,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         let key = f.key.clone();
         // Message is the row's pill; Remove stays quiet beside it, so a list of friends is not two walls of pills.
         let remove = Button::quiet_text(gpui::ElementId::Name(format!("friend-remove-{i}").into()), "Remove").on_click(move |_, w, cx| {
+            cx.stop_propagation();
             match node(cx).map(|p| peers::unfriend(&p, &key)) {
                 Some(Ok(_)) => forget(cx),
                 Some(Err(e)) => fail(e, cx),
@@ -1360,16 +1382,17 @@ mod tests {
         assert!(vcx.debug_bounds("join-2-age").is_none(), "no time on the record, no age on the row");
     }
 
-    /// A friend online reads "Online" once, in the row's right-hand mark; the second line keeps their status and key,
-    /// and says "Offline" only for one away with no status (the mark shows nothing then).
+    /// A friend online reads "Online" once, in the row's right-hand mark; the second line keeps their status in words
+    /// and says "Offline" only for one away with no status (the mark shows nothing then). Walk Dec 1 (09.png): the key's
+    /// fingerprint never shows on the row ("available, 61af 93bf ..."); it lives in the row's details sheet.
     #[test]
     fn a_friend_online_reads_online_once() {
         let fp = "b166 1103 fcbb f446 d078 c209";
         let p = |online: bool, status: &str| Person { key: "k".into(), name: "Sam".into(), online, status: status.into(), fingerprint: fp.into() };
-        assert_eq!(person_sub(&p(true, "available")), format!("available, {fp}"));
-        assert_eq!(person_sub(&p(true, "")), fp);
-        assert_eq!(person_sub(&p(false, "")), format!("Offline, {fp}"));
-        assert_eq!(person_sub(&p(false, "Away")), format!("Away, {fp}"));
+        assert_eq!(person_sub(&p(true, "available")), "Available");
+        assert_eq!(person_sub(&p(true, "")), "");
+        assert_eq!(person_sub(&p(false, "")), "Offline");
+        assert_eq!(person_sub(&p(false, "Away")), "Away");
         assert_eq!(person_sub(&Person { fingerprint: String::new(), ..p(true, "") }), "");
     }
 
