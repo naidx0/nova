@@ -4,10 +4,12 @@
 //   node scripts/ci-mtimes.mjs restore <target-dir>   after the cache is restored, before the build
 //   node scripts/ci-mtimes.mjs stamp <target-dir>     after the build succeeded
 //
-// Cargo decides a local crate (a workspace member, a vendored path dependency) is stale when a source file is newer than
+// Cargo decides a local crate (a workspace member, a vendored path dependency) is stale when a file it read is newer than
 // its last build. A fresh checkout makes every file new, so a restored target dir would rebuild all of them. `stamp` writes
-// the commit the target was built from; `restore` reads it, dates every tracked file that commit and HEAD share back to
-// 2000-01-01 and dates every file that differs now, so exactly the changed crates rebuild. The stamp is removed before
+// the commit the target was built from; `restore` reads it and dates back what cargo checks and that commit shares with
+// HEAD: the files in the target's dep-info (`*.d`) and the build scripts' `rerun-if-changed` paths, folders and all they
+// hold included. Files that changed are dated now, so exactly the changed crates rebuild. Nothing else is touched: tests
+// that read their fixtures' mtimes (seq-usage's habit window) see the checkout's own times. The stamp is removed before
 // the build and written again only after it succeeds: a build that failed half way saves no stamp, and the next run
 // rebuilds every local crate instead of trusting it. Without a stamp, or when its commit cannot be fetched, nothing is
 // touched and cargo rebuilds every local crate, as on a cold run.
@@ -35,14 +37,78 @@ export function restore(repo, target, now = new Date()) {
   const diff = git(repo, "diff", "--name-only", "-z", "--no-renames", sha, "HEAD");
   const files = git(repo, "ls-files", "-z");
   if (diff.status !== 0 || files.status !== 0) return { kind: "git-failed", sha };
-  const changed = new Set(list(diff.stdout));
+  const changed = new Set(list(diff.stdout).map(norm));
+  const tracked = new Set(list(files.stdout).map(norm));
+  const watched = cargoInputs(repo, target, tracked);
   let old = 0, fresh = 0;
-  for (const f of list(files.stdout)) {
+  for (const f of watched) {
     const p = path.join(repo, f);
     if (!fs.existsSync(p)) continue;
     if (changed.has(f)) { fs.utimesSync(p, now, now); fresh++; } else { fs.utimesSync(p, OLD, OLD); old++; }
   }
+  // A folder a build script watches changes when a file in it is added or removed: that folder is new.
+  for (const f of changed) {
+    const d = path.posix.dirname(f);
+    if (watched.has(d) && fs.existsSync(path.join(repo, d))) fs.utimesSync(path.join(repo, d), now, now);
+  }
   return { kind: "dated", sha, old, changed: fresh };
+}
+
+const norm = (f) => f.split(path.sep).join("/").replace(/\/$/, "");
+
+/** Repo-relative paths cargo checks for `target`: dep-info entries, and build-script rerun-if-changed paths (a folder
+ *  with everything under it). Paths outside the repo (the registry, the toolchain) are left out. */
+export function cargoInputs(repo, target, tracked) {
+  const out = new Set();
+  const rel = (abs) => {
+    const r = path.relative(repo, abs);
+    return r && !r.startsWith("..") && !path.isAbsolute(r) ? norm(r) : null;
+  };
+  const addTree = (r) => {
+    const abs = path.join(repo, r);
+    let st; try { st = fs.statSync(abs); } catch { return; }
+    if (r.split("/")[0] === ".git") return; // git's own files: a new commit must rerun the scripts that read HEAD
+    if (!st.isDirectory()) { if (tracked.has(r)) out.add(r); return; }
+    out.add(r);
+    for (const e of fs.readdirSync(abs)) addTree(`${r}/${e}`);
+  };
+  // Package name -> folder, for the build scripts' relative paths.
+  const pkgDir = new Map();
+  for (const f of tracked) {
+    if (path.posix.basename(f) !== "Cargo.toml") continue;
+    const pkg = /^\[package\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(fs.readFileSync(path.join(repo, f), "utf8"));
+    const m = pkg && /^\s*name\s*=\s*"([^"]+)"/m.exec(pkg[1]);
+    if (m) pkgDir.set(m[1], path.posix.dirname(f));
+  }
+  const walk = (dir, depth) => {
+    let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (depth < 4 && e.name !== "out" && e.name !== "incremental" && e.name !== ".fingerprint") walk(p, depth + 1); continue; }
+      if (e.name.endsWith(".d")) {
+        for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+          const at = line.search(/:(\s|$)/);
+          if (at < 0) continue;
+          for (const dep of line.slice(at + 1).trim().split(/(?<!\\) +/).filter(Boolean)) {
+            const r = rel(path.resolve(repo, dep.replace(/\\ /g, " ")));
+            if (r && tracked.has(r)) out.add(r);
+          }
+        }
+      } else if (e.name === "output" && path.basename(path.dirname(dir)) === "build") {
+        const pkg = path.basename(dir).replace(/-[0-9a-f]{16}$/, "");
+        const base = pkgDir.has(pkg) ? path.join(repo, pkgDir.get(pkg)) : null;
+        for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+          const m = /^cargo::?rerun-if-changed=(.+)$/.exec(line.trim());
+          if (!m) continue;
+          const abs = path.isAbsolute(m[1]) ? m[1] : base && path.join(base, m[1]);
+          const r = abs && rel(path.resolve(abs));
+          if (r) addTree(r);
+        }
+      }
+    }
+  };
+  walk(target, 0);
+  return out;
 }
 
 /** Records HEAD as the commit `target` was built from. */
