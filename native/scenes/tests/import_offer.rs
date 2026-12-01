@@ -291,7 +291,16 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
         c.set_text("Morning, the signup draft is up", cx);
         c.send(cx);
     });
-    settle(cx, |_| api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()));
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // The send's turn, as the DM keeps it, when it never ran.
+    let kept: Vec<String> = api.thread_messages(dm, None, None).unwrap().iter().map(|m| format!("{}/{}: {}", m.role, m.kind, m.body)).collect();
+    assert!(api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()), "the send ran a turn: {kept:?}");
     assert!(api.list_threads().unwrap().is_empty(), "a DM is not a chat thread: thread existence would miss it");
     reopen(cx);
     assert!(b(cx, "new-composer").is_some(), "a New thread again");
