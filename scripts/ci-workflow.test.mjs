@@ -131,7 +131,8 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   assert.match(render.concurrency.group, /github\.event\.pull_request\.number/, "a new render replaces the one under way, per pull request");
   assert.equal(shots.concurrency, undefined, "an edit that renders nothing must not cancel a render");
   const runs = render.steps.map((s) => s.run ?? "").join("\n");
-  assert.match(runs, /cargo build --locked --manifest-path native\/Cargo\.toml -p sequence --features shot/);
+  // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
+  assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
   assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
   assert.equal(render.steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2);
   // It restores caches and never saves one: a pull request's cache would crowd out main's.

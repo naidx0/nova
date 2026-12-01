@@ -81,10 +81,12 @@ jobs:
       - name: date the unchanged sources back
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
+      # The linker gives a Windows program's main thread 1 MiB of stack, which a debug build's scene render overflows: this
+      # build reserves 8 MiB, as the other desktops give. Only the app's own link step takes the flag.
       - name: build the pull request's app
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash
-        run: cargo build --locked --manifest-path native/Cargo.toml -p sequence --features shot
+        run: cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608
       # A real-app script's Pilots start seqd from beside the app.
       - name: build seqd beside it, for the real-app scripts
         if: contains(needs.plan.outputs.plan, '"script"')
@@ -103,7 +105,7 @@ jobs:
         shell: bash
         run: |
           git checkout --quiet --force --detach HEAD^1
-          if cargo build --locked --manifest-path native/Cargo.toml -p sequence --features shot; then
+          if cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608; then
             node "$RUNNER_TEMP/pr-shots.mjs" render base "$RUNNER_TEMP/shots"
           else
             echo "::warning::the base did not build with the shot feature: no before shots"
