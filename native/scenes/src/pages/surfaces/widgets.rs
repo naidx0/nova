@@ -138,7 +138,7 @@ pub fn pane_tab(
     let s = SurfaceTokens::for_theme(&t);
     let hs = hover_state(id.clone(), window, cx);
     let h = hover_mix(&hs, window, cx);
-    let clear = gpui::hsla(0., 0., 0., 0.);
+    let clear = gpui::transparent_black();
     // The open tab's fill is the row's travelling highlight (`frame::tabs`); a tab draws only its hover wash.
     let bg = if selected { clear } else { mix(clear, s.tab_selected, h * 0.7) };
     let fg = if selected { t.text1 } else { mix(t.text3, t.text2, h) };
@@ -177,7 +177,7 @@ pub fn hover_box(id: impl Into<ElementId>, hover_fill: Hsla, window: &mut Window
     div()
         .id(id)
         .cursor_pointer()
-        .bg(mix(gpui::hsla(0., 0., 0., 0.), hover_fill, h))
+        .bg(mix(gpui::transparent_black(), hover_fill, h))
         .on_hover(fade_listener(hs))
 }
 

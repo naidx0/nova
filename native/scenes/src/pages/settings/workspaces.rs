@@ -299,7 +299,7 @@ fn list_item(id: SharedString, name: SharedString, line: SharedString, face: Any
     });
     let hs = hover_state(eid.clone(), window, cx);
     let h = hover_mix(&hs, window, cx);
-    let base = if selected { t.selected } else { gpui::hsla(0., 0., 0., 0.) };
+    let base = if selected { t.selected } else { gpui::transparent_black() };
     div()
         .id(eid)
         .h(u(48.))

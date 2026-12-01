@@ -347,7 +347,7 @@ fn picker(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, cx: &mu
                     .items_center()
                     .justify_center()
                     .rounded(u(nova_kit::units::radius::ROW))
-                    .bg(if on { t.selected } else { mix(gpui::hsla(0., 0., 0., 0.), t.hover, h) })
+                    .bg(if on { t.selected } else { mix(gpui::transparent_black(), t.hover, h) })
                     .cursor_pointer()
                     .on_hover(fade_listener(hs))
                     .on_click(move |_, window, cx| {
