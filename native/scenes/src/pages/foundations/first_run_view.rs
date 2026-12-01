@@ -634,7 +634,8 @@ fn computer(night: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let mut rows: Vec<gpui::Div> = vec![github_row(cx)];
     rows.extend(tools::grants().into_iter().map(|(g, missing)| grant_row(g, missing, cx)));
     if let Some((y, done, line, busy)) = browser::first_run_yours(cx) {
-        rows.push(chrome_row(y.name, done, line, busy, window, cx));
+        let address = browser::needs_address(&y, done).then(|| browser::address("first-chrome", &y, cx));
+        rows.push(chrome_row(y.name, done, line, busy, address, window, cx));
     }
     group("first-computer-rows", rows, night, &t).into_any_element()
 }
@@ -721,8 +722,9 @@ fn github_row(cx: &mut App) -> gpui::Div {
 
 /// The person's own Chrome: Connect chooses it, opens its remote debugging page and attaches in the background the
 /// moment it listens; the line says what Chrome needs from them (turn it on, then Allow), and the row is done once they
-/// allow.
-fn chrome_row(name: &str, done: bool, line: Option<String>, busy: bool, window: &mut Window, cx: &mut App) -> gpui::Div {
+/// allow. While its switch is off, its page's address sits under the row with Copy ([`browser::address`]): Chrome takes
+/// that address only from its own address bar, so the person always has it in hand.
+fn chrome_row(name: &str, done: bool, line: Option<String>, busy: bool, address: Option<AnyElement>, window: &mut Window, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let state = if done { "done" } else if busy { "waiting" } else { "off" };
     let end = if done {
@@ -734,7 +736,8 @@ fn chrome_row(name: &str, done: bool, line: Option<String>, busy: bool, window: 
         div().debug_selector(|| "first-chrome-connect".into()).child(go).into_any_element()
     };
     let line = line.filter(|_| !done).map(SharedString::from);
-    glass_row(format!("first-chrome:{state}"), icon("globe", TILE_LOGO, t.text2).into_any_element(), format!("Your {name}"), line, Some(end), &t)
+    let row = glass_row(format!("first-chrome:{state}"), icon("globe", TILE_LOGO, t.text2).into_any_element(), format!("Your {name}"), line, Some(end), &t);
+    div().w_full().flex().flex_col().child(row).children(address.map(|a| div().px(u(sp_6)).pb(u(sp_4)).child(div().pl(u(ROW_INDENT)).child(a))))
 }
 
 /// The last look: what the run set up, a row each, before the app.

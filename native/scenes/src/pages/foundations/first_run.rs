@@ -1332,6 +1332,34 @@ mod tests {
         browser::stage_now(None);
     }
 
+    /// Max (Dec 1, Nova 0.2.1): "for the chrome setup on onboarding it does[n't] work or let you copy that link". The
+    /// row said "Turn on remote debugging in Chrome" and never showed where. Now, while their Chrome's switch is off,
+    /// the row shows the address itself as text they can select, with Copy, which puts it on the clipboard and says
+    /// Copied; it stays while the attach waits. A Chrome that already listens needs no address (control).
+    #[gpui::test]
+    fn the_chrome_row_shows_its_address_with_copy(cx: &mut gpui::TestAppContext) {
+        use crate::pages::settings::browser::{self, Attaching};
+        let url = "chrome://inspect/#remote-debugging";
+        let (_api, vcx) = to_computer(cx, "first-run-chrome-address", Vec::new(), Some(chrome(browser::NOVA.0, false, false)));
+        vcx.update(|_, cx| nova_kit::selectable::forget_painted(cx));
+        redraw(vcx);
+        assert!(drawn(vcx, "first-chrome-address".into()), "the address is on the row");
+        let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
+        assert!(painted.iter().any(|(k, _)| k.as_ref() == "first-chrome-address"), "as text the person can select: {painted:?}");
+        assert!(drawn(vcx, "first-chrome-address-copy".into()) && !drawn(vcx, "first-chrome-address-copied".into()), "with Copy");
+        click(vcx, "first-chrome-address-copy");
+        assert_eq!(vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some(url), "Copy puts the address on the clipboard");
+        assert!(drawn(vcx, "first-chrome-address-copied".into()), "and says Copied");
+        vcx.update(|_, cx| cx.set_global(Attaching { busy: true, line: Some(browser::waiting(&chrome("yours", false, false).yours.unwrap())) }));
+        redraw(vcx);
+        assert!(drawn(vcx, "first-chrome:waiting".into()) && drawn(vcx, "first-chrome-address".into()), "the address stays while the attach waits");
+        vcx.update(|_, cx| cx.set_global(Attaching::default()));
+        browser::stage_now(Some(chrome(browser::NOVA.0, true, false)));
+        redraw(vcx);
+        assert!(drawn(vcx, "first-chrome:off".into()) && !drawn(vcx, "first-chrome-address".into()), "control: a listening Chrome needs no address");
+        browser::stage_now(None);
+    }
+
     /// Max: "Add a GitHub account, log into the GitHub account on your phone or your Mac or your other device, and
     /// you're in." The computer step offers GitHub first: Sign in is one press, the code then shows with Copy code and
     /// open GitHub as one press (the code copied, GitHub's page open), and once GitHub says yes this computer links to
