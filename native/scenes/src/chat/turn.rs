@@ -668,8 +668,10 @@ impl ThreadView {
         if existing.is_some() && self.name_after.is_none() {
             // A channel keeps the name it was given (walk r5): only a chat or a coding thread names itself again.
             let title = api.store.lock().ok().and_then(|s| s.thread(id).ok().flatten()).filter(|t| t.kind != "project").map(|t| t.title);
+            // Walk Dec 1 (b/08): named from the real ask now, on the cheap namer, not when its turn ends; the run can take
+            // minutes and the thread read "hi" all the while.
             if let Some(title) = title.filter(|t| super::naming::names_again(t, &text)) {
-                self.name_after = Some((id, text.clone(), title));
+                self.name_thread(api.clone(), id, text.clone(), String::new(), title, cx);
             }
         }
         // A reply: its reference goes in just before the line the turn stores (core `note_reply`).
@@ -2249,6 +2251,55 @@ mod tests {
         assert!(at(cx, format!("composer-{key}-plan-on")).is_none(), "and nothing says plan is on");
         let shown = view.read_with(cx, |v, cx| v.composer.read(cx).area.read(cx).placeholder().to_string());
         assert!(!shown.to_lowercase().contains("plan"), "the box never asks for a plan: {shown}");
+    }
+
+    /// Walk Dec 1 (b/05, b/08): a thread that began with "hi" still read "hi" all through the run of the real ask that
+    /// followed ("it shouldn't just say hi as the name"): a greeting's thread was named again only when that turn ended.
+    /// It is named from the real ask as soon as it is sent, by the cheap namer, while the turn still runs (fake-claude
+    /// holds it). Control: the turn is still running when the name lands.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_greetings_thread_is_named_from_the_real_ask_while_it_runs(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        init(cx);
+        cx.executor().allow_parking();
+        let bin = std::env::temp_dir().join(format!("greet-name-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins/fake-claude");
+        let held = bin.join("fake-claude");
+        std::fs::write(&held, format!("#!/bin/sh\nexport FAKE_HOLD=1\nexec python3 '{}' \"$@\"\n", script.display())).unwrap();
+        std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let clis = vec![nova_data::sequence_core::detect::DetectedCli { kind: "claude".into(), name: "Claude Code".into(), path: held }];
+        let booted = nova_data::testing::boot_with_clis("greet-name", clis);
+        std::fs::create_dir_all(booted.paths.home.join(".claude")).unwrap();
+        std::fs::write(booted.paths.home.join(".signed-in"), "").unwrap();
+        std::fs::write(booted.paths.home.join(".claude/.signed-in"), "").unwrap();
+        booted.api.accounts_use_default("claude", "Claude Code", "default").unwrap();
+        cx.update(|cx| nova_data::install(booted, cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let folder = std::env::temp_dir().join(format!("greet-name-project-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = api.create_thread("hi".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+        api.store.lock().unwrap().add_message(id, "user", "text", "hi").unwrap();
+        let key = crate::real::thread_key(id);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        composer.update(cx, |c, cx| {
+            c.set_text("research a model factory product for the grid platform", cx);
+            c.send(cx);
+        });
+        let title = |api: &Api| api.store.lock().unwrap().thread(id).unwrap().unwrap().title;
+        for _ in 0..300 {
+            cx.run_until_parked();
+            if title(&api) != "hi" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_ne!(title(&api), "hi", "named from the real ask while it runs");
+        assert!(!view.read_with(cx, |v, _| v.turn.is_idle()), "control: the turn is still running");
+        api.stop_agent(id, None);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Runs the foreground until `done` holds (the fake CLI answers on its own process), at most 60 s.

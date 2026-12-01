@@ -496,7 +496,8 @@ for line in turns:
             sys.stderr.write(os.environ["FAKE_CRASH_STDERR"] + "\n"); sys.stderr.flush()
         sys.stdout.flush(); os._exit(7)
         continue
-    if os.environ.get("FAKE_HOLD"): continue
+    # The namer's cheap call still answers, so a test can hold a turn while its thread is named.
+    if os.environ.get("FAKE_HOLD") and "Name this chat in 2 to 6 words" not in text: continue
     # FAKE_ASKS_FILE (ticket 26, what an approved bot chat can do): a JSON list of [tool, input] calls the agent asks
     # permission for in every turn, in order, the way the CLI asks under its permission prompt. It says what it was told,
     # " call <k> <tool>: allow|deny", and after a deny " told <k>: <message>". An allowed Edit or Write whose input has
