@@ -2302,6 +2302,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// Walk Dec 1 (b/06): a coding thread New started with Devin added labelled Devin's first reply "Assitant" (the
+    /// person's other Pilot) and the next one "Devin". Every reply is labelled with the Pilot that wrote it, live and as
+    /// stored. Control: the person has another Pilot, made first.
+    #[gpui::test]
+    fn every_reply_in_a_new_thread_is_labelled_with_the_pilot_that_wrote_it(cx: &mut TestAppContext) {
+        init(cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_added("label-pilot"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        for (id, name) in [("assistant", "Assitant"), ("devin", "Devin")] {
+            let t: nova_data::sequence_core::teammates::Teammate = serde_json::from_value(serde_json::json!({ "id": id, "name": name, "agent": "claude" })).unwrap();
+            api.store.lock().unwrap().put_teammate(&t).unwrap();
+        }
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
+        cx.run_until_parked();
+        let devin = cx.update(|_, cx| super::super::add::candidates(&[], cx)).into_iter().flat_map(|(_, l)| l).find(|c| c.member.name == "Devin").expect("Devin is offered");
+        view.update(cx, |v, cx| v.add_member(devin, cx));
+        let names = |items: &[Item]| -> Vec<String> {
+            items.iter().filter_map(|i| match i {
+                Item::Message { who: Who::Pilot(m), .. } => Some(m.name().to_string()),
+                Item::PilotLine { mark, .. } => Some(mark.name().to_string()),
+                _ => None,
+            }).collect()
+        };
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        for line in ["hi", "research a model factory for the grid platform"] {
+            composer.update(cx, |c, cx| {
+                c.set_text(line, cx);
+                c.send(cx);
+            });
+            cx.run_until_parked();
+            wait(cx, &view, |v| v.turn.is_idle());
+        }
+        let live = view.read_with(cx, |v, _| names(&v.model.items));
+        assert!(!live.is_empty() && live.iter().all(|n| n == "Devin"), "live: {live:?}");
+        let key = view.read_with(cx, |v, _| v.model.key.clone());
+        let stored = names(&cx.update(|_, cx| data::source(cx).thread(&key)).items);
+        assert!(!stored.is_empty() && stored.iter().all(|n| n == "Devin"), "stored: {stored:?}");
+    }
+
     /// Runs the foreground until `done` holds (the fake CLI answers on its own process), at most 60 s.
     fn wait(cx: &mut VisualTestContext, view: &gpui::Entity<ThreadView>, done: impl Fn(&ThreadView) -> bool) {
         for _ in 0..600 {
