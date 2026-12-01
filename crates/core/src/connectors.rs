@@ -2132,6 +2132,63 @@ mod tests {
         }
     }
 
+    /// Tools' switch is for every agent: each one the registry knows (the ones a person can pick, not three by name),
+    /// one added later, and off again for every agent the row names, an imported row's included.
+    #[test]
+    fn the_agents_switch_reaches_every_agent_and_turns_every_one_off() {
+        let s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        let id = add(&s, &v, &draft("Notes"), &[]).unwrap().id;
+        let all: Vec<&str> = crate::providers::registry()
+            .providers
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert!(
+            all.contains(&"opencode") && all.contains(&"devin") && all.contains(&"claude"),
+            "control: the registry lists the agents a person picks: {all:?}"
+        );
+        let on = set_enabled(&s, &id, "agents", Some(true)).unwrap();
+        for p in all.iter().chain(&["an-agent-added-later"]) {
+            assert!(enabled_for(&on, p, None, 0), "{p}");
+        }
+        // One agent's own switch still wins.
+        let but = set_enabled(&s, &id, "codex", Some(false)).unwrap();
+        assert!(!enabled_for(&but, "codex", None, 0) && enabled_for(&but, "devin", None, 0));
+        let off = set_enabled(&s, &id, "agents", Some(false)).unwrap();
+        for p in all.iter().chain(&["an-agent-added-later"]) {
+            assert!(!enabled_for(&off, p, None, 0), "{p}");
+        }
+        // An import is on for the agents it named; the switch turns those off too.
+        let imported = add(&s, &v, &draft("Imported"), &[]).unwrap().id;
+        for p in ["claude", "opencode", "devin"] {
+            set_enabled(&s, &imported, p, Some(true)).unwrap();
+        }
+        let off = set_enabled(&s, &imported, "agents", Some(false)).unwrap();
+        for p in ["claude", "opencode", "devin"] {
+            assert!(!enabled_for(&off, p, None, 0), "{p}");
+        }
+    }
+
+    /// Before the switch was for every agent it named three: a row left on for exactly those is on for every agent.
+    #[test]
+    fn a_row_on_for_the_old_three_names_is_on_for_every_agent() {
+        let row = |providers: Value| -> Connector {
+            serde_json::from_value(
+                json!({"id": "c-x", "name": "X", "server": "seqc_x", "kind": "stdio",
+                "command": "x", "created_at": 0, "providers": providers}),
+            )
+            .unwrap()
+        };
+        let old = row(json!({"claude": true, "codex": true, "gemini": true}));
+        assert!(enabled_for(&old, "opencode", None, 0) && enabled_for(&old, "devin", None, 0));
+        // Controls: one agent chosen by name, and the three with one switched off, mean only what they say.
+        let one = row(json!({"claude": true}));
+        assert!(enabled_for(&one, "claude", None, 0) && !enabled_for(&one, "opencode", None, 0));
+        let off = row(json!({"claude": true, "codex": false, "gemini": true}));
+        assert!(!enabled_for(&off, "opencode", None, 0) && !enabled_for(&off, "codex", None, 0));
+    }
+
     #[test]
     fn crud_round_trips_and_a_new_connector_is_enabled_for_nobody() {
         let s = Store::memory_db().unwrap();

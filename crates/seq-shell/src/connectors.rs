@@ -2394,6 +2394,32 @@ mod catalog_tests {
         }
     }
 
+    /// Connect is for every Pilot's agent: the ones a person picks (an ACP agent such as OpenCode or Devin), not only
+    /// the three the catalogue once named, and the GitHub row Nova's own sign-in installs too.
+    #[test]
+    fn connect_switches_the_connector_on_for_every_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        connect(&s, &v, "notion", Some("ntn-fake-r4"), PROVIDERS).unwrap();
+        github_by_app(&s, &v, true, PROVIDERS).unwrap().unwrap();
+        let all = s.connectors().unwrap();
+        for p in [
+            "claude",
+            "codex",
+            "opencode",
+            "devin",
+            "antigravity",
+            "grok",
+        ] {
+            let mut on: Vec<&str> = cx::for_run(&all, p, None, 0)
+                .into_iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            on.sort();
+            assert_eq!(on, ["GitHub", "Notion"], "{p}");
+        }
+    }
+
     /// T46: Connect with a (fake) token puts the server in every Pilot's MCP config, the token only in the credential
     /// store; Remove takes both away.
     #[test]
