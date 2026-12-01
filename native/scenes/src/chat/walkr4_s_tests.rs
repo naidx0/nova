@@ -1,4 +1,4 @@
-//! Walk r4 lane S (owner's Nov 28 18:27 walk): Settings, the sidebar's chrome, the Pilot header, the footer's usage.
+//! Settings, the sidebar's chrome, the Pilot header, the footer's usage.
 #![cfg(test)]
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use nova_shell::Chrome;
@@ -72,12 +72,12 @@ fn a_pilots_name_in_its_top_bar_is_the_screen_title(cx: &mut TestAppContext) {
     assert!(f(name.size.height) >= nova_kit::typeface::line_of(PILOT_TITLE) - 0.5, "drawn at the title's line: {name:?}");
 }
 
-/// 13 (bottom-left usage: "not a fan whatsoever", the side panel's is clean): the footer's usage is Details' quiet
-/// meters, not a card per product. Contract change (Max, Nov 30: "one row per provider... each limit window the provider
-/// reports (5-hour, weekly) as a thin bar with 38% used and resets 3:40 PM; a provider with no window says No limit
-/// reported"; was one line per product with its share left, Cursor left out): a provider's row is its product over one
-/// quiet line per window, and Cursor says it reports none. Contract change (Max, Nov 30 00:41: each window one row of
-/// its label, the bar and "just the percentage"; was the share used over its bar): the percent on the bar's line.
+/// The bottom-left usage reads as cleanly as the side panel's: the footer's usage is Details' quiet
+/// meters, not a card per product. Contract change (one row per provider, each limit window the provider
+/// reports (5-hour, weekly) as a thin bar with its share used and its reset; a provider with no window says No limit
+/// reported; was one line per product with its share left, Cursor left out): a provider's row is its product over one
+/// quiet line per window, and Cursor says it reports none. Contract change (each window one row of
+/// its label, the bar and the percentage alone; was the share used over its bar): the percent on the bar's line.
 #[gpui::test]
 fn the_footer_usage_is_one_quiet_line_per_product(cx: &mut TestAppContext) {
     use nova_kit::overlays::place::Rect;
@@ -94,9 +94,9 @@ fn the_footer_usage_is_one_quiet_line_per_product(cx: &mut TestAppContext) {
     assert!(window.top() >= name.bottom() && f32::from(window.size.height) <= 28.0, "one line under the product: {window:?}");
     assert!(used.left() >= bar.right() && used.top() < bar.bottom() && bar.top() < used.bottom(), "the percent on the bar's line, after it: {used:?} {bar:?}");
     assert!(vcx.debug_bounds("usage-reset-acc_claude_work").is_none(), "no old reset line");
-    // Walk 23:21: "drop the extra 'In use'".
+    // No extra "In use".
     assert!(vcx.debug_bounds("usage-in-use-acc_claude_work").is_none(), "no In use on the footer's rows");
-    // Walk r6 (Max: "I don't like this Cursor 4 runs, 61k tokens"): still no runs or tokens; Cursor now says only that it
+    // No "Cursor 4 runs, 61k tokens": still no runs or tokens; Cursor now says only that it
     // reports no limit.
     assert!(vcx.debug_bounds("usage-nolimit-acc_cursor_personal").is_some() && vcx.debug_bounds("usage-none-acc_cursor_personal").is_none(), "Cursor: No limit reported");
     let _ = Modifiers::none();
@@ -148,7 +148,7 @@ fn a_coding_threads_details_edit_its_name_model_and_project(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("details-thread-name-field").is_none(), "and the row reads again");
 }
 
-/// Owner, Nov 28 20:49 (01.png, Large text): "Just some overlapping elements." The sidebar's rows scroll under the pinned
+/// At Large text, elements overlapped. The sidebar's rows scroll under the pinned
 /// head, so their scroller starts at the head's foot: what clips a row, a working Pilot's moving face drawn on the motion
 /// stage included, ends there instead of letting the face land over the workspace switcher.
 #[gpui::test]
@@ -159,8 +159,8 @@ fn the_sidebar_rows_are_clipped_at_the_pinned_head(cx: &mut TestAppContext) {
     assert!((f(scroll.top()) - f(head.bottom())).abs() < 0.5, "the scroller starts under the head: {scroll:?} vs {head:?}");
 }
 
-/// Owner, Nov 28 20:49 (01.png): on a two-line channel row "the '#' glyph lands on the second line ('# Working') instead
-/// of beside the name". The glyph heads the name's line; the second line is the newest message (lane C).
+/// On a two-line channel row "the '#' glyph lands on the second line ('# Working') instead
+/// of beside the name". The glyph heads the name's line; the second line is the newest message.
 #[gpui::test]
 fn a_two_line_channels_glyph_sits_beside_its_name(cx: &mut TestAppContext) {
     let vcx = scene("101", nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_H, cx);
@@ -173,7 +173,7 @@ fn a_two_line_channels_glyph_sits_beside_its_name(cx: &mut TestAppContext) {
     assert!(glyph.bottom() <= line.top(), "not on the second line: {glyph:?} vs {line:?}");
 }
 
-/// Owner, Nov 28 20:49 (01.png, Large text): "a tooltip must not cover the list it labels". A channel whose project tag
+/// At Large text, a tooltip must not cover the list it labels. A channel whose project tag
 /// does not fit shows no hover tooltip (one drawn under the pointer covered the next row's name).
 #[gpui::test]
 fn a_sidebar_rows_hover_draws_no_tooltip_over_the_list(cx: &mut TestAppContext) {
@@ -238,7 +238,7 @@ fn ends_above_the_foot(last: gpui::Bounds<gpui::Pixels>, fade: Option<gpui::Boun
     (-0.5..=nova_shell::sidebar::LIST_END + 0.5).contains(&gap) && fade.is_none_or(|fade| fade.top() >= last.bottom())
 }
 
-/// Walk r5 (scene 213 at 720): the People list's last row ("Alex Kim") was cut in half by the "2 working" footer, before
+/// Scene 213 at 720: the People list's last row ("Alex Kim") was cut in half by the "2 working" footer, before
 /// and after a lane's fix. That cut was the list's scrolling edge at rest; scrolled to its end, the list stopped a whole
 /// head's height (about 100) above the foot, as the scroller counted its rows' head offset as content. At every width and
 /// text size, scrolled to its end, the last row lies wholly above the foot's top edge, the list stops at its end pad,
@@ -288,10 +288,9 @@ fn scrolled_to_its_end_the_sidebars_last_row_is_whole_above_the_foot(cx: &mut Te
     assert!(bad.is_empty(), "the list's end does not meet the foot:\n{}", bad.join("\n"));
 }
 
-/// Walk 23:21 ("I opened the settings and it got smaller, but it's so ridiculously hyper small now. It looks almost
-/// unusable."): the card is a desktop settings window, held inside the window by its margin, and still readable on a
-/// 720 window. Contract change (owner, walk Nov 29: "Settings is okay, but I'd like it a little bit bigger", then
-/// "Settings, I can't really tell if it got bigger"; the coordinator's call: about 88% of the window, capped near
+/// Settings shrank until it was almost unusable: the card is a desktop settings window, held inside the window by its margin, and still readable on a
+/// 720 window. Contract change (Settings a little bigger, and
+/// visibly so: about 88% of the window, capped near
 /// 1600): on a 1728 x 1080 window the card takes 88% of it each way (was 860 to 960 by 600 to 720). Bigger never
 /// means smaller: on the 720 window the card still reaches its margin, as it did (88% there left it 38 narrower).
 #[gpui::test]
@@ -300,7 +299,7 @@ fn settings_is_a_desktop_sized_window(cx: &mut TestAppContext) {
     let vcx = scene("101", 1728., 1080., cx);
     vcx.simulate_keystrokes("secondary-,");
     vcx.run_until_parked();
-    // Walk r6 (owner: "very important how screens should open up"): the card now rises 16 px into place over
+    // How a screen opens matters: the card now rises 16 px into place over
     // SHEET_IN, so its size and margins are read once that entrance has run out.
     nova_kit::motion::run_out();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
@@ -321,9 +320,8 @@ fn settings_is_a_desktop_sized_window(cx: &mut TestAppContext) {
     assert!(f(small.size.width) >= reach - 0.5 && f(small.size.height) >= 720. - 2. * EDGE - 0.5, "out to the margin at 720: {small:?}");
 }
 
-/// Walk 23:21 ("The pilots still look small... Look how big theirs was... make sure that's actually consistent";
-/// "Make the Pilot face fill the two-line row (about 32 px at Default text, scaling with text size), same size in
-/// every list that shows a Pilot"): the drawn face on a sidebar Pilot row is 32, inside its row and clear of its name,
+/// The Pilot face fills the two-line row (about 32 px at Default text, scaling with text size), the same size in
+/// every list that shows a Pilot: the drawn face on a sidebar Pilot row is 32, inside its row and clear of its name,
 /// and Home's Needs you deck wears the same face.
 #[gpui::test]
 fn a_pilots_face_fills_its_two_line_row_in_every_list(cx: &mut TestAppContext) {
@@ -331,9 +329,9 @@ fn a_pilots_face_fills_its_two_line_row_in_every_list(cx: &mut TestAppContext) {
     let vcx = scene("101", nova_kit::units::WINDOW_W, 1100., cx);
     // The Pilots block's row (Lead's face also stands, small, in a group's stack under People).
     let tip = vcx.debug_bounds("sb-bot-mark-Lead").expect("Lead's face on the sidebar");
-    // Contract change, walk r5 (owner, Nov 29, 02.png: "that's how big the pilots thing should be"): the sidebar's box
-    // is 40, so its mark inks a person's 32 disc (was 32). Contract change, walk r5 lane M1's flat tile (orchestrator,
-    // Nov 29: "Size the Pilot and People rows with the new marks in place"): the box that inks 32 is 36 (was 40).
+    // Contract change (a bigger Pilot face): the sidebar's box
+    // is 40, so its mark inks a person's 32 disc (was 32). Contract change (the flat tile, with the Pilot and People
+    // rows sized for the new marks): the box that inks 32 is 36 (was 40).
     assert!((f(tip.size.height) - 36.).abs() <= 0.5 && (f(tip.size.width) - 36.).abs() <= 0.5, "a 36 face: {tip:?}");
     assert_eq!(nova_shell::sidebar::mark_ink(f(tip.size.width)), 32., "its mark inks the 32 face");
     let row = vcx.debug_bounds("sb-dm-0").expect("Lead's row");
@@ -349,7 +347,7 @@ fn a_pilots_face_fills_its_two_line_row_in_every_list(cx: &mut TestAppContext) {
     assert!((f(deck.size.height) - 32.).abs() <= 0.5, "Home's deck wears the same face: {deck:?}");
 }
 
-/// Walk r4 call (orchestrator, Nov 28): when the page is too narrow for both panes, the split surface shows one pane at a
+/// When the page is too narrow for both panes, the split surface shows one pane at a
 /// time with a switch, never a squeezed chat column. At the 720 window with Large text the code pane covers the page
 /// from its left edge, no divider stands under the sidebar's edge, and its back arrow switches to the chat.
 #[gpui::test]
@@ -373,8 +371,8 @@ fn a_narrow_split_surface_shows_one_pane_at_a_time(cx: &mut TestAppContext) {
     vcx.update(|_, cx| nova_kit::theme::set_text_size(nova_kit::typeface::TextSize::Default, cx));
 }
 
-/// Walk r4 (orchestrator, Nov 29: "add a dim backdrop behind the Settings card: right now the sidebar's cut text shows
-/// at the card's edge"; then "a pale wash in light, keep the black dim in dark"): Settings stands on the deep backdrop
+/// A backdrop stands behind the Settings card, so the sidebar's cut text no longer shows at the card's edge (a pale
+/// wash in light, the black dim in dark): Settings stands on the deep backdrop
 /// over the whole window. In light it washes what it covers towards the page (a black dim left black text as sharp);
 /// in dark it dims, deeper than a dialog's scrim.
 #[gpui::test]

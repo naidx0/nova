@@ -71,7 +71,7 @@ impl NewKind {
     }
 }
 
-/// The two kinds a start page offers (owner, Nov 19 review 5: "new thread or new channel, make sure you choose one").
+/// The two kinds a start page offers: a new thread or a new channel, and the person chooses one.
 /// A thread is a chat until it has a folder, and a coding thread once it has one.
 pub const START_KINDS: [&str; 2] = ["Thread", "Channel"];
 /// What a new thread's folder line says while it has none: the project it works on (owner, Nov 28: "the person just
@@ -126,7 +126,7 @@ pub fn open_computers(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thre
     nova_kit::overlays::open_menu("new-computer-menu", anchor, Placement::new(nova_kit::overlays::Side::Bottom, nova_kit::overlays::Align::Start).gap(6.), 240., entries, None, None, window, cx);
 }
 
-/// The work folder the linked computer `key` told this one (walk r6), named by its last part (a Windows path too).
+/// The work folder the linked computer `key` told this one, named by its last part (a Windows path too).
 fn device_folder(key: &str, cx: &App) -> Option<(String, String)> {
     let rows = nova_data::api(cx)?.devices_list().ok()?.devices;
     let path = rows.into_iter().find(|d| !d.this && d.key == key)?.folder?;
@@ -225,7 +225,7 @@ pub fn open_bases(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<ThreadVi
     nova_kit::overlays::open_menu("new-worktree-base-menu", anchor, Placement::new(nova_kit::overlays::Side::Bottom, nova_kit::overlays::Align::End).gap(6.), 240., entries, None, None, window, cx);
 }
 
-/// Where a new coding thread works (decision change 3, review 13 §6): the folder itself on one of the computers (this
+/// Where a new coding thread works (decision change 3): the folder itself on one of the computers (this
 /// one first, then the linked ones, as T3 Code's environment picker), or a fresh worktree of it; the picked row checked.
 pub fn open_workspaces(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<ThreadView>, window: &mut Window, cx: &mut App) {
     use super::run_on::{choices, sample, LINK, OFFLINE};
@@ -561,9 +561,8 @@ impl ThreadView {
         self.channel_name(cx).is_some()
     }
 
-    /// Walk r5 (owner, Nov 29: "it should ask you to make a channel name instead of just your first problem being a
-    /// channel name"): Create makes the empty channel under the typed name, with the people already picked, and opens
-    /// it; the chat box takes the keys there.
+    /// A new channel asks for its name first instead of taking its first message for one: Create makes the empty
+    /// channel under the typed name, with the people already picked, and opens it; the chat box takes the keys there.
     pub fn create_channel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> Option<i64> {
         let name = self.channel_name(cx)?;
         let api = Self::api(cx)?;
@@ -665,7 +664,7 @@ impl ThreadView {
     /// The computer the new thread is made on (`None`: this one): kept on the view and remembered under the folder's
     /// path, so the next thread on the project starts there too. A choice clears what the last send refused.
     pub fn set_new_computer(&mut self, to: Option<(String, SharedString)>, cx: &mut Context<Self>) {
-        // Walk r6: a thread on a linked computer works in that computer's own folder; a pick is remembered under this
+        // A thread on a linked computer works in that computer's own folder; a pick is remembered under this
         // computer's folders only.
         let theirs = self.new_computer.as_ref().and_then(|(k, _)| device_folder(k, cx)).map(|(_, path)| path);
         let on_theirs = theirs.is_some() && theirs.as_ref() == self.new_folder.as_ref().map(|(_, p)| p);
@@ -696,7 +695,7 @@ impl ThreadView {
         cx.refresh_windows();
     }
 
-    /// A linked computer's work folder for the new thread (walk r6): its path there, never probed here, so no worktree
+    /// A linked computer's work folder for the new thread: its path there, never probed here, so no worktree
     /// or branch to pick.
     fn use_device_folder(&mut self, name: String, path: String, cx: &mut Context<Self>) {
         self.new_tile = Self::folder_tile(&path, cx);
@@ -774,7 +773,7 @@ mod tests {
         init(cx);
         let groups = |cx: &mut TestAppContext| cx.update(|cx| candidates(&[], cx).into_iter().map(|(g, l)| (g, l.iter().map(|c| c.member.kind).collect::<Vec<_>>())).collect::<Vec<_>>());
         let sample = groups(cx);
-        // Contract change (owner, Nov 19 review 5: the add pop-up reads cleanly): the second group says where its
+        // Contract change (the add pop-up reads cleanly): the second group says where its
         // agents are, "On this computer", not the bare word "Agents".
         assert_eq!(sample.iter().map(|(g, _)| *g).collect::<Vec<_>>(), ["Pilots", ON_THIS_COMPUTER], "{:?}", sample.iter().map(|(g, _)| g).collect::<Vec<_>>());
         assert!(sample.iter().all(|(_, kinds)| kinds.iter().all(|k| *k == MemberKind::Agent)));
@@ -789,7 +788,7 @@ mod tests {
         assert_eq!(pilots.iter().map(|c| c.member.id.as_str()).collect::<Vec<_>>(), ["mate:wren"]);
     }
 
-    /// Review 5 (Nov 19: "make sure you can add pilots in different threads, channels ... and it pops up clean"): the
+    /// Pilots can be added in threads and channels alike, from a pop-up that reads cleanly: the
     /// add menu offers only who is not in the thread yet, a Pilot's row says what it runs on, and the last row makes
     /// a new Pilot, so the menu is never empty.
     #[gpui::test]
@@ -911,11 +910,10 @@ mod tests {
         }
     }
 
-    /// Walk r5 (owner, Nov 29: "When you start a channel, it should ask you to make a channel name instead of just your
-    /// first problem being a channel name ... like a Discord, for example, Slack"): New > Chat channel asks the name,
-    /// and Enter makes the empty channel under the typed name (a typed "#" not kept) and opens it. Its first message
-    /// never renames it. Contract change (owner: "I never said yes to this kind of create channel... if you want to do a new
-    /// channel like that, maybe a pop-up will be cleaner, but don't like what I did there at all")): it asks in a dialog, not a row where the box stood.
+    /// A new channel asks its name first, as Discord and Slack do, instead of taking its first message for one:
+    /// New > Chat channel asks the name, and Enter makes the empty channel under the typed name (a typed "#" not kept)
+    /// and opens it. Its first message never renames it. Contract change (a pop-up reads cleaner than the inline row):
+    /// it asks in a dialog, not a row where the box stood.
     #[gpui::test]
     fn a_new_channel_asks_its_name_and_create_opens_it_empty(cx: &mut TestAppContext) {
         init(cx);
@@ -998,7 +996,7 @@ mod tests {
         let worn = worn.expect("the chosen folder's tile");
         let navy = gpui::rgb(nova_data::sequence_core::project_look::color_hex("navy").unwrap()).into();
         assert_eq!((worn.glyph, worn.fill), (Some("globe"), navy), "its picked look");
-        // One strip (Max, Nov 26): the line under the box never wears a project tile, only the quiet open folder.
+        // One strip: the line under the box never wears a project tile, only the quiet open folder.
         assert!(cx.debug_bounds("strip-folder-tile").is_none() && cx.debug_bounds("strip-folder-icon").is_some(), "the line keeps its open folder");
         view.update(cx, |v, cx| v.clear_new_folder(cx));
         cx.run_until_parked();
@@ -1116,7 +1114,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&plain);
     }
 
-    /// Walk r6 (the New-thread picker on another computer listed this Mac's projects): with a linked computer picked,
+    /// The New-thread picker on another computer never lists this Mac's projects: with a linked computer picked,
     /// the thread names that computer's own work folder (where its runs work), the folder menu lists that folder and
     /// nothing of this Mac's; back on this computer, this computer's folder again.
     #[gpui::test]
@@ -1143,7 +1141,7 @@ mod tests {
         let mut clock = nova_data::now_ms();
         let joins = net.clone();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(joins.join(id.key())) as Box<dyn Net>));
-        let mut studio = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Max", f, clock).unwrap();
+        let mut studio = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Ana", f, clock).unwrap();
         studio.acknowledge(clock).unwrap();
         studio.set_runner(true);
         studio.set_device_name("Studio");
@@ -1280,7 +1278,7 @@ mod tests {
         }
         assert_eq!(view.read_with(cx, |v, _| v.new_branches.clone()), ["main", "feature"], "the current branch first");
         cx.update(|w, cx| w.draw(cx).clear(cx));
-        // Review 13 §6: working in the folder here, the workspace item names this computer; no separate computer item.
+        // Working in the folder here, the workspace item names this computer; no separate computer item.
         assert!(cx.debug_bounds("strip-workspace").is_some() && cx.debug_bounds("strip-computer").is_none(), "this computer is named once, by the workspace");
         // Contract change (the new-thread plan): Local names the folder's branch on the line, with nothing to pick.
         assert!(cx.debug_bounds("strip-branch").is_some() && cx.debug_bounds("strip-branch-chevron").is_none(), "Local works in the folder: its branch, no base to pick");
@@ -1426,8 +1424,8 @@ mod tests {
         api.store.lock().unwrap().add_message(id, "assistant", "text", "Fixed the parser.").unwrap();
         let key = crate::real::thread_key(id);
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
-        // The agent it ran on is a chip in the header with its model; its model also reads in the chat box (Max, Nov 22
-        // walk: a thread always shows its model).
+        // The agent it ran on is a chip in the header with its model; its model also reads in the chat box (a thread
+        // always shows its model).
         view.read_with(cx, |v, cx| {
             assert!(!v.composer.read(cx).config.model.is_empty(), "the thread's model in its chat box");
             let chips: Vec<(String, String)> = v.model.members.as_ref().map(|m| m.agents.iter().map(|a| (a.agent.to_string(), a.model.to_string())).collect()).unwrap_or_default();
@@ -1451,7 +1449,7 @@ mod tests {
         assert_eq!(again.items, before, "the thread reads back with no joined row: {:?}", again.items);
     }
 
-    /// Max, Nov 22 walk (07.png: "Add an agent to choose its model", stuck): New starts on a model, shown as words in
+    /// New never sticks on "Add an agent to choose its model": New starts on a model, shown as words in
     /// the chat box, and the one picked there is the next New's (T3 Code's sticky composer model).
     #[gpui::test]
     fn new_starts_on_a_model_shown_in_the_box_and_keeps_the_pick(cx: &mut TestAppContext) {
@@ -1459,7 +1457,7 @@ mod tests {
         cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-new-model-sticky"), cx));
         let reg = crate::pages::foundations::model_menu::list_models();
         let first = reg.providers.iter().find_map(|p| p.models.first().map(|m| (p.id.clone(), m.id.clone()))).expect("a connected model");
-        // Walk r2 K10: New starts on a provider the person added, so this person has added the two the test picks.
+        // New starts on a provider the person added, so this person has added the two the test picks.
         let last = reg.providers.iter().rev().find_map(|p| p.models.last().map(|_| p.id.clone())).unwrap();
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         for p in api.accounts_list().unwrap() {
@@ -1549,7 +1547,7 @@ mod tests {
         assert!(words && !shown.is_empty(), "the box shows it: {shown:?}");
     }
 
-    /// Max, Nov 22 walk (08.png: "# hello" on a chat): a chat reads as a chat, not a channel, in its header and Details.
+    /// A chat reads as a chat, not a channel ("# hello"), in its header and Details.
     #[gpui::test]
     fn a_chat_is_no_channel_in_its_header(cx: &mut TestAppContext) {
         let chat = made(cx, "chat-room-kind-chat", NewKind::Chat, None).expect("a chat");

@@ -1,8 +1,7 @@
 //! A Pilot that messages other Pilots shows it as one quiet line ("Messaged" and their faces), the
 //! line for another Pilot's answer reads "Message from" that Pilot (its words stay in the talk), a face opens the two Pilots' talk beside the chat
-//! read-only, and a Pilot's Details pane has a Library tab of what it made or shared. Max: "ya the messaged bots was
-//! something im curious about and liked"; "if you click on who had messaged ... you can actually observe that
-//! conversation". Each test fails on main 09d0b6cb0.
+//! read-only, and a Pilot's Details pane has a Library tab of what it made or shared. A press on who
+//! messaged opens that conversation to observe. Each test fails on main 09d0b6cb0.
 #![cfg(test)]
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use nova_data::serde_json::json;
@@ -193,7 +192,7 @@ fn a_face_opens_the_pairs_talk_read_only_and_close_works(cx: &mut TestAppContext
     let talk = vcx.update(|_, cx| watch.talk.read(cx).items(cx));
     let said: Vec<(String, String)> = talk.iter().filter_map(|i| match i { Item::Message { who: Who::Pilot(m), .. } => Some((m.name().to_string(), words(i))), _ => None }).collect();
     assert_eq!(said, [("Planner".to_string(), "Send me everything that is still open.".to_string()), ("Ada".to_string(), "Ada here. Three things are open.".to_string())]);
-    // Contract change (Max, Nov 30, 1626-05: "it should just be in pills right... same way crockbot did that"): the
+    // Contract change (bubbles, as Grok's chat draws them): the
     // talk is a direct thread's bubbles, each Pilot named over its own; the Markdown inside them is
     // walkr6_gb2_tests::a_bubbles_markdown_is_drawn.
     assert!(vcx.update(|_, cx| watch.talk.read(cx).host().read(cx).model.kind.direct()), "the talk is bubbles");

@@ -234,7 +234,7 @@ mod tests {
         api.store.lock().unwrap().add_message(thread, "agent", "report", &card.to_string()).unwrap();
     }
 
-    /// Nov 26 owner screenshot 01.png: a walk-away Result or Plan stays inline under the Pilot's reply. It is not
+    /// A walk-away Result or Plan stays inline under the Pilot's reply. It is not
     /// hijacked into the question dock, where its wrong dock height opened a gap and let the bottom fade veil the reply.
     #[gpui::test]
     fn walk_away_cards_stay_inline_instead_of_docking(cx: &mut TestAppContext) {
@@ -420,7 +420,7 @@ mod tests {
 
     /// End to end: on the result card, Discard asks first; its yes removes the run's copy, says so, and nothing
     /// reaches the project.
-    /// Contract change (owner, Nov 20 review 6): Discard is an X at the end of the card's foot, a circle the pills'
+    /// Contract change: Discard is an X at the end of the card's foot, a circle the pills'
     /// height, and the two pills before it share the rest of the foot. The test presses the X itself; it called the
     /// answer directly before, so it never saw the card.
     #[gpui::test]
@@ -436,8 +436,8 @@ mod tests {
         let pill = |cx: &mut VisualTestContext, i: usize| cx.debug_bounds(Box::leak(format!("q-pill-{ix}-{i}").into_boxed_str())).unwrap_or_else(|| panic!("pill {i} of the result card is drawn"));
         let (merge, view_thread, x) = (pill(cx, 0), pill(cx, 1), pill(cx, 2));
         let row = cx.debug_bounds(Box::leak(format!("q-row-{ix}").into_boxed_str())).expect("the card's decision row");
-        // Contract change (walk-away follow-up to review 14, Max Nov 24; was 40-high pills and a 40 X circle): the kit's
-        // decision row, every pill 32 high and filling the row. Nov 26 owner call: Merge is 60 to each quiet pill's 40;
+        // Contract change (was 40-high pills and a 40 X circle): the kit's
+        // decision row, every pill 32 high and filling the row. Merge is 60 to each quiet pill's 40;
         // Discard keeps its X before its word.
         let h = nova_kit::controls::card::PILL_H;
         for (name, b) in [("Merge", merge), ("View thread", view_thread), ("Discard", x)] {
