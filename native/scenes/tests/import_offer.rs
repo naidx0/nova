@@ -300,7 +300,10 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     }
     // The send's turn, as the DM keeps it, when it never ran.
     let kept: Vec<String> = api.thread_messages(dm, None, None).unwrap().iter().map(|m| format!("{}/{}: {}", m.role, m.kind, m.body)).collect();
-    assert!(api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()), "the send ran a turn: {kept:?}");
+    let toasts: Vec<String> = cx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts().into_iter().map(|t| t.to_string()).collect());
+    let ready = cx.update(|_, cx| clis::any_ready(cx));
+    let left = cx.update(|_, cx| composer.read(cx).text(cx));
+    assert!(api.store.lock().unwrap().asker_of(dm).is_ok_and(|a| a.is_some()), "the send ran a turn: {kept:?}, toasts {toasts:?}, a CLI ready {ready:?}, left in the box {left:?}");
     assert!(api.list_threads().unwrap().is_empty(), "a DM is not a chat thread: thread existence would miss it");
     reopen(cx);
     assert!(b(cx, "new-composer").is_some(), "a New thread again");
