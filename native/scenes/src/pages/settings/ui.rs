@@ -223,11 +223,11 @@ pub fn bare_column() -> Div {
 /// Between cards: [`SECTION_GAP`], so groups breathe (owner, Nov 5: "lots of spacing between things").
 pub const CARD_GAP: f32 = SECTION_GAP;
 
-/// A list row with a mark or logo lead (T23, spacing-2): the Pilots list. 52 tall, the lead at the card padding,
-/// the title after a 24 px mark and a 16 px gap, so a mark's eyes have room and are never clipped.
-pub const LIST_ROW: f32 = 64.0;
-pub const LIST_PAD: f32 = 20.0;
-pub const LIST_TITLE_X: f32 = LIST_PAD + 24.0 + 16.0;
+/// A list row with a mark or face lead: the Pilots list. The kit's list row: its height, a 24 px face in its lead
+/// column at its inset, the title where every list row's title starts.
+pub const LIST_ROW: f32 = nova_kit::controls::ITEM_H;
+pub const LIST_PAD: f32 = nova_kit::controls::item::ITEM_PAD;
+pub const LIST_TITLE_X: f32 = nova_kit::controls::ITEM_TEXT_X;
 
 /// `e` placed `top` below the previous block (24 under the title, [`CARD_GAP`] between cards).
 pub fn gap(top: f32, e: impl IntoElement) -> Div {

@@ -81,8 +81,8 @@ pub fn list(_window: &mut Window, cx: &mut App) -> Div {
         }
         yours = yours.child(
             row(ElementId::Name(format!("pilot-{}", c.slug).into()), c.name.clone()).flush()
-                .lead(face(&c.slug, 24., t.card, cx), super::ui::LIST_PAD, super::ui::LIST_TITLE_X)
-                .role(Role::BODY)
+                .lead(face(&c.slug, nova_kit::controls::LEAD, t.card, cx), super::ui::LIST_PAD, super::ui::LIST_TITLE_X)
+                .role(nova_kit::controls::item::ITEM_TITLE)
                 .sub(c.status.clone())
                 .col(228., agent)
                 .right(meta(c.permission.clone(), cx))
