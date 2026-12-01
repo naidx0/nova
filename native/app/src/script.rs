@@ -24,6 +24,8 @@
 //!   wait <ms>           a pause
 //!   wait <selector>     until that element is drawn (at most 60 s)
 //!   theme light|dark
+//!   chrome off|on       the person's own Chrome staged as installed, its remote debugging off or listening (a debug
+//!                       profile never sees their real one)
 //!   size small|default|large   the text size setting
 //!   window <w> <h>      the window resized to that many points across and down (the smallest is 720 480)
 //!   scroll <selector> <px>     a wheel scroll of that many px over the element, positive up the page
@@ -62,6 +64,8 @@ pub enum Step {
     WaitMs(u64),
     WaitFor(String),
     Theme(bool),
+    /// The person's own Chrome staged: listening (`true`) or its switch off.
+    Chrome(bool),
     Size(String),
     Window(u32, u32),
     Scroll(String, i32),
@@ -129,6 +133,11 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 "dark" => Step::Theme(true),
                 _ => return Err(format!("line {}: theme light or dark", n + 1)),
             },
+            "chrome" => match rest {
+                "off" => Step::Chrome(false),
+                "on" => Step::Chrome(true),
+                _ => return Err(format!("line {}: chrome off or on", n + 1)),
+            },
             "size" => Step::Size(need("small, default or large")?),
             "window" => {
                 let r = need("a width and a height")?;
@@ -161,7 +170,7 @@ enum Route {
 fn route(step: &Step) -> Route {
     match step {
         Step::WaitMs(_) | Step::WaitFor(_) | Step::Shot(_) | Step::Quit => Route::Runner,
-        Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) => Route::Window,
+        Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) => Route::Window,
         Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Open(_) => Route::Root,
     }
 }
@@ -313,6 +322,12 @@ fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, c
                     cx.set_global(nova_kit::Theme::for_mode(if *dark { nova_kit::Mode::Dark } else { nova_kit::Mode::Light }));
                     window.refresh();
                 }
+                Step::Chrome(listening) => {
+                    use nova_scenes::pages::settings::browser::{stage_now, Now, Yours};
+                    let yours = Yours { name: "Chrome", switch_url: "chrome://inspect/#remote-debugging".into(), listening: *listening };
+                    stage_now(Some(Now { choice: "nova", available: true, yours: Some(yours), attached: false }));
+                    window.refresh();
+                }
                 Step::Window(w, h) => {
                     window.resize(gpui::size(gpui::px(*w as f32), gpui::px(*h as f32)));
                     window.refresh();
@@ -436,6 +451,16 @@ mod tests {
         for s in parse("connect claude\npilot Ada\nchannel site ada\nopen new").unwrap() {
             assert_eq!(route(&s), Route::Root, "{s:?} is the app's");
         }
+    }
+
+    /// Lane ONBOARD (Dec 1): a debug profile never sees the person's own Chrome, so the first run's Chrome row could not
+    /// be shot. `chrome off` stages an installed Chrome whose remote debugging is off, and `chrome on` one that listens;
+    /// the window runs it. Any other word is refused.
+    #[test]
+    fn chrome_stages_the_persons_own_browser() {
+        assert_eq!(parse("chrome off\nchrome on").unwrap(), [Step::Chrome(false), Step::Chrome(true)]);
+        assert_eq!(route(&Step::Chrome(false)), Route::Window);
+        assert!(parse("chrome maybe").is_err(), "only on or off");
     }
 
     #[test]
