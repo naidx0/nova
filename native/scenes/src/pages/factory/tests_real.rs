@@ -217,7 +217,7 @@ fn an_open_ticket_shows_its_run_and_conversation_and_merges(cx: &mut TestAppCont
     let _ = std::fs::remove_dir_all(&repo);
 }
 
-/// A lead's board like the owner's (B3 walkthrough: 122 done, 35 queued, 14 waiting): a column draws at most
+/// A busy lead's board (122 done, 35 queued, 14 waiting): a column draws at most
 /// `board::CAP` cards and "N more" opens the rest in place; the waiting alert lists every waiting ticket in a dropdown
 /// whose click opens that ticket.
 #[gpui::test]

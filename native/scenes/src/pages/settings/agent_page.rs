@@ -473,7 +473,7 @@ pub fn failover_card(window: &mut gpui::Window, cx: &mut App) -> Option<Div> {
     failover_chart(list, chains, on, switch, api_save(api), window, cx)
 }
 
-/// The Failover card's switch row. Review 10 (Nov 20 2026, "just one loop ... remove all this extra little banter"): the
+/// The Failover card's switch row. Just one loop, no extra banter: the
 /// row is its title alone and the loop follows it with no line over it; it had a sub line under the title and "When one
 /// stops, the turn goes on to the next in the loop." over the loop.
 pub const FAILOVER_TITLE: &str = "Carry on with another coding app";
@@ -523,8 +523,8 @@ pub fn failover_chart(list: Vec<Cli>, chains: Vec<Vec<String>>, on: bool, switch
         let group = format!("failover-group-{kind}");
         let hs = hover_state(ElementId::Name(format!("{group}-hover").into()), window, cx);
         let shown = hover_mix(&hs, window, cx);
-        // The node's own controls sit inside it, at its end, and fade in with the hover (Max's walk, Nov 22: the x that
-        // floated over the node's corner "looks a little bit weird"): move later, then remove.
+        // The node's own controls sit inside it, at its end, and fade in with the hover (the x that
+        // floated over the node's corner looked odd): move later, then remove.
         let mut controls = div().flex_none().flex().items_center().gap(u(MINI_GAP)).mr(u(-4.));
         if i + 1 < ring.len() {
             let (mv, r_mv) = (commit.clone(), ring.clone());
@@ -681,7 +681,7 @@ pub fn cli_modes_card(cx: &mut App) -> Option<Div> {
     Some(card)
 }
 
-/// Who names a new thread, said in one row (Max, Nov 30 19:28: "Make sure Agent's also configured the title"): each
+/// Who names a new thread, said in one row: each
 /// thread's own agent on its cheapest model, or one agent the person picks of those found that name
 /// (`Api::thread_namers`). The sample, with no store, shows the default over the sample's two.
 pub const OWN_NAMER: &str = "Each thread's coding app";
@@ -796,7 +796,7 @@ pub fn listed_models(rows: Vec<Listed>, window: &mut gpui::Window, cx: &mut App)
     let flag_w = rows.iter().filter_map(|r| r.4).map(|f| room(f, Role::META) + 20.).fold(0., f32::max);
     let wide = super::reference_columns(super::Sub::Models) && super::card_w(super::Sub::Models) >= context_end + 12. + flag_w + 14.;
     let card = super::developer::models_card(wide, cx);
-    // No models: the card's head, with Add a model under it (walk r6: no empty-state filler).
+    // No models: the card's head, with Add a model under it (no empty-state filler).
     if rows.is_empty() {
         return card;
     }

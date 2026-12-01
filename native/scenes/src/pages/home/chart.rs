@@ -1,5 +1,4 @@
-//! Usage's chart (walk r6, 12: the graph is "just so un-well made"; 21: "the chart within the last 90 days doesn't even
-//! show up... maybe a line graph is better, or you can see different models"). Areas stacked by model or program, each
+//! Usage's chart: a line graph whose 90 days show up and whose models are told apart. Areas stacked by model or program, each
 //! topped by its line, over a y axis of three values and a thinned x axis, with no gridlines. A column over each
 //! point answers a hover with its values; a legend chip hides or shows its series. 7 and 30 days go by day, 90 by week.
 
@@ -15,8 +14,8 @@ use super::data::Range;
 pub const AXIS_W: f32 = 48.;
 /// Between the y axis's widest value and the plot.
 const AXIS_GAP: f32 = 10.;
-/// Each series fades in over this share of the plot's width at the left and out over it at the right (walk r6, Max:
-/// "I like fading with the lines, so like fading at the ends of them").
+/// Each series fades in over this share of the plot's width at the left and out over it at the right (the lines
+/// fade at their ends).
 pub const EDGE_FADE: f32 = 0.06;
 /// The x axis's words under the plot.
 pub const X_LABEL_H: f32 = 14.;
@@ -38,8 +37,8 @@ const LINE_W: f32 = 1.5;
 /// An area's fill under its line: soft enough that the lines carry the reading.
 const FILL: f32 = 0.24;
 
-/// The y axis's column for these values (walk r6, Max: "make sure we're providing the right spacing for it, depending on
-/// how big the numbers can get"): the widest as drawn, the gap, never under [`AXIS_W`].
+/// The y axis's column for these values (spaced for
+/// however big the numbers get): the widest as drawn, the gap, never under [`AXIS_W`].
 pub fn gutter(ticks: &[String], role: Role, cx: &App) -> f32 {
     ticks.iter().map(|w| label_w(w, role, cx)).fold(0.0, f32::max).ceil().max(0.) + AXIS_GAP + 2.
 }
@@ -268,7 +267,7 @@ impl RenderOnce for Point {
     }
 }
 
-/// How the chart opens (walk r6, owner: "make sure it opens up properly"): its areas rise from the axis on the kit's
+/// How the chart opens: its areas rise from the axis on the kit's
 /// soft curve, at once under reduced motion.
 pub const GROW: nova_kit::motion::Ease = nova_kit::motion::ease::DEEPER;
 
@@ -348,7 +347,7 @@ pub fn plot(c: Chart, cx: &mut App) -> Div {
     let axis_w = gutter(&ticks, small, cx).max(AXIS_W);
     let mut out = div().relative().w_full().h(u(c.height)).debug_selector(move || format!("{id}-chart")).child(div().absolute().debug_selector(move || format!("{id}-sum:{drawn:.2}")));
     // The y axis: zero, the middle and the top, right-aligned against the plot; no gridlines across it. A chart with
-    // nothing in it says only its zero (walk r6, the free plan's axis read "1, 1, 0").
+    // nothing in it says only its zero (the free plan's axis once read "1, 1, 0").
     let said = if totals.iter().all(|v| *v <= 0.0) { 1 } else { 3 };
     for (k, (v, word)) in [0.0, top / 2.0, top].into_iter().zip(ticks).enumerate().take(said) {
         let y = ph * (1.0 - (v / top) as f32);
@@ -533,7 +532,7 @@ mod tests {
         assert_eq!((tokens_axis(20_000_000.0).as_str(), tokens_axis(100_000_000.0).as_str(), tokens_axis(2_500_000.0).as_str()), ("20M", "100M", "2.5M"));
         assert_eq!(x_word(Range::Week, buckets(Range::Week, date(2026, 11, 29))[6]), "Sun");
         assert_eq!(span_word(buckets(Range::Quarter, date(2026, 11, 29))[12]), "Nov 23 to Nov 29");
-        // Walk r6 (orchestrator on 402q: the 90-day axis ended "Nov 23" on Nov 29): a week is named by its last day.
+        // 402q's 90-day axis ended "Nov 23" on Nov 29: a week is named by its last day.
         assert_eq!(x_word(Range::Quarter, buckets(Range::Quarter, date(2026, 11, 29))[12]), "Nov 29");
     }
 
@@ -599,7 +598,7 @@ mod tests {
         settle(vcx, &mut t);
     }
 
-    /// Walk r6 (Max: "make sure we're providing the right spacing for it, depending on how big the numbers can get"): the
+    /// Spaced for however big the numbers get: the
     /// y axis keeps its 48 for short values and widens to fit its widest value as drawn, never cutting it.
     #[gpui::test]
     fn the_y_axis_widens_to_fit_its_widest_value(cx: &mut gpui::TestAppContext) {
@@ -620,7 +619,7 @@ mod tests {
         assert!(gutters[1] > AXIS_W + 0.5, "$1000.00 widens it: {gutters:?}");
     }
 
-    /// Walk r6 (the free plan's zeroed chart read "1, 1, 0" up its axis): a chart with nothing in it labels only its
+    /// The free plan's zeroed chart read "1, 1, 0" up its axis: a chart with nothing in it labels only its
     /// zero; one with values keeps its zero, middle and top.
     #[gpui::test]
     fn an_empty_chart_says_only_its_zero(cx: &mut gpui::TestAppContext) {
@@ -633,7 +632,7 @@ mod tests {
         }
     }
 
-    /// Walk r6 (Max: "I like fading with the lines, so like fading at the ends of them"): every series' fill and line
+    /// The lines fade at their ends: every series' fill and line
     /// are drawn as two ramped halves, clear at the plot's edges.
     #[gpui::test]
     fn every_series_fades_at_both_ends(cx: &mut gpui::TestAppContext) {

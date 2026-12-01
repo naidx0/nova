@@ -1,5 +1,5 @@
-//! 403 Docs: search, chat and sort selects, then the library: one card per doc and canvas, five to a row (review 6:
-//! "like Claude's artifact library").
+//! 403 Docs: search, chat and sort selects, then the library: one card per doc and canvas, five to a row, like
+//! Claude's artifact library.
 
 use std::rc::Rc;
 
