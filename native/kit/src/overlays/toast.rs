@@ -111,9 +111,26 @@ pub struct Toast {
     drawn_h: Rc<Cell<f32>>,
 }
 
+/// A core refusal reaches a toast as its JSON body (`{"code":"not_allowed","detail":"Personal cannot be shared"}`): a
+/// toast says it in words instead, the detail as a sentence, else a plain line for the code. Any other text stays.
+fn words(text: SharedString) -> SharedString {
+    let Some(v) = text.trim().starts_with('{').then(|| serde_json::from_str::<serde_json::Value>(text.trim()).ok()).flatten() else { return text };
+    let said = ["detail", "message", "error"].iter().find_map(|k| v[*k].as_str()).map(str::trim).filter(|d| !d.is_empty());
+    match (said, v["code"].as_str()) {
+        (Some(d), _) => {
+            let mut c = d.chars();
+            let head: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+            if head.ends_with(['.', '!', '?']) { head.into() } else { format!("{head}.").into() }
+        }
+        (None, Some("not_allowed")) => "That is not allowed here.".into(),
+        (None, Some(_)) => "That could not be done.".into(),
+        (None, None) => text,
+    }
+}
+
 impl Toast {
     pub fn new(kind: ToastKind, text: impl Into<SharedString>) -> Self {
-        let text: SharedString = text.into();
+        let text: SharedString = words(text.into());
         Self { id: 0, kind, ttl: kind.ttl(&text), text, detail: None, action: None, later: None, born: None, leaving: None, paused: Duration::ZERO, pause_since: None, clear_of: None, raised: 1, drawn_h: Rc::new(Cell::new(HEIGHT)) }
     }
     /// The control (layer CSS px) this toast speaks about: while it shows, the stack never covers it.
@@ -145,7 +162,7 @@ impl Toast {
     }
     /// The raw cause (an OS error, a status code), shown in the hover tooltip only.
     pub fn detail(mut self, text: impl Into<SharedString>) -> Self {
-        self.detail = Some(text.into());
+        self.detail = Some(words(text.into()));
         self
     }
     /// Overrides how long it stays (`None` = until dismissed).
@@ -464,6 +481,23 @@ mod tests {
         s.prune(at(t0, 600_000));
         assert_eq!(s.texts().len(), 1, "errors never expire");
         assert_eq!(s.next_deadline(), None, "so nothing is scheduled");
+    }
+
+    /// Walk Dec 1 (06.png): Members > Invite toasted the core's refusal as its JSON body,
+    /// `{"code":"not_allowed","detail":"Personal cannot be shared"}`. A toast never shows a JSON body: its words are the
+    /// refusal's detail as a sentence, or a plain line for a bare code, in the title and the hover detail alike.
+    #[test]
+    fn a_json_refusal_reads_as_words() {
+        let t = Toast::error(r#"{"code":"not_allowed","detail":"Personal cannot be shared"}"#);
+        assert_eq!(t.text.as_ref(), "Personal cannot be shared.");
+        let t = Toast::error("Could not invite").detail(r#"{"code":"no_such_member","detail":"workspace w1"}"#);
+        assert_eq!((t.text.as_ref(), t.detail.as_deref()), ("Could not invite", Some("Workspace w1.")));
+        let t = Toast::error(r#"{"code":"not_allowed"}"#);
+        assert_eq!(t.text.as_ref(), "That is not allowed here.");
+        let t = Toast::error(r#"{"code":"rate_limited"}"#);
+        assert_eq!(t.text.as_ref(), "That could not be done.");
+        assert_eq!(Toast::error("Mac mini is offline").text.as_ref(), "Mac mini is offline", "words stay as they are");
+        assert_eq!(Toast::error("{not json").text.as_ref(), "{not json", "only a JSON object is a body");
     }
 
     #[test]
