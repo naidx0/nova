@@ -305,6 +305,14 @@ thread_local! {
     static DREAM_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Scenes: the access sheet opens once the page is drawn.
     static ACCESS_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Scenes: the page opens on its Requests part.
+    static REQUESTS_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Scenes: the page opens on its Requests part (the sample's reads and Pilots' writes).
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_requests() {
+    REQUESTS_STAGE.with(|b| b.set(true));
 }
 
 /// Scenes: the New note sheet opens once the page is drawn.
@@ -901,6 +909,9 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
     }
     if ACCESS_STAGE.with(|b| b.replace(false)) {
         window.defer(cx, overview::open_access);
+    }
+    if REQUESTS_STAGE.with(|b| b.replace(false)) {
+        cx.default_global::<Part>().0 = 3;
     }
     let (notes, team) = read(cx);
     // A render has no home; the sample's folder reads from its paths' parent.

@@ -145,7 +145,8 @@ fn the_customize_sheet_swaps_pages_on_its_tabs_and_escape_closes(cx: &mut TestAp
     frame(vcx);
     assert!(vcx.debug_bounds("customize-sheet").is_some(), "navigate opens the sheet");
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::Home, "route stays Home");
-    assert!(vcx.debug_bounds("people-relay").is_some(), "People body");
+    // the relay waits behind Advanced, so the People body is its Friends card.
+    assert!(vcx.debug_bounds("people-friends").is_some(), "People body");
     assert!(vcx.debug_bounds("customize-tabs-seg3").is_some(), "four pill tabs drawn");
     assert!(vcx.debug_bounds("customize-tabs-seg4").is_none(), "no fifth, Memory, tab");
     // Tab Team swaps the body in place — the sheet does not close, the route does not move.

@@ -78,11 +78,21 @@ pub fn set_icon(nova: &WeakEntity<Nova>, key: &SharedString, icon: Option<&'stat
     });
 }
 
+/// Settles row `key` in the store, or restores it: a thread's mark (`thread_settle`), a peer chat's kept mark.
+pub fn settle_store(api: &Api, key: &str, on: bool) -> Result<(), String> {
+    if let Some(chat) = crate::chat::peer::chat_of(key) {
+        let at = on.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64));
+        return nova_data::peers::set_settled(api, chat, at);
+    }
+    let id = crate::real::thread_id(key).ok_or("This row cannot be settled.")?;
+    api.thread_settle(id, on).map(|_| ())
+}
+
 /// Settles thread `key`, or restores it (T3 Code's settle): the store's mark on the person's data, the drawn row's on
 /// the sample. A settled thread leaves the list, so its open page goes back to New thread, as an archived one's does.
 pub fn settle(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, on: bool, cx: &mut App) {
-    if let (Some(api), Some(id)) = (&api, crate::real::thread_id(&key)) {
-        if !say(api.thread_settle(id, on), cx) {
+    if let Some(api) = api.as_ref().filter(|_| crate::real::thread_id(&key).is_some() || crate::chat::peer::chat_of(&key).is_some()) {
+        if !say(settle_store(api, &key, on), cx) {
             return;
         }
         reload(nova, api, cx);
@@ -810,6 +820,11 @@ fn thread_entries(
         out.push(pin_item(nova, Route::Channel(key.clone()), pinned));
         let (nova2, key2) = (nova.clone(), key.clone());
         out.push(MenuEntry::Item(item("icon", "image", "Change icon").on_select(move |w, cx| open_icons(nova2.clone(), key2.clone(), at, w, cx))));
+        // A peer chat settles and deletes as a thread does.
+        if crate::chat::peer::chat_of(&key).is_some() {
+            out.push(MenuEntry::Divider);
+            out.extend(settle_delete(nova, api, key, title, settled));
+        }
         return out;
     }
     // A thread the person can act on as T3 Code lets them: a stored one, or any on the sample.
@@ -920,6 +935,18 @@ fn thread_entries(
         out.push(MenuEntry::Divider);
     }
     if own && group_chat.is_none() {
+        out.extend(settle_delete(nova, api, key, title, settled));
+    } else if own {
+        out.extend(settle_delete(nova, api, key, title, settled).into_iter().skip(1));
+    }
+    out
+}
+
+/// Settle (or Restore) and Delete, after a question: the thread and its messages leave the store; a peer chat ends for
+/// everyone when hosted here, else this person leaves it.
+fn settle_delete(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, title: SharedString, settled: bool) -> Vec<MenuEntry> {
+    let mut out = Vec::new();
+    {
         let (nova, api, key) = (nova.clone(), api.clone(), key.clone());
         let (glyph, text) = if settled { ("archive", "Restore") } else { ("check", "Settle") };
         out.push(MenuEntry::Item(item("settle", glyph, text).on_select(move |w, cx| {
@@ -930,19 +957,16 @@ fn thread_entries(
             settle_row(nova.clone(), key.clone(), w, cx);
         })));
     }
-    // Delete, after a question: the thread and its messages leave the store.
-    if own {
-        let (nova, api, key, name) = (nova.clone(), api.clone(), key.clone(), title.clone());
-        out.push(MenuEntry::Item(item("delete", "trash", "Delete").on_select(move |w, cx| {
-            if !asks(CONFIRM_DELETE, cx) {
-                return delete(&nova, api.clone(), key.clone(), cx);
-            }
-            let (nova, api, key) = (nova.clone(), api.clone(), key.clone());
-            context::confirm(DELETE_ASK, format!("Delete #{name}?"), Some("Its messages go too.".into()), "Delete", true, move |_, cx| {
-                delete(&nova, api.clone(), key.clone(), cx);
-            }, w, cx);
-        })));
-    }
+    let (nova, name) = (nova.clone(), title);
+    out.push(MenuEntry::Item(item("delete", "trash", "Delete").on_select(move |w, cx| {
+        if !asks(CONFIRM_DELETE, cx) {
+            return delete(&nova, api.clone(), key.clone(), cx);
+        }
+        let (nova, api, key) = (nova.clone(), api.clone(), key.clone());
+        context::confirm(DELETE_ASK, format!("Delete #{name}?"), Some("Its messages go too.".into()), "Delete", true, move |_, cx| {
+            delete(&nova, api.clone(), key.clone(), cx);
+        }, w, cx);
+    })));
     out
 }
 
@@ -994,9 +1018,18 @@ pub fn fork(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, n
 
 /// Removes thread `key` for good: from the store on the person's data, and from the drawn list; its page closes.
 fn delete(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, cx: &mut App) {
+    let peer = crate::chat::peer::chat_of(&key).map(str::to_string);
     match (&api, crate::real::thread_id(&key)) {
         (Some(api), Some(id)) => {
             if !say(api.thread_delete(id), cx) {
+                return;
+            }
+            reload(nova, api, cx);
+        }
+        // A peer chat: ended for everyone when hosted here, else left.
+        (Some(api), None) if peer.is_some() => {
+            let gone = nova_data::peers(cx).ok_or_else(|| "Chats with people are off.".to_string()).and_then(|p| nova_data::peers::delete_chat(api, &p, peer.as_deref().unwrap_or_default()));
+            if !say(gone, cx) {
                 return;
             }
             reload(nova, api, cx);

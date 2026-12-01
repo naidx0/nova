@@ -74,6 +74,13 @@ pub fn shown(list: &[nova_data::sequence_core::workspaces::Workspace], key: Opti
         .or((!list.is_empty()).then_some(0))
 }
 
+/// The id of the workspace the sidebar shows ([`current_in`] resolved by [`shown`]): where a thread made with no project
+/// belongs, even before any workspace was kept.
+pub fn current_id(api: &nova_data::Api) -> Option<String> {
+    let list = api.workspaces_list(None).ok()?;
+    shown(&list, current_in(api).as_deref()).and_then(|i| list.get(i)).map(|w| w.id.clone())
+}
+
 /// Opens workspace `w`: the header shows it, the sidebar is rebuilt from its projects, and it is kept for the next start.
 pub fn set_current(w: &Workspace, nova: &WeakEntity<Nova>, cx: &mut App) {
     let name = w.name.clone();
