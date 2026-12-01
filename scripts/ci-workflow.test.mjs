@@ -180,6 +180,9 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(verdict.run.trim(), "node scripts/ci-changes.mjs verdict");
   assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
   assert.deepEqual(verdict.env.SKIPPABLE.split(" ").sort(), native.sort(), "the verdict may take a skip for exactly the native jobs");
+  // The app embeds its build commit; one fixed name in CI keeps a new commit from rebuilding the app crate. 12 hex digits,
+  // as a checkout's own build embeds (native/app/src/main.rs a_build_from_a_checkout_names_its_commit).
+  assert.match(String(doc.env.NOVA_BUILD_COMMIT), /^[0-9a-f]{12}$/);
   const text = fs.readFileSync(PUB.get("ci.yml"), "utf8");
   for (const bad of [/action-gh-release/, /gh release/, /signtool/i, /contents:\s*write/, /npm publish/, /cargo publish/]) assert.doesNotMatch(text, bad, `ci.yml never signs or publishes (${bad})`);
 });

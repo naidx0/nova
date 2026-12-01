@@ -38,6 +38,10 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # The app embeds the commit it was built from (native/app/build.rs), so every new commit rebuilt the app crate and all
+  # its tests. Here every build carries this one name; native/app/tests/build_commit.rs checks that a checkout's build
+  # still reads HEAD.
+  NOVA_BUILD_COMMIT: "000000000000"
 
 jobs:
   # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
