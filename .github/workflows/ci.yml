@@ -1,6 +1,7 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
-#   changes    whether the pull request reaches the native app (scripts/ci-changes.mjs); the two native jobs run only then
+#   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the two native jobs and the
+#              macOS root tests run only when it reaches what they build or read
 #   lint       fmt and clippy of the root workspace (Linux)
 #   scripts    the script tests (Linux)
 #   rust       the root workspace's tests (Linux, in three parts)
@@ -45,24 +46,26 @@ env:
 
 jobs:
   # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
-  # two native jobs: they are the long ones, and macOS runners the scarce ones. A push to main runs everything.
+  # two native jobs: they are the long ones. One that touches nothing the desktop tests' crate builds or reads (a change
+  # to the app alone) skips those tests: macOS runners are the scarce ones. A push to main runs everything.
   changes:
     name: what the change reaches
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      native: ${{ steps.native.outputs.native }}
+      native: ${{ steps.reach.outputs.native }}
+      desktop: ${{ steps.reach.outputs.desktop }}
     steps:
       # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
-      - name: does it reach the native app
-        id: native
+      - name: does it reach the native app, and the desktop tests
+        id: reach
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" = pull_request ]; then node scripts/ci-changes.mjs native HEAD^1 HEAD; else node scripts/ci-changes.mjs native; fi
+          if [ "$EVENT" = pull_request ]; then node scripts/ci-changes.mjs reach HEAD^1 HEAD; else node scripts/ci-changes.mjs reach; fi
 
   lint:
     name: fmt and clippy (Linux)
@@ -161,6 +164,8 @@ jobs:
 
   rust-macos:
     name: cargo test (macOS, browser and keyring)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -363,8 +368,8 @@ jobs:
           # 8.26 or later: the action's default (8.24.3) ignores the [[allowlists]] in .gitleaks.toml.
           GITLEAKS_VERSION: "8.30.1"
 
-  # The one check to require in branch protection: green when every job above is. A native job may be skipped instead,
-  # and only when the changes job passed and said the pull request does not reach the native app.
+  # The one check to require in branch protection: green when every job above is. A job named in SKIPPABLE may be
+  # skipped instead, and only when the changes job passed and gave that job's answer as false.
   checks:
     name: checks
     if: always()
@@ -379,5 +384,5 @@ jobs:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SKIPPABLE: macos windows
+          SKIPPABLE: macos:native windows:native rust-macos:desktop
         run: node scripts/ci-changes.mjs verdict

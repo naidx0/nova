@@ -1,25 +1,35 @@
 #!/usr/bin/env node
-// CI only: says whether a pull request touches anything the native app's jobs build or read, so a change that does not
-// (docs, a script, a crate the app never links) skips them; and gives the `checks` job its verdict.
+// CI only: says which of the long jobs a pull request reaches, so a change that reaches none of what a job builds or
+// reads (docs, a script, a crate it never links) skips it; and gives the `checks` job its verdict.
 //
-//   node scripts/ci-changes.mjs native [<base> <head>]   prints native=true|false, and writes it to $GITHUB_OUTPUT
-//   node scripts/ci-changes.mjs verdict                  exit 0 when every job in $NEEDS passed (see `verdict`)
+//   node scripts/ci-changes.mjs reach [<base> <head>]   prints native=true|false and desktop=true|false, and writes
+//                                                       both to $GITHUB_OUTPUT
+//   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
 //
-// Nothing here is a hand-kept list. What the native jobs read is derived from the tree:
-//   - the native workspace's folder (cargo metadata: its workspace root);
-//   - every crate outside it that the workspace links, followed through path dependencies (cargo metadata, no network);
-//     dev-dependencies count for the workspace's own members, whose tests run, and not for the crates below them;
-//   - the manifest of the workspace such a crate belongs to (it inherits from it);
+//   native    the native app's jobs: the whole native workspace
+//   desktop   the root tests that need a desktop, on macOS: one package of the root workspace
+//
+// Nothing here is a hand-kept list. What a job reads is derived from the tree:
+//   - its crates (cargo metadata, no network): the workspace's members or the named package, and every crate they
+//     link, followed through path dependencies. Dev-dependencies count for the crates whose tests run, and not for the
+//     crates below them. A whole workspace also counts everything in its folder;
+//   - the manifest of the workspace each of those crates belongs to (it inherits from it), and the lock file and
+//     nextest settings of the job's own workspace;
 //   - every tracked file or folder outside those that their sources name in a string (a fixture a test opens, an icon a
 //     build script packs, a brand file a test checks), read against the crate, the source file and the repository root;
 //   - the workflows, and every script a workflow names.
-// Any doubt runs the jobs: a failure to derive, a diff that cannot be read, or an event that is not a pull request.
+// Any doubt runs the job: a failure to derive, a diff that cannot be read, or an event that is not a pull request.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const NATIVE_MANIFEST = "native/Cargo.toml";
+/** What each answer is about: a whole workspace, or the named packages of one. The workflow contract test holds the
+ *  jobs to these (the native jobs build the manifest; the desktop job tests the package). */
+export const TARGETS = {
+  native: { manifest: "native/Cargo.toml" },
+  desktop: { manifest: "Cargo.toml", packages: ["seq-shell"] },
+};
 const WORKFLOWS = ".github/workflows";
 
 const run = (cmd, args, cwd) => {
@@ -30,29 +40,37 @@ const run = (cmd, args, cwd) => {
 const slash = (p) => p.split(path.sep).join("/");
 const under = (dir, f) => f === dir || f.startsWith(dir + "/");
 
-/** Repo-relative folders of the native workspace and of every crate it links, and the manifests they inherit from. */
-export function crateClosure(repo, manifest = NATIVE_MANIFEST) {
+/** The crates a target builds, as repo-relative folders. `folder`: the workspace's own folder when the target is a
+ *  whole workspace (all of it counts). `members`: the crates whose tests run. `crates`: every crate linked, outside
+ *  `folder`. `files`: the workspace manifests those crates inherit from, and the target workspace's lock file and
+ *  nextest settings. */
+export function crateClosure(repo, { manifest, packages = null }) {
   const real = fs.realpathSync(repo);
   const rel = (abs) => {
     const r = slash(path.relative(real, fs.realpathSync(abs)));
     if (r.startsWith("..") || path.isAbsolute(r)) throw new Error(`${abs} is outside the repository`);
     return r;
   };
-  const pkgs = new Map(); // crate folder -> { deps: [{ dir, kind }], workspace }
+  const pkgs = new Map(); // crate folder -> { name, deps: [{ dir, kind }], workspace }
   const load = (manifestRel) => {
     const meta = JSON.parse(run("cargo", ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifestRel], real));
     for (const p of meta.packages) {
       pkgs.set(rel(path.dirname(p.manifest_path)), {
+        name: p.name,
         deps: p.dependencies.filter((d) => d.path).map((d) => ({ dir: rel(d.path), kind: d.kind ?? "normal" })),
         workspace: rel(meta.workspace_root),
       });
     }
     return meta;
   };
-  const native = load(manifest);
-  const root = rel(native.workspace_root);
-  const members = new Set(native.packages.map((p) => rel(path.dirname(p.manifest_path))));
-  const seen = new Set(), manifests = new Set();
+  const meta = load(manifest);
+  const workspace = rel(meta.workspace_root);
+  const all = meta.packages.map((p) => rel(path.dirname(p.manifest_path)));
+  const members = new Set(packages ? all.filter((d) => packages.includes(pkgs.get(d).name)) : all);
+  if (packages && members.size !== packages.length) throw new Error(`${manifest} has no package ${packages.filter((n) => ![...members].some((d) => pkgs.get(d).name === n)).join(", ")}`);
+  const folder = packages ? null : workspace;
+  if (folder === "") throw new Error(`${manifest} is the repository's root workspace: name its packages`);
+  const seen = new Set(), files = new Set([path.posix.join(workspace, "Cargo.lock"), path.posix.join(workspace, ".config")]);
   const queue = [...members];
   while (queue.length) {
     const dir = queue.pop();
@@ -61,10 +79,11 @@ export function crateClosure(repo, manifest = NATIVE_MANIFEST) {
     if (!pkgs.has(dir)) load(`${dir}/Cargo.toml`);
     const p = pkgs.get(dir);
     if (!p) throw new Error(`cargo metadata did not describe ${dir}`);
-    if (!under(root, dir)) manifests.add(p.workspace ? `${p.workspace}/Cargo.toml` : "Cargo.toml");
+    files.add(path.posix.join(p.workspace, "Cargo.toml"));
     for (const d of p.deps) if (d.kind !== "dev" || members.has(dir)) queue.push(d.dir);
   }
-  return { root, members: [...members].sort(), crates: [...seen].filter((d) => !under(root, d)).sort(), manifests: [...manifests].map((m) => m.replace(/^\//, "")).sort() };
+  const outside = (f) => folder === null || !under(folder, f);
+  return { folder, members: [...members].sort(), crates: [...seen].filter(outside).sort(), files: [...files].filter(outside).sort() };
 }
 
 /** The string literals of a Rust source, whole-line comments left out. */
@@ -107,34 +126,36 @@ export function namedPaths(repo, tracked, dirs, sources) {
   return [...out].sort();
 }
 
-/** Everything the native jobs build or read, as repo-relative paths: a folder stands for all it holds. */
-export function nativeInputs(repo) {
+/** Everything a target's jobs build or read, as repo-relative paths: a folder stands for all it holds. */
+export function inputs(repo, target) {
   const tracked = new Set(run("git", ["ls-files", "-z"], repo).split("\0").filter(Boolean));
-  const c = crateClosure(repo);
-  const dirs = [c.root, ...c.crates];
-  // The app's own crates: every Rust source (their tests run). A crate below them: what compiles into the app (src and
-  // build.rs). Manifests are cargo metadata's to read. The vendored crates sit inside the native folder already.
+  const c = crateClosure(repo, target);
+  const dirs = [...(c.folder ? [c.folder] : []), ...c.crates];
+  // The crates whose tests run: every Rust source. A crate below them: what compiles into them (src and build.rs).
+  // Manifests are cargo metadata's to read. A workspace's vendored crates sit inside its folder already.
   const rust = (f) => f.endsWith(".rs");
   const sources = new Map();
   for (const m of c.members) sources.set(m, [...tracked].filter((f) => under(m, f) && rust(f)));
-  for (const d of c.crates) sources.set(d, [...tracked].filter((f) => (under(`${d}/src`, f) || f === `${d}/build.rs`) && rust(f)));
+  for (const d of c.crates) if (!sources.has(d)) sources.set(d, [...tracked].filter((f) => (under(`${d}/src`, f) || f === `${d}/build.rs`) && rust(f)));
   const named = namedPaths(repo, tracked, dirs, sources);
   const workflows = [...tracked].filter((f) => under(WORKFLOWS, f));
   const scripts = new Set();
   for (const w of workflows) for (const m of fs.readFileSync(path.join(repo, w), "utf8").matchAll(/\bscripts\/[\w.\/-]+/g)) if (tracked.has(m[0])) scripts.add(m[0]);
-  return { ...c, named, paths: [...new Set([...dirs, ...c.manifests, ...named, WORKFLOWS, ...scripts])].sort() };
+  return { ...c, named, paths: [...new Set([...dirs, ...c.files, ...named, WORKFLOWS, ...scripts])].sort() };
 }
 
-/** The changed files that reach the native jobs. */
+/** The changed files that reach a target's jobs. */
 export function touching(inputs, changed) {
   return changed.filter((f) => inputs.paths.some((p) => under(p, f)));
 }
 
-/** The `checks` verdict over the workflow's `needs` context: every job passed. A job named in `skippable` may be
- *  skipped instead, and only when the changes job itself passed and said the change does not reach the native app. */
+/** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
+ *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
+ *  answer is "false". */
 export function verdict(needs, skippable) {
-  const maySkip = needs.changes?.result === "success" && needs.changes?.outputs?.native === "false";
-  const bad = Object.entries(needs).filter(([job, n]) => n.result !== "success" && !(n.result === "skipped" && maySkip && skippable.includes(job)));
+  const said = needs.changes?.result === "success" ? needs.changes.outputs ?? {} : {};
+  const maySkip = (job) => Object.hasOwn(skippable, job) && said[skippable[job]] === "false";
+  const bad = Object.entries(needs).filter(([job, n]) => n.result !== "success" && !(n.result === "skipped" && maySkip(job)));
   return { ok: Object.keys(needs).length > 0 && bad.length === 0, bad: bad.map(([job, n]) => `${job} ${n.result}`) };
 }
 
@@ -142,27 +163,34 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const [cmd, base, head] = process.argv.slice(2);
   if (cmd === "verdict") {
     const needs = JSON.parse(process.env.NEEDS || "{}");
-    const v = verdict(needs, (process.env.SKIPPABLE || "").split(/\s+/).filter(Boolean));
+    // SKIPPABLE: "<job>:<answer> ..."
+    const skippable = Object.fromEntries((process.env.SKIPPABLE || "").split(/\s+/).filter(Boolean).map((s) => s.split(":")));
+    const v = verdict(needs, skippable);
     for (const [job, n] of Object.entries(needs)) console.log(`${job}: ${n.result}`);
     console.log(v.ok ? "every job passed" : `not green: ${v.bad.join(", ") || "no jobs"}`);
     process.exit(v.ok ? 0 : 1);
   }
-  if (cmd !== "native") {
-    console.error("usage: node scripts/ci-changes.mjs native [<base> <head>] | verdict");
+  if (cmd !== "reach") {
+    console.error("usage: node scripts/ci-changes.mjs reach [<base> <head>] | verdict");
     process.exit(2);
   }
-  let native = true, why = "not a pull request: every job runs";
+  const repo = process.cwd();
+  let changed = null, noDiff = "not a pull request";
   if (base && head) {
-    try {
-      const repo = process.cwd();
-      const changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean);
-      const hit = touching(nativeInputs(repo), changed);
-      native = hit.length > 0;
-      why = native ? `${hit.length} of ${changed.length} changed files reach the native app: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files reaches the native app`;
-    } catch (e) {
-      why = `could not tell (${String(e.message).trim().split("\n")[0]}): every job runs`;
-    }
+    try { changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean); } catch (e) { noDiff = `could not tell (${String(e.message).trim().split("\n")[0]})`; }
   }
-  console.log(`native=${native} (${why})`);
-  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `native=${native}\n`);
+  for (const [name, target] of Object.entries(TARGETS)) {
+    let reached = true, why = `${noDiff}: the job runs`;
+    if (changed) {
+      try {
+        const hit = touching(inputs(repo, target), changed);
+        reached = hit.length > 0;
+        why = reached ? `${hit.length} of ${changed.length} changed files reach it: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files reaches it`;
+      } catch (e) {
+        why = `could not tell (${String(e.message).trim().split("\n")[0]}): the job runs`;
+      }
+    }
+    console.log(`${name}=${reached} (${why})`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${reached}\n`);
+  }
 }

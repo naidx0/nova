@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cvss3Score, severityOf, gate } from "./audit-gate.mjs";
 import { failedSteps, summary } from "./ci-summary.mjs";
+import { TARGETS } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WF = path.join(ROOT, ".github", "workflows");
@@ -174,25 +175,32 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   const others = Object.keys(doc.jobs).filter((j) => j !== "checks");
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), others.sort(), "the one required job waits on every other job");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
-  // A pull request that reaches nothing the native app builds or reads skips the native jobs, and only those: the jobs
-  // that build native/Cargo.toml. The changes job decides (scripts/ci-changes.mjs, from the pull request's own diff), a
-  // push to main runs everything, and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
-  const native = others.filter((j) => /--manifest-path native\/Cargo\.toml/.test(run(j)));
-  assert.deepEqual(native.sort(), ["macos", "windows"]);
+  // A pull request skips a long job when it reaches nothing that job builds or reads, and only these jobs: the ones that
+  // build the native workspace (answer `native`) and the one that tests the desktop package on macOS (answer `desktop`).
+  // The changes job decides (scripts/ci-changes.mjs, from the pull request's own diff), a push to main runs everything,
+  // and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
+  const answer = Object.fromEntries(others.flatMap((j) => {
+    if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, "native"]];
+    if (TARGETS.desktop.packages.some((p) => run(j).includes(`-p ${p} `)) && /macos/.test(runner(j))) return [[j, "desktop"]];
+    return [];
+  }));
+  assert.deepEqual(answer, { "rust-macos": "desktop", macos: "native", windows: "native" });
+  assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
   for (const j of others) {
-    assert.equal(job(j).if, native.includes(j) ? "needs.changes.outputs.native == 'true'" : undefined, `${j}: only the native jobs may be skipped`);
-    if (native.includes(j)) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
+    assert.equal(job(j).if, answer[j] ? `needs.changes.outputs.${answer[j]} == 'true'` : undefined, `${j}: only these jobs may be skipped`);
+    if (answer[j]) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
   }
   assert.match(runner("changes"), /ubuntu/);
-  assert.equal(job("changes").outputs.native, "${{ steps.native.outputs.native }}");
-  const diff = job("changes").steps.find((s) => s.id === "native");
-  assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs native HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs native; fi/, "the merge commit against its first parent, main; any other event runs everything");
+  assert.deepEqual(job("changes").outputs, { native: "${{ steps.reach.outputs.native }}", desktop: "${{ steps.reach.outputs.desktop }}" });
+  assert.deepEqual(Object.keys(job("changes").outputs).sort(), Object.keys(TARGETS).sort(), "an output per answer");
+  const diff = job("changes").steps.find((s) => s.id === "reach");
+  assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs reach HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs reach; fi/, "the merge commit against its first parent, main; any other event runs everything");
   assert.equal(diff.env.EVENT, "${{ github.event_name }}");
   assert.equal(job("changes").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2, "the merge commit and its parents");
   const verdict = job("checks").steps.find((s) => s.run);
   assert.equal(verdict.run.trim(), "node scripts/ci-changes.mjs verdict");
   assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
-  assert.deepEqual(verdict.env.SKIPPABLE.split(" ").sort(), native.sort(), "the verdict may take a skip for exactly the native jobs");
+  assert.deepEqual(Object.fromEntries(verdict.env.SKIPPABLE.split(" ").map((s) => s.split(":"))), answer, "the verdict may take a skip for exactly these jobs, each on its own answer");
   // The app embeds its build commit; one fixed name in CI keeps a new commit from rebuilding the app crate. 12 hex digits,
   // as a checkout's own build embeds (native/app/src/main.rs a_build_from_a_checkout_names_its_commit).
   assert.match(String(doc.env.NOVA_BUILD_COMMIT), /^[0-9a-f]{12}$/);
