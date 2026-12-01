@@ -241,13 +241,11 @@ fn at_lists_people_in_the_app_window(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("peer-chat-mention-menu").is_some(), "the @ list draws in the app");
 }
 
-/// A chat names each agent once, the same way everywhere: a run's header, the "Asked ..." line over a prompt and a
-/// held prompt's card all say "Codex" and "Claude Code", never the raw ids "codex" and "claude" the wire carries.
+/// A chat names each agent once, the same way everywhere: a run's header and a held prompt's card both say "Codex" and "Claude Code", never the raw ids "codex" and "claude" the wire carries.
 #[test]
 fn every_place_a_chat_names_an_agent_uses_its_display_name() {
-    use super::peer::{agent_name, asked_names, call_card_fixture};
+    use super::peer::{agent_name, call_card_fixture};
     let s = call_card_fixture();
-    assert_eq!(asked_names(&s.members), ["Codex", "Claude Code"], "the Asked line");
     assert_eq!(agent_name(&s.members, "codex"), "Codex", "a run's header by its member id");
     assert_eq!(agent_name(&s.members, "claude"), "Claude Code");
     // An agent the roster does not hold yet (a run that streams before the roster lands) still reads by its provider.
@@ -291,4 +289,27 @@ fn the_reply_pane_is_the_post_then_its_replies_then_the_box(cx: &mut TestAppCont
     let gap = boxed.top() - shown.bottom();
     assert!(gap >= gpui::px(0.), "the box never covers the post: {shown:?} {boxed:?}");
     assert!(gap <= gpui::px(80.), "the box follows the post with no dead band: {gap:?} between {shown:?} and {boxed:?}");
+}
+
+/// A person's line that calls an agent carries no "Asked ..." tag: the highlighted mention already says who was asked.
+#[test]
+fn a_prompt_line_carries_no_asked_tag() {
+    assert_eq!(peer::kind_tag("prompt"), "", "the mention says who was asked");
+    assert_eq!(peer::kind_tag("thread"), "Side thread");
+    assert_eq!(peer::kind_tag("approval"), "On an approval");
+}
+
+/// Who called an agent is one quiet word on the run's own header line, beside its name and model, never a line of
+/// its own between the header and the work.
+#[gpui::test]
+fn called_by_sits_on_the_runs_header_line(cx: &mut TestAppContext) {
+    init(cx);
+    peer::stage(peer::call_card_fixture());
+    let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let model = cx.debug_bounds("peer-run-model-0").expect("the run's model on its header");
+    let called = cx.debug_bounds("peer-run-called-0").expect("who called it");
+    assert!(called.center().y > model.top() && called.center().y < model.bottom(), "on the header's line: {called:?} beside {model:?}");
+    assert!(called.left() > model.right(), "after the model: {called:?} {model:?}");
 }

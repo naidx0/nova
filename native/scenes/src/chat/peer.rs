@@ -114,13 +114,10 @@ pub(super) fn mode_icon(mode: &str) -> &'static str {
     })
 }
 
-/// What a message's kind reads as beside its author ("" for plain channel talk).
-pub fn kind_tag(msg: &str, agent_names: &[String]) -> SharedString {
+/// What a message's kind reads as beside its author ("" for plain channel talk, and for a prompt: its highlighted
+/// mention already says who was asked).
+pub fn kind_tag(msg: &str) -> SharedString {
     match msg {
-        "prompt" => {
-            let asked = agent_names.join(", ");
-            if asked.is_empty() { "Asked the agents".into() } else { format!("Asked {asked}").into() }
-        }
         "thread" => "Side thread".into(),
         "approval" => "On an approval".into(),
         _ => "".into(),
@@ -617,10 +614,6 @@ pub fn agent_name(members: &[Member], id: &str) -> String {
     nova_data::sequence_core::providers::registry().provider(id).map_or_else(|| id.to_string(), |p| p.name.clone())
 }
 
-/// The agents a prompt asks, as its "Asked ..." line names them: by display name, as everywhere else in the chat.
-pub fn asked_names(members: &[Member]) -> Vec<String> {
-    members.iter().filter(|m| m.kind == "agent").map(member_name).collect()
-}
 
 /// One roster member as Contacts draws it: who they called, who called them, last call seq.
 #[derive(Clone, Debug, PartialEq)]
@@ -1786,7 +1779,6 @@ impl Render for PeerView {
         if shown.is_empty() {
             list = list.child(label("Nothing in the chat yet.", Role::SECONDARY, t.text3).debug_selector(|| "peer-empty".into()));
         }
-        let agent_names = asked_names(&self.members);
         // A send the host has answered with held/declined/refused marks this machine's own line (the send's
         // entry — held and declined prompts are stored in the chat's log, so their mark rides their line).
         // Sends still flying, or refused ones that store nothing, get a row of their own after the list.
@@ -1904,7 +1896,7 @@ impl Render for PeerView {
                 Entry::Message { from, text, msg, .. } => {
                     let who = self.name_of(from);
                     let member = self.members.iter().find(|m| m.id == *from);
-                    let tag = kind_tag(msg, &agent_names);
+                    let tag = kind_tag(msg);
                     let rid = gpui::ElementId::Name(format!("peer-msg-row-{i}").into());
                     let hs = hover_state(rid.clone(), window, cx);
                     let h = hover_mix(&hs, window, cx);
@@ -2143,13 +2135,14 @@ impl Render for PeerView {
                                             .into_any_element()
                                     }))
                                     .children(owner_chip)
-                                    .child(label(state, Role::META, t.text3)),
+                                    .child(label(state, Role::META, t.text3))
+                                    // Who called it is a quiet word on the header, not a line between it and the work.
+                                    .children(called.map(|who| {
+                                        label(format!("called by {who}"), Role::META, t.text3)
+                                            .debug_selector(move || format!("peer-run-called-{i}"))
+                                            .into_any_element()
+                                    })),
                             )
-                            .children(called.map(|who| {
-                                label(format!("called by {who}"), Role::META, t.text2)
-                                    .debug_selector(move || format!("peer-run-called-{i}"))
-                                    .into_any_element()
-                            }))
                             .children((!steps.is_empty()).then(|| label(steps, Role::META, t.text3).into_any_element()))
                             // A reply that is only a reaction marker lands as a pill on the line it answered (the same
                             // path as a DM's), never as the marker's raw text on the row.
@@ -2954,12 +2947,11 @@ mod tests {
 
     #[test]
     fn a_messages_kind_reads_beside_its_author() {
-        let agents = vec!["Claude".to_string()];
-        assert_eq!(kind_tag("channel", &agents), "");
-        assert_eq!(kind_tag("prompt", &agents), "Asked Claude");
-        assert_eq!(kind_tag("prompt", &[]), "Asked the agents");
-        assert_eq!(kind_tag("thread", &agents), "Side thread");
-        assert_eq!(kind_tag("approval", &agents), "On an approval");
+        // Contract change: a prompt carries no "Asked ..." tag; its highlighted mention says who was asked.
+        assert_eq!(kind_tag("channel"), "");
+        assert_eq!(kind_tag("prompt"), "");
+        assert_eq!(kind_tag("thread"), "Side thread");
+        assert_eq!(kind_tag("approval"), "On an approval");
     }
 
     #[test]
