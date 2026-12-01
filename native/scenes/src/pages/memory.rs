@@ -307,6 +307,15 @@ thread_local! {
     static ACCESS_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Scenes: the page opens on its Requests part.
     static REQUESTS_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Scenes: a request's details open over the Requests part.
+    static REQUEST_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Scenes: the page opens on its Requests part with the sample's change open.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_request() {
+    REQUESTS_STAGE.with(|b| b.set(true));
+    REQUEST_STAGE.with(|b| b.set(true));
 }
 
 /// Scenes: the page opens on its Requests part (the sample's reads and Pilots' writes).
@@ -913,6 +922,9 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
     if REQUESTS_STAGE.with(|b| b.replace(false)) {
         cx.default_global::<Part>().0 = 3;
     }
+    if REQUEST_STAGE.with(|b| b.replace(false)) {
+        window.defer(cx, overview::open_sample_request);
+    }
     let (notes, team) = read(cx);
     // A render has no home; the sample's folder reads from its paths' parent.
     let home_dir = cx.try_global::<nova_data::Data>().map(|d| d.paths.home.clone()).unwrap_or_default();
@@ -928,8 +940,10 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
     });
     let gap = |e: AnyElement| div().mt(u(sp_8)).child(e).into_any_element();
     let mut parts: Vec<AnyElement> = vec![];
-    // The part's own count stands at the end of the switch's row (the tab names the part; no head repeats it).
+    // The part's own count stands at the end of the switch's row (the tab names the part; no head repeats it), after
+    // the part's filters when it has them.
     let mut count: Option<String> = None;
+    let mut tools: Option<AnyElement> = None;
     match part {
         0 => {
             // Read each frame, as the open note's history is: a switch flipped elsewhere shows at once.
@@ -954,8 +968,8 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
             parts.push(gap(graph_section(&all, team.as_ref(), window, cx).into_any_element()));
         }
         _ => {
-            let (n, list) = overview::requests_part(cx);
-            count = Some(n);
+            let (n, filters, list) = overview::requests_part(cx);
+            (count, tools) = (Some(n), filters);
             parts.push(gap(list.into_any_element()));
         }
     }
@@ -966,7 +980,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
         .justify_between()
         .gap(u(sp_4))
         .child(switch)
-        .children(count.map(|c| meta(c, cx).debug_selector(|| "memory-part-count".into())));
+        .child(div().flex().items_center().gap(u(sp_6)).children(tools).children(count.map(|c| meta(c, cx).debug_selector(|| "memory-part-count".into()))));
     parts.insert(0, head.into_any_element());
     let body = home::ui::column("memory-page", home::COLUMN, home::TOP, parts).into_any_element();
     Page { title: HeaderTitle::Custom(home::view_switch(MEMORY_VIEW)), right: None, body }

@@ -2822,6 +2822,19 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // A request's details: a change, with what it replaced and the note it wrote.
+    Scene {
+        id: "613q",
+        name: "settings-memory-request-details",
+        route: || {
+            crate::pages::memory::stage_request();
+            nova_shell::sidebar::memory()
+        },
+        width: WINDOW_W,
+        height: 964.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // The last dream's notes open under its line, as See notes leaves them, with Undo.
     Scene {
         id: "613b",
