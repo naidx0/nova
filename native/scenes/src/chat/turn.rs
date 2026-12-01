@@ -2336,6 +2336,7 @@ mod tests {
         wait(cx, &view, |v| v.turn.is_idle());
         let said = api.store.lock().unwrap().messages(id, 0, 100).unwrap().into_iter().map(|m| m.body).collect::<Vec<_>>().join("\n");
         assert!(said.contains("codex_home="), "the next run is on Codex: {said}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Runs the foreground until `done` holds (the fake CLI answers on its own process), at most 60 s.
