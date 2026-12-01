@@ -9,6 +9,7 @@
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build and tests (Windows)
 #   secrets    the secret scan (gitleaks)
+# Only main saves a cache; a pull request restores main's. caches.yml keeps main to one target dir per family.
 # Fake binaries only (tests/fixtures): no real CLI, account or network in tests. Actions are pinned to a commit.
 name: ci
 
@@ -20,9 +21,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces. A run of main is never cut short: it is the one that saves the
+# cached targets every pull request builds from, and merges that land close together cancelled each one before it could.
+# While one runs, the newest push waits and the pushes between are dropped.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # No debuginfo in CI: it is most of the link time and of the cache's size, and no test reads it. Incremental builds are
 # for a desk, not a fresh runner.
@@ -83,6 +87,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -126,6 +131,7 @@ jobs:
         with:
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
       # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
@@ -138,7 +144,6 @@ jobs:
             rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
             rust-${{ runner.os }}-
       - name: date the unchanged sources back
-        id: dates
         run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
@@ -151,12 +156,12 @@ jobs:
       # A process per test, and .config/nextest.toml's tests that take the whole runner.
       - name: cargo test
         run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3 -E "not ($MACOS_TESTS)"
-      # main keeps its cache current. A PR saves one only when the target it restored was none or unfinished (no stamp), and
-      # only after its own build passed: a PR is served its own cache before main's, so a half-built one saved by a
-      # cancelled first run would otherwise slow every later run of that PR.
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
       # All three parts build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
+        if: always() && matrix.part == 1 && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -175,6 +180,7 @@ jobs:
         with:
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The target dir as in the jobs above; this one builds seq-shell only.
       - name: restore the target dir
         id: target
@@ -186,7 +192,6 @@ jobs:
             rust-macos-${{ hashFiles('Cargo.lock') }}-
             rust-macos-
       - name: date the unchanged sources back
-        id: dates
         run: node scripts/ci-mtimes.mjs restore target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
@@ -198,8 +203,9 @@ jobs:
           node scripts/ci-mtimes.mjs stamp target
       - name: cargo test
         run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
+      # Only main saves, as above.
       - name: save the target dir
-        if: always() && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -210,7 +216,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -219,6 +225,7 @@ jobs:
           workspaces: native -> target
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
       # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
@@ -231,7 +238,6 @@ jobs:
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
       - name: date the unchanged sources back
-        id: dates
         run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
         with:
@@ -261,11 +267,11 @@ jobs:
       # A process per test (native/.config/nextest.toml): the motion tests read one clock.
       - name: tests (no GPU)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
-      # main keeps its cache current. A PR saves one only when the target it restored was none or unfinished (no stamp), and
-      # only after its own build passed: a PR is served its own cache before main's, so a half-built one saved by a
-      # cancelled first run would otherwise slow every later run of that PR.
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
       - name: save the target dir
-        if: always() && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: native/target
@@ -276,7 +282,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
     strategy:
       fail-fast: false
@@ -296,6 +302,7 @@ jobs:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
       # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
@@ -308,7 +315,6 @@ jobs:
             native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
             native-${{ runner.os }}-
       - name: date the unchanged sources back
-        id: dates
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: node scripts/ci-mtimes.mjs restore native/target
       - uses: taiki-e/install-action@0e09747a63ae497bf945b3dcaf38fef0050d0109 # v2.62.0
@@ -342,12 +348,12 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
-      # main keeps its cache current. A PR saves one only when the target it restored was none or unfinished (no stamp), and
-      # only after its own build passed: a PR is served its own cache before main's, so a half-built one saved by a
-      # cancelled first run would otherwise slow every later run of that PR.
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
       # Both halves build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))
+        if: always() && matrix.part == 1 && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target

@@ -85,9 +85,18 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
   }
 });
 
-test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand", () => {
+test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, and caches.yml, which tidies main's caches", () => {
   // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
-  assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml"]);
+  assert.deepEqual([...PUB.keys()].sort(), ["caches.yml", "ci.yml", "release.yml"]);
+  // caches.yml tidies main's caches after each CI run of main: the one job that may write, and only to the caches. It
+  // runs from the default branch after the run, never on a pull request's code.
+  const caches = loadPublic("caches.yml");
+  assert.deepEqual(caches.on, { workflow_run: { workflows: [loadPublic("ci.yml").name], types: ["completed"] } });
+  assert.deepEqual(caches.permissions, {});
+  assert.deepEqual(caches.jobs.prune.permissions, { actions: "write", contents: "read" });
+  assert.equal(caches.jobs.prune.if, "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'");
+  assert.deepEqual(caches.jobs.prune.steps.filter((s) => s.run).map((s) => s.run), ["node scripts/ci-caches.mjs prune"]);
+  assert.deepEqual(caches.jobs.prune.steps.find((s) => s.uses).with, { "sparse-checkout": "scripts/ci-caches.mjs", "sparse-checkout-cone-mode": false, "persist-credentials": false });
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
 });
 
@@ -97,7 +106,9 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
   assert.deepEqual(doc.on.push.branches, ["main"]);
   assert.deepEqual(doc.permissions, { contents: "read" });
-  assert.equal(doc.concurrency["cancel-in-progress"], true, "a new push cancels the run it replaces");
+  // A new push cancels the pull request run it replaces. A run of main finishes: it saves the cached targets, and a
+  // merge landing during it would otherwise leave every pull request without one.
+  assert.equal(doc.concurrency["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}");
   assert.match(doc.concurrency.group, /github\.ref/);
   const job = (j) => doc.jobs[j] ?? assert.fail(`no ${j} job`);
   const run = (j) => job(j).steps.map((s) => s.run ?? "").join("\n");
@@ -139,27 +150,30 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
   assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
   assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
-  // The Rust and native jobs build from main's cached target, which main has saved: every job stops at 15 minutes. The
-  // Windows halves measure 12 to 14.5 minutes on a change to the core crate, too close to 15 to stop there without
-  // failing good runs, so they stop at 20 until they are quicker. A run with no cache (a new toolchain) builds for
-  // longer than that: it is stopped, main saves what it built, and the next run carries on from it.
-  const slow = { windows: 20 };
+  // Every job stops at 15 minutes, but the native ones: with no cached target they build for 19 minutes on macOS and 20
+  // on Windows before 7 of tests, and a job cut off there fails the pull request for a cache it could not have. They
+  // keep 35 until a pull request has been seen to restore main's target; then they go to 15.
+  const slow = { macos: 35, windows: 35 };
   for (const [j, d] of Object.entries(doc.jobs)) {
     assert.ok(Number(d["timeout-minutes"]) <= (slow[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${slow[j] ?? 15}`);
     for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
   }
-  // The cached target dirs. main saves every run's, also a build that timed out, so the next run carries on from it. A pull
-  // request is served its own cache before main's, so it saves one only when what it restored was no finished build
-  // (ci-mtimes restore: dated is not true) and its own build passed: a half-built target saved by a cancelled first run
-  // would otherwise be all that pull request ever restores.
+  // The cached target dirs. Only main saves one, and only after its build finished; a pull request restores main's and
+  // never saves. The repository's caches are capped at 10 GB: with a gigabyte saved per pull request GitHub evicted
+  // main's newest macOS target, and every pull request built cold (19 minutes) until its job was cut off.
   for (const j of ["rust", "rust-macos", "macos", "windows"]) {
     const st = job(j).steps;
-    assert.equal(st.find((s) => /ci-mtimes\.mjs restore/.test(s.run ?? "")).id, "dates", `${j}: the restore step's answer`);
     const build = st.find((s) => /--no-run/.test(s.run ?? ""));
     assert.equal(build.id, "build");
     assert.match(build.run, /--no-run\n.*ci-mtimes\.mjs stamp/s, `${j}: the stamp is written after the build, in the same step`);
     const first = job(j).strategy ? "matrix.part == 1 && " : "";
-    assert.equal(st.find((s) => /actions\/cache\/save@/.test(s.uses ?? "")).if, `always() && ${first}(github.ref == 'refs/heads/main' || (steps.build.outcome == 'success' && steps.dates.outputs.dated != 'true'))`, `${j}: when the target is saved`);
+    assert.equal(st.find((s) => /actions\/cache\/save@/.test(s.uses ?? "")).if, `always() && ${first}github.ref == 'refs/heads/main' && steps.build.outcome == 'success'`, `${j}: when the target is saved`);
+  }
+  // No step of a pull request's run saves any cache: the registry caches rust-cache keeps are main's to save too.
+  for (const [j, st] of Object.entries(doc.jobs).flatMap(([j, d]) => d.steps.map((st) => [j, st]))) {
+    if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only`);
+    if (/actions\/cache@/.test(st.uses ?? "")) assert.fail(`${j}: actions/cache saves on every ref; use cache/restore and a main-only cache/save`);
+    if (/actions\/cache\/save@/.test(st.uses ?? "")) assert.match(st.if, /github\.ref == 'refs\/heads\/main'/, `${j}: only main saves`);
   }
   // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
   // other step counts, so a red there turns `checks` red.
