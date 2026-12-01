@@ -85,15 +85,13 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
 });
 
 test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand", () => {
-  // Changed contract. Max, Dec 1 2026: "We don't need nightly CI in codeforge... the only CI really matters is Nova... let's
-  // just clean it up... clean, green, looks good." The nightly suite, the Linux gate and the bundle run stay private.
+  // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
   assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml"]);
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
 });
 
 test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows and the secret scan; `checks` needs them all", () => {
-  // Max, Dec 1 2026: "make sure we're checking for the right things". The product ships on macOS and Windows, so a break on
-  // either shows on the pull request.
+  // The product ships on macOS and Windows, so a break on either shows on the pull request.
   const doc = loadPublic("ci.yml");
   assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
   assert.deepEqual(doc.on.push.branches, ["main"]);
@@ -107,9 +105,9 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(run("lint"), /cargo clippy --workspace --all-targets --locked -- -D warnings/);
   assert.match(run("lint"), /libdbus-1-dev/, "the keyring's dbus headers, or clippy cannot build on Linux");
   assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
-  // Changed contract. Max, Dec 1 2026: "making sure our checks are five, seven minutes max... especially for people who want
-  // to also contribute". The account runs 5 macOS jobs at once and 20 Linux ones, and pull requests queued for macOS: the root
-  // workspace's tests run on Linux, split over runners; macOS runs only the app, which ships there.
+  // A typical pull request's checks finish in 7 minutes, a contributor's included. The account runs 5 macOS jobs at once and
+  // 20 Linux ones, and pull requests queued for macOS: the root workspace's tests run on Linux, split over runners; macOS
+  // runs only the app, which ships there.
   assert.match(runner("rust"), /ubuntu/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
   assert.match(run("rust"), /--partition count:\$\{\{ matrix\.part \}\}\//, "the root tests split over runners");
   assert.ok(!job("macos").strategy, "the macOS app is one job: macOS runners are the scarce ones");
@@ -135,8 +133,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     assert.ok(motion >= 0 && motion < tests, `${j}: motion back on before the native tests`);
   }
   assert.match(run("macos"), /bundle_macos_test\.py/, "the bundle layout");
-  // Changed contract. Max, Dec 1 2026: "i dont think checks on github ci should be more than 15 mnins". Every job stops at 15
-  // minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
+  // Every job stops at 15 minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
   // build in the cache, so the next run does not start cold.
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
   assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
