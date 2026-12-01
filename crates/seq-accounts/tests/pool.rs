@@ -324,3 +324,15 @@ fn a_provider_endpoint_carries_its_name_listed_model_and_wire_api_into_the_spawn
         ["--model".to_string(), "claude-corp-1".to_string()]
     );
 }
+
+/// Windows CI (Dec 1): a signed-in CLI whose own status took longer than the read's cap (a cold start: the runner's took
+/// 3.8 s at rest) read as signed out where it keeps no login file.
+#[test]
+fn a_slow_status_still_reads_signed_in() {
+    let (s, _d) = open("slow-status");
+    let a = s.add("claude", "Work", None, false).unwrap();
+    std::fs::write(a.home.join(".signed-in"), "").unwrap();
+    std::fs::write(a.home.join(".fake-status-ms"), "6000").unwrap();
+    let st = s.status(&a.id, Some(&fake("fake-claude"))).unwrap();
+    assert_eq!(st.state, SignInState::SignedIn, "{st:?}");
+}

@@ -192,6 +192,9 @@ fn on_the_persons_board_close_and_delete_go_through_the_store(cx: &mut TestAppCo
 /// Pilot with the board's snapshot and shows its answer in a card above the box, and files no goal; a goal still files.
 #[gpui::test]
 fn a_question_in_the_prompt_box_shows_the_answer_card_and_files_no_goal(cx: &mut TestAppContext) {
+    // The ask runs on seq-shell's tokio workers (ask.rs), whose answer wakes this test's task: a loaded run (the Windows
+    // runner) panicked "Detected activity on thread tokio-rt-worker" without this.
+    cx.executor().allow_parking();
     use std::sync::{Arc, Mutex};
     let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
     let log = seen.clone();

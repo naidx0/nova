@@ -856,7 +856,7 @@ mod tests {
         click(&mut vcx, Box::leak(format!("describe-colour-{c}:off").into_boxed_str()));
         click(&mut vcx, "describe-mode-auto:off");
         click(&mut vcx, "describe-pilot-name");
-        vcx.simulate_keystrokes("cmd-a");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
         vcx.simulate_input("Marlow");
         let d = drafted_now(&mut vcx).unwrap();
         assert_eq!((d.mark, d.colour, d.permission.as_str()), (2, c, "act_then_tell"), "the picks are the draft's");
@@ -874,7 +874,7 @@ mod tests {
         let mut vcx = open(Some(true), "pilots/new", cx);
         assert!(vcx.debug_bounds("describe-create:on").is_some(), "control: live with the name it arrives with");
         click(&mut vcx, "describe-pilot-name");
-        vcx.simulate_keystrokes("cmd-a backspace space space");
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace space space" } else { "ctrl-a backspace space space" });
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("describe-create:off").is_some(), "Create waits for a name");
