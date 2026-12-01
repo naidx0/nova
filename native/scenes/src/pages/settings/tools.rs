@@ -1961,6 +1961,29 @@ mod tests {
         assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::Route::SettingsPage("account".into()), "Profile, where Nova signs in to GitHub");
     }
 
+    /// Review of #13: Connect on a signed-out GitHub lands on Profile with GitHub's Sign in drawn, and the Settings list
+    /// marks Profile, not Tools.
+    #[gpui::test]
+    fn connect_lands_on_profile_with_sign_in_and_profile_marked(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
+        cx.update(|_, cx| super::set_sample("github", nova_data::seq_shell::connectors::ToolState::Available, cx));
+        cx.update(|_, cx| super::super::github::set_sample_signed_in(false, cx));
+        cx.run_until_parked();
+        let tools_mark = cx.debug_bounds("settings-nav-selected").expect("Tools marked");
+        let connect = cx.debug_bounds("connector-connect-github").expect("Connect");
+        cx.simulate_click(connect.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("profile-github-sign-in").is_some(), "GitHub's Sign in is drawn");
+        let mark = cx.debug_bounds("settings-nav-selected").expect("a page marked");
+        assert!(mark.top() < tools_mark.top(), "Profile (above Tools) is marked: {mark:?} vs {tools_mark:?}");
+        nova_kit::motion::run_out();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let glide = cx.debug_bounds("settings-nav-glide").expect("the marked fill");
+        assert!((glide.top() - mark.top()).abs() < gpui::px(1.), "the fill sits on Profile: {glide:?} vs {mark:?}");
+    }
+
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
