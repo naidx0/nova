@@ -343,3 +343,38 @@ fn a_mention_chip_shows_the_display_name() {
     assert_eq!(peer::mention_shown(&s.members, "Bo"), "Bo");
     assert_eq!(peer::mention_shown(&s.members, "someone"), "someone");
 }
+
+/// A reply thread with replies fills the pane under its post: its first reply is drawn whole under the post's rule
+/// and the box sits at the pane's foot, never pulled up into a short band that clips the replies.
+#[gpui::test]
+fn a_reply_thread_with_replies_fills_the_pane(cx: &mut TestAppContext) {
+    use super::data::{self, ChatSource, Item, Who};
+    use super::view::ThreadView;
+    use nova_kit::icons::Mark;
+    init(cx);
+    let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(nova_kit::units::WINDOW_H)));
+    view.update(cx, |v, _| v.set_items(vec![Item::message(Who::Pilot(Mark::Lead), "5:48 PM", vec![data::t("The plan is up.")])]));
+    let frames = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    frames(cx);
+    cx.update(|w, cx| view.update(cx, |v, cx| v.open_thread_panel(0, None, w, cx)));
+    frames(cx);
+    let child = view.read_with(cx, |v, _| v.reply_panel.as_ref().unwrap().view.clone());
+    let replies: Vec<Item> = (0..3).map(|n| Item::message(Who::Pilot(Mark::Lead), "5:50 PM", vec![data::t(&format!("Reply {n}."))])).collect();
+    child.update(cx, |v, _| v.set_items(replies));
+    frames(cx);
+    let panel = cx.debug_bounds("thread-panel").expect("the pane");
+    let boxed = cx.debug_bounds("composer-reply:site-launch/0-box").expect("the reply box");
+    assert!(panel.bottom() - boxed.bottom() < gpui::px(60.), "the box sits at the pane's foot: {boxed:?} in {panel:?}");
+    let area = cx.debug_bounds("thread-panel-replies").expect("the replies");
+    assert!(area.size.height > panel.size.height / 2., "the replies fill what the post leaves: {area:?} in {panel:?}");
+}

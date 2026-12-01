@@ -335,21 +335,22 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
                 .border_color(t.hairline)
                 .child(parent),
         )
-        // The replies, then the box, follow the post; what the pane has left stays under the box, never between the
-        // post and it. A thread with replies keeps them room under a tall post; a fresh one is only its box.
+        // The replies, then the box, follow the post. A thread with replies fills the pane (the replies scroll in it,
+        // at least 240 px under a tall post); a fresh one is only its box, with what is left under the box, never
+        // between the post and it.
         .child({
             let replied = !panel.view.read(cx).model.items.is_empty();
             // The thread's view lays its box out from its own foot, so a fresh thread is given the box's band.
             let band = panel.view.update(cx, |v, cx| v.stack_height(cx)) + ThreadView::stack_gap();
             div()
-                .when(replied, |d| d.flex_initial().min_h(u(REPLIES_MIN)))
+                .when(replied, |d| d.flex_1().min_h(u(REPLIES_MIN)))
                 .when(!replied, |d| d.flex_none().h(u(band + sp_6)))
                 .flex()
                 .flex_col()
                 .pt(u(sp_6))
                 .child(div().debug_selector(|| "thread-panel-replies".into()).flex_1().min_h_0().relative().child(panel.view.clone()))
         })
-        .child(div().flex_1())
+        .when(panel.view.read(cx).model.items.is_empty(), |d| d.child(div().flex_1()))
         .into_any_element();
     Some(super::side::Pane { head, body })
 }
