@@ -430,6 +430,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/measure-footprint.ps1` | measures the Windows release: binary sizes and idle and in-chat working sets |
 | `scripts/measure-relay.ps1` | measures seq-relay memory: idle, two clients, after forwarding frames |
 | `scripts/net-proof.sh` | proves the peer loop between two IP networks over iroh with relays off (Linux, root) |
+| `scripts/pr-shape.mjs` | CI only (pr.yml): a pull request's title is `type(scope): what changes` and its body has the template's sections in order, filled in, with no attribution footer |
 | `scripts/pr-shots.mjs` | CI only: a pull request's screenshots. Reads the `shots` block of its body, renders each scene and real-app script at the base and the head, light and dark, and (from the workflow that never runs the pull request's code) stores the PNGs at refs/shots/pr-<n> and keeps the one comment; checks that a scene's tiles agree (`seam`) |
 | `scripts/precheck.mjs` | checks new units have documented purposes before commit |
 | `scripts/prune-targets.mjs` | deletes cargo target dirs nobody needs (dry run by default) |
