@@ -324,7 +324,17 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     vcx.executor().advance_clock(std::time::Duration::from_millis(600));
     settle(vcx);
     assert!(at(vcx, "obs-card").is_none() && at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: the card is put away, and no tooltip stands");
-    let mark = b(vcx, "obs-rail-computer");
+    // The rail slides in: measure its mark once it stands still, or the hover can land where it was a frame ago.
+    let mut mark = b(vcx, "obs-rail-computer");
+    for _ in 0..20 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+        settle(vcx);
+        let now = b(vcx, "obs-rail-computer");
+        if now == mark {
+            break;
+        }
+        mark = now;
+    }
     assert!(at(vcx, "obs-rail-branch").is_none(), "no branch mark for a folder with no branch");
     vcx.simulate_mouse_move(mark.center(), None, Modifiers::none());
     vcx.executor().advance_clock(std::time::Duration::from_millis(600));
