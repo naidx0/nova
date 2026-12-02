@@ -2521,7 +2521,6 @@ Service with the same attributes); the profile keeps their names.
 | `connector_set` | `{ id, who, on? }`: `who` `agents` (every agent), an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
-| `agent_tools` | `{ agent }` (an agent id) | `[AgentServer]`: what that agent's own runs get on this computer |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
 | `connectors_import` | `{ source, names, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents`, its tools counted after |
 
@@ -2549,7 +2548,7 @@ is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` 
 failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
 CLI reports as connected still reads `connected`.
 
-**What one agent gets** (`agent_tools`). One `AgentServer` per server in that agent's run config, Nova's own first:
+**What one agent gets** (`connectors::agent_servers`; the app command comes with the page that draws it). One `AgentServer` per server in that agent's run config, Nova's own first:
 `{ "server": "seqc_github", "name": "GitHub", "from": "connector", "connector": "c-github", "answer": "ok", "tools":
 ["create_issue"], "tool_count": 26, "checked_at": 1792600000000, "error": "..." }`. `from` is `nova` (the `seq` server,
 with its tool count and no list), `connector` (each connector switched on for the agent; a teammate's own switch and

@@ -955,17 +955,6 @@ impl Api {
         n
     }
 
-    /// [`Api::tools_probe`] awaited, with `headers` and `renew` as [`count_in`] takes them; how many were asked.
-    #[cfg(test)]
-    pub(crate) async fn probe_stale<H, G, Gut>(&self, headers: H, renew: G) -> usize
-    where
-        H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
-        G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
-        Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
-    {
-        self.ask(self.take_stale(false), headers, renew).await
-    }
-
     /// The stale connectors no probe is asking now, taken for this one; `here_only` keeps [`on_this_machine`]'s.
     fn take_stale(&self, here_only: bool) -> Asking {
         let all = lock(&self.store).connectors().unwrap_or_default();
@@ -990,15 +979,6 @@ impl Api {
             let _ = count_in(self, id, &headers, &renew).await;
         }
         asking.0.len()
-    }
-
-    /// What `agent`'s own runs get on this computer, server by server ([`agent_servers`]). A plain read of the stored
-    /// rows and of what the agents' own CLIs reported: it starts nothing and asks no server, so it answers for this
-    /// one computer wherever it is asked from.
-    pub fn agent_tools(&self, agent: String) -> R<Vec<AgentServer>> {
-        let all = self.store.lock().unwrap().connectors().map_err(e)?;
-        let brought = self.brought(env_var(THROUGH_CLAUDE).is_some());
-        agent_servers(&all, &Vault, &brought, &agent)
     }
 
     /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
@@ -2973,6 +2953,16 @@ mod sign_in_tests {
     use std::io::{Read, Write};
 
     const URL: &str = "https://mcp.example.test/mcp";
+
+    /// [`Api::tools_probe`] awaited, with `headers` and `renew` as [`count_in`] takes them; how many were asked.
+    async fn probe_stale<H, G, Gut>(app: &Api, headers: H, renew: G) -> usize
+    where
+        H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
+        G: Fn(Arc<Mutex<Store>>, Connector, Challenge) -> Gut,
+        Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    {
+        app.ask(app.take_stale(false), headers, renew).await
+    }
     const AUTH: &str = "https://auth.example.test";
 
     /// The credential store as `connectors::Secrets`, for add and Remove.
@@ -3995,19 +3985,19 @@ mod sign_in_tests {
         assert_eq!(states(), (ToolState::Connected, ToolState::Connected));
         let headers = |c: &Connector| header_secrets(&v, c);
         let no_renew = |_: Arc<Mutex<Store>>, _: Connector, _: Challenge| async { None };
-        let asked = app.probe_stale(headers, no_renew).await;
+        let asked = probe_stale(&app, headers, no_renew).await;
         assert_eq!(asked, 2, "neither row was ever asked");
         assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
         assert_eq!(stored(&live).tools, ["search"]);
         assert!(stored(&live).last_error.is_none());
         assert!(stored(&ended).last_error.is_some());
         // Negative control: an answer just given stands, so nothing is asked twice.
-        assert_eq!(app.probe_stale(headers, no_renew).await, 0);
+        assert_eq!(probe_stale(&app, headers, no_renew).await, 0);
         // An old answer is asked for again, and only that row's.
         let mut old = stored(&live);
         old.checked_at = Some(0);
         lock(&app.store).put_connector(&old).unwrap();
-        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(probe_stale(&app, headers, no_renew).await, 1);
         assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
         forget_401(&ended.id);
     }
@@ -4135,7 +4125,7 @@ mod sign_in_tests {
         // Not set up: offered.
         assert_eq!(row("notion"), (ToolState::Available, None));
         // Up: the probe lists its tools.
-        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(probe_stale(&app, headers, no_renew).await, 1);
         assert_eq!(row("linear"), (ToolState::Connected, None));
         let count = lock(&app.store)
             .connector(&c.id)
@@ -4154,7 +4144,7 @@ mod sign_in_tests {
             .unwrap();
         drop(server);
         stale();
-        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(probe_stale(&app, headers, no_renew).await, 1);
         let (state, why) = row("linear");
         assert_eq!(state, ToolState::Broken, "{why:?}");
         let why = why.expect("a broken row says why");
@@ -4163,7 +4153,7 @@ mod sign_in_tests {
         // Up again at the same address: the next probe brings it back.
         let _again = FakeHttp::start(port);
         stale();
-        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(probe_stale(&app, headers, no_renew).await, 1);
         assert_eq!(row("linear"), (ToolState::Connected, None));
     }
 
