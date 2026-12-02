@@ -42,20 +42,23 @@ is, and each runs the command beside it:
 
 | Job | Runs on | Command |
 |---|---|---|
-| changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the native app, and the desktop tests |
+| changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the native app, its macOS-only code, and the desktop tests |
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter |
+| linux | Linux | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` with no display, leaving out the tests the workflow's `LINUX_SKIP` names, each with its reason |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows, in two parts | the same native build and tests |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
 
-The two native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
+The native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
 that is the `native/` folder, the crates it links, the files its sources name (icons, fixtures, the brand book) and the
-workflows. In the same way a pull request that changes nothing `seq-shell` builds or reads (a change to the app alone)
-skips `rust-macos`. `scripts/ci-changes.mjs` derives both lists from the tree, and `checks` still has to be green. A
-push to `main` runs every job.
+workflows. macOS runners are the scarce ones, so the two macOS jobs run only for a change to macOS-only code: a source
+that names a macOS cfg (`target_os = "macos"`) or a module declared under one, a manifest, lock file, build script,
+workflow or vendored crate, or for `rust-macos` the modules its `MACOS_TESTS` filter runs. Linux and Windows build and
+test everything else. `scripts/ci-changes.mjs` derives these lists from the tree, and `checks` still has to be green. A
+push to `main` runs every job, macOS included, so main's run catches what only macOS can.
 
 Run the lines that cover your change before you push; `cargo install cargo-nextest` once if you have not. While you
 work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test
