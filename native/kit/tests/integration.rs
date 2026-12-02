@@ -125,6 +125,7 @@ fn every_test_file_is_registered() {
         "state_icon.rs",
         "toast_exit_slot.rs",
         "ui_pass_atoms.rs",
+        "yes_no.rs",
     ]
     .into_iter()
     .collect();
