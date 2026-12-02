@@ -133,7 +133,7 @@ fn draft_card(store: &Entity<Store>, cx: &mut App) -> Div {
         .child(form_row("Do", None, div().max_w(u(520.)).overflow_hidden().child(nova_kit::typeface::styled(Role::BODY, t.text2).child(nova_kit::selectable::selectable("auto-draft:prompt", gpui::StyledText::new(card_data.prompt.clone())))), false, cx))
         .child(form_row("Where", None, where_, false, cx))
         .child(form_row("Post to", None, label(nova_kit::typeface::channel_name(&card_data.post_to), Role::SECONDARY, t.text2), false, cx))
-        // Review 14: the card's decision row splits its width between the two, 8 apart.
+        // The card's decision row splits its width between the two, 8 apart.
         .child(
             div()
                 .h(u(DRAFT_LAST_ROW_H))

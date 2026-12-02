@@ -54,7 +54,7 @@ pub fn body(window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(label(text, Role::SECONDARY, t.text2).debug_selector(move || format!("home-suggestion-text-{i}"))),
         );
     }
-    // The start block is New's own (owner, Nov 19 review 5: Home and New "should be at least the same"): Home adds
+    // The start block is New's own (Home and New are the same): Home adds
     // its suggestions under it.
     let block = view.clone().update(cx, |v, cx| crate::chat::start_block(v, view.clone(), ("home-start", "home-composer"), Some(pills.into_any_element()), window, cx));
     // Needs you sits under the start box while something waits (docs/sidebar-clean-plan.md slice 1: Mission Control
@@ -201,7 +201,7 @@ mod tests {
         let (deck, later) = (at(vcx, "home-deck".into()).expect("the deck"), at(vcx, "home-deck-later".into()).expect("Later"));
         let pad = nova_kit::units::u(super::super::ui::PAD);
         assert!((f32::from(deck.right() - pad - later.right())).abs() <= 1., "Later sits at the far right: {later:?} in {deck:?}");
-        // Max's amendment: the cards behind show as edges, two at most, and the card wears its status in our tokens.
+        // The cards behind show as edges, two at most, and the card wears its status in our tokens.
         let behind = (1..=2).filter(|k| at(vcx, format!("home-deck-edge-{k}")).is_some()).count();
         assert_eq!(behind, (ids.len() - 1).min(2), "the cards behind show as edges");
         let edge = at(vcx, "home-deck-edge-1".into()).expect("the first edge");
@@ -215,7 +215,7 @@ mod tests {
             let later = at(vcx, "home-deck-later".into()).expect("Later");
             vcx.simulate_click(later.center(), gpui::Modifiers::none());
             vcx.run_until_parked();
-            // The decided card swipes off (Max: "a nice, like, swiping animation as soon as you do get rid of them"); the
+            // The decided card swipes off; the
             // next card is the deck's once it has come up, and the one leaving takes a click until then.
             nova_kit::motion::run_out();
             vcx.update(|w, cx| {
@@ -263,8 +263,8 @@ mod tests {
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1100.)));
         vcx.run_until_parked();
-        // Contract change: the head no longer says what today spent. Max: "stuff like cost I don't care about... it's
-        // just not relevant for me nor for the users".
+        // Contract change: the head no longer says what today spent: cost is not
+        // relevant to the person.
         assert!(vcx.debug_bounds("home-deck-spent").is_none(), "the head shows no spend");
         let waiting = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| super::super::state(cx).waiting.iter().map(|w| (w.id.to_string(), w.actions.iter().map(|a| (a.id.to_string(), a.primary)).collect::<Vec<_>>())).collect::<Vec<_>>());
         let shown = |vcx: &mut gpui::VisualTestContext, id: &str| vcx.debug_bounds(Box::leak(format!("home-deck-ask-{id}").into_boxed_str())).is_some();
@@ -300,7 +300,7 @@ mod tests {
         }
     }
 
-    /// Max's amendment: the Autonomy switch at the Needs you head's right reads on only on "Full access"; off sets
+    /// The Autonomy switch at the Needs you head's right reads on only on "Full access"; off sets
     /// "Ask first" (Read only shows as off and the switch never sets it); spending and installs ask either way.
     #[gpui::test]
     fn the_autonomy_switch_sets_every_pilots_default_and_keeps_spend_and_install_asking(cx: &mut TestAppContext) {
@@ -344,8 +344,7 @@ mod tests {
         assert!(vcx.debug_bounds("home-deck-spent").is_none(), "no spend at 720 either");
     }
 
-    /// Max (walk r6): "this autonomty tag on stuff that needs you signals wahat? that it doesnt ask again in the future or
-    /// what are we doing with that". The switch says what it does: "Pilots decide", and on hover that Pilots answer their
+    /// An Autonomy tag on Needs you did not say what it meant. The switch says what it does: "Pilots decide", and on hover that Pilots answer their
     /// own approvals while spending and installs still ask. On with nothing waiting, Home says what still asks; off, it
     /// says nothing.
     #[test]
@@ -454,7 +453,7 @@ mod tests {
         }
     }
 
-    /// Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users". Home at its widest
+    /// Cost is not relevant to the person. Home at its widest
     /// draws no cost, though the sample spent today: no spend in the deck's head, no USD or $ anywhere on the page.
     /// Control: the same recorder reads the head's switch beside the page.
     #[test]
@@ -477,7 +476,7 @@ mod tests {
         assert!(cost.is_empty(), "no cost anywhere on Home: {cost:?}");
     }
 
-    /// Max: "a nice, like, swiping animation as soon as you do get rid of them and get them out the way". Approve sends
+    /// A decided card swipes out of the way. Approve sends
     /// the card off to the right whole, on its own card that covers the deck under it, while the next card comes up from
     /// the stack, a little in at each side and below its place; the approved card is gone at 280 ms, the next one is at
     /// rest at 300 ms, and only then does the head's count change. Under reduced motion the swap and the count are
@@ -624,7 +623,7 @@ mod tests {
         cx.update(|cx| {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
-            // Max, Nov 22 walk: a send from Home starts an agent thread, so its agent runs: the repo's fake CLIs answer.
+            // A send from Home starts an agent thread, so its agent runs: the repo's fake CLIs answer.
             nova_data::install(nova_data::testing::boot_fakes("home-start-send"), cx);
             crate::chat::real::add_test_provider(cx);
             // A first send only goes ahead once a program checks in on the machine (312).

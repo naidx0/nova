@@ -199,7 +199,7 @@ pub struct Provider {
 /// turn's refusal gives (556). TODO(seq-shell): `detect_agents` from `crates/seq-clis` marks the
 /// installed ones once the shell API lands.
 pub fn onboarding_providers(t: &nova_kit::Theme) -> Vec<Provider> {
-    // One provider list and one set of marks (kit catalog); Google's models are offered through Antigravity (review 12).
+    // One provider list and one set of marks (kit catalog); Google's models are offered through Antigravity.
     use nova_kit::catalog::Provider as P;
     [P::Cursor, P::Anthropic, P::OpenAI, P::Antigravity, P::Xai]
         .into_iter()
@@ -332,8 +332,8 @@ fn generation(name: &str) -> Option<(String, Vec<u32>)> {
     Some((family.join(" "), ver?))
 }
 
-/// Which of one agent's models are an older generation (Max, 22:58: "all these older models these can be kind of
-/// hidden behind something... i only want to see new models"): a model is older when the same list holds a model of its
+/// Which of one agent's models are an older generation (older models wait behind one row,
+/// so the list shows the new ones): a model is older when the same list holds a model of its
 /// family at a higher version (Opus 4.8 under Opus 5.5, GPT-6 Sol under GPT-6.1 Sol). Read from the names the CLI
 /// lists, never from a list of our own; a model with no version is current.
 pub fn older_flags<S: AsRef<str>>(names: &[S]) -> Vec<bool> {

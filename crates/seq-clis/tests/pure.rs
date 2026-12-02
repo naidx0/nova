@@ -508,7 +508,7 @@ fn min_versions_table_and_update_hints() {
         VersionStatus::Ok
     );
     // Every agent CLI names its own update command on the version row.
-    // Review 8: Cursor by its registry id too (the Agents page asks by id), and fx's own upgrade.
+    // Cursor by its registry id too (the Agents page asks by id), and fx's own upgrade.
     for (tool, hint) in [
         ("grok", "grok update"),
         ("cursor-agent", "agent update"),

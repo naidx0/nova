@@ -31,9 +31,9 @@ pub fn card_mark() -> impl IntoElement {
 }
 
 /// The radii of a row's fill on `card`: the card's radius at each corner the two share, square elsewhere, so a hovered,
-/// selected or tinted first or last row stays inside the card's rounded shape (#956; Max's walk Nov 22 2026, 01.png:
-/// the Providers list's selected first row had a square corner in the rounded card). GPUI clips to rectangles, so the
-/// fill itself must carry the corners.
+/// selected or tinted first or last row stays inside the card's rounded shape (#956: the Providers list's selected
+/// first row had a square corner in the rounded card). GPUI clips to rectangles, so the fill itself must carry the
+/// corners.
 pub fn fill_corners(row: Bounds<Pixels>, card: Bounds<Pixels>) -> Corners<Pixels> {
     let near = |a: Pixels, b: Pixels| (a - b).abs() < u(1.);
     let (l, r, t, b) = (near(row.left(), card.left()), near(row.right(), card.right()), near(row.top(), card.top()), near(row.bottom(), card.bottom()));

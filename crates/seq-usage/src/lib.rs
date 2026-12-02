@@ -1505,7 +1505,7 @@ impl LogRoot {
         }
     }
     /// The folders its logs sit in: for Codex also the flat `archived_sessions` beside `sessions`, where the app moves
-    /// a thread it archives (walk r6, 21: 90 days of Codex read as none).
+    /// a thread it archives (else 90 days of Codex read as none).
     pub fn dirs(&self) -> Vec<PathBuf> {
         let archived = (self.provider == "codex")
             .then(|| self.dir.parent().map(|h| h.join("archived_sessions")))

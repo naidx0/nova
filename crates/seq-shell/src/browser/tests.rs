@@ -968,10 +968,9 @@ impl BrowserDriver for Paper {
     async fn close(&self, _: &str) {}
 }
 
-/// Lane BR1 (owner, Nov 29: "If there's bypass permission... you don't ask a single thing, even if it's destructive...
-/// with Auto, it asks each time"): the browser asks through the hub as tool `browser`, so the run's mode decides. Full
-/// access runs a new domain, a submit and a script with no card; Auto asks for each (a submit every time, a script once
-/// per site), and so do the modes below it; a password field is refused in every mode, before anything is asked.
+/// Full access asks nothing, even for something destructive, and Auto asks each time: the browser asks through the
+/// hub as tool `browser`, so the run's mode decides. Full access runs a new domain, a submit and a script with no card;
+/// Auto asks for each (a submit every time, a script once per site), and so do the modes below it; a password field is refused in every mode, before anything is asked.
 #[tokio::test]
 async fn full_access_asks_nothing_auto_asks_for_domains_and_submits_and_a_password_is_refused_in_every_mode(
 ) {
@@ -1042,8 +1041,8 @@ async fn full_access_asks_nothing_auto_asks_for_domains_and_submits_and_a_passwo
 }
 
 /// The browser setting is a two-way choice kept in `browser.json` (`choice`): the person's own browser or Nova's.
-/// Contract change (Max: "No 'Ask each time'"; "the simplest way [is] to just use the actual person's browser... Fallback...
-/// we just add our own, and log in on ours"): there is no Ask any more, so with nothing kept the default is the person's
+/// Contract change (no "Ask each time": use the person's own browser, and fall back to Nova's own, signed in there):
+/// there is no Ask any more, so with nothing kept the default is the person's
 /// own browser where attaching to it works and Nova's elsewhere; the older words read as Nova's browser, and "ask" or a
 /// damaged file falls to the default. Contract change (the coordinator: "one settings model, not two copies of the same
 /// switch"): which browser is not whether, so a choice leaves `tools.json` as it was (the browser's switch is
@@ -1226,8 +1225,8 @@ async fn sign_in_keeps_what_the_person_signed_in_to() {
     assert!(left.is_empty(), "profile left behind: {left:?}");
 }
 
-/// Contract change (the owner: "we don't have to hold any of their secrets ... run it natively on their browser, with
-/// their logins, with their cookies"): Bring from Chrome is gone, and so are the cookies it copied. At the first start of
+/// Contract change (Nova holds none of the person's secrets: it runs in their own browser, with their logins and
+/// cookies): Bring from Chrome is gone, and so are the cookies it copied. At the first start of
 /// this version the saved browser's cookie files are deleted (imported rows carried no mark); the rest of its profile
 /// stays. The sweep runs once: a sign-in the person then makes in Nova's browser is theirs and stays.
 #[test]
@@ -1268,7 +1267,7 @@ fn the_cookies_bring_from_chrome_copied_are_deleted_once() {
     let _ = std::fs::remove_dir_all(&fresh);
 }
 
-/// One switch for the browser (the owner: "Browser can [be its own] tool and I need some setting throughout"; the
+/// One switch for the browser (the browser is its own tool with one setting throughout; the
 /// coordinator: "one settings model, not two copies of the same switch"): `tools_enabled.browser`, Main's or a
 /// workspace's. On with nothing set; an `ask` kept from before, with the old tool switch off, reads as off; turning it
 /// off in Main follows into a workspace with no setting of its own, and a workspace's own setting wins there only.
@@ -1311,8 +1310,8 @@ fn app_driver(data: &Path) -> Arc<ChromeDriver> {
 /// The sign-in survives an app restart only on the saved profile: one driver signs in to the fixture
 /// site and its browser ends with its last tab; a NEW driver on the same store — the restart — is
 /// still signed in on the saved profile, and signed out on a throwaway one (the sign_in test keeps
-/// its cookie inside one driver, so a restart keeping it was unproved). Contract change (Max: "we just add our own,
-/// and log in on ours"): the app's Nova's browser is the saved profile; the throwaway one is the tests' driver only.
+/// its cookie inside one driver, so a restart keeping it was unproved). Contract change (Nova's own browser is the
+/// fallback, signed in there): the app's Nova's browser is the saved profile; the throwaway one is the tests' driver only.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_saved_browser_keeps_its_sign_in_past_a_restart_and_a_throwaway_one_drops_it() {
     let Some(exe) = exe() else { return };

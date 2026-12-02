@@ -725,7 +725,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     ("Navigation", &[("Back", "cmd-["), ("Forward", "cmd-]"), ("Next row", "alt-down"), ("Previous row", "alt-up"), ("Focus mode", "cmd-."), ("Toggle sidebar", "cmd-b")]),
 ];
 
-/// The word a Shortcuts row shows for `action`: the sidebar's own for the same keys (walk r6: the sidebar says
+/// The word a Shortcuts row shows for `action`: the sidebar's own for the same keys (the sidebar says
 /// "New"). The action's name stays its saved key ("shortcuts.<action>") and what `foundations::SHORTCUT_ACTIONS` runs.
 pub fn shortcut_word(action: &str) -> &str {
     match action {
@@ -736,7 +736,7 @@ pub fn shortcut_word(action: &str) -> &str {
 
 /// Usage over the last 30 days (`usage_overview`, GAPS 2.9): label, value, line.
 /// The sample's last 30 days, named as the person's own are (`real::usage`): spend, sessions, tokens and cache hits.
-/// Runs and how they finished are the workspace's, under it (review 9 folded Metrics into this page; "Runs" and
+/// Runs and how they finished are the workspace's, under it (Metrics was folded into this page; "Runs" and
 /// "Success" here repeated them with other numbers).
 pub const USAGE_STATS: &[(&str, &str, &str)] = &[("Spend", "$54", "Up 18%"), ("Sessions", "31", "Up 9%"), ("Tokens", "4.2M", "Up 12%"), ("Cache hits", "64%", "")];
 

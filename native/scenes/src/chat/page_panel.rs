@@ -113,8 +113,8 @@ pub fn open(view: &Entity<ThreadView>, key: &str, cx: &mut App) -> bool {
     }
 }
 
-/// A page file (`file/<path>` chip) beside conversation `view` (Max, 17:39 walk, P7: "I'd love to see it in a page side
-/// by side"), on every surface, wherever the Pilot wrote it. It is copied into the thread's artifact store as a snapshot,
+/// A page file (`file/<path>` chip) side by side with conversation `view`,
+/// on every surface, wherever the Pilot wrote it. It is copied into the thread's artifact store as a snapshot,
 /// inside or outside the folder, so the web view never reads the file's neighbours. `false`: not a page, no stored
 /// thread, no file there, or a file too big for the artifact store (the chip's usual way says so).
 pub fn open_file(view: &Entity<ThreadView>, path: &str, cx: &mut App) -> bool {
@@ -320,7 +320,7 @@ pub fn pane(
         .debug_selector(|| "page-panel".into())
         .size_full()
         // The web view is a native child that takes every press over it: it stands clear of the pane's grab strip
-        // (owner's walk, Nov 28, 34: "hard to actually move the page").
+        // so the pane stays easy to move.
         .when(html, |d| d.pl(nova_kit::u(super::side::WEB_CLEAR)))
         .when(!html, |d| {
             d.drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(over))

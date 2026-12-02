@@ -174,7 +174,7 @@ fn space_follows_the_brand_scale() {
     for n in [0, 4, 8, 10, 12, 16, 24, 32, 48, 64, 96, 6, 14, 2] {
         assert!(allowed.contains(&n), "{n} reads from BRAND: {allowed:?}");
     }
-    // Contract change (review 14, Max Nov 24 2026): a button's side padding is 20, so the book reads 20 now.
+    // Contract change: a button's side padding is 20, so the book reads 20 now.
     for n in [18, 22, 28] {
         assert!(!allowed.contains(&n), "{n} is off the scale: {allowed:?}");
     }

@@ -23,7 +23,7 @@ struct Machine {
 fn machine(hub: &MemHub, n: u8) -> Machine {
     let i = id(n);
     Machine {
-        s: Social::new(i.clone(), Profile::new("Max", T0), None).unwrap(),
+        s: Social::new(i.clone(), Profile::new("Ana", T0), None).unwrap(),
         t: Box::new(Sealed::new(hub.connect(i.key()), i.clone())),
         key: i.key(),
     }

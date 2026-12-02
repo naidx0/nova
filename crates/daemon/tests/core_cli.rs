@@ -128,7 +128,7 @@ fn watch_emits_status_ingest_limit_and_limit_hit_events() {
     std::fs::write(home.join(".signed-in"), "").unwrap();
     std::fs::write(
         home.join(".fake-status.json"),
-        r#"{"email":"max@example.com","subscriptionType":"pro"}"#,
+        r#"{"email":"ana@example.com","subscriptionType":"pro"}"#,
     )
     .unwrap();
     // A Codex rollout at 100 % of the 5 h window.
@@ -180,7 +180,7 @@ fn watch_emits_status_ingest_limit_and_limit_hit_events() {
             "usage://limit_hit"
         ]
     );
-    assert_eq!(ev[0]["payload"]["identity"], "max@example.com");
+    assert_eq!(ev[0]["payload"]["identity"], "ana@example.com");
     assert_eq!(ev[0]["payload"]["plan"]["name"], "Claude Pro");
     assert_eq!(ev[3]["payload"]["pct"], 100);
     assert_eq!(ev[4]["payload"]["waiting_chats"], 1);
@@ -405,10 +405,10 @@ fn members_and_session_location_over_loopback() {
         c
     };
     json(&mut run(&[
-        "members", "init", "proj", "--by", "max", "--name", "Max",
+        "members", "init", "proj", "--by", "ana", "--name", "Ana",
     ]));
     let inv = json(&mut run(&[
-        "members", "invite", "proj", "kim", "--by", "max", "--role", "member",
+        "members", "invite", "proj", "kim", "--by", "ana", "--role", "member",
     ]));
     let code = inv["code"].as_str().unwrap().to_string();
     let ok = json(&mut run(&[
@@ -421,14 +421,14 @@ fn members_and_session_location_over_loopback() {
         json(&mut run(&["members", "agents", "proj"])),
         serde_json::json!([])
     );
-    let o = run(&["members", "remove", "proj", "max", "--by", "max"])
+    let o = run(&["members", "remove", "proj", "ana", "--by", "ana"])
         .output()
         .unwrap();
     assert!(!o.status.success());
     let e: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(e["error"]["code"], "last_owner");
     json(&mut run(&[
-        "members", "remove", "proj", "kim", "--by", "max",
+        "members", "remove", "proj", "kim", "--by", "ana",
     ]));
 
     let s = sequence_core::Store::open(d.join("sequence.db")).unwrap();
@@ -448,8 +448,8 @@ fn members_and_session_location_over_loopback() {
     );
 }
 
-/// D: two instances (two data dirs) and `seqd member-relay` on 127.0.0.1: Max invites Kim, Kim syncs and accepts with
-/// a teammate, Max syncs and sees Kim and her teammate. A contact alone opens nothing.
+/// D: two instances (two data dirs) and `seqd member-relay` on 127.0.0.1: Ana invites Kim, Kim syncs and accepts with
+/// a teammate, Ana syncs and sees Kim and her teammate. A contact alone opens nothing.
 #[test]
 fn two_instances_invite_over_the_member_relay() {
     let base = std::env::temp_dir().join(format!("seqd-d-{}", std::process::id()));
@@ -479,24 +479,24 @@ fn two_instances_invite_over_the_member_relay() {
         c.env_remove("SEQUENCE_DB").args(a).args(["--data", &d]);
         c
     };
-    let max_box = json(&mut as_("max", &["contacts", "new-box"]))["box"]
+    let ana_box = json(&mut as_("ana", &["contacts", "new-box"]))["box"]
         .as_str()
         .unwrap()
         .to_string();
     let kim_new = json(&mut as_("kim", &["contacts", "new-box"]));
     let kim_box = kim_new["box"].as_str().unwrap().to_string();
-    // Max gets only Kim's post address: Kim's box secret never leaves Kim (H5).
+    // Ana gets only Kim's post address: Kim's box secret never leaves Kim (H5).
     let kim_post = kim_new["post"].as_str().unwrap().to_string();
     assert!(kim_post.starts_with("pbx_") && kim_post != kim_box);
     json(&mut as_(
-        "max",
+        "ana",
         &[
             "contacts", "add", "kim", "--name", "Kim", "--box", &kim_post,
         ],
     ));
-    json(&mut as_("max", &["members", "init", "proj", "--by", "max"]));
+    json(&mut as_("ana", &["members", "init", "proj", "--by", "ana"]));
     assert_eq!(
-        json(&mut as_("max", &["members", "access", "proj", "kim"]))["role"],
+        json(&mut as_("ana", &["members", "access", "proj", "kim"]))["role"],
         Value::Null
     );
     let r = |b: &str| {
@@ -508,7 +508,7 @@ fn two_instances_invite_over_the_member_relay() {
         ]
     };
     let inv =
-        json(as_("max", &["members", "invite", "proj", "kim", "--by", "max"]).args(r(&max_box)));
+        json(as_("ana", &["members", "invite", "proj", "kim", "--by", "ana"]).args(r(&ana_box)));
     let code = inv["code"].as_str().unwrap().to_string();
 
     let got = json(as_("kim", &["members", "sync"]).args(r(&kim_box)));
@@ -530,13 +530,13 @@ fn two_instances_invite_over_the_member_relay() {
         .args(r(&kim_box)),
     );
 
-    let back = json(as_("max", &["members", "sync"]).args(r(&max_box)));
+    let back = json(as_("ana", &["members", "sync"]).args(r(&ana_box)));
     assert_eq!(back[0]["applied"], true, "{back}");
     assert_eq!(
-        json(&mut as_("max", &["members", "access", "proj", "kim"]))["role"],
+        json(&mut as_("ana", &["members", "access", "proj", "kim"]))["role"],
         "member"
     );
-    let agents = json(&mut as_("max", &["members", "agents", "proj"]));
+    let agents = json(&mut as_("ana", &["members", "agents", "proj"]));
     assert_eq!(agents[0]["teammate"]["id"], "bo");
     assert_eq!(agents[0]["owner"], "kim");
     let _ = server.kill();
@@ -558,7 +558,7 @@ fn workspaces_over_the_cli() {
         "create",
         "Acme Team",
         "--by",
-        "max",
+        "ana",
     ]));
     assert_eq!(ws["id"], "acme-team");
     json(&mut run(&[
@@ -567,7 +567,7 @@ fn workspaces_over_the_cli() {
         "acme-team",
         "Acme",
         "--by",
-        "max",
+        "ana",
     ]));
     json(&mut run(&[
         "workspaces",
@@ -576,7 +576,7 @@ fn workspaces_over_the_cli() {
         "project",
         "site",
         "--by",
-        "max",
+        "ana",
     ]));
     let ws = json(&mut run(&[
         "workspaces",
@@ -585,7 +585,7 @@ fn workspaces_over_the_cli() {
         "repo",
         "/src/site",
         "--by",
-        "max",
+        "ana",
     ]));
     assert_eq!(
         (
@@ -601,7 +601,7 @@ fn workspaces_over_the_cli() {
         "acme-team",
         "kim",
         "--by",
-        "max",
+        "ana",
     ]));
     json(&mut run(&[
         "members",
@@ -633,7 +633,7 @@ fn workspaces_over_the_cli() {
             "project",
             "site",
             "--by",
-            "max"
+            "ana"
         ]))["unlinked"],
         true
     );

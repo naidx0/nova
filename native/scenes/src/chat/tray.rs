@@ -21,7 +21,7 @@ use super::view::{EditTarget, ThreadView};
 
 const HEADER_H: f32 = 30.0;
 const ROW_H: f32 = 32.0;
-/// A queued message's row (Max, Nov 22 later: "it isn't discreet ... big and prominent and wastes space"): a hint on
+/// A queued message's row (discreet, never big and prominent): a hint on
 /// the chat box, one meta line 24 high (round 2: 28 in the main ink still read as a second box).
 pub const QUEUE_ROW_H: f32 = 24.0;
 /// The queued words: the meta size in the secondary ink.
@@ -64,7 +64,7 @@ pub fn queue_height(g: &Goal, queue_open: bool) -> f32 {
     CHIP_ROW_H + if queue_open { 2.0 + QUEUE_LIST_PAD * 2.0 + QUEUE_ROW_H * g.queue.len() as f32 + QUEUE_LIST_GAP } else { 0.0 }
 }
 
-/// Max, Nov 22 (Grok's and Cursor's chat boxes; "the queue at rest must never be bigger than the chat box"): the
+/// After Grok's and Cursor's chat boxes, the queue at rest is never bigger than the chat box: the
 /// queue's row at rest is the chip and the room under it, 28 against the box's 36.
 pub const CHIP_ROW_H: f32 = 28.0;
 /// Under a goal: the room between the tray's last row and the chip, and the chip's inset under the goal's mark.
@@ -76,7 +76,7 @@ pub const CHIP_H: f32 = 22.0;
 pub const QUEUE_LIST_PAD: f32 = 4.0;
 pub const QUEUE_LIST_GAP: f32 = 6.0;
 
-/// Max, Nov 22 (Grok's chat box, then "minimise exactly like the Goals tray"): at rest the queue is one chip at the
+/// After Grok's chat box, and minimised as the Goals tray is: at rest the queue is one chip at the
 /// chat box's left, the queued mark and "Queued 2"; a press opens the list over it, each message with its Steer now,
 /// edit and remove, and a second press folds it back.
 fn queue_chip(g: &Goal, bare: bool, vs: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -238,7 +238,7 @@ pub fn render(g: &Goal, open: bool, bare: bool, view_state: &ThreadView, view: E
         .on_hover(row_fade_listener(hs))
         .on_click(move |_, _, cx| opener.update(cx, |v, cx| v.toggle_tray(cx)))
         .overflow_hidden()
-        // Owner, Nov 17 walk ("I still don't understand the goal system"): the bar says what it is, a goal icon and
+        // The goal system explains itself: the bar says what it is, a goal icon and
         // the word, before the goal's own title.
         .child(div().flex_none().flex().items_center().gap(u(6.)).mr(u(10.)).debug_selector(|| "tray-eyebrow".into()).child(icon("goal", 14., t.text2)).child(label("Goal", Role::SECONDARY, t.text3)))
         .child(div().min_w(px(0.)).flex_shrink(1.).overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
@@ -327,18 +327,18 @@ pub fn render(g: &Goal, open: bool, bare: bool, view_state: &ThreadView, view: E
 
 /// T56: how a message sent while the turn runs goes: Steer now (interrupts the turn with it), Queue (after the turn, the
 /// default, lit) or Auto (after the turn, then the Pilot goes on by itself, five turns at most).
-/// Owner, Nov 19 review 4: three pills on a row were too much, and Queue only named what the row already is. The row
+/// Three pills on a row were too much, and Queue only named what the row already is. The row
 /// offers the one thing a person does to a queued message: send it now. (Auto stays a verb the thread can send.)
 pub const SEND_PILLS: [(&str, seq_verb::SendVerb); 1] = [("Steer now", seq_verb::SendVerb::Steer)];
-/// Owner, Nov 20 review 6: "Steer now looks iffy, too small". It is a pill in the chat box's own white and hairline
-/// now, 26 high in the 32 row, its words in the control's 500 at 13 (review 7, the same day: 600 was "a little bit
-/// too bold"; the white pill carries it, not the weight). It was a 22 outline with 12 grey words, which on the
+/// Steer now read too small. It is a pill in the chat box's own white and hairline
+/// now, 26 high in the 32 row, its words in the control's 500 at 13 (600 read a little
+/// too bold; the white pill carries it, not the weight). It was a 22 outline with 12 grey words, which on the
 /// tray's grey read as a caption.
 /// Round 2 (Nov 22): a quiet text button, its words in the secondary ink with no fill at rest; the fill comes on
 /// hover. 20 high in the 24 line.
 pub const STEER_H: f32 = 20.0;
 const STEER_PAD: f32 = 8.0;
-/// R10g (Review 10, "Steer now ... the spacing looks off"): the pill sits as far in from its row's right edge as from
+/// Steer now's spacing read off: the pill sits as far in from its row's right edge as from
 /// its top and bottom, 3 each, so its right edge lines up with the goal rows' trailing words above it. It sat 14 in
 /// (the row's 8 and the pills' 6) beside a 3 top and bottom.
 pub const STEER_INSET: f32 = (QUEUE_ROW_H - STEER_H) / 2.;

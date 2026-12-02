@@ -140,7 +140,7 @@ fn the_autonomy_switch_writes_pilot_defaults_and_the_guardrails(cx: &mut TestApp
     }
 }
 
-/// Max: "I'd love for to actually make sure it's put into work." Home's "Pilots decide" reaches a Pilot's own run on the
+/// Home's "Pilots decide" reaches a Pilot's own run on the
 /// fake CLI, not only the store. A fresh profile has it on with no guardrail saved: an Ask first Pilot answers its own
 /// step that asks, the run logs it and Needs you stays empty, and an install still waits there. Off, the same step asks
 /// again; on again, it is answered again.
@@ -374,8 +374,7 @@ fn usage_reads_the_usage_store_when_the_view_opens(cx: &mut TestAppContext) {
         .iter()
         .map(|m| (m.model.as_ref(), m.runs))
         .collect();
-    // Contract change (walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me nor
-    // for the users"; was the most spent first, Sonnet then Composer): the most tokens first.
+    // Contract change (cost is not relevant to the person; was the most spent first, Sonnet then Composer): the most tokens first.
     assert_eq!(
         models,
         [("Composer 2", 2), ("Sonnet 5.5", 1)],
@@ -665,7 +664,7 @@ fn long_pasted_rows_draw_one_clipped_line_and_open_their_detail(cx: &mut TestApp
         )
     });
     vcx.run_until_parked();
-    // Contract change (walk-r2 lane R): a 14 body title sets Reason's 20 line, read from the kit (was 14.5 + slack).
+    // Contract change: a 14 body title sets Reason's 20 line, read from the kit (was 14.5 + slack).
     let line = nova_kit::units::u(nova_kit::typeface::line_of(nova_kit::typeface::Role::BODY));
     // A clip box reaches the kit's ink overhang above and below the line (descenders draw whole).
     let ink = nova_kit::units::u(2. * nova_kit::typeface::INK_OVERHANG);
@@ -730,7 +729,7 @@ fn long_pasted_rows_draw_one_clipped_line_and_open_their_detail(cx: &mut TestApp
     assert!(vcx.debug_bounds("wait-detail-close").is_some());
 }
 
-/// Docs library (B3; contract change, review 6: the table became a library of cards): a long doc name and a long chat
+/// Docs library (B3; contract change: the table became a library of cards): a long doc name and a long chat
 /// title end in an ellipsis inside their card, never past its edge into the next card.
 #[gpui::test]
 fn a_long_chat_title_stays_in_its_docs_card(cx: &mut TestAppContext) {
@@ -790,8 +789,8 @@ fn a_long_chat_title_stays_in_its_docs_card(cx: &mut TestAppContext) {
     );
 }
 
-/// The Docs tab is a library (review 6: "one card per asset, left to right, five in a row, like Claude's artifact
-/// library"): seven docs are a row of five, evenly spaced across the column, and a second row of two under it
+/// The Docs tab is a library (one card per asset, left to right, five in a row, like Claude's artifact
+/// library): seven docs are a row of five, evenly spaced across the column, and a second row of two under it
 /// starting at the left; each card shows its doc's words on its thumbnail.
 #[gpui::test]
 fn the_docs_library_lays_five_cards_to_a_row(cx: &mut TestAppContext) {
@@ -1254,7 +1253,7 @@ mod device_questions {
         let mut m = Machine::with_db(
             PeerDb::memory().unwrap(),
             &MemVault::default(),
-            "Max",
+            "Ana",
             f,
             now,
         )
@@ -2490,7 +2489,7 @@ mod device_questions {
         );
     }
 
-    /// Review 793 round 5, the reviewer's own cases (written before reading the builder's): Allow acts only on a
+    /// 793's reviewer's own cases (written before reading the builder's): Allow acts only on a
     /// deliberate press, made settled on a window in front, and answers once.
     mod r793 {
         use super::*;
@@ -3219,7 +3218,7 @@ mod device_questions {
     }
 }
 
-/// 826 (review 858 round 2, M2): Home's Open on a Pilot's DM that waits opens the DM, never `# Scout` channel chrome
+/// 826: Home's Open on a Pilot's DM that waits opens the DM, never `# Scout` channel chrome
 /// with reactions; a plain thread's Open still opens its channel.
 #[gpui::test]
 fn opening_a_waiting_pilots_dm_from_home_opens_the_dm(cx: &mut TestAppContext) {
@@ -3295,7 +3294,7 @@ fn one_click_makes_an_account_the_default(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds(sel("in-use", &other)).is_some(), "and the page marks it");
 }
 
-/// Walk r6, 09: "the bottom of usage doesn't load right away". The profile popover read the accounts, their plan limits
+/// The bottom of usage did not load right away. The profile popover read the accounts, their plan limits
 /// and all of today's usage on the UI thread, again on every frame it drew. It opens at once on a calm placeholder (or
 /// the copy read last), reads once in the background, and a redraw reads nothing; opened again, the kept rows show at
 /// once.
@@ -3333,7 +3332,7 @@ fn the_usage_popover_opens_at_once_and_reads_behind(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds(row).is_some(), "opened again: the kept line at once");
 }
 
-/// Max, Nov 30 00:41 ("click refresh"): on the person's data the popover's refresh waits for the limits probe (a test's
+/// On the person's data the popover's refresh waits for the limits probe (a test's
 /// data asks no CLI) and then reads the popover's rows again, once, in the background; the button is back when done.
 #[gpui::test]
 fn the_usage_popovers_refresh_reads_its_rows_again_on_real_data(cx: &mut TestAppContext) {
@@ -3387,13 +3386,13 @@ fn page_popover_and_ring_list_the_same_accounts(cx: &mut TestAppContext) {
     assert_eq!(ids(&page), [work, personal], "the page: the enabled accounts");
     let popover = vcx.update(|_, cx| entries(cx));
     assert_eq!(ids(&popover), ids(&page), "the popover lists the page's accounts");
-    // Contract change (Max, Nov 30: one ring per signed-in provider; was a segment per account): the pill's rings are
+    // Contract change (one ring per signed-in provider; was a segment per account): the pill's rings are
     // the page's providers.
     let rings: Vec<String> = marks_of(&api).iter().map(|m| m.logo.to_string()).collect();
     assert_eq!(rings, page.iter().map(|e| e.logo.clone()).collect::<Vec<_>>(), "the pill has the page's providers");
 }
 
-/// Max, Nov 30 ("Data: all of it from the real usage store, nothing made up"): the pill's ring reads the window the
+/// All data from the real usage store, nothing made up: the pill's ring reads the window the
 /// person's store holds, quiet under 90% with no number, and a new reading (a limits probe, which opening Usage asks
 /// for) moves it: at 92% it warns and says 92%. Before, the pill kept what it read until something else redrew the
 /// sidebar.
@@ -3592,7 +3591,7 @@ fn a_library_doc_is_sent_to_a_pilots_dm(cx: &mut TestAppContext) {
     );
 }
 
-/// Max, Dec 1 2026: Nova 0.2.1 crashed on Windows with "no state of type nova_scenes::pages::home::HomeState exists"
+/// Nova 0.2.1 crashed on Windows with "no state of type nova_scenes::pages::home::HomeState exists"
 /// (crash.log, vendor gpui app.rs). The usage corner (Use on an account, its refresh) and every finished limits probe
 /// read the plans again into Home's state, which exists only once Home has been opened. Before that there is nothing to
 /// write: Home reads the plans itself when it opens.

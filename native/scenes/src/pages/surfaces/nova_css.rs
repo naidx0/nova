@@ -201,7 +201,7 @@ mod tests {
         }
     }
 
-    /// Owner's walk, Nov 28, 34: "the page can scale but it's stuck to that size". The base sheet capped `body` at
+    /// The page could scale but was stuck at one size. The base sheet capped `body` at
     /// 680, so a page that set its own ground and margin stood 680 wide at the pane's left with the app's ground beside
     /// it, whatever the pane's width. The body box is never capped: a plain page keeps its reading column through its
     /// padding, and a page of its own fills the pane and reflows with it.

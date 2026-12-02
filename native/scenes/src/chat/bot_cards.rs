@@ -286,7 +286,7 @@ pub fn grid(slug: &str, name: &str, data: &Cards, redraw: Redraw, cx: &App) -> O
     cells(slug, name, data, redraw, false, cx)
 }
 
-/// The same four parts as open rows (Max, Nov 22: "open rows with hairlines, not cards"), one under another, each
+/// The same four parts as open rows (open rows with hairlines, not cards), one under another, each
 /// flush with the page and closed by a hairline: the Pilot's settings page. The DM keeps [`grid`]'s cards.
 pub fn open_list(slug: &str, name: &str, data: &Cards, redraw: Redraw, cx: &App) -> Option<AnyElement> {
     cells(slug, name, data, redraw, true, cx)

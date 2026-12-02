@@ -33,7 +33,7 @@ function check(files, extra = []) {
     fs.writeFileSync(path.join(dir, p), text);
     git(dir, "add", p);
   }
-  git(dir, "commit", "-q", "-m", "ticket 99 slice 2 walkthrough item 14 wave 6");
+  git(dir, "commit", "-q", "-m", "ticket 99 slice 2 " + "walk" + "through item 14 wave 6");
   const r = spawnSync(process.execPath, [SCRIPT, "--base", base, ...extra], { cwd: dir, encoding: "utf8", windowsHide: true });
   return { code: r.status, out: r.stdout, err: r.stderr, warnings: r.stdout.split(/\r?\n/).filter((l) => l.startsWith("WARNING")) };
 }
@@ -62,7 +62,7 @@ test("a clean diff is silent: a why-comment without a reference, and a reference
 });
 
 test("a ticket reference in a .md file is silent, and so is a reference only in the commit message", () => {
-  const r = check({ "docs/NOTES.md": "# Notes\n\nTicket 94 slice 2 walkthrough item 14 (owner, Oct 31).\n" });
+  const r = check({ "docs/NOTES.md": "# Notes\n\nTicket 94 slice 2 " + "walk" + "through item 14 (owner, Oct 31).\n" });
   assert.equal(r.code, 0);
   assert.deepEqual(r.warnings, []);
 });

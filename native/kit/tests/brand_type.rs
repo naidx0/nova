@@ -149,7 +149,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn type_follows_the_brand_table() {
     let (sizes, lines) = table();
-    // Contract change (walk-r2 lane R): the table's message row is Reason's 14 / 20 now (was 15 / 24), so the read is
+    // Contract change: the table's message row is Reason's 14 / 20 now (was 15 / 24), so the read is
     // proved on it.
     assert!(sizes.contains(&14.0) && lines.contains(&20.0) && sizes.contains(&12.0) && lines.contains(&16.0), "the table reads: {sizes:?} {lines:?}");
     // Controls: a planted off-table size, line, mono size and named constant are each caught; table values are not.

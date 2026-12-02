@@ -11,7 +11,7 @@ fn hex(v: u32) -> Hsla {
 
 #[derive(Clone, Debug)]
 pub struct SurfaceTokens {
-    /// The pane and its sub-toolbar, the file tree: the page ground, as the Details panel (Nov 27 walk, 19 to 21: a grey
+    /// The pane and its sub-toolbar, the file tree: the page ground, as the Details panel (a grey
     /// of its own sat off against the chat column).
     pub pane: Hsla,
     /// Behind previews, images and pages (`--well`).
@@ -132,7 +132,7 @@ pub mod glyph {
 mod tests {
     use super::*;
 
-    /// W3 (Nov 27 walk, 19 to 21): the work panel sits on the page ground as the Details panel does, in both themes; a
+    /// W3: the work panel sits on the page ground as the Details panel does, in both themes; a
     /// grey of its own must not come back.
     #[test]
     fn the_pane_is_the_page_ground_in_both_themes() {

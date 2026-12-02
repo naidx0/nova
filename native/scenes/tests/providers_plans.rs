@@ -119,7 +119,7 @@ fn the_add_provider_pill_starts_the_clis_own_login(cx: &mut TestAppContext) {
         let b = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
         cx.simulate_click(b.center(), Modifiers::none());
     };
-    // Contract change (Max, Nov 27 2026 walk): Continue lands on the setup, with no Name step.
+    // Contract change: Continue lands on the setup, with no Name step.
     press(cx, "add-continue:Continue with ChatGPT");
     press(cx, "add-setup-signin:Sign in");
     settle(cx, |cx| cx.debug_bounds("add-setup-signin:Sign in").is_none() && cx.debug_bounds("add-setup-signin:Signing in").is_none());
@@ -206,7 +206,7 @@ fn two_accounts_of_one_provider_draw_two_rows_when_opened(cx: &mut TestAppContex
     }
 }
 
-/// Contract change (Max, Nov 27 2026 walk: "Doesn't show me the email I signed in on"): the email 1034 hid behind the
+/// Contract change (the row did not show the signed-in email): the email 1034 hid behind the
 /// plan chip is on the row.
 #[gpui::test]
 fn the_row_shows_the_signed_in_email_beside_the_plan(
@@ -216,7 +216,7 @@ fn the_row_shows_the_signed_in_email_beside_the_plan(
     let a = signed_in(
         &api,
         "Work",
-        r#"{"email": "max@example.com", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}"#,
+        r#"{"email": "ana@example.com", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}"#,
     );
     let (_nova, cx) = cx.add_window_view(move |_, _| {
         Nova::new(Route::SettingsPage("providers/claude".into()), Chrome::Mac)
@@ -243,7 +243,7 @@ fn the_row_shows_the_signed_in_email_beside_the_plan(
     assert!(drawn(cx, email), "and the email is beside it");
 }
 
-/// Owner, walk Nov 29 16:22, shot 13 ("right away you can see the issues here"): on a narrow window the plan and a long
+/// On a narrow window the plan and a long
 /// email kept their width and the account's name gave way to "Co...". The name keeps its words; the email is what cuts.
 #[gpui::test]
 fn a_narrow_row_keeps_the_account_name_and_cuts_the_email(cx: &mut TestAppContext) {
@@ -276,7 +276,7 @@ fn a_narrow_row_keeps_the_account_name_and_cuts_the_email(cx: &mut TestAppContex
 fn a_row_with_no_plan_still_shows_its_email_but_the_head_does_not(cx: &mut TestAppContext) {
     let api = boot(cx, "1034-noplan");
     // The CLI reports an email and no subscription: the row has an identity and no plan.
-    let a = signed_in(&api, "Work", r#"{"email": "max@example.com"}"#);
+    let a = signed_in(&api, "Work", r#"{"email": "ana@example.com"}"#);
     let (_nova, cx) = cx.add_window_view(move |_, _| {
         Nova::new(Route::SettingsPage("providers/claude".into()), Chrome::Mac)
     });
@@ -306,7 +306,7 @@ fn a_row_with_no_plan_still_shows_its_email_but_the_head_does_not(cx: &mut TestA
         drawn(cx, format!("acct-state-{}", a.id)),
         "the row is drawn"
     );
-    // Contract change (Max, Nov 27 2026 walk): the account row names who is signed in, plan or no plan.
+    // Contract change: the account row names who is signed in, plan or no plan.
     assert!(
         drawn(cx, format!("acct-email-{}", a.id)),
         "no plan: the email is on the row"
@@ -317,24 +317,24 @@ fn a_row_with_no_plan_still_shows_its_email_but_the_head_does_not(cx: &mut TestA
         "the head row has no plan words"
     );
     assert!(
-        !drawn(cx, "provider-claude-says:max@example.com".into()),
+        !drawn(cx, "provider-claude-says:ana@example.com".into()),
         "the head row does not say the email"
     );
     // Before 1034 the row showed the email as its plan, unhidden.
     assert!(
-        !drawn(cx, format!("acct-plan-{}:max@example.com", a.id)),
+        !drawn(cx, format!("acct-plan-{}:ana@example.com", a.id)),
         "no plan: the email is not the row's plan"
     );
 }
 
-/// Contract change (Max, Nov 27 2026 walk): nothing to reveal, so leaving and reopening the page keeps the email.
+/// Contract change: nothing to reveal, so leaving and reopening the page keeps the email.
 #[gpui::test]
 fn the_email_is_still_shown_after_leaving_and_reopening_the_page(cx: &mut TestAppContext) {
     let api = boot(cx, "1034-leave");
     let a = signed_in(
         &api,
         "Work",
-        r#"{"email": "max@example.com", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}"#,
+        r#"{"email": "ana@example.com", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}"#,
     );
     let (nova, cx) = cx.add_window_view(move |_, _| {
         Nova::new(Route::SettingsPage("providers/claude".into()), Chrome::Mac)

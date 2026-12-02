@@ -1,8 +1,6 @@
-//! Walk r6 lane LR, round 2 (Max, Nov 30 11:38, on the live run's shot): "instead of showing thinking and then the text
-//! under it just ... show the brain for thinking and then the text there"; "if it's in a thinking stage, instead of
-//! saying working, it's just saying thinking ... and if we can have the actual words also change and not just snap
-//! change, but like stream shimmer change"; and of the side pane: "it usually takes up almost like 60 of the page ...
-//! make sure you actually save whatever ... if they want to keep it at 25 we keep opening it at 25".
+//! The live run: a thought is the brain with its text on that row, not a Thinking title over the text; in a thinking
+//! stage the line says thinking, not working, and a new stage word streams in rather than snapping. The side pane
+//! opens at 40% of the page, not about 60%, and a width the person kept is the one it opens at next.
 #![cfg(test)]
 use std::time::{Duration, Instant};
 
@@ -79,7 +77,7 @@ keep the email and clear only the password. The test for a wrong password only c
 email go. I will add a check that the email stays, then move the reset so it touches the password alone, and run the \
 form's tests and the lint again before I say it is done.";
 
-/// Max, 11:38: the live thought is one step row, the brain then its words on that row, in the finished rows' text, with
+/// The live thought is one step row, the brain then its words on that row, in the finished rows' text, with
 /// no "Thinking" title over a paragraph. It shows its newest words, at most three lines; its chevron opens it whole; and
 /// once said it keeps the same glyph and the same text column.
 #[gpui::test]
@@ -122,7 +120,7 @@ fn step(glyph: &'static str, text: &str, running: bool) -> Step {
     Step { glyph, text: text.to_string().into(), meta: None, running, failed: false, opens: None, call: None }
 }
 
-/// Max, 11:38: "if it's in a thinking stage, instead of saying working, it's just saying thinking". The open run's line
+/// In a thinking stage the line says thinking, not working. The open run's line
 /// names its stage: thinking while a thought streams, working while a tool runs or nothing yet; "Worked for" once done.
 #[test]
 fn the_run_line_names_its_stage() {
@@ -136,7 +134,7 @@ fn the_run_line_names_its_stage() {
     assert!(work_words(&d, &working[..1], true, false).0.starts_with("Worked for 3s"), "done");
 }
 
-/// Max, 11:38: "not just snap change, but like stream shimmer change". The new stage word streams in on the kit's motion
+/// A stage change streams in rather than snapping. The new stage word streams in on the kit's motion
 /// clock: mid-way 60 ms after the change, at rest once the sweep has run; under reduced motion it swaps at once.
 #[gpui::test]
 fn a_stage_change_streams_the_new_word_in_on_the_kits_motion(cx: &mut TestAppContext) {
@@ -193,7 +191,7 @@ fn pane_share(vcx: &mut VisualTestContext, w: f32) -> f32 {
     1.0 - chat / page_w(w)
 }
 
-/// Max, 11:38 ("it usually takes up almost like 60 of the page"): the pane opens at 40% of the page, never past half,
+/// The side pane took up about 60% of the page: the pane opens at 40% of the page, never past half,
 /// and the chat keeps the rest; on a narrow window it keeps its least and still leaves the chat its own.
 #[gpui::test]
 fn the_pane_first_opens_at_forty_percent_of_the_page(cx: &mut TestAppContext) {
@@ -214,7 +212,7 @@ fn the_pane_first_opens_at_forty_percent_of_the_page(cx: &mut TestAppContext) {
 /// A full-screen window: a quarter of its page is past the pane's least.
 const WIDE: f32 = 1920.;
 
-/// Max, 11:38 ("make sure you actually save whatever ... if they want to keep it at 25 we keep opening it at 25"): a
+/// A pane kept at 25% keeps opening at 25%: a
 /// drag is saved as the pane's share of the page in the person's settings, and the pane opens at it next time, after
 /// the app has started again. A double-click puts it back to the first-open width and forgets it.
 #[gpui::test]
@@ -329,7 +327,7 @@ fn the_pane_header_holds_its_open_tab_at_the_new_width(cx: &mut TestAppContext) 
     }
 }
 
-/// Max, Nov 30 13:09 (his drawing on 201lw: the run's rows ran past where the answer's words wrap): every row of a run,
+/// On 201lw the run's rows ran past where the answer's words wrap: every row of a run,
 /// a streaming thought and a command alike, ends at the message text's right edge, its chevron inside it, with the
 /// panel open and shut on a full-screen window.
 #[gpui::test]
@@ -363,7 +361,7 @@ fn a_runs_rows_end_where_the_message_text_ends(cx: &mut TestAppContext) {
     }
 }
 
-/// Max, Nov 30 13:09 (his crop of the quarter-wide pane: a wide grey box round "[changes] 3 ..."): short of room the
+/// The quarter-wide pane drew a wide grey box round "[changes] 3 ...": short of room the
 /// open page is its icon and count in a tight chip, then the dots, with no highlight wider than the chip; at a quarter
 /// and at the first-open width, on the first frame after the width changes.
 #[gpui::test]

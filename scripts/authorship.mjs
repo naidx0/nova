@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// A commit on this repo is Max's alone: no co-author trailer, no agent attribution line, no agent as the author (Nov 14-20 2026:
-// 65 Devin trailers and 6 agent-authored commits reached main while the rule lived only in AGENTS.md). The commit-msg hook
+// A commit on this repo is the maintainer's alone: no co-author trailer, no agent attribution line, no agent as the author
+// (agent trailers and agent-authored commits reached main while the rule lived only in AGENTS.md). The commit-msg hook
 // (scripts/hooks/commit-msg) refuses one when it is written; the pre-push step (hk.pkl) still checks every new commit.
 //   node scripts/authorship.mjs msg <file>     exit 1 when the commit being made has a trailer or an agent author
 //   node scripts/authorship.mjs check <base>   exit 1 listing each bad commit in <base>..HEAD
@@ -44,7 +44,7 @@ export function msgProblems(text, author) {
   const why = [];
   const lines = message.split("\n").filter(agentLine);
   if (lines.length) why.push(`a co-author or agent attribution line: ${lines.map((l) => l.trim()).join(" | ")}`);
-  if (BOT.test(author)) why.push(`authored by ${author}: set user.name and user.email to Max's (git config) and unset GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL`);
+  if (BOT.test(author)) why.push(`authored by ${author}: set user.name and user.email to the maintainer's (git config) and unset GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL`);
   return why;
 }
 
@@ -60,7 +60,7 @@ export function fix(base, cwd = process.cwd()) {
   const published = bad.map((c) => [c, run(["branch", "-r", "--contains", c.sha, "--format=%(refname:short)"]).trim().split("\n").filter(Boolean)]).filter(([, on]) => on.length);
   if (published.length) {
     const lines = published.map(([c, on]) => `authorship: ${c.sha.slice(0, 9)} has ${problem(c)} and is already on ${on.join(", ")}`);
-    throw Object.assign(new Error(`${lines.join("\n")}\nA pushed commit is not rewritten here: ask Max how to land it (a new branch from main with the work re-committed).`), { refused: true });
+    throw Object.assign(new Error(`${lines.join("\n")}\nA pushed commit is not rewritten here: ask the maintainer how to land it (a new branch from main with the work re-committed).`), { refused: true });
   }
   const me = authorIdent(cwd).match(/^(.*) <(.*)>$/) ?? [];
   const map = new Map();
@@ -88,15 +88,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(path.re
     const why = msgProblems(fs.readFileSync(base, "utf8"), authorIdent());
     if (!why.length) process.exit(0);
     for (const w of why) console.error(`authorship: this commit has ${w}`);
-    console.error(`Commits are Max's alone, with no co-author or agent line. Drop it and commit again; your message is kept: git commit -e -F ${path.resolve(base)}`);
+    console.error(`Commits are the maintainer's alone, with no co-author or agent line. Drop it and commit again; your message is kept: git commit -e -F ${path.resolve(base)}`);
     process.exit(1);
   }
   if (!["check", "fix"].includes(cmd) || !base) { console.error("usage: node scripts/authorship.mjs msg <file> | check <base> | fix <base>"); process.exit(64); }
   if (cmd === "check") {
     const bad = commits(base).map((c) => ({ ...c, why: problem(c) })).filter((c) => c.why);
-    if (!bad.length) { console.log("authorship: every new commit is Max's"); process.exit(0); }
+    if (!bad.length) { console.log("authorship: every new commit is the maintainer's"); process.exit(0); }
     for (const c of bad) console.error(`authorship: ${c.sha.slice(0, 9)} has ${c.why}`);
-    console.error(`Commits are authored as Max with no co-author trailer. Fix the unpushed commits: node scripts/authorship.mjs fix ${base}`);
+    console.error(`Commits are authored by the maintainer with no co-author trailer. Fix the unpushed commits: node scripts/authorship.mjs fix ${base}`);
     process.exit(1);
   }
   try {

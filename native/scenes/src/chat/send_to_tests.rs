@@ -382,7 +382,7 @@ fn a_friend_on_another_computer_is_listed_and_receives_the_text(cx: &mut TestApp
         bo.list_friends()["friends"].as_array().is_some_and(|f| !f.is_empty())
             && pa.with(|m| Ok(m.list_friends())).unwrap()["friends"].as_array().is_some_and(|f| !f.is_empty())
     });
-    // Bo's chat with Max, joined from the app.
+    // Bo's chat with the app's person, joined from the app.
     bo.host_chat("dm-bo", "Bo", None, &[], Mode::Ask, None, now_ms()).unwrap();
     let me = pa.with(|m| Ok(m.key().to_hex())).unwrap();
     bo.invite_to_chat("dm-bo", &me, now_ms()).unwrap();

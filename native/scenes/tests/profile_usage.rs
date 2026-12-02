@@ -1,5 +1,5 @@
 //! The profile row bottom-left opens the usage popover (B13): one row per signed-in provider with each window it
-//! reports, its percent and a countdown to its reset (Max, Nov 30); a row opens the Usage page.
+//! reports, its percent and a countdown to its reset; a row opens the Usage page.
 
 use gpui::{Modifiers, TestAppContext};
 use nova_kit::overlays;
@@ -26,9 +26,9 @@ fn the_profile_row_opens_each_accounts_usage_and_a_row_goes_to_usage(cx: &mut Te
         let sel: &'static str = Box::leak(format!("usage-row-{id}").into_boxed_str());
         assert!(cx.debug_bounds(sel).is_some(), "a row for {id}");
     }
-    // Max, Nov 25 (was Nov 23's one quiet line): the popover shows only accounts with limit data, no sentence about the rest.
+    // Contract change (was one quiet line): the popover shows only accounts with limit data, no sentence about the rest.
     assert!(cx.debug_bounds("usage-row-acc_claude_key").is_none() && cx.debug_bounds("usage-none").is_none());
-    // Contract change (Max, Nov 30 2026 00:41: "just the percentage. You don't have to use the word use"; was "38%
+    // Contract change (just the percentage, no word "used"; was "38%
     // used"): each window of the account in use says its share used, the sample's Claude session at 71% and Codex's
     // month at 33%.
     for sel in ["usage-pct-acc_claude_work-session:71%", "usage-pct-acc_claude_work-weekly:20%", "usage-pct-acc_codex_personal-monthly:33%"] {
@@ -36,7 +36,7 @@ fn the_profile_row_opens_each_accounts_usage_and_a_row_goes_to_usage(cx: &mut Te
     }
     assert!(cx.debug_bounds("usage-none-acc_claude_key").is_none(), "an account not in use is not named");
     assert!(cx.debug_bounds("usage-left-acc_claude_key").is_none());
-    // Contract change (Max, Nov 30 2026: "at the foot, See usage"; was Nov 27's no footer link): the foot opens Usage,
+    // Contract change (See usage at the foot; was no footer link): the foot opens Usage,
     // and the row itself still does.
     assert!(cx.debug_bounds("usage-open").is_none() && cx.debug_bounds("usage-see").is_some());
     let row = cx.debug_bounds("usage-row-acc_claude_work").unwrap();
@@ -50,7 +50,7 @@ fn the_profile_row_opens_each_accounts_usage_and_a_row_goes_to_usage(cx: &mut Te
     assert!(cx.update(|_, cx| nova_scenes::pages::home::state(cx).tab == nova_scenes::pages::home::Tab::Usage));
 }
 
-/// Contract change (Max, Nov 30 2026: "one small ring per signed-in provider"; was A4's one segment per attached
+/// Contract change (one small ring per signed-in provider; was A4's one segment per attached
 /// account): the footer reads one ring per signed-in provider, filled by the window nearest its limit. The sample's
 /// Claude (its session 71% used), Codex (33% of its month), Cursor (no window) and Antigravity (100% of its Gemini week).
 #[test]
@@ -61,8 +61,8 @@ fn the_ring_reads_a_used_share_per_account() {
     assert_eq!(got, [("claude", Some(71)), ("codex", Some(33)), ("cursor", None), ("antigravity", Some(100))]);
 }
 
-/// UX batch 3: the rings sit quietly at the profile row's right end when an account is attached (one per provider since
-/// Max's Nov 30 call).
+/// UX batch 3: the rings sit quietly at the profile row's right end when an account is attached (one per
+/// provider).
 #[gpui::test]
 fn the_footer_draws_the_usage_ring_inside_the_profile_row(cx: &mut TestAppContext) {
     cx.update(nova_kit::init);
@@ -144,7 +144,7 @@ fn the_popover_shows_the_real_plan_limits_it_is_given(cx: &mut TestAppContext) {
     let e = cx.update(|_, cx| entries(cx));
     let work = e.iter().find(|x| x.id == "acc_claude_work").and_then(|x| x.limit).expect("a limit");
     assert_eq!((left_text(work).as_str(), reset_text(work).as_str()), ("60% left", "resets in 3h"));
-    // Contract change (Max, Nov 30 2026 00:41: the percent alone and a countdown to the reset; was "40% used" and
+    // Contract change (the percent alone and a countdown to the reset; was "40% used" and
     // "resets 3:40 PM"): the row says the window it was given.
     assert!(cx.debug_bounds("usage-pct-acc_claude_work-five_hour:40%").is_some());
     let resets: &'static str = Box::leak(format!("usage-countdown-acc_claude_work-five_hour:{}", countdown(reset_at, now).unwrap()).into_boxed_str());

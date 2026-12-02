@@ -161,8 +161,8 @@ impl Machine {
         .auto_accept(auto_accept)
         .uses(uses)
         .ttl(expires_in_ms.unwrap_or(seq_peer::codes::DEFAULT_TTL_MS));
-        // With relays on, a code with no relay hint is found on the same network only (walk r6: "What if I'm not
-        // home?"): it waits until this computer has reached its relay.
+        // With relays on, a code with no relay hint is found on the same network only (a person away
+        // from home still needs it to work): it waits until this computer has reached its relay.
         let hint = self.net.relay_hint();
         if hint == 0 && self.net.relays_on() {
             return Err(RELAY_WAIT.into());
@@ -2745,7 +2745,7 @@ mod tests {
         );
     }
 
-    /// The maker's yes to a friend code reaches the joiner at once over the peer channel (walk r6): it used to wait
+    /// The maker's yes to a friend code reaches the joiner at once over the peer channel: it used to wait
     /// for the joiner's 30 s re-ask, so the person who typed the code sat looking at "waiting" after the yes.
     #[test]
     fn a_friends_yes_reaches_the_joiner_at_once() {
@@ -3006,7 +3006,7 @@ mod tests {
 
     /// The real Studio shows a device code; `b` (a laptop of the same person) is about to use it.
     fn studio_and_laptop(net: &MemNetwork) -> (Machine, Machine, String) {
-        let (mut studio, mut b) = (machine(net, "Max"), machine(net, "Max"));
+        let (mut studio, mut b) = (machine(net, "Ana"), machine(net, "Ana"));
         studio.acknowledge(T0).unwrap();
         b.acknowledge(T0).unwrap();
         studio.set_device_name("Studio");
@@ -3114,7 +3114,7 @@ mod tests {
             b.social.devices().is_empty(),
             "nothing linked before this person's yes"
         );
-        // Contract change (owner, walk r6: "Make the yes reach the joiner at once, over the existing peer channel"): the
+        // Contract change (the yes reaches the joiner at once, over the existing peer channel): the
         // network lets the held computer in so its connection lasts through this person's yes; nothing is linked.
         assert!(b.allows(&eve.key), "reachable while its yes is held");
         let heard = b.take_events();
@@ -3877,7 +3877,7 @@ mod tests {
         got.expect("Bo's prompt reached Alex's runner")
     }
 
-    /// Owner decision Oct 23 2026 (wave 18): the owner picks each person's mode when adding them, sees it in the
+    /// Wave 18: the owner picks each person's mode when adding them, sees it in the
     /// roster, changes it there, and the next run uses it; nobody else sets it, from any machine.
     #[test]
     fn the_owner_picks_a_persons_mode_when_inviting_them_and_changes_it_from_the_roster() {
@@ -3988,7 +3988,7 @@ mod tests {
         assert_eq!(t.a.active_root_run("c9", &run.run), Some(run.run.as_str()));
     }
 
-    /// Owner decision Oct 23 2026 (wave 18): the person who asked writes on the approval's thread, the owner reads and
+    /// Wave 18: the person who asked writes on the approval's thread, the owner reads and
     /// answers it; the thread never answers the approval, and it is not history.
     #[test]
     fn a_note_on_a_waiting_approval_reaches_the_owner_and_answers_nothing() {

@@ -1,6 +1,5 @@
-//! Walk r5, lane K1 (owner, Nov 29 13:59, 02.png): "those squares where you hide commands or whatever else we're
-//! embedding are super unclean... round the square edges... the code icon in signup.rs, you can see right away the
-//! spacing is not there... make sure everything is consistent." Inline code is a chip with a continuous corner from
+//! The squares that hold commands and other embedded code must look clean: rounded edges, the code icon spaced from
+//! its words, everything consistent. Inline code is a chip with a continuous corner from
 //! Apple's scale, centred on its line and padded evenly; a file link's icon sits the file spec's gap from its name,
 //! centred on the capitals. Each check has a planted case it must reject.
 

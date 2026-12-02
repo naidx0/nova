@@ -1,5 +1,5 @@
-//! Settings > Chats: what a new chat starts with, and when finished sub-threads tidy themselves away (Max's walk,
-//! Nov 22: "the Threads defaults T3 Code has"). Ported from T3 Code's Threads settings (`apps/web/src/components/
+//! Settings > Chats: what a new chat starts with, and when finished sub-threads tidy themselves away (the Threads
+//! defaults T3 Code has). Ported from T3 Code's Threads settings (`apps/web/src/components/
 //! settings/ProjectDefaultsSettings.tsx` "New threads": model and permissions, and `ArchivedThreadsPanel.tsx`; MIT,
 //! T3 Tools Inc.). The logic is theirs, the look is ours (BRAND.md): open rows on hairlines, no boxed cards.
 //!
@@ -116,7 +116,7 @@ fn toast_error(e: Option<String>, cx: &mut App) {
     }
 }
 
-/// What a model button says beside its logo: the model alone, as the chat box's button does (Max, Nov 25: the logo
+/// What a model button says beside its logo: the model alone, as the chat box's button does (the logo
 /// already names the provider, "Claude Code Opus 5.5" said it twice).
 pub(crate) fn button_word(model: &str) -> String {
     model.strip_suffix(crate::chat::dm::DEFAULT_TAIL).unwrap_or(model).to_string()
@@ -211,7 +211,7 @@ pub fn page(_window: &mut Window, cx: &mut App) -> Div {
                 .last(i + 1 == n),
         );
     }
-    // None archived: no table (walk r6: no empty-state filler).
+    // None archived: no table (no empty-state filler).
     column("Chats", None, cx)
         .child(super::ui::lead(new_chats))
         .child(div().mt(u(super::ui::SECTION_GAP)).child(archive))
@@ -239,7 +239,7 @@ mod tests {
         assert!(archive_minutes(&archive_word(d)).is_some(), "{d}");
     }
 
-    /// Max (Nov 25): beside the Claude Code logo the button said "Claude Code Opus 5.5". It says the model only.
+    /// Beside the Claude Code logo the button said "Claude Code Opus 5.5". It says the model only.
     #[test]
     fn a_model_button_names_the_model_not_the_provider_again() {
         let word = model_word("claude", "default");

@@ -7,7 +7,7 @@ use nova_data::sequence_core::store::ProjectRow;
 use nova_kit::project_tile::ProjectTile;
 
 /// The tile of a look: its glyph (one the app draws) or letters, on its colour, in the ink that reads on it. A plain look
-/// (review 10) has no fill: its glyph takes the colour's shade that reads on each theme's page (3 to 1 for a glyph, 4.5
+/// has no fill: its glyph takes the colour's shade that reads on each theme's page (3 to 1 for a glyph, 4.5
 /// for letters).
 pub fn tile(look: &ProjectLook) -> ProjectTile {
     let glyph = look.glyph.as_deref().and_then(|g| PROJECT_GLYPHS.iter().copied().find(|x| *x == g));
@@ -70,7 +70,7 @@ mod tests {
         assert!(navy.plain.is_none(), "filled by default");
     }
 
-    /// Review 10: a plain look draws no fill, in the shade of its colour that reads on each theme's page.
+    /// A plain look draws no fill, in the shade of its colour that reads on each theme's page.
     #[test]
     fn a_plain_look_has_a_shade_for_each_theme() {
         let sky = tile(&ProjectLook { glyph: Some("globe".into()), letters: "SK".into(), color: "sky".into(), plain: true });

@@ -32,7 +32,7 @@ pub const PAGE_SIDE: f32 = 24.0;
 // The home page's bottom pad under the last card.
 pub const PAGE_BOTTOM: f32 = 40.0;
 /// The fixed icon column of every Home list row (a model logo, a Pilot mark or initials, a device glyph), centred in it.
-/// Walk 23:21: a Pilot's face is the sidebar's list face here too ("same size in every list that shows a Pilot").
+/// A Pilot's face is the sidebar's list face here too ("same size in every list that shows a Pilot").
 pub const ICON_COL: f32 = nova_kit::icons::LIST_FACE;
 /// Where a row's text starts, in every row of every Home card: after the icon column and a 10 px gap.
 pub const TEXT_X: f32 = PAD + ICON_COL + 10.0;
@@ -208,7 +208,7 @@ pub fn hover_row(id: impl Into<ElementId>, h: f32, last: bool, pinned: bool, win
     let t = cx.theme().clone();
     let hs = hover_state(id.clone(), window, cx);
     let k = if pinned { 1.0 } else { hover_mix(&hs, window, cx) };
-    // The wash rounds the corners the row shares with its card (Max's walk, 01.png: square fills in rounded cards).
+    // The wash rounds the corners the row shares with its card (no square fills in rounded cards).
     let wash = nova_kit::controls::edge_wash(format!("{id}-wash"), mix(gpui::transparent_black(), t.hover, k));
     row(h, last, &t).child(wash).id(id).cursor_pointer().on_hover(row_fade_listener(hs))
 }
@@ -377,7 +377,7 @@ pub fn open_options(
     overlays::open(o, window, cx);
 }
 
-/// A select of checked rows ("Shown in the model menu", review 12 §2): a check leads each checked row, a pick flips that
+/// A select of checked rows ("Shown in the model menu"): a check leads each checked row, a pick flips that
 /// row's check in place and the menu stays open, so several rows change in one visit; `on_toggle(i, checked_now)`.
 #[allow(clippy::too_many_arguments)]
 pub fn open_checklist(

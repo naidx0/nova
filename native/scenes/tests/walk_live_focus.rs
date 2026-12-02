@@ -1,4 +1,4 @@
-//! Max, Nov 27 2026 (Pointcast 03, 04, 08): on the live Mac a new chat took no typing (an I-beam, no caret, no
+//! On the live Mac a new chat took no typing (an I-beam, no caret, no
 //! letters) after Settings closed over New and + New picked Thread, and a Pilot's DM opened from the Pilot it was made
 //! in took several clicks before it did. Typed text reaches a box only through the window's platform input handler,
 //! which a box registers as it paints while it has focus. These walks drive Nova the way the app draws: a frame only

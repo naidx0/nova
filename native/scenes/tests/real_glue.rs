@@ -187,7 +187,7 @@ fn links_in_a_stored_thread_open_its_own_surfaces_and_threads() {
     // The panel reads the question and the thread it hangs under, never the side thread's key.
     let drawn = rec.drawn();
     assert!(drawn.contains("Which plan is cheapest?"), "the panel reads the question");
-    // Contract change (#name with no space, walk-r4 d2): the panel reads "#Pricing page".
+    // Contract change (#name with no space): the panel reads "#Pricing page".
     assert!(drawn.contains("#Pricing page"), "the panel names the thread it hangs under");
     let raw = format!("t{side}");
     assert!(!drawn.iter().any(|l| l.split_whitespace().any(|w| w == raw)), "a raw key is drawn: {:?}", drawn.iter().filter(|l| l.contains(&raw)).collect::<Vec<_>>());
@@ -295,7 +295,7 @@ fn a_sandbox_opens_on_this_device_never_the_sample_thread() {
     let page = Route::SettingsPage("sandboxes".into());
     let (nova, vcx) = open(&mut cx, page.clone());
     let terminal = real_route(id, &Open::Terminal);
-    // Contract change (Devices review, walk r6: a row keeps one main action, its secondary ones in its "..." menu):
+    // Contract change (a row keeps one main action, its secondary ones in its "..." menu):
     // this computer's place is its row, and the place's Open is in that row's menu, which leaves the row closed; the
     // row's own press opens its settings and their Open terminal.
     click(vcx, "device-more-0");
@@ -406,7 +406,7 @@ fn add_mcp_server_saves_with_its_secret_and_the_row_says_what_the_count_found() 
     };
     let open_sheet = |vcx: &mut VisualTestContext| vcx.update(|_, cx| nova_kit::overlays::is_open("mcp-add-sheet", cx));
     open(vcx);
-    // Contract change (Tools slice 2, Max Nov 22: one shared step flow): the sheet's fields are now steps of the dialog.
+    // Contract change (Tools slice 2: one shared step flow): the sheet's fields are now steps of the dialog.
     let step = |vcx: &mut VisualTestContext, n: usize| vcx.debug_bounds(format!("mcp-add-stepper:{n}of3").leak()).is_some();
     assert!(step(vcx, 1), "the dialog opens on Server");
     for part in ["mcp-add-name", "mcp-add-kind", "mcp-add-next", "mcp-add-cancel"] {

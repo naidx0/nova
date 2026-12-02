@@ -57,6 +57,8 @@ Read the exit code. A check is green only at exit 0.
 ## Commits and pull requests
 
 - Small commits, each one buildable, with a message that says what changed and why in plain words.
+- Comments, docs, commit messages and pull request text describe the behaviour and its reason, never who asked; sample
+  people and workspaces get invented names (`no_person` in `crates/seq-guards` checks it).
 - Stage files by name. Keep unrelated files, generated output and local config out of the commit.
 - No secrets anywhere: keys and tokens live in environment variables or the OS credential store, never in a file, a
   commit, a log or a fixture. `node scripts/public-audit.mjs` lists anything that looks like one.

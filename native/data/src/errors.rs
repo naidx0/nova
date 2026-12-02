@@ -364,7 +364,7 @@ mod tests {
                 Retry,
             ),
             ("", "GitHub couldn't finish. Try again.", Retry),
-            // Review of PR 1279: only the OAuth codes mean a cancelled sign-in, and a status wins over words.
+            // Only the OAuth codes mean a cancelled sign-in, and a status wins over words.
             (
                 "access_denied",
                 "Sign-in to GitHub was cancelled. Sign in again when you're ready.",

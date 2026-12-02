@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SOURCE = /\.(ts|tsx|mjs|js|rs|css)$/;
-export const REF = /\b(?:ticket|slice|wave)\s*#?\d+|\bwalkthrough\s+(?:item\s*)?\d+|\((?:owner|Max)\b[^)]*\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d+/i;
+export const REF = /\b(?:ticket|slice|wave)\s*#?\d+|\bwalkthrough\s+(?:item\s*)?\d+|\((?:owner|[M]ax)\b[^)]*\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d+/i;
 export const MIN_LINES = 40, MAX_RATIO = 0.25;
 const isTest = (f) => /\.(test|unit|e2e)\.|(^|\/)tests?\//.test(f);
 

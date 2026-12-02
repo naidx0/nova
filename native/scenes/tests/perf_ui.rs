@@ -1,4 +1,4 @@
-//! Lane 3 bench (Max's walkthrough, Nov 15): what a theme switch, a text-size change and a compact-sidebar toggle
+//! The UI bench: what a theme switch, a text-size change and a compact-sidebar toggle
 //! cost per frame, headless (layout + paint into the scene, no GPU). Prints one `PERF` line per measure; run with
 //! `cargo test -p nova-scenes --test integration perf_ui --release -- --nocapture --test-threads=1`.
 

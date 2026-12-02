@@ -7,7 +7,7 @@
 //!   click outside do. It is the shell's last child, so it is the last Tab stop, after the actions;
 //! - body ([`body`]): [`PAD`] in from the sides, [`GAP`] under the head, groups [`ROW_GAP`] apart;
 //! - foot ([`foot`]): one decision row, the one primary first and the quiet actions after it, stretched 60:40
-//!   (`card::decision_row_named`; the order of Max's approvals, "Approve, Always allow, Decline"), [`PAD`] in and under.
+//!   (`card::decision_row_named`; the order of the approvals, "Approve, Always allow, Decline"), [`PAD`] in and under.
 //!
 //! The scan in `kit/tests/one_popup_shell.rs` holds every pop-up in the app to it.
 

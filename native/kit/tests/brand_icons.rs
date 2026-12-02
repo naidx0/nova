@@ -1,4 +1,4 @@
-//! BRAND 14 (Max, Nov 23 2026: "a clean icon set: one family, one stroke, one size grid"): every line icon the app
+//! BRAND 14 (a clean icon set: one family, one stroke, one size grid): every line icon the app
 //! ships is a Hugeicons port (named in `tools/icons/hugeicons/map.txt`), and every icon the app's source draws at a
 //! fixed size sits on the size grid. Another company's mark (brand-, logo-, device-) and a Pilot mark are not line
 //! icons and stay out.

@@ -467,7 +467,7 @@ fn person_row(sel: String, f: &Person, right: Option<AnyElement>, cx: &App) -> A
 
 /// A person's second line: their status in words. Online is said once, by the row's right-hand mark
 /// ([`status_dot`]); "Offline" only when they are away with no status, where the mark shows nothing. Their key's
-/// fingerprint is never on the row (walk Dec 1, 09.png); the row's details sheet has it ([`details`]).
+/// fingerprint is never on the row; the row's details sheet has it ([`details`]).
 fn person_sub(f: &Person) -> String {
     match (f.online, f.status.trim()) {
         (_, s) if !s.is_empty() => {
@@ -498,7 +498,7 @@ pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
     match chat {
         Some(Ok(id)) => {
             forget(cx);
-            // The chat lives with the person (walk Dec 1): their People row opens it and lights.
+            // The chat lives with the person: their People row opens it and lights.
             navigate(Route::Dm(crate::real::person_key(key).into()), window, cx)
         }
         Some(Err(e)) => fail(e, cx),
@@ -1042,8 +1042,8 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
     }
     page = page.child(friends_sec).child(advanced(cx));
 
-    // No friends or shared chats: Friends keeps its two codes, and Shared chats, with nothing to add, is not drawn (walk
-    // r6: no empty-state filler).
+    // No friends or shared chats: Friends keeps its two codes, and Shared chats, with nothing to add, is not drawn (no
+    // empty-state filler).
     if chats.is_empty() {
         return page;
     }
@@ -1233,7 +1233,7 @@ mod tests {
         vcx.simulate_click(pill.center(), gpui::Modifiers::none());
         vcx.run_until_parked();
         let chat = vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).expect("the chat with Bo exists");
-        // Walk Dec 1: it opens on the friend's own row, the chat living with the person, not as a thread.
+        // It opens on the friend's own row, the chat living with the person, not as a thread.
         assert_eq!(nova.read_with(vcx, |v, _| v.route.clone()), Route::Dm(crate::real::person_key(&key).into()), "and it is open, on Bo's row");
         let chats = peers::chats(&dir, &p);
         assert_eq!(chats.iter().map(|c| (c.title.as_str(), c.role.as_str())).collect::<Vec<_>>(), [("Bo", "host")]);
@@ -1255,7 +1255,7 @@ mod tests {
         assert_eq!(vcx.update(|_, cx| crate::pages::chat::person_chat(&key, cx)).as_deref(), Some(chat.as_str()), "still the one chat");
     }
 
-    /// Walk Dec 1 (02, 07, 08.png): messaging a friend listed a thread named after them under Threads, beside their
+    /// Messaging a friend once listed a thread named after them under Threads, beside their
     /// People row. The chat with a friend lives on that row alone: no Threads row, no Shared chats row; a group chat
     /// still lists as a thread.
     #[gpui::test]
@@ -1390,9 +1390,8 @@ mod tests {
         assert!(vcx.debug_bounds(caution).is_none(), "no caution line");
         let (face, name, login, key) = (vcx.debug_bounds("people-preview-avatar").unwrap(), vcx.debug_bounds("people-preview-name").unwrap(), vcx.debug_bounds("people-preview-login").unwrap(), vcx.debug_bounds("people-preview-key").unwrap());
         assert!(name.left() > face.right(), "the name beside the face");
-        // Contract change, Max on the mono key line under the person: "three different types of text almost, which is
-        // a lot". Two styles: the name, then one secondary line with the @login and the short key; the whole key is
-        // the short key's tooltip.
+        // Contract change: the mono key line under the person made three kinds of text, too many. Two styles: the name,
+        // then one secondary line with the @login and the short key; the whole key is the short key's tooltip.
         assert!(key.top() == login.top() && key.size.height == login.size.height && key.left() > login.right(), "the short key shares the login's line and role: {login:?} {key:?}");
         assert!(login.top() >= name.bottom() && key.top() < face.bottom(), "two lines, both beside the face, none under it: {face:?} {key:?}");
         assert_eq!(short_key("3f2a 9c01 77de 0b4e 51aa c2f0"), "Key 3f2a 9c01", "the short key: its first two groups");
@@ -1687,7 +1686,7 @@ mod tests {
     }
 
     /// A friend online reads "Online" once, in the row's right-hand mark; the second line keeps their status in words
-    /// and says "Offline" only for one away with no status (the mark shows nothing then). Walk Dec 1 (09.png): the key's
+    /// and says "Offline" only for one away with no status (the mark shows nothing then). The key's
     /// fingerprint never shows on the row ("available, 61af 93bf ..."); it lives in the row's details sheet.
     #[test]
     fn a_friend_online_reads_online_once() {

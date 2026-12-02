@@ -273,7 +273,7 @@ mod tests {
     fn store() -> Store {
         let s = Store::memory_db().unwrap();
         s.create_chat("c1", "Launch").unwrap();
-        s.add_chat_member("c1", &ChatMember::person("me", "Max"))
+        s.add_chat_member("c1", &ChatMember::person("me", "Bo Chen"))
             .unwrap();
         s
     }

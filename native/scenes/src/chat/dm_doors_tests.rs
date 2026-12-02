@@ -1,4 +1,4 @@
-//! 826, review of PR 858 (R1 to R4, adopted): every door that opens a Pilot's DM opens it as that DM, a DM whose
+//! 826 (R1 to R4): every door that opens a Pilot's DM opens it as that DM, a DM whose
 //! Pilot is gone or lives on another computer opens as the thread it still is, and only status pills say anything
 //! on hover.
 #![cfg(test)]
@@ -224,7 +224,7 @@ fn drawn(vcx: &mut gpui::VisualTestContext, key: &str, mate: &str) -> gpui::Enti
     })
 }
 
-/// X1 (review 858 round 2): a Pilot's DM kept on its `t<id>` route draws the same view frame after frame, never a
+/// A Pilot's DM kept on its `t<id>` route draws the same view frame after frame, never a
 /// fresh one per redraw.
 #[gpui::test]
 fn x1_a_dm_on_its_thread_route_keeps_its_view_across_frames(cx: &mut TestAppContext) {
@@ -288,11 +288,11 @@ fn x2_a_removed_pilots_dm_opens_under_its_name(cx: &mut TestAppContext) {
     assert_eq!(name.as_deref(), Some("Scout"), "the header names the thread");
 }
 
-/// Walk r4 (21, 22: "what model did it use? What's it running on?"): a sub-thread a Pilot started on a model shows that
+/// What model did it use, and what does it run on? A sub-thread a Pilot started on a model shows that
 /// model in its chat box, and its agent in the people list reads "Haiku 5.5 on Claude Code", not only "Claude Code".
 #[gpui::test]
 fn a_sub_thread_shows_the_model_it_ran_on_and_where(cx: &mut TestAppContext) {
-    let api = boot("walkr4-r-model", cx);
+    let api = boot("sub-thread-model", cx);
     let (_, dm) = mate_and_dm(&api);
     let child = {
         let s = api.store.lock().unwrap();

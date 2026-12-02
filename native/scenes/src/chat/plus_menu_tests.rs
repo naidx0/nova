@@ -32,7 +32,7 @@ fn drawn(id: String, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(Box::leak(id.into_boxed_str())).is_some()
 }
 
-/// Max, Nov 25 walk (A2): the plus is for adding things, Attach files first, then a page, a mention, a goal, the commands,
+/// The plus is for adding things, Attach files first, then a page, a mention, a goal, the commands,
 /// the tools and the skills; the model is not in it (it is under the box), and Attach files opens the file picker.
 #[gpui::test]
 fn the_plus_menu_adds_things_attach_first_and_holds_no_model(cx: &mut TestAppContext) {
@@ -151,7 +151,7 @@ fn a_commands_row_shows_its_whole_line_or_its_name_alone(cx: &mut TestAppContext
     drop(menu);
 }
 
-/// Owner, Nov 27 walk: every row of the + menu does something real. Permissions only showed the mode and did nothing
+/// Every row of the + menu does something real. Permissions only showed the mode and did nothing
 /// on a click, so it is gone; its mode is set in the Pilot's Details and in Settings.
 #[gpui::test]
 fn every_plus_row_does_something(cx: &mut TestAppContext) {
@@ -180,7 +180,7 @@ fn every_plus_row_does_something(cx: &mut TestAppContext) {
     }
 }
 
-/// Review 13 §4: once a coding thread has started its project is not under the box but in the + menu, as the Project
+/// Once a coding thread has started its project is not under the box but in the + menu, as the Project
 /// row with the project's name; a thread that is not a coding one has no such row.
 #[gpui::test]
 fn a_coding_threads_project_is_in_the_plus_menu(cx: &mut TestAppContext) {
@@ -216,8 +216,8 @@ fn a_coding_threads_project_is_in_the_plus_menu(cx: &mut TestAppContext) {
     }
 }
 
-/// Walk 1739 K3 (05.png): Project took the person out of the chat, to the New thread page, before anything was chosen
-/// ("it shouldn't take you outside of it"). Its folders open over the box and the chat stays; choosing one then opens
+/// Project took the person out of the chat, to the New thread page, before anything was chosen
+/// (it must keep them in the chat). Its folders open over the box and the chat stays; choosing one then opens
 /// the new thread there.
 #[gpui::test]
 fn project_opens_its_folders_over_the_box_and_stays_in_the_chat(cx: &mut TestAppContext) {
