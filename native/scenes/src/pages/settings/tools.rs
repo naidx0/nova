@@ -342,6 +342,8 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
             (_, false) => super::mcp_add::fresh(&tool.id, cx).unwrap_or_else(|| purpose(&tool.id).1.into()),
         };
         let retry = (tool.broken.is_some() && !wait).then(|| try_again(format!("tile-{}-retry", tool.id), tool.id.to_string(), checking));
+        let id = tool.id.clone();
+        let who = allowed(on, |c| tool.pilots.iter().find(|(id, _)| id == c).map(|(_, on)| *on), cx);
         // On for the agents and answering: Connected, as a connected catalogue row says, before who may use it.
         let connected = (on && tool.broken.is_none() && !wait).then(|| {
             let sel = format!("tile-{}-connected", tool.id);
@@ -349,8 +351,6 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
             div().flex().items_center().gap(u(12.)).child(mark).child(who_cell(i, who.clone(), cx))
         });
         let end = retry.or(connected);
-        let id = tool.id.clone();
-        let who = allowed(on, |c| tool.pilots.iter().find(|(id, _)| id == c).map(|(_, on)| *on), cx);
         let to = slug.clone();
         let connect = move |e: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
             let id = id.clone();
