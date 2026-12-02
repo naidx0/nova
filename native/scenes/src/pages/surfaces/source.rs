@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use gpui::{div, uniform_list, AnyElement, App, Div, Font, FontWeight, IntoElement, ParentElement, Styled, StyledText, TextRun};
+use gpui::{div, px, uniform_list, AnyElement, App, Div, Font, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, TextRun};
 use nova_kit::typeface::{label, styled, MONO};
 use nova_kit::{u, ActiveTheme, Theme};
 
@@ -238,7 +238,7 @@ fn colour(tok: Tok, t: &Theme) -> gpui::Hsla {
 }
 
 /// One 22 tall row: the number right-aligned to 36, the code at 52 (the editor's gutter, 209).
-fn row(i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
+fn row(key: &str, i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
     let line = &doc.lines[i];
     let font = Font { family: MONO.into(), features: Default::default(), fallbacks: None, weight: FontWeight::NORMAL, style: gpui::FontStyle::Normal };
     let spans = match doc.lang {
@@ -249,7 +249,7 @@ fn row(i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
         .iter()
         .map(|(r, tok)| TextRun { len: r.len(), font: font.clone(), color: colour(*tok, t), background_color: None, underline: None, strikethrough: None, font_size: None })
         .collect();
-    let code = styled(MONO13, t.text1).child(StyledText::new(line.clone()).with_runs(runs));
+    let code = styled(MONO13, t.text1).child(nova_kit::selectable::selectable(format!("src:{key}:{i}"), StyledText::new(line.clone()).with_runs(runs)));
     div()
         .relative()
         .h(u(ROW_H))
@@ -258,18 +258,86 @@ fn row(i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
         .child(div().absolute().left(u(52.)).h(u(ROW_H)).flex().items_center().child(code))
 }
 
-/// The file's lines, a screen at a time; `top` pads the first row.
+/// A file this many lines or fewer is laid out whole, as one run of text that selects across its lines; a longer one
+/// is drawn a screen of lines at a time, each line selecting on its own.
+pub const WHOLE_LINES: usize = 2000;
+
+/// The file's lines; `top` pads the first row. Its text selects for Copy (Pointcast 2026-12-02: a JSON file "doesn't
+/// really select anything").
 pub fn view(id: &str, doc: Arc<Doc>, top: f32, cx: &App) -> AnyElement {
-    let _ = cx;
+    if doc.lines.len() <= WHOLE_LINES {
+        return whole(id, &doc, top, cx);
+    }
+    let key = id.to_string();
     let n = doc.lines.len();
     uniform_list(gpui::ElementId::Name(id.to_string().into()), n, move |range, _, cx| {
         let t = cx.theme().clone();
         let mut open = doc.opens.get(range.start).copied().unwrap_or(false);
-        range.map(|i| row(i, &doc, &mut open, &t)).collect::<Vec<_>>()
+        range.map(|i| row(&key, i, &doc, &mut open, &t)).collect::<Vec<_>>()
     })
     .size_full()
     .pt(u(top))
     .into_any_element()
+}
+
+/// `text` (not a file: a page's markup beside a chat) in the code view, read as a file called `name`; split into lines
+/// once per text.
+pub fn text_view(id: &str, text: &str, name: &str, top: f32, cx: &App) -> AnyElement {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static CACHE: std::cell::RefCell<HashMap<String, (u64, Arc<Doc>)>> = Default::default();
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    let sum = h.finish();
+    let doc = CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(d) = c.get(id).filter(|v| v.0 == sum).map(|v| v.1.clone()) {
+            return d;
+        }
+        if c.len() >= 16 {
+            c.clear();
+        }
+        let d = Arc::new(Doc::new(text, name));
+        c.insert(id.to_string(), (sum, d.clone()));
+        d
+    });
+    view(id, doc, top, cx)
+}
+
+/// The whole file as one selectable run beside its line numbers, in a scroll.
+fn whole(id: &str, doc: &Doc, top: f32, cx: &App) -> AnyElement {
+    let t = cx.theme();
+    let font = Font { family: MONO.into(), features: Default::default(), fallbacks: None, weight: FontWeight::NORMAL, style: gpui::FontStyle::Normal };
+    let run = |len: usize, color| TextRun { len, font: font.clone(), color, background_color: None, underline: None, strikethrough: None, font_size: None };
+    let (mut text, mut runs) = (String::new(), Vec::new());
+    let mut open = false;
+    for (i, line) in doc.lines.iter().enumerate() {
+        if i > 0 {
+            text.push('\n');
+            runs.push(run(1, t.text1));
+        }
+        match doc.lang {
+            Some(lang) => runs.extend(tokens(line, lang, &mut open).into_iter().map(|(r, tok)| run(r.len(), colour(tok, t)))),
+            None if !line.is_empty() => runs.push(run(line.len(), t.text1)),
+            None => {}
+        }
+        text.push_str(line);
+    }
+    let numbers = (1..=doc.lines.len()).fold(div().flex_none().w(u(36.)).flex().flex_col().items_end(), |c, i| {
+        c.child(div().h(u(ROW_H)).flex().items_center().child(label(i.to_string(), MONO13, t.text3)))
+    });
+    let code = styled(MONO13, t.text1)
+        .line_height(u(ROW_H))
+        .whitespace_nowrap()
+        .child(nova_kit::selectable::selectable(format!("src:{id}"), StyledText::new(text).with_runs(runs)));
+    div()
+        .id(gpui::ElementId::Name(id.to_string().into()))
+        .size_full()
+        .overflow_y_scroll()
+        .pt(u(top))
+        .child(div().flex().child(numbers).child(div().ml(u(16.)).flex_1().min_w(px(0.)).overflow_hidden().child(code)))
+        .into_any_element()
 }
 
 #[cfg(test)]
