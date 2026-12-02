@@ -446,6 +446,25 @@ impl Store {
         )
     }
 
+    /// Takes back the words member `who`'s kept run ended on in thread `thread_id` after message `after`: its newest
+    /// text rows, back to the row before them that is not its words. For a reply that was only a reaction, which is a
+    /// pill on the person's line and never a message. How many rows went.
+    pub fn drop_last_said_by(
+        &self,
+        thread_id: i64,
+        who: &str,
+        after: i64,
+    ) -> rusqlite::Result<usize> {
+        let Some(last) = self.last_said_by(thread_id, who, after)? else {
+            return Ok(0);
+        };
+        self.conn.execute(
+            "DELETE FROM messages WHERE thread_id=?1 AND id<=?4 AND id>COALESCE((SELECT MAX(id) FROM messages
+             WHERE thread_id=?1 AND id>?3 AND id<?4 AND NOT (kind='text' AND author IS ?2)),?3)",
+            params![thread_id, who, after, last],
+        )
+    }
+
     /// The author (a member id) of each message of a thread that names one, oldest first.
     pub fn message_authors(&self, thread_id: i64) -> rusqlite::Result<Vec<(i64, String)>> {
         let mut s = self.conn.prepare_cached(
@@ -2572,6 +2591,10 @@ where
                 if line > 0 {
                     s.put_reaction(thread_id, line, &m.id, &emoji)?;
                 }
+                // Kept here as it went, the marker is a stored row of the run's words: it goes, the run's steps stay.
+                if let Some(kept_at) = here {
+                    s.drop_last_said_by(thread_id, &m.id, kept_at)?;
+                }
                 Ok(Step::Stored(line))
             })?
             else {
@@ -3022,6 +3045,171 @@ mod tests {
         ] {
             assert!(!keeps_run_inline(&s, t), "{what}");
         }
+    }
+
+    /// A runner that keeps each run in the thread as it goes, under its member id, as the app's does in a coding thread.
+    struct Keeps<'a> {
+        store: &'a std::sync::Mutex<Store>,
+        thread: i64,
+        events: Vec<AgentEvent>,
+    }
+
+    impl MemberRunner for Keeps<'_> {
+        fn run<'a>(
+            &'a self,
+            t: &'a Teammate,
+            _prompt: &'a str,
+            on: &'a (dyn Fn(&AgentEvent) + Sync),
+        ) -> impl std::future::Future<Output = Result<String, TurnError>> + Send + 'a {
+            let chat = chat_id_of(self.thread);
+            async move {
+                let mut said = String::new();
+                for ev in &self.events {
+                    {
+                        let s = self.store.lock().unwrap();
+                        let members = s.chat_members(&chat).unwrap();
+                        let by = members
+                            .iter()
+                            .find(|m| member_teammate(&m.id) == Some(t.id.as_str()))
+                            .map_or_else(|| t.id.clone(), |m| m.id.clone());
+                        s.keep_event_by(self.thread, ev, Some(&by)).unwrap();
+                    }
+                    if let AgentEvent::Text { delta } = ev {
+                        said.push_str(delta);
+                    }
+                    on(ev);
+                }
+                Ok(said)
+            }
+        }
+
+        fn keeps_run_here(&self, _s: &Store, _thread_id: i64) -> bool {
+            true
+        }
+    }
+
+    /// A Pilot whose whole reply in a coding thread is a reaction. Its run is kept in the thread as it goes, so the
+    /// marker was a stored row of its words and the thread read back a message from it. The pill goes on the person's
+    /// line and the marker's row goes, in one piece or as it streamed; a run that worked first keeps its words and
+    /// steps before the marker. Control: a reply in words stays, as the row the run kept.
+    #[tokio::test]
+    async fn a_kept_run_that_only_reacts_leaves_no_message() {
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let done = || AgentEvent::Done {
+            summary: String::new(),
+        };
+        let step: AgentEvent = serde_json::from_value(serde_json::json!({
+            "type": "step", "kind": "read", "label": "Read", "target": "form.rs", "status": "done"
+        }))
+        .unwrap();
+        let wren: Teammate = serde_json::from_value(
+            serde_json::json!({ "id": "wren", "name": "Wren", "agent": "codex", "model": "gpt-6-luna" }),
+        )
+        .unwrap();
+        let turn = |tag: &str, events: Vec<AgentEvent>| {
+            let wren = wren.clone();
+            let tag = tag.to_string();
+            async move {
+                let s = store(&tag);
+                s.put_teammate(&wren).unwrap();
+                let t = s
+                    .create_thread_as("Fix login", "codex", None, "chat", Some("/tmp/repo"))
+                    .unwrap();
+                s.add_thread_person(t, "me", "Bank").unwrap();
+                let s = std::sync::Mutex::new(s);
+                let runner = Keeps {
+                    store: &s,
+                    thread: t,
+                    events,
+                };
+                let r = chat_turn_run(
+                    |f| f(&s.lock().unwrap()),
+                    &chat_id_of(t),
+                    t,
+                    "me",
+                    "@wren thanks, just react",
+                    &[],
+                    runner,
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+                let s = s.into_inner().unwrap();
+                let said: Vec<(String, String)> = s
+                    .transcript(t, 20)
+                    .unwrap()
+                    .into_iter()
+                    .map(|m| (m.role, m.body))
+                    .collect();
+                let line = s.last_line_of(t, "me").unwrap().unwrap();
+                let pills: Vec<String> = s
+                    .thread_reactions(t, "me")
+                    .unwrap()
+                    .remove(&line)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|r| r.emoji)
+                    .collect();
+                let steps: i64 = s
+                    .conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM messages WHERE thread_id=?1 AND kind='step'",
+                        [t],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                (r, said, pills, steps)
+            }
+        };
+        let asked = ("user".to_string(), "@wren thanks, just react".to_string());
+
+        let (r, said, pills, _) = turn("kept-reacts", vec![text("[[react:👍]]"), done()]).await;
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].kind.as_str(), r[0].body.as_str()), ("reaction", "👍"));
+        assert_eq!(pills, ["👍"], "the pill is on the person's line");
+        assert_eq!(said, [asked.clone()], "Wren posted nothing");
+
+        // The marker as it streamed, in rows nothing folded into one.
+        let (r, said, pills, _) =
+            turn("kept-reacts-streamed", vec![text("[[rea"), text("ct:👍]]")]).await;
+        assert_eq!(r[0].kind, "reaction");
+        assert_eq!(pills, ["👍"]);
+        assert_eq!(said, [asked.clone()], "no part of the marker stays");
+
+        let (r, said, pills, steps) = turn(
+            "kept-works-then-reacts",
+            vec![
+                text("Checking the form first."),
+                step,
+                text("[[react:done]]"),
+                done(),
+            ],
+        )
+        .await;
+        assert_eq!(r[0].kind, "reaction");
+        assert_eq!(pills, ["✅"]);
+        assert_eq!(
+            said,
+            [
+                asked.clone(),
+                ("agent".to_string(), "Checking the form first.".to_string())
+            ],
+            "its words before the step stay, the marker goes"
+        );
+        assert_eq!(steps, 1, "its step stays");
+
+        let (r, said, pills, _) =
+            turn("kept-answers", vec![text("The form is fixed."), done()]).await;
+        assert_eq!(r[0].kind, "text");
+        assert!(pills.is_empty());
+        assert_eq!(
+            said,
+            [
+                asked,
+                ("agent".to_string(), "The form is fixed.".to_string())
+            ],
+            "a reply in words is the row its run kept, once"
+        );
     }
 
     /// T59: only an asked plan plans; a plain mention of a coding agent does not.
