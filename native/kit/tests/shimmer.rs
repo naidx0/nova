@@ -101,10 +101,10 @@ fn asked(place: Place, reduce: bool, cx: &mut TestAppContext) -> (usize, usize) 
     let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| n.set(n.get() + 1)));
     let mut frames = 0;
     for _ in 0..FRAMES {
-        frames += cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx)
-        });
+        // One display frame: the callbacks asked for run, and a test window a callback marked changed draws itself
+        // again as the effects settle. A draw called here as well painted each frame twice, so the line asked twice a
+        // frame (120 for 60).
+        frames += cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.executor().advance_clock(motion::FRAME);
         cx.run_until_parked();
     }
