@@ -341,6 +341,41 @@ pub struct CatalogRow {
 /// The connector field that names the catalogue entry it came from.
 const CATALOG_FIELD: &str = "catalog";
 
+/// How long a server's answer stands, in milliseconds. A row asked longer ago than this is asked again.
+const PROBE_EVERY_MS: i64 = 10 * 60 * 1000;
+
+/// The connectors a probe is asking now, so two reads of the catalogue never start two probes of one server.
+static PROBING: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// The connectors to ask again at `now`: never asked, or last asked [`PROBE_EVERY_MS`] ago or longer.
+fn stale(all: &[Connector], now: i64) -> Vec<&Connector> {
+    let old = |c: &&Connector| c.checked_at.is_none_or(|t| now - t >= PROBE_EVERY_MS);
+    all.iter().filter(old).collect()
+}
+
+/// An HTTP connector whose server is on this machine. A test, and a run on a debug profile
+/// (`SEQUENCE_DEBUG_PROFILE`), reach only this machine: there a read of the catalogue asks these and starts no command.
+fn on_this_machine(c: &Connector) -> bool {
+    let rest = c.url.split_once("://").map_or("", |(_, rest)| rest);
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    let loopback = host
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_loopback());
+    c.kind == cx::Kind::Http && (host == "localhost" || loopback)
+}
+
+/// The connectors one probe took to ask. Dropped, they can be taken again.
+struct Asking(Vec<String>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let mut busy = lock(&PROBING);
+        for id in &self.0 {
+            busy.remove(id);
+        }
+    }
+}
+
 /// The connector a `tool.<id>` setting card names, by connector id or catalogue id. A catalogue entry not installed
 /// yet is returned as the row it would install as, so a Connect card can name it without changing the store. `needs`
 /// is true while it has no connector row or a secret its sign-in needs is absent.
@@ -737,19 +772,67 @@ impl Api {
         if made.is_some() {
             changed(self);
         }
+        // Each row's state below is what its server last said; a stale answer is asked for again in the background.
+        if let Some(app) = self.live.get().and_then(|l| l.api()) {
+            app.tools_probe();
+        }
         let brought = self.brought(through_claude);
         let path = seq_clis::app_path();
         catalog_from(&all, &Vault, &brought, &path, github_app)
     }
 
-    /// Ask again every connector whose last answer is stale, one at a time; how many were asked.
-    pub(crate) async fn probe_stale<H, G, Gut>(&self, _headers: H, _renew: G) -> usize
+    /// Ask again, in the background, every connector whose last answer is stale ([`stale`]); how many this call
+    /// started. Reading the catalogue calls it, so Tools shows what each server says now and not what was true when its
+    /// token was kept: each answer is recorded on its row as a count's is (the tools or `last_error`, `checked_at`, a
+    /// 401 kept for the row's sign-in), and `connectors://changed` follows it.
+    pub fn tools_probe(self: &Arc<Self>) -> usize {
+        let here_only = cfg!(test) || std::env::var_os("SEQUENCE_DEBUG_PROFILE").is_some();
+        let asking = self.take_stale(here_only);
+        let n = asking.0.len();
+        if n > 0 {
+            let app = self.clone();
+            crate::rt::spawn(async move {
+                let headers = |c: &Connector| header_secrets(&*seq_vault::default_store(), c);
+                app.ask(asking, headers, renew).await;
+            });
+        }
+        n
+    }
+
+    /// [`Api::tools_probe`] awaited, with `headers` and `renew` as [`count_in`] takes them; how many were asked.
+    pub(crate) async fn probe_stale<H, G, Gut>(&self, headers: H, renew: G) -> usize
     where
         H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
         G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
         Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
     {
-        0
+        self.ask(self.take_stale(false), headers, renew).await
+    }
+
+    /// The stale connectors no probe is asking now, taken for this one; `here_only` keeps [`on_this_machine`]'s.
+    fn take_stale(&self, here_only: bool) -> Asking {
+        let all = lock(&self.store).connectors().unwrap_or_default();
+        let mut busy = lock(&PROBING);
+        let now = crate::peers::commands::now_ms();
+        let ids = stale(&all, now)
+            .into_iter()
+            .filter(|c| !here_only || on_this_machine(c))
+            .filter(|c| busy.insert(c.id.clone()))
+            .map(|c| c.id.clone());
+        Asking(ids.collect())
+    }
+
+    /// Count each of `asking`, one at a time.
+    async fn ask<H, G, Gut>(&self, asking: Asking, headers: H, renew: G) -> usize
+    where
+        H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
+        G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
+        Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    {
+        for id in &asking.0 {
+            let _ = count_in(self, id, &headers, &renew).await;
+        }
+        asking.0.len()
     }
 
     /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
@@ -3682,6 +3765,41 @@ mod sign_in_tests {
         assert_eq!(app.probe_stale(headers, no_renew).await, 1);
         assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
         forget_401(&ended.id);
+    }
+
+    /// Which rows a read of the catalogue asks again: one never asked or asked long ago; and, in a test or on a debug
+    /// profile, only a server on this machine.
+    #[test]
+    fn a_fresh_answer_stands_and_a_test_profile_asks_only_this_machine() {
+        let at = |name: &str, url: &str, checked: Option<i64>| {
+            let mut c = cx::validate(&draft(name, url), &[], &[]).unwrap();
+            c.checked_at = checked;
+            c
+        };
+        let now = 50 * PROBE_EVERY_MS;
+        let all = [
+            at("Never", URL, None),
+            at("Old", URL, Some(now - PROBE_EVERY_MS)),
+            at("Fresh", URL, Some(now - PROBE_EVERY_MS + 1)),
+            at("Just now", URL, Some(now)),
+        ];
+        let names: Vec<&str> = stale(&all, now).iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Never", "Old"]);
+        for (url, here) in [
+            ("http://127.0.0.1:4010/mcp", true),
+            ("http://localhost:4010/mcp", true),
+            ("https://mcp.example.test/mcp", false),
+            ("https://127.example.test/mcp", false),
+            ("https://localhost.example.test/mcp", false),
+        ] {
+            assert_eq!(on_this_machine(&at("Where", url, None)), here, "{url}");
+        }
+        let mut command = at("Command", "http://127.0.0.1:4010/mcp", None);
+        command.kind = cx::Kind::Stdio;
+        assert!(
+            !on_this_machine(&command),
+            "a command is started, not reached"
+        );
     }
 
     /// Mutant R25: a sign-in that keeps its token forgets the connector's kept 401.

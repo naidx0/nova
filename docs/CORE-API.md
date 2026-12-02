@@ -2535,6 +2535,13 @@ Event `connectors://changed` after every change. Checks (core `validate`, mirror
 1 to 40 characters, unique; a stdio command; an `https://` URL (or `http://localhost`, `127.0.0.1`, `[::1]`); at most 16 secrets,
 each name letters, digits, `-` and `_` (at most 64), unique, with a value; headers only for HTTP.
 
+**A row's state is its server's last answer.** Reading the catalogue (`tools_catalog`) also starts `tools_probe`: every
+connector whose `checked_at` is absent or 10 minutes old is counted again in the background, one at a time, as
+`connector_test` counts it. Each answer sets `checked_at` and the tools or `last_error`, keeps a 401 for the row's
+sign-in (the row then reads `needs_sign_in`), and sends `connectors://changed`. A connector being asked is not asked
+twice. A test and a run on a debug profile (`SEQUENCE_DEBUG_PROFILE`) reach only this machine: there only an HTTP server
+at `localhost` or a `127.` address is asked, and no command is started.
+
 **Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's; a delegated run (depth above 0) gets a
 connector only when `subagents` is on (the lean sub-agent profile loads no user connectors by default); a new connector is
 enabled for nobody (never auto-trusted).
