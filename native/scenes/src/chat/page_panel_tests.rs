@@ -812,8 +812,8 @@ fn a_file_link_opens_in_the_pane_at_the_file_the_run_meant(cx: &mut TestAppConte
     let (folder, docs) = (dir.join("Agent Work"), dir.join("Pure3SI").join("docs"));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::create_dir_all(&docs).unwrap();
-    std::fs::write(docs.join("model-factory.md"), "# Model Factory\n").unwrap();
-    std::fs::write(docs.join("model-factory.html"), "<h1>Model Factory</h1>").unwrap();
+    std::fs::write(docs.join("model-factory.md"), "# Launch Brief\n").unwrap();
+    std::fs::write(docs.join("model-factory.html"), "<h1>Launch Brief</h1>").unwrap();
     std::fs::write(dir.join("crash.log"), "panicked at nested_pump.rs\n").unwrap();
     let id = {
         let s = api.store.lock().unwrap();

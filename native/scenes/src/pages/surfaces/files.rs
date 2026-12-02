@@ -1359,12 +1359,12 @@ mod tests {
     fn a_markdown_file_is_parsed_once_until_it_changes() {
         let dir = std::env::temp_dir().join(format!("md-once-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("brief.md"), "# Model Factory\n\nThe idea.\n").unwrap();
+        std::fs::write(dir.join("brief.md"), "# Launch Brief\n\nThe idea.\n").unwrap();
         let ws = super::super::data::DiskWorkspace::folder(&dir);
         let first = md_doc(&ws, "brief.md").expect("it reads");
         assert!(matches!(first.first(), Some(Block::Heading(1, _))), "{first:?}");
         assert!(Arc::ptr_eq(&first, &md_doc(&ws, "brief.md").unwrap()), "parsed once");
-        std::fs::write(dir.join("brief.md"), "# Model Factory\n\nThe idea, longer now.\n\n## Next\n").unwrap();
+        std::fs::write(dir.join("brief.md"), "# Launch Brief\n\nThe idea, longer now.\n\n## Next\n").unwrap();
         let again = md_doc(&ws, "brief.md").unwrap();
         assert!(!Arc::ptr_eq(&first, &again) && again.len() > first.len(), "read again once it changed: {again:?}");
         assert!(md_doc(&ws, "gone.md").is_err(), "control: a missing file says so");

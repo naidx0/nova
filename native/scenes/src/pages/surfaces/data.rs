@@ -520,12 +520,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         let file = other.join("model-factory.md");
-        std::fs::write(&file, "# Model Factory\n").unwrap();
+        std::fs::write(&file, "# Launch Brief\n").unwrap();
         let whole = file.to_string_lossy().replace('\\', "/");
         let ws = DiskWorkspace::folder(&root);
-        assert_eq!(ws.read(&whole).unwrap(), b"# Model Factory\n");
+        assert_eq!(ws.read(&whole).unwrap(), b"# Launch Brief\n");
         assert_eq!(ws.abs(&whole).map(|p| p.exists()), Some(true));
-        assert_eq!(NoFolder.read(&whole).unwrap(), b"# Model Factory\n", "a thread with no folder reads it too");
+        assert_eq!(NoFolder.read(&whole).unwrap(), b"# Launch Brief\n", "a thread with no folder reads it too");
         assert!(NoFolder.abs(&whole).is_some());
         assert!(ws.read("../Pure3SI/docs/model-factory.md").is_err(), "control: a relative name never leaves the folder");
         assert!(NoFolder.read("model-factory.md").is_err(), "control: no folder, no relative names");

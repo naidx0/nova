@@ -265,7 +265,7 @@ mod tests {
     fn a_page_keeps_the_scheme_its_author_styled_it_for() {
         let (light, dark) = (Theme::light(), Theme::dark());
         let (light_bg, dark_bg) = (css(light.bg), css(dark.bg));
-        let authored = "<html><head><style>body{color:#1a1a1a;font:16px sans-serif}.box{border:1px solid #e5e5e5}</style></head><body><h1>Model Factory</h1></body></html>";
+        let authored = "<html><head><style>body{color:#1a1a1a;font:16px sans-serif}.box{border:1px solid #e5e5e5}</style></head><body><h1>Launch Brief</h1></body></html>";
         assert_eq!(ground(&with_tokens(authored, &dark)), (false, light_bg.clone()), "a light page in the dark app keeps a light ground");
         assert_eq!(ground(&with_tokens(authored, &light)), (false, light_bg.clone()));
         let inline = "<p style=\"color:#222\">Plan</p>";
