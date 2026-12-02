@@ -8,6 +8,9 @@ Transcript: like the real CLI, every answered turn is logged under CLAUDE_CONFIG
 id>.jsonl as an assistant line with message.usage (input 10, output 5, cache creation 3, cache read 100, the --model it was
 started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home."""
 import json, os, re as _re, sys, time
+# Like the real CLI, it writes UTF-8 (its health check prints ✓ and …); Python's own default on a Windows pipe is the
+# locale's code page, where they cannot be written.
+for _s in (sys.stdout, sys.stderr): _s.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     import fake_shot
