@@ -201,6 +201,26 @@ fn test_behavior() -> Option<TestInstallBehavior> {
     *TEST_INSTALL_BEHAVIOR.lock().unwrap()
 }
 
+/// While set, an install's worker stops once it has published its last state, so a test acts in that window.
+#[cfg(test)]
+static TEST_HOLD_FINISHED: std::sync::LazyLock<(Mutex<bool>, std::sync::Condvar)> =
+    std::sync::LazyLock::new(|| (Mutex::new(false), std::sync::Condvar::new()));
+
+#[cfg(test)]
+fn test_hold_finished() {
+    let (lock, wake) = &*TEST_HOLD_FINISHED;
+    let mut hold = lock.lock().unwrap();
+    while *hold {
+        hold = wake.wait(hold).unwrap();
+    }
+}
+
+#[cfg(test)]
+fn set_test_hold_finished(on: bool) {
+    *TEST_HOLD_FINISHED.0.lock().unwrap() = on;
+    TEST_HOLD_FINISHED.1.notify_all();
+}
+
 fn protect_explicit_path(provider: &str, managed_root: &PathBuf) -> R<()> {
     if let Some(chosen) = sequence_core::detect::program(provider) {
         if chosen.starts_with(managed_root) {
@@ -314,6 +334,8 @@ impl Api {
                     &events,
                 );
             }
+            #[cfg(test)]
+            test_hold_finished();
             if let Ok(mut ops) = OPERATIONS.lock() {
                 ops.cancels.remove(&operation);
             }
@@ -421,6 +443,7 @@ mod tests {
         ops.states.remove("codex");
         ops.cancels.clear();
         *TEST_INSTALL_BEHAVIOR.lock().unwrap() = None;
+        set_test_hold_finished(false);
     }
 
     #[test]
@@ -433,6 +456,9 @@ mod tests {
             .contains("no managed install"));
         let idle = api.provider_install_state("codex");
         assert_eq!((idle.phase, idle.operation_id), (InstallPhase::Idle, None));
+        // Each worker stops right after its last state: an operation that announced its end must already be over,
+        // however late its thread runs on.
+        set_test_hold_finished(true);
 
         *TEST_INSTALL_BEHAVIOR.lock().unwrap() = Some(TestInstallBehavior::WaitForCancel);
         let first = api.provider_install_start("codex").unwrap();
@@ -459,6 +485,10 @@ mod tests {
         let done = state_from(&rx, InstallPhase::Succeeded);
         assert_eq!(done.operation_id.as_deref(), Some(second.as_str()));
         assert_eq!((done.downloaded_bytes, done.total_bytes), (2, Some(2)));
+        assert!(
+            api.provider_install_cancel(&second).is_err(),
+            "a finished operation is not running"
+        );
 
         *TEST_INSTALL_BEHAVIOR.lock().unwrap() = Some(TestInstallBehavior::Fail);
         let third = api.provider_install_start("codex").unwrap();
