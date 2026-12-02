@@ -2250,6 +2250,118 @@ pub(crate) async fn read_reply<R: tokio::io::AsyncBufRead + Unpin>(
     }
 }
 
+/// Nova's own calls to a stdio server's tools (an import reading a mailbox), not an agent's: [`StdioSession::start`]
+/// starts the server and says hello, [`StdioSession::call`] calls one tool and waits for its answer, and
+/// [`StdioSession::close`] ends the server and what it started. A connector's server runs through `seqd connector-run`
+/// ([`launch`]), which keeps to the connector's grant, so a call out of it is refused there.
+pub struct StdioSession {
+    child: Box<dyn ChildWrapper>,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    next: u64,
+}
+
+impl StdioSession {
+    /// Start `program` and `initialize`; fails when it does not answer within `timeout`.
+    pub async fn start(
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<StdioSession, String> {
+        let mut child = spawn_with(program, args, env, Stdio::null())
+            .map_err(|e| format!("The server did not start: {e}"))?;
+        let stdin = child.stdin().take().ok_or("no stdin")?;
+        let stdout = child.stdout().take().ok_or("no stdout")?;
+        let mut s = StdioSession {
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            next: 1,
+        };
+        let hello = json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sequence","version":"1"}});
+        if let Err(e) = s.request("initialize", hello, timeout).await {
+            s.close().await;
+            return Err(e);
+        }
+        let note = json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string() + "\n";
+        s.stdin
+            .write_all(note.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(s)
+    }
+
+    /// Call `tool` with `arguments`: its payload ([`tool_payload`]), or the tool's own failure as an error.
+    pub async fn call(
+        &mut self,
+        tool: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let r = self
+            .request(
+                "tools/call",
+                json!({"name": tool, "arguments": arguments}),
+                timeout,
+            )
+            .await?;
+        tool_payload(&r)
+    }
+
+    async fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let id = self.next;
+        self.next += 1;
+        let line =
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string() + "\n";
+        self.stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        match tokio::time::timeout(timeout, read_reply(&mut self.lines, id)).await {
+            Ok(Err(e)) if e == CLOSED => Err("The server stopped.".into()),
+            Ok(r) => r,
+            Err(_) => Err(format!(
+                "The server did not answer within {} seconds.",
+                timeout.as_secs()
+            )),
+        }
+    }
+
+    /// End the server and everything it started, and wait for it.
+    pub async fn close(mut self) {
+        let _ = self.child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+    }
+}
+
+/// What a `tools/call` result carries: its `structuredContent`, else its first text read as JSON (or as a string). A
+/// result marked `isError` is an error with its text.
+pub fn tool_payload(result: &Value) -> Result<Value, String> {
+    let text = result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|c| c["text"].as_str())
+        .unwrap_or_default();
+    if result["isError"] == json!(true) {
+        return Err(if text.is_empty() {
+            "The tool failed.".into()
+        } else {
+            text.chars().take(400).collect()
+        });
+    }
+    if result["structuredContent"].is_object() {
+        return Ok(result["structuredContent"].clone());
+    }
+    Ok(crate::json_from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string())))
+}
+
 #[cfg(test)]
 #[path = "connectors_recheck_tests.rs"]
 mod rev1196_recheck;

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The fake Gmail MCP server (tests/fixtures/fake-mcp/gmail.mjs) as a command a connector can name.
+exec node "$(dirname "$0")/../fake-mcp/gmail.mjs" "$@"
