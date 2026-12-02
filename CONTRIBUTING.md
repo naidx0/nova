@@ -47,7 +47,7 @@ is, and each runs the command beside it:
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
 | rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter |
-| linux | Linux | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` with no display, leaving out the tests the workflow's `LINUX_SKIP` names, each with its reason |
+| linux | Linux | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` with no display, leaving out the tests the workflow's `LINUX_SKIP` names, each with its reason, and `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on Linux alone) |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows, in two parts | the same native build and tests |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |

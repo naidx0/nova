@@ -41,6 +41,7 @@ node --test 'scripts/*.test.mjs'                                      # ci: scri
 cargo nextest run --workspace --locked                                # ci: rust (cargo test --workspace also works)
 cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run  # ci: macos, windows (the app and the tests)
 cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: macos, windows
+cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings  # ci: linux
 python3 native/tools/bundle_macos_test.py                             # ci: macos
 cargo build --release -p sequence-daemon                              # target/release/seqd
 cargo run --manifest-path native/Cargo.toml -p sequence               # dev loop
