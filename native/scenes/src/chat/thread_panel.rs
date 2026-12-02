@@ -3,7 +3,7 @@
 //! under it. The first reply starts the thread under the conversation's (core `parent_id`, so the parent's replies row
 //! counts it); a side thread that already exists (a `/btw` answer, a handoff's talk) opens the same way.
 
-use gpui::{div, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
 use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
@@ -334,7 +334,22 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
                 .border_color(t.hairline)
                 .child(parent),
         )
-        .child(div().flex_1().min_h(u(REPLIES_MIN)).flex().flex_col().pt(u(sp_6)).child(div().debug_selector(|| "thread-panel-replies".into()).flex_1().min_h_0().relative().child(panel.view.clone())))
+        // The replies, then the box, follow the post. A thread with replies fills the pane (the replies scroll in it,
+        // at least 240 px under a tall post); a fresh one is only its box, with what is left under the box, never
+        // between the post and it.
+        .child({
+            let replied = !panel.view.read(cx).model.items.is_empty();
+            // The thread's view lays its box out from its own foot, so a fresh thread is given the box's band.
+            let band = panel.view.update(cx, |v, cx| v.stack_height(cx)) + ThreadView::stack_gap();
+            div()
+                .when(replied, |d| d.flex_1().min_h(u(REPLIES_MIN)))
+                .when(!replied, |d| d.flex_none().h(u(band + sp_6)))
+                .flex()
+                .flex_col()
+                .pt(u(sp_6))
+                .child(div().debug_selector(|| "thread-panel-replies".into()).flex_1().min_h_0().relative().child(panel.view.clone()))
+        })
+        .when(panel.view.read(cx).model.items.is_empty(), |d| d.child(div().flex_1()))
         .into_any_element();
     Some(super::side::Pane { head, body })
 }

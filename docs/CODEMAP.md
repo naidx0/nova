@@ -107,7 +107,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/memembed.rs` | the semantic channel of the layered memory: the Embedder trait, the mem_vec store, the cosine ranking fused into recall |
 | `crates/core/src/memlayers.rs` | layered memory, one store for the person and every Pilot (owner, layer, grants, uid, topic, origin, porter recall where the newest correction wins, update on write, durability, the Memory page data) |
 | `crates/core/src/memreader.rs` | one reading contract over the memory stores: a seat and a query in, picks and skips with why out; the turn's numbered brain block and the cards a reply may cite |
-| `crates/core/src/memsource.rs` | memory sources: a connector that declares `memory` is searched by every turn's recall (hits fused by RRF, marked with the source) and, when its setting says so, sent new personal notes |
+| `crates/core/src/memsource.rs` | memory sources: a connector that declares `memory` is searched by the recall of a turn whose agent has it on (hits fused by RRF, marked with the source) and, when its setting says so, sent new personal notes |
 | `crates/core/src/mychats.rs` | the person's own chats as an agent in their own chat reads them (list, search, read), redacted, each chat by id and title |
 | `crates/core/src/naming.rs` | naming a chat after its first turn: the prompt, the cheap model, cleaning the answer |
 | `crates/core/src/notify.rs` | notifications made from what the store records (a pilot done, a failed run, a question, a mention), routes, quiet hours and the read mark |
@@ -332,6 +332,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/mem_repeats.rs` | a Pilot's repeated memory search in one run answered from the first, with no second request row; any write forgets them |
 | `crates/seq-shell/src/memsources.rs` | asks the switched-on memory sources over MCP HTTP for a turn (a short wait, errors to stderr, secrets from the vault) and sends new notes to a source set to save |
 | `crates/seq-shell/src/naming.rs` | names a chat after its first turn with a cheap model, in an empty folder |
+| `crates/seq-shell/src/github_import.rs` | a GitHub repository into a workspace on the GitHub sign-in: the account's repositories, a clone with the sign-in for that run only, its memory note |
 | `crates/seq-shell/src/new_project.rs` | new projects: clone a repository into an empty folder, or a new folder with git, a README and a first commit |
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
@@ -400,6 +401,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/bench/` | lean-ness bench (lean.ps1, lean-mac.sh) and nova-bench (nova.mjs): one report and baseline for app, seqd, Pilot context, routines, relay, agent loop, turn and devices |
 | `scripts/br-own-browser-check.mjs` | the owner's read-only check of Your Chrome: attaches to his running Chrome with his Allow, opens its own windows to two signed-in sites, reads each title and first post's author and text, shoots each, passes when both are signed in, closes only its own |
 | `scripts/check-footprint.mjs` | fails when the release seqd binary is over its size budget |
+| `scripts/ci-caches.mjs` | CI only: after each CI run of main, deletes main's older cached target dirs so each family keeps one entry and the repository stays under GitHub's 10 GB cache cap |
+| `scripts/ci-changes.mjs` | CI only: says whether a pull request reaches the native app and the desktop tests (their crates and what those link, by cargo metadata, and the files their sources name), so one that does not skips those jobs; and the `checks` verdict over every job's result |
 | `scripts/ci-mtimes.mjs` | CI only: stamps the commit a cached cargo target dir was built from and dates back the sources cargo checks that are unchanged since, so a restored target rebuilds only the changed crates |
 | `scripts/ci-summary.mjs` | the newest verify report, failures first, for a CI run's summary page |
 | `scripts/codemap.mjs` | lists the tree's crates, modules, UI files and scripts and keeps docs/CODEMAP.md in step |

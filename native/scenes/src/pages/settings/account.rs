@@ -195,6 +195,7 @@ pub(super) fn github_changed(cx: &mut App) {
     g.turn += 1;
     g.read = None;
     g.reading = false;
+    super::github_import::changed(cx);
     cx.refresh_windows();
 }
 
@@ -1016,7 +1017,9 @@ pub fn import(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let first = cards.next().unwrap_or_else(div);
     // Coordinator on the after shots (walk r6): Import everything stands in the page's head, with no label of its own.
     let all = import_all_button(arg, cx).into_any_element();
-    column("Import", Some(all), cx).child(super::ui::lead(first)).children(cards.map(|c| gap(super::ui::CARD_GAP, c)))
+    // A repository from the GitHub sign-in comes in here too, beside the agents' setups: one way in for every import.
+    let github = gap(super::ui::CARD_GAP, super::github_import::card(window, cx));
+    column("Import", Some(all), cx).child(super::ui::lead(first)).child(github).children(cards.map(|c| gap(super::ui::CARD_GAP, c)))
 }
 
 /// [`import`]'s cards with `more` as the setup card's last row, under its own head and button (General's card).

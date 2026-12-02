@@ -597,6 +597,29 @@ for line in turns:
         said = v if isinstance(v, str) else json.dumps(v, sort_keys=True)
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": not ok}]}})
         out({"type": "assistant", "message": {"id": f"msg_{n}v{k}", "content": [{"type": "text", "text": f" result {k}: {said}"}]}})
+    # "MCPX <server> <tool> <json>" (the MCP matrix, crates/seq-shell/tests/mcp_matrix.rs): what Claude Code does with
+    # one server of its --mcp-config, by name. It starts it and lists its tools, asks about the call (can_use_tool), and
+    # on a yes calls it. The text says " servers=[..]", " tools <server>=[..]" (or why it has none),
+    # " call <server>.<tool>: allow|deny" and " result: <the tool's text>". The last such line of a turn is the one run.
+    for srv, tool, raw in _re.findall(r"MCPX (\S+) (\w+) (\{.*\})\r?$", new, _re.M)[-1:]:
+        import fake_mcp
+        inp = json.loads(raw)
+        servers = load_mcp_config_arg().get("mcpServers", {}) if "--mcp-config" in a else {}
+        def _say(tag, t): out({"type": "assistant", "message": {"id": f"msg_{n}mx{tag}", "content": [{"type": "text", "text": t}]}})
+        _say("s", " servers=" + json.dumps(fake_mcp.names(servers)))
+        c, listed = fake_mcp.open_named(servers, srv)
+        _say("t", f" tools {srv}=" + (json.dumps(listed) if c else listed))
+        if not c: continue
+        out({"type": "control_request", "request_id": f"perm-mcpx-{n}", "request": {"subtype": "can_use_tool", "tool_name": f"mcp__{srv}__{tool}", "input": inp}})
+        beh = json.loads(sys.stdin.readline())["response"]["response"]["behavior"]
+        _say("c", f" call {srv}.{tool}: " + ("allow" if beh == "allow" else "deny"))
+        if beh == "allow":
+            tu = f"tu_mcpx_{n}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}mxu", "content": [{"type": "tool_use", "id": tu, "name": f"mcp__{srv}__{tool}", "input": inp}]}})
+            ok, said = c.call(tool, inp)
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": not ok}]}})
+            _say("v", " result: " + said)
+        c.close()
     # "conform" (the cross-provider conformance turn): the seq server's tool list, then two `seq` calls in one turn,
     # both announced and both asked about before either runs. A denied call never runs; each result carries its own
     # tool_use id, and the text says " conform <k> <tool>: allow|deny" then " result <k>: <the tool's text>".

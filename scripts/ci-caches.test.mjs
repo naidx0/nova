@@ -1,0 +1,43 @@
+// Run: node --test scripts/ci-caches.test.mjs
+// scripts/ci-caches.mjs: of each target-dir family main keeps the newest entry, and nothing else is ever deleted.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { stale, MAIN } from "./ci-caches.mjs";
+
+const c = (id, key, created_at, ref = MAIN) => ({ id, key, ref, created_at, size_in_bytes: 1 << 30 });
+const LOCK = "677613f0d4f67f487f880603f226041fc08236d84049e4a76ccbc48ca3e059c4";
+
+test("of each target-dir family on main, all but the newest entry is stale", () => {
+  const caches = [
+    c(1, `native-Windows-${LOCK}-46766845137-1`, "2026-12-01T23:33:39Z"),
+    c(2, `native-Windows-${LOCK}-46771242171-1`, "2026-12-01T23:49:22Z"),
+    c(3, `native-Windows-${LOCK}-46771242171-2`, "2026-12-01T23:59:00Z"),
+    c(4, `rust-Linux-98d7-46766845137-1`, "2026-12-01T23:15:18Z"),
+    c(5, `rust-Linux-98d7-46771242171-1`, "2026-12-01T23:40:32Z"),
+    c(6, `rust-macos-98d7-46766845137-1`, "2026-12-01T23:17:36Z"),
+    c(7, `native-macOS-${LOCK}-46766845137-1`, "2026-12-01T23:32:07Z"),
+    // Another lock file is another family: its dependencies differ.
+    c(8, `native-macOS-0000-46700000000-1`, "2026-11-30T10:00:00Z"),
+  ];
+  assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 2, 4]);
+  assert.deepEqual(stale([...caches].reverse()).map((x) => x.id).sort(), [1, 2, 4], "whatever order GitHub lists them in");
+  assert.deepEqual(stale([]), []);
+});
+
+test("planted: a pull request's entries, rust-cache's registries and any other key are never stale", () => {
+  const keep = [
+    c(1, `native-Windows-${LOCK}-46769743297-1`, "2026-12-01T23:47:17Z", "refs/pull/42/merge"),
+    c(2, `native-Windows-${LOCK}-46769743297-2`, "2026-12-01T23:48:17Z", "refs/pull/42/merge"),
+    c(3, "v0-rust-lint-Linux-x64-0c0b627b-32521bff", "2026-12-01T17:49:29Z"),
+    c(4, "v0-rust-lint-Linux-x64-148a8ee9-32521bff", "2026-12-01T23:11:19Z"),
+    c(5, "gitleaks-cache-8.30.1-linux-x64", "2026-12-01T17:46:03Z"),
+    c(6, "native-Windows-no-run-id", "2026-12-01T10:00:00Z"),
+    c(7, "native-Windows-no-run-id", "2026-12-01T11:00:00Z"),
+    c(8, `other-Linux-${LOCK}-1-1`, "2026-12-01T10:00:00Z"),
+    c(9, `other-Linux-${LOCK}-2-1`, "2026-12-01T11:00:00Z"),
+  ];
+  assert.deepEqual(stale(keep), []);
+  // And beside them, main's own duplicates still go.
+  const both = [...keep, c(10, `rust-Linux-98d7-1-1`, "2026-12-01T10:00:00Z"), c(11, `rust-Linux-98d7-2-1`, "2026-12-01T11:00:00Z")];
+  assert.deepEqual(stale(both).map((x) => x.id), [10]);
+});

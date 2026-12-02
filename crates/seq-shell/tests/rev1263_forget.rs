@@ -129,27 +129,31 @@ async fn connector_remove_forgets_the_hubs_rules_and_a_readded_id_asks_read_and_
 }
 
 /// tools_remove (catalogue id) forgets the real connector id's rules; tools_connect again gives the same id, which asks.
+/// The tool is Linear: Connect installs no server for Gmail any more (it comes through the person's agent). Linear has
+/// no scope table, so its read is the tool its listing hinted read-only (`read_hints`) and its write any other.
 #[tokio::test]
 async fn tools_remove_forgets_the_real_ids_rules_and_the_reconnected_id_asks() {
     let _profile = profile().await;
     let (api, mut asks) = api();
-    let c = api.tools_connect("gmail".into(), None).unwrap();
+    let c = api.tools_connect("linear".into(), None).unwrap();
     seed(&api, &c.id);
     let mut other = row("c-rev1263b-other");
     other.name = "Other mail".into();
     api.store.lock().unwrap().put_connector(&other).unwrap();
     seed(&api, "c-rev1263b-other");
     api.hub.set_run_mode("r", Mode::Ask);
-    assert!(api.tools_remove("gmail".into()).unwrap());
+    assert!(api.tools_remove("linear".into()).unwrap());
     assert_eq!(rules_of(&api, &c.id), Vec::<String>::new());
     assert_eq!(rules_of(&api, "c-rev1263b-other").len(), 5);
-    let again = api.tools_connect("gmail".into(), None).unwrap();
+    let mut again = api.tools_connect("linear".into(), None).unwrap();
     assert_eq!(again.id, c.id, "the catalogue gives the same id again");
-    for tool in ["modify_email", "read_email"] {
+    again.read_hints.insert("list_issues".into());
+    api.store.lock().unwrap().put_connector(&again).unwrap();
+    for tool in ["create_issue", "list_issues"] {
         let o = call(&api, &mut asks, "r", &again.id, tool, Decision::Deny).await;
         assert_eq!(o, Out::Asked, "reconnected: first {tool}");
     }
-    assert!(!api.tools_remove("gmail-nope".into()).unwrap_or(false));
+    assert!(!api.tools_remove("linear-nope".into()).unwrap_or(false));
 }
 
 /// Extra (reviewer): a card still open when the connector is removed, answered "Always allow" after, must not bring
