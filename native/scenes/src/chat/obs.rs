@@ -1284,8 +1284,10 @@ pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<
         .flex()
         .flex_col()
         .tooltip(Tooltip::text(f.words()))
-        .child(div().flex().child(figures(f.figure(), FIGURE, t.text1).flex_none().debug_selector(part("figure"))))
-        .child(div().flex().child(figures(f.totals(), Role::SECONDARY, t.text2).flex_none().whitespace_nowrap().debug_selector(part("totals"))))
+        .child(nova_kit::controls::card::title_detail(
+            div().flex().child(figures(f.figure(), FIGURE, t.text1).flex_none().debug_selector(part("figure"))),
+            Some(div().flex().child(figures(f.totals(), Role::SECONDARY, t.text2).flex_none().whitespace_nowrap().debug_selector(part("totals")))),
+        ))
         .child(div().py(u(sp_3)).child(bar))
         .children(compact.map(|c| div().flex().child(c)))
 }
