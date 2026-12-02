@@ -241,6 +241,11 @@ impl Store {
         Ok(who.map(|_| parts.into_iter().rev().collect()))
     }
 
+    /// The words the newest agent message ended on, for a thread's sidebar line.
+    pub fn last_answer(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        self.last_reply(thread_id)
+    }
+
     /// The newest message of a thread whoever said it, the person included (a channel's sidebar line). `None` when
     /// nothing has been said.
     pub fn last_said(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
@@ -655,5 +660,84 @@ mod tests {
             1
         );
         assert_eq!(all.iter().find(|u| u.thread_id == empty).unwrap().unread, 0);
+    }
+
+    /// A run says a line before each tool call, then answers. A thread's sidebar line is the answer: it read the run's
+    /// first words ("Let me look at the folder first."), because the reply was every text row of the turn joined, the
+    /// steps between them unseen. Kept under a member's id (a Pilot in a coding thread) the same. A run that ends on a
+    /// step, or says only blanks after it, gives its words before the step. Controls: a reply with no step reads
+    /// whole, and `last_reply` still joins the turn.
+    #[test]
+    fn a_threads_last_answer_is_the_words_after_its_runs_last_step() {
+        use crate::AgentEvent;
+        let s = Store::memory_db().unwrap();
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let step = |target: &str| -> AgentEvent {
+            serde_json::from_value(serde_json::json!({
+                "type": "step", "kind": "read", "label": "Read", "target": target, "status": "done"
+            }))
+            .unwrap()
+        };
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        let run = |by: Option<&str>, events: &[AgentEvent]| {
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "research it").unwrap();
+            for e in events {
+                let id = s.keep_event(t, e).unwrap().unwrap();
+                s.conn
+                    .execute("UPDATE messages SET author=?2 WHERE id=?1", params![id, by])
+                    .unwrap();
+            }
+            t
+        };
+        let narrated = [
+            text("Let me look at the folder first."),
+            step("a.rs"),
+            text("Checking the notes next."),
+            step("NOTES.md"),
+            text("The brief "),
+            text("is ready."),
+            done.clone(),
+        ];
+        for by in [None, Some("mate:atlas")] {
+            let t = run(by, &narrated);
+            assert_eq!(
+                s.last_answer(t).unwrap().as_deref(),
+                Some("The brief is ready."),
+                "{by:?}"
+            );
+            assert_eq!(
+                s.last_reply(t).unwrap().as_deref(),
+                Some("Let me look at the folder first.Checking the notes next.The brief is ready."),
+                "{by:?}: the whole reply is unchanged"
+            );
+            // The person's next line is passed over, as in `last_reply`.
+            s.add_message(t, "user", "text", "thanks").unwrap();
+            assert_eq!(
+                s.last_answer(t).unwrap().as_deref(),
+                Some("The brief is ready.")
+            );
+        }
+        let t = run(None, &[text("Looking."), step("a.rs"), done.clone()]);
+        assert_eq!(
+            s.last_answer(t).unwrap().as_deref(),
+            Some("Looking."),
+            "a run that ends on a step"
+        );
+        let t = run(
+            None,
+            &[text("Looking."), step("a.rs"), text("\n"), done.clone()],
+        );
+        assert_eq!(
+            s.last_answer(t).unwrap().as_deref(),
+            Some("Looking."),
+            "only blanks after the step"
+        );
+        let t = run(None, &[text("All "), text("good."), done]);
+        assert_eq!(s.last_answer(t).unwrap().as_deref(), Some("All good."));
+        let quiet = s.create_thread("t", "claude", None).unwrap();
+        assert_eq!(s.last_answer(quiet).unwrap(), None);
     }
 }
