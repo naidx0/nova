@@ -318,6 +318,9 @@ fn canvas_of(scene: &Scene) -> gpui::Size<Pixels> {
     size(nova_kit::units::u(width_of(scene)), nova_kit::units::u(scene.height))
 }
 
+/// Frames drawn before the first tile is kept (see `capture`).
+const SETTLE_FRAMES: u32 = 2;
+
 fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     cx.set_global(Theme::for_mode(job.mode));
     if let Some(text) = text_override(std::env::var("SEQUENCE_SHOT_TEXT").ok().as_deref()) {
@@ -356,6 +359,19 @@ fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     let (tile_w, tile_h) = tile_override(std::env::var("SEQUENCE_SHOT_TILE").ok().as_deref()).unwrap_or((WINDOW_W, WINDOW_H));
     let (tw, th) = ((tile_w * scale).round() as u32, (tile_h * scale).round() as u32);
     let (nx, ny) = (cw.div_ceil(tw), ch.div_ceil(th));
+    // A chat's list, anchored to its end, settles over the first frames it draws: the first tile drew it unsettled,
+    // shifted from its neighbours (a seam). These frames settle the view before any tile is kept.
+    // SEQUENCE_SHOT_SETTLE=0: none (the tile check's control draws the seam with it).
+    let settle = std::env::var("SEQUENCE_SHOT_SETTLE").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(SETTLE_FRAMES);
+    for _ in 0..settle {
+        handle.update(cx, |v, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: pointer(scene, v.offset), pressed_button: None, modifiers: Modifiers::default() }), cx);
+        })?;
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+    }
     let mut canvas = image::RgbaImage::new(cw, ch);
     for ty in 0..ny {
         for tx in 0..nx {
