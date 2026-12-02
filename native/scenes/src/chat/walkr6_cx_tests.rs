@@ -318,7 +318,12 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     // Put away, the rail's mark for the place says the same, and a folder with no branch wears no branch mark.
     view.update(vcx, |v, cx| v.toggle_details(cx));
     settle(vcx);
+    // The pointer travels to Minimise before it presses, as a person's does: the path's tooltip, still standing from
+    // the hover above, goes, and cannot sit over the button and catch the press.
     let away = b(vcx, "obs-minimize");
+    vcx.simulate_mouse_move(away.center(), None, Modifiers::none());
+    settle(vcx);
+    assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: off the path, its tooltip goes");
     vcx.simulate_click(away.center(), Modifiers::none());
     vcx.simulate_mouse_move(gpui::point(px(400.), px(400.)), None, Modifiers::none());
     // The card leaves on an animation: wait for it, up to two seconds, before the controls.
