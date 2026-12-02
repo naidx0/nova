@@ -894,7 +894,7 @@ impl Builder {
         let id = s("id");
         // A computer step always says it drove the computer; its glyph is its action's, the fold row's is the computer's.
         let computer = s("kind") == "computer";
-        let call = (computer || !id.is_empty()).then(|| Call { id: id.clone().into(), drove: computer.then_some(Drove::Computer), shot: None, said: None });
+        let call = (computer || !id.is_empty()).then(|| Call { id: id.clone().into(), drove: computer.then_some(Drove::Computer), ..Default::default() });
         let drawn = if computer { super::shots::action_glyph(&text).unwrap_or("monitor") } else { glyph(&s("kind")) };
         let mut step = Step { glyph: drawn, text: text.into(), meta, running, failed: s("status") == "failed", opens: None, call };
         if let Some((drove, shot, said)) = self.pending.take() {
@@ -1263,8 +1263,14 @@ fn add_step(steps: &mut Vec<Step>, step: Step, id: &str, was: Option<&str>) {
     };
     match steps.iter().rposition(own) {
         Some(i) => {
+            // A call never seen before that lands on a row in its words is that call again (a file read twice, a
+            // provider that titles every read "Read file"): the row counts it, and later updates of a call keep the count.
+            let again = steps[i].call.as_ref().map_or(0, |c| c.again) + u32::from(!id.is_empty() && was.is_none() && steps[i].call.as_ref().is_some_and(|c| !c.id.is_empty() && c.id != id));
             let old = std::mem::replace(&mut steps[i], step);
             super::shots::keep(&mut steps[i], old);
+            if let Some(c) = steps[i].call.as_mut() {
+                c.again = again;
+            }
         }
         // Nova's own row for an act and the agent's row with its words are one row.
         None => absorb_step(steps, step),

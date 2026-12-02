@@ -333,6 +333,9 @@ pub const CODE_PAD: f32 = 0.25;
 /// gap between a file's icon and its name must be visible).
 pub const FILE_GLYPH: f32 = 16.0;
 pub const FILE_GLYPH_GAP: f32 = 10.0;
+/// A file link's glyph to its name in running text: a word space (the space scale's first step), as the word before
+/// it sits from it. The tile's chip gap left the name floating off its icon in a line of words.
+pub const FILE_LINK_GAP: f32 = 4.0;
 
 /// How much ink inline code's wash holds.
 pub const CODE_WASH: f32 = 0.06;
@@ -520,8 +523,8 @@ pub fn inline(id: ElementId, runs: &[Run], size: f32, cx: &App) -> AnyElement {
             font_size: None,
         };
         if let Some(glyph) = file {
-            // Room for the icon and the file spec's gap; the icon is drawn over it.
-            glue(&mut text, &mut highlights, &mut mono, slot(FILE_GLYPH + FILE_GLYPH_GAP, size, cx), h);
+            // Room for the icon and the link's gap; the icon is drawn over it.
+            glue(&mut text, &mut highlights, &mut mono, slot(FILE_GLYPH + FILE_LINK_GAP, size, cx), h);
             icons.push((text.len(), glyph));
             let at = text.len();
             text.push_str(file_label(&r.text));
@@ -623,9 +626,9 @@ pub fn inline(id: ElementId, runs: &[Run], size: f32, cx: &App) -> AnyElement {
         });
     let mark = (!icons.is_empty()).then(|| {
         let (layout, ink, rkey) = (layout.clone(), t.primary, key.clone());
-        let (side, gap) = (u(FILE_GLYPH), u(FILE_GLYPH_GAP));
+        let (side, gap) = (u(FILE_GLYPH), u(FILE_LINK_GAP));
         gpui::canvas(|_, _, _| (), move |_, _, window, cx| {
-            // The icon ends the file spec's gap before the name, its middle on the middle of the name's capitals.
+            // The icon ends the link's gap before the name, its middle on the middle of the name's capitals.
             let font = window.text_system().resolve_font(&window.text_style().font());
             let cap = window.text_system().cap_height(font, u(size));
             record(&rkey, |d| d.icons.clear());

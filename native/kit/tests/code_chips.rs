@@ -115,15 +115,15 @@ fn inline_code_is_padded_evenly(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_file_links_icon_sits_the_file_gap_from_its_name_on_the_capitals(cx: &mut TestAppContext) {
+fn a_file_links_icon_sits_the_link_gap_from_its_name_on_the_capitals(cx: &mut TestAppContext) {
     let d = painted(cx);
     let i = d.icons[0];
     assert!(near(i.bounds.size.width, u(markdown::FILE_GLYPH)), "the file glyph's size: {:?}", i.bounds.size);
-    assert!(near(gap(&i), u(markdown::FILE_GLYPH_GAP)), "icon to name {:?}, wants {}", gap(&i), markdown::FILE_GLYPH_GAP);
+    assert!(near(gap(&i), u(markdown::FILE_LINK_GAP)), "icon to name {:?}, wants {}", gap(&i), markdown::FILE_LINK_GAP);
     assert!(on_caps(&i), "icon middle {:?}, capitals' middle {:?}", i.bounds.center().y, i.cap_mid);
     let mut tight = i;
     tight.bounds.origin.x += px(1.);
-    assert!(!near(gap(&tight), u(markdown::FILE_GLYPH_GAP)), "negative control: an icon 1 px closer is caught");
+    assert!(!near(gap(&tight), u(markdown::FILE_LINK_GAP)), "negative control: an icon 1 px closer is caught");
     let mut high = i;
     high.bounds.origin.y -= px(1.);
     assert!(!on_caps(&high), "negative control: an icon 1 px high is caught");

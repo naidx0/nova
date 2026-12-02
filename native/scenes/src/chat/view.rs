@@ -324,8 +324,6 @@ pub struct ThreadView {
     pub cmd_open: std::collections::HashSet<(usize, usize)>,
     /// The open "Used the computer, 3 steps" rows: (item, its first step).
     pub fold_open: std::collections::HashSet<(usize, usize)>,
-    /// The step groups a person closed while their run worked in them: (item, its first step).
-    pub fold_shut: std::collections::HashSet<(usize, usize)>,
     /// A coding thread's runs the person opened (`true`) or closed by hand, by item: that choice stands over the run's
     /// own open-while-live, folded-when-done ([`items::run_open`]).
     pub run_held: HashMap<usize, bool>,
@@ -931,7 +929,6 @@ impl ThreadView {
             rail_open: Default::default(),
             cmd_open: Default::default(),
             fold_open: Default::default(),
-            fold_shut: Default::default(),
             run_held: HashMap::new(),
             pages: HashMap::new(),
             pager: cx.focus_handle(),
@@ -2659,14 +2656,12 @@ impl ThreadView {
     }
 
     /// A "Used the computer, 3 steps" or "Ran 2 commands" row's click: its steps open under it, or fold back, and stay
-    /// as the person left them (a group the run works in stands open until they close it).
+    /// as the person left them.
     pub fn set_fold(&mut self, ix: usize, from: usize, open: bool, cx: &mut Context<Self>) {
         if open {
             self.fold_open.insert((ix, from));
-            self.fold_shut.remove(&(ix, from));
         } else {
             self.fold_open.remove(&(ix, from));
-            self.fold_shut.insert((ix, from));
         }
         self.list.splice(ix..ix + 1, 1);
         cx.notify();

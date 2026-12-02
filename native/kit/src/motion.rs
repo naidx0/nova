@@ -704,6 +704,8 @@ struct Spot {
 struct Spots {
     list: Vec<Spot>,
     layer: bool,
+    /// The stages of views drawn inside the owner ([`Stage::adopt`]), drawn with its own.
+    kids: Vec<Stage>,
 }
 
 /// The decorative loops of a cached view (`Entity::cached`), drawn above it by [`Stage::layer`]: the view
@@ -720,7 +722,25 @@ thread_local! {
 impl Stage {
     /// Forgets the loops of the last render: the owning view calls it first thing as it renders.
     pub fn clear(&self) {
-        self.0.borrow_mut().list.clear();
+        let mut s = self.0.borrow_mut();
+        s.list.clear();
+        s.kids.clear();
+    }
+
+    /// `kid`'s loops draw with this stage's: `kid` is the stage of a view drawn inside this stage's owner (a
+    /// sub-thread in a panel beside its chat). Staged where this stage is drawn above the owner, in place where it is
+    /// not. A view that had been a page of its own kept its loops on a stage only that page drew, so beside a chat its
+    /// moving words were never drawn. The owner calls it as it renders, on every render.
+    pub fn adopt(&self, kid: &Stage) {
+        if Rc::ptr_eq(&self.0, &kid.0) {
+            return;
+        }
+        let layer = self.0.borrow().layer;
+        kid.0.borrow_mut().layer = layer;
+        let mut s = self.0.borrow_mut();
+        if !s.kids.iter().any(|k| Rc::ptr_eq(&k.0, &kid.0)) {
+            s.kids.push(kid.clone());
+        }
     }
 
     /// Builds part `key` of the owner with its loops staged here. Before a layer is placed (a view drawn
@@ -889,7 +909,8 @@ impl Element for Layer {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
-        let stages = self.0 .0.borrow().clone();
+        // Each stage, then the stages it adopted.
+        let stages: Vec<Stage> = self.0 .0.borrow().iter().flat_map(|s| std::iter::once(s.clone()).chain(s.0.borrow().kids.clone())).collect();
         let spots: Vec<_> = stages
             .iter()
             .enumerate()

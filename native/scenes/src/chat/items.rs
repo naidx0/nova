@@ -821,9 +821,9 @@ pub fn echoes_answer(items: &[Item], ix: usize) -> bool {
 }
 
 /// Space above `next` when it follows `prev` (measured on 102, 104, 105, 106).
-/// The gap between two message groups (T58).
-/// DIRECTION.md 3: 24, the references' rhythm between groups (was T58's 16).
-pub const MESSAGE_GAP: f32 = 24.0;
+/// The gap between two message groups: BRAND.md 6's 16 between turns, so a channel's posts sit as far apart as a
+/// coding thread's turns (one spacing; a channel kept the older 24).
+pub const MESSAGE_GAP: f32 = TURN_GAP;
 
 pub fn gap(prev: &Item, next: &Item) -> f32 {
     use Item::*;
@@ -2252,20 +2252,25 @@ pub fn thread_preview(r: &Replies, ix: usize, view: &Entity<ThreadView>, cx: &Ap
                 .items_center()
                 .when(i > 0, |d| d.mt(u(0.)))
                 .child(icon(e.glyph, 14., t.text1).mr(u(12.)))
+                // A long reply ran past the card's right edge: each line ends at the card's padding, cut with an
+                // ellipsis.
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
                         .flex()
                         .flex_col()
                         .child(div().h(u(sp_8)).flex().items_center().child(label(
                             e.meta.clone(),
                             Role::META,
                             t.text3,
-                        )))
+                        ).flex_1().min_w(px(0.)).text_ellipsis()))
                         .child(div().h(u(sp_8)).flex().items_center().child(label(
                             e.text.clone(),
                             Role::SECONDARY,
                             t.text1,
-                        ))),
+                        ).flex_1().min_w(px(0.)).text_ellipsis().debug_selector(move || format!("thread-preview-entry-{i}-text")))),
                 ),
         );
     }
@@ -2290,7 +2295,7 @@ pub fn thread_preview(r: &Replies, ix: usize, view: &Entity<ThreadView>, cx: &Ap
                 .px(u(sp_8))
                 .flex()
                 .items_center()
-                .child(label(r.title.clone(), Role::SECONDARY, t.text3)),
+                .child(label(r.title.clone(), Role::SECONDARY, t.text3).flex_1().min_w(px(0.)).text_ellipsis().debug_selector(|| "thread-preview-title".into())),
         )
         .child(entries)
         .child(div().mx(u(16.)).mt(u(4.)).h(hair(1.)).bg(t.hairline))
@@ -3533,7 +3538,7 @@ pub fn step_tally(steps: &[Step]) -> Option<String> {
     let parts: Vec<String> = KINDS
         .iter()
         .filter_map(|(glyph, one, many)| {
-            let n = steps.iter().filter(|s| s.glyph == *glyph).count();
+            let n: usize = steps.iter().filter(|s| s.glyph == *glyph).map(calls).sum();
             (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }))
         })
         .collect();
@@ -3688,11 +3693,10 @@ pub struct Track {
     pub act: TrackDo,
 }
 
-/// An open state a track asks about: a fold or group opened, a running group shut by hand, a command shown whole.
+/// An open state a track asks about: a fold or group opened, a command shown whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackOpen {
     Fold(usize, usize),
-    Shut(usize, usize),
     Command(usize, usize),
 }
 
@@ -3716,7 +3720,6 @@ impl Track {
                     let v = v.read(cx);
                     match q {
                         TrackOpen::Fold(ix, from) => v.fold_open.contains(&(ix, from)),
-                        TrackOpen::Shut(ix, from) => v.fold_shut.contains(&(ix, from)),
                         TrackOpen::Command(ix, k) => v.cmd_open.contains(&(ix, k)),
                     }
                 })
@@ -3771,9 +3774,12 @@ pub fn work_row(
     // A finished run closes its steps at once: the steps fold away on the kit's motion and
     // open the same way, never a jump (at once under reduced motion).
     let sel = format!("work-steps-{ix}");
-    let rows = nova_kit::motion::present::fold(
+    // While the turn streams, each new row lands at once: a box that followed its rows on the size spring never rested
+    // and drew the whole thread on every frame of the stream.
+    let rows = nova_kit::motion::present::fold_live(
         gpui::ElementId::Name(sel.clone().into()),
         !collapsed,
+        turn_live,
         |window, cx| drop_rows(work_steps(ix, steps, coding, track, window, cx), &t).into_any_element(),
         window,
         cx,
@@ -3788,10 +3794,22 @@ pub fn work_row(
 /// computer or the browser as one "Used the computer, 3 steps" row that opens on them.
 fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let mut out = Vec::new();
-    for piece in pieces(steps, coding) {
+    let all = pieces(steps, coding);
+    let mut p = 0;
+    while p < all.len() {
+        let piece = all[p].clone();
+        p += 1;
         let (head, r) = match piece {
+            // Steps one by one: a call repeated in the same words right after itself is one row with its count.
             Piece::One(k) => {
-                out.push(shot_step(ix, k, &steps[k], coding, track, window, cx));
+                let mut ks = vec![k];
+                while let Some(Piece::One(j)) = all.get(p) {
+                    ks.push(*j);
+                    p += 1;
+                }
+                for (k, s) in merged(steps, ks, false) {
+                    out.push(shot_step(ix, k, &s, coding, track, window, cx));
+                }
                 continue;
             }
             Piece::Fold(d, r) => {
@@ -3804,10 +3822,11 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
                 (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), open.then_some(r))
             }
             // As T3 Code draws it: a coding run's tool steps in a row are one group row, "Ran 2
-            // commands", closed until pressed; the group the run works in now stands open, so its command shows going.
+            // commands", closed until pressed. Only a press opens or closes it: a group that stood open while one of its
+            // steps ran shut between steps and opened on the next, over and over while the run streamed, and the rows
+            // under it jumped each time. The running step shimmers on the closed group's own row instead.
             Piece::Group(r) => {
-                let going = r.clone().any(|k| steps[k].running);
-                let open = (track.is)(TrackOpen::Fold(ix, r.start), cx) || (going && !(track.is)(TrackOpen::Shut(ix, r.start), cx));
+                let open = (track.is)(TrackOpen::Fold(ix, r.start), cx);
                 let group = &steps[r.clone()];
                 (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), open.then_some(r))
             }
@@ -3816,7 +3835,8 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
             out.push(head);
             continue;
         };
-        let rows: Vec<AnyElement> = r.map(|k| shot_step(ix, k, &steps[k], coding, track, window, cx)).collect();
+        // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
+        let rows: Vec<AnyElement> = merged(steps, r, true).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
         let t = cx.theme().clone();
         out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(drop_rows(rows, &t)).into_any_element());
     }
@@ -3836,8 +3856,9 @@ pub fn pieces(steps: &[Step], coding: bool) -> Vec<Piece> {
     use super::shots::Run;
     let mut out = Vec::new();
     let mut group: Option<std::ops::Range<usize>> = None;
+    // Two calls or more make a group, one row that ran twice included.
     let close = |out: &mut Vec<Piece>, g: Option<std::ops::Range<usize>>| match g {
-        Some(r) if r.len() >= 2 => out.push(Piece::Group(r)),
+        Some(r) if steps[r.clone()].iter().map(calls).sum::<usize>() >= 2 => out.push(Piece::Group(r)),
         Some(r) => out.extend(r.map(Piece::One)),
         None => {}
     };
@@ -3876,8 +3897,8 @@ pub fn group_words(steps: &[Step]) -> String {
             kinds.push(k);
         }
     }
-    let mut parts: Vec<String> = kinds.into_iter().map(|(glyph, verb, one, many)| count(steps.iter().filter(|s| s.glyph == *glyph).count(), verb, one, many)).collect();
-    let other = steps.iter().filter(|s| KINDS.iter().all(|(g, ..)| s.glyph != *g)).count();
+    let mut parts: Vec<String> = kinds.into_iter().map(|(glyph, verb, one, many)| count(steps.iter().filter(|s| s.glyph == *glyph).map(calls).sum(), verb, one, many)).collect();
+    let other = steps.iter().filter(|s| KINDS.iter().all(|(g, ..)| s.glyph != *g)).map(calls).sum();
     if other > 0 {
         parts.push(count(other, "performed", "other action", "other actions"));
     }
@@ -3889,6 +3910,40 @@ pub fn group_words(steps: &[Step]) -> String {
     };
     let mut c = said.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// How many calls a step's row stands for: its own and the ones in the same words it took in ([`super::data::Call::again`]).
+pub fn calls(s: &Step) -> usize {
+    1 + s.call.as_ref().map_or(0, |c| c.again as usize)
+}
+
+/// Whether step `b` is step `a` again: the same kind and words, and neither a thought, a step that drove the screen
+/// (each keeps its own shot) nor one that opens a thread.
+fn repeats(a: &Step, b: &Step) -> bool {
+    let plain = |s: &Step| s.glyph != THOUGHT && s.opens.is_none() && super::shots::drove(s).is_none();
+    plain(a) && plain(b) && a.glyph == b.glyph && a.text == b.text && a.failed == b.failed
+}
+
+/// The rows steps `ks` draw as: a call repeated in the same words is one row, where it first stood, standing for all
+/// of them and running while any of them runs. `anywhere`: repeats apart merge too, else only repeats in a row.
+fn merged(steps: &[Step], ks: impl IntoIterator<Item = usize>, anywhere: bool) -> Vec<(usize, Step)> {
+    let mut out: Vec<(usize, Step)> = Vec::new();
+    for k in ks {
+        let s = &steps[k];
+        let hit = match anywhere {
+            true => out.iter_mut().find(|(_, o)| repeats(o, s)),
+            false => out.last_mut().filter(|(_, o)| repeats(o, s)),
+        };
+        match hit {
+            Some((_, o)) => {
+                let n = calls(o) + calls(s);
+                o.running |= s.running;
+                o.call.get_or_insert_with(Default::default).again = (n - 1) as u32;
+            }
+            None => out.push((k, s.clone())),
+        }
+    }
+    out
 }
 
 /// A group row's glyph: a terminal for commands alone (T3 Code's), the steps' own glyph when they are one kind, else
@@ -3915,14 +3970,15 @@ fn fold_row(ix: usize, from: usize, kind: &'static str, glyph: &'static str, wor
     let id = gpui::ElementId::Name(sel.clone().into());
     let hs = hover_state(id.clone(), window, cx);
     let h = hover_mix(&hs, window, cx);
-    // An open group's running step shimmers in its own row under it: the head keeps the group's words.
-    let running = steps.iter().find(|s| s.running).filter(|_| !(open && kind == "group"));
+    // A group's row keeps its words, its count going up as its calls come, and shimmers while one of them runs (open,
+    // the running row under it shimmers instead); its words never swap for each step's, so the row reads steady. A
+    // fold's row says its running step.
+    let said = format!("step-{kind}-words-{words}");
+    let running = steps.iter().find(|s| s.running);
     let text: AnyElement = match running {
-        Some(s) => shimmer_text(step_said(s), STEP_WORDS, t.text3, t.text1, true, window, cx).whitespace_nowrap().overflow_hidden().text_ellipsis().into_any_element(),
-        None => {
-            let said = format!("step-{kind}-words-{words}");
-            label(words, STEP_WORDS, mix(t.text3, t.text2, h)).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || said).into_any_element()
-        }
+        Some(s) if kind != "group" => shimmer_text(step_said(s), STEP_WORDS, t.text3, t.text1, true, window, cx).whitespace_nowrap().overflow_hidden().text_ellipsis().into_any_element(),
+        Some(_) if !open => shimmer_text(words, STEP_WORDS, t.text3, t.text1, true, window, cx).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || said).into_any_element(),
+        _ => label(words, STEP_WORDS, mix(t.text3, t.text2, h)).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || said).into_any_element(),
     };
     let k = nova_kit::controls::turn_mix(gpui::ElementId::Name(format!("{sel}-turn").into()), open, window, cx);
     let act = track.act.clone();
@@ -4424,6 +4480,11 @@ fn step_row(
                 .child(glyph),
         )
         .child(div().ml(u(8.)).flex_shrink(1.).min_w(px(0.)).child(text))
+        // A row that stands for a call repeated in the same words says how many ran.
+        .children((calls(s) > 1).then(|| {
+            let sel = format!("step-times-{}-{}", s.text, calls(s));
+            label(format!("\u{00d7}{}", calls(s)), Role::META, t.text3).ml(u(sp_2)).debug_selector(move || sel)
+        }))
         .child(div().flex_1())
         .children(
             s.meta
@@ -4441,9 +4502,8 @@ fn row_chevron(id: String, open: bool, h: f32, window: &mut Window, cx: &mut App
 }
 
 /// A coding run's thought (as T3 Code draws it), a step row like the rest: the brain, then its words on that row in
-/// the steps' text. While the agent
-/// still reasons the row shows its newest words, wrapping to [`THOUGHT_LINES`] at most with the oldest going over the
-/// top; said, it is one line cut with an ellipsis. Either way its chevron opens it whole in place.
+/// the steps' text. While the agent still reasons the row shows its newest words on [`THOUGHT_LINES`], the oldest
+/// going over the top; said, it is one line cut with an ellipsis. Either way its chevron opens it whole in place.
 fn thought_row(ix: usize, k: usize, s: &Step, track: &Track, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let sel = format!("step-thought-{ix}-{k}");
@@ -4467,8 +4527,8 @@ fn thought_row(ix: usize, k: usize, s: &Step, track: &Track, window: &mut Window
             .whitespace_normal()
             .debug_selector(move || format!("step-thought-whole-{ix}-{k}"))
             .into_any_element(),
-        // The text sits at the foot of a box at most three lines high, so the newest words show and the oldest
-        // wrap out over its top, whole lines at a time.
+        // The text sits at the foot of a box one line high, so the newest words show and the oldest wrap out over
+        // its top, a whole line at a time.
         (false, true) => div()
             .max_h(u(THOUGHT_LINES * WORK_LINE_H))
             .overflow_hidden()
@@ -4503,8 +4563,9 @@ fn thought_row(ix: usize, k: usize, s: &Step, track: &Track, window: &mut Window
         .into_any_element()
 }
 
-/// The most lines a streaming thought shows in its row before its oldest words go over the top.
-pub const THOUGHT_LINES: f32 = 3.0;
+/// The lines a streaming thought shows in its row, its oldest words going over the top: one, the line it keeps once
+/// said. It grew to three while it streamed and dropped to one when the next step came, so every row under it jumped.
+pub const THOUGHT_LINES: f32 = 1.0;
 
 #[allow(clippy::too_many_arguments)]
 fn activity(
@@ -7196,10 +7257,13 @@ fn bubble_of(
         // A tool, skill or file the composer linked draws as its inline chip, never as its raw token.
         let plain = [Span::Text(text.clone())];
         let words: &[Span] = spans.unwrap_or(&plain);
+        // The person's own words select and copy as an answer's do: plain text took no drag. The run's key reads back as
+        // this message, as an answer's ([`doc_body`]).
+        let key = format!("{}:msg-{}.0", RUN_OWNER.with(|o| o.get()).unwrap_or(view.entity_id()), ui.ix);
         let body: AnyElement =
             match super::refs::has_refs(words) || super::refs::inline_mention(words) {
                 true => super::refs::flow(ui.ix, words, view, window, cx),
-                false => body_text(text.clone(), t).into_any_element(),
+                false => body_text(nova_kit::selectable::selectable(key, StyledText::new(text.clone())), t).into_any_element(),
             };
         b = b.px(u(BUBBLE_PAD_X)).py(u(BUBBLE_PAD_Y)).child(body);
     }
