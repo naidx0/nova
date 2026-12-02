@@ -642,6 +642,16 @@ pub fn decorative_wake_in(bounds: gpui::Bounds<gpui::Pixels>, after: Duration, w
     .detach();
 }
 
+/// A live count of seconds (a run's "Working for 10s") wakes this long after its second turns, so the second it
+/// reads has turned.
+const SECOND_LATE: Duration = Duration::from_millis(20);
+
+/// How long a live count of seconds that has run `elapsed_ms` waits for its next whole second: a timer's wait, not a
+/// motion, a little after the second turns ([`SECOND_LATE`]).
+pub fn until_next_second(elapsed_ms: u64) -> Duration {
+    Duration::from_millis(1000 - elapsed_ms % 1000) + SECOND_LATE
+}
+
 /// [`decorative_frame_in`] for a loop that reads as fluid only when it moves on every display frame: the shimmer's
 /// band, which stepped at the timer's 30 a second. It asks for the drawing view's next frame, under the same rules:
 /// nothing at rest, with the clock held, in a background window or while no part of `bounds` is on screen.
