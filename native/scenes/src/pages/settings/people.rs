@@ -815,6 +815,9 @@ pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person
     joins.chain(invitations).collect()
 }
 
+/// What a computer's ask says over its pairing number in the inbox; the number has the next line to itself.
+pub(super) const CHECK_NUMBER: &str = "Check that the other screen shows";
+
 /// The computers that wait for this person's yes, as the inbox lists them: one that asked to link here
 /// ("dev:<request>") and one that said yes to this computer's ask and waits for this one's ("held:<request>"). Each
 /// leads with a computer's icon and says the whole number the other screen shows, to compare before the yes.
@@ -823,7 +826,7 @@ pub fn device_requests(waiting: &[DeviceJoin], held: &[DeviceJoin]) -> Vec<nova_
         let (text, _) = super::where_::ask_words(&d.name, &d.pair_number, held);
         // Any kind but the default (a computer) is a served client: a server.
         let glyph = crate::computers::device_form(&d.name, d.kind != Default::default());
-        nova_shell::sidebar::Request { id: format!("{tag}:{}", d.request).into(), initials: SharedString::default(), fill: 0, text: text.into(), line: format!("It shows {}", d.pair_number).into(), room: false, glyph: Some(glyph) }
+        nova_shell::sidebar::Request { id: format!("{tag}:{}", d.request).into(), initials: SharedString::default(), fill: 0, text: text.into(), line: format!("{CHECK_NUMBER}\n{}", d.pair_number).into(), room: false, glyph: Some(glyph) }
     };
     held.iter().map(|d| ask("held", d, true)).chain(waiting.iter().map(|d| ask("dev", d, false))).collect()
 }
@@ -1903,8 +1906,9 @@ mod tests {
     }
 
     /// A computer's ask shows the whole pairing number in the inbox, all six groups: the person compares it with the
-    /// other screen, so it is never shortened or cut. Its line wraps if it has to, stays inside the card and sits above
-    /// the answers. Checked at the default window and sidebar width.
+    /// other screen, so it is never shortened or cut. Under the title, inside the card, it says what to check and then
+    /// the number on a line of its own (it wraps, never cuts, at a larger text size). Checked at the default window
+    /// and sidebar width.
     #[gpui::test]
     fn a_computers_ask_shows_the_whole_number_in_the_inbox(cx: &mut TestAppContext) {
         const NUMBER: &str = "3f2a 9c01 77de 0b4e 51aa c2f0";
@@ -1923,10 +1927,12 @@ mod tests {
         vcx.run_until_parked();
         for i in 0..2 {
             let mut at = |part: &str| vcx.debug_bounds(Box::leak(format!("sb-inbox-{i}{part}").into_boxed_str())).unwrap_or_else(|| panic!("sb-inbox-{i}{part} is drawn"));
-            let (card, text, line, yes) = (at(""), at("-text"), at("-line"), at("-yes"));
-            assert!(line.left() >= card.left() && line.right() <= card.right(), "the number's line is inside the card: {line:?} in {card:?}");
-            assert!(line.left() == text.left() && line.right() <= text.right() + gpui::px(0.5), "and no wider than the ask above it: {line:?} vs {text:?}");
-            assert!(line.bottom() <= yes.top(), "above the answers: {line:?} vs {yes:?}");
+            let (card, text, line) = (at(""), at("-text"), at("-line"));
+            assert!(line.left() == text.left() && line.right() <= card.right(), "the number's line starts at the words and stays inside the card: {line:?} in {card:?}");
+            // The answers sit beside the title now, so the line has the card's width under it.
+            assert!(line.top() >= text.bottom() && line.bottom() <= card.bottom(), "under the title: {line:?} vs {text:?}");
+            let one = nova_kit::typeface::line_px(Role::CAPTION);
+            assert!(f32::from(line.size.height) <= 2. * one + 0.5, "what to check, then the six groups whole on a line of their own: {line:?}");
         }
     }
 

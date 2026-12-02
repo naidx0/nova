@@ -2741,7 +2741,7 @@ mod devices_tests {
         let ask = |request: &str, name: &str| DeviceJoin { request: request.into(), name: name.into(), pair_number: SAMPLE_NUMBER.into(), kind: Default::default(), at: None };
         let listed = device_requests(&[ask("r1", "Ana's MacBook Air")], &[ask("r2", "Studio")]);
         // The whole number, never its first two groups: the person compares it with the other screen.
-        let line = format!("It shows {SAMPLE_NUMBER}");
+        let line = format!("Check that the other screen shows\n{SAMPLE_NUMBER}");
         assert_eq!(
             listed.iter().map(|r| (r.id.as_ref(), r.text.as_ref(), r.line.as_ref(), r.glyph)).collect::<Vec<_>>(),
             [("held:r2", "Studio is ready to link to this computer", line.as_str(), Some("monitor")), ("dev:r1", "Ana's MacBook Air wants to link to this computer", line.as_str(), Some("laptop"))]

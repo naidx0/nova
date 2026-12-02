@@ -142,3 +142,5 @@ fn every_test_file_is_registered() {
     }
     assert!(missing.is_empty(), "unregistered test file(s) in tests/ (add to tests/integration.rs or Cargo.toml): {missing:?}");
 }
+#[path = "yes_no.rs"]
+mod yes_no;
