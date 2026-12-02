@@ -1511,6 +1511,59 @@ mod tests {
         assert!(seen.is_empty(), "listed while looking: {seen:?}");
     }
 
+    /// A look leaves no folder behind: after one that finds nothing and one that finds the login, the accounts folder
+    /// holds only the homes of accounts that exist (a left-over home would be the next account's with the same id).
+    #[test]
+    fn a_look_leaves_no_home_that_is_not_an_accounts() {
+        let strays = |dir: &std::path::Path| {
+            let db = accounts_at(dir)().unwrap();
+            let homes: Vec<PathBuf> = db.list().unwrap().into_iter().map(|a| a.home).collect();
+            let mut v: Vec<PathBuf> = std::fs::read_dir(dir.join("data/accounts"))
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir())
+                        .collect()
+                })
+                .unwrap_or_default();
+            v.retain(|p| !homes.contains(p));
+            v
+        };
+        let dir = fresh("look-leaves-nothing");
+        let db = accounts_at(&dir)().unwrap();
+        assert!(
+            find_login(&db, "claude", &fake("fake-claude"), false)
+                .unwrap()
+                .is_none(),
+            "no login to find"
+        );
+        assert_eq!(
+            strays(&dir),
+            Vec::<PathBuf>::new(),
+            "a look that found nothing"
+        );
+        std::fs::create_dir_all(dir.join("data/accounts")).unwrap();
+        std::fs::write(dir.join("data/accounts/.shared-signed-in"), "").unwrap();
+        assert!(
+            find_login(&db, "claude", &fake("fake-claude"), false)
+                .unwrap()
+                .is_some(),
+            "the login is found"
+        );
+        assert_eq!(
+            strays(&dir),
+            Vec::<PathBuf>::new(),
+            "a look that found the login"
+        );
+        let a = adopt_login(&db, "claude", &fake("fake-claude")).unwrap();
+        assert!(a.home.is_dir(), "the added account keeps its home");
+        assert_eq!(
+            strays(&dir),
+            Vec::<PathBuf>::new(),
+            "after the person's yes"
+        );
+    }
+
     #[tokio::test]
     async fn a_cli_already_signed_in_asks_and_sign_in_as_someone_else_runs_the_login() {
         let dir = fresh("connect-already");
