@@ -53,6 +53,8 @@ mod inline_code_size;
 #[cfg(target_os = "macos")]
 #[path = "inter_weights.rs"]
 mod inter_weights;
+#[path = "item_row.rs"]
+mod item_row;
 #[path = "key_ring_position.rs"]
 mod key_ring_position;
 #[path = "no_shadow_ring.rs"]
@@ -107,6 +109,7 @@ fn every_test_file_is_registered() {
         "inline_code_size.rs",
         "integration.rs",
         "inter_weights.rs",
+        "item_row.rs",
         "key_ring_position.rs",
         "no_shadow_ring.rs",
         "one_chat_box.rs",

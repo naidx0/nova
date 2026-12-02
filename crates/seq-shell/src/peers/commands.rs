@@ -1487,6 +1487,11 @@ pub fn peer_search(p: P<'_>, chat_id: String, query: String, limit: Option<i64>)
     p.with(|m| m.search(&chat_id, &query, limit.unwrap_or(50)))
 }
 
+/// Delete a chat from this machine (`Machine::delete_chat`): ended for everyone when hosted here, left otherwise.
+pub fn peer_delete_chat(p: P<'_>, chat_id: String) -> R<Value> {
+    p.with(|m| m.delete_chat(&chat_id, now_ms()))
+}
+
 /// Share one of this person's Pilots into a chat (`Machine::share_pilot`).
 pub fn peer_share_pilot(app: &Api, p: P<'_>, chat_id: String, pilot: String) -> R<Value> {
     let t = app.store.lock().unwrap().teammate(&pilot.to_lowercase());
