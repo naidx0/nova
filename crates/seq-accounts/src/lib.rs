@@ -814,7 +814,34 @@ impl Accounts {
         color: Option<&str>,
         import_default: bool,
     ) -> Result<Account> {
-        let provider = provider.into();
+        let a = self.draft(provider.into(), label, color, import_default)?;
+        self.db.execute(
+            "INSERT INTO accounts(id,provider,label,color,home,imported,created_at,kind,base_url,provider_name) \
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                a.id,
+                a.provider,
+                a.label,
+                a.color,
+                a.home.to_string_lossy(),
+                a.imported,
+                a.created_at,
+                (a.kind == AccountKind::Custom).then_some("custom"),
+                a.base_url,
+                a.provider_name
+            ],
+        )?;
+        Ok(a)
+    }
+
+    /// The account [`add`](Self::add) would store, its home ready, but not stored.
+    fn draft(
+        &self,
+        provider: Provider,
+        label: &str,
+        color: Option<&str>,
+        import_default: bool,
+    ) -> Result<Account> {
         let custom = match &provider {
             Provider::BuiltIn { id } if is_builtin(id) => None,
             Provider::BuiltIn { id } => return Err(Error::Provider(id.clone())),
@@ -881,22 +908,6 @@ impl Accounts {
             wire_api: None,
             brought: vec![],
         };
-        self.db.execute(
-            "INSERT INTO accounts(id,provider,label,color,home,imported,created_at,kind,base_url,provider_name) \
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![
-                a.id,
-                a.provider,
-                a.label,
-                a.color,
-                a.home.to_string_lossy(),
-                a.imported,
-                a.created_at,
-                (a.kind == AccountKind::Custom).then_some("custom"),
-                a.base_url,
-                a.provider_name
-            ],
-        )?;
         Ok(a)
     }
 
@@ -1596,6 +1607,59 @@ impl Accounts {
     /// output), then marker-file existence. Adds `expired` and `signing_in` from Sequence's own state.
     pub fn status(&self, id: &str, program: Option<&Path>) -> Result<SignInStatus> {
         let a = self.get(id)?;
+        if a.kind != AccountKind::Cli {
+            return Ok(self.check(&a, program, (None, None)));
+        }
+        let st = self.check(&a, program, self.state_row(id)?);
+        match st.state {
+            SignInState::SignedIn | SignInState::SignedOut => {
+                // The state is kept (Settings > Providers draws it); the expiry and a started login are cleared.
+                self.db.execute(
+                    "INSERT INTO account_state(account_id, last_state) VALUES(?1,?2)
+                     ON CONFLICT(account_id) DO UPDATE SET expired_since=NULL, login_started_at=NULL, last_state=?2",
+                    params![id, state_word(st.state)],
+                )?;
+            }
+            SignInState::Expired => {
+                self.db.execute(
+                    "INSERT INTO account_state(account_id, expired_since, last_state) VALUES(?1,?2,?3)
+                     ON CONFLICT(account_id) DO UPDATE SET expired_since=COALESCE(expired_since, ?2), last_state=?3",
+                    params![id, st.since, state_word(st.state)],
+                )?;
+            }
+            _ => {}
+        }
+        if st.identity.is_some() || st.plan.is_some() {
+            self.db.execute(
+                "UPDATE accounts SET identity=COALESCE(?2, identity), plan=COALESCE(?3, plan) WHERE id=?1",
+                params![id, st.identity, st.plan.as_ref().map(|p| p.name.clone())],
+            )?;
+        }
+        Ok(st)
+    }
+
+    /// The sign-in status of the CLI account [`add`](Self::add) would make, with nothing stored: no account, no state.
+    /// Looking for a login the CLI already holds runs this, so a reader that lists the accounts meanwhile sees none.
+    pub fn probe(
+        &self,
+        provider: &str,
+        label: &str,
+        import_default: bool,
+        program: Option<&Path>,
+    ) -> Result<(Account, SignInStatus)> {
+        let a = self.draft(provider.into(), label, None, import_default)?;
+        let st = self.check(&a, program, (None, None));
+        Ok((a, st))
+    }
+
+    /// [`status`](Self::status) for `a`, given its expiry and started login, without writing anything.
+    fn check(
+        &self,
+        a: &Account,
+        program: Option<&Path>,
+        (expired_since, login_started): (Option<i64>, Option<i64>),
+    ) -> SignInStatus {
+        let a = a.clone();
         let env = env_for(&a, &self.user_home);
         let now = now_ms();
         if a.kind != AccountKind::Cli {
@@ -1605,7 +1669,7 @@ impl Accounts {
                 AccountKind::Key => "API key".to_string(),
                 _ => format!("custom endpoint {}", a.base_url.unwrap_or_default()),
             };
-            return Ok(SignInStatus {
+            return SignInStatus {
                 account_id: a.id,
                 state: SignInState::SignedIn,
                 method: StatusMethod::None,
@@ -1614,9 +1678,8 @@ impl Accounts {
                 identity: None,
                 plan: None,
                 since: None,
-            });
+            };
         }
-        let (expired_since, login_started) = self.state_row(id)?;
         let markers = marker_files(&a.provider);
         let has_marker = markers
             .iter()
@@ -1678,31 +1741,7 @@ impl Accounts {
             Some(false) => SignInState::SignedOut,
             None => SignInState::Unknown,
         };
-        match st.state {
-            SignInState::SignedIn | SignInState::SignedOut => {
-                // The state is kept (Settings > Providers draws it); the expiry and a started login are cleared.
-                self.db.execute(
-                    "INSERT INTO account_state(account_id, last_state) VALUES(?1,?2)
-                     ON CONFLICT(account_id) DO UPDATE SET expired_since=NULL, login_started_at=NULL, last_state=?2",
-                    params![id, state_word(st.state)],
-                )?;
-            }
-            SignInState::Expired => {
-                self.db.execute(
-                    "INSERT INTO account_state(account_id, expired_since, last_state) VALUES(?1,?2,?3)
-                     ON CONFLICT(account_id) DO UPDATE SET expired_since=COALESCE(expired_since, ?2), last_state=?3",
-                    params![id, st.since, state_word(st.state)],
-                )?;
-            }
-            _ => {}
-        }
-        if st.identity.is_some() || st.plan.is_some() {
-            self.db.execute(
-                "UPDATE accounts SET identity=COALESCE(?2, identity), plan=COALESCE(?3, plan) WHERE id=?1",
-                params![id, st.identity, st.plan.as_ref().map(|p| p.name.clone())],
-            )?;
-        }
-        Ok(st)
+        st
     }
 
     pub fn pin_thread(&self, thread_id: i64, account_id: &str) -> Result<ThreadPin> {

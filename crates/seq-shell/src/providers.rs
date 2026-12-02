@@ -255,10 +255,11 @@ impl Connect {
 }
 
 /// A login the CLI already holds on this computer, found without adding anything the person did not add: the CLI's own
-/// default home (when no account uses it yet), then a fresh home of its own (a login kept outside the home). Each is
-/// tried as an account and taken away again (an adopted home is never deleted), so looking lists nothing; `keep` keeps
-/// the one that is signed in, which is the person's "add it" (`adopt_login`). Claude Code keeps its default login in
-/// the OS keychain, so the status command decides, not a file. Returns the account and the name the CLI reports.
+/// default home (when no account uses it yet), then a fresh home of its own (a login kept outside the home). Looking
+/// checks each home without storing an account (`Accounts::probe`), so a reader lists nothing meanwhile; `keep` adds
+/// each as an account and keeps the one that is signed in, which is the person's "add it" (`adopt_login`), taking the
+/// others away again (an adopted home is never deleted). Claude Code keeps its default login in the OS keychain, so
+/// the status command decides, not a file. Returns the account and the name the CLI reports.
 fn find_login(
     db: &seq_accounts::Accounts,
     provider: &str,
@@ -275,15 +276,27 @@ fn find_login(
     }
     tries.push(false);
     for imported in tries {
-        let a = if imported {
-            db.add(provider, "Default", None, true).map_err(e)?
+        let label = if imported {
+            "Default".to_string()
         } else {
-            crate::accounts::add(
-                db,
-                provider,
-                &format!("Account {n}"),
-                crate::accounts::NewAccount::CliSignIn,
-            )?
+            format!("Account {n}")
+        };
+        if !keep {
+            match db.probe(provider, &label, imported, Some(program)) {
+                Ok((a, st)) if st.state == seq_accounts::SignInState::SignedIn => {
+                    let name = st
+                        .identity
+                        .or(st.plan.map(|p| p.name))
+                        .unwrap_or_else(|| a.label.clone());
+                    return Ok(Some((a, name)));
+                }
+                _ => continue,
+            }
+        }
+        let a = if imported {
+            db.add(provider, &label, None, true).map_err(e)?
+        } else {
+            crate::accounts::add(db, provider, &label, crate::accounts::NewAccount::CliSignIn)?
         };
         match db.status(&a.id, Some(program)) {
             Ok(st) if st.state == seq_accounts::SignInState::SignedIn => {
@@ -294,11 +307,7 @@ fn find_login(
                     .identity
                     .or(st.plan.map(|p| p.name))
                     .unwrap_or_else(|| a.label.clone());
-                if keep {
-                    return Ok(Some((db.get(&a.id).map_err(e)?, name)));
-                }
-                let _ = db.remove_with_pins(&a.id);
-                return Ok(Some((a, name)));
+                return Ok(Some((db.get(&a.id).map_err(e)?, name)));
             }
             _ => {
                 let _ = db.remove_with_pins(&a.id);
@@ -1495,7 +1504,10 @@ mod tests {
             matches!(steps.last(), Some(Connect::Already { .. })),
             "it found the login: {steps:?}"
         );
-        assert!(reads >= 50, "the reader listed through the look: {reads} reads");
+        assert!(
+            reads >= 50,
+            "the reader listed through the look: {reads} reads"
+        );
         assert!(seen.is_empty(), "listed while looking: {seen:?}");
     }
 
