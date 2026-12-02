@@ -16,7 +16,7 @@ use nova_kit::controls::text_area::{AreaStyle, TextArea, TextAreaEvent};
 use nova_kit::controls::{fade_listener, ButtonKind, hover_mix, hover_state, Button, Composer, ComposerConfig, ComposerEvent, TextField};
 use nova_kit::overlays::{self, Align, AnchorSlot, Lead, MenuEntry, MenuItem, Placement, Side};
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{CHAT_COLUMN, sp_1, sp_2, sp_4, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::units::{CHAT_COLUMN, sp_1, sp_2, sp_4, sp_6, sp_7, sp_8};
 use nova_kit::{u, ActiveTheme};
 use serde_json::{json, Value};
 
@@ -30,8 +30,12 @@ const PEER_APPROVAL_FIELD_H: f32 = 30.;
 const PEER_THREAD_BAR_H: f32 = 30.;
 /// The kit chat box's id here: its parts read `peer-chat-box`, `peer-chat-add`, `peer-chat-send`.
 const BOX_ID: &str = "peer-chat";
-/// The in-thread search bar.
+/// How long a sent reaction shows on its own before the log must say it.
+const PENDING_REACT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The search popover's field row.
 const PEER_SEARCH_BAR_H: f32 = 30.;
+/// The box's + menu.
+pub const ADD_MENU: &str = "peer-add-menu";
 
 /// The route key of peer chat `chat_id`.
 pub fn key_of(chat_id: &str) -> String {
@@ -446,6 +450,69 @@ const PEOPLE_PANEL_W: f32 = 320.0;
 /// The people panel's tallest: past it the list scrolls inside the card.
 const PEOPLE_PANEL_MAX_H: f32 = 480.0;
 
+thread_local! {
+    static SEARCH_AT: std::cell::RefCell<HashMap<String, AnchorSlot>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// The search glyph's anchor for `chat_id`; a people chat, whose bar has none, hangs search from its (i).
+fn search_at(chat_id: &str) -> AnchorSlot {
+    if bubbles_in(chat_id) {
+        return people_at(chat_id);
+    }
+    SEARCH_AT.with(|m| m.borrow_mut().entry(chat_id.to_string()).or_default().clone())
+}
+
+/// The search popover's overlay.
+pub const SEARCH_PANEL: &str = "peer-search-panel";
+/// Its width: a field and a line of each hit.
+pub const SEARCH_PANEL_W: f32 = 340.0;
+/// The most hits it lists; the rest wait for more words.
+const SEARCH_HITS: usize = 8;
+
+/// This chat's search as a small popover hung under its search glyph, its right edge on the glyph's (a bar across the
+/// chat took a row from the lines): the field, then each hit as its sender and its words on one line; a click takes the history to that line.
+fn open_search_panel(view: Entity<PeerView>, chat: String, window: &mut Window, cx: &mut App) {
+    let button = search_at(&chat);
+    let shut = view.clone();
+    let content = move |window: &mut Window, cx: &mut App| -> gpui::AnyElement {
+        let (top, left) = match button.rect(cx) {
+            Some(r) => (r.y + r.h + 6., (r.x + r.w - SEARCH_PANEL_W).max(sp_4)),
+            None => (56., sp_4),
+        };
+        let t = cx.theme().clone();
+        let body = view.update(cx, |v, cx| v.search_body(&t, window, cx));
+        div()
+            .size_full()
+            .relative()
+            .child(
+                nova_kit::controls::popover(cx)
+                    .id("peer-search")
+                    .debug_selector(|| "peer-search".into())
+                    .absolute()
+                    .top(u(top))
+                    .left(u(left))
+                    .w(u(SEARCH_PANEL_W))
+                    .occlude()
+                    .p(u(sp_2))
+                    .child(body),
+            )
+            .into_any_element()
+    };
+    let on_close = move |_: &mut Window, cx: &mut App| shut.update(cx, |v, cx| v.close_search(cx));
+    let panel = overlays::Overlay {
+        id: SEARCH_PANEL.into(),
+        kind: overlays::Kind::Free,
+        content: std::rc::Rc::new(content),
+        on_key: None,
+        on_close: Some(std::rc::Rc::new(on_close)),
+        restore: None,
+        on_text: None,
+        follow: None,
+        size: None,
+    };
+    overlays::open(panel, window, cx);
+}
+
 /// How many chat views have been built so far on this thread (tests count them).
 pub fn views_built() -> usize {
     BUILT.with(std::cell::Cell::get)
@@ -502,6 +569,24 @@ pub fn set_contacts(chat_id: &str, on: bool) {
 
 fn contacts_on(chat_id: &str) -> bool {
     TAB.with(|t| t.borrow().get(chat_id).copied().unwrap_or(false))
+}
+
+/// The chat's "@" list: everyone in it but this machine's own person, people first, then agents. A pick writes the name
+/// `send_text` resolves to the member.
+pub fn member_mentions(members: &[Member]) -> Vec<nova_kit::controls::composer::Mention> {
+    use nova_kit::controls::composer::{Face, Mention};
+    let others = || members.iter().filter(|m| !m.me);
+    let people = others().filter(|m| m.kind != "agent").map(|m| {
+        let name = member_name(m);
+        let face = Face::Person { initials: super::add::initials(&name).into(), fill: crate::people::fill(crate::people::member_key(m)) };
+        Mention { face, name: name.into(), hint: "Person".into(), provider: "".into(), owner: "".into(), detail: "".into(), insert: None }
+    });
+    let agents = others().filter(|m| m.kind == "agent").map(|m| {
+        let name = member_name(m);
+        let face = nova_kit::logos::key(&m.agent).map_or_else(|| Face::Mark(crate::real::agent_mark(&m.agent)), Face::Icon);
+        Mention { face, name: name.into(), hint: "Agent".into(), provider: m.agent.clone().into(), owner: m.owner_name.clone().into(), detail: "".into(), insert: None }
+    });
+    people.chain(agents).collect()
 }
 
 /// What a member is called on screen: a person by their own name; an agent the chat names only by its provider id
@@ -622,11 +707,16 @@ pub struct PeerView {
     pub away: HashMap<i64, Vec<(String, &'static str, String)>>,
     /// The people a side thread goes to (the plan's "popup thread from clicking a person"): member ids, at most 7.
     pub thread_with: Vec<String>,
-    /// The thread's own search (`peer_search`): while its box has text the list shows the hits, not the history.
+    /// The thread's own search (`peer_search`): a small popover under the search glyph lists the hits.
     pub search_open: bool,
     pub search: Entity<TextArea>,
     /// `peer_search`'s answer for the box's text — `None` while the box is empty or shut.
     pub hits: Option<Vec<Entry>>,
+    /// A search hit picked: the line (its host seq) the history scrolls to once it is drawn, and its probe.
+    pub jump: Option<i64>,
+    jump_slot: AnchorSlot,
+    /// The history's scroll, so a picked hit can be brought into view.
+    scroll: gpui::ScrollHandle,
     /// Hashes `peer_fetch` said are on their way (`peer://blob_ready` clears them): the chip reads fetching.
     pub fetching: HashSet<String>,
     /// Where each fetched file landed, by its hash: an image there draws as its thumbnail.
@@ -639,6 +729,9 @@ pub struct PeerView {
     pub(super) sample_people: Option<peers::People>,
     /// Where the Add people menu opens from.
     pub(super) add_slot: AnchorSlot,
+    /// This person's reactions sent and not yet in the log (target host seq, emoji, on, when): the pill shows them at
+    /// once, where waiting on the host's log took a round trip; the log's own row takes over.
+    pub pending_reacts: Vec<(i64, String, bool, std::time::Instant)>,
     /// The entry whose reaction picker is open (its index into `shown`), as the dm thread's `reacting`.
     reacting: Option<usize>,
     /// The picker open as an overlay opened: it fades out where it stood, under the overlay.
@@ -647,7 +740,7 @@ pub struct PeerView {
     /// The person's lately used emoji — they lead the picker (the dm picker's recent row).
     recent_reactions: Vec<SharedString>,
     /// The chat's box: the kit's one chat box (Nov 27 walk), its + the file dialog and its send this chat's.
-    field: Entity<Composer>,
+    pub(super) field: Entity<Composer>,
     _box_sub: gpui::Subscription,
     /// Whether the chat's box is the real one: while the chat is being built, a rename would notify mid-render.
     box_live: bool,
@@ -782,7 +875,7 @@ impl PeerView {
             TextAreaEvent::Escape => this.close_search(cx),
             _ => this.run_search(cx),
         });
-        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
+        let mut v = PeerView { chat_id: chat_id.into(), title: chat_id.into(), status: Status::default(), members: vec![], entries: vec![], held: vec![], pending: vec![], approvals: vec![], refusals: vec![], note_fields: HashMap::new(), presence: HashMap::new(), runs: vec![], notices: HashMap::new(), away: HashMap::new(), thread_with: vec![], search_open: false, search, hits: None, jump: None, jump_slot: AnchorSlot::new(), scroll: gpui::ScrollHandle::new(), fetching: HashSet::new(), files_at: HashMap::new(), menu_anchors: HashMap::new(), invited: vec![], sample_people: None, add_slot: super::invite::slot_for(chat_id), pending_reacts: vec![], reacting: None, picker_out: None, _opened: overlays::on_open(cx, Self::overlay_opened), recent_reactions: super::turn::recent_reactions(cx), field, _box_sub: box_sub, box_live: false, _follow: sub, _search_sub: search_sub };
         if let Some(s) = STAGED.with(|st| st.borrow_mut().take()) {
             v.title = s.title.into();
             v.status = Status { role: s.role.into(), title: s.title.into(), link: s.link.into(), ..Default::default() };
@@ -812,11 +905,24 @@ impl PeerView {
     fn make_box(hint: String, cx: &mut Context<Self>) -> (Entity<Composer>, gpui::Subscription) {
         let config = ComposerConfig { placeholder: hint.into(), model_icon: "", model: "".into(), mentions: Default::default(), commands: Default::default() };
         let host = cx.weak_entity();
+        let roster = host.clone();
         let field = cx.new(|cx| {
             let mut c = Composer::new(BOX_ID, config, cx);
-            c.on_add = Some(std::rc::Rc::new(move |_, _, cx| {
-                host.update(cx, |v, cx| v.attach(cx)).ok();
+            // "@" lists who is in the chat (the box had no list, so nothing could be mentioned), read as the menu opens, so someone who joined since the box was made is there.
+            c.fresh_mentions = Some(std::rc::Rc::new(move |cx| std::rc::Rc::new(roster.upgrade().map(|v| member_mentions(&v.read(cx).members)).unwrap_or_default())));
+            let menu_host = host.clone();
+            c.on_add = Some(std::rc::Rc::new(move |rect, window, cx| {
+                menu_host.update(cx, |v, cx| v.open_plus(rect, window, cx)).ok();
             }));
+            // A file dropped on the box shares into the chat, as one picked from the + does; no words go in the box.
+            let drop_host = host.clone();
+            c.area.update(cx, |a, _| {
+                a.set_paths(Some(std::rc::Rc::new(move |paths: &[std::path::PathBuf], cx: &mut App| {
+                    let paths = paths.to_vec();
+                    drop_host.update(cx, |v, cx| paths.iter().for_each(|p| v.share(p, cx))).ok();
+                    String::new()
+                })))
+            });
             c
         });
         let sub = cx.subscribe(&field, |this: &mut PeerView, _, ev: &ComposerEvent, cx| {
@@ -914,8 +1020,10 @@ impl PeerView {
 
     /// Whether the top of the chat draws the link line: a people chat says nothing while all is well (its people are
     /// behind the people button), only when the link is down or the chat ended.
+    /// The line shows only when something is wrong (the chat ended, the host is away): "Hosted here" over every line
+    /// said nothing new, and who is in the chat is the People button's.
     fn shows_link(&self) -> bool {
-        !bubbles_in(&self.chat_id) || !self.status.ended.is_empty() || (self.status.role != "host" && self.status.link != "online")
+        !self.status.ended.is_empty() || (self.status.role != "host" && self.status.link != "online")
     }
 
     /// The node, or why there is none.
@@ -969,6 +1077,7 @@ impl PeerView {
         self.name_the_box(cx);
         self.invited = peers::invited(&p, &self.chat_id);
         self.entries = peers::entries(&p, &self.chat_id, 500);
+        self.settle_reacts();
         // 1236: the open chat is read; when that moves the mark the sidebar re-reads and its count clears.
         let newest = self.entries.iter().map(Entry::host_seq).max();
         if let (Some(api), Some(n)) = (nova_data::api(cx), newest) {
@@ -1000,17 +1109,32 @@ impl PeerView {
     /// The search row's open: the box shows and takes the focus (`open_search`, like the dm thread's).
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = true;
+        self.run_search(cx);
+        // A popover hung under the search glyph, never a bar across the chat.
+        open_search_panel(cx.entity(), self.chat_id.clone(), window, cx);
         let f = self.search.read(cx).focus_handle_ref().clone();
         window.focus(&f, cx);
-        self.run_search(cx);
         cx.notify();
     }
 
-    /// Escape or a click away: the box goes, the chat's history comes back.
+    /// Escape or a click away: the popover goes with its hits.
     pub fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = false;
         self.hits = None;
         cx.notify();
+    }
+
+    /// A hit's click: the popover shuts and the history scrolls to that line.
+    pub fn jump_to(&mut self, host_seq: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.jump = Some(host_seq);
+        self.jump_slot = AnchorSlot::new();
+        self.close_search(cx);
+        // The popover's own close updates this view: it runs once this update has ended.
+        window.defer(cx, |w, cx| {
+            if overlays::is_open(SEARCH_PANEL, cx) {
+                overlays::close(w, cx);
+            }
+        });
     }
 
     /// The box's text asks `peer_search` (this chat's kept history, never the store): hits while it has text.
@@ -1020,6 +1144,10 @@ impl PeerView {
             self.hits = None;
         } else if let Some(p) = Self::node(cx) {
             self.hits = Some(peers::search(&p, &self.chat_id, &query, 50));
+        } else {
+            // A staged chat (scenes, tests) has no node: its own lines answer.
+            let q = query.to_lowercase();
+            self.hits = Some(self.entries.iter().filter(|e| matches!(e, Entry::Message { text, .. } | Entry::Thread { text, .. } if text.to_lowercase().contains(&q))).cloned().collect());
         }
         cx.notify();
     }
@@ -1082,7 +1210,23 @@ impl PeerView {
         }
     }
 
-    /// The composer's "+" opens the native file dialog; each picked file shares into the chat (`share`).
+    /// The composer's "+" (it went straight to the file dialog): a small menu over it, as the coding thread's: Photos and files (the system's picker, pictures and anything else), then Mention someone.
+    pub fn open_plus(&mut self, rect: Option<overlays::Rect>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rect) = rect else { return self.attach(cx) };
+        let (pick, at) = (cx.entity().downgrade(), self.field.downgrade());
+        let entries = vec![
+            MenuEntry::Item(MenuItem::new("attach", Lead::Icon("paperclip"), "Photos and files").on_select(move |_, cx| {
+                pick.update(cx, |v, cx| v.attach(cx)).ok();
+            })),
+            MenuEntry::Item(MenuItem::new("mention", Lead::Icon("at"), "Mention someone").on_select(move |window, cx| {
+                at.update(cx, |c, cx| c.start_mention(window, cx)).ok();
+            })),
+        ];
+        let focus = self.field.read(cx).text_focus(cx);
+        overlays::open_menu(ADD_MENU, rect, Placement::new(Side::Top, Align::Start).gap(5.5).shift(9.5), 240., entries, None, Some(focus), window, cx);
+    }
+
+    /// Photos and files: the native file dialog; each picked file shares into the chat (`share`).
     pub fn attach(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
         cx.spawn(async move |this, cx| {
@@ -1112,16 +1256,18 @@ impl PeerView {
     }
 
     /// `emoji` on (or back off, when this person's pill already has it) the message at `ix` (`peer_react`, ticket
-    /// 214): it shows once the chat's signed log commits it — the log's order, not the click, is the truth.
+    /// 214). The pill moves at once (`pending_reacts`); the chat's signed log, once it commits the frame, is the truth.
     pub fn react(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
         self.reacting = None;
-        let shown: &[Entry] = self.hits.as_deref().unwrap_or(&self.entries);
+        let shown: &[Entry] = &self.entries;
         let Some(target) = shown.get(ix).map(Entry::host_seq).filter(|s| *s > 0) else { return };
-        let me_id = self.members.iter().find(|m| m.me).map(|m| m.id.as_str()).unwrap_or_default();
-        let on = !pills_for(&self.entries, target, me_id, &self.members).iter().any(|r| r.emoji.as_ref() == emoji && r.mine);
+        let me_id = self.members.iter().find(|m| m.me).map(|m| m.id.clone()).unwrap_or_default();
+        let on = !pills_for(&self.react_log(), target, &me_id, &self.members).iter().any(|r| r.emoji.as_ref() == emoji && r.mine);
         let Some(p) = Self::node(cx) else { return };
         match peers::react(&p, &self.chat_id, target as u64, emoji, on) {
             Ok(()) => {
+                self.pending_reacts.retain(|(t, e, ..)| !(*t == target && e == emoji));
+                self.pending_reacts.push((target, emoji.to_string(), on, std::time::Instant::now()));
                 if on {
                     self.recent_reactions.retain(|e| e.as_ref() != emoji);
                     self.recent_reactions.insert(0, emoji.to_string().into());
@@ -1131,6 +1277,31 @@ impl PeerView {
             Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error(nova_data::plain_error(&e).0), cx),
         }
         cx.notify();
+    }
+
+    /// The chat's log with this person's reactions still on their way laid after it, as the pills read it.
+    pub fn react_log(&self) -> std::borrow::Cow<'_, [Entry]> {
+        if self.pending_reacts.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.entries);
+        }
+        let me = self.members.iter().find(|m| m.me).map(|m| m.id.clone()).unwrap_or_default();
+        let mut log = self.entries.clone();
+        log.extend(self.pending_reacts.iter().map(|(target, emoji, on, _)| Entry::Reaction { host_seq: 0, from: me.clone(), target: *target, emoji: emoji.clone(), on: *on }));
+        std::borrow::Cow::Owned(log)
+    }
+
+    /// Drops a sent reaction once the log says the same (its last word from this person on that emoji agrees), or
+    /// after [`PENDING_REACT`] with no word (the host refused or is away: the log's state shows again).
+    fn settle_reacts(&mut self) {
+        let me = self.members.iter().find(|m| m.me).map(|m| m.id.as_str()).unwrap_or_default();
+        let entries = &self.entries;
+        self.pending_reacts.retain(|(target, emoji, on, at)| {
+            let logged = entries.iter().rev().find_map(|e| match e {
+                Entry::Reaction { target: t, from, emoji: em, on, .. } if t == target && from == me && em == emoji => Some(*on),
+                _ => None,
+            });
+            logged != Some(*on) && at.elapsed() < PENDING_REACT
+        });
     }
 
     /// A file chip's click (`peer_fetch`): opens the saved file with the system's app, or marks the chip fetching
@@ -1223,6 +1394,24 @@ impl PeerView {
         if let Some(api) = nova_data::api(cx) {
             api.respond_approval(id.to_string(), decision);
         }
+        cx.notify();
+    }
+
+    /// Reply in thread on line `ix`: the composer answers its author and everyone its thread was with; a line of this
+    /// machine's person or an agent goes to the chat's other people. The box takes the focus.
+    pub fn reply_in_thread(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let shown: &[Entry] = &self.entries;
+        let (from, with) = match shown.get(ix) {
+            Some(Entry::Message { from, .. }) => (from.clone(), vec![]),
+            Some(Entry::Thread { from, with, .. }) => (from.clone(), with.clone()),
+            _ => return,
+        };
+        self.reply_thread(&from, &with, cx);
+        if self.thread_with.is_empty() {
+            self.thread_with = self.members.iter().filter(|m| m.kind == "person" && !m.me).take(7).map(|m| m.id.clone()).collect();
+        }
+        let f = self.field.read(cx).area.read(cx).focus_handle_ref().clone();
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -1340,6 +1529,9 @@ impl PeerView {
             };
             let (id, meta_id) = (row.id.clone(), row.id.clone());
             let arrow = nested.then(|| super::items::elbow(format!("peer-contact-line-{}", row.id), CONTACT_GUTTER, 24., t));
+            let member_row = member.cloned();
+            let mode = member_row.as_ref().and_then(|m| self.mode_mark(i, m, t, cx));
+            let member = self.members.iter().find(|m| m.id == row.id);
             col = col.child(
                 div()
                     .id(gpui::ElementId::Name(format!("peer-contact-{id}").into()))
@@ -1350,10 +1542,95 @@ impl PeerView {
                     .children(arrow)
                     .child(self.face(member, &row.name, i, t))
                     .child(label(row.name.clone(), Role::ROW, t.text1).flex_1().min_w_0().text_ellipsis())
-                    .children(said.map(|w| label(w, Role::META, t.text3).flex_none().debug_selector(move || format!("peer-contact-meta-{meta_id}")))),
+                    .children(said.map(|w| label(w, Role::META, t.text3).flex_none().debug_selector(move || format!("peer-contact-meta-{meta_id}"))))
+                    .children(mode),
             );
         }
         col.children(self.invited_rows(t, cx))
+    }
+
+    /// The search popover's inside: the field, then the hits (sender and words on one line), "No messages found" when
+    /// the words match nothing.
+    fn search_body(&mut self, t: &nova_kit::Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let field = div()
+            .h(u(PEER_SEARCH_BAR_H))
+            .px(u(sp_4))
+            .flex()
+            .items_center()
+            .gap(u(8.))
+            .rounded(u(nova_kit::units::radius::INPUT))
+            .border(nova_kit::units::hair(0.5))
+            .border_color(t.border_input)
+            .child(nova_kit::icons::icon("search", 12., t.text3))
+            .child(div().flex_1().min_w_0().child(self.search.clone()));
+        let mut col = div().flex().flex_col().gap(u(sp_1)).child(field);
+        let Some(hits) = self.hits.clone() else { return col };
+        let lines: Vec<(i64, String, String)> = hits
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Message { host_seq, from, text, .. } | Entry::Thread { host_seq, from, text, .. } => Some((*host_seq, self.name_of(from).to_string(), text.replace('\n', " "))),
+                _ => None,
+            })
+            .take(SEARCH_HITS)
+            .collect();
+        if lines.is_empty() {
+            return col.child(div().px(u(sp_4)).py(u(sp_2)).child(label("No messages found", Role::SECONDARY, t.text3).debug_selector(|| "peer-search-none".into())));
+        }
+        for (k, (seq, who, text)) in lines.into_iter().enumerate() {
+            let id = gpui::ElementId::Name(format!("peer-search-hit-{k}").into());
+            let hs = hover_state(id.clone(), window, cx);
+            let h = hover_mix(&hs, window, cx);
+            let v = cx.entity();
+            col = col.child(
+                div()
+                    .id(id)
+                    .debug_selector(move || format!("peer-search-hit-{k}"))
+                    .px(u(sp_4))
+                    .py(u(sp_2))
+                    .rounded(u(nova_kit::units::radius::ROW))
+                    .bg(nova_kit::controls::mix(gpui::transparent_black(), t.hover, h))
+                    .cursor_pointer()
+                    .on_hover(fade_listener(hs))
+                    .on_click(move |_, w, cx| v.update(cx, |v, cx| v.jump_to(seq, w, cx)))
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(label(who, Role::META, t.text3))
+                    .child(label(text, Role::SECONDARY, t.text1).text_ellipsis().whitespace_nowrap().overflow_hidden()),
+            );
+        }
+        col
+    }
+
+    /// A person's prompt mode as one quiet mark after their name in the People list (the app's `peerperm` ModeIcon,
+    /// moved off the strip the chat drew on top); on the owner's machine it opens the person's menu.
+    fn mode_mark(&mut self, i: usize, m: &Member, t: &nova_kit::Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if m.kind != "person" || m.mode.is_empty() {
+            return None;
+        }
+        let mark = nova_kit::icons::icon(mode_icon(&m.mode), 12., if m.mode_set { t.text2 } else { t.text3 });
+        if self.status.role != "host" {
+            return Some(mark.into_any_element());
+        }
+        let (slot, mm, v2) = (self.anchor_for(&m.id), m.clone(), cx.entity().clone());
+        let probe = slot.probe();
+        Some(
+            div()
+                .id(gpui::ElementId::Name(format!("peer-mode-{i}").into()))
+                .debug_selector(move || format!("peer-mode-{i}"))
+                .relative()
+                .flex_none()
+                .cursor_pointer()
+                .on_click(move |_, w, cx| {
+                    cx.stop_propagation();
+                    let Some(rect) = slot.rect(cx) else { return };
+                    let entries = v2.update(cx, |v, _| v.member_entries(&mm, &v2));
+                    overlays::open_menu(format!("peer-member-menu-{}", mm.id), rect, Placement::new(Side::Bottom, Align::End).gap(4.), 200., entries, None, None, w, cx);
+                })
+                .child(probe)
+                .child(mark)
+                .into_any_element(),
+        )
     }
 
     /// The chat's name for its header: a link chat whose other computer named itself This computer is the person's
@@ -1442,6 +1719,14 @@ impl super::reactions::Reacts for PeerView {
         self.reacting = ix;
         cx.notify();
     }
+    /// A group's every line starts a side thread (there was no way to start one from a line); a person's DM is already
+    /// one conversation.
+    fn threads(&self) -> bool {
+        self.one_other().is_none()
+    }
+    fn reply_in_thread(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        PeerView::reply_in_thread(self, ix, window, cx)
+    }
 }
 
 impl Render for PeerView {
@@ -1452,84 +1737,20 @@ impl Render for PeerView {
             None => {}
         }
         let t = cx.theme().clone();
+        // A picked hit: once its line has been drawn, the history scrolls it to the top of the view.
+        if self.jump.is_some() {
+            match self.jump_slot.pixels() {
+                Some(row) => {
+                    let (view, off, max) = (self.scroll.bounds(), self.scroll.offset(), self.scroll.max_offset());
+                    let y = (off.y - (row.top() - view.top()) + u(sp_6)).min(gpui::px(0.)).max(-max.y);
+                    self.scroll.set_offset(gpui::point(off.x, y));
+                    self.jump = None;
+                }
+                None => window.request_animation_frame(),
+            }
+        }
         let link = link_label(&self.status.role, &self.status.link, self.host_name(), &self.status.ended);
         let ended = !self.status.ended.is_empty();
-
-        // The roster strip: every person and agent, a dot while online; clicking a person picks them for the side
-        // thread the composer writes to. The anchor slots need the member list back before the loop borrows it.
-        let mut roster = div().flex().flex_wrap().gap(u(10.)).px(u(sp_8)).pt(u(sp_5));
-        let members = self.members.clone();
-        let slots: Vec<AnchorSlot> = members.iter().map(|m| self.anchor_for(&m.id)).collect();
-        let owner = self.status.role == "host";
-        for (i, m) in members.iter().enumerate() {
-            let pres = self.presence.get(&m.id);
-            let (pstate, pdoing) = pres.map(|(s, d)| (s.as_str(), d.as_str())).unwrap_or(("", ""));
-            let online = if pres.is_some() { pstate == "online" } else { m.online || self.status.online.iter().any(|o| o == &m.id) };
-            let state_label = match pstate {
-                "online" => "Online",
-                "away" => "Away",
-                "offline" => "Offline",
-                _ => if online { "Online" } else { "Offline" },
-            };
-            let sub = if m.kind == "agent" {
-                // One datum under every member: what it is doing, else presence. The agent's
-                // owner stays on its runs ("called by …") and the Contacts tab (audit r8).
-                if !pdoing.is_empty() { pdoing.to_string() } else { state_label.to_string() }
-            } else if !pdoing.is_empty() {
-                format!("{state_label}, {pdoing}")
-            } else {
-                state_label.to_string()
-            };
-            let in_thread = self.thread_with.iter().any(|w| w == &m.id);
-            let person = m.kind == "person" && !m.me;
-            let mid = m.id.clone();
-            // A person's prompt mode as one quiet mark after their name (the app's `peerperm` ModeIcon); on the
-            // owner's machine it opens the person's menu, anywhere else it only reads.
-            let mode_mark = (m.kind == "person" && !m.mode.is_empty()).then(|| {
-                let mark = nova_kit::icons::icon(mode_icon(&m.mode), 12., if m.mode_set { t.text2 } else { t.text3 });
-                if owner {
-                    let (slot, mm, v2) = (slots[i].clone(), m.clone(), cx.entity().clone());
-                    let probe = slot.probe();
-                    div()
-                        .id(gpui::ElementId::Name(format!("peer-mode-{i}").into()))
-                        .debug_selector(move || format!("peer-mode-{i}"))
-                        .relative()
-                        .cursor_pointer()
-                        .on_click(move |_, w, cx| {
-                            cx.stop_propagation();
-                            let Some(rect) = slot.rect(cx) else { return };
-                            let entries = v2.update(cx, |v, _| v.member_entries(&mm, &v2));
-                            overlays::open_menu(format!("peer-member-menu-{}", mm.id), rect, Placement::new(Side::Bottom, Align::End).gap(4.), 200., entries, None, None, w, cx);
-                        })
-                        .child(probe)
-                        .child(mark)
-                        .into_any_element()
-                } else {
-                    mark.into_any_element()
-                }
-            });
-            roster = roster.child(
-                div()
-                    .id(gpui::ElementId::Name(format!("peer-member-pick-{i}").into()))
-                    .debug_selector(move || format!("peer-member-{i}"))
-                    .flex()
-                    .items_center()
-                    .gap(u(6.))
-                    .rounded(u(nova_kit::units::radius::CHIP))
-                    .when(person, |d| {
-                        let v = cx.entity().clone();
-                        let mid = mid.clone();
-                        d.cursor_pointer().on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            v.update(cx, |v, cx| v.toggle_thread(mid.clone(), cx))
-                        })
-                    })
-                    .when(in_thread, |d| d.bg(t.card))
-                    .child(self.face(Some(m), &m.name, i, &t))
-                    .child(div().flex().flex_col().child(label(member_name(m), Role::NAME, t.text1)).child(label(sub, Role::META, t.text3)))
-                    .children(mode_mark),
-            );
-        }
 
         let mut list = div()
             .flex()
@@ -1543,10 +1764,12 @@ impl Render for PeerView {
                 let me = cx.entity().downgrade();
                 move |_, _, cx| nova_kit::selectable::own(quote_owner(me.clone()), cx)
             });
-        // While the search box has text the list shows its hits; shut or empty it shows the chat's history.
-        let shown: &[Entry] = self.hits.as_deref().unwrap_or(&self.entries);
+        let shown: &[Entry] = &self.entries;
+        let react_log = self.react_log();
+        // Reply in thread on a group's lines; a person's DM is one conversation.
+        let replies = if self.one_other().is_none() { super::reactions::Replies::Thread } else { super::reactions::Replies::Off };
         if shown.is_empty() {
-            list = list.child(label(if self.hits.is_some() { "No hits." } else { "Nothing in the chat yet." }, Role::SECONDARY, t.text3).debug_selector(|| "peer-empty".into()));
+            list = list.child(label("Nothing in the chat yet.", Role::SECONDARY, t.text3).debug_selector(|| "peer-empty".into()));
         }
         let agent_names: Vec<String> = self.members.iter().filter(|m| m.kind == "agent").map(|m| m.name.clone()).collect();
         // A send the host has answered with held/declined/refused marks this machine's own line (the send's
@@ -1611,7 +1834,7 @@ impl Render for PeerView {
             let files = under.get(&i).map(|ks| self.files_under(i, ks, shown, window, cx));
             // The reaction affordances each line gets: pills under the text, the hover add button at its top
             // right (the kit's fade in), the picker under it while open.
-            let rts = pills_for(&self.entries, e.host_seq(), me_id, &self.members);
+            let rts = pills_for(&react_log, e.host_seq(), me_id, &self.members);
             let leaving = self.picker_out.filter(|(k, _)| *k == i && self.reacting != Some(i)).map(|(_, p)| p.alpha());
             let picker = (self.reacting == Some(i) || leaving.is_some()).then(|| (self.recent_reactions.clone(), leaving.unwrap_or(1.0)));
             let row = match e {
@@ -1622,7 +1845,7 @@ impl Render for PeerView {
                     let rid = gpui::ElementId::Name(format!("peer-msg-row-{i}").into());
                     let hs = hover_state(rid.clone(), window, cx);
                     let h = hover_mix(&hs, window, cx);
-                    let add = super::reactions::affordance(i, h, said.mine, false, true, picker.as_ref().map(|(p, a)| (p.as_slice(), *a)), &cx.entity(), window, cx);
+                    let add = super::reactions::affordance(i, h, said.mine, replies, true, picker.as_ref().map(|(p, a)| (p.as_slice(), *a)), &cx.entity(), window, cx);
                     let ink = super::items::dm_ink(&t);
                     let words = self.words(i, text, Role::MESSAGE, &t);
                     let bubble = bubble(said.mine, said.head)
@@ -1670,7 +1893,7 @@ impl Render for PeerView {
                     let rid = gpui::ElementId::Name(format!("peer-msg-row-{i}").into());
                     let hs = hover_state(rid.clone(), window, cx);
                     let h = hover_mix(&hs, window, cx);
-                    let add = super::reactions::affordance(i, h, false, false, true, picker.as_ref().map(|(p, a)| (p.as_slice(), *a)), &cx.entity(), window, cx);
+                    let add = super::reactions::affordance(i, h, false, replies, true, picker.as_ref().map(|(p, a)| (p.as_slice(), *a)), &cx.entity(), window, cx);
                     let mut content = div()
                         .flex_1()
                         .flex()
@@ -1712,7 +1935,7 @@ impl Render for PeerView {
                     let tid = gpui::ElementId::Name(format!("peer-thread-{i}").into());
                     let hs = hover_state(tid.clone(), window, cx);
                     let h = hover_mix(&hs, window, cx);
-                    let add = super::reactions::affordance(i, h, false, false, true, picker.as_ref().map(|(p, a)| (p.as_slice(), *a)), &cx.entity(), window, cx);
+                    let add = super::reactions::affordance(i, h, false, replies, true, picker.as_ref().map(|(p, a)| (p.as_slice(), *a)), &cx.entity(), window, cx);
                     let mut content = div()
                         .flex_1()
                         .flex()
@@ -1790,6 +2013,7 @@ impl Render for PeerView {
                 false => row,
             };
             first = false;
+            let row = if self.jump == Some(e.host_seq()) { div().relative().debug_selector(|| "peer-jump".into()).child(row).child(self.jump_slot.probe()).into_any_element() } else { row };
             list = list.child(row);
         }
 
@@ -2061,6 +2285,7 @@ impl Render for PeerView {
             let names: Vec<String> = self.thread_with.iter().map(|w| self.name_of(w).to_string()).collect();
             let v = cx.entity().clone();
             div()
+                .debug_selector(|| "peer-thread-bar".into())
                 .w_full()
                 .max_w(u(CHAT_COLUMN))
                 .h(u(PEER_THREAD_BAR_H))
@@ -2076,23 +2301,6 @@ impl Render for PeerView {
         // Max, Nov 27 walk: the kit's one chat box, as on every chat surface.
         let composer = div().debug_selector(|| "peer-composer".into()).w_full().max_w(u(CHAT_COLUMN)).child(self.field.clone());
 
-        // The thread's scoped search: a box under the roster while it is open; its hits swap the list above.
-        let search_row = self.search_open.then(|| {
-            div()
-                .debug_selector(|| "peer-search".into())
-                .w_full()
-                .max_w(u(CHAT_COLUMN))
-                .h(u(PEER_SEARCH_BAR_H))
-                .px(u(sp_6))
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .rounded(u(nova_kit::units::radius::INPUT))
-                .border(nova_kit::units::hair(0.5))
-                .border_color(t.border_input)
-                .child(nova_kit::icons::icon("search", 12., t.text3))
-                .child(div().flex_1().child(self.search.clone()))
-        });
 
         // Owner ("I don't mind this view but it shouldn't open like that"): People opens in
         // place, a panel hung under its button over the thread, which stays where it was (it replaced the column).
@@ -2100,7 +2308,7 @@ impl Render for PeerView {
             let (me, chat) = (cx.entity(), self.chat_id.clone());
             window.defer(cx, move |w, cx| open_people(me, chat, w, cx));
         }
-        let mut column = div().flex().flex_col().items_center().gap(u(10.)).min_h_full().when(!bubbles_in(&self.chat_id), |d| d.child(roster)).children(search_row).child(div().flex_1().w_full().flex().flex_col().items_center().px(u(sp_8)).pt(u(sp_6)).child(list)).children((!self.held.is_empty()).then_some(held_cards)).children((!self.approvals.is_empty()).then_some(approval_cards));
+        let mut column = div().flex().flex_col().items_center().gap(u(10.)).min_h_full().child(div().flex_1().w_full().flex().flex_col().items_center().px(u(sp_8)).pt(u(sp_6)).child(list)).children((!self.held.is_empty()).then_some(held_cards)).children((!self.approvals.is_empty()).then_some(approval_cards));
         if ended {
             column = column.child(label(link.clone(), Role::SECONDARY, t.text3).debug_selector(|| "peer-ended".into()));
         }
@@ -2141,7 +2349,7 @@ impl Render for PeerView {
                         .child(label(link, Role::META, t.text3).debug_selector(|| "peer-link".into())),
                 )
             })
-            .child(div().id("peer-scroll").flex_1().min_h(u(0.)).px(u(sp_8)).overflow_y_scroll().child(column))
+            .child(div().id("peer-scroll").flex_1().min_h(u(0.)).px(u(sp_8)).overflow_y_scroll().track_scroll(&self.scroll).child(column))
             .child(
                 div()
                     .w_full()
@@ -2523,7 +2731,9 @@ pub fn page(chat_id: &str, window: &mut Window, cx: &mut App) -> Page {
         .child(
             div()
                 .debug_selector(|| "peer-search-toggle".into())
-                .child(Button::icon_only("peer-search-toggle", "search").on_click(move |_, w, cx| v.update(cx, |v, cx| v.open_search(w, cx)))),
+                .relative()
+                .child(Button::icon_only("peer-search-toggle", "search").on_click(move |_, w, cx| v.update(cx, |v, cx| v.open_search(w, cx))))
+                .child(search_at(chat_id).probe()),
         )
         .into_any_element();
     Page { title: nova_shell::HeaderTitle::Plain(title), right: Some(right), body: view.into_any_element() }
@@ -3336,7 +3546,7 @@ mod tests {
         #[gpui::test]
         fn a_people_chat_has_no_roster_on_top_and_its_box_names_who_it_goes_to(cx: &mut TestAppContext) {
             init(cx);
-            for (fixture, chat, want, people) in [
+            for (fixture, chat, want, _people) in [
                 (super::dm_fixture(), "c2", "Message Priya Shah", true),
                 (super::group_fixture(), "c2", "Message Launch crew", true),
                 (super::dm_fixture(), "n12", super::PLACEHOLDER, false),
@@ -3347,7 +3557,9 @@ mod tests {
                 let hint = view.read_with(cx, |v, cx| v.field.read(cx).area.read(cx).placeholder().to_string());
                 assert_eq!(hint, want, "{chat}");
                 let top = (cx.debug_bounds("peer-link").is_some(), cx.debug_bounds("peer-member-0").is_some());
-                assert_eq!(top, (!people, !people), "{chat}: the link line and the member strip");
+                // Contract change: a shared thread's chat that is fine drops them too (`people` false); its people are the
+                // People button's, and "Hosted here" said nothing new.
+                assert_eq!(top, (false, false), "{chat}: no link line or member strip on a chat that is fine");
             }
         }
 
@@ -3442,9 +3654,8 @@ mod tests {
             let window_h = cx.update(|window, _| f32::from(window.viewport_size().height));
             let foot = window_h - f32::from(composer.bottom());
             assert!((foot - crate::chat::view::COMPOSER_FOOT).abs() <= 0.5, "the box stands one foot over the floor: {foot}");
-            let link = cx.debug_bounds("peer-link").expect("the link line");
-            let member = cx.debug_bounds("peer-member-2").expect("a roster chip");
-            assert!(f32::from(link.bottom()) <= f32::from(member.top()), "the link clears the roster: {link:?} vs {member:?}");
+            // Contract change: an online chat draws no link line or member strip over its lines.
+            assert!(cx.debug_bounds("peer-link").is_none() && cx.debug_bounds("peer-member-2").is_none(), "no link line or roster over the lines");
         }
 
         /// Owner (Nov 17 walk): an agent's line starts where a person's does (its mark sits in the
@@ -3593,8 +3804,9 @@ mod tests {
                 f32::from(toggle.origin.x) >= f32::from(slot.origin.x) - 1. && f32::from(toggle.right()) <= f32::from(slot.right()) + 1.,
                 "search stays in the header slot: {toggle:?} vs {slot:?}"
             );
-            for (i, id) in roster.iter().enumerate() {
-                assert!(cx.debug_bounds(Box::leak(format!("peer-member-{i}").into_boxed_str())).is_some(), "Chat still draws roster member {id}");
+            // Contract change: the chat no longer draws its members on top; the button lists them.
+            for i in 0..roster.len() {
+                assert!(cx.debug_bounds(Box::leak(format!("peer-member-{i}").into_boxed_str())).is_none(), "no member strip in the chat: {i}");
             }
             cx.simulate_click(sw.center(), gpui::Modifiers::none());
             cx.run_until_parked();
@@ -3610,7 +3822,7 @@ mod tests {
             // Contract change (owner: "I don't mind this view but it shouldn't open like that"):
             // the list opens in place, a panel hung under the People button over the thread, which stays where it was.
             // It replaced the whole chat column.
-            assert!(cx.debug_bounds("peer-msg-0").is_some() && cx.debug_bounds("peer-member-0").is_some(), "the thread stays in place under the list");
+            assert!(cx.debug_bounds("peer-msg-0").is_some(), "the thread stays in place under the list");
             let panel = cx.debug_bounds("peer-contacts-panel").expect("the list is a panel");
             // It paints over the page, in the overlay layer, as a menu does: the thread under it is covered, not cut.
             assert_eq!(cx.update(|_, cx| nova_kit::overlays::open_id(cx)).as_deref(), Some("peer-people-panel"), "the panel is an overlay");
@@ -3629,7 +3841,7 @@ mod tests {
                 });
                 cx.run_until_parked();
             }
-            assert!(cx.debug_bounds("peer-contacts").is_none() && cx.debug_bounds("peer-member-0").is_some(), "pressing it again goes back to the chat");
+            assert!(cx.debug_bounds("peer-contacts").is_none() && cx.debug_bounds("peer-msg-0").is_some(), "pressing it again goes back to the chat");
             assert!(!super::contacts_on("n7"), "and the button reads closed");
         }
 
@@ -3651,8 +3863,9 @@ mod tests {
                     && f32::from(toggle.bottom()) <= f32::from(slot.bottom()) + 1.,
                 "the toggle lies inside the header band: {toggle:?} vs {slot:?}"
             );
-            let link = cx.debug_bounds("peer-link").expect("the link line still draws");
-            assert!(f32::from(toggle.bottom()) <= f32::from(link.top()) + 1., "the toggle ends above the body: {toggle:?} vs {link:?}");
+            // Contract change: an online chat has no link line; the body starts with its lines.
+            let first = cx.debug_bounds("peer-msg-0").expect("the first line draws");
+            assert!(f32::from(toggle.bottom()) <= f32::from(first.top()) + 1., "the toggle ends above the body: {toggle:?} vs {first:?}");
         }
 
         /// The host's own machine streams a member's prompt through the app's run pipeline: the chat's run card
@@ -4279,6 +4492,55 @@ mod tests {
                 pills_for(&v.entries, target, "max", &v.members).is_empty()
                     && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on, .. } if from == "max" && !*on))
             });
+        }
+
+        /// A member's pick waited on the host's signed log, a round trip, before its pill drew. It draws on the next frame now, before the host
+        /// has seen it, stays one pill once the log carries it, and taking it back clears it at once too.
+        #[gpui::test]
+        fn a_reaction_draws_at_once_before_the_host_logs_it(cx: &mut TestAppContext) {
+            init(cx);
+            cx.executor().allow_parking();
+            let net = MemNetwork::new();
+            cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_with("peer-view-react-now", nova_data::testing::mem_peers(&net, Arc::new(MemVault::default()), Arc::default())), cx));
+            let pa = cx.update(|cx| nova_data::accept_peers(cx).unwrap());
+            let mut rm = raw(&net, "Bo");
+            rm.acknowledge(now_ms()).unwrap();
+            friend(false, &pa, &mut rm);
+            rm.host_chat("c2", "Docs", None, &[], Mode::Ask, None, now_ms()).unwrap();
+            rm.invite_to_chat("c2", &pa.with(|m| Ok(m.key().to_hex())).unwrap(), now_ms()).unwrap();
+            wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
+            peers::answer_invitation(&pa, "c2", true).unwrap();
+            wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+            });
+            let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+            rm.send("c2", "ship it?", &[], None, now_ms()).unwrap();
+            wait_wire(cx, &pa, &mut rm, &view, |v| v.members.iter().any(|m| m.me) && v.entries.iter().any(|e| matches!(e, Entry::Message { text, .. } if text == "ship it?")));
+            let ix = view.read_with(cx, |v, _| v.entries.iter().position(|e| matches!(e, Entry::Message { text, .. } if text == "ship it?")).unwrap());
+            let pill = format!("reaction-{ix}-0-mine");
+            let pill: &'static str = Box::leak(pill.into_boxed_str());
+            // The host (Bo's raw machine) is not pumped: nothing of the pick has reached its log.
+            let picked = std::time::Instant::now();
+            view.update(cx, |v, cx| v.react(ix, "\u{1F44D}", cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds(pill).is_some(), "the pill draws on the next frame, before the host logs it");
+            eprintln!("reaction drawn {:?} after the pick, host not yet reached", picked.elapsed());
+            // Once the log carries it the pill stays one, counted once.
+            wait_wire(cx, &pa, &mut rm, &view, |v| v.pending_reacts.is_empty() && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on: true, .. } if from == "max")));
+            eprintln!("the host's log answered {:?} after the pick", picked.elapsed());
+            let target = view.read_with(cx, |v, _| v.entries[ix].host_seq());
+            view.read_with(cx, |v, _| {
+                let pills = pills_for(&v.react_log(), target, "max", &v.members);
+                assert_eq!(pills.len(), 1);
+                assert_eq!((pills[0].count, pills[0].mine), (1, true), "one pill, counted once");
+            });
+            // Taking it back clears the pill at once as well.
+            view.update(cx, |v, cx| v.react(ix, "\u{1F44D}", cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds(pill).is_none(), "the pill goes on the next frame");
+            wait_wire(cx, &pa, &mut rm, &view, |v| v.pending_reacts.is_empty() && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on: false, .. } if from == "max")));
+            view.read_with(cx, |v, _| assert!(pills_for(&v.react_log(), target, "max", &v.members).is_empty(), "the log agrees"));
         }
 
         /// 1239 on real data (review HIGH 2): a friend made through a friend code is a Direct row keyed by their

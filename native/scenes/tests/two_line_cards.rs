@@ -59,7 +59,6 @@ fn the_workspace_switcher_row_stands_two_lines_tall(cx: &mut TestAppContext) {
 /// a fragment of the flagged source and the reason. An entry that no longer matches anything fails.
 const NOT_A_CARD: &[(&str, &str, &str)] = &[
     ("chat/items.rs", "label(\"Output\", Role::META", "a peer's message row over its Output chip line: the row and the chip's own labelled line, not a title over a detail"),
-    ("chat/peer.rs", "label(member_name(m), Role::NAME", "group chat roster chip: a face badge with a caption, not a card row"),
     ("chat/peer.rs", "label(p.text.clone(), Role::BODY", "a pending chat message: who said it over what was said"),
     ("pages/automations/draft.rs", "line_height(u(nova_kit::typeface::line_of(Role::MESSAGE)))", "a chat message: the sender and time over the message paragraph, which wraps on the message's 24 line"),
     ("pages/home/limits.rs", "parted(crate::chat::details::window_words(&w.label), Role::NAME", "a limit card's figure: the window's name over its big percent used, a stat like T3 Code's, not a title over a detail"),

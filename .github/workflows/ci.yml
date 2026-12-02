@@ -27,13 +27,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::).
-  # They run on macOS; Linux runs every other one. The two hub tests are Linux and Windows only (#[cfg]) and red on Linux:
-  # the app allows the fake's Write without asking the hub. No CI job ran them before this workflow either; they go back
-  # to the Linux run with their fix.
+  # They run on macOS; Linux runs every other one.
   MACOS_TESTS: >-
-    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/)
-    | test(=live::tests::a_group_chat_pilot_asks_the_hub_on_the_threads_account)
-    | test(=control_run_mate_session::control_run_mate_asks_the_hub_and_never_bypasses))
+    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/))
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
