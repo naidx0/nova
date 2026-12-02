@@ -32,7 +32,8 @@ Python 3.10 or newer. On Windows the setup script installs them; keep the checko
    fix its expectation in its own commit and say why.
 4. Tests use the fake CLIs in `tests/fixtures/fake-bins/`. Never a real `claude`, `codex`, account, token or network.
 5. Touching UI? Render the scene light and dark and look at both before you ask for review:
-   `sequence --scene <id> --theme light --shot light.png` (built with `--features shot`). Attach the shots to the PR.
+   `sequence --scene <id> --theme light --shot light.png` (built with `--features shot`). CI makes the pull request's
+   shots: see "Screenshots" below.
 
 ## Run the checks
 
@@ -75,6 +76,30 @@ Read the exit code. A check is green only at exit 0.
   should look at first.
 - Keep the branch current with `main` and resolve conflicts on your side. A maintainer merges once `checks` is green
   and the review is done.
+
+## Screenshots
+
+CI makes a pull request's screenshots; nobody uploads images by hand. In the "Before and after" section of the pull
+request, name what to shoot in a fenced block marked `shots`, one per line:
+
+```shots
+101
+i-onboarding-name
+tests/fixtures/shots/home.txt
+```
+
+- A scene id is what `sequence --scene` takes. A path is a real-app script: a `.txt` file in the repository holding the
+  steps `native/app/src/script.rs` lists. CI runs it in a throwaway profile with the fake CLIs, once per theme, and
+  sets the theme itself, so leave `theme` out of the script. Every `shot <name>` in it becomes one shot.
+- CI renders each shot at the pull request's base and at its head, light and dark, at the default window size, and
+  posts one comment with a before and after table per shot. It updates that comment on every push, and when you change
+  the block. At most 8 lines; a line that is neither a scene id nor a script path fails the `shots` check with the line.
+- The `shots` check is not required to merge. It renders on GitHub's Windows runner with its software renderer, which
+  the comment says too. Text is drawn by Windows there, so glyph edges differ a little from a Mac's.
+- The images live at `refs/shots/pr-<number>`, outside the branch list, and the comment links them by commit. A pull
+  request that closes without merging has them deleted; a merged one keeps them.
+- A fork works the same way: the workflow that runs your code can only read, and a second one, which never runs it,
+  stores the images and writes the comment (`scripts/pr-shots.mjs`).
 
 ## Code of conduct
 
