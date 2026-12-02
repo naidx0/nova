@@ -117,6 +117,16 @@ pub struct DevicePick {
     pub effort: Option<String>,
 }
 
+/// On the runner: what a linked computer (`key`) asked for a prompt it is about to send: the mode, the model and effort
+/// picked there, and where it runs here.
+struct HeldAsk {
+    key: KeyId,
+    mode: Mode,
+    model: Option<String>,
+    effort: Option<String>,
+    place: DevicePlace,
+}
+
 /// The most addresses kept in memory (a person's own computers and the few being paired, not a directory).
 const MAX_ADDRS: usize = 64;
 
@@ -151,9 +161,8 @@ pub struct DeviceState {
     read_replies: BTreeMap<String, ReadReply>,
     /// On the answerer: held reads this person allowed once, `(asker, req)`, until the store-owning layer answers.
     read_once: Vec<(KeyId, String)>,
-    /// On the runner: the mode, model, effort and place a linked computer asked for each prompt id, until the prompt
-    /// arrives.
-    asks: HashMap<String, (KeyId, Mode, Option<String>, Option<String>, DevicePlace)>,
+    /// On the runner: what a linked computer asked for each prompt id, until the prompt arrives.
+    asks: HashMap<String, HeldAsk>,
     /// On the runner: approvals a linked computer answered, checked, for the hub (`(approval id, allow)`).
     answers: Vec<(String, bool)>,
     /// On the asker: runs it asked of a linked computer, by (chat, run).
@@ -2616,7 +2625,7 @@ impl Machine {
     fn end_link(&mut self, k: &KeyId) {
         let chat = self.device_chat(k);
         self.device_chat_ended(&chat);
-        self.dev.asks.retain(|_, (x, ..)| x != k);
+        self.dev.asks.retain(|_, a| a.key != *k);
         // Consent ends with the link: pairing the same computer again asks again.
         self.dev.read_grants.retain(|g| g.peer != *k);
         self.dev.read_held.retain(|h| h.from != *k);
@@ -2910,7 +2919,13 @@ impl Machine {
         if self.dev.asks.len() >= MAX_ASKS {
             self.dev.asks.clear();
         }
-        let asked = (key, mode, model, effort, place);
+        let asked = HeldAsk {
+            key,
+            mode,
+            model,
+            effort,
+            place,
+        };
         self.dev.asks.insert(message_id, asked);
     }
 
@@ -2933,7 +2948,7 @@ impl Machine {
             return None;
         }
         let (asked, model, effort, place) = match self.dev.asks.remove(&p.message_id) {
-            Some((k, m, model, effort, place)) if k == linked => (m, model, effort, place),
+            Some(a) if a.key == linked => (a.mode, a.model, a.effort, a.place),
             _ => (Mode::Ask, None, None, DevicePlace::default()),
         };
         p.settings.mode = seq_peer::roster::stricter(p.settings.mode, asked);
