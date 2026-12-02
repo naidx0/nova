@@ -344,6 +344,10 @@ pub enum SocialFrame {
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// Where the prompt runs there: the thread it was asked from and the folder it was started in. Absent from an
+        /// older computer: the link's own thread and work folder.
+        #[serde(default, skip_serializing_if = "DevicePlace::is_none")]
+        place: DevicePlace,
     },
     /// From a linked computer only: its person's answer to approval `id` of run `run` in the link's chat, a run that
     /// computer started. The runner checks all of that before its own hub takes it.
@@ -384,6 +388,38 @@ pub enum SocialFrame {
         name: Option<String>,
     },
 }
+
+/// Where a linked computer's prompt runs on the computer it asks: each of the person's threads in a thread of its own
+/// there (`thread`, the asking thread's portable id, and its `title`), in the folder there it was started in (`folder`,
+/// a path on the runner: New on another computer). Each absent from an older computer, or when not chosen; the runner
+/// still decides whether it runs in that folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevicePlace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+
+impl DevicePlace {
+    pub fn is_none(&self) -> bool {
+        *self == DevicePlace::default()
+    }
+
+    /// What of it may be taken from the wire: an id, one plain line, a path of one line; the rest is left out.
+    pub fn checked(self) -> DevicePlace {
+        DevicePlace {
+            thread: self.thread.filter(|t| device_id_ok(t)),
+            title: self.title.filter(|t| plain_line(t, MAX_TITLE_CHARS)),
+            folder: self.folder.filter(|f| plain_line(f, MAX_FOLDER_CHARS)),
+        }
+    }
+}
+
+/// The longest thread title a linked computer's prompt names.
+const MAX_TITLE_CHARS: usize = 200;
 
 /// What a computer may report it is, from the icons.json Devices set: `monitor` is a desktop.
 pub const DEVICE_FORMS: [&str; 5] = ["laptop", "monitor", "server", "phone", "tablet"];
@@ -546,6 +582,7 @@ pub enum SocialEvent {
         mode: sequence_core::approval::Mode,
         model: Option<String>,
         effort: Option<String>,
+        place: DevicePlace,
     },
     /// A linked computer answers an approval (see [`SocialFrame::DeviceAnswer`]); not checked against runs here.
     DeviceAnswer {
@@ -1353,6 +1390,19 @@ impl Social {
         model: Option<&str>,
         effort: Option<&str>,
     ) -> bool {
+        self.device_ask_placed(to, message_id, mode, model, effort, &DevicePlace::default())
+    }
+
+    /// [`Social::device_ask_with`] with where the prompt runs there ([`DevicePlace`]).
+    pub fn device_ask_placed(
+        &mut self,
+        to: KeyId,
+        message_id: &str,
+        mode: sequence_core::approval::Mode,
+        model: Option<&str>,
+        effort: Option<&str>,
+        place: &DevicePlace,
+    ) -> bool {
         if !self.is_device(&to) || self.is_remote(&to) || !device_id_ok(message_id) {
             return false;
         }
@@ -1361,6 +1411,7 @@ impl Social {
             mode,
             model: model.filter(|m| pick_ok(m)).map(String::from),
             effort: effort.filter(|e| pick_ok(e)).map(String::from),
+            place: place.clone().checked(),
         };
         self.queue(to, &f);
         true
@@ -1960,6 +2011,7 @@ impl Social {
                 mode,
                 model,
                 effort,
+                place,
             } => {
                 if !(remote || self.is_device(&from)) || !device_id_ok(&message_id) {
                     self.events.push(drop("not a linked computer"));
@@ -1971,6 +2023,7 @@ impl Social {
                     mode,
                     model: model.filter(|m| pick_ok(m)),
                     effort: effort.filter(|e| pick_ok(e)),
+                    place: place.checked(),
                 });
             }
             SocialFrame::DeviceAnswer {
