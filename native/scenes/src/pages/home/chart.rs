@@ -128,11 +128,21 @@ pub fn nice_max(v: f64) -> f64 {
 }
 
 /// The y axis's ticks for a plot whose highest point is `max`, each its value and its word: zero, the middle and the
-/// top ([`nice_max`]). A chart with nothing in it says only its zero (the free plan's axis once read "1, 1, 0").
+/// top ([`nice_max`]). A chart with nothing in it says only its zero (the free plan's axis once read "1, 1, 0"). A tick
+/// whose word reads as another value is left out, as is one that repeats its neighbour's: a count's axis at a top of 1
+/// read "1, 1, 0", the middle 0.5 rounded up.
 pub fn y_axis(max: f64, fmt: fn(f64) -> String) -> Vec<(f64, String)> {
     let top = nice_max(max);
     let said = if max <= 0.0 { 1 } else { 3 };
-    [0.0, top / 2.0, top].into_iter().take(said).map(|v| (v, fmt(v))).collect()
+    let mut out: Vec<(f64, String)> = Vec::new();
+    for v in [0.0, top / 2.0, top].into_iter().take(said) {
+        let word = fmt(v);
+        let rounded = v.fract() != 0.0 && word == fmt(v.round());
+        if !rounded && out.last().is_none_or(|(_, w)| *w != word) {
+            out.push((v, word));
+        }
+    }
+    out
 }
 
 /// The points that carry a word on the x axis: every one up to [`X_LABELS_MAX`], else an even step back from today, so
