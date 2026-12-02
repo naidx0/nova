@@ -12,8 +12,16 @@ theme light
 click devices-add
 wait devices-add-card
 wait 300
-shot 03-add-device-light
+shot 03-add-notice-light
 theme dark
 wait 300
-shot 04-add-device-dark
+shot 04-add-notice-dark
+theme light
+click devices-add-accept
+wait add-device
+wait 300
+shot 05-add-device-light
+theme dark
+wait 300
+shot 06-add-device-dark
 quit
