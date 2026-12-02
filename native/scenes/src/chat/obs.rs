@@ -226,27 +226,28 @@ impl Fill {
     }
 }
 
-/// A thread's place as every surface reads it: the device's icon, then the path of the folder it works in (the
+/// A thread's place as every surface reads it: the device's icon, then the name of the folder it works in (the
 /// computer's name while it has no folder), the full path on hover.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     /// The device's own icon ([`crate::computers`]), the one the header wears.
     pub icon: &'static str,
     pub computer: SharedString,
-    /// The folder's path as the person reads it (the home folder as `~`), and whole.
+    /// The folder's own name ("Agent Work"), and its whole path.
     pub folder: Option<(SharedString, SharedString)>,
 }
 
 impl Place {
-    pub fn new(icon: &'static str, computer: SharedString, folder: Option<&str>, home: &std::path::Path) -> Self {
-        let folder = folder.filter(|f| !f.is_empty()).map(|f| (crate::pages::settings::memory::tilde(std::path::Path::new(f), home).into(), f.to_string().into()));
+    pub fn new(icon: &'static str, computer: SharedString, folder: Option<&str>) -> Self {
+        let folder = folder.filter(|f| !f.is_empty()).map(|f| (folder_name(f).into(), f.to_string().into()));
         Self { icon, computer, folder }
     }
 
-    /// The row's words in `room` px: the path, its first folders giving way to an ellipsis so its last one stays.
-    pub fn words(&self, room: f32, window: &Window) -> SharedString {
+    /// The row's words: the folder's own name (a cut path read "...\Documents\Agent Work"); a name too long for the
+    /// row is left to its own ellipsis.
+    pub fn words(&self) -> SharedString {
         match &self.folder {
-            Some((shown, _)) => fit_path(shown, room, |s| text_width(s, Role::SECONDARY, window)).into(),
+            Some((name, _)) => name.clone(),
             None => self.computer.clone(),
         }
     }
@@ -260,21 +261,10 @@ impl Place {
     }
 }
 
-/// `path` cut to `room` px from its start, a folder at a time (an ellipsis, then "/runs/site"); a last folder too long for the
-/// room is left to the row's own ellipsis.
-pub fn fit_path(path: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
-    if measure(path) <= room {
-        return path.to_string();
-    }
-    let sep = if path.contains('\\') { '\\' } else { '/' };
-    let parts: Vec<&str> = path.split(sep).collect();
-    for from in 1..parts.len() {
-        let cut = format!("\u{2026}{sep}{}", parts[from..].join(&sep.to_string()));
-        if measure(&cut) <= room || from + 1 == parts.len() {
-            return cut;
-        }
-    }
-    path.to_string()
+/// The last folder of `path` in either system's spelling, a trailing separator aside; the path itself when it has none.
+pub fn folder_name(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path)
 }
 
 /// The place of the thread `v` shows.
@@ -284,7 +274,7 @@ pub fn place_of(v: &ThreadView, cx: &App) -> Place {
         (Some(api), Some(id)) => crate::computers::of_thread(&api, id),
         _ => super::strip::COMPUTER_ICON,
     };
-    Place::new(icon, computer, v.strip_folder(cx).map(|(_, path)| path.to_string()).as_deref(), &crate::pages::settings::setup::home(cx))
+    Place::new(icon, computer, v.strip_folder(cx).map(|(_, path)| path.to_string()).as_deref())
 }
 
 /// Where stored thread `id`'s CLI compacts by itself in a `window` it reported: its own settings, read at most once a
@@ -567,9 +557,9 @@ pub struct Run {
 
 impl Run {
     /// The run's place, as its head and its rail read it.
-    fn place(&self, cx: &App) -> Place {
+    fn place(&self) -> Place {
         let folder: Option<&str> = self.repo.as_ref().map(|p| p.path.as_ref());
-        Place::new(self.machine, self.computer.clone(), folder, &crate::pages::settings::setup::home(cx))
+        Place::new(self.machine, self.computer.clone(), folder)
     }
 }
 
@@ -1335,7 +1325,7 @@ fn sections(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut Ap
 fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let t = cx.theme().clone();
     let path = r.repo.as_ref().map(|p| p.path.to_string());
-    let place = r.place(cx);
+    let place = r.place();
     let open_in = super::side::head_button(
         "obs-open-in",
         "folder-open",
@@ -1348,9 +1338,6 @@ fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App
         window,
         cx,
     );
-    // What the head's buttons leave the words, inside the card's hairline and insets.
-    let buttons = if end.is_some() { 2. * super::side::HEAD_BUTTON + sp_1 } else { super::side::HEAD_BUTTON };
-    let room = CARD_W - 2. - 2. * CARD_PAD - ROW_X - ICON - 2. * ROW_GAP - buttons;
     let glyph = format!("obs-place-icon-{}", place.icon);
     div()
         .id("obs-computer")
@@ -1363,7 +1350,7 @@ fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App
         .gap(u(ROW_GAP))
         .tooltip(Tooltip::text(place.tip()))
         .child(div().flex_none().debug_selector(move || glyph).child(icon(place.icon, ICON, t.text3)))
-        .child(named("obs-place-words".into(), place.words(room, window), Role::SECONDARY, t.text1))
+        .child(named("obs-place-words".into(), place.words(), Role::SECONDARY, t.text1))
         .child(div().flex_none().flex().items_center().gap(u(sp_1)).child(open_in).children(end))
 }
 
@@ -1551,7 +1538,7 @@ fn rail(r: &Run, room: bool, view: &Entity<ThreadView>, window: &mut Window, cx:
         .pb(u(sp_4))
         .gap(u(sp_2));
     col = col.child(rail_button("obs-rail-open", icon("panel-right", ICON, t.text2), None, "Show details".into(), room, view, window, cx)).child(rail_rule(cx));
-    col = col.child(rail_button("obs-rail-computer", icon(r.machine, ICON, t.text3), None, r.place(cx).tip(), room, view, window, cx));
+    col = col.child(rail_button("obs-rail-computer", icon(r.machine, ICON, t.text3), None, r.place().tip(), room, view, window, cx));
     // A folder with no branch is the place's own mark: it wears no branch.
     if let Some((repo, branch)) = r.repo.as_ref().and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
         col = col.child(rail_button("obs-rail-branch", icon("git-branch", ICON, t.text3), None, format!("{} on {branch}", repo.name).into(), room, view, window, cx));

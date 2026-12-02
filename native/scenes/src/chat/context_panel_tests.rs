@@ -317,8 +317,7 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     let head = b(vcx, "obs-head");
     let (glyph, words) = (b(vcx, &format!("obs-place-icon-{icon}")), b(vcx, "obs-place-words"));
     assert!(head.contains(&glyph.center()) && words.left() >= glyph.right(), "the card's head: the device's icon, then the path: {glyph:?} {words:?} in {head:?}");
-    let shown = vcx.update(|w, _| place.words(f32::from(words.size.width) + 0.5, w));
-    assert!(shown.ends_with("demo") && !shown.contains("This computer"), "the path, ending on the thread's own folder: {shown}");
+    assert_eq!(place.words().as_ref(), "demo", "the thread's own folder by its name");
     assert!(at(vcx, "obs-repo").is_none(), "no second row names the folder again");
     vcx.simulate_mouse_move(words.center(), None, Modifiers::none());
     vcx.executor().advance_clock(std::time::Duration::from_millis(600));
@@ -362,22 +361,23 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_some(), "the rail's mark says the same place");
 }
 
-/// A long path gives way from its start, a folder at a time, so the thread's own folder stays; a short one is whole.
+/// A run's folder reads as its own name ("Agent Work"), never a cut path ("...\Documents\Agent Work"), whatever its
+/// system's separator; the whole path is the hover. Control: no folder, the computer's name.
 #[test]
-fn a_long_path_keeps_its_last_folder() {
-    let wide = |s: &str| s.chars().count() as f32;
-    assert_eq!(obs::fit_path("~/code/site", 20., wide), "~/code/site", "control: it fits");
-    assert_eq!(obs::fit_path("~/code/clients/harbor/site", 20., wide), "\u{2026}/harbor/site");
-    assert_eq!(obs::fit_path("C:\\dev\\work\\clients\\harbor\\site", 14., wide), "\u{2026}\\harbor\\site", "a Windows path keeps its own separator");
-    assert_eq!(obs::fit_path("~/code/a-very-long-folder-name", 10., wide), "\u{2026}/a-very-long-folder-name", "its last folder is never dropped");
-    // The thread's own folder under the home folder, in this system's own spelling.
-    let home = std::path::Path::new("home").join("ana");
-    let (whole, shown) = (home.join("code").join("site"), std::path::Path::new("~").join("code").join("site"));
-    let (whole, shown) = (whole.to_string_lossy().to_string(), shown.to_string_lossy().to_string());
-    let home = home.as_path();
-    let place = obs::Place::new("laptop", "This computer".into(), Some(&whole), home);
-    assert_eq!(place.folder, Some((shown.into(), whole.clone().into())), "the home folder reads as ~");
-    assert_eq!(place.tip().as_ref(), format!("{whole} on This computer"));
-    let none = obs::Place::new("laptop", "This computer".into(), None, home);
-    assert_eq!(none.tip().as_ref(), "This computer", "no folder: the computer's name");
+fn a_place_shows_its_folders_own_name() {
+    let place = |path: &str| obs::Place::new("laptop", "This computer".into(), Some(path));
+    for (whole, name) in [
+        ("C:\\Users\\ana\\Documents\\Agent Work", "Agent Work"),
+        ("/home/ana/code/site", "site"),
+        ("/home/ana/code/site/", "site"),
+        ("C:\\dev\\nova\\", "nova"),
+    ] {
+        let p = place(whole);
+        assert_eq!(p.folder, Some((name.into(), whole.into())), "{whole}");
+        assert_eq!(p.words().as_ref(), name, "the row reads the folder's name: {whole}");
+        assert_eq!(p.tip().as_ref(), format!("{whole} on This computer"), "the whole path on hover");
+    }
+    let none = obs::Place::new("laptop", "This computer".into(), None);
+    assert_eq!(none.words().as_ref(), "This computer", "no folder: the computer's name");
+    assert_eq!(none.tip().as_ref(), "This computer");
 }
