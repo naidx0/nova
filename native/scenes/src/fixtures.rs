@@ -316,6 +316,7 @@ pub fn sample_sidebar() -> SidebarModel {
         // R2: the session under # site-launch (201) reads as Reason's session row: working, 3 files.
         sessions: vec![nova_shell::Session { key: "signup-form".into(), status: Some(nova_shell::SessionStatus::Working), files: Some(3) }],
         settled: Vec::new(),
+        works_in: Vec::new(),
     }
 }
 

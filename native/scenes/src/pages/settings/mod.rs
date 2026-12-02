@@ -50,6 +50,7 @@ pub mod state;
 pub mod threads;
 pub mod github;
 pub mod github_import;
+pub mod gmail_import;
 pub mod steps;
 pub(crate) mod system;
 pub mod browser;

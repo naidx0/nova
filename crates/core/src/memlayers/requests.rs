@@ -146,10 +146,15 @@ pub struct RequestNote {
     pub before: Option<String>,
 }
 
-/// Old stores: the request log's `note` column (a write's note uid), and its `thread` and `notes` columns (the chat a
-/// row came from, the notes a read gave), added on open.
+/// Old stores: the request log's `note` column (a write's note uid), its `thread` and `notes` columns (the chat a row
+/// came from, the notes a read gave), and its `source` column (where an import's notes came from), added on open.
 pub(crate) fn upgrade(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    for (name, kind) in [("note", "TEXT"), ("thread", "INTEGER"), ("notes", "TEXT")] {
+    for (name, kind) in [
+        ("note", "TEXT"),
+        ("thread", "INTEGER"),
+        ("notes", "TEXT"),
+        ("source", "TEXT"),
+    ] {
         let has = conn
             .prepare("SELECT 1 FROM pragma_table_info('mem_requests') WHERE name=?1")?
             .exists([name])?;
@@ -187,11 +192,36 @@ impl Store {
             kind,
             via,
             (None, notes.as_deref()),
+            None,
+        )
+    }
+
+    /// Keep one import ([`Request`] with `via: "import"`): the person brought `written` notes in from `source` (its
+    /// name, "Gmail"), picked by `query`. The row counts them all, names the first [`REQUEST_NOTES_MAX`], and says the
+    /// source where a chat's name stands.
+    pub fn mem_log_import(
+        &self,
+        source: &str,
+        query: &str,
+        written: &[String],
+    ) -> Result<(), String> {
+        let named = &written[..written.len().min(REQUEST_NOTES_MAX)];
+        let notes = (!named.is_empty()).then(|| named.join(" "));
+        let me = Asker::of(&Who::Person("me".into()), None);
+        self.mem_log(
+            &me,
+            None,
+            query,
+            (written.len(), 0),
+            MatchKind::None,
+            "import",
+            (None, notes.as_deref()),
+            Some(source),
         )
     }
 
     /// One row: `hits` is the notes it gave and how many of them memory sources added, `touched` a write's note and a
-    /// read's notes.
+    /// read's notes, `source` an import's.
     #[allow(clippy::too_many_arguments)]
     fn mem_log(
         &self,
@@ -202,6 +232,7 @@ impl Store {
         kind: MatchKind,
         via: &str,
         (note, notes): (Option<&str>, Option<&str>),
+        source: Option<&str>,
     ) -> Result<(), String> {
         let words: String = crate::proof::redact(query.trim())
             .chars()
@@ -210,8 +241,8 @@ impl Store {
         let at = now();
         self.conn
             .execute(
-                "INSERT INTO mem_requests(at,asker_kind,asker,query,hits,remote,kind,via,note,thread,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                params![at, asker.kind, asker.id, words, hits as i64, remote as i64, kind.as_str(), via, note, thread, notes],
+                "INSERT INTO mem_requests(at,asker_kind,asker,query,hits,remote,kind,via,note,thread,notes,source) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![at, asker.kind, asker.id, words, hits as i64, remote as i64, kind.as_str(), via, note, thread, notes, source],
             )
             .map_err(db)?;
         self.conn
@@ -268,6 +299,7 @@ impl Store {
             MatchKind::None,
             via,
             (Some(&e.uid), None),
+            None,
         );
     }
 
@@ -324,7 +356,7 @@ impl Store {
     pub fn mem_requests(&self, limit: usize) -> Result<Vec<Request>, String> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title,t.kind,EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||r.thread AND k.value<>''),EXISTS(SELECT 1 FROM mem_entries e WHERE e.uid=r.note AND e.reviewed=0 AND e.deleted_at IS NULL AND e.superseded_by IS NULL) FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
+            .prepare_cached("SELECT r.id,r.at,r.asker_kind,r.asker,r.query,r.hits,r.remote,r.kind,r.via,r.note,r.thread,r.notes,t.title,t.kind,EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||r.thread AND k.value<>''),EXISTS(SELECT 1 FROM mem_entries e WHERE e.uid=r.note AND e.reviewed=0 AND e.deleted_at IS NULL AND e.superseded_by IS NULL),r.source FROM mem_requests r LEFT JOIN threads t ON t.id=r.thread ORDER BY r.at DESC, r.id DESC LIMIT ?1")
             .map_err(db)?;
         let rows = st
             .query_map([limit as i64], |r| {
@@ -349,15 +381,19 @@ impl Store {
                         .split_whitespace()
                         .map(str::to_string)
                         .collect(),
-                    place: r.get::<_, Option<String>>(12)?.and_then(|title| {
-                        let channel =
-                            r.get::<_, Option<String>>(13).ok()? == Some("project".into());
-                        match (r.get::<_, bool>(14).ok()?, channel) {
-                            (true, _) => Some(DM_PLACE.to_string()),
-                            (_, true) => Some(format!("#{}", title.trim_start_matches(['#', ' ']))),
-                            _ => Some(title).filter(|t| !t.is_empty()),
-                        }
-                    }),
+                    place: r.get::<_, Option<String>>(16)?.or(r
+                        .get::<_, Option<String>>(12)?
+                        .and_then(|title| {
+                            let channel =
+                                r.get::<_, Option<String>>(13).ok()? == Some("project".into());
+                            match (r.get::<_, bool>(14).ok()?, channel) {
+                                (true, _) => Some(DM_PLACE.to_string()),
+                                (_, true) => {
+                                    Some(format!("#{}", title.trim_start_matches(['#', ' '])))
+                                }
+                                _ => Some(title).filter(|t| !t.is_empty()),
+                            }
+                        })),
                     unverified: r.get(15)?,
                 })
             })

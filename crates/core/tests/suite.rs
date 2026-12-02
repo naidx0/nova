@@ -50,6 +50,8 @@ mod concurrent_runs;
 
 #[path = "connectors_probe.rs"]
 mod connectors_probe;
+#[path = "connectors_session.rs"]
+mod connectors_session;
 
 #[path = "context_compact.rs"]
 mod context_compact;

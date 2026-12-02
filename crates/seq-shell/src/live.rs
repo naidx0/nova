@@ -6648,6 +6648,8 @@ impl Harness for AppHarness {
                 let id = input["connector"].as_str().unwrap_or_default();
                 let t = input["tool"].as_str().unwrap_or_default();
                 let row = self.0.store.lock().unwrap().connector(id).ok().flatten();
+                // A Gmail import's own run is judged by the three read tools it calls, not the stored grant.
+                let row = row.map(|c| crate::gmail_import::as_import_run(&caller.run_id, c));
                 // The stdio wrapper checks the grant it was launched with, so a scope turned off
                 // mid-run is refused here from the stored row's grant, with the card the wrapper would post. No row
                 // (deleted mid-run, or unreadable) is no grant: refused.
@@ -6831,7 +6833,7 @@ impl Harness for AppHarness {
     /// the wrapper then has no scopes.
     async fn connector_grant(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         connector: &str,
     ) -> Result<seq_mcp::ConnectorGrant, HarnessError> {
         let c = self
@@ -6842,6 +6844,8 @@ impl Harness for AppHarness {
             .connector(connector)
             .map_err(|e| HarnessError::Failed(e.to_string()))?
             .ok_or_else(|| HarnessError::Failed(format!("no connector {connector}")))?;
+        // A Gmail import's own run may call its three read tools and nothing else, whatever the stored grant.
+        let c = crate::gmail_import::as_import_run(&caller.run_id, c);
         Ok(seq_mcp::ConnectorGrant {
             grants: c.grants,
             read_hints: c.read_hints,

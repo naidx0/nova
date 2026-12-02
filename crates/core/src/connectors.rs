@@ -1427,6 +1427,32 @@ fn take_call(calls: &mut BTreeMap<String, String>, id: &Value) -> Option<String>
     calls.remove(&key)
 }
 
+/// Every string in `v` with the agents' fence ([`fence`]) taken off: Nova's own reads (an import) take the data as data.
+pub fn unfence(v: &mut Value) {
+    match v {
+        Value::String(t) => {
+            let open = t.strip_prefix("[data from the ").and_then(|r| {
+                r.split_once(
+                    "]
+",
+                )
+                .map(|(_, body)| body)
+            });
+            if let Some(body) = open.and_then(|b| {
+                b.strip_suffix(&format!(
+                    "
+{END_FENCE}"
+                ))
+            }) {
+                *t = body.to_string();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(unfence),
+        Value::Object(o) => o.values_mut().for_each(unfence),
+        _ => {}
+    }
+}
+
 /// Every string in `v` fenced, keys kept: a result's shape and types stay valid for an output schema.
 fn fence_strings(v: &mut Value, name: &str, tool: &str) {
     match v {
@@ -2247,6 +2273,141 @@ pub(crate) async fn read_reply<R: tokio::io::AsyncBufRead + Unpin>(
             }
             return Ok(v["result"].clone());
         }
+    }
+}
+
+/// Nova's own calls to a stdio server's tools (an import reading a mailbox), not an agent's: [`StdioSession::start`]
+/// starts the server and says hello, [`StdioSession::call`] calls one tool and waits for its answer, and
+/// [`StdioSession::close`] ends the server and what it started. A connector's server runs through `seqd connector-run`
+/// ([`launch`]), which keeps to the connector's grant, so a call out of it is refused there.
+pub struct StdioSession {
+    child: Box<dyn ChildWrapper>,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    next: u64,
+}
+
+impl StdioSession {
+    /// Start `program` and `initialize`; fails when it does not answer within `timeout`.
+    pub async fn start(
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<StdioSession, String> {
+        let mut child = spawn_with(program, args, env, Stdio::null())
+            .map_err(|e| format!("The server did not start: {e}"))?;
+        let stdin = child.stdin().take().ok_or("no stdin")?;
+        let stdout = child.stdout().take().ok_or("no stdout")?;
+        let mut s = StdioSession {
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            next: 1,
+        };
+        let hello = json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sequence","version":"1"}});
+        if let Err(e) = s.request("initialize", hello, timeout).await {
+            s.close().await;
+            return Err(e);
+        }
+        let note = json!({"jsonrpc":"2.0","method":"notifications/initialized"}).to_string() + "\n";
+        s.stdin
+            .write_all(note.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(s)
+    }
+
+    /// Call `tool` with `arguments`: its payload ([`tool_payload`]), or the tool's own failure as an error.
+    pub async fn call(
+        &mut self,
+        tool: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let mut r = self
+            .request(
+                "tools/call",
+                json!({"name": tool, "arguments": arguments}),
+                timeout,
+            )
+            .await?;
+        unfence(&mut r);
+        tool_payload(&r)
+    }
+
+    async fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let id = self.next;
+        self.next += 1;
+        let line =
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string() + "\n";
+        self.stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        match tokio::time::timeout(timeout, read_reply(&mut self.lines, id)).await {
+            Ok(Err(e)) if e == CLOSED => Err("The server stopped.".into()),
+            Ok(r) => r,
+            Err(_) => Err(format!(
+                "The server did not answer within {} seconds.",
+                timeout.as_secs()
+            )),
+        }
+    }
+
+    /// End the server and everything it started, and wait for it.
+    pub async fn close(mut self) {
+        let _ = self.child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+    }
+}
+
+/// What a `tools/call` result carries: its `structuredContent`, else its first text read as JSON (or as a string). A
+/// result marked `isError` is an error with its text.
+pub fn tool_payload(result: &Value) -> Result<Value, String> {
+    let text = result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|c| c["text"].as_str())
+        .unwrap_or_default();
+    if result["isError"] == json!(true) {
+        return Err(if text.is_empty() {
+            "The tool failed.".into()
+        } else {
+            text.chars().take(400).collect()
+        });
+    }
+    if result["structuredContent"].is_object() {
+        return Ok(result["structuredContent"].clone());
+    }
+    Ok(crate::json_from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string())))
+}
+
+#[cfg(test)]
+mod unfence_tests {
+    use super::*;
+
+    /// What the wrapper fences for an agent, Nova's own read takes back whole: a structured payload's strings and a
+    /// text block that holds JSON. A string that is not fenced stays as it is.
+    #[test]
+    fn unfence_takes_back_exactly_what_the_fence_added() {
+        let result = json!({"content": [{"type": "text", "text": "{\"labels\":[{\"name\":\"Clients\"}]}"}],
+            "structuredContent": {"labels": [{"name": "Clients"}, {"name": "a ] tricky
+label"}]}});
+        let mut reply = json!({"jsonrpc": "2.0", "id": 3, "result": result.clone()});
+        fence_reply(&mut reply, "Gmail", "list_labels");
+        assert_ne!(reply["result"], result, "control: the wrapper fenced it");
+        unfence(&mut reply["result"]);
+        assert_eq!(reply["result"], result);
+        let mut plain = json!({"text": "[data from nowhere] plain"});
+        unfence(&mut plain);
+        assert_eq!(plain["text"], "[data from nowhere] plain");
     }
 }
 

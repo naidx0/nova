@@ -334,6 +334,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/memsources.rs` | asks the switched-on memory sources over MCP HTTP for a turn (a short wait, errors to stderr, secrets from the vault) and sends new notes to a source set to save |
 | `crates/seq-shell/src/naming.rs` | names a chat after its first turn with a cheap model, in an empty folder |
 | `crates/seq-shell/src/github_import.rs` | a GitHub repository into a workspace on the GitHub sign-in: the account's repositories, a clone with the sign-in for that run only, its memory note |
+| `crates/seq-shell/src/gmail_import.rs` | Gmail into memory through a person-added MCP server with Gmail's tools: count a pick, then import each mail as an unverified note; the import run reads under its own Read grant |
 | `crates/seq-shell/src/new_project.rs` | new projects: clone a repository into an empty folder, or a new folder with git, a README and a first commit |
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
@@ -357,7 +358,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/team.rs` | project members, shared AI teammates, group chats with teammates, session location commands |
 | `crates/seq-shell/src/teammates.rs` | AI teammate commands: the People page, messages to a teammate, routines |
 | `crates/seq-shell/src/teamrelay.rs` | member invites and accepts through the hosted relay: contact cards, the relay URL, sealed transport and polling |
-| `crates/seq-shell/src/through_agents.rs` | Gmail, Google Drive and Google Calendar through the person's agents (Settings > Tools): which agents have each (Claude Code's `mcp list`, Codex's `config.toml`) in the person's saved order, Connect's pick, Remove through the agent's own CLI, and the run-time routing that moves a turn to the next agent that has a service |
+| `crates/seq-shell/src/through_agents.rs` | Gmail, Google Drive, Google Calendar and Slack through the person's agents (Settings > Tools): which agents have each (Claude Code's `mcp list`, Codex's `config.toml`) in the person's saved order, Connect's pick, Remove through the agent's own CLI, and the run-time routing that moves a turn to the next agent that has a service |
 | `crates/seq-shell/src/thread_sessions.rs` | `Api::session_start` (J7: a new session on this computer or, targeted at a linked device of the person's own, through `ask_device` on that computer), `Api::thread_sessions` and `Api::session_prompt` (J1): the lead thread's session rows, and a prompt to a session by id queued behind a working one or resumed as an idle one's next turn |
 | `crates/seq-shell/src/trace.rs` | the Trace page commands: documents a thread wrote, one document's trace, kept step output |
 | `crates/seq-shell/src/turn.rs` | one agent turn the way every caller starts one: folder, role, the recorded message, failover, the settle, automation runs, worktree calls |

@@ -29,6 +29,10 @@ Preconditions:
   `theme dark`, `wait 300`, `shot 04-add-server-dark`. The Add MCP server dialog opens on its first of three steps
   (Server, Connection, Secrets): a Name field and Command or URL, with Next disabled until a name is typed.
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/tools.txt --run tools-1`: exit 0, four shots.
+- **Gmail into memory.** `run .claude/skills/verify-nova/scripts/gmail-import.txt --run gmail-1`: Add MCP server with the
+  command `fake-gmail-mcp` (on every run's PATH: `tests/fixtures/fake-mcp/gmail.mjs`, a made-up mailbox), then Import's
+  From Gmail card: Clients and Last 30 days count 4 mails, Import adds 4 unverified notes from Gmail, and Memory's
+  Requests shows one row: You, Imported, 4 notes, Gmail. Exit 0, 13 shots.
 
 ## Gotchas
 
