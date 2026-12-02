@@ -581,12 +581,71 @@ pub struct AgentServer {
 /// What `agent`'s own runs get (no teammate, not delegated): Nova's own server, each connector switched on for the
 /// agent, and each server the agent's own CLI last reported (`brought`).
 pub fn agent_servers(
-    _all: &[Connector],
-    _vault: &dyn cx::Secrets,
-    _brought: &[(String, cx::BroughtServer)],
-    _agent: &str,
+    all: &[Connector],
+    vault: &dyn cx::Secrets,
+    brought: &[(String, cx::BroughtServer)],
+    agent: &str,
 ) -> R<Vec<AgentServer>> {
-    Ok(vec![])
+    let row = |server: &str, name: &str, from: &'static str, answer: Answer| AgentServer {
+        server: server.into(),
+        name: name.into(),
+        from,
+        connector: None,
+        answer,
+        tools: vec![],
+        tool_count: None,
+        checked_at: None,
+        error: None,
+    };
+    // Nova's own server is the harness itself: every run gets it, and it has no sign-in. Its name is the one the
+    // agents' configs carry.
+    let mut out = vec![AgentServer {
+        tool_count: Some(seq_mcp::TOOL_COUNT),
+        ..row("seq", "Nova", "nova", Answer::Ok)
+    }];
+    for c in cx::for_run(all, agent, None, 0) {
+        let said = last_answer(c, vault)?;
+        // A run gets no tool from a server that is down or signed out, whatever it listed before.
+        let listed = said == Answer::Ok;
+        out.push(AgentServer {
+            connector: Some(c.id.clone()),
+            tools: c.tools.iter().filter(|_| listed).cloned().collect(),
+            tool_count: c.tool_count.filter(|_| listed),
+            checked_at: c.checked_at,
+            error: c.last_error.clone().filter(|_| said == Answer::Broken),
+            ..row(&c.server, &c.name, "connector", said)
+        });
+    }
+    for (_, b) in brought.iter().filter(|(of, _)| of == agent) {
+        let said = match b.status.to_ascii_lowercase().as_str() {
+            "connected" => Answer::Ok,
+            "needs-auth" => Answer::NeedsSignIn,
+            "pending" => Answer::NotAsked,
+            _ => Answer::Broken,
+        };
+        out.push(row(&b.name, &b.name, "agent", said));
+    }
+    Ok(out)
+}
+
+/// What connector `c`'s server last said. A sign-in it lacks comes first, since that is what the person can act on: a
+/// secret it names that the credential store does not keep, a kept 401, or a last answer that asked for a sign-in.
+fn last_answer(c: &Connector, vault: &dyn cx::Secrets) -> R<Answer> {
+    let asked_to_sign_in = |why: &String| why == GITHUB_SIGN_IN || why.starts_with(SIGN_IN_WANTED);
+    let mut signed_in =
+        kept_401(c).is_none() && !c.last_error.as_ref().is_some_and(asked_to_sign_in);
+    for x in &c.secrets {
+        signed_in &= vault.get(&c.id, &x.key)?.is_some();
+    }
+    Ok(if !signed_in {
+        Answer::NeedsSignIn
+    } else if c.last_error.is_some() {
+        Answer::Broken
+    } else if c.checked_at.is_none() {
+        Answer::NotAsked
+    } else {
+        Answer::Ok
+    })
 }
 
 /// The folder of the `brought` records of agents with no Nova account (an ACP agent such as Devin): one
@@ -878,6 +937,15 @@ impl Api {
             let _ = count_in(self, id, &headers, &renew).await;
         }
         asking.0.len()
+    }
+
+    /// What `agent`'s own runs get on this computer, server by server ([`agent_servers`]). A plain read of the stored
+    /// rows and of what the agents' own CLIs reported: it starts nothing and asks no server, so it answers for this
+    /// one computer wherever it is asked from.
+    pub fn agent_tools(&self, agent: String) -> R<Vec<AgentServer>> {
+        let all = self.store.lock().unwrap().connectors().map_err(e)?;
+        let brought = self.brought(env_var(THROUGH_CLAUDE).is_some());
+        agent_servers(&all, &Vault, &brought, &agent)
     }
 
     /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
