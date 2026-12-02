@@ -76,6 +76,64 @@ fn a_folder_lists_without_build_output_and_its_changes_come_from_git() {
     assert!(folder_changes(&plain).unwrap().is_empty(), "a folder outside git has nothing to compare");
 }
 
+/// An ACP agent (the fake, as Devin does) edits a file and says so with a `diff` in its tool call. The run's edit step
+/// and the Changes tab agree: the same file, the same counts and the same changed lines.
+#[test]
+fn an_acp_agents_edit_is_its_step_and_shows_in_changes() {
+    use seq_providers::Session;
+    let dir = repo("acp");
+    write(&dir, "src/main.rs", "fn main() {\n    println!(\"one\");\n}\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "work"]);
+    assert!(folder_changes(&dir).unwrap().is_empty(), "control: nothing changed before the agent runs");
+
+    let home = std::env::temp_dir().join(format!("surfaces-acp-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins").join(if cfg!(windows) { "fake-acp.cmd" } else { "fake-acp" });
+    let env = vec![("HOME".to_string(), home.to_string_lossy().into_owned()), ("FAKE_ACP_FIDELITY".into(), "1".into()), ("FAKE_ACP_EDIT".into(), "src/main.rs".into())];
+    let account = seq_providers::AccountEnv { account_id: "acc_gemini".into(), provider: "gemini".into(), config_dir: home.clone(), env: env.into() };
+    let mut spec = seq_providers::SessionSpec::new(bin, account);
+    spec.cwd = dir.clone();
+    let evs = seq_shell::rt::block_on(async move {
+        let mut s = seq_providers::acp::AcpSession::start(spec).await.unwrap();
+        s.prompt("fix the greeting").await.unwrap();
+        let mut seen = vec![];
+        loop {
+            let ev = s.events().recv().await.expect("event stream closed");
+            let done = matches!(ev, nova_data::sequence_core::AgentEvent::Done { .. });
+            seen.push(ev);
+            if done {
+                break;
+            }
+        }
+        s.close().await;
+        seen
+    });
+    let edit = evs.iter().find_map(|e| match e {
+        nova_data::sequence_core::AgentEvent::Step { kind: nova_data::sequence_core::StepKind::Edit, target, added, removed, patch, .. } => Some((target.clone(), *added, *removed, patch.clone())),
+        _ => None,
+    });
+    let (target, added, removed, patch) = edit.unwrap_or_else(|| panic!("the agent's edit is a step: {evs:?}"));
+    assert!(target.replace('\\', "/").ends_with("src/main.rs"), "{target}");
+
+    let all = folder_changes(&dir).unwrap();
+    let paths: Vec<&str> = all.iter().map(|c| c.path.as_ref()).collect();
+    assert_eq!(paths, ["src/main.rs"], "Changes shows the file the agent edited");
+    let c = &all[0];
+    assert_eq!((Some(c.added as u32), Some(c.removed as u32)), (added, removed), "the step's counts are git's");
+    let shown: Vec<String> = c.hunks.iter().flat_map(|h| h.lines.iter()).filter_map(|l| match l.kind {
+        LineKind::Add => Some(format!("+{}", l.text)),
+        LineKind::Del => Some(format!("-{}", l.text)),
+        _ => None,
+    }).collect();
+    let said: Vec<String> = patch.unwrap_or_default().lines().filter(|l| l.starts_with(['+', '-'])).map(String::from).collect();
+    assert_eq!(shown, said, "the step's patch is the diff Changes draws");
+    assert_eq!(said, ["-    println!(\"one\");", "+    println!(\"two\");"]);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Draws the page of `route` and keeps its pane state.
 struct Host {
     route: Route,
