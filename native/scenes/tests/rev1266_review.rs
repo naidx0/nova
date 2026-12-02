@@ -235,7 +235,7 @@ fn r11_alt_up_in_queued_composer(cx: &mut TestAppContext) {
     let (nova, vcx) = open(cx, Route::Channel("launch-film".into()));
     let view = vcx.update(|_, cx| nova_scenes::chat::thread("launch-film", cx));
     vcx.update(|_, cx| {
-        // Contract change (Max, Nov 26 walk): a sample channel carries no goal, so the test brings its own.
+        // Contract change: a sample channel carries no goal, so the test brings its own.
         view.update(cx, |v, _| v.model.goal.get_or_insert_with(nova_scenes::chat::data::launch_goal).queue.push("queued one".into()))
     });
     assert!(vcx.update(|_, cx| view.read(cx).model.goal.as_ref().is_some_and(|g| !g.queue.is_empty())), "fixture has a goal");

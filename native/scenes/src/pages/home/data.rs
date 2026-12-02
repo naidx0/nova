@@ -107,7 +107,7 @@ impl Range {
         Self::ALL.iter().position(|r| *r == self).unwrap_or(1)
     }
 
-    /// The range switch's word (walk r4 lane S: "should be 7 days, 30 days, 90 days"; was "Last 7 days", Month, Year).
+    /// The range switch's word (was "Last 7 days", Month, Year).
     pub fn word(self) -> &'static str {
         match self {
             Range::Week => "7 days",
@@ -357,7 +357,7 @@ impl Fixtures {
     fn series_totals(&self, range: Range) -> Series {
         let parts = Vec::new();
         match range {
-            // Every range's total is what its days add to (walk r6: the week said $61 over $91 of days).
+            // Every range's total is what its days add to (the week once said $61 over $91 of days).
             Range::Week => {
                 let points: Vec<(SharedString, f64)> = vec![("Mon".into(), 11.3), ("Tue".into(), 16.0), ("Wed".into(), 19.9), ("Thu".into(), 13.5), ("Fri".into(), 18.2), ("Sat".into(), 5.4), ("Sun".into(), 7.1)];
                 Series { total_usd: points.iter().map(|p| p.1).sum(), points, highlight: Some(2), parts, models: Vec::new() }
@@ -413,8 +413,8 @@ pub fn sample_parts(points: &[(SharedString, f64)], models: &[ModelUsage]) -> Ve
         .collect()
 }
 
-/// Usage at its largest (walk r6, Max: "make sure we're providing the right spacing for it, depending on how big the
-/// numbers can get"): $12,345.67 over 30 days with one day near $1,000, 1,234 runs and 1.2B tokens.
+/// Usage at its largest (to check the spacing however big the
+/// numbers get): $12,345.67 over 30 days with one day near $1,000, 1,234 runs and 1.2B tokens.
 pub fn stress_month() -> (Series, Vec<ModelUsage>) {
     let month = Fixtures.series_totals(Range::Month);
     let (spike, peak, target) = (24usize, 960.0, 12_345.67);

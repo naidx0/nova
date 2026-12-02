@@ -242,7 +242,7 @@ fn in_out_in(w: &mut World, out: usize) -> (usize, u64, u64, u64) {
     (ana, first_join, removed, back)
 }
 
-/// From the review of PR 1007, as the reviewer wrote it: real pruning (more than LOG_KEEP entries), a removal whose
+/// Real pruning (more than LOG_KEEP entries), a removal whose
 /// snapshot is the OLDEST kept one with part of the out period still in the kept log, then a readmission.
 #[test]
 fn a_removal_whose_snapshot_is_the_oldest_kept_one_still_ends_the_membership() {

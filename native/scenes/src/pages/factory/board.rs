@@ -25,8 +25,8 @@ const CARD_TITLE_H: f32 = 22.;
 const CARD_META_H: f32 = 18.;
 const CARD_FOOT_H: f32 = 16.;
 
-/// A card's line heights after the text size: at Large its words are taller than Default's lines (walk r3 TX: the
-/// status line's words ran 3 px past its 16 px row).
+/// A card's line heights after the text size: at Large its words are taller than Default's lines (the
+/// status line's words once ran 3 px past its 16 px row).
 fn title_line_h() -> f32 {
     nova_kit::typeface::scaled(CARD_TITLE_H).ceil()
 }
@@ -913,7 +913,7 @@ pub fn options(s: &FactoryState, t: &Theme) -> Div {
     let name = s.projects.iter().find(|(id, _)| Some(id) == s.project.as_ref()).map(|(_, n)| n.clone()).unwrap_or_else(|| "All projects".into());
     // "Board view", not "Board": the Board tab sits beside it.
     let view = format!("{} view{}", if s.layout == super::Layout::List { "List" } else { "Board" }, if s.compact { ", compact" } else { "" });
-    // Owner, Nov 17 walk ("where do you select the project?"): the project pill always shows when the workspace has
+    // Where do you select the project? The project pill always shows when the workspace has
     // projects, with its folder and a drop-down arrow, and names "All projects" when none is picked.
     let project = (!s.projects.is_empty()).then(|| {
         // The View pill's kit shape and paint, plus the drop-down arrow the kit button has no slot for.
@@ -1135,7 +1135,7 @@ mod tests {
         for (title, rows) in groups {
             let label_c = at(cx, title.clone()).unwrap_or_else(|| panic!("{title} drawn")).center().y;
             near(label_c - above, nova_shell::sidebar::GROUP_GAP + 10., &format!("GROUP_GAP above {title}'s box"));
-            // Contract change (walk-r2 lane L, owner's third walk Nov 28, Reason's close groups): rows LABEL_TO_ROW under the box (was 8).
+            // Contract change (Reason's close groups): rows LABEL_TO_ROW under the box (was 8).
             let mut top = label_c + gpui::px(10. + nova_shell::sidebar::LABEL_TO_ROW);
             for r in &rows {
                 let b = at(cx, r.clone()).unwrap_or_else(|| panic!("{r} drawn"));

@@ -115,7 +115,7 @@ pub enum PillSize {
 impl PillSize {
     pub const fn height(self) -> f32 {
         match self {
-            // Review 14 (Max, Nov 24 2026, beats BRAND 16's 40 and 32): a button is 32, small 28.
+            // Beats BRAND 16's 40 and 32: a button is 32, small 28.
             PillSize::Small => 28.0,
             PillSize::Medium | PillSize::Large => super::card::PILL_H,
         }
@@ -123,7 +123,7 @@ impl PillSize {
     pub const fn padding(self) -> f32 {
         match self {
             PillSize::Small => crate::units::sp_6,
-            // Review 14: side padding 20.
+            // Side padding 20.
             PillSize::Medium | PillSize::Large => crate::units::sp_10,
         }
     }
@@ -196,7 +196,7 @@ pub struct Button {
 }
 
 /// The long variant's least width: a footer's main pill (T63, then 96 not 160 on Nov 12: "less is more").
-/// Review 14 (Max, Nov 24 2026): a button that decides something is 140 wide at least (BRAND 16 had 120).
+/// A button that decides something is 140 wide at least (BRAND 16 had 120).
 pub const LONG_MIN: f32 = 140.0;
 /// #1029: the quiet text button's clickable box: its 12 px words centred in it, no fill, so the look is the words alone
 /// while a near miss still lands (and the focus ring has room).
@@ -251,7 +251,7 @@ impl Button {
         // Owner, Nov 17 (round 0 raters, all three; xai-ref/01-bot-thread-approval.jpg "Send it"): the main decision is
         // the ink pill, as the composer's send is, not the accent blue; dimmed it stays a readable grey.
         let kind = if main { ButtonKind::Primary } else { ButtonKind::Quiet };
-        // BRAND 10 and review 14: Approve and Decline are full-length pills, 32 by 140 at least, both of them.
+        // BRAND 10: Approve and Decline are full-length pills, 32 by 140 at least, both of them.
         let b = Self::new(id, kind).label(text).size(PillSize::Medium);
         Self { long: true, hier: Some(Hierarchy::Decision), ..b }
     }
@@ -430,7 +430,7 @@ impl Button {
         self
     }
     /// A button on a shelf over the chat box (a notice's action): the chat box's own white and hairline, and its
-    /// words in 500, not 600 (owner, Nov 20 review 7: the type must not be loud; the white pill on the shelf's grey
+    /// words in 500, not 600 (the type must not be loud; the white pill on the shelf's grey
     /// carries the action). An outline button on that grey read as part of the shelf.
     pub fn on_shelf(mut self) -> Self {
         self.shelf = true;
@@ -543,9 +543,9 @@ impl RenderOnce for Button {
                     .when_some(border, |d, c| d.border(hair(OUTLINE_W)).border_color(c))
                     .rounded(u(corner_r * (1.0 - 2.0 * f))),
             );
-        // The shockwave (Max, Nov 29 2026): a ring of the button's own ink goes out from its edge and fades. Only the
+        // The shockwave: a ring of the button's own ink goes out from its edge and fades. Only the
         // filled buttons that act at once carry it: the ink and blue primaries and the send circle. An icon button has no
-        // edge at rest, so its ring read as "a big chalk wave" (walk r6, 17): its press is a wash inside its own shape.
+        // edge at rest, so its ring read as "a big chalk wave": its press is a wash inside its own shape.
         let rings = !self.quiet && matches!(self.kind, ButtonKind::Primary | ButtonKind::Accent | ButtonKind::Send);
         let wash = (self.kind == ButtonKind::Icon && press_k > 0.0).then(|| {
             let wash_sel = format!("{}-wash", self.id);
@@ -682,7 +682,7 @@ impl RenderOnce for Button {
                 });
                 let trailing = self.arrow.then(|| div().flex_none().size(u(OPEN_ARROW)).debug_selector(move || arrow_sel).child(open_arrow(icon_color)));
                 base.h(u(if self.quiet { QUIET_HIT_H } else { height }))
-                    // A filled button takes its share of the row instead (review 14's decision row): its stretch makes it long
+                    // A filled button takes its share of the row instead (the decision row): its stretch makes it long
                     // wherever the row has room, and at the 720 window three 140 floors would overlap.
                     .when(self.long && !self.fill && height >= super::card::PILL_H, |d| d.min_w(u(LONG_MIN)))
                     .px(u(pad))
@@ -760,7 +760,7 @@ mod tests {
         // Read without whitespace: rustfmt may break the call over lines (ae2cb4683 did), which is the same call.
         let chat: String = include_str!("../../../scenes/src/chat/items.rs").split_whitespace().collect();
         assert!(chat.contains("\"Send\",true"), "the question and approval card's Send is the main decision (long)");
-        // Contract change (ui-r4 finding 17): New Pilot is the one flow in describe.rs, whose footer is review 14's row.
+        // Contract change: New Pilot is the one flow in describe.rs, whose footer is the decision row.
         // Contract change: New Pilot is one form card with no steps, so its main decision is Create Pilot, not Continue.
         let hire = include_str!("../../../scenes/src/pages/settings/describe.rs");
         assert!(hire.contains("Button::decision(\"describe-create\""), "the New Pilot card's Create is its main decision");
@@ -778,8 +778,8 @@ mod tests {
         assert_eq!(resume.size.height, px(h), "not the old 44");
         assert_eq!(switch.size.height, resume.size.height, "one height in the row");
         // Contract change (Good Company BRAND 16, Nov 19 2026): a card's action is the 40 button, a full pill.
-        // Contract change (review 14, Max Nov 24 2026): a card's action is 32, not BRAND 16's 40.
-        assert_eq!(h, 32.0, "review 14: a card's action is 32");
+        // Contract change: a card's action is 32, not BRAND 16's 40.
+        assert_eq!(h, 32.0, "a card's action is 32");
         let (pr, sr) = (Button::primary("p", "P").icon("clock").large().corner_radius(), Button::secondary("s", "S").icon("openai").large().corner_radius());
         assert_eq!((pr, sr), (h / 2., h / 2.), "one shape in the row: the full pill");
         assert_eq!(f32::from(send.size.height), 32.0, "the send circle");
@@ -865,7 +865,7 @@ mod tests {
         }
         assert_eq!(Button::icon_only("i", "x").corner_radius(), 14.0, "an icon button is 28 round (Nov 12)");
         assert_eq!(Button::icon_only("i", "x").with_role(ButtonRole::Standalone).corner_radius(), 14.0, "whatever the role");
-        // Contract change (walk-r2 lane R): a card rounds at Reason's 12 (was BRAND 6's 20); a ticket keeps 16.
+        // Contract change: a card rounds at Reason's 12 (was BRAND 6's 20); a ticket keeps 16.
         assert_eq!((crate::units::radius::TICKET, crate::units::radius::CARD), (16.0, 12.0), "a ticket rounds 16, a card 12");
     }
 

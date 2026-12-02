@@ -27,7 +27,7 @@ use super::view::{sandboxes, ThreadView};
 use crate::pages::foundations::composer::OnPick;
 
 pub const ID: &str = "dm-status";
-/// Owner (Nov 17 walk): wide enough that the Pilot's current work reads in full.
+/// Wide enough that the Pilot's current work reads in full.
 const WIDTH: f32 = 400.0;
 /// Autonomy by permission index (ask first, act then tell, read only, full autonomy); the menu offers all but read only.
 /// One vocabulary with creation and Settings (`settings::data::PILOT_PERMISSIONS`; DECISIONS "Approvals"): Auto is
@@ -294,7 +294,7 @@ pub fn runs_on(m: &super::data::ThreadModel) -> RunsOn {
 }
 
 /// The effort level a thread runs at: its own pick, else the composer's, else the model's recommended one. The Model row
-/// shows it and the model menu checks it, so the two never disagree (Nov 25 walk).
+/// shows it and the model menu checks it, so the two never disagree.
 pub fn thread_level(v: &ThreadView, cx: &App) -> Option<crate::pages::foundations::composer::Level> {
     let shown = runs_on(&v.model).shown();
     let name = shown.strip_suffix(DEFAULT_TAIL).unwrap_or(&shown);
@@ -331,7 +331,7 @@ pub fn model_picker(view: &Entity<ThreadView>, cx: &App) -> (SharedString, crate
 /// The Details Autonomy row's last row: the rest of the Pilot's settings, on its page in Settings.
 pub const MORE_SETTINGS: &str = "More settings";
 
-/// The Details Autonomy row's menu (Max's walkthrough, Nov 21 2026: no second panel repeating Model and Autonomy over
+/// The Details Autonomy row's menu (no second panel repeating Model and Autonomy over
 /// Details): the three choices, a pick saved at once, then "More settings" for the rest.
 pub fn autonomy_entries(view: &Entity<ThreadView>, cx: &mut App) -> Vec<MenuEntry> {
     let now = view.read(cx).prefs.permission;
@@ -366,8 +366,8 @@ pub fn pick_row(view: &Entity<ThreadView>, name: Option<SharedString>, ids: Opti
     pick_row_at(view, name, ids, None, cx)
 }
 
-/// [`pick_row`] at the menu's picked level (`effort`, an index into the model's levels; `None`: its default). Max, Nov
-/// 27 walk (09.png): Details dropped the level, so the row, its check and the next turn kept the old one.
+/// [`pick_row`] at the menu's picked level (`effort`, an index into the model's levels; `None`: its default). Details
+/// once dropped the level, so the row, its check and the next turn kept the old one.
 pub fn pick_row_at(view: &Entity<ThreadView>, name: Option<SharedString>, ids: Option<(String, String)>, effort: Option<usize>, cx: &mut App) {
     let api = nova_data::api(cx);
     let thread = view.read(cx).model.real.as_ref().and_then(|r| r.thread_id);
@@ -722,7 +722,7 @@ fn save_name(api: &Api, pilot: &str, name: &str) -> Result<(), String> {
 pub const MODEL_LOGO: f32 = 16.0;
 /// The room's name in the top-bar pill: BRAND.md 5's screen title, 17 / 500 (it drew 600, heavier than the table).
 pub const HEAD_TITLE: Role = nova_shell::header::TITLE;
-/// A Pilot's name in its chat's top bar and its face (walk r4 lane S, 13: "the CTO kind of small").
+/// A Pilot's name in its chat's top bar and its face, large enough not to read small.
 pub const PILOT_TITLE: Role = Role::PILOT_TITLE;
 pub const PILOT_LEAD: f32 = 24.0;
 
@@ -791,7 +791,7 @@ fn pilot_ids(view: &Entity<ThreadView>, cx: &App) -> Option<(String, String)> {
 fn note_pilot_ids(view: &Entity<ThreadView>, effort: Option<String>, cx: &mut App) {
     let Some((agent, model)) = pilot_ids(view, cx) else { return };
     // A model the thread was switched to (a header pick) moves with the Pilot, so the next turn runs what the view
-    // reads (walk r6: it read Codex while the stored pick stayed Claude Opus). A thread with no pick follows the Pilot.
+    // reads (it once read Codex while the stored pick stayed Claude Opus). A thread with no pick follows the Pilot.
     let thread = view.read(cx).model.real.as_ref().and_then(|r| r.thread_id);
     if let (Some(api), Some(id)) = (nova_data::api(cx), thread) {
         if api.turn_next_get(id).is_ok_and(|n| n.agent.is_some()) {
@@ -873,8 +873,8 @@ const NOW_TEXT_W: f32 = 240.0;
 /// The state slot before each step — it matches the old tool tile so the text column does not move.
 const NOW_TILE: f32 = 20.0;
 
-/// Owner (Nov 17 walk): the panel shows what the Pilot is doing: the run's newest steps.
-/// Owner (Nov 18): the rows organize on state, not tiles — a spinner for the step in flight, a check for the
+/// The panel shows what the Pilot is doing: the run's newest steps.
+/// The rows organize on state, not tiles — a spinner for the step in flight, a check for the
 /// ones done, an alert for a fail; the rainbow tool tiles read as noise. "Now" while it runs, "Last run" once done.
 fn now_card(items: &[super::data::Item], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let t = cx.theme().clone();
@@ -916,7 +916,7 @@ fn now_card(items: &[super::data::Item], window: &mut Window, cx: &mut App) -> O
     Some(card.child(outline(&t)).into_any_element())
 }
 
-/// The Pilot's status card (Max's walkthrough, Nov 21 2026: no second panel repeating Model and Autonomy
+/// The Pilot's status card (no second panel repeating Model and Autonomy
 /// over Details): what it is doing and nothing to set. Its face, name and state on one row, Stop there while it runs,
 /// then the run's newest steps. Its settings live in Details.
 fn panel(view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -1098,7 +1098,7 @@ mod tests {
         let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         assert!(cx.debug_bounds(sel(format!("ref-{mine}-0-tool"))).is_some(), "the person's bubble draws Routine as its chip");
         assert!(cx.debug_bounds(sel(format!("ref-{theirs}-0-tool"))).is_some(), "the Pilot's answer too");
-        // Changed contract (owner, Nov 17 walk): the goal bar belongs in code chats, never over a Pilot's DM. The
+        // Changed contract: the goal bar belongs in code chats, never over a Pilot's DM. The
         // goal stays on the thread; the DM draws no tray (102's channel tray, in `mod.rs`, is the positive control).
         assert!(view.read_with(cx, |v, _| v.model.goal.is_some()), "the goal is kept");
         assert!(cx.debug_bounds("tray-row").is_none() && cx.debug_bounds("ref-chip-Routine").is_none(), "a Pilot's DM draws no goal bar");
@@ -1153,7 +1153,7 @@ mod tests {
         assert!(cx.debug_bounds(sel(format!("reply-{theirs}"))).is_some(), "Reply stays on the hovered bubble");
     }
 
-    /// 686 (review of PR 819): a Pilot cannot react in its own DM through the thread tool either. The DM draws no
+    /// 686: a Pilot cannot react in its own DM through the thread tool either. The DM draws no
     /// reactions, so one stored there would sit unseen under a quiet "Reacted" row. `thread_post` refuses it in one line
     /// the model reads and stores neither the reaction nor an activity row. Control: the same post into a chat that is
     /// not a DM is stored.
@@ -1265,7 +1265,7 @@ mod tests {
         assert_eq!(again.read_with(cx, |v, cx| v.thread_effort(cx)).as_deref(), Some(want.as_str()), "the reopened thread runs at it");
     }
 
-    /// Owner, walk r4 09: "It should request access when you start [typing in] the chat box" (he was asked mid-turn).
+    /// Access is asked for when typing starts in the chat box, not in the middle of a turn.
     /// Typing in a Pilot's chat whose turns would stop to ask brings the access question onto the box before anything
     /// runs. Full access is kept for that thread, so its turns start with the answer, and the question does not come
     /// back. An empty box and a Pilot on Full access are never asked.
@@ -1350,7 +1350,7 @@ mod tests {
     /// table and than DECISIONS' "nothing loud or bold in controls".
     #[test]
     fn the_header_reads_in_one_type() {
-        // Contract change (walk-r2 lane R, owner Nov 27 "look at how well Reason Machines does font hierarchies"): the
+        // Contract change (after Reason Machines' font hierarchy): the
         // name is the top bar's title, Reason's 14 / 500 pill name (was the 17 / 500 screen title).
         assert_eq!(HEAD_TITLE, nova_shell::header::TITLE, "the top bar's title");
         assert_eq!((HEAD_TITLE.size, HEAD_TITLE.weight), (14.0, gpui::FontWeight::MEDIUM), "14 / 500");

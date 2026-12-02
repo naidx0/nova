@@ -1,4 +1,4 @@
-//! Review of PR 1182 (ticket 1043), written from the done-when: a person's real draft that puts a long file chip at a
+//! Ticket 1043, written from the done-when: a person's real draft that puts a long file chip at a
 //! line end keeps the chip inside the composer.
 #![cfg(test)]
 use gpui::{div, px, size, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window};

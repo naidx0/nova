@@ -139,7 +139,7 @@ fn body(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> gpui::Stat
             .flex()
             .items_center()
             .child(mark(Mark::Lead, 16., &t))
-            .child(label("Lead and Max, edited 2m ago", role(12.5, FontWeight::NORMAL, false), t.text3).ml(u(8.))),
+            .child(label("Lead and Ana, edited 2m ago", role(12.5, FontWeight::NORMAL, false), t.text3).ml(u(8.))),
     );
     let text = |size: f32, lh: f32, weight: FontWeight| div().text_size(u(size)).line_height(u(lh)).font_weight(weight).text_color(t.text1);
     let mut prev: Option<&DocBlock> = None;

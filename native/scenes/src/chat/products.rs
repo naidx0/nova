@@ -58,7 +58,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The pages and files a reply names that its Markdown cannot open itself (Max, Nov 25 walk, 24.png to 26.png: "Open the
+/// The pages and files a reply names that its Markdown cannot open itself ("Open the
 /// tree drawing", "Click the link to view it", with nothing to click): a link to a local path (`[tree](tree-drawing.html)`,
 /// and `file:` addresses; web addresses open in the browser as they are) and a page's file name in code
 /// (`tree-drawing.html`). Each is one chip that opens it in Nova, once, in reading order.
@@ -116,8 +116,8 @@ pub fn page_refs(doc: &nova_kit::markdown::Doc) -> Vec<DocChip> {
     out
 }
 
-/// The names a reply's own products go by, to keep its words from drawing the same page again as a chip (Max's walk,
-/// Nov 28 13:00, 01.png: `tree-gallery.html` and `index.html` drawn twice, once as the page the words name and once as the
+/// The names a reply's own products go by, to keep its words from drawing the same page again as a chip
+/// (`tree-gallery.html` and `index.html` drawn twice, once as the page the words name and once as the
 /// artifact titled `tree-gallery`): each chip's name and the file name of what it opens.
 pub fn made_names(products: &[DocChip]) -> Vec<gpui::SharedString> {
     let mut out: Vec<gpui::SharedString> = Vec::new();
@@ -311,7 +311,7 @@ pub fn write_out(thread: i64, key: &str, ext: &str, content: &str) -> std::io::R
 
 #[cfg(test)]
 mod tests {
-    /// Rewritten for the one renderer (Max, Nov 27 12:55 walk; was the answer card's output chips): a link to a local
+    /// Rewritten for the one renderer (was the answer card's output chips): a link to a local
     /// page decodes its address and opens as its chip; a web link stays a link and a file that is not a page is no chip.
     #[test]
     fn an_html_file_and_a_web_link_chip_open_the_rest_copy() {
@@ -323,7 +323,7 @@ mod tests {
 
     use super::*;
 
-    /// owner's walk, Nov 28 13:00 (01.png): an answer naming `tree-gallery.html` and `index.html` in code, whose run also
+    /// An answer naming `tree-gallery.html` and `index.html` in code, whose run also
     /// wrote both as artifacts (titled by stem), drew four chips. Each page is one chip: the product's.
     #[test]
     fn a_page_the_reply_made_is_one_chip_not_a_file_chip_and_a_page_chip() {
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(target("file/index.html", None), Target::Pane("file/index.html".into()), "no folder: never read into Preview");
     }
 
-    /// Walk r2, finding 8: a page published again in a later reply had no chip there. Each reply that publishes
+    /// A page published again in a later reply had no chip there. Each reply that publishes
     /// carries the chip; one reply still shows a page once.
     /// Windows CI (Dec 1): a run in a folder spelled with the verbatim prefix (`\\?\C:\...`, as `canonicalize` gives it)
     /// wrote a page whose card opened in the system app: the prefix's back slashes became `//?/`, which names a share.
@@ -503,7 +503,7 @@ mod tests {
                 }
             })
             .collect();
-        // Contract change (walk r4, 26 to 28, as T3 Code): the words said before the work are the work's own thought,
+        // Contract change (as T3 Code): the words said before the work are the work's own thought,
         // so the reply shows only its answer and the opened work shows "On it." before its steps.
         assert_eq!(
             text, "Both are ready.",
@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(artifact_ext("code", "csv"), "csv");
     }
 
-    /// Max, Nov 25 walk (24.png to 26.png): an answer that said "Open the tree drawing. Click the link to view it" had
+    /// An answer that said "Open the tree drawing. Click the link to view it" had
     /// nothing to click: Markdown drops a link that is not a web address. A local link and a page's name in code are
     /// chips that open it; a web link, a script link and a source file in code are not.
     #[test]

@@ -1,6 +1,5 @@
-//! Walk r6 (Max, Nov 29 18:24: "initially opens up as A... minimizes to the right like ob-c... a floating
-//! card... observability first... allow people to choose B... make it in settings"; 19:06: "don't show too much
-//! information at once, but a good control panel"): a coding thread's run card floats at the chat's right, puts away
+//! A floating card, observability first, never too much at once, its place a choice in Settings: a coding thread's
+//! run card floats at the chat's right, puts away
 //! to its rail and back, moves under the box by the person's setting, shows the little that matters and folds the
 //! rest, scrolls inside its insets, draws nothing for what is not running, and paces the plan's windows.
 #![cfg(test)]
@@ -59,7 +58,7 @@ fn window(used: f64, mins: u32, resets_in_min: i64, now: i64) -> crate::pages::h
     }
 }
 
-/// Max, Nov 29 19:06 changed what the card opens with (18:24 had every section open): the computer in the head, the
+/// Contract change (every section stood open): the card opens with the computer in the head, the
 /// scripts on one line, the repository on its branch, the open pull requests, the servers, the running threads and the
 /// usage; the commits and the finished threads wait behind a press.
 #[gpui::test]
@@ -100,7 +99,7 @@ fn minimize_puts_the_card_away_to_its_rail_and_a_mark_brings_it_back(cx: &mut Te
     click(vcx, "obs-minimize");
     assert!(at(vcx, "obs-card").is_none(), "put away");
     assert!(at(vcx, "obs-rail").is_some() && obs::minimized(), "the rail stands, and the choice is kept");
-    // Max, r4: "the rail when it just went full vertical was way cleaner" than the floating tab.
+    // A full-height rail reads cleaner than the floating tab.
     let rail = at(vcx, "obs-rail").expect("the rail");
     let window = vcx.update(|w, _| w.viewport_size());
     assert!(rail.right() >= window.width - px(0.5) && rail.bottom() >= window.height - px(0.5), "flush on the window's right edge, its full height: {rail:?} in {window:?}");
@@ -138,7 +137,7 @@ fn the_placement_setting_moves_the_details_under_the_box(cx: &mut TestAppContext
     assert!(pop.bottom() <= line.top() && line.top() - pop.bottom() <= px(8.), "the card stands on the line: {pop:?} over {line:?}");
 }
 
-/// Max, Nov 29 19:06 changed the cut (18:24: three of each): two pull requests ("the open PR, or the top 2") and the
+/// Contract change (was three of each): two pull requests (the open ones first) and the
 /// other repositories folded into one "N other repos" row.
 #[gpui::test]
 fn forty_pull_requests_show_two_and_five_repositories_fold_to_one_row(cx: &mut TestAppContext) {
@@ -194,8 +193,8 @@ fn the_usage_reads_the_threads_model_with_every_label_whole(cx: &mut TestAppCont
     let vcx = scene(cx, "ob-card");
     assert!(at(vcx, "obs-window-weekly").is_some(), "control: the plan's weekly window");
     assert!(at(vcx, "obs-window-weekly-fable").is_none(), "an Opus thread shows no Fable window");
-    // Max, Nov 29 19:06 ("one type size for rows"): the meters' words at the rows' size, no longer the smaller META.
-    // Contract change (Max, Nov 30 23:53: "context is obviously under the wrong thing"): Context left Usage for its own
+    // One type size for rows: the meters' words at the rows' size, no longer the smaller META.
+    // Contract change: Context left Usage for its own
     // section, whose head says the word; its row has none (walkr6_cx_tests).
     for (sel, words) in [("obs-window-session-words", "Session"), ("obs-window-weekly-words", "Weekly")] {
         let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
@@ -212,7 +211,7 @@ fn long_words_end_before_their_figures_inside_the_card(cx: &mut TestAppContext) 
     for size in [TextSize::Default, TextSize::Large] {
         cx.update(|cx| nova_kit::theme::set_text_size(size, cx));
         let vcx = scene(cx, "ob-card-long");
-        // Max, Nov 29 19:06: the commits wait behind the branch's press.
+        // The commits wait behind the branch's press.
         click(vcx, "obs-repo");
         let card = at(vcx, "obs-card").expect("the card");
         // Coordinator's r4 review: the sample thread opened one pull request (the merged one it showed was another's).
@@ -223,7 +222,7 @@ fn long_words_end_before_their_figures_inside_the_card(cx: &mut TestAppContext) 
             assert!(words.right() <= figures.left() + px(0.5), "{size:?}: {w} ends before {e}: {words:?} then {figures:?}");
             assert!(figures.right() <= card.right(), "{size:?}: {e} inside the card: {figures:?} in {card:?}");
         }
-        // Max, Nov 29 19:06: a script is a compact run button; its command is its tooltip.
+        // A script is a compact run button; its command is its tooltip.
         for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-end", "obs-window-weekly-end"] {
             let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
             assert!(b.right() <= card.right(), "{size:?}: {sel} ends inside the card: {b:?} in {card:?}");
@@ -274,8 +273,8 @@ fn a_bar_paces_its_window_and_warns_ahead() {
     assert_eq!(obs::pace(&no_reset, now), None, "no reset: no tick");
 }
 
-/// Contract change (Max on r6, 21:10: the card is "a billion times better... a little bit smaller would be cool"). On
-/// r5 it was the narrowest that kept every row whole. Now it is at most 240, and a long title ends in an ellipsis
+/// Contract change (a little smaller). Before,
+/// it was the narrowest that kept every row whole. Now it is at most 240, and a long title ends in an ellipsis
 /// inside it instead of setting its width.
 #[cfg(target_os = "macos")]
 #[test]
@@ -302,9 +301,9 @@ fn the_card_is_at_most_240_and_a_long_title_ends_in_an_ellipsis() {
     assert!(f32::from(drawn.size.width) < whole - 1., "the long title is cut short of its {whole}, not the card widened: {drawn:?}");
 }
 
-/// Max on r5: the header's ..., (i) and </> "a bit bigger so they read as clickable". Each is the kit's 28 round icon
+/// The header's ..., (i) and </> a bit bigger, so they read as clickable. Each is the kit's 28 round icon
 /// button with its hover fill, its glyph at the chat box's 18 (the kit's default is 16); the + beside them too.
-/// Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu).
+/// Contract change (the </> header button is dropped, Code is in the + menu).
 #[gpui::test]
 fn the_headers_icons_read_bigger(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-card");
@@ -330,7 +329,7 @@ fn frames(vcx: &mut VisualTestContext, n: usize) {
     }
 }
 
-/// Max on r5 ("you should be able to click the plus and choose which ones you want"): the header's + lists Changes,
+/// The + chooses which panels show: the header's + lists Changes,
 /// Files, Code, Browser and Preview; a pick opens that panel beside the chat (T3 Code's right panel), and a pick of the
 /// one showing shuts it, each one click.
 #[gpui::test]
@@ -385,7 +384,7 @@ fn a_threads_panel_choice_is_kept(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Max, Nov 29 (the Pilot's side pane holds the live browser): the Browser panel draws a stream of frames, asking its
+/// The Pilot's side pane holds the live browser: the Browser panel draws a stream of frames, asking its
 /// source once a frame while it shows and for none while it is hidden behind another panel or the pane is shut.
 #[gpui::test]
 fn a_hidden_browser_panel_asks_for_no_frames(cx: &mut TestAppContext) {
@@ -470,10 +469,10 @@ fn the_browser_panel_sends_a_press_and_keys_back(cx: &mut TestAppContext) {
     assert!(matches!(inputs.borrow().last(), Some(Input::Key(k)) if k.key == "a"), "a key reaches the sink: {:?}", inputs.borrow());
 }
 
-// Walk r7: Max's review of r6 (Nov 29, 22:03; his crops in walk-r6/max-2203).
+// Side panels and the header's buttons.
 
-/// Max on r6: "The side panel should close when any other side panel opens up so browser files changes it's just
-/// minimize not just minimize into a vertical line it should minimize like completely". Each panel the + opens takes the
+/// The run card goes away completely, not to its rail, when another side panel (Browser, Files, Changes) opens.
+/// Each panel the + opens takes the
 /// run card away entirely, its rail too, and the chat has the rail's room back.
 #[gpui::test]
 fn opening_a_panel_takes_the_details_away_completely(cx: &mut TestAppContext) {
@@ -493,7 +492,7 @@ fn opening_a_panel_takes_the_details_away_completely(cx: &mut TestAppContext) {
     }
 }
 
-/// Max on r6, one side panel at a time: with a panel open, (i) shuts it and opens Details; a panel the + opens then shuts
+/// One side panel at a time: with a panel open, (i) shuts it and opens Details; a panel the + opens then shuts
 /// Details.
 #[gpui::test]
 fn details_and_a_panel_take_turns(cx: &mut TestAppContext) {
@@ -514,7 +513,7 @@ fn details_and_a_panel_take_turns(cx: &mut TestAppContext) {
     assert!(at(vcx, "details-pane").is_none(), "which shuts Details");
 }
 
-/// Max on r6: "the difference between like the code icon the three dot icon the details icon and the plus icon" was
+/// The difference between the code, three-dot, Details and plus icons was
 /// unclear. The header keeps three buttons with distinct jobs, in this order, each naming itself on hover: ... Thread
 /// actions, (i) Details, + Add panel. The </> is gone (Code is in the + menu). The same three stand over the chat with a
 /// panel open.
@@ -538,7 +537,7 @@ fn the_header_holds_three_buttons_that_name_themselves(cx: &mut TestAppContext) 
     }
 }
 
-/// Max on r6 ("i don't like the code icon there for that word"): the + menu's Code wears the kit's braces, neither the
+/// The code icon did not fit the word: the + menu's Code wears the kit's braces, neither the
 /// bare </> nor the file it wore, and no two rows share a glyph.
 #[test]
 fn the_menus_code_wears_the_braces() {
@@ -551,8 +550,8 @@ fn the_menus_code_wears_the_braces() {
     assert_eq!(glyphs.len(), Panel::ALL.len(), "each row its own glyph");
 }
 
-/// Max on r6: the card "looks chunky... You can use the vertical length a bit more... Spacing between points, like
-/// spacing between servers and lineage and usage and the devices and stuff on top". Every piece stays: the computer, its
+/// The card read chunky: it uses the vertical length a bit more, with space between Servers, Lineage, Usage and the
+/// block on top. Every piece stays: the computer, its
 /// scripts and the repository stand as one block on top, then Servers, Lineage and Usage, each with clear air above its
 /// label; every row stands one height; the card grows taller and keeps its 240.
 #[gpui::test]

@@ -1,4 +1,4 @@
-//! Review of PR 1112 (1098), security lens. Written before reading the builder's tests.
+//! 1098, security lens. Written before reading the builder's tests.
 //!
 //! Every program these tests let an Install click start is a fake shell script in a test-owned folder that only
 //! appends a word to a marker file. PATH is pointed at that folder alone for the run, so `npm`, `brew`, `winget`

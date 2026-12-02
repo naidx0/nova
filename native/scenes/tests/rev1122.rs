@@ -171,7 +171,7 @@ fn picker_at(cx: &mut VisualTestContext) -> Option<(String, String)> {
     })
 }
 
-/// Opens the DM's model selector where its settings live. Contract change (Max's walkthrough, Nov 21 2026: no
+/// Opens the DM's model selector where its settings live. Contract change (no
 /// second panel repeating Model and Autonomy over Details): the Pilot's card has no selector of its own, so this is
 /// Details' Model row, the app's one selector with the thread's hooks (the real `dm::model_picker` path).
 fn open_settings_selector(cx: &mut VisualTestContext, view: &Entity<ThreadView>) {
@@ -381,7 +381,7 @@ fn r1122_stale_ids_effort_change_evidence(cx: &mut TestAppContext) {
     eprintln!("R1122-D after effort change: {:?}", next(&api, id));
 }
 
-/// Q4: the model selector opened from the box's model item (the plus no longer holds it, Max's Nov 25 walk) on
+/// Q4: the model selector opened from the box's model item (the plus no longer holds it) on
 /// claude/opus and codex/gpt-twin threads: an effort change reported the way the selector reports it keeps the
 /// thread's ids.
 #[gpui::test]
@@ -489,7 +489,7 @@ fn select(cx: &mut VisualTestContext, view: &Entity<ThreadView>, text: &str, nth
 }
 
 /// HIGH candidate with the thread ids set by the header: header pick (thread only), then the settings selector moves the
-/// Pilot to Codex, then the settings selector is reopened and only the effort changes. Walk r6: after the move the
+/// Pilot to Codex, then the settings selector is reopened and only the effort changes. After the move the
 /// view read Codex while the thread's stored next model stayed Claude Opus; the stored pick moves with it.
 #[gpui::test]
 fn r1122_dm_header_pick_then_settings_codex_then_effort_keeps_codex(cx: &mut TestAppContext) {

@@ -11,7 +11,7 @@ fn every_card_hairline_in_a_thread_rounds_by_the_kit_card() {
         assert!(ok, "items.rs:{}: {round:?}", i + 1);
         cards += usize::from(round.is_some_and(|r| r.contains("CARD")));
     }
-    // Contract change (owner, Nov 29 12:50 walk, 03: "you see everything under it systematically"): the session line is
+    // Contract change (everything a Pilot started reads under it, in order): the session line is
     // a compact row on its Pilot's tree now, no longer a card, so the thread has one card fewer.
     assert!(cards >= 8, "the scan found {cards} cards");
 }
@@ -31,7 +31,7 @@ fn a_card_starts_under_the_bubbles_in_a_direct_message() {
     }
 }
 
-/// Contract change (Max, Nov 26 2026; was the compact pop-up card centred over the chat box, with a lead-in line that
+/// Contract change (was the compact pop-up card centred over the chat box, with a lead-in line that
 /// said why the Pilot asks): the Ask tray is flush on the chat box, 24 in from each side, its foot tucked under the
 /// box's top line so the two hairlines are one. It rises over the box by `dock_height`, and says nothing but its
 /// question and choices.
@@ -102,7 +102,7 @@ fn a_long_question_wraps_and_the_talk_ends_above_the_taller_tray(cx: &mut gpui::
     assert!(f32::from(tray.top() - above.bottom()) >= super::view::ThreadView::stack_gap() - 0.5, "the talk ends the stack's gap above the taller tray: {above:?} over {tray:?}");
 }
 
-/// Max, Nov 26 2026: only a Pilot chat and a coding thread dock the open question. A channel keeps it as a card in
+/// Only a Pilot chat and a coding thread dock the open question. A channel keeps it as a card in
 /// the timeline (the control: the same question, both ways).
 #[gpui::test]
 fn only_a_pilot_chat_and_a_coding_thread_dock_the_question(cx: &mut gpui::TestAppContext) {
@@ -152,7 +152,7 @@ fn a_card_under_its_pilots_own_post_draws_no_second_face(cx: &mut gpui::TestAppC
     }
 }
 
-/// Nov 26 owner screenshot 04.png: a connect card is one compact row, its filled Connect pill centred in it.
+/// A connect card is one compact row, its filled Connect pill centred in it.
 #[gpui::test]
 fn the_connect_card_is_one_compact_row_with_a_filled_pill(cx: &mut gpui::TestAppContext) {
     use super::data::{self, ChatSource as _};

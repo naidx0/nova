@@ -251,7 +251,7 @@ mod tests {
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| coding(t, cx))));
         let view = root.read_with(cx, |r, _| r.0.clone());
         frames(cx);
-        // Contract change (review 13 §4, §6, reversing the Fable decision of Nov 23; one strip, Nov 26): a started thread
+        // Contract change (reversing the Fable decision of Nov 23; one strip): a started thread
         // on this computer has no computer and no project tile under its box; the place's menu still opens from where
         // it is offered.
         assert!(cx.debug_bounds("strip-computer").is_none() && cx.debug_bounds("strip-folder-tile").is_none(), "no Local chip, no project tile");
@@ -289,7 +289,7 @@ mod tests {
         key
     }
 
-    /// Slice 3 (Max, Nov 23 2026: "a clear system to differentiate which machine it runs on"): picking a linked
+    /// Slice 3 (a clear way to tell which machine a thread runs on): picking a linked
     /// computer in a thread pins the thread there, the pin the back end routes every turn on, with no side session; the
     /// thread opens on it again; a send with files is refused while it is pinned; and picking this computer unpins it.
     #[gpui::test]
@@ -329,7 +329,7 @@ mod tests {
     }
 
     /// A New thread sent while a linked computer is chosen is made pinned there, and a thread is not a channel: its
-    /// box says "Message <title>", never "#" (Max's review, Nov 23 2026); a channel keeps its "#".
+    /// box says "Message <title>", never "#"; a channel keeps its "#".
     #[gpui::test]
     fn a_new_thread_takes_the_chosen_computer_and_no_hash(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -358,7 +358,7 @@ mod tests {
         send(&view, "Signup page", cx);
         let id = view.read_with(cx, |v, _| v.real_thread()).expect("a thread");
         assert_eq!(pinned(&api, id).map(|p| p.0), Some(key), "made on Studio, before its turn could start");
-        // Walk r6: its turn goes to Studio (here refused, peer chats being off in this test), never the
+        // Its turn goes to Studio (here refused, peer chats being off in this test), never the
         // chat's local run on this computer's folder. The answer comes back from that runtime, which
         // `run_until_parked` does not wait for: wait for the turn to end.
         drop(held);
@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn the_menu_offers_this_computer_and_the_linked_ones_only() {
         let list = DeviceList {
-            devices: vec![device("", "Max's Mac", true, true, false), device("k1", "Studio", false, true, false), device("k2", "Home PC", false, false, false), device("k3", "New laptop", false, true, true)],
+            devices: vec![device("", "Ana's Mac", true, true, false), device("k1", "Studio", false, true, false), device("k2", "Home PC", false, false, false), device("k3", "New laptop", false, true, true)],
             waiting: vec![],
             confirm: vec![],
             ended: vec![],

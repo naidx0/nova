@@ -30,8 +30,8 @@ fn a_contact_is_not_a_member_and_membership_is_per_project() {
     let net = Loopback::default();
     s.add_contact("kim", "Kim", None).unwrap();
     assert_eq!(s.contacts().unwrap().len(), 1);
-    s.ensure_owner("alpha", "max", "Max").unwrap();
-    s.ensure_owner("beta", "max", "Max").unwrap();
+    s.ensure_owner("alpha", "ana", "Ana").unwrap();
+    s.ensure_owner("beta", "ana", "Ana").unwrap();
     // A contact opens nothing.
     assert_eq!(s.access("alpha", "kim").unwrap(), None);
     assert!(matches!(
@@ -39,7 +39,7 @@ fn a_contact_is_not_a_member_and_membership_is_per_project() {
         Err(MemberError::NotAllowed(_))
     ));
 
-    let inv = s.invite(&net, "alpha", "max", "kim", Role::Member).unwrap();
+    let inv = s.invite(&net, "alpha", "ana", "kim", Role::Member).unwrap();
     s.accept_invite(&net, &inv.code, "kim", "Kim", &[mate("bo", "Bo")])
         .unwrap();
     assert_eq!(s.access("alpha", "kim").unwrap(), Some(Role::Member));
@@ -55,22 +55,22 @@ fn a_contact_is_not_a_member_and_membership_is_per_project() {
 
     // Kim's AI teammate reaches alpha through Kim's membership, and nowhere else.
     assert_eq!(
-        s.resolve_mate("alpha", "max", "mate:bo").unwrap().name,
+        s.resolve_mate("alpha", "ana", "mate:bo").unwrap().name,
         "Bo"
     );
-    assert!(s.resolve_mate("beta", "max", "mate:bo").is_err());
+    assert!(s.resolve_mate("beta", "ana", "mate:bo").is_err());
     assert!(s.shared_teammate_in("beta", "bo").is_none());
     let a = s.create_thread("in alpha", "claude", None).unwrap();
     s.set_thread_project(a, Some("alpha")).unwrap();
     let b = s.create_thread("in beta", "claude", None).unwrap();
     s.set_thread_project(b, Some("beta")).unwrap();
     let loose = s.create_thread("no project", "claude", None).unwrap();
-    assert!(s.add_thread_teammate(a, "bo", "max").unwrap().is_some());
-    assert!(s.add_thread_teammate(b, "bo", "max").unwrap().is_none());
-    assert!(s.add_thread_teammate(loose, "bo", "max").unwrap().is_none());
+    assert!(s.add_thread_teammate(a, "bo", "ana").unwrap().is_some());
+    assert!(s.add_thread_teammate(b, "bo", "ana").unwrap().is_none());
+    assert!(s.add_thread_teammate(loose, "bo", "ana").unwrap().is_none());
 
     // A viewer cannot use teammates; a stranger cannot either.
-    let v = s.invite(&net, "alpha", "max", "lee", Role::Viewer).unwrap();
+    let v = s.invite(&net, "alpha", "ana", "lee", Role::Viewer).unwrap();
     s.accept_invite(&net, &v.code, "lee", "Lee", &[]).unwrap();
     assert!(s.resolve_mate("alpha", "lee", "mate:bo").is_err());
     assert!(s.resolve_mate("alpha", "stranger", "mate:bo").is_err());
@@ -79,7 +79,7 @@ fn a_contact_is_not_a_member_and_membership_is_per_project() {
     s.remove_contact("kim").unwrap();
     assert_eq!(s.access("alpha", "kim").unwrap(), Some(Role::Member));
     s.remove_member("alpha", "kim", "kim").unwrap();
-    assert!(s.resolve_mate("alpha", "max", "mate:bo").is_err());
+    assert!(s.resolve_mate("alpha", "ana", "mate:bo").is_err());
     assert!(s.find_teammate_for(a, "bo").is_none());
 }
 
@@ -89,12 +89,12 @@ fn two_machines_invite_and_accept_over_the_relay() {
     let addr = l.local_addr().unwrap().to_string();
     std::thread::spawn(move || serve(l));
 
-    let (max_box, kim_box) = (new_box(), new_box());
-    assert_ne!(max_box, kim_box);
-    let max = store("max");
+    let (ana_box, kim_box) = (new_box(), new_box());
+    assert_ne!(ana_box, kim_box);
+    let ana = store("ana");
     let kim = store("kim");
-    max.add_contact("kim", "Kim", Some(&kim_box)).unwrap();
-    kim.add_contact("max", "Max", Some(&max_box)).unwrap();
+    ana.add_contact("kim", "Kim", Some(&kim_box)).unwrap();
+    kim.add_contact("ana", "Ana", Some(&ana_box)).unwrap();
     let book = |s: &Store| -> HashMap<String, String> {
         s.contacts()
             .unwrap()
@@ -102,10 +102,10 @@ fn two_machines_invite_and_accept_over_the_relay() {
             .filter_map(|c| Some((c.id, c.relay_box?)))
             .collect()
     };
-    let max_net = RelayTransport {
+    let ana_net = RelayTransport {
         addr: addr.clone(),
-        my_box: max_box.clone(),
-        boxes: book(&max),
+        my_box: ana_box.clone(),
+        boxes: book(&ana),
         keys: HashMap::new(),
         http: None,
         seal: None,
@@ -119,13 +119,13 @@ fn two_machines_invite_and_accept_over_the_relay() {
         seal: None,
     };
 
-    max.ensure_owner("launch", "max", "Max").unwrap();
-    let inv = max
-        .invite(&max_net, "launch", "max", "kim", Role::Member)
+    ana.ensure_owner("launch", "ana", "Ana").unwrap();
+    let inv = ana
+        .invite(&ana_net, "launch", "ana", "kim", Role::Member)
         .unwrap();
     assert!(
-        max_net.poll().unwrap().is_empty(),
-        "the invite went to Kim's box, not Max's"
+        ana_net.poll().unwrap().is_empty(),
+        "the invite went to Kim's box, not Ana's"
     );
 
     let got = kim_net.poll().unwrap();
@@ -133,11 +133,11 @@ fn two_machines_invite_and_accept_over_the_relay() {
     let Envelope::Invite { invite, from_box } = &got[0] else {
         panic!("{got:?}")
     };
-    // Where Kim answers is Max's post address (this relay is plain host:port, so a bare one), never Max's box
-    // secret: with the secret Kim could take Max's mail (H5).
+    // Where Kim answers is Ana's post address (this relay is plain host:port, so a bare one), never Ana's box
+    // secret: with the secret Kim could take Ana's mail (H5).
     assert_eq!(
         (invite.code.as_str(), from_box.as_str()),
-        (inv.code.as_str(), post_address(&max_box).as_str())
+        (inv.code.as_str(), post_address(&ana_box).as_str())
     );
     kim.apply_envelope(&got[0]).unwrap();
     kim.put_teammate(&mate("bo", "Bo")).unwrap();
@@ -146,21 +146,21 @@ fn two_machines_invite_and_accept_over_the_relay() {
         .unwrap();
     assert!(kim_net.poll().unwrap().is_empty(), "drained");
 
-    // Max's machine has not seen it yet; then it polls and applies.
-    assert_eq!(max.access("launch", "kim").unwrap(), None);
-    let back = max_net.poll().unwrap();
+    // Ana's machine has not seen it yet; then it polls and applies.
+    assert_eq!(ana.access("launch", "kim").unwrap(), None);
+    let back = ana_net.poll().unwrap();
     assert_eq!(back.len(), 1);
-    max.apply_envelope(&back[0]).unwrap();
-    assert_eq!(max.access("launch", "kim").unwrap(), Some(Role::Member));
+    ana.apply_envelope(&back[0]).unwrap();
+    assert_eq!(ana.access("launch", "kim").unwrap(), Some(Role::Member));
     assert_eq!(
-        max.resolve_mate("launch", "max", "mate:bo").unwrap().name,
+        ana.resolve_mate("launch", "ana", "mate:bo").unwrap().name,
         "Bo"
     );
-    assert_eq!(max.invites("launch").unwrap()[0].state, "accepted");
+    assert_eq!(ana.invites("launch").unwrap()[0].state, "accepted");
 
-    // Replaying the accept, or an accept for a code Max never issued, is refused.
+    // Replaying the accept, or an accept for a code Ana never issued, is refused.
     assert!(matches!(
-        max.apply_envelope(&back[0]),
+        ana.apply_envelope(&back[0]),
         Err(MemberError::InviteClosed(_))
     ));
     let mut forged = back[0].clone();
@@ -168,15 +168,15 @@ fn two_machines_invite_and_accept_over_the_relay() {
         invite.code = "inv_forged".into();
     }
     assert!(matches!(
-        max.apply_envelope(&forged),
+        ana.apply_envelope(&forged),
         Err(MemberError::NoSuchInvite)
     ));
     // An invite to someone with no box fails and leaves no open code.
     assert!(matches!(
-        max.invite(&max_net, "launch", "max", "nobody", Role::Member),
+        ana.invite(&ana_net, "launch", "ana", "nobody", Role::Member),
         Err(MemberError::Transport(_))
     ));
-    assert!(max
+    assert!(ana
         .invites("launch")
         .unwrap()
         .iter()

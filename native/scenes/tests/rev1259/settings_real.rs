@@ -1,4 +1,4 @@
-// Review of PR 1259 (adopted), the person's seat after upgrading from origin/main (the interim build). Included at the end of
+// The person's seat after upgrading from origin/main (the interim build). Included at the end of
 // native/scenes/tests/settings_real.rs (`#[path = ..] mod rev1259;`). Temp app data only (`boot_temp`).
 use super::*;
 

@@ -89,8 +89,8 @@ pub const SELECTS: [(&str, &[&str]); 7] = [
 /// The extra docs sort select (403 "Recent").
 pub const SORTS: [&str; 3] = ["Recent", "Name", "Chat"];
 
-/// Usage's views: Tokens and Limits. No Cost view (walk r6, Max: "stuff like cost I don't care about... it's just not
-/// relevant for me nor for the users"; was T3 Code's Cost | Tokens | Limits).
+/// Usage's views: Tokens and Limits. No Cost view (cost is not relevant to the
+/// person; was T3 Code's Cost | Tokens | Limits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsageView {
     Tokens,
@@ -237,7 +237,7 @@ impl HomeState {
         }
     }
 
-    /// Home's Autonomy switch (Max, Nov 24): on only while every Pilot's default is Full access.
+    /// Home's Autonomy switch: on only while every Pilot's default is Full access.
     pub fn autonomy(&self) -> bool {
         self.value("permissions") == crate::pages::settings::data::FULL_ACCESS_WORD
     }
@@ -349,10 +349,10 @@ impl HomeState {
 pub enum Preset {
     Overview,
     Usage,
-    /// 402w and 402q: Usage over 7 and 90 days (walk r6, 21: "the chart within the last 90 days doesn't even show up").
+    /// 402w and 402q: Usage over 7 and 90 days (the 90-day chart shows up).
     UsageWeek,
     UsageQuarter,
-    /// 621s: Settings > Usage at its largest numbers (walk r6: "depending on how big the numbers can get").
+    /// 621s: Settings > Usage at its largest numbers (however big the numbers get).
     UsageStress,
     UsageFree,
     /// 402l: Usage's Limits view, a card per window.
@@ -564,8 +564,8 @@ mod tests {
     }
 
     /// Mission Control's Needs you with nothing waiting and nothing running keeps the populated page's column and top
-    /// (404): the same 880 wide column at the same x, the first card `TOP` under the header. Contract change (walk r6,
-    /// Max: "People aren't stupid... minimal friction"; was: Needs you and Running each kept a card with one "Nothing
+    /// (404): the same 880 wide column at the same x, the first card `TOP` under the header. Contract change (minimal
+    /// friction; was: Needs you and Running each kept a card with one "Nothing
     /// ..." line): an empty section is not drawn, so the Controls are the column's first card.
     #[gpui::test]
     fn the_empty_home_has_the_populated_homes_column_and_top(cx: &mut gpui::TestAppContext) {
@@ -592,8 +592,8 @@ mod tests {
         assert_eq!(controls.top(), col.top(), "the Controls are the first card");
     }
 
-    /// ui-r4 #16: an empty Needs you or Running has no "0" count; a full one keeps its count. Contract change (walk r6,
-    /// Max: "People aren't stupid... minimal friction"; was: the empty sections kept their heads over a "Nothing ..."
+    /// ui-r4 #16: an empty Needs you or Running has no "0" count; a full one keeps its count. Contract change (minimal
+    /// friction; was: the empty sections kept their heads over a "Nothing ..."
     /// line): an empty section has no head, no count and no line.
     #[gpui::test]
     fn an_empty_section_has_no_zero_count(cx: &mut gpui::TestAppContext) {
@@ -800,7 +800,7 @@ mod tests {
         }
     }
 
-    /// Max's approvals read Approve, then Decline (DECISIONS, Approvals: "`Approve`, `Always allow`, `Decline` in that
+    /// Approvals read Approve, then Decline (DECISIONS, Approvals: "`Approve`, `Always allow`, `Decline` in that
     /// order"; the transcript's approval card): every decision row Home draws for a waiting ask puts its main action
     /// first and Later last, though the store hands the no first (core's Deny then Allow, the sample's Decline then
     /// Approve). The asks are the presets' own; the rows are the deck, the card a decision swipes off, and the detail
@@ -924,8 +924,8 @@ mod tests {
         assert!(found.is_empty(), "filler on the empty-states sheet: {found:?}");
     }
 
-    /// Minimal text (Max, Nov 29: "People aren't stupid. They can interpret things... minimal friction for their
-    /// interfaces."): Home never names an empty list. An empty section is not drawn; an empty page draws what it can
+    /// Minimal text, minimal friction: Home never names an empty list. An empty section is not drawn; an empty
+    /// page draws what it can
     /// still do and nothing else. Home's source holds no filler line (read from it, a planted one caught, search's
     /// "No docs match" and Pilots decide's line kept), and no Home view drawn on nothing lays one out.
     #[test]
@@ -982,7 +982,7 @@ mod tests {
         assert!(said.is_empty(), "Home names an empty list: {said:?}");
     }
 
-    /// Max: no truncated labels ("Never truncate a label with '...'", DECISIONS, Copy). In the 720 window no Home scene
+    /// No truncated labels ("Never truncate a label with '...'", DECISIONS, Copy). In the 720 window no Home scene
     /// cuts a line of its own: every scene the registries name home-*, drawn at 720, lays out no line with an ellipsis
     /// that the shell around it (the sidebar, drawn on a page that is not Home's) does not also lay out. Controls: the
     /// shell's own cut lines are seen, and a Pilot's long step in Running is caught.
@@ -1033,7 +1033,7 @@ mod tests {
         assert!(own.iter().any(|l| long.starts_with(l.trim_end_matches('\u{2026}'))), "control: a step too long for its row is caught: {own:?}");
     }
 
-    /// 401 (coordinator, walk r6): the bar said "Home" twice, a centred name pill and the switch with Home
+    /// 401: the bar said "Home" twice, a centred name pill and the switch with Home
     /// chosen. The switch says where you are, so it stands in the bar's centre, where a page's name stands, and no Home
     /// view draws a name too. The views are `Tab::ALL`; where a name stands is read off a page that keeps its pill.
     #[gpui::test]
@@ -1086,7 +1086,7 @@ mod tests {
         }
     }
 
-    /// 401e (coordinator, walk r6): with its empty sections hidden, the quiet page still said "Needs you" in its
+    /// 401e: with its empty sections hidden, the quiet page still said "Needs you" in its
     /// top bar over Controls alone. No Home view's bar names a Home section the page does not draw. The views are
     /// every scene the registries name home-* (405e is Mission Control's Needs you with nothing waiting); the sections
     /// are the card heads Home's source builds. Controls: the reads see Mission Control's Needs you with rows by its

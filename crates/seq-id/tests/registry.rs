@@ -71,22 +71,22 @@ fn att_v2(
 fn an_email_code_signs_in_and_gives_one_person() {
     let r = registry();
     let mail = SentMail::default();
-    r.email_code_start(&mail, "max@example.com").unwrap();
+    r.email_code_start(&mail, "ana@example.com").unwrap();
     let (to, code) = mail.0.lock().unwrap().first().unwrap().clone();
-    assert_eq!(to, "max@example.com");
-    let (p, t) = r.email_code_finish("max@example.com", &code, None).unwrap();
-    assert!(p.id.starts_with("p-") && p.email == "max@example.com");
+    assert_eq!(to, "ana@example.com");
+    let (p, t) = r.email_code_finish("ana@example.com", &code, None).unwrap();
+    assert!(p.id.starts_with("p-") && p.email == "ana@example.com");
     let (p2, s) = r.session(&t).unwrap().unwrap();
     assert_eq!(p2.id, p.id);
     assert_eq!(s.machine, None);
     // The code is gone: it cannot be used twice.
-    assert!(r.email_code_finish("max@example.com", &code, None).is_err());
+    assert!(r.email_code_finish("ana@example.com", &code, None).is_err());
     // A second sign-in is the same person, not a new row.
     let mail2 = SentMail::default();
-    r.email_code_start(&mail2, "max@example.com").unwrap();
+    r.email_code_start(&mail2, "ana@example.com").unwrap();
     let (_, code2) = mail2.0.lock().unwrap().first().unwrap().clone();
     let (p3, _) = r
-        .email_code_finish("max@example.com", &code2, None)
+        .email_code_finish("ana@example.com", &code2, None)
         .unwrap();
     assert_eq!(p3.id, p.id);
 }
@@ -95,17 +95,17 @@ fn an_email_code_signs_in_and_gives_one_person() {
 fn a_wrong_code_counts_and_locks_after_five() {
     let r = registry();
     let mail = SentMail::default();
-    r.email_code_start(&mail, "max@example.com").unwrap();
+    r.email_code_start(&mail, "ana@example.com").unwrap();
     let (_, code) = mail.0.lock().unwrap().first().unwrap().clone();
     for _ in 0..5 {
         assert_eq!(
-            r.email_code_finish("max@example.com", "000000", None)
+            r.email_code_finish("ana@example.com", "000000", None)
                 .unwrap_err(),
             "That code is not right."
         );
     }
     assert!(r
-        .email_code_finish("max@example.com", &code, None)
+        .email_code_finish("ana@example.com", &code, None)
         .unwrap_err()
         .contains("ask for a new one"));
 }
@@ -114,15 +114,15 @@ fn a_wrong_code_counts_and_locks_after_five() {
 fn claims_sign_in_gives_the_same_person() {
     let r = registry();
     let (p, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let (p2, t2) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     assert_eq!(p.id, p2.id);
     assert_ne!(t, t2);
     assert!(r
-        .sign_in(&FakeClaims("max@example.com"), "bad", None)
+        .sign_in(&FakeClaims("ana@example.com"), "bad", None)
         .is_err());
 }
 
@@ -134,14 +134,14 @@ fn active_machine(
     name: &str,
 ) -> String {
     let (_, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let a = att(person_id, who, name, seq_id::now());
     r.register_machine(&t, &a).unwrap();
     r.admit_machine(&t, &who.key().to_hex(), None).unwrap();
     let (_, bound) = r
         .sign_in(
-            &FakeClaims("max@example.com"),
+            &FakeClaims("ana@example.com"),
             "good-token",
             Some(&att(person_id, who, name, seq_id::now())),
         )
@@ -153,7 +153,7 @@ fn active_machine(
 fn the_first_machine_self_admits_and_the_next_needs_a_trusted_device() {
     let r = registry();
     let (p, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let macbook = Identity::generate().unwrap();
     let laptop = Identity::generate().unwrap();
@@ -171,7 +171,7 @@ fn the_first_machine_self_admits_and_the_next_needs_a_trusted_device() {
     // A session bound to the first machine admits it.
     let bound = r
         .sign_in(
-            &FakeClaims("max@example.com"),
+            &FakeClaims("ana@example.com"),
             "good-token",
             Some(&att(&p.id, &macbook, "MacBook Pro", seq_id::now())),
         )
@@ -188,7 +188,7 @@ fn the_first_machine_self_admits_and_the_next_needs_a_trusted_device() {
 fn a_forged_or_stale_attestation_is_refused() {
     let r = registry();
     let (p, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let real = Identity::generate().unwrap();
     let other = Identity::generate().unwrap();
@@ -218,7 +218,7 @@ fn a_forged_or_stale_attestation_is_refused() {
 fn a_v2_nonce_is_single_use_and_bound_to_its_purpose() {
     let r = registry();
     let (p, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let who = Identity::generate().unwrap();
     let a = att_v2(&r, &p.id, &who, "MacBook Pro", AttestPurpose::Register);
@@ -233,7 +233,7 @@ fn a_v2_nonce_is_single_use_and_bound_to_its_purpose() {
 fn v1_is_refused_after_its_cutover() {
     let r = registry();
     let (p, _) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let who = Identity::generate().unwrap();
     let a = att(&p.id, &who, "MacBook Pro", seq_id::ATTEST_V1_UNTIL_MS);
@@ -246,7 +246,7 @@ fn v1_is_refused_after_its_cutover() {
 fn an_expired_nonce_is_refused() {
     let r = registry();
     let (p, _) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let (nonce, _) = r.issue_nonce(&p.id, AttestPurpose::Register).unwrap();
     let at = seq_id::now() + seq_id::ATTEST_WINDOW_MS + 1;
@@ -290,7 +290,7 @@ fn nonce_hash_for_test(owner: &str, purpose: AttestPurpose, nonce: &str) -> Stri
 fn revoke_and_sign_out_everywhere_need_a_trusted_device() {
     let r = registry();
     let (p, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let m1 = Identity::generate().unwrap();
     let m2 = Identity::generate().unwrap();
@@ -334,14 +334,14 @@ fn revoke_and_sign_out_everywhere_need_a_trusted_device() {
 fn a_locked_code_stays_locked_when_a_new_one_is_asked_for() {
     let r = registry();
     let mail = SentMail::default();
-    r.email_code_start(&mail, "max@example.com").unwrap();
+    r.email_code_start(&mail, "ana@example.com").unwrap();
     for _ in 0..5 {
         assert!(r
-            .email_code_finish("max@example.com", "000000", None)
+            .email_code_finish("ana@example.com", "000000", None)
             .is_err());
     }
     // Asking again does not hand out five fresh guesses: the lock holds until the code's time is up.
-    assert!(r.email_code_start(&mail, "max@example.com").is_err());
+    assert!(r.email_code_start(&mail, "ana@example.com").is_err());
     assert_eq!(mail.0.lock().unwrap().len(), 1);
 }
 
@@ -349,8 +349,8 @@ fn a_locked_code_stays_locked_when_a_new_one_is_asked_for() {
 fn a_second_code_within_a_minute_is_refused() {
     let r = registry();
     let mail = SentMail::default();
-    r.email_code_start(&mail, "max@example.com").unwrap();
-    assert!(r.email_code_start(&mail, "max@example.com").is_err());
+    r.email_code_start(&mail, "ana@example.com").unwrap();
+    assert!(r.email_code_start(&mail, "ana@example.com").is_err());
     assert_eq!(mail.0.lock().unwrap().len(), 1, "one mail, not a mail bomb");
 }
 
@@ -358,22 +358,22 @@ fn a_second_code_within_a_minute_is_refused() {
 fn an_email_address_is_one_account_whatever_its_case() {
     let r = registry();
     let mail = SentMail::default();
-    r.email_code_start(&mail, "Max@Example.COM").unwrap();
+    r.email_code_start(&mail, "Ana@Example.COM").unwrap();
     let (to, code) = mail.0.lock().unwrap().first().unwrap().clone();
-    assert_eq!(to, "max@example.com");
-    let (p, _) = r.email_code_finish("max@example.com", &code, None).unwrap();
+    assert_eq!(to, "ana@example.com");
+    let (p, _) = r.email_code_finish("ana@example.com", &code, None).unwrap();
     let (q, _) = r
-        .sign_in(&FakeClaims("MAX@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ANA@example.com"), "good-token", None)
         .unwrap();
     assert_eq!(p.id, q.id);
-    assert_eq!(q.email, "max@example.com");
+    assert_eq!(q.email, "ana@example.com");
 }
 
 #[test]
 fn sign_out_everywhere_ends_sessions_but_keeps_the_trusted_computers() {
     let r = registry();
     let (p, _) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let m1 = Identity::generate().unwrap();
     let bound = active_machine(&r, &p.id, &m1, "MacBook Pro");
@@ -382,7 +382,7 @@ fn sign_out_everywhere_ends_sessions_but_keeps_the_trusted_computers() {
     // Someone who signs in afterwards (a guessed code, a phished mailbox) is not handed the first-machine
     // admission: the account still has a trusted computer, so a new one waits for it.
     let (_, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let thief = Identity::generate().unwrap();
     r.register_machine(&t, &att(&p.id, &thief, "thief", seq_id::now()))
@@ -391,7 +391,7 @@ fn sign_out_everywhere_ends_sessions_but_keeps_the_trusted_computers() {
     // The owner's computer signs in again bound to itself and can admit as before.
     let (_, again) = r
         .sign_in(
-            &FakeClaims("max@example.com"),
+            &FakeClaims("ana@example.com"),
             "good-token",
             Some(&att(&p.id, &m1, "MacBook Pro", seq_id::now())),
         )
@@ -403,13 +403,13 @@ fn sign_out_everywhere_ends_sessions_but_keeps_the_trusted_computers() {
 fn a_removed_computer_loses_its_sessions() {
     let r = registry();
     let (p, _) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     let m1 = Identity::generate().unwrap();
     let m2 = Identity::generate().unwrap();
     let one = active_machine(&r, &p.id, &m1, "MacBook Pro");
     let (_, t) = r
-        .sign_in(&FakeClaims("max@example.com"), "good-token", None)
+        .sign_in(&FakeClaims("ana@example.com"), "good-token", None)
         .unwrap();
     r.register_machine(&t, &att(&p.id, &m2, "lost laptop", seq_id::now()))
         .unwrap();

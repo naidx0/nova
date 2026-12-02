@@ -100,8 +100,8 @@ fn acp_option_args(p: &mut Provider) {
     }
 }
 
-/// Providers Nova still runs inside (Gemini CLI over ACP) but never lists to a person (Max, review 12, Nov 24: "Gemini
-/// CLI still appears in providers and the model picker; it must not"; Antigravity is the Google entry). Every list a
+/// Providers Nova still runs inside (Gemini CLI over ACP) but never lists to a person (Gemini
+/// CLI appears neither in providers nor in the model picker; Antigravity is the Google entry). Every list a
 /// person sees goes through [`shown`]: [`known_rows`], the picker's registry ([`Registry::shown`]), provider status,
 /// accounts, the usage set and adoption. [`registry`] keeps them, so a run on one still resolves.
 pub const HIDDEN: &[&str] = &["gemini"];
@@ -473,7 +473,7 @@ impl Registry {
     }
 }
 
-/// One row of the model menu (review 12 section 4): a model and the runner that runs it, the agent CLI it goes through
+/// One row of the model menu: a model and the runner that runs it, the agent CLI it goes through
 /// (Opus 5.5 through Antigravity is Antigravity's row, drawn with Antigravity's mark), and whether it has reasoning
 /// levels. The same model through two runners is two rows.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1114,7 +1114,7 @@ mod tests {
                 "pi"
             ]
         );
-        // Contract change (owner, Nov 20 2026, review 6: "add all the providers T3 Code has and follow its system"):
+        // Contract change (every provider T3 Code has, following its system):
         // Kiro and fx join, started over ACP exactly as T3 Code starts them (its provider-kiro and provider-fx
         // acpSupport.ts): `kiro-cli acp --agent-engine=v3 --auth-method=cli` and `fx acp`, each signed in with its own
         // `login`. Pi (its RPC mode) and Muse Code (MSP) speak no ACP, so they are not rows Sequence could run; their
@@ -1180,7 +1180,7 @@ mod tests {
             ["seq-acp:model=swe-2"],
             "Devin lists its models over ACP"
         );
-        // Max's walk (Nov 22 2026, 03.png): Devin's models could not be picked. Its CLI lists them over ACP
+        // Devin's models must be pickable. Its CLI lists them over ACP
         // (`configOptions`, category model: Adaptive, SWE-2, SWE-2 Flash, ...), so the registry names none of its own:
         // the app's models refresh asks it at launch and saves the list.
         assert!(d.models.is_empty(), "Devin lists its models live");

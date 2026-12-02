@@ -179,7 +179,7 @@ pub const PREAMBLE_MAX_BYTES: usize = 2048;
 
 /// The same cap for a Pilot's own turn, whose brief is its persona, its hand-off roster and its memory (measured:
 /// ~3.5 KB with 20 notes, up to ~5.5 KB at the memory budget). At 2 KiB the tail was cut: a Pilot lost most of its own
-/// memory every turn (`~/dev/lanes/token-budget.md`).
+/// memory every turn.
 pub const PERSONA_PREAMBLE_MAX_BYTES: usize = 6144;
 
 /// Whether `brief` is a Pilot's own ([`crate::pilots::profile_block`] opens with this sentence).

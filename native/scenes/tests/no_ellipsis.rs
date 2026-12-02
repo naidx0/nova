@@ -1,4 +1,4 @@
-//! Review 13 §3 (Max, Nov 24): no ellipsis soup under the chat box or in the header. At each window width a control
+//! No ellipsis soup under the chat box or in the header. At each window width a control
 //! shows its whole label or its icon alone, never a cut label, on the coding thread with its pane open (shot 201).
 //! Written from the done-when: wide, 1100, 900 and 720.
 
@@ -38,7 +38,7 @@ fn no_label_in_the_box_tail_or_the_header_is_cut_at_any_width(cx: &mut TestAppCo
         frames(vcx);
         // Under the pane's cover width the pane covers the chat (BRAND "Side pane"): no strip on screen to read.
         let covered = vcx.debug_bounds("pane-chat").is_some_and(|c| f32::from(c.size.width) < 1.0);
-        // Max, Nov 27 walk: the model is the box's tail; its words are whole inside the box, or give way whole.
+        // The model is the box's tail; its words are whole inside the box, or give way whole.
         let key = nova_scenes::pages::surfaces::SAMPLE_THREAD;
         if let Some(boxed) = get(vcx, format!("composer-{key}-box")).filter(|_| !covered) {
             strips += 1;

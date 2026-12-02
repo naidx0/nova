@@ -1209,7 +1209,7 @@ fn a_person_without_history_is_sent_nothing_from_before_their_join_whatever_thei
         .unwrap();
     w.settle();
     let words = ["before 0", "before 1", "before 2", "after ana"];
-    // She says she has nothing, then (the review of PR 842) that she has the log up to "before 0": a claim between
+    // She says she has nothing, then that she has the log up to "before 0": a claim between
     // nothing and her join.
     assert!(0 < before[0] && before[0] < joined - 1);
     for claim in [0, before[0]] {
@@ -1305,7 +1305,7 @@ fn a_person_let_in_without_history_is_sent_nothing_from_before_and_one_with_it_i
 
 #[test]
 fn nor_once_her_history_is_turned_off_while_she_is_still_catching_up() {
-    // Ticket 812, the review of PR 842 (its probe, adopted): the floor lived only in `hello`, so history turned off
+    // Ticket 812: the floor lived only in `hello`, so history turned off
     // mid-session left every ack, resend and timer sending her the rest of the log from before her join.
     let mut w = World::new(Policy::default());
     let old = |i: usize| format!("old-{i:03}-x");
@@ -1358,7 +1358,7 @@ fn nor_once_her_history_is_turned_off_while_she_is_still_catching_up() {
     assert!(after.contains("after ana"), "what follows her join comes");
 }
 
-// The review of PR 842, round 2: its probes K15, K8b and K3, adopted. Each fails on a mutant of `hold_to_join`
+// Probes K15, K8b and K3. Each fails on a mutant of `hold_to_join`
 // (host.rs) that the tests above let live: V3 (`acked = floor`, which can move the ack back) and V2 (the fresh
 // Welcome keyed on `sent` instead of `acked`).
 

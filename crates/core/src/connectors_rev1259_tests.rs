@@ -1,6 +1,6 @@
-// Review of PR 1259 (adopted) (#1051 slices 4 and 6), written from docs/tool-accounts-plan.md before reading the builder's
-// tests. Included into crates/core/src/connectors.rs as a child module (`#[cfg(test)] #[path = ..] mod rev1259;`),
-// so the private tables are reachable and the subject sets are derived from them, not hand-listed.
+// #1051 slices 4 and 6, written from docs/tool-accounts-plan.md before reading the builder's tests. Included into
+// crates/core/src/connectors.rs as a child module (`#[cfg(test)] #[path = ..] mod rev1259;`), so the private
+// tables are reachable and the subject sets are derived from them, not hand-listed.
 use super::*;
 use crate::approval::{ApprovalHub, Decision, Mode};
 use serde_json::json;

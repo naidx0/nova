@@ -49,7 +49,7 @@ fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
     cx
 }
 
-/// Contract change (review of the walk-r6 hover shot: "the hovered row's drag grip... hangs outside the row's hover
+/// Contract change ("the hovered row's drag grip... hangs outside the row's hover
 /// fill and against the sidebar edge. Drop the visible grip and drag by the whole row, as Slack and Linear do"): the
 /// sidebar draws no grip, on a hovered row or head or with every grip forced on; the whole row drags (sidebar_tests'
 /// drag tests press a row's middle). A row showed the kit's grip in the gutter left of it, a head before its name.
@@ -80,14 +80,14 @@ fn the_sidebar_drags_by_the_whole_row_and_draws_no_grip(cx: &mut TestAppContext)
 fn a_queued_messages_grip_shows_while_hovered(cx: &mut TestAppContext) {
     crate::chat::stage(crate::chat::Moment::GoalQueue103);
     let cx = open(cx, Route::Channel("site-launch".into()));
-    // Contract change (Max, Nov 26 walk): a channel carries no goal and draws no Queued chip; it is left on a group chat.
+    // Contract change: a channel carries no goal and draws no Queued chip; it is left on a group chat.
     cx.update(|_, cx| crate::chat::thread("site-launch", cx).update(cx, |v, cx| {
         v.model.kind = crate::chat::data::Kind::Group;
         v.model.goal = Some(crate::chat::data::launch_goal());
         cx.notify();
     }));
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    // The queue is one chip until pressed (Max, Nov 22): open it, then hover a row.
+    // The queue is one chip until pressed: open it, then hover a row.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let chip = bounds(cx, "queue-chip").expect("the queue chip");
     cx.simulate_click(chip.center(), Modifiers::none());
