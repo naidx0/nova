@@ -563,7 +563,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         // R2: no store field says a session's PR state or file count yet; the row reads its channel's live and needs flags.
         sessions: Vec::new(),
         settled,
-        works_in: Vec::new(),
+        // A Pilot at work in a thread: the two rows of one ask, counted once at the sidebar's foot.
+        works_in: status.iter().filter_map(|s| s.thread_id.map(|t| (SharedString::from(s.id.clone()), SharedString::from(thread_key(t))))).collect(),
     }
 }
 

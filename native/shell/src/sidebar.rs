@@ -1172,15 +1172,21 @@ struct WorkingRow {
     hint: &'static str,
     lead: nova_kit::overlays::Lead,
     needs: bool,
+    /// Its ask is another row's: a Pilot waiting in a thread listed as waiting. It is listed, not counted again.
+    counted: bool,
 }
 
 /// Every coding thread or Pilot across the workspace that is working or needs the person, needs-you first.
 fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
     let mut out = Vec::new();
+    let mut waiting: Vec<&SharedString> = Vec::new();
     for ch in model.sections.iter().flat_map(|s| &s.channels).filter(|c| c.kind.is_code()) {
         let (status, _) = model.session_line(&ch.key);
         let needs = status == Some(SessionStatus::NeedsYou);
         let working = status == Some(SessionStatus::Working);
+        if needs {
+            waiting.push(&ch.key);
+        }
         if needs || working {
             out.push(WorkingRow {
                 route: ch.route(),
@@ -1188,6 +1194,7 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
                 hint: if needs { "needs you" } else { "working" },
                 lead: nova_kit::overlays::Lead::Icon(ch.glyph()),
                 needs,
+                counted: needs,
             });
         }
     }
@@ -1195,6 +1202,8 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
         let DmWho::Pilot(mark) = dm.who else { continue };
         let needs = matches!(dm.live, MarkState::Waiting | MarkState::Error);
         let working = dm.working || matches!(dm.live, MarkState::Thinking | MarkState::Searching | MarkState::Reading | MarkState::Writing | MarkState::Working | MarkState::HandingOff);
+        // Waiting in a thread that is listed as waiting: one ask, already counted on the thread's row.
+        let same = model.works_in.iter().any(|(p, t)| *p == dm.key && waiting.contains(&t));
         if needs || working {
             out.push(WorkingRow {
                 route: Route::Dm(dm.key.clone()),
@@ -1202,6 +1211,7 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
                 hint: if needs { "needs you" } else { "working" },
                 lead: nova_kit::overlays::Lead::Mark(mark),
                 needs,
+                counted: needs && !same,
             });
         }
     }
@@ -1210,9 +1220,9 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
     needs
 }
 
-/// The pill's words: the count that needs the person (requests too) wins, else the count working.
+/// The pill's words: the count that needs the person (requests too, each ask once) wins, else the count working.
 fn working_words(rows: &[WorkingRow], asks: usize) -> String {
-    let needs = rows.iter().filter(|r| r.needs).count() + asks;
+    let needs = rows.iter().filter(|r| r.counted).count() + asks;
     if needs > 0 {
         format!("{needs} needs you")
     } else {
