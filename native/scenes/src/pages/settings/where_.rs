@@ -1131,6 +1131,11 @@ fn joining_words(name: &str, number: &str) -> String {
     format!("{number}. Check that all six groups match on {name}.")
 }
 
+/// The row of a computer this one said yes to: the number first, as on the joining row, then what it waits for.
+fn asked_words(name: &str, number: &str) -> String {
+    format!("{number}. Press Link on {name} to finish.")
+}
+
 /// An ask row's words (939): the whole ask as its title and the pairing number's first two groups as its line, the
 /// glance both screens share; its one Link answers at once (walk r6, owner: "I'm going to have to click allow, link,
 /// allow to all six groups").
@@ -1476,7 +1481,11 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     }
     for (di, d) in devs.iter().enumerate().filter(|_| !map) {
         k += 1;
-        let (needs, line) = if d.this { folder_words(&d.line, d.folder.as_deref()) } else { (None, d.line.clone()) };
+        let (needs, line) = match (d.this, d.asked) {
+            (true, _) => folder_words(&d.line, d.folder.as_deref()),
+            (_, true) => (None, asked_words(&d.name, &d.line)),
+            _ => (None, d.line.clone()),
+        };
         // A linked computer's switch (T3 Code's per-environment switch): its key in the app, its name in the scenes.
         let switch_key = (!d.this && !d.asked).then(|| if d.key.is_empty() { d.name.to_string() } else { d.key.clone() });
         let device_on = switch_key.as_ref().map(|k| device_on_now(k, cx));
