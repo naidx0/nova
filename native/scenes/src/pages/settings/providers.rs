@@ -4472,7 +4472,7 @@ mod tests {
         assert_eq!(available_words(Some(&out), None, &Acp::Plain), ("Signed out | run `claude auth login`".to_string(), true));
         assert_eq!(available_words(Some(&found("codex", clis::SignIn::SignedOut)), None, &Acp::Plain).0, "Signed out | run `codex login`");
         let inn = found("claude", clis::SignIn::SignedIn);
-        assert_eq!(available_words(Some(&inn), Some("Max 20x plan"), &Acp::Plain), ("Found here | Max 20x plan".to_string(), false));
+        assert_eq!(available_words(Some(&inn), Some("Pro plan"), &Acp::Plain), ("Found here | Pro plan".to_string(), false));
         assert_eq!(available_words(Some(&found("grok", clis::SignIn::Unknown)), None, &Acp::Plain), ("Found here".to_string(), false));
         // An ACP agent is ready only once it answered `initialize`: found is not enough.
         let devin = found("devin", clis::SignIn::Unknown);
