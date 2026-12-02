@@ -400,15 +400,9 @@ pub fn members(api: &Api, workspace: Option<&str>) -> Vec<(SharedString, SharedS
         .collect()
 }
 
-/// The agents a tool is attached to when the person attaches it: every agent Sequence gives tools to.
-pub const TOOL_AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
-
-/// Attaches a tool to every agent, or detaches it.
+/// Attaches a tool to every agent, or detaches it from every agent it is on for (`connector_set` with `agents`).
 pub fn attach(api: &Api, id: &str, on: bool) -> Result<(), String> {
-    for a in TOOL_AGENTS {
-        api.connector_set(id.to_string(), a.to_string(), Some(on))?;
-    }
-    Ok(())
+    api.connector_set(id.to_string(), "agents".into(), Some(on)).map(drop)
 }
 
 /// Lets one pilot use a tool, or not.

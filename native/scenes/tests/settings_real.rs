@@ -892,6 +892,25 @@ fn pick(vcx: &mut gpui::VisualTestContext, selector: &'static str, n: usize) {
     click(vcx, opt);
 }
 
+/// Tools' switch is for every agent: on reaches an agent a person picks (an ACP one, not three by name), and off turns
+/// an imported server off for each agent its import named.
+#[gpui::test]
+fn the_tools_switch_is_for_every_agent(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::connectors::{self as cx_, Kind};
+    let api = boot(cx, "settings-tools-every-agent");
+    let d = cx_::Draft { name: "Notes".into(), kind: Kind::Http, url: "https://mcp.example.test/mcp".into(), ..Default::default() };
+    let id = cx_::add(&api.store.lock().unwrap(), &cx_::MemSecrets::default(), &d, &[]).unwrap().id;
+    let on_for = |agent: &str| cx_::enabled_for(&api.store.lock().unwrap().connector(&id).unwrap().unwrap(), agent, None, 0);
+    real::attach(&api, &id, true).unwrap();
+    assert!(on_for("claude") && on_for("opencode") && on_for("devin"));
+    real::attach(&api, &id, false).unwrap();
+    // As an import leaves it: on for the agents it named.
+    api.connector_set(id.clone(), "opencode".into(), Some(true)).unwrap();
+    assert!(on_for("opencode"), "control: the import's agent is on");
+    real::attach(&api, &id, false).unwrap();
+    assert!(!on_for("opencode") && !on_for("claude"));
+}
+
 /// #1051 slice 4: a tool's grant row on 614b draws one pill per scope, read only for a new tool; a pill click turns
 /// that scope on or off in the store (`connector_set_scope`).
 #[gpui::test]
