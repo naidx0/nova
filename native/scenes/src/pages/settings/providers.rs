@@ -1265,9 +1265,11 @@ pub(crate) fn connect_for_first_run(kind: &str, cx: &mut App) {
     connect(kind.to_string(), cx);
 }
 
+type OnSaved = std::rc::Rc<dyn Fn(&str, &mut App)>;
+
 /// What Save does instead of opening the provider's Settings page.
 #[derive(Default)]
-struct AfterSave(Option<std::rc::Rc<dyn Fn(&str, &mut App)>>);
+struct AfterSave(Option<OnSaved>);
 impl Global for AfterSave {}
 
 /// The providers the add dialog or inline onboarding has checked (tests: a pick checks only itself).
@@ -3317,6 +3319,12 @@ pub fn listed(list: Vec<Prov>) -> Vec<Prov> {
 /// Whether the person added provider `p`: an account or a custom endpoint.
 fn added(p: &Prov) -> bool {
     !p.accounts.is_empty() || p.custom.is_some()
+}
+
+/// The CLIs found on this computer that the person has not added: offered with an Add, never switched on for them.
+#[cfg(test)]
+pub fn available(list: &[Prov]) -> Vec<String> {
+    list.iter().filter(|p| p.cli && !added(p)).map(|p| p.kind.clone()).collect()
 }
 
 /// An ACP agent's `initialize` handshake, as a found row reads it: a CLI that is not an ACP agent has none.

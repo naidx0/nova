@@ -662,9 +662,11 @@ pub fn failure_line(page: &Page) -> Option<String> {
     }
 }
 
+type Retry = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// A preview that did not open: why, in one plain line, and Try again when asking again can help (a local app that
 /// was not answering). A page with nothing to show has no button: asking again would say the same.
-fn failed(line: String, retry: Option<Box<dyn Fn(&mut Window, &mut App)>>, cx: &App) -> AnyElement {
+fn failed(line: String, retry: Option<Retry>, cx: &App) -> AnyElement {
     let again = retry.map(|go| {
         div().debug_selector(|| "preview-retry".into()).child(
             Button::secondary("preview-retry", "Try again").on_click(move |_, w, cx| go(w, cx)),

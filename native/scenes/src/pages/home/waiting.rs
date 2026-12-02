@@ -592,6 +592,9 @@ struct Swipe {
     held: Option<(usize, usize)>,
 }
 
+/// A frame's pose of the card on top, the poses of the cards still leaving, and the place and count to show.
+type Poses = (Place, Vec<(WaitItem, Place)>, Option<(usize, usize)>);
+
 impl Swipe {
     fn new() -> Self {
         Self { out: Vec::new(), rise: None, held: None }
@@ -616,7 +619,7 @@ impl Swipe {
 
     /// This frame's pose of the card on top, the poses of the cards still leaving (first decided first), and the place
     /// and count to show while they move; what has finished is let go.
-    fn frame(&mut self) -> (Place, Vec<(WaitItem, Place)>, Option<(usize, usize)>) {
+    fn frame(&mut self) -> Poses {
         self.out.retain(|l| l.go.active());
         if self.rise.is_some_and(|r| !r.active()) {
             self.rise = None;

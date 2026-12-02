@@ -53,13 +53,23 @@ pub struct Shape {
     pub model: Option<String>,
 }
 
+/// Picks an agent and a model.
+pub type PickModel = Rc<dyn Fn(String, String, &mut App)>;
+
+/// Picks an access mode by its key.
+pub type PickMode = Rc<dyn Fn(&'static str, &mut App)>;
+pub type AccessMode = (&'static str, &'static str, &'static str, &'static str);
+
+/// Picks one of a list by its index.
+pub type PickIndex = Rc<dyn Fn(usize, &mut App)>;
+
 /// What the form hands back.
 pub struct On {
-    pub look: Rc<dyn Fn(usize, &mut App)>,
-    pub colour: Rc<dyn Fn(usize, &mut App)>,
-    pub mode: Rc<dyn Fn(&'static str, &mut App)>,
+    pub look: PickIndex,
+    pub colour: PickIndex,
+    pub mode: PickMode,
     /// The agent and model picked in the agent-first picker.
-    pub model: Rc<dyn Fn(String, String, &mut App)>,
+    pub model: PickModel,
 }
 
 /// The access a new Pilot starts on, on both forms, set in this one place: the access already chosen for new Pilots,
@@ -215,7 +225,7 @@ pub fn colour_dots(s: &Shape, on: &On, within: Option<f32>, window: &mut Window,
 
 /// The access choices `modes` offers, the one on, and the one line under them that tells them apart (`centred` under
 /// them, or from the left).
-pub fn access_pills(p: &'static str, modes: &[(&'static str, &'static str, &'static str, &'static str)], mode: Option<&str>, pick: Rc<dyn Fn(&'static str, &mut App)>, centred: bool, window: &mut Window, cx: &mut App) -> gpui::Div {
+pub fn access_pills(p: &'static str, modes: &[AccessMode], mode: Option<&str>, pick: PickMode, centred: bool, window: &mut Window, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let pills: Vec<_> = modes
         .iter()
@@ -246,7 +256,7 @@ fn rows(items: Vec<AnyElement>, n: usize, spread: bool, centred: bool) -> gpui::
 /// The model it runs on, as one select (a shadcn Select's trigger): the agent's logo and the model, opening the chat
 /// box's agent-first picker, one row per model.
 /// `offer`: agents the menu offers besides those signed in (the first run's providers).
-pub fn model_select(p: &'static str, agent: Option<(String, String)>, model: Option<String>, offer: Option<Rc<std::collections::BTreeSet<String>>>, pick: Rc<dyn Fn(String, String, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn model_select(p: &'static str, agent: Option<(String, String)>, model: Option<String>, offer: Option<Rc<std::collections::BTreeSet<String>>>, pick: PickModel, window: &mut Window, cx: &mut App) -> AnyElement {
     use crate::pages::foundations::{composer::OnPick, model_menu};
     let t = cx.theme().clone();
     let Some((agent, agent_name)) = agent else {

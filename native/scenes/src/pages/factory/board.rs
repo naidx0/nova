@@ -613,7 +613,7 @@ fn overview(s: &FactoryState, window: &mut Window, cx: &mut App) -> Div {
 fn alert(s: &FactoryState, needs: &[i64], waiting: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let first = needs.first().copied();
-    let open: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |w, cx| match first {
+    let open: nova_kit::controls::Callback = Rc::new(move |w, cx| match first {
         Some(id) => super::open(id, w, cx),
         // 1048: what waits that is not a ticket is in Mission Control's Needs you.
         None => {

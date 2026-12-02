@@ -294,7 +294,8 @@ pub fn render(mesh: &Mesh, (yaw, pitch): (f32, f32), w: usize, h: usize, ink: [u
 
 /// The last model read and the last frame drawn, so a repaint at rest costs nothing.
 type Frame = ((String, i32, i32, u32), Arc<RenderImage>);
-static MESH: Mutex<Option<(String, Arc<Result<Mesh, String>>)>> = Mutex::new(None);
+type Loaded = (String, Arc<Result<Mesh, String>>);
+static MESH: Mutex<Option<Loaded>> = Mutex::new(None);
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
 /// The turn of the last frame drawn, to a hundredth of a radian (a scene test reads what a drag did).

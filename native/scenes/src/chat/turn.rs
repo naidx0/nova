@@ -40,6 +40,9 @@ fn working(m: Mark) -> SharedString {
     format!("{} is working", m.name()).into()
 }
 
+/// A Pilot's member id, name, agent program, and the profile's own model and effort when it has them.
+type PilotRow = (String, String, String, Option<String>, Option<String>);
+
 /// A group chat turn: the chat, the person who speaks in it here, its agents' marks by member id (in join order), and
 /// the ones the message calls on.
 pub struct GroupTurn {
@@ -50,7 +53,7 @@ pub struct GroupTurn {
     /// Its plain agents: member id, name and agent program.
     plain: Vec<(String, String, String)>,
     /// Its Pilots: member id, name, agent program, and the profile's own model and effort when it has them.
-    pilots: Vec<(String, String, String, Option<String>, Option<String>)>,
+    pilots: Vec<PilotRow>,
     /// Why a call reached nobody ("Ada is paused.", "No one here is called @wreb."): posted as a system line.
     note: Option<SharedString>,
 }

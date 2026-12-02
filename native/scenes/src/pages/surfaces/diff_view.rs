@@ -66,9 +66,12 @@ impl DiffStyle {
 /// The least a changing layout shows while it fades in (it never goes fully blank).
 const ENTER_FLOOR: f32 = 0.15;
 
+/// A layout (split, wrap, compact) and the change that moved it there.
+type Drawn = ((bool, bool, bool), Transition);
+
 thread_local! {
     /// The layout (split, wrap, compact) last drawn and the change that moved it there.
-    static LAYOUT: std::cell::RefCell<Option<((bool, bool, bool), Transition)>> = const { std::cell::RefCell::new(None) };
+    static LAYOUT: std::cell::RefCell<Option<Drawn>> = const { std::cell::RefCell::new(None) };
     /// A test's choice for this thread, over the saved one.
     static FORCED: Cell<Option<DiffStyle>> = const { Cell::new(None) };
 }

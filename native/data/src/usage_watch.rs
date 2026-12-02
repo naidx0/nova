@@ -96,10 +96,13 @@ pub fn supervise_antigravity(
     }
 }
 
+/// The two stop senders `start` keeps.
+type Stops = (mpsc::Sender<()>, mpsc::Sender<()>);
+
 /// Starts [`run`] on its own thread for the app's data folder; usage lands with `usage://ingested` on `events`.
 /// Kept for the life of the process: the stop senders live in a static, so the threads end with the app.
 pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell::Events>) {
-    static STOP: std::sync::OnceLock<std::sync::Mutex<Option<(mpsc::Sender<()>, mpsc::Sender<()>)>>> = std::sync::OnceLock::new();
+    static STOP: std::sync::OnceLock<std::sync::Mutex<Option<Stops>>> = std::sync::OnceLock::new();
     let (tx, rx) = mpsc::channel();
     let (ag_tx, ag_rx) = mpsc::channel();
     let slot = STOP.get_or_init(Default::default);
@@ -191,7 +194,8 @@ pub fn supervise(
     every: std::time::Duration,
     ingested: std::sync::Arc<dyn Fn(usize) + Send + Sync>,
 ) {
-    let mut current: Option<(Vec<(String, String, PathBuf)>, mpsc::Sender<()>, std::thread::JoinHandle<()>)> = None;
+    type Watching = (Vec<(String, String, PathBuf)>, mpsc::Sender<()>, std::thread::JoinHandle<()>);
+    let mut current: Option<Watching> = None;
     loop {
         let roots = roots_now();
         if current.as_ref().is_none_or(|(k, _, _)| *k != keys(&roots)) {

@@ -907,7 +907,8 @@ pub fn human_size(n: u64) -> String {
 
 /// Pen strokes, scaled into the column at the drawing's own aspect (its `width` and `height`, else the strokes' extent).
 fn drawing(d: &Value, t: &Theme) -> Div {
-    let strokes: Vec<(Vec<(f32, f32)>, Hsla, f32)> = d["strokes"]
+    type Stroke = (Vec<(f32, f32)>, Hsla, f32);
+    let strokes: Vec<Stroke> = d["strokes"]
         .as_array()
         .into_iter()
         .flatten()

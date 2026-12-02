@@ -316,6 +316,11 @@ pub fn mate_mark(spec: MarkSpec, size: f32, t: &Theme) -> AnyElement {
     div().flex_none().size(u(size)).child(nova_kit::marks::paint::bot_face(&spec, size, nova_kit::marks::State::Idle, ink, t.card)).into_any_element()
 }
 
+/// A switch changed: whether it is now on.
+pub type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+/// One of a list was picked: its index.
+pub type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// A select (COMPONENTS E) that opens its options as a kit overlay menu below it. `open` says
 /// whether this menu is the open one; `on_toggle` follows the menu opening and closing; `on_pick`
 /// gets the chosen index.
@@ -325,8 +330,8 @@ pub struct Menu {
     pub options: Vec<SharedString>,
     pub selected: usize,
     pub open: bool,
-    pub on_toggle: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    pub on_pick: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    pub on_toggle: OnToggle,
+    pub on_pick: OnPick,
 }
 
 type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -381,7 +386,7 @@ pub fn open_checklist(
     anchor: overlays::Rect,
     options: Vec<(SharedString, bool)>,
     width: f32,
-    on_toggle: Rc<dyn Fn(usize, bool, &mut Window, &mut App)>,
+    on_toggle: nova_kit::controls::OnCheck,
     on_close: Option<Closed>,
     window: &mut Window,
     cx: &mut App,

@@ -499,7 +499,8 @@ pub fn failover_chart(list: Vec<Cli>, chains: Vec<Vec<String>>, on: bool, switch
         (true, Some(d)) if kinds.contains(&d) => vec![d],
         _ => saved,
     };
-    let commit: std::rc::Rc<dyn Fn(Vec<String>, &mut gpui::Window, &mut App)> = {
+    type Commit = std::rc::Rc<dyn Fn(Vec<String>, &mut gpui::Window, &mut App)>;
+    let commit: Commit = {
         let kinds = kinds.clone();
         std::rc::Rc::new(move |ring: Vec<String>, w, cx| {
             cx.set_global(LoopDraft((ring.len() == 1).then(|| ring[0].clone())));

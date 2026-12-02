@@ -3653,13 +3653,19 @@ fn line_said(s: &Step) -> SharedString {
     line.unwrap_or_default().to_string().into()
 }
 
+/// What a press on a track does.
+pub type TrackDo = Rc<dyn Fn(TrackAct, &mut Window, &mut App)>;
+
+/// Whether a track's part is open.
+pub type TrackIs = Rc<dyn Fn(TrackOpen, &App) -> bool>;
+
 /// What a run's track asks of whoever draws it: which of its folds, groups and commands stand open, and what a press
 /// does. A thread's view answers from its own state ([`Track::of`]); any other surface (a people chat's agent reply)
 /// answers from its own, so the same track draws everywhere without a thread's view behind it.
 #[derive(Clone)]
 pub struct Track {
-    pub is: Rc<dyn Fn(TrackOpen, &App) -> bool>,
-    pub act: Rc<dyn Fn(TrackAct, &mut Window, &mut App)>,
+    pub is: TrackIs,
+    pub act: TrackDo,
 }
 
 /// An open state a track asks about: a fold or group opened, a running group shut by hand, a command shown whole.

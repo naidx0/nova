@@ -56,18 +56,21 @@ use crate::Nova;
 use data::{workspaces, Act};
 use onboarding::Flow;
 
+/// What an action does when it runs.
+pub type Run = Rc<dyn Fn(Act, &mut Window, &mut App)>;
+
 /// What overlays ask the app to do.
 #[derive(Clone)]
 pub struct Actions {
     /// Shortcut labels and device names follow macOS (scenes with mac chrome, or a Mac).
     pub mac: bool,
-    pub run: Rc<dyn Fn(Act, &mut Window, &mut App)>,
+    pub run: Run,
 }
 
 /// The actions of the root view `nova`.
 pub fn actions(nova: WeakEntity<Nova>, chrome: Chrome) -> Actions {
     let mac = chrome == Chrome::Mac;
-    let run: Rc<dyn Fn(Act, &mut Window, &mut App)> = Rc::new(move |act, window, cx| dispatch(&nova, mac, act, window, cx));
+    let run: Run = Rc::new(move |act, window, cx| dispatch(&nova, mac, act, window, cx));
     Actions { mac, run }
 }
 

@@ -801,10 +801,12 @@ pub fn at_launch(cx: &mut App) {
     }
 }
 
+type ReadStatus = (Vec<Cli>, Vec<(String, String)>, Option<i64>);
+
 /// What the page reads: the back end's person-asked provider rows, each CLI's place and environment from detection,
 /// and when the newest row was checked. `None` before the first check (an empty book): the page keeps waiting rather
 /// than say nothing is installed.
-fn read_status(api: &Api) -> Option<(Vec<Cli>, Vec<(String, String)>, Option<i64>)> {
+fn read_status(api: &Api) -> Option<ReadStatus> {
     let rows = api.provider_status();
     if rows.is_empty() {
         return None;

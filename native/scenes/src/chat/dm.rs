@@ -459,12 +459,12 @@ const TITLE_LEFT: f32 = 20.0;
 
 /// The name pill: `lead` (a face or a kind icon) then `name`. `on_click` makes it a button (a Pilot's opens Details);
 /// without it the pill only names the room.
-pub fn title_pill(id: &'static str, lead: AnyElement, name: SharedString, on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn title_pill(id: &'static str, lead: AnyElement, name: SharedString, on_click: Option<nova_kit::controls::Callback>, window: &mut Window, cx: &mut App) -> AnyElement {
     sized_pill(id, lead, PILL_LEAD, HEAD_TITLE, name, on_click, window, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn sized_pill(id: &'static str, lead: AnyElement, lead_size: f32, role: Role, name: SharedString, on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn sized_pill(id: &'static str, lead: AnyElement, lead_size: f32, role: Role, name: SharedString, on_click: Option<nova_kit::controls::Callback>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let gid = gpui::ElementId::Name(id.into());
     let hs = hover_state(gid.clone(), window, cx);
@@ -527,7 +527,7 @@ pub fn top_bar(pill: AnyElement, right: Option<AnyElement>, cx: &App) -> AnyElem
 /// A channel's or a thread's title sits on the bar's left and stays discreet, as a coding
 /// session's does: its kind glyph (none on a channel, whose "#" leads the name), the name at the session title's 14 / 400,
 /// then quiet second words. Pressing it opens Details. A Pilot's keeps the centred pill.
-pub fn room_title(id: &'static str, lead: Option<&'static str>, name: SharedString, sub: Option<SharedString>, on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn room_title(id: &'static str, lead: Option<&'static str>, name: SharedString, sub: Option<SharedString>, on_click: Option<nova_kit::controls::Callback>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let gid = gpui::ElementId::Name(id.into());
     let hs = hover_state(gid.clone(), window, cx);

@@ -1035,7 +1035,7 @@ fn device_menu(di: usize, d: &Dev, place: Option<(usize, &'static str, Option<Pl
     let (id, name, key, this, folder) = (if d.key.is_empty() { d.name.to_string() } else { d.key.clone() }, d.name.to_string(), d.key.clone(), d.this, d.folder.is_some());
     let api = api.cloned();
     let dev = d.clone();
-    let item = move |what: &str, icon: &'static str, text: String, f: Rc<dyn Fn(&mut Window, &mut App)>| {
+    let item = move |what: &str, icon: &'static str, text: String, f: nova_kit::controls::Callback| {
         MenuEntry::Item(MenuItem::new(format!("{what}-{di}"), Lead::Icon(icon), text).on_select(move |w, cx| f(w, cx)))
     };
     let dots = more(ElementId::Name(format!("device-more-{di}").into())).on_click(move |_, window, cx| {
@@ -1077,7 +1077,7 @@ fn device_menu(di: usize, d: &Dev, place: Option<(usize, &'static str, Option<Pl
         if let (false, Some(api)) = (this, api.clone()) {
             let (word, what) = run_item(&api, &key);
             let (a1, a2, a3, k2, k3) = (api.clone(), api.clone(), api.clone(), key.clone(), key.clone());
-            let then = |api: Arc<Api>, what: Action| -> Rc<dyn Fn(&mut Window, &mut App)> {
+            let then = |api: Arc<Api>, what: Action| -> nova_kit::controls::Callback {
                 Rc::new(move |w, cx| {
                     act(&api, what.clone(), cx);
                     w.refresh();

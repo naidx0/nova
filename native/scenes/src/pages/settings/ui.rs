@@ -442,7 +442,7 @@ pub struct Row {
     /// The caller's element in the title's place (a name being edited) ([`Row::title_el`]).
     title_el: Option<AnyElement>,
     /// A press on the title alone, and its handle ([`Row::on_title_click`]).
-    title_click: Option<(String, Rc<dyn Fn(&mut Window, &mut App)>)>,
+    title_click: Option<(String, nova_kit::controls::Callback)>,
     title_x: f32,
     title_role: Role,
     title_color: Option<Hsla>,
@@ -848,7 +848,7 @@ pub struct Choice {
     /// A select that adds to a list ([`Choice::adds`]).
     adds: bool,
     /// A select of checked rows ([`Choice::checks`]): each option's check and what a flip does.
-    checks: Option<(Vec<bool>, Rc<dyn Fn(usize, bool, &mut Window, &mut App)>)>,
+    checks: Option<(Vec<bool>, nova_kit::controls::OnCheck)>,
     /// A star at the end of each checked row ([`Choice::stars`]): which are starred and what a star press does.
     stars: Option<(Vec<bool>, OnRow)>,
     /// The kit's control height (32) instead of a settings row's 28 ([`Choice::tall`]).
@@ -1029,7 +1029,7 @@ const STAR_W: f32 = 24.0;
 /// A checklist (home's `open_checklist`: its keys, checks and look) with a star over the end of each row; a star press
 /// flips that row's star in place (`<id>-star<i>:<starred>`) and never its check.
 #[allow(clippy::too_many_arguments)] // the checklist's own arguments plus the stars
-fn open_starred(id: String, anchor: overlays::Rect, rows: Vec<(SharedString, bool)>, starred: Vec<bool>, on_toggle: Rc<dyn Fn(usize, bool, &mut Window, &mut App)>, on_star: OnRow, on_close: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) {
+fn open_starred(id: String, anchor: overlays::Rect, rows: Vec<(SharedString, bool)>, starred: Vec<bool>, on_toggle: nova_kit::controls::OnCheck, on_star: OnRow, on_close: nova_kit::controls::Callback, window: &mut Window, cx: &mut App) {
     use gpui::AppContext as _;
     use overlays::menu::{GLYPH, GLYPH_X, PAD, ROW_H};
     let names: Vec<SharedString> = rows.iter().map(|r| r.0.clone()).collect();

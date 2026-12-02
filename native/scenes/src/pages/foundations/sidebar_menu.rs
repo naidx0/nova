@@ -292,11 +292,14 @@ pub struct Held(pub Layout);
 
 impl Global for Held {}
 
+/// The sample threads a settle scene draws settled, each with how many minutes ago, and the sections it draws folded.
+type SettleStage = (Vec<(&'static str, i64)>, Vec<&'static str>);
+
 thread_local! {
     /// The layout a scene draws the sample with (102z).
     static STAGED: std::cell::RefCell<Option<Layout>> = const { std::cell::RefCell::new(None) };
     /// The sample threads a settle scene draws settled, each with how many minutes ago, and the sections it draws folded.
-    static STAGED_SETTLE: std::cell::RefCell<(Vec<(&'static str, i64)>, Vec<&'static str>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    static STAGED_SETTLE: std::cell::RefCell<SettleStage> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     /// How many of the archive sample's threads (`fixtures::sample_settled`) a settle scene adds, settled.
     static STAGED_ARCHIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

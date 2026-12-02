@@ -44,12 +44,14 @@ const DOT_OFF: f32 = 0.25;
 /// How far a step slides as it comes in.
 const SLIDE: f32 = 24.;
 
+type SubmitCode = std::rc::Rc<dyn Fn(&str, &mut App) -> Result<(), String>>;
+
 /// The one sign-in waiting for a code pasted back from the browser: the sign-in row's own field takes it and hands it
 /// to `submit`, never into a transcript, a draft or a log.
 struct CodeAsk {
     provider: String,
     url: Option<String>,
-    submit: std::rc::Rc<dyn Fn(&str, &mut App) -> Result<(), String>>,
+    submit: SubmitCode,
 }
 
 #[derive(Default)]

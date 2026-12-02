@@ -212,8 +212,11 @@ pub fn openable(url: &str) -> bool {
 /// this prefix and goes to the app's [`LocalOpen`], never to the system.
 pub const LOCAL_LINK: &str = "nova-open:";
 
+/// Opens a local link's target.
+pub type OpenLocal = std::rc::Rc<dyn Fn(&str, &mut gpui::Window, &mut App)>;
+
 /// Where the app opens a [`LOCAL_LINK`]'s target (set once by the app; with none set, such a link is plain text).
-pub struct LocalOpen(pub std::rc::Rc<dyn Fn(&str, &mut gpui::Window, &mut App)>);
+pub struct LocalOpen(pub OpenLocal);
 impl gpui::Global for LocalOpen {}
 
 /// Whether a click on `url` does something: a web address, or an app link the app has an opener for.

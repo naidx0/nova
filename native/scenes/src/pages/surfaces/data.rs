@@ -117,8 +117,10 @@ impl Workspace for NoFolder {
 fn cached(key: &Path, load: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
+    type Cached = (Instant, Result<Vec<u8>, String>);
+
     thread_local! {
-        static CACHE: std::cell::RefCell<HashMap<PathBuf, (Instant, Result<Vec<u8>, String>)>> = Default::default();
+        static CACHE: std::cell::RefCell<HashMap<PathBuf, Cached>> = Default::default();
     }
     CACHE.with(|c| {
         let mut c = c.borrow_mut();

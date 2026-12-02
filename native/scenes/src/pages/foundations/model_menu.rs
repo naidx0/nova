@@ -48,12 +48,15 @@ pub fn stage_access_pop() {
     STAGE_ACCESS.with(|s| s.set(true));
 }
 
+/// Makes an agent and a model the default.
+pub type OnDefault = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
+
 /// What an owner adds to the menu beyond the pick it hears: a Pilot's thread ends with "Save as this Pilot's model".
 #[derive(Clone, Default)]
 pub struct Hooks {
-    pub on_save: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    pub on_save: Option<nova_kit::controls::Callback>,
     /// "Agent default" is a choice of its own: the owner hears the agent's name and its default model's, and clears its pick.
-    pub on_default: Option<Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>>,
+    pub on_default: Option<OnDefault>,
     /// The thread is on the agent's default now: the check sits on that row, not on a model.
     pub at_default: bool,
     /// The thread's own agent and model ids: the menu opens on that row, not the first row reading `current` (1117).

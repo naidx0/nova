@@ -47,9 +47,12 @@ const TABS_CLEAR: f32 = sp_4;
 pub struct PaneSplit(pub Option<f32>);
 impl gpui::Global for PaneSplit {}
 
+/// A pane tab row as laid out: its left edge and the open tab's box (window px).
+type TabRow = (f32, Option<(Tab, gpui::Bounds<gpui::Pixels>)>);
+
 thread_local! {
     /// Each window's pane tab row as last laid out: its left edge and the open tab's box (window px).
-    static TAB_DRAWN: std::cell::RefCell<std::collections::HashMap<String, (f32, Option<(Tab, gpui::Bounds<gpui::Pixels>)>)>> = Default::default();
+    static TAB_DRAWN: std::cell::RefCell<std::collections::HashMap<String, TabRow>> = Default::default();
     /// The divider is held: the split follows the pointer until the button is up.
     static DIVIDER_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The chat column's drawn width: it follows the pointer while held and glides (`ease::SELECT`) when the divider

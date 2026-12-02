@@ -170,7 +170,8 @@ fn builds(l: &str) -> bool {
 /// What builds a chat box, a strip or a model control outside the kit: a pill of the box's height, the old strip, or a
 /// model chip of its own.
 fn offences(src: &str) -> Vec<String> {
-    let rules: [(&str, fn(&str) -> bool); 3] = [
+    type Rule = (&'static str, fn(&str) -> bool);
+    let rules: [Rule; 3] = [
         ("a box of the kit's pill height", |l| l.contains(".h(") && l.contains("composer::PILL_H")),
         ("a strip under the box", |l| (l.contains("\"thread-strip\"") && builds(l)) || l.contains("fn under_box")),
         // The model is chosen in the box only; a header's model chip is one more.

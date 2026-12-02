@@ -529,12 +529,15 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Where [`PromptStash`] puts a draft away.
+pub type StashPut = Rc<dyn Fn(String, &mut App)>;
+
 /// Where stashed prompts live (the app's store): how many there are, keeping one, and opening the list at the tab.
 /// Ported from T3 Code's prompt stash (MIT, T3 Tools Inc.).
 #[derive(Clone)]
 pub struct PromptStash {
     pub count: Rc<dyn Fn(&App) -> usize>,
-    pub put: Rc<dyn Fn(String, &mut App)>,
+    pub put: StashPut,
     pub open: AddHook,
 }
 

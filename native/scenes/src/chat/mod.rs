@@ -1872,7 +1872,7 @@ fn direct_page(view: Entity<ThreadView>, window: &mut Window, cx: &mut App) -> P
         // others' faces stacked before its name, the (i) at the right.
         (None, Some(m)) => {
             let dv = view.clone();
-            let open: std::rc::Rc<dyn Fn(&mut Window, &mut App)> =
+            let open: nova_kit::controls::Callback =
                 std::rc::Rc::new(move |_, cx| dv.update(cx, |v, cx| v.toggle_details(cx)));
             let bar = peer::group_bar(&peer::group_faces(&m), title, Some(open), pane_toggle(&view), window, cx);
             (HeaderTitle::Custom(bar), None)

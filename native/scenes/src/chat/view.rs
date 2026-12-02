@@ -4473,6 +4473,9 @@ impl Arrival {
     }
 }
 
+/// A model-ask card's index and the bounds it was last painted in.
+type CardAt = (usize, gpui::Bounds<gpui::Pixels>);
+
 /// The list's motion state (motion lane).
 #[derive(Default)]
 struct Rows {
@@ -4489,7 +4492,7 @@ struct Rows {
     /// A model-ask card Start or Cancel took away, fading out where it stood as a closed popover does.
     leaving: Option<(Item, ItemUi, gpui::Bounds<gpui::Pixels>, Transition)>,
     /// Where the model-ask card was last painted (its index and bounds): the list cannot say once it follows its tail.
-    card_at: std::rc::Rc<std::cell::Cell<Option<(usize, gpui::Bounds<gpui::Pixels>)>>>,
+    card_at: std::rc::Rc<std::cell::Cell<Option<CardAt>>>,
 }
 
 impl Rows {

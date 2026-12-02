@@ -35,9 +35,11 @@ const ICON_WELL: f32 = 44.;
 const FORM_NAME_PAD_Y: f32 = 14.;
 const FORM_TRIGGER_LABEL_H: f32 = 12.;
 
+type OnPick = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// ui-r4 #7: the form's one "selected" look, the kit's tint (Segmented's tint pills): a soft `selected` fill when picked,
 /// bare text-3 when not, 28 tall and round; no outline, so it never reads as a second style beside the segment.
-fn pick_pill(id: String, text: &str, on: bool, f: Option<Box<dyn Fn(&mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
+fn pick_pill(id: String, text: &str, on: bool, f: Option<OnPick>, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
     let t = cx.theme().clone();
     let eid = ElementId::Name(id.clone().into());
     let hs = hover_state(eid.clone(), window, cx);

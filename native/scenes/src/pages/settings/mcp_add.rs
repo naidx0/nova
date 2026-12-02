@@ -124,7 +124,7 @@ fn step_done(form: &Form, i: usize, cx: &App) -> bool {
 }
 
 /// Next (or Enter in a field): the following step once this one is done, Save on the last.
-fn advance(save: &Rc<dyn Fn(&mut Window, &mut App)>, form: &Rc<RefCell<Form>>, w: &mut Window, cx: &mut App) {
+fn advance(save: &nova_kit::controls::Callback, form: &Rc<RefCell<Form>>, w: &mut Window, cx: &mut App) {
     let (step, done) = {
         let f = form.borrow();
         (f.step, step_done(&f, f.step, cx))
@@ -281,7 +281,7 @@ pub fn open(api: Option<Arc<Api>>, window: &mut Window, cx: &mut App) {
         step: 0,
     }));
     OPEN.with(|o| *o.borrow_mut() = Some(form.clone()));
-    let save_: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let save_: nova_kit::controls::Callback = {
         let (api, form) = (api.clone(), form.clone());
         Rc::new(move |w, cx| save(api.clone(), form.clone(), w, cx))
     };
