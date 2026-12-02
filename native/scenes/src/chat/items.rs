@@ -4950,7 +4950,7 @@ fn shown_card(
     let action = shown_action(ix, data, view).map(|b| div().mt(u(sp_4)).child(b));
     let card = div()
         .id(gpui::ElementId::Name(format!("shown-card-{ix}").into()))
-        .debug_selector(move || format!("shown-card-{ix}").into())
+        .debug_selector(move || format!("shown-card-{ix}"))
         .w_full()
         .max_w(u(SHOWN_W))
         .ml(u(card_x(dm)));
@@ -5255,7 +5255,7 @@ fn setting_card(
 
     let mut card = div()
         .id(gpui::ElementId::Name(format!("setting-card-{ix}").into()))
-        .debug_selector(move || format!("setting-card-{ix}").into())
+        .debug_selector(move || format!("setting-card-{ix}"))
         .w_full()
         .max_w(u(SHOWN_W))
         .ml(u(card_x(dm)))
@@ -5480,7 +5480,7 @@ fn connect_card(connector: &SharedString, name: &SharedString, dm: bool, cx: &Ap
     };
     div()
         .id(eid("card"))
-        .debug_selector(move || format!("connect-card-{connector}").into())
+        .debug_selector(move || format!("connect-card-{connector}"))
         .w_full()
         .max_w(u(POPUP_CARD_W))
         .ml(u(card_x(dm)))
@@ -5501,7 +5501,7 @@ fn connect_card(connector: &SharedString, name: &SharedString, dm: bool, cx: &Ap
                     Some(label(detail, Role::META, t.text3)),
                 )),
         )
-        .child(div().flex_none().debug_selector(move || format!("connect-action-{connector}").into()).child(go))
+        .child(div().flex_none().debug_selector(move || format!("connect-action-{connector}")).child(go))
         .into_any_element()
 }
 
@@ -5588,7 +5588,7 @@ pub(crate) fn connect_sign_in(connector: String, window: &mut Window, cx: &mut A
                 step,
                 nova_data::seq_shell::providers::Connect::Connected { .. }
             );
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 CONNECT_STEP.with(|m| {
                     let mut m = m.borrow_mut();
                     if done {
@@ -6134,7 +6134,7 @@ pub fn trace(rows: &[Item]) -> Trace {
         said: vec![],
         made: vec![],
     };
-    let mut met = |m: Mark, tr: &mut Trace| {
+    let met = |m: Mark, tr: &mut Trace| {
         if !tr.marks.contains(&m) {
             tr.marks.push(m);
         }
@@ -7599,7 +7599,7 @@ fn action_pills(
     card: gpui::Stateful<Div>,
     ui: &ItemUi,
     view: &Entity<ThreadView>,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = cx.theme().clone();

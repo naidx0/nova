@@ -288,7 +288,7 @@ fn new_check(s: &Suggestion) -> nova_data::serde_json::Value {
 /// "pytest" is Pytest); the command itself when every word is a runner.
 pub fn check_name(command: &str) -> String {
     const RUNNERS: [&str; 12] = ["npm", "pnpm", "yarn", "bun", "npx", "run", "cargo", "make", "python", "python3", "-m", "uv"];
-    let word = command.split_whitespace().filter(|w| !RUNNERS.contains(w) && !w.starts_with('-')).last();
+    let word = command.split_whitespace().filter(|w| !RUNNERS.contains(w) && !w.starts_with('-')).next_back();
     match word {
         Some(w) => {
             let w = w.rsplit(['/', ':']).next().unwrap_or(w);

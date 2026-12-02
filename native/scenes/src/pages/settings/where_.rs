@@ -17,7 +17,7 @@ use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
 use nova_data::serde_json::{json, Value};
 use nova_data::{Api, AppEvent};
-use nova_kit::units::{sp_2, sp_3, sp_4, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::units::{sp_3, sp_4, sp_5, sp_6, sp_7};
 use nova_kit::controls::card as kcard;
 use nova_kit::controls::dialog;
 use nova_kit::controls::{signal_dot, Button, ButtonKind, Segmented, TextField, Toggle};
@@ -598,7 +598,10 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
         Action::Add | Action::AddServer => {
             let server = matches!(what, Action::AddServer);
             match api.devices_pair() {
-                Err(e) if e == RELAY_WAIT => Ok(pair_when_relay(api, server, cx)),
+                Err(e) if e == RELAY_WAIT => {
+                    pair_when_relay(api, server, cx);
+                    Ok(())
+                },
                 done => done.map(|c| show_code(api, c, server, cx)),
             }
         }
@@ -903,7 +906,7 @@ pub(super) const ACCOUNT_WORD: &str = "GitHub";
 /// the place of its name.
 fn own_places(devs: &[Dev], all: &[data::Sandbox], places: &[Place], owners: &[usize]) -> Vec<Option<usize>> {
     let local = |i: usize| places.get(i).map_or(i == 0, |p| p.id == nova_data::sequence_core::sandboxes::LOCAL);
-    let named = |i: usize, d: &Dev| all[i].name.to_string().eq_ignore_ascii_case(&d.name.to_string());
+    let named = |i: usize, d: &Dev| all[i].name.to_string().eq_ignore_ascii_case(d.name.as_ref());
     devs.iter().enumerate().map(|(di, d)| (0..all.len()).position(|i| owners[i] == di && if d.this { local(i) } else { named(i, d) })).collect()
 }
 
@@ -1559,7 +1562,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         if open && owners[chosen] == di {
             let last = k == n;
             let work = d.folder.as_ref().filter(|_| d.this && own[di] == Some(chosen)).map(|f| {
-                let path = mono(format!("{f}"), 13., cx.theme().text2);
+                let path = mono(f.to_string(), 13., cx.theme().text2);
                 div().flex().items_center().gap(u(sp_6)).child(path).child(folder_button(api.as_ref(), "Choose", ButtonKind::Secondary)).into_any_element()
             });
             let block = sandbox_rows(&all[chosen], places.get(chosen).cloned(), work, d.this, cx).debug_selector(|| "dev-open".into());

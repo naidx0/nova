@@ -18,7 +18,7 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(size(px(WINDOW_W), px(WINDOW_H)));
     vcx.run_until_parked();
@@ -476,7 +476,7 @@ fn typing_reaches_the_box_after_each_surface_opens_and_closes(cx: &mut TestAppCo
     // Contract change (the pane usually takes up about 60 of the page): the pane first opens at
     // 40% of the page, where the tabs short of room go under More; this test is about the tab row with the room the pane
     // had, so the pane is widened to it first.
-    cx.update(|w, cx| nova_scenes::pages::surfaces::widen_pane(w, cx));
+    cx.update(nova_scenes::pages::surfaces::widen_pane);
     draw(cx);
     let view = cx.update(|_, cx| nova_scenes::chat::thread(key, cx));
     let composer = view.read_with(cx, |v, _| v.composer.clone());

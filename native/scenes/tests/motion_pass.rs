@@ -216,7 +216,8 @@ fn no_hover_reveal_pops_in_one_frame() {
 
 /// Walks Add provider to its Provider step's Continue (Custom picked), the clock settled.
 fn add_provider_ready(cx: &mut VisualTestContext, clk: &mut Instant) {
-    for sel in ["provider-add"] {
+    {
+        let sel = "provider-add";
         let at = bounds(cx, sel).center();
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();

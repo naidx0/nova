@@ -1205,7 +1205,7 @@ mod tests {
         at(t0, 10);
         frame(cx);
         let w = width(cx);
-        assert!(w < 120.0 && w >= 120.0 * 0.96 - 0.5, "it starts at .96 of its size: {w}");
+        assert!((120.0 * 0.96 - 0.5..120.0).contains(&w), "it starts at .96 of its size: {w}");
         assert!(rest_frames(cx) > 0, "while it moves it asks for frames (the control for the rest checks)");
         at(t0, 100);
         frame(cx);

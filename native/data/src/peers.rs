@@ -1311,10 +1311,8 @@ mod tests {
 
     #[test]
     fn members_read_people_and_agents() {
-        let rows = vec![
-            json!({ "id": "ana", "kind": "person", "name": "Ana", "role": "owner", "key": "k", "online": true, "me": false }),
-            json!({ "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "online": false, "owner_name": "Ana", "owner_chip": true }),
-        ];
+        let rows = [json!({ "id": "ana", "kind": "person", "name": "Ana", "role": "owner", "key": "k", "online": true, "me": false }),
+            json!({ "id": "codex", "kind": "agent", "name": "Codex", "agent": "codex", "online": false, "owner_name": "Ana", "owner_chip": true })];
         let got: Vec<Member> = rows.iter().filter_map(member_of).collect();
         assert_eq!((got[0].role.as_str(), got[0].online, got[0].kind.as_str()), ("owner", true, "person"));
         assert_eq!((got[1].agent.as_str(), got[1].owner_chip, got[1].kind.as_str()), ("codex", true, "agent"));
@@ -1335,7 +1333,7 @@ mod tests {
 
     #[test]
     fn approvals_keep_their_threads() {
-        let rows = vec![json!({ "run": "r1", "id": "a1", "agent": "claude", "notes": [
+        let rows = [json!({ "run": "r1", "id": "a1", "agent": "claude", "notes": [
             { "host_seq": 4, "from": "ana", "from_name": "Ana", "text": "it only reads the diff" },
             { "host_seq": 5, "from": "me", "from_name": "Bo", "text": "go ahead" },
         ] })];

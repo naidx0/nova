@@ -22,7 +22,7 @@ use nova_kit::overlays::input::{query_line, Query};
 use nova_kit::overlays::menu::{lead, Lead};
 use nova_kit::overlays::{self, Overlay, Placement, Rect};
 use nova_kit::typeface::{label, scaled, Role};
-use nova_kit::units::{sp_1, sp_2};
+use nova_kit::units::sp_2;
 use nova_kit::{u, ActiveTheme};
 
 use nova_data::seq_shell::agents::{levels_of, nearest_level, AccessLevel};

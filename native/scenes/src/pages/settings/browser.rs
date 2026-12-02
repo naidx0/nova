@@ -1,12 +1,12 @@
 //! Tools > Browser: whether Pilots use a browser and which, after T3 Code's Browser settings
 //! (`apps/web/src/components/settings/BrowserSettings*.tsx`, MIT, T3 Tools Inc.). A sub-page of Tools, reached from Tools
 //! > Built in's Browser row (no row of its own on the Settings rail). The switch is the browser's one setting (the core's
-//! `tool_switches_*` `browser`, Main's `tools_enabled.browser`), the same one Tools > Built in and the chat's Browser card
-//! draw. The choice is the person's own running Chrome, attached with their Allow (the core's `browser_use`), or Nova's
-//! browser, where the person signs in themselves: no sign-in is copied from their Chrome. Approvals follow each run's
-//! access mode, so there is no asking choice here. T3's Open links in, floating preview, search engine and recording
-//! options have no behaviour in Nova yet; they ship with the browser work that gives them one, never as a switch that
-//! does nothing.
+//! > `tool_switches_*` `browser`, Main's `tools_enabled.browser`), the same one Tools > Built in and the chat's Browser card
+//! > draw. The choice is the person's own running Chrome, attached with their Allow (the core's `browser_use`), or Nova's
+//! > browser, where the person signs in themselves: no sign-in is copied from their Chrome. Approvals follow each run's
+//! > access mode, so there is no asking choice here. T3's Open links in, floating preview, search engine and recording
+//! > options have no behaviour in Nova yet; they ship with the browser work that gives them one, never as a switch that
+//! > does nothing.
 
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_kit::controls::{Button, ButtonKind, Toggle};
@@ -233,7 +233,7 @@ pub fn set_browser_on_in(ws: &str, on: bool, window: &mut Window, cx: &mut App) 
 /// The browser's switch, wherever it is drawn (this page, Tools > Built in): the one setting, never a copy.
 pub fn browser_switch(id: &'static str, cx: &mut App) -> AnyElement {
     let on = browser_on(cx);
-    div().debug_selector(move || id.into()).flex_none().child(Toggle::new(ElementId::Name(id.into()), on).on_change(|on, w, cx| set_browser_on(on, w, cx))).into_any_element()
+    div().debug_selector(move || id.into()).flex_none().child(Toggle::new(ElementId::Name(id.into()), on).on_change(set_browser_on)).into_any_element()
 }
 
 /// Which browser, wherever it is picked (this page, Tools > Built in): the person's own when this computer has one, and

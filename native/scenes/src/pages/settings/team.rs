@@ -1,7 +1,7 @@
 //! Team: who is in the workspace, what each is there (their role), and, only for an admin, Invite and Remove. Reads the
 //! store's `workspace_overview` (the roster the machine holds, no network); the sample draws three members.
 
-use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, ParentElement, SharedString, Styled, Window};
 use nova_data::sequence_core::members::Role;
 use nova_data::sequence_core::workspaces::member_key;
 use nova_kit::controls::{pill_host_h, pill_tag, Button, ButtonKind, TextField};

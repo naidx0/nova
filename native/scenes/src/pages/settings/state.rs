@@ -740,7 +740,7 @@ pub fn refresh_lists_later(cx: &mut App) {
         if LISTS_ASKED.load(std::sync::atomic::Ordering::Relaxed) != asked {
             return;
         }
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let Some(ui) = cx.try_global::<Ui>().is_some().then(|| cx.global_mut::<Ui>()) else { return };
             let Some(r) = ui.real.as_mut() else { return };
             r.lists = lists;

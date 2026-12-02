@@ -755,7 +755,7 @@ impl ThreadView {
                         this.close_newest_side(cx);
                     }
                 }
-                TextAreaEvent::Submit => {
+                TextAreaEvent::Submit
                     if nova_kit::overlays::open_id(cx).is_none()
                         && this.editing.is_none()
                         && !this.search_open
@@ -765,7 +765,7 @@ impl ThreadView {
                             this.composer.read(cx).menu,
                             nova_kit::controls::composer::Menu::None
                         )
-                    {
+                    => {
                         if let Some(ix) = this
                             .model
                             .items
@@ -775,7 +775,6 @@ impl ThreadView {
                             this.start_card(ix, cx);
                         }
                     }
-                }
                 _ => {}
             }),
             cx.subscribe(&composer, |this: &mut Self, _, ev: &ComposerEvent, cx| {
@@ -3101,7 +3100,7 @@ impl ThreadView {
         // A sub-thread a Pilot opened has no pick in its box; it shows the model its turns
         // run on, the thread's own, else its agent's default.
         if name.is_empty() && (self.coding || self.retired_guide) {
-            name = self.model.real.as_ref().and_then(|r| Self::run_model(r)).unwrap_or_default();
+            name = self.model.real.as_ref().and_then(Self::run_model).unwrap_or_default();
         }
         if name.is_empty() {
             return None;

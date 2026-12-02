@@ -377,7 +377,7 @@ pub(super) fn send(id: i64, text: String, composer: WeakEntity<Composer>, cx: &m
                 let first = reply.is_empty();
                 reply.push_str(d);
                 let (who, at, text) = (pilot.clone(), at.clone(), reply.clone());
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     said(id, cx, |c| {
                         let m = Msg { who: who.unwrap_or_else(crate::pages::home::ui::Who::me), at, text: text.into() };
                         match first {
@@ -392,7 +392,7 @@ pub(super) fn send(id: i64, text: String, composer: WeakEntity<Composer>, cx: &m
             }
         }
         let r = job.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.message));
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             if let Err(e) = r {
                 crate::pages::home::backend::fail(e, cx);
             }

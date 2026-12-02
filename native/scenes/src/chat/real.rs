@@ -2323,7 +2323,7 @@ impl Real {
             _ => (label, icon),
         };
         // Only a channel's name takes "#": a chat or coding thread is not one.
-        let channel = kind == Kind::Channel && th.as_ref().map_or(true, |t| crate::real::room_kind(t) == nova_shell::Kind::Channel);
+        let channel = kind == Kind::Channel && th.as_ref().is_none_or(|t| crate::real::room_kind(t) == nova_shell::Kind::Channel);
         let placeholder = room_placeholder(channel, &name, members.as_ref());
         ThreadModel {
             key: key.to_string().into(),

@@ -41,7 +41,7 @@ fn the_kit_card_and_its_row_washes_round_as_a_group_of_rows(cx: &mut TestAppCont
     let (_, group) = book();
     cx.update(nova_kit::theme::init);
     cx.update(|cx| {
-        let r = card(cx).style().corner_radii.top_left.clone();
+        let r = card(cx).style().corner_radii.top_left;
         assert_eq!(r, Some(AbsoluteLength::Pixels(u(group))), "card() rounds as a group of rows");
     });
     let host = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(200.)));

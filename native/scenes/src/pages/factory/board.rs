@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::serde_json::json;
-use nova_kit::controls::{card, empty_state, slot_out, Button, fade_listener, hover_mix, hover_state, mix, row_fade_listener, shimmer_text, spinner};
+use nova_kit::controls::{empty_state, slot_out, Button, fade_listener, hover_mix, hover_state, mix, row_fade_listener, shimmer_text};
 use nova_kit::icons::icon;
 use nova_kit::overlays::{context, context::ContextMenuExt, Lead, MenuEntry, MenuItem};
 use nova_kit::typeface::{clip_line, label, Role, INK_OVERHANG};
@@ -227,7 +227,7 @@ pub fn worker(w: &Worker, id: i64, max: f32, t: &Theme) -> Div {
     // inside the row's cap.
     let name = |words: SharedString| label(words, Role::META, t.text2).flex_none().whitespace_nowrap().text_ellipsis().debug_selector(move || format!("ticket-worker-name-{id}"));
     match w {
-        Worker::Pilot(who) => row.child(boxed(who.glyph(WORKER_ICON, t))).child(name(who.name().into())),
+        Worker::Pilot(who) => row.child(boxed(who.glyph(WORKER_ICON, t))).child(name(who.name())),
         Worker::Model(m) if super::data::provider_of(m).is_some() || nova_kit::catalog::model(m).is_some() => row.child(boxed(crate::pages::home::ui::model_glyph(m, WORKER_ICON, t))).child(name(m.clone())),
         // A role or Unassigned: the Factory's own mark, never a default glyph (B4).
         Worker::Model(m) => row.child(boxed(icon("factory", WORKER_ICON, t.text2).into_any_element())).child(name(m.clone())),
@@ -819,11 +819,10 @@ fn goal_box(window: &mut Window, cx: &mut App) -> AnyElement {
                     file_goal(text, window, cx);
                 }
             }
-            ComposerEvent::SetGoal(text) => {
-                if file_goal(text, window, cx) {
+            ComposerEvent::SetGoal(text)
+                if file_goal(text, window, cx) => {
                     c.update(cx, |c, cx| c.set_text("", cx));
                 }
-            }
             _ => {}
         });
         GoalBox { composer, _sub }

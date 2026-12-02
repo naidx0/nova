@@ -194,7 +194,7 @@ fn the_chat_toggle_and_the_tools_row_read_and_write_one_browser_switch(cx: &mut 
     let on = |api: &Api| api.tool_switches_get().unwrap().browser;
     assert!(on(&api), "a fresh store lists the browser, and says it is on");
 
-    cx.update(|cx| nova_kit::controls::text_area::bind_keys(cx));
+    cx.update(nova_kit::controls::text_area::bind_keys);
     let card = nova_scenes::chat::data::Item::Card { kind: "setting".into(), data: Arc::new(serde_json::json!({ "title": "Quick settings", "items": [{ "key": "browser" }] })) };
     let (_chat, vcx) = cx.add_window_view(|_, cx| nova_scenes::chat::ThreadView::new(nova_scenes::chat::data::dm("Pilot", vec![card]), cx));
     vcx.run_until_parked();

@@ -16,7 +16,7 @@ fn a_due_automation_runs_on_a_fake_cli_once_the_services_start() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&paths.store).unwrap();
     // A one-off automation is due once its time has passed, and only if that time is after it was made.
-    let store = nova_data::sequence_core::Store::open(&paths.store.join("sequence.db")).unwrap();
+    let store = nova_data::sequence_core::Store::open(paths.store.join("sequence.db")).unwrap();
     let mut item = ControlItem {
         id: "digest".into(),
         kind: "automation".into(),

@@ -55,7 +55,7 @@ fn body_of(strokes: &[Vec<P>]) -> body::Body {
 #[test]
 fn a_shaky_circle_becomes_a_smooth_centred_body_with_eyes() {
     let circle = shaky(&loop_of(48.0, 52.0, 90, |_| (30.0, 30.0)), 2.5);
-    let b = body_of(&[circle.clone()]);
+    let b = body_of(std::slice::from_ref(&circle));
     assert!(
         b.id.starts_with(sketch::ID_PREFIX),
         "never a gallery id: {}",
@@ -93,7 +93,7 @@ fn a_shaky_circle_becomes_a_smooth_centred_body_with_eyes() {
     );
     // The same drawing makes the same definition.
     assert_eq!(
-        sketch::definition(&[circle.clone()], "Drawn"),
+        sketch::definition(std::slice::from_ref(&circle), "Drawn"),
         sketch::definition(&[circle], "Drawn")
     );
 }

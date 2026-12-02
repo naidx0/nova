@@ -244,7 +244,7 @@ fn dialog(window: &mut Window, cx: &mut App) -> Div {
                 let go = Button::setting(ElementId::Name(format!("{sel}-go").into()), "Preview", ButtonKind::Secondary).on_click(move |_, _, cx| pick(id.clone(), cx));
                 list = list.child(row(ElementId::Name(sel.clone().into()), e.name).flush().sub(e.note).right(div().debug_selector(move || format!("{sel}-pick")).flex_none().child(go)).last(i + 1 == n));
             }
-            (list, vec![md::foot_button("plugin-add-cancel", "Cancel", ButtonKind::Text, |w, cx| overlays::close(w, cx))])
+            (list, vec![md::foot_button("plugin-add-cancel", "Cancel", ButtonKind::Text, overlays::close)])
         }
         Some(p) => {
             let fields = add(cx).secrets.clone();

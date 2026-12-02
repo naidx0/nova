@@ -82,7 +82,7 @@ pub fn ask(words: String, window: &mut Window, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         if let Ok(r) = rx.recv().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 if cx.has_global::<super::state::Ui>() {
                     let s = cx.global_mut::<super::state::Ui>();
                     if s.described.ask == n && s.editing == Some(EDITING) {

@@ -405,7 +405,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     let given = |key: &str, cx: &App| crate::pages::foundations::sidebar_menu::icon_of(key, cx);
     let (own, sample_own) = (real.as_ref().and_then(|(_, _, id, _)| given(&crate::real::thread_key(*id), cx)), given(thread, cx));
     let title = match &real {
-        Some((c, name, id, tile)) => HeaderTitle::Session { icon: own.unwrap_or_else(|| nova_data::api(cx).map_or("laptop", |api| crate::computers::of_thread(&api, *id))), name: name.clone(), sub: (!c.is_empty()).then(|| c.clone().into()), within, tile: tile.clone().filter(|_| own.is_none()) },
+        Some((c, name, id, tile)) => HeaderTitle::Session { icon: own.unwrap_or_else(|| nova_data::api(cx).map_or("laptop", |api| crate::computers::of_thread(&api, *id))), name: name.clone(), sub: (!c.is_empty()).then(|| c.clone()), within, tile: tile.clone().filter(|_| own.is_none()) },
         None if thread == channel => HeaderTitle::Channel(channel.to_string().into()),
         None => sample_title(channel, thread, sample_own, within),
     };

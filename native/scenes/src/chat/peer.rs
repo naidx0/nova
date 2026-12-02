@@ -16,7 +16,7 @@ use nova_kit::controls::text_area::{AreaStyle, TextArea, TextAreaEvent};
 use nova_kit::controls::{fade_listener, ButtonKind, hover_mix, hover_state, Button, Composer, ComposerConfig, ComposerEvent, TextField};
 use nova_kit::overlays::{self, Align, AnchorSlot, Lead, MenuEntry, MenuItem, Placement, Side};
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{CHAT_COLUMN, sp_1, sp_2, sp_4, sp_6, sp_7, sp_8};
+use nova_kit::units::{CHAT_COLUMN, sp_1, sp_2, sp_4, sp_6, sp_8};
 use nova_kit::{u, ActiveTheme};
 use serde_json::{json, Value};
 

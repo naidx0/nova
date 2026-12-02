@@ -73,7 +73,7 @@ fn choose(cx: &mut App) {
         let Some(path) = paths.into_iter().next() else { return };
         let keep = people::picture_path();
         let made = cx.background_executor().spawn(async move { people::make_picture(&path, keep.as_deref()) }).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let said = match made {
                 Ok(img) => {
                     people::show_picture(&img);

@@ -105,7 +105,7 @@ fn the_app_opens_the_tauri_apps_store() {
     // A gate or QA run marks itself a fake-CLI run (SEQUENCE_FAKE_AGENT, fake CLIs on PATH): the person's store is then
     // refused, never opened.
     if let Some(why) = sequence_core::fakeguard::env_signal() {
-        let e = Paths::app().err().expect("a fake-CLI run never opens the person's store");
+        let e = Paths::app().expect_err("a fake-CLI run never opens the person's store");
         assert!(e.starts_with("Refusing to start") && e.contains(&why) && e.contains(&store.display().to_string()), "{e}");
         return;
     }
@@ -135,7 +135,7 @@ fn a_saved_providers_proxy_switch_is_ignored_and_nothing_listens() {
     let port = free.local_addr().unwrap().port();
     drop(free);
     {
-        let store = sequence_core::Store::open(&paths.store.join("sequence.db")).unwrap();
+        let store = sequence_core::Store::open(paths.store.join("sequence.db")).unwrap();
         store
             .set_kv("providers.proxy", &format!("{{\"claude\": {{\"on\": true, \"port\": {port}}}}}"))
             .unwrap();
@@ -150,9 +150,8 @@ fn a_saved_providers_proxy_switch_is_ignored_and_nothing_listens() {
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    assert_eq!(
+    assert!(
         booted.api.store.lock().unwrap().kv("providers.proxy").unwrap().is_some(),
-        true,
         "the saved value is left alone"
     );
 }

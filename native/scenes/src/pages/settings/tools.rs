@@ -309,7 +309,7 @@ fn builtin_card(cx: &mut App) -> Option<Div> {
 
 // A sub-row starts under the row's text.
 const SUB_X: f32 = super::ui::LIST_TITLE_X;
-fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, cx: &mut App) -> Div {
+fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, _window: &mut Window, cx: &mut App) -> Div {
     let col = tools_head(cx).children(read_only_notice(&tools, cx)).child(super::ui::lead(bar));
     // The Built-in chip keeps its card alone on screen, as the sample's does.
     if filter == 3 {
@@ -941,7 +941,7 @@ const CALENDAR: (&str, &str, &str) = ("Google Calendar", "Pilots read and add ca
 fn boxed(field: Entity<TextField>, cx: &App) -> Div {
     let t = cx.theme();
     // min_w_0: at a narrow column the field gives way, so the Save pill beside it stays inside the card (ui-w24).
-    nova_kit::controls::field_well(&t).flex_1().min_w_0().overflow_hidden().h(u(32.)).px(u(10.)).child(field)
+    nova_kit::controls::field_well(t).flex_1().min_w_0().overflow_hidden().h(u(32.)).px(u(10.)).child(field)
 }
 
 /// A line under a row's text (the token field, the client form).
@@ -1104,7 +1104,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     if ADD_STAGE.with(|b| b.replace(false)) {
         window.defer(cx, |w, cx| super::mcp_add::open(nova_data::api(cx), w, cx));
     }
-    let t = cx.theme().clone();
+    let _t = cx.theme().clone();
     let (filter, attached) = (if BUILT_IN_STAGE.with(|b| b.get()) { 3 } else { ui(cx).tool_filter }, ui(cx).attached.clone());
     // The Built-in chip draws on the person's data only while the core serves its two switches
     // (`tool_switches_get`); the sample always keeps the spec'd look.

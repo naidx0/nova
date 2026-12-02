@@ -495,7 +495,7 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
         let sel = format!("rule-grants:{said}");
         let remove_sel = format!("rule-remove-{i}");
         let (a, r) = (api.clone(), rule.clone());
-        let remove = Button::icon_only(ElementId::Name(format!("rule-x-{i}").into()), "x").on_click(move |_, w, cx| {
+        let remove = Button::icon_only(ElementId::Name(format!("rule-x-{i}").into()), "x").on_click(move |_, w, _cx| {
             match &a {
                 Some(a) => {
                     let _ = a.remove_rule(r.clone());

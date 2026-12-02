@@ -161,20 +161,14 @@ fn draft(form: &Form, cx: &App) -> Draft {
     Draft {
         name: text(&form.name, cx),
         kind,
-        command: (kind == Kind::Stdio)
-            .then(|| text(&form.command, cx))
-            .unwrap_or_default(),
-        args: (kind == Kind::Stdio)
-            .then(|| {
+        command: if kind == Kind::Stdio { text(&form.command, cx) } else { Default::default() },
+        args: if kind == Kind::Stdio { {
                 text(&form.args, cx)
                     .split_whitespace()
                     .map(str::to_string)
                     .collect()
-            })
-            .unwrap_or_default(),
-        url: (kind == Kind::Http)
-            .then(|| text(&form.url, cx))
-            .unwrap_or_default(),
+            } } else { Default::default() },
+        url: if kind == Kind::Http { text(&form.url, cx) } else { Default::default() },
     }
 }
 
@@ -381,7 +375,7 @@ pub fn open(api: Option<Arc<Api>>, window: &mut Window, cx: &mut App) {
         drop(form_read);
         let mut acts = Vec::new();
         if step == 0 {
-            acts.push(md::foot_button("mcp-add-cancel", "Cancel", ButtonKind::Quiet, |w, cx| overlays::close(w, cx)));
+            acts.push(md::foot_button("mcp-add-cancel", "Cancel", ButtonKind::Quiet, overlays::close));
         } else {
             let f = f.clone();
             acts.push(md::foot_button("mcp-add-back", "Back", ButtonKind::Quiet, move |w, cx| go(&f, step - 1, w, cx)));

@@ -11,7 +11,7 @@ use gpui::{
 use nova_kit::controls::{card, card_header, fade_listener, hover_mix, hover_state, mix, popover, Button, ButtonKind, Segmented, Toggle};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{radius, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::units::{sp_5, sp_6, sp_7, sp_8};
 use nova_kit::{u, ActiveTheme};
 use nova_shell::HeaderTitle;
 
@@ -140,7 +140,7 @@ fn schedule_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, 
         .child(form_row("Time zone", None, tz, true, cx))
 }
 
-fn webhook_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, cx: &mut App) -> Div {
+fn webhook_card(store: &Entity<Store>, kind: TriggerKind, _window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let (url, secret, filter, last, copied) = {
         let s = store.read(cx);

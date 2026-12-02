@@ -4,7 +4,6 @@
 //! counts it); a side thread that already exists (a `/btw` answer, a handoff's talk) opens the same way.
 
 use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
-use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
 use nova_kit::icons::Mark;

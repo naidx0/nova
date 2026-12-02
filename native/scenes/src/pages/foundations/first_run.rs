@@ -219,7 +219,7 @@ impl Run {
     /// The step before the one on screen.
     pub fn previous(&self) -> Option<Step> {
         let at = self.at?;
-        Step::ALL.into_iter().filter(|s| *s < at).last()
+        Step::ALL.into_iter().filter(|s| *s < at).next_back()
     }
 
     /// Back: the step before, with every answer kept.

@@ -115,7 +115,7 @@ pub fn page(channel: &str, st: &Entity<PaneState>, window: &mut Window, cx: &mut
         .child(div().ml(u(10.)).child(Button::secondary("canvas-share", "Share").icon(super::tokens::glyph::LINK)))
         .into_any_element();
     Page {
-        title: HeaderTitle::Breadcrumb(nova_kit::typeface::channel_name(&channel).into(), "Launch brief".into()),
+        title: HeaderTitle::Breadcrumb(nova_kit::typeface::channel_name(channel).into(), "Launch brief".into()),
         right: Some(right),
         body: body(st, window, cx).into_any_element(),
     }

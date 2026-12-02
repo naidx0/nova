@@ -51,7 +51,7 @@ pub const MONO12: Role = Role::MONO_META;
 /// text-2 at 16, path 14 text-1 at 37; the right slot ends 12 from the pane edge.
 pub fn sub_toolbar(glyph: &'static str, path: impl Into<SharedString>, right: Option<AnyElement>, cx: &App) -> Div {
     let t = cx.theme();
-    let s = SurfaceTokens::for_theme(&t);
+    let s = SurfaceTokens::for_theme(t);
     div()
         .flex_none()
         .relative()

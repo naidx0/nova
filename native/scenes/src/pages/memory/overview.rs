@@ -504,7 +504,7 @@ fn personal_access(s: &Stored, access: &[AccessRow]) -> (usize, usize, usize) {
 /// (meaning search turns on in Settings > Developer), and the dream's last run (its notes open under it).
 fn setup(s: &Stored, access: &[AccessRow], sources: &[SharedString], vectors: bool, cx: &mut App) -> Vec<Div> {
     let (n, reads, writes) = personal_access(s, access);
-    let change = text_button("memory-access-change", "Change", |w, cx| open_access(w, cx));
+    let change = text_button("memory-access-change", "Change", open_access);
     let manage = text_button("memory-sources-manage", "Manage", |w, cx| crate::pages::settings::navigate(nova_shell::Route::SettingsPage("tools".into()), w, cx));
     let search = if vectors { "Keyword and meaning search" } else { "Keyword search" };
     let turn_on = (!vectors).then(|| text_button("memory-search-on", "Turn on meaning search", |w, cx| crate::pages::settings::navigate(nova_shell::Route::SettingsPage("developer".into()), w, cx)));
@@ -820,7 +820,7 @@ fn request_sheet(r: &Request, cx: &mut App) -> AnyElement {
 
 /// Opens the access sheet over the page.
 pub fn open_access(window: &mut Window, cx: &mut App) {
-    let sheet = Overlay::sheet(ACCESS, ITEM_TOP, ACCESS_W, |window, cx| access_sheet(window, cx));
+    let sheet = Overlay::sheet(ACCESS, ITEM_TOP, ACCESS_W, access_sheet);
     overlays::open(sheet, window, cx);
 }
 

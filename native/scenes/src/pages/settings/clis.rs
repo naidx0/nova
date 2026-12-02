@@ -721,7 +721,7 @@ fn install_with_api(cli: &Cli, api: Option<std::sync::Arc<Api>>) -> Result<(), S
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        Install::Page { url } => return Err(format!("Install {} from {}.", cli.name, url)),
+        Install::Page { url } => Err(format!("Install {} from {}.", cli.name, url)),
         Install::Command { argv: spec_argv, method } => {
             let fake = nova_data::testing::fake_installer().map(|p| vec![p.to_string_lossy().into_owned()]);
             let argv = fake.as_ref().unwrap_or(spec_argv);
@@ -933,7 +933,7 @@ pub fn refresh_one(kind: &str, cx: &mut App) {
                     .clone()
                     .map(|l| l.strip_suffix(" plan").unwrap_or(&l).to_string())
             });
-            let (env, _, cwd) = env_for(&live, &kind1);
+            let (env, _, cwd) = env_for(live, &kind1);
             Some(Cli {
                 kind: d.kind,
                 name: d.name.into(),

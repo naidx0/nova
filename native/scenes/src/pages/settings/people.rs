@@ -14,7 +14,7 @@ use nova_kit::{u, ActiveTheme};
 use nova_kit::units::{sp_4, sp_5, sp_6, sp_7, sp_8};
 use nova_shell::Route;
 
-use super::ui::{brand, line, row, open_section, status_dot};
+use super::ui::{brand, row, open_section, status_dot};
 use super::navigate;
 
 /// The page's kept state: what it last read, the code it just made, the field for a friend's code.
@@ -496,7 +496,7 @@ pub fn message(key: &str, name: &str, window: &mut Window, cx: &mut App) {
         Some(peers::start_chat(&api, &p, key, name))
     });
     match chat {
-        Some(Ok(id)) => {
+        Some(Ok(_id)) => {
             forget(cx);
             // The chat lives with the person: their People row opens it and lights.
             navigate(Route::Dm(crate::real::person_key(key).into()), window, cx)
@@ -699,9 +699,18 @@ fn join_sheet(p: Option<Peers>, window: &mut Window, cx: &mut App) {
             }
             let github = code.starts_with('@');
             let done: Result<(), String> = match &p {
-                Some(p) if github => Ok(find_github(p.clone(), code, w, cx)),
-                Some(p) => Ok(join(p.clone(), code, false, w, cx)),
-                None if github && nova_data::api(cx).is_none() => Ok(sample_github(&code, w, cx)),
+                Some(p) if github => {
+                    find_github(p.clone(), code, w, cx);
+                    Ok(())
+                },
+                Some(p) => {
+                    join(p.clone(), code, false, w, cx);
+                    Ok(())
+                },
+                None if github && nova_data::api(cx).is_none() => {
+                    sample_github(&code, w, cx);
+                    Ok(())
+                },
                 None => Err("Accept the peer chats notice first.".into()),
             };
             match done {

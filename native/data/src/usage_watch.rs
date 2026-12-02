@@ -58,7 +58,7 @@ pub fn run(db: &Path, roots: &[LogRoot], stop: mpsc::Receiver<()>, mut ingested:
             break;
         }
     }
-    let _ = seq_usage::watch::tail(&u, roots, stop, |n| ingested(n));
+    let _ = seq_usage::watch::tail(&u, roots, stop, ingested);
 }
 
 /// How often Antigravity's stores are looked at again (a store that did not change is not opened).

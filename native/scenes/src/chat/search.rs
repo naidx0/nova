@@ -13,7 +13,7 @@ use nova_kit::controls::{
 };
 use nova_kit::icons::{icon, Mark};
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{HEADER_H, SIDEBAR_W, radius, sp_3, sp_4};
+use nova_kit::units::{HEADER_H, radius, sp_3, sp_4};
 use nova_kit::{shortcut, u, ActiveTheme, Theme};
 use nova_shell::Route;
 

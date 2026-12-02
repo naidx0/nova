@@ -220,12 +220,12 @@ fn item(it: Item, word: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let h = if it.press.is_some() { hover_mix(&hover, window, cx) } else { 0.0 };
     let ink = mix(it.ink, t.text1, h);
     let Lead::Icon(name) = it.lead;
-    let lead = div().debug_selector(move || format!("{sel}-icon").into()).flex_none().child(icon(name, ICON, ink));
+    let lead = div().debug_selector(move || format!("{sel}-icon")).flex_none().child(icon(name, ICON, ink));
     // The full name on hover, always; an item at its icon alone needs it most.
     let tip = it.tip.clone().unwrap_or_else(|| it.word.clone());
     let words = word.then(|| {
         label(it.word.clone(), WORD, ink)
-            .debug_selector(move || format!("{sel}-word").into())
+            .debug_selector(move || format!("{sel}-word"))
             .flex_none()
             .whitespace_nowrap()
             .ml(u(ICON_GAP))
@@ -258,12 +258,12 @@ fn item(it: Item, word: bool, window: &mut Window, cx: &mut App) -> AnyElement {
                     press(r, w, cx)
                 }
             })
-            .child(div().debug_selector(move || format!("{sel}-chevron").into()).flex_none().ml(u(CHEVRON_GAP)).child(icon("chevron-down", CHEVRON, t.text3)))
+            .child(div().debug_selector(move || format!("{sel}-chevron")).flex_none().ml(u(CHEVRON_GAP)).child(icon("chevron-down", CHEVRON, t.text3)))
             .child(slot.probe());
     } else if let Some(fade) = it.room {
         d = d.child(
             div()
-                .debug_selector(move || format!("{sel}-room").into())
+                .debug_selector(move || format!("{sel}-room"))
                 .flex_none()
                 .ml(u(CHEVRON_GAP))
                 .size(u(CHEVRON))

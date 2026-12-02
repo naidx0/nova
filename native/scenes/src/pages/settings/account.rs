@@ -11,7 +11,7 @@ use nova_kit::units::{sp_1, sp_3, sp_5, sp_7, sp_16, SETTING_CONTROL_W};
 
 use super::data;
 use super::state::{ui, update};
-use super::ui::{brand, column, gap, glyph, meta, row, open_section};
+use super::ui::{brand, column, gap, meta, row, open_section};
 use super::go;
 
 /// A rounded-square workspace tile with initials (602, 604). A near-black fill carries the avatar
@@ -513,7 +513,7 @@ fn acct_read(cx: &mut App) {
     }));
     cx.spawn(async move |cx| {
         if let Ok((st, from)) = rx.recv().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let a = cx.default_global::<Acct>();
                 match st {
                     Ok(s) => {
@@ -552,7 +552,7 @@ fn acct_write(busy: &'static str, work: impl FnOnce(std::sync::Arc<nova_data::Ap
     }));
     cx.spawn(async move |cx| {
         if let Ok(r) = rx.recv().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let a = cx.default_global::<Acct>();
                 a.busy = None;
                 match r {
@@ -1048,7 +1048,7 @@ fn import_all_button(arg: &str, cx: &mut App) -> Div {
 /// Import's cards: what it found and brought in (headed with its button on General, plain under the Import page's
 /// head), the agents' histories, and a file's drop zone.
 fn import_cards_in(arg: &str, more: Option<AnyElement>, headed: bool, window: &mut Window, cx: &mut App) -> Vec<Div> {
-    let t = cx.theme().clone();
+    let _t = cx.theme().clone();
     let sources = import_sources_now(arg, cx);
     let line = ui(cx).import_line.clone();
     // Once it worked, the rows below say what came in; no line says it too (minimal friction).
@@ -1206,7 +1206,7 @@ fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
     let Some(ws) = ws else { return nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Make a workspace first".to_string()), cx) };
     // Personal is never shared (the core refuses it): say so, and offer what brings a person in, Add friend.
     if api.store.lock().ok().and_then(|s| s.workspace(&ws).ok().flatten()).is_some_and(|w| w.personal) {
-        let toast = nova_kit::overlays::Toast::info(PERSONAL_INVITE).action(super::people::ADD_FRIEND, Some("plus"), |w, cx| super::people::add_friend(w, cx));
+        let toast = nova_kit::overlays::Toast::info(PERSONAL_INVITE).action(super::people::ADD_FRIEND, Some("plus"), super::people::add_friend);
         return nova_kit::overlays::toast(toast, cx);
     }
     match api.workspace_link_create(ws, "me".into(), Some(1), None) {

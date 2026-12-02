@@ -215,7 +215,7 @@ impl HomeState {
             "merge" => "Merged",
             "send" => "Sent",
             "review" => return Some(Route::Factory),
-            "open" => return Some(Route::Dm(self.waiting[i].pilot.name().into())),
+            "open" => return Some(Route::Dm(self.waiting[i].pilot.name())),
             _ => return None,
         };
         let w = self.waiting.remove(i);

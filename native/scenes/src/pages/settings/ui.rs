@@ -6,8 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    canvas, Bounds, Corners, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use nova_kit::controls::{card, fade_listener, hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, Toggle};
 use nova_kit::overlays::{self, AnchorSlot};
@@ -244,8 +243,6 @@ pub fn subtitle(e: impl IntoElement) -> Div {
     gap(8., e).debug_selector(|| "settings-subtitle".into())
 }
 
-/// The radii of a row's fill on its card (#956): the kit's, shared by every card.
-pub use nova_kit::controls::fill_corners;
 
 /// A section head's height: the 28 px control row when it carries a right slot, else the 15/600 line in a 20 box.
 pub const SECTION_HEAD_H: f32 = 20.0;

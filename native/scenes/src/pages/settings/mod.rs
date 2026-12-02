@@ -1919,9 +1919,10 @@ mod tests {
         assert!(titled * 2 > nav_pages().len() && steps > titled && stacked > 0, "the check saw titled pages ({titled}), their steps ({steps}) and pages with tabs or a bar ({stacked})");
     }
 
-    /// #956 item 1: a row's hover or tint is painted with `ui::fill_corners`, which rounds the corners the row shares
-    /// with its section card. On every nav page, every named full-width shape on a section card that touches its top or
-    /// bottom edge (its first and last rows) stays inside the card's rounded shape; a row between them stays square.
+    /// #956 item 1: a row's hover or tint is painted with the kit's `fill_corners`, which rounds the corners the row
+    /// shares with its section card. On every nav page, every named full-width shape on a section card that touches
+    /// its top or bottom edge (its first and last rows) stays inside the card's rounded shape; a row between them stays
+    /// square.
     #[gpui::test]
     fn a_first_or_last_rows_wash_stays_inside_its_cards_rounded_corners(cx: &mut gpui::TestAppContext) {
         use gpui::{Bounds, Corners, Pixels};
@@ -1941,7 +1942,7 @@ mod tests {
                 for (name, row) in drawn.iter().filter(|d| !d.0.starts_with("section-card-") && near(d.1.left(), card.left()) && near(d.1.right(), card.right()) && d.1.top() > card.top() - gpui::px(0.5) && d.1.bottom() < card.bottom() + gpui::px(0.5)) {
                     let (top, bottom) = (near(row.top(), card.top()), near(row.bottom(), card.bottom()));
                     let inside = row.top() > card.top() + r && row.bottom() < card.bottom() - r;
-                    let c = ui::fill_corners(*row, *card);
+                    let c = nova_kit::controls::fill_corners(*row, *card);
                     if top || bottom {
                         assert!(pokes(*row, Corners::default(), *card), "{slug} {name}: the check flags a square fill here");
                         assert!(!pokes(*row, c, *card), "{slug} {name}: its wash {c:?} runs past the card's rounded corner");

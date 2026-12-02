@@ -380,7 +380,7 @@ fn the_box_under_the_offer_takes_one_press(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("import-offer").is_some(), "the offer is over the box");
     let view = cx.update(|_, cx| nova_scenes::chat::thread("new", cx));
     let sel: &'static str = Box::leak(format!("composer-{}-box", cx.update(|_, cx| view.read(cx).model.key.clone())).into_boxed_str());
-    let mut press_and_type = |cx: &mut VisualTestContext, words: &str| {
+    let press_and_type = |cx: &mut VisualTestContext, words: &str| {
         let composer = cx.update(|_, cx| view.read(cx).composer.clone());
         composer.update(cx, |c, cx| c.set_text("", cx));
         cx.update(|w, cx| w.blur(cx));

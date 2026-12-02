@@ -98,7 +98,7 @@ fn local_state(kind: &'static str, cx: &mut App) -> Option<LocalModels> {
 }
 
 pub(super) fn local_models_card(cx: &mut App) -> Div {
-    let chip = glyph("cpu", "laptop");
+    let _chip = glyph("cpu", "laptop");
     let mut card = open_section("Local models", None, cx);
     // The fold slot is kept only while a row has models to unfold: an empty one left Scan a wider gap than any other
     // control on the card's 16 row padding.

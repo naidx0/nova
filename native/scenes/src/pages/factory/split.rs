@@ -130,7 +130,7 @@ pub fn start(view: &Entity<ThreadView>, cx: &mut App) {
     let view = view.downgrade();
     cx.spawn(async move |cx| {
         let r = job.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.message));
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let Some(view) = view.upgrade() else { return };
             match r {
                 Ok(p) => {

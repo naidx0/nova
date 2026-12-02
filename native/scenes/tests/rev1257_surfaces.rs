@@ -34,7 +34,7 @@ fn deadline(secs: u64, why: &'static str) -> impl Drop {
 }
 
 fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(size(px(WINDOW_W), px(WINDOW_H)));
     vcx.run_until_parked();
@@ -300,7 +300,7 @@ fn the_pane_header_never_overlaps_at_any_width_on_either_chrome(cx: &mut TestApp
     // ui-r3 #13 follow-up: two windows sharing one header measure redrew each other and this sweep never parked. It
     // runs in about a second; a loop fails here in 15 s (room for gate load), not at nextest's five minutes.
     let _deadline = deadline(15, "the two windows' pane headers redraw without end (a header measure shared between windows?)");
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     for chrome in [Chrome::Mac, Chrome::Win] {
         let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(scene_route("changes"), chrome));
         for w in [720.0, 840.0, 960.0, 1100.0, 1404.0] {

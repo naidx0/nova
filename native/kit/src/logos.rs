@@ -176,7 +176,7 @@ mod tests {
         // colour can draw, it is the theme's sky: the signal on dark, halfway to light's deep sky on light.
         let (l, d) = (Theme::light(), Theme::dark());
         assert_eq!(tint(Mode::Dark), d.signal, "dark: the sky");
-        let half = |shift: u32| (((SKY >> shift) & 0xff) + ((SKY_DEEP >> shift) & 0xff)) / 2 << shift;
+        let half = |shift: u32| ((((SKY >> shift) & 0xff) + ((SKY_DEEP >> shift) & 0xff)) / 2) << shift;
         assert_eq!(TINT_LIGHT, half(16) | half(8) | half(0), "light: halfway from the sky to the deep sky");
         assert_eq!((gpui::Hsla::from(gpui::rgb(SKY)), gpui::Hsla::from(gpui::rgb(SKY_DEEP))), (l.signal, l.primary), "the two are the theme's own tokens");
         assert_ne!(tint(Mode::Light), tint(Mode::Dark));
@@ -266,7 +266,7 @@ mod tests {
                 assert_eq!(size.width.0 as u32, side, "{k}");
                 let (w, h) = (size.width.0 as u32, size.height.0 as u32);
                 let mut inked = std::collections::BTreeSet::new();
-                for (i, p) in px.chunks_exact(4).enumerate() {
+                for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
                     let [red, green, blue] = f.at(i as u32 % w, i as u32 / w, w, h);
                     assert_eq!((p[2], p[1], p[0]), (red, green, blue), "{k}: BGRA holds the gradient at pixel {i}");
                     if p[3] == 255 {

@@ -110,7 +110,7 @@ impl Reacts for ThreadView {
             && self.model
             .real
             .as_ref()
-            .map_or(true, |r| r.parent.is_none())
+            .is_none_or(|r| r.parent.is_none())
             && !self.model.key.starts_with(super::thread_panel::KEY)
     }
 }

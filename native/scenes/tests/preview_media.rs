@@ -8,7 +8,7 @@ use nova_scenes::Nova;
 use nova_shell::Chrome;
 
 fn open<'a>(cx: &'a mut TestAppContext, key: &str) -> &'a mut VisualTestContext {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let route = scene_route(key);
     let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(size(px(WINDOW_W), px(WINDOW_H)));

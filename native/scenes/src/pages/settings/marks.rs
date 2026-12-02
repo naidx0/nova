@@ -106,7 +106,7 @@ impl MarkEditor {
 /// in a control-tall circle; the chosen one is ringed in its own colour two pixels wide with a clear gap, and the
 /// pointer shows the ring in the control border. Whole pixels throughout.
 pub fn colour_dot(sel: String, ink: Hsla, on: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
-    use gpui::{div, prelude::FluentBuilder, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled};
+    use gpui::{div, prelude::FluentBuilder, InteractiveElement, ParentElement, Styled};
     let t = cx.theme();
     let (hover, sel2) = (t.border_control, sel.clone());
     div()

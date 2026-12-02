@@ -2395,7 +2395,7 @@ pub fn new_thread_body(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let t = cx.theme().clone();
+    let _t = cx.theme().clone();
     // People can interpret things, and the interface keeps friction minimal: nothing under New's box says what a
     // kind is for.
     let block = start_block(v, view, ("new-start", "new-composer"), None, window, cx);

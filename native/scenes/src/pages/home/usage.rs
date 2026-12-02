@@ -279,7 +279,7 @@ fn real_token_bars(range: Range, cx: &mut App) -> Vec<TokenBar> {
         });
         cx.spawn(async move |cx| {
             let bars = task.await;
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 cx.default_global::<TokenCache>().read = Some((key, bars));
                 cx.refresh_windows();
             });

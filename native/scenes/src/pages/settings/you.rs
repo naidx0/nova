@@ -13,7 +13,7 @@ use nova_kit::units::{sp_2};
 
 use super::data::{SHORTCUTS, VOICES};
 use super::state::{persist, stored, ui, update, Ui};
-use super::ui::{app_setting, app_switch, column, gap, glyph, keys, line, meta, open_section, tile};
+use super::ui::{app_setting, app_switch, column, gap, keys, line, meta, open_section, tile};
 use crate::pages::home::platform::{caps, this_device_lower};
 
 /// The Replies card's icon: the kit's reply glyph (corner-up-left), not the chat bubble (T17).
@@ -325,7 +325,7 @@ pub fn shortcuts(posed: bool, window: &mut Window, cx: &mut App) -> Div {
                         update(w, cx, |s| s.shortcuts.start(i));
                     })
                     .child({
-                        let word = super::data::shortcut_word(*name);
+                        let word = super::data::shortcut_word(name);
                         label(word, Role::BODY, t.text1).debug_selector(move || format!("shortcut-{i}-says:{word}"))
                     })
                     .child(right),

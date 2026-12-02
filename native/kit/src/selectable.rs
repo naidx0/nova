@@ -421,7 +421,7 @@ mod tests {
     }
 
     impl Render for Page {
-        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
             self.renders.set(self.renders.get() + 1);
             let quoted = self.quoted.clone();
             div()

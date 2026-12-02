@@ -632,7 +632,7 @@ fn choose_folder(cx: &mut App) {
         let Ok(Ok(Some(paths))) = rx.await else { return };
         let Some(p) = paths.into_iter().next() else { return };
         let p = p.to_string_lossy().into_owned();
-        let _ = cx.update(|cx| change(cx, move |run, _| run.folder = Some(p)));
+        cx.update(|cx| change(cx, move |run, _| run.folder = Some(p)));
     })
     .detach();
 }

@@ -106,7 +106,7 @@ pub fn ask(question: &str, window: &mut Window, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         if let Ok(r) = rx.recv().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 if let Some(c) = cx
                     .default_global::<FactoryState>()
                     .ask

@@ -729,7 +729,7 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
         .items_center()
         .gap(u(sp_4))
         .child(label(PILOTS_DECIDE, Role::META, meta_ink(&t)))
-        .child(div().debug_selector(|| "home-autonomy".into()).child(nova_kit::controls::Toggle::new("home-autonomy", autonomy).on_change(|on, w, cx| super::set_autonomy(on, w, cx))));
+        .child(div().debug_selector(|| "home-autonomy".into()).child(nova_kit::controls::Toggle::new("home-autonomy", autonomy).on_change(super::set_autonomy)));
     let right = div().flex().items_center().gap(u(sp_5)).child(switch).child(page).into_any_element();
     let focus = window.use_keyed_state("home-deck-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let keys = {

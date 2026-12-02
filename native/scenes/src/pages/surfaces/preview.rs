@@ -10,7 +10,7 @@ use gpui::{
 use nova_kit::controls::{Button, Segmented};
 use nova_kit::icons::icon;
 use nova_kit::typeface::label;
-use nova_kit::units::{sp_12, sp_2, sp_3, sp_4, sp_5, sp_6};
+use nova_kit::units::{sp_2, sp_3, sp_4, sp_5, sp_6};
 use nova_kit::{u, ActiveTheme, Theme};
 
 use super::data::thousands;
@@ -365,7 +365,7 @@ pub fn go_to(st: &Entity<PaneState>, typed: &str, cx: &mut App) -> bool {
     let Some(address) = typed_address(typed) else { return false };
     let Some(Page::App(base)) = st.read(cx).real.as_ref().and_then(|r| r.page.clone()) else { return false };
     st.update(cx, |s, cx| {
-        s.typed_url = (address != base).then(|| (base, address));
+        s.typed_url = (address != base).then_some((base, address));
         cx.notify();
     });
     true

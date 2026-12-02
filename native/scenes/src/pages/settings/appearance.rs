@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use gpui::{div, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window};
+use gpui::{div, App, Div, ElementId, InteractiveElement, ParentElement, Styled, Window};
 use nova_kit::controls::{Segmented, Toggle};
 use nova_kit::{u, ActiveTheme};
 
@@ -238,13 +238,12 @@ fn diffs(window: &mut Window, cx: &mut App) -> Div {
         save(with_diff(|d| d.compact = i == 1));
         w.refresh();
     });
-    let card = open_section("Diffs", None, cx)
+    open_section("Diffs", None, cx)
         .debug_selector(|| "diffs".into())
         .child(div().pb(u(nova_kit::units::sp_4)).child(diff_tiles(st.split, window, cx)))
         .child(line("diff-wrap", "Wrap long lines", wrap, false).flush())
         .child(line("diff-words", "Mark changed words", words, false).flush())
-        .child(line("diff-line-height-row", "Line height", height, true).flush());
-    card
+        .child(line("diff-line-height-row", "Line height", height, true).flush())
 }
 
 /// The saved diff choice with one part changed.

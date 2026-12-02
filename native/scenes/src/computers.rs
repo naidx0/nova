@@ -247,10 +247,10 @@ pub fn edit(c: &Computer, anchor: Rect, window: &mut Window, cx: &mut App) {
                 overlays::close(w, cx);
             }
         });
-        f.on_cancel(|w, cx| overlays::close(w, cx));
+        f.on_cancel(overlays::close);
     });
     cx.set_global(Editing { computer: c.clone(), field: field.clone() });
-    overlays::open(Overlay::popover(EDIT, anchor, PLACE, |w, cx| editor(w, cx)), window, cx);
+    overlays::open(Overlay::popover(EDIT, anchor, PLACE, editor), window, cx);
     window.focus(&field.focus_handle(cx), cx);
 }
 

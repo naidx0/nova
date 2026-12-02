@@ -405,7 +405,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         }
     }
     // The Pilot DMs with a sub-thread at work, at any depth; that Pilot reads as working.
-    let busy_dms: std::collections::HashSet<i64> = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && busy(t)).filter_map(|t| top_of(t)).map(|top| top.id).filter(|id| pilot_dms.contains_key(id)).collect();
+    let busy_dms: std::collections::HashSet<i64> = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && busy(t)).filter_map(&top_of).map(|top| top.id).filter(|id| pilot_dms.contains_key(id)).collect();
     // Threads sort evenly: newest activity first, and a
     // run at work is activity now, so it never sits low however long ago it started.
     nova_data::sequence_core::sort::by_key(&mut threads, |(at, c)| (std::cmp::Reverse(c.live), std::cmp::Reverse(*at)));
@@ -516,7 +516,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             let (live, label, working) = status_of(st);
             // 1236: its DM's unread count, and while it is idle its last line in place of "Idle" (Grok).
             // Read on the UI's own connection (1055); the reply is its streamed rows joined, decoded (review HIGH 1).
-            let dm = ui_guard.as_ref().and_then(|s| nova_data::seq_shell::dm::dm_thread(&**s, &t.id).map(|id| (id, outcome(s, id))));
+            let dm = ui_guard.as_ref().and_then(|s| nova_data::seq_shell::dm::dm_thread(s, &t.id).map(|id| (id, outcome(s, id))));
             // A sub-thread it started is at work: so is the Pilot, whatever its own turn says.
             let sub_busy = !working && dm.as_ref().is_some_and(|(id, _)| busy_dms.contains(id));
             let (live, label, working) = if sub_busy { (MarkState::Working, "Working".into(), true) } else { (live, label, working) };

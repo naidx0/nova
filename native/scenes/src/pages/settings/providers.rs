@@ -1011,7 +1011,7 @@ fn read_plans(list: &[Prov], api: &nova_data::Api, cx: &mut App) {
     let Ok(rx) = api.accounts_read_plans() else { return };
     cx.spawn(async move |cx| {
         if rx.recv().await.is_ok_and(|n| n > 0) {
-            let _ = cx.update(|cx| cx.refresh_windows());
+            cx.update(|cx| cx.refresh_windows());
         }
     })
     .detach();
@@ -1227,7 +1227,7 @@ fn sign_in_with_browser(kind: String, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let done = task.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let next = BrowserSignIn::from_done(&done);
             if matches!(next, Some(BrowserSignIn::Done { .. })) && kind.starts_with(nova_data::seq_accounts::CUSTOM_PREFIX) {
                 close_add_form(cx);
@@ -1305,7 +1305,7 @@ fn follow(kind: String, rx: nova_data::async_channel::Receiver<Connect>, cx: &mu
     set_connecting(&kind, Connect::Starting, cx);
     cx.spawn(async move |cx| {
         while let Ok(step) = rx.recv().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 // A login the CLI already holds is used, never asked about: the person need not sign in again.
                 if matches!(step, Connect::Already { .. }) {
                     cx.default_global::<Adopted>().0.push(kind.clone());
@@ -1363,7 +1363,7 @@ fn adopt_login(kind: String, cx: &mut App) {
     let task = cx.background_executor().spawn(async move { api.accounts_adopt_login(&k) });
     cx.spawn(async move |cx| {
         let got = task.await;
-        let _ = cx.update(|cx| match got {
+        cx.update(|cx| match got {
             Ok(a) => {
                 named_after_connect(&kind, &a.id, cx);
                 set_connecting(&kind, Connect::Connected { account_id: a.id, plan: a.plan }, cx);
@@ -2539,7 +2539,7 @@ fn provider_step(window: &mut Window, cx: &mut App) -> (Div, Div) {
         "add-cancel",
         "Cancel",
         ButtonKind::Quiet,
-        |w, cx| overlays::close(w, cx),
+        overlays::close,
     )];
     if let Some(p) = &picked {
         acts.push(foot_button(
@@ -2707,7 +2707,7 @@ pub(crate) fn start_code_login(kind: &str, cx: &mut App) {
         while let Ok(ev) = rx.recv().await {
             let k2 = k.clone();
             let h2 = handle.clone();
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 match ev {
                     shell::CodeLoginEvent::Starting => {
                         cx.default_global::<CodeLogins>().0.insert(k2, CodeLoginState::Starting);
@@ -2999,7 +2999,7 @@ fn config_step(window: &mut Window, cx: &mut App) -> (Div, Div) {
                 let row = probe_row(kind, cx).cloned();
                 use seq_providers::probe::AuthStatus;
                 let installed_probe = row.as_ref().is_some_and(|r| r.result.installed);
-                let auth_status = row.as_ref().map(|r| r.result.auth.status.clone());
+                let auth_status = row.as_ref().map(|r| r.result.auth.status);
                 let models: Vec<String> = row
                     .as_ref()
                     .map(|r| r.result.models.iter().map(|m| m.id.clone()).collect())

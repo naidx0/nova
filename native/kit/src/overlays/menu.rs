@@ -864,7 +864,7 @@ mod tests {
             frame(cx);
             frame(cx);
             assert!(cx.debug_bounds("submenu-ghost").is_none(), "gone once it has faded");
-            cx.update(|w, cx| super::super::close(w, cx));
+            cx.update(super::super::close);
             at(t0, 2000);
             frame(cx);
             frame(cx);

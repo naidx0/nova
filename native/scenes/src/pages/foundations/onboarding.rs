@@ -893,12 +893,12 @@ fn qr_block(cx: &gpui::App) -> gpui::Div {
     for y in 0..n {
         for x in 0..n {
             let finder = |cx0: i32, cy0: i32| {
-                let (dx, dy) = (x as i32 - cx0, y as i32 - cy0);
+                let (dx, dy) = (x - cx0, y - cy0);
                 (0..7).contains(&dx) && (0..7).contains(&dy) && (dx == 0 || dx == 6 || dy == 0 || dy == 6 || ((2..5).contains(&dx) && (2..5).contains(&dy)))
             };
-            let in_finder_zone = |cx0: i32, cy0: i32| (cx0..cx0 + 8).contains(&(x as i32)) && (cy0..cy0 + 8).contains(&(y as i32));
-            let on = if in_finder_zone(0, 0) || in_finder_zone(n as i32 - 7, 0) || in_finder_zone(0, n as i32 - 7) {
-                finder(0, 0) || finder(n as i32 - 7, 0) || finder(0, n as i32 - 7)
+            let in_finder_zone = |cx0: i32, cy0: i32| (cx0..cx0 + 8).contains(&{ x }) && (cy0..cy0 + 8).contains(&{ y });
+            let on = if in_finder_zone(0, 0) || in_finder_zone(n - 7, 0) || in_finder_zone(0, n - 7) {
+                finder(0, 0) || finder(n - 7, 0) || finder(0, n - 7)
             } else {
                 (x * 7 + y * 13 + x * y) % 3 == 0
             };

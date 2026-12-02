@@ -2,7 +2,7 @@
 //! time, inside its pop-up; Add tool and Add plugin use the same flow. Each step is a question, an optional quiet line
 //! under it, one body (a field, a list of choices), then Back on the left and the step's primary on the right.
 
-use gpui::{div, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui::{div, AnyElement, App, Div, InteractiveElement, ParentElement, SharedString, Styled, Window};
 use nova_kit::controls::card;
 use nova_kit::typeface::{label, Role};
 use nova_kit::units::{sp_2, sp_4};
