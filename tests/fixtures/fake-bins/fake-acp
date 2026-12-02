@@ -113,6 +113,9 @@ while True:
             chunk(sid, _answer); text = fake_shot.ask(text)
         else:
             chunk(sid, f"home={os.environ.get('HOME','')} got: {text}")
+        if os.environ.get("FAKE_ACP_USAGE"):  # "used/size": the context the agent reports after its reply (ACP usage_update)
+            _used, _size = (int(n) for n in os.environ["FAKE_ACP_USAGE"].split("/"))
+            update(sid, {"sessionUpdate": "usage_update", "used": _used, "size": _size})
         if os.environ.get("FAKE_ACP_CRASH"):  # the agent dies mid-turn after its partial reply: no answer, a non-zero exit
             if os.environ.get("FAKE_ACP_CRASH_STDERR"):
                 sys.stderr.write(os.environ["FAKE_ACP_CRASH_STDERR"] + "\n"); sys.stderr.flush()
