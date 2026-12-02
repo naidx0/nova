@@ -240,3 +240,141 @@ fn at_lists_people_in_the_app_window(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("peer-chat-mention-menu").is_some(), "the @ list draws in the app");
 }
+
+/// A chat names each agent once, the same way everywhere: a run's header and a held prompt's card both say "Codex" and "Claude Code", never the raw ids "codex" and "claude" the wire carries.
+#[test]
+fn every_place_a_chat_names_an_agent_uses_its_display_name() {
+    use super::peer::{agent_name, call_card_fixture};
+    let s = call_card_fixture();
+    assert_eq!(agent_name(&s.members, "codex"), "Codex", "a run's header by its member id");
+    assert_eq!(agent_name(&s.members, "claude"), "Claude Code");
+    // An agent the roster does not hold yet (a run that streams before the roster lands) still reads by its provider.
+    assert_eq!(agent_name(&[], "claude"), "Claude Code", "a run whose agent is not on the roster");
+    assert_eq!(agent_name(&[], "some-bot"), "some-bot", "an unknown id stays as it is");
+}
+
+/// The reply pane reads top to bottom as the parent post, its replies, then the chat box. A fresh thread had the post
+/// clipped in a short scroll over an empty reply area held open at a fixed height, so a dead box stood between the post
+/// and the box. A post that fits is drawn whole, and the box follows what is above it with no empty band between.
+#[gpui::test]
+fn the_reply_pane_is_the_post_then_its_replies_then_the_box(cx: &mut TestAppContext) {
+    use super::data::{self, ChatSource, Item, Who};
+    use super::view::ThreadView;
+    use nova_kit::icons::Mark;
+    init(cx);
+    let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(nova_kit::units::WINDOW_H)));
+    let words: Vec<String> = (0..6).map(|n| format!("Point {n} of the summary, long enough to wrap once or twice in the side pane at its width.")).collect();
+    let post = Item::message(Who::Pilot(Mark::Lead), "5:48 PM", vec![data::t(&words.join("\n\n"))]);
+    view.update(cx, |v, _| v.set_items(vec![post]));
+    let frames = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    frames(cx);
+    cx.update(|w, cx| view.update(cx, |v, cx| v.open_thread_panel(0, None, w, cx)));
+    frames(cx);
+    let panel = cx.debug_bounds("thread-panel").expect("the pane");
+    let shown = cx.debug_bounds("thread-panel-parent").expect("the post's place");
+    let post = cx.debug_bounds("thread-panel-parent-item").expect("the post");
+    assert!(shown.size.height + gpui::px(1.) >= post.size.height, "a post that fits is drawn whole: {post:?} shown in {shown:?} of {panel:?}");
+    let boxed = cx.debug_bounds("composer-reply:site-launch/0-box").expect("the reply box");
+    assert!(boxed.bottom() <= panel.bottom() + gpui::px(1.), "the box is inside the pane");
+    let gap = boxed.top() - shown.bottom();
+    assert!(gap >= gpui::px(0.), "the box never covers the post: {shown:?} {boxed:?}");
+    assert!(gap <= gpui::px(80.), "the box follows the post with no dead band: {gap:?} between {shown:?} and {boxed:?}");
+}
+
+/// A person's line that calls an agent carries no "Asked ..." tag: the highlighted mention already says who was asked.
+#[test]
+fn a_prompt_line_carries_no_asked_tag() {
+    assert_eq!(peer::kind_tag("prompt"), "", "the mention says who was asked");
+    assert_eq!(peer::kind_tag("thread"), "Side thread");
+    assert_eq!(peer::kind_tag("approval"), "On an approval");
+}
+
+/// Who called an agent is one quiet word on the run's own header line, beside its name and model, never a line of
+/// its own between the header and the work.
+#[gpui::test]
+fn called_by_sits_on_the_runs_header_line(cx: &mut TestAppContext) {
+    init(cx);
+    peer::stage(peer::call_card_fixture());
+    let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let model = cx.debug_bounds("peer-run-model-0").expect("the run's model on its header");
+    let called = cx.debug_bounds("peer-run-called-0").expect("who called it");
+    assert!(called.center().y > model.top() && called.center().y < model.bottom(), "on the header's line: {called:?} beside {model:?}");
+    assert!(called.left() > model.right(), "after the model: {called:?} {model:?}");
+}
+
+/// An agent's reply reads top-down: its header (name, state, who called it) and its folded work, then its answer. A
+/// finished run's card was drawn at the foot of the chat, under the answer it led to.
+#[gpui::test]
+fn a_finished_runs_card_sits_above_its_answer(cx: &mut TestAppContext) {
+    init(cx);
+    let mut s = peer::call_card_fixture();
+    s.runs[1].1.steps = vec!["Read docs/notes.md".into()];
+    peer::stage(s);
+    let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    // Entry 2 is claude's answer to Bo's prompt (seq 5); run 1 is that call.
+    let card = cx.debug_bounds("peer-run-1").expect("the finished run's card");
+    let answer = cx.debug_bounds("peer-msg-2").expect("its answer");
+    assert!(card.bottom() <= answer.top() + gpui::px(1.), "the card leads its answer: {card:?} over {answer:?}");
+    let live = cx.debug_bounds("peer-run-0").expect("the live run");
+    assert!(live.top() >= answer.bottom(), "a run still going stays at the foot: {live:?}");
+}
+
+/// A mention chip names the member as the chat names them everywhere: "@Claude" (the member's own word) reads
+/// "Claude Code", never the raw "claude".
+#[test]
+fn a_mention_chip_shows_the_display_name() {
+    let s = peer::call_card_fixture();
+    assert_eq!(peer::mention_shown(&s.members, "claude"), "Claude Code");
+    assert_eq!(peer::mention_shown(&s.members, "Codex"), "Codex");
+    assert_eq!(peer::mention_shown(&s.members, "Bo"), "Bo");
+    assert_eq!(peer::mention_shown(&s.members, "someone"), "someone");
+}
+
+/// A reply thread with replies fills the pane under its post: its first reply is drawn whole under the post's rule
+/// and the box sits at the pane's foot, never pulled up into a short band that clips the replies.
+#[gpui::test]
+fn a_reply_thread_with_replies_fills_the_pane(cx: &mut TestAppContext) {
+    use super::data::{self, ChatSource, Item, Who};
+    use super::view::ThreadView;
+    use nova_kit::icons::Mark;
+    init(cx);
+    let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(nova_kit::units::WINDOW_H)));
+    view.update(cx, |v, _| v.set_items(vec![Item::message(Who::Pilot(Mark::Lead), "5:48 PM", vec![data::t("The plan is up.")])]));
+    let frames = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    frames(cx);
+    cx.update(|w, cx| view.update(cx, |v, cx| v.open_thread_panel(0, None, w, cx)));
+    frames(cx);
+    let child = view.read_with(cx, |v, _| v.reply_panel.as_ref().unwrap().view.clone());
+    let replies: Vec<Item> = (0..3).map(|n| Item::message(Who::Pilot(Mark::Lead), "5:50 PM", vec![data::t(&format!("Reply {n}."))])).collect();
+    child.update(cx, |v, _| v.set_items(replies));
+    frames(cx);
+    let panel = cx.debug_bounds("thread-panel").expect("the pane");
+    let boxed = cx.debug_bounds("composer-reply:site-launch/0-box").expect("the reply box");
+    assert!(panel.bottom() - boxed.bottom() < gpui::px(60.), "the box sits at the pane's foot: {boxed:?} in {panel:?}");
+    let area = cx.debug_bounds("thread-panel-replies").expect("the replies");
+    assert!(area.size.height > panel.size.height / 2., "the replies fill what the post leaves: {area:?} in {panel:?}");
+}

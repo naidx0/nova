@@ -51,7 +51,10 @@ fn b1_a_tall_post_leaves_the_thread_its_chat_box(cx: &mut TestAppContext) {
     frames(cx);
     let panel = cx.debug_bounds("thread-panel").expect("the thread panel");
     let replies = cx.debug_bounds("thread-panel-replies").expect("the thread's replies and chat box");
-    assert!(replies.size.height >= gpui::px(200.), "the thread keeps room for its chat box: {replies:?} in {panel:?}");
+    // Contract change: a fresh thread's place is its chat box's band, no fixed 240 px over it; the whole box is drawn
+    // inside it, under the post.
+    let boxed = cx.debug_bounds("composer-reply:site-launch/0-box").expect("the thread's chat box");
+    assert!(boxed.top() >= replies.top() && boxed.bottom() <= replies.bottom() + gpui::px(1.), "the thread keeps room for its whole chat box: {boxed:?} in {replies:?}");
     assert!(replies.bottom() <= panel.bottom() + gpui::px(1.), "the chat box is inside the panel: {replies:?} in {panel:?}");
     let parent = cx.debug_bounds("thread-panel-parent").expect("the post on top");
     assert!(parent.bottom() <= replies.top() + gpui::px(1.), "the post stops above the thread: {parent:?} {replies:?}");
