@@ -177,7 +177,7 @@ pub(super) fn unstage() {
 }
 
 /// The + menu's rows, the one showing lit.
-fn menu(st: &Entity<PaneState>, anchor: nova_kit::overlays::Rect, align: nova_kit::overlays::Align, window: &mut Window, cx: &mut App) {
+pub(crate) fn menu(st: &Entity<PaneState>, anchor: nova_kit::overlays::Rect, align: nova_kit::overlays::Align, window: &mut Window, cx: &mut App) {
     use nova_kit::overlays::{Lead, MenuEntry, MenuItem, Placement, Side};
     let now = showing(st.read(cx));
     let entries = Panel::ALL

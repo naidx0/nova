@@ -1278,12 +1278,33 @@ pub const SCENES: &[Scene] = &[
     // An experiment (not for main until one is picked): the coding thread's run panel drafts. A, the
     // panel as Details; B, the line under the box and its card; C, the rail. Each at the reference window and the
     // smallest the app opens at, and with long names. Kept just before 202, whose `scene_route` stages them away.
-    ob_scene!("ob-card", "run-card", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
-    ob_scene!("ob-card-long", "run-card-long-names", Long, Side, false, false, None, WINDOW_W, WINDOW_H),
-    ob_scene!("ob-card-many", "run-card-forty-prs-five-repos", Many, Side, false, false, None, WINDOW_W, WINDOW_H),
-    ob_scene!("ob-card-many-end", "run-card-scrolled-to-usage", Many, Side, false, false, None, WINDOW_W, WINDOW_H, scrolled: true),
-    ob_scene!("ob-card-idle", "run-card-nothing-running", Idle, Side, false, false, None, WINDOW_W, WINDOW_H),
-    ob_scene!("ob-rail", "run-card-minimized", Plain, Side, true, false, None, WINDOW_W, WINDOW_H),
+    // The run card stands opened from its side panel's Context row.
+    ob_scene!("ob-card", "run-card", Plain, Side, false, true, None, WINDOW_W, WINDOW_H),
+    ob_scene!("ob-card-long", "run-card-long-names", Long, Side, false, true, None, WINDOW_W, WINDOW_H),
+    ob_scene!("ob-card-many", "run-card-forty-prs-five-repos", Many, Side, false, true, None, WINDOW_W, WINDOW_H),
+    ob_scene!("ob-card-many-end", "run-card-scrolled-to-usage", Many, Side, false, true, None, WINDOW_W, WINDOW_H, scrolled: true),
+    ob_scene!("ob-card-idle", "run-card-nothing-running", Idle, Side, false, true, None, WINDOW_W, WINDOW_H),
+    // The side panel hidden by the header's toggle: nothing at the thread's right.
+    ob_scene!("ob-rail", "side-panel-hidden", Plain, Side, true, false, None, WINDOW_W, WINDOW_H),
+    // The side panel at rest: the thread's Context, Changes and Outputs as plain rows at its right.
+    ob_scene!("ob-side", "side-panel-at-rest", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
+    // The same rows lifted into their card under the pointer, Changes lit and More last.
+    Scene {
+        id: "ob-side-hover",
+        name: "side-panel-hovered",
+        route: || {
+            use crate::chat::obs;
+            crate::chat::stage(crate::chat::Moment::Thread102);
+            let r = crate::pages::surfaces::scene_route("changes");
+            obs::stage(Some(obs::Stage::default()));
+            crate::chat::side_list::hold(Some(1));
+            r
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     ob_scene!("ob-narrow", "run-card-narrow-window", Plain, Side, false, false, None, OB_NARROW_W, WINDOW_H),
     ob_scene!("ob-min", "run-card-min-window", Plain, Side, false, false, None, WINDOW_MIN_W, OB_MIN_H),
     // The header's three buttons each name themselves; the + held on its "Add panel".

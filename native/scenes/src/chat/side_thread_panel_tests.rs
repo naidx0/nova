@@ -39,11 +39,12 @@ impl Render for Holder {
     }
 }
 
-/// A coding sub-thread opened beside a Pilot's DM starts with its run card on the rail at the panel's edge, so the
-/// thread's words have the panel's width; the card stood beside them and left the words a sliver. Control: the same
-/// thread as its own page stands its card.
+/// A coding sub-thread opened beside a Pilot's DM keeps its side panel behind the panel glyph at the panel's edge, so
+/// the thread's words have the panel's width; the card stood beside them and left the words a sliver. Contract change
+/// (the side panel rests as rows and lifts into a card; was the run card's rail): the glyph lifts the same rows. Control:
+/// the same thread as its own page stands its rows.
 #[gpui::test]
-fn a_coding_sub_thread_beside_a_chat_starts_with_its_card_on_the_rail(cx: &mut TestAppContext) {
+fn a_coding_sub_thread_beside_a_chat_keeps_its_side_panel_behind_its_glyph(cx: &mut TestAppContext) {
     init(cx);
     let key = crate::pages::surfaces::SAMPLE_THREAD;
     let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Dm("Lead".into()), Chrome::Mac));
@@ -61,19 +62,22 @@ fn a_coding_sub_thread_beside_a_chat_starts_with_its_card_on_the_rail(cx: &mut T
     });
     settle(vcx);
     let panel = at(vcx, "thread-panel").expect("the sub-thread opens beside the DM");
-    assert!(at(vcx, "obs-card").is_none(), "the card does not stand in the panel");
-    let rail = at(vcx, "obs-rail").expect("the card starts on its rail");
+    assert!(at(vcx, "obs-card").is_none() && at(vcx, "side-list-context").is_none(), "neither the card nor the rows stand in the panel");
+    let rail = at(vcx, "side-list-open").expect("the side panel waits behind its glyph");
     assert!(rail.left() >= panel.left() && rail.right() <= panel.right() + px(0.5), "the rail is at the panel's edge: {rail:?} in {panel:?}");
     let column = at(vcx, "composer-column").expect("the sub-thread's chat box");
     assert!(f32::from(column.size.width) >= f32::from(panel.size.width) - f32::from(rail.size.width) - 64.0, "the thread has the panel's width: {column:?} in {panel:?}");
-    assert!(!super::obs::minimized(), "the person's own choice for the card is untouched");
-    // Control: as its own page the coding thread stands its card (the run card's scene).
-    let s = crate::registry::find("ob-card").expect("the run card's scene");
+    assert!(!super::obs::minimized(), "the person's own choice for the panel is untouched");
+    vcx.simulate_mouse_move(rail.center(), None, gpui::Modifiers::none());
+    settle(vcx);
+    assert!(at(vcx, "side-list-context").is_some() && at(vcx, "side-list-more").is_some(), "the glyph lifts the rows, More last");
+    // Control: as its own page the coding thread stands its rows (the side panel's scene).
+    let s = crate::registry::find("ob-side").expect("the side panel's scene");
     let route = (s.route)();
     let (_page, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(size(px(s.width), px(s.height)));
     settle(vcx);
-    assert!(at(vcx, "obs-card").is_some(), "control: on its own page the card stands");
+    assert!(at(vcx, "side-list-context").is_some(), "control: on its own page the rows stand");
 }
 
 /// The preview over a thread's replies keeps a long reply inside its card, cut with an ellipsis; it ran past the

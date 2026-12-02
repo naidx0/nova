@@ -593,7 +593,8 @@ pub fn header_title(view: &Entity<ThreadView>, m: nova_kit::icons::Mark, state: 
     let face = live_mark(m, state, PILOT_LEAD, t.bg, window, cx);
     let d = view.clone();
     let pill = sized_pill("dm-title", face.into_any_element(), PILOT_LEAD, PILOT_TITLE, name, Some(Rc::new(move |_, cx| d.update(cx, |v, cx| v.toggle_details(cx)))), window, cx);
-    top_bar(pill, Some(super::pane_toggle(view)), cx)
+    let right = div().flex().items_center().gap(u(4.)).child(super::pane_toggle(view)).children(super::side_toggle(view, cx));
+    top_bar(pill, Some(right.into_any_element()), cx)
 }
 
 /// Change look: the Pilot's mark editor (BRAND.md 10: pressing its face in Details).
