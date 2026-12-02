@@ -1958,6 +1958,29 @@ from it and follows the events `thread://handoff {id, from, to, stage}` (a hando
 {thread_id}` (everything waiting for that thread went out with its turn). The chip is a count with the list on hover; it draws
 nothing when the inbox is empty.
 
+ACP session updates (`seq_providers::acp::Mapper::events`) beyond text, thoughts and usage:
+
+- `plan` is the `plan` event (`content` as `text`; `in_progress` is `active`, `completed` is `done`, anything else
+  `pending`; an empty entry is dropped), replacing the whole list as Claude's and Codex's do.
+- A tool call's `diff` content is one `edit` step per file, as Codex's file changes are: `label` "Edited" ("Wrote" for a
+  new file, `oldText` null), `target` the file's path, `added`, `removed` and `patch` as for a Claude `Edit` or `Write`.
+  The first file's step keeps the call's `id`, so the call's row becomes the edit; the others are `<id>:<path>`. A later
+  update of the call with only a status settles the same edit steps.
+- A tool call of kind `execute`, or with `terminal` content, is a `term` step. The text of its `content` blocks is its
+  output: `output_hash` and the proof store's copy, as for Codex's commands, and a failed call's `detail` is that output's
+  first line that says why. A `terminal` block names a terminal the client made with `terminal/create`; Nova does not
+  offer terminals, so such a step has no output of its own.
+- `available_commands_update` is `{ "type": "commands", "commands": [{ "name": string, "description": string, "hint"?:
+  string }] }`, the agent's own slash commands, replaced whole on every update. Not stored.
+- `current_mode_update` is `{ "type": "mode", "mode": string }`, the mode's id as the agent names it; a
+  `config_option_update` whose `mode` option changed says the same. One whose model option changed is a `session` event
+  with the session's id and the model's name, as at start. Neither is stored.
+
+```jsonc
+{"type":"commands","commands":[{"name":"review","description":"Review the branch"},{"name":"search","description":"Search the web","hint":"query to search for"}]}
+{"type":"mode","mode":"architect"}
+```
+
 ACP agents (Gemini, OpenCode) announce the harness tools by title (`computer (seq MCP Server)`, `seq_computer`) or with only the
 arguments; `seq_providers::acp::harness_step` maps the `computer` tool to the Computer step kind and the same phrase ("Clicked in
 Notepad") as the Claude and Codex mappers, also when the arguments arrive with a later update of the same call.
@@ -4044,7 +4067,15 @@ The same chain carries the person's other state, each kind folded by its own rul
   keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
   Pilot's DM). A trigger marks a thread changed here (`sync_threads_dirty`) and the next `mem_vector`, `mem_ops_since`
   or `mem_apply` logs it; a fold unmarks what it changed, so taking a change never echoes it back. Its run status,
-  folder, workspace and worktree stay on their computer, and deleting a thread does not travel.
+  folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
+  id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
+  the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
+  thread keeps whose it is (`sync_thread_owner`; one first seen in a `msg` op is the writer's until its `thread` op
+  says, and one taken before thread state travelled is marked once): `Store::thread_owner(id)` gives
+  `{ device, project }`, `None` for a thread this computer owns. seq-shell's `run_route` reads it as
+  `RunRoute::Elsewhere(name)`: the thread list names that computer (`thread_computers`, by the device circle's id) and a
+  turn sent in the copy is refused, "This thread runs on <name>. Continue it there.", never started here with no
+  folder.
 - `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
 - `pilot` (uid: the Pilot's): `{ id, profile }`, the Pilot's profile minus where it runs; no profile is a removal.
 

@@ -282,6 +282,11 @@ struct ThreadBody {
     parent: Option<String>,
     /// The Pilot whose DM it is (its id, the same on every computer).
     dm: Option<String>,
+    /// The computer that owns it (its device id in the log): it runs the thread's turns, in its own folder. None on a
+    /// Pilot's DM, which every computer holds as its own.
+    origin: Option<String>,
+    /// Its project by the portable key ([`project_key`]); the folder's path stays on its computer.
+    project: Option<String>,
 }
 
 /// Threads changed here since their state was last logged (a trigger marks them; [`thread_pending`] logs them). A
@@ -292,7 +297,10 @@ CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
-BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;";
+BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT);
+CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
+BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;";
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
@@ -374,6 +382,31 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         Some(p) if synced(p)? => Some(uid_of(c, "thread", &p.to_string())?),
         _ => None,
     };
+    let dm = dm_pilot(c, id)?;
+    // A copy names the computer that owns it as it came; a thread made here is this computer's, in its folder's project.
+    let owner = c
+        .query_row(
+            "SELECT device, project FROM sync_thread_owner WHERE id=?1",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    let (origin, project) = match (&dm, owner) {
+        (Some(_), _) => (None, None),
+        (None, Some((device, project))) => (Some(device), project),
+        (None, None) => {
+            let folder: Option<String> =
+                c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
+                    r.get(0)
+                })?;
+            let scope = crate::matememory::project_scope(folder.as_deref());
+            let project = match scope {
+                Some(s) => Some(uid_of(c, "project", &s)?),
+                None => None,
+            };
+            (Some(device(c)?), project)
+        }
+    };
     Ok(Some(ThreadBody {
         title,
         agent,
@@ -385,7 +418,9 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         pinned,
         archived,
         parent,
-        dm: dm_pilot(c, id)?,
+        dm,
+        origin,
+        project,
     }))
 }
 
@@ -422,15 +457,21 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .exists([THREADS_BACKFILLED])?;
     if !backfilled {
         let me = device(c)?;
-        // Threads whose messages only other computers logged came from them.
-        let (mut mine, mut theirs) = (HashSet::new(), HashSet::new());
-        let mut st = c.prepare("SELECT DISTINCT json_extract(body,'$.thread'), device=?1 FROM mem_ops WHERE kind='msg'")?;
-        let rows = st.query_map([&me], |r| {
-            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, bool>(1)?))
+        // Threads whose messages only other computers logged came from them: the first to log one owns it.
+        let (mut mine, mut theirs) = (HashSet::new(), BTreeMap::new());
+        let mut st = c.prepare(
+            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc",
+        )?;
+        let rows = st.query_map([LOCAL], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {
-            if let (Some(uid), here) = row? {
-                (if here { &mut mine } else { &mut theirs }).insert(uid);
+            if let (Some(uid), by) = row? {
+                if by == me {
+                    mine.insert(uid);
+                } else {
+                    theirs.entry(uid).or_insert(by);
+                }
             }
         }
         let threads: Vec<(i64, Option<String>)> = c
@@ -441,12 +482,24 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (id, uid) in threads {
-            let came = uid.is_some_and(|u| theirs.contains(&u) && !mine.contains(&u));
-            if !came {
-                c.execute(
-                    "INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(?1)",
-                    [id],
-                )?;
+            let came = uid
+                .filter(|u| !mine.contains(u))
+                .and_then(|u| theirs.get(&u));
+            match came {
+                // A Pilot's DM is every computer's own.
+                Some(_) if dm_pilot(c, id)?.is_some() => {}
+                Some(by) => {
+                    c.execute(
+                        "INSERT OR IGNORE INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+                        params![id, by],
+                    )?;
+                }
+                None => {
+                    c.execute(
+                        "INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(?1)",
+                        [id],
+                    )?;
+                }
             }
         }
         c.execute(
@@ -628,6 +681,21 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
         created_at: b.created_at,
     };
     let id = home(c, uid, &seed, b.dm.as_deref())?;
+    // Whose it is: another computer's (a copy here), or this one's own coming back; a body from an older build says
+    // nothing and changes nothing. A Pilot's DM is every computer's own.
+    match (&b.dm, &b.origin) {
+        (None, Some(o)) if *o != device(c)? => {
+            c.execute(
+                "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project",
+                params![id, o, b.project],
+            )?;
+        }
+        (None, None) => {}
+        _ => {
+            c.execute("DELETE FROM sync_thread_owner WHERE id=?1", [id])?;
+        }
+    }
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     let kind = Some(b.kind.clone()).filter(|k| crate::store::THREAD_KINDS.contains(&k.as_str()));
     let topic = Some(b.topic.clone()).filter(|t| crate::naming::is_topic(t));
@@ -752,17 +820,37 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 /// The local thread id a `msg` body's thread names; a thread first seen here materializes with the title and agent
 /// its message carried, mapped to the uid so its later messages find it. A mapping whose row is gone is remade. A
 /// Pilot's DM (named by the message, or by its thread's state for a message an older build logged) is that Pilot's DM.
-fn thread_of(c: &rusqlite::Connection, m: &MsgBody) -> rusqlite::Result<i64> {
+/// A thread first seen in another computer's message (`op`, the message's uid) is that computer's until its state says.
+fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<i64> {
     let dm = match &m.dm {
         Some(p) => Some(p.clone()),
         None => newest_thread(c, &m.thread)?.and_then(|(_, t)| t.dm),
     };
+    let fresh = dm.is_none() && mapped(c, &m.thread)?.is_none();
     let seed = Seed {
         title: &m.title,
         agent: &m.agent,
         created_at: m.created_at,
     };
-    home(c, &m.thread, &seed, dm.as_deref())
+    let id = home(c, &m.thread, &seed, dm.as_deref())?;
+    if fresh {
+        let by: Option<String> = c
+            .query_row(
+                "SELECT device FROM mem_ops WHERE uid=?1 AND kind='msg' ORDER BY hlc LIMIT 1",
+                [op],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(by) = by.filter(|d| *d != LOCAL) {
+            if by != device(c)? {
+                c.execute(
+                    "INSERT OR IGNORE INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+                    params![id, by],
+                )?;
+            }
+        }
+    }
+    Ok(id)
 }
 
 /// The settings documents the log carries (`pref` ops), each with the fields one may hold: the person's
@@ -1338,7 +1426,7 @@ impl Fold {
         }
         if kind == "msg" {
             let m: MsgBody = crate::json_from_str(body).unwrap_or_default();
-            let tid = thread_of(c, &m)?;
+            let tid = thread_of(c, uid, &m)?;
             let new = c.execute(
                 "INSERT OR IGNORE INTO messages(thread_id,role,kind,body,created_at,uid) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![tid, m.role, m.kind, m.body, m.created_at, uid],
@@ -1642,10 +1730,38 @@ fn op_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemOp> {
 
 const OP_COLS: &str = "device,seq,hlc,uid,kind,parent,body,body_hash,prev_hash,hash";
 
+/// The computer that owns a thread this computer holds a copy of (`Store::thread_owner`): it runs the thread's turns
+/// in its own folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ThreadOwner {
+    /// Its device id in the log (the id the device circle maps to its machine key).
+    pub device: String,
+    /// The thread's project by its portable key ([`project_key`]), when it has one.
+    pub project: Option<String>,
+}
+
 impl Store {
     /// This device's id in the log (made on first use).
     pub fn mem_device(&self) -> Result<String, String> {
         device(&self.conn).map_err(db)
+    }
+
+    /// The computer that owns thread `id` when it is a copy of another computer's thread; `None` for one this
+    /// computer owns, and for a Pilot's DM (every computer's own).
+    pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
+        self.conn
+            .query_row(
+                "SELECT device, project FROM sync_thread_owner WHERE id=?1",
+                [id],
+                |r| {
+                    Ok(ThreadOwner {
+                        device: r.get(0)?,
+                        project: r.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(db)
     }
 
     /// The portable id of a local `workspace`, `chat` or `pilot`, or the key of a `project` folder.
