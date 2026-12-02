@@ -1066,6 +1066,27 @@ fn memory_both_ways(a: &Proc, b: &Proc) {
     }
 }
 
+/// Each computer sees the thread the other makes, and the other's shared folders, over the sealed env channel.
+fn env_both_ways(a: &Proc, b: &Proc) {
+    for (from, to) in [(a, b), (b, a)] {
+        let title = format!("a thread on {}", from.name);
+        from.json(json!({ "cmd": "make_thread", "title": title }));
+        let listed = |p: &Proc| {
+            let v = p.cmd(json!({ "cmd": "env", "method": "threads_list" }));
+            (v["value"]["threads"].as_array())
+                .is_some_and(|t| t.iter().any(|x| x["title"] == title.as_str()))
+        };
+        assert!(
+            wait(60, || listed(to)),
+            "{} never saw {title:?}:\n{}",
+            to.name,
+            to.tail()
+        );
+        let roots = to.json(json!({ "cmd": "env", "method": "dir_list" }));
+        assert_eq!(roots["value"]["entries"][0]["name"], "home", "{roots}");
+    }
+}
+
 /// A shared doc edited on both computers, one after the other and then at the same moment, reads the same on both.
 fn doc_both_ways(a: &Proc, b: &Proc) {
     let text = |p: &Proc| p.cmd(json!({ "cmd": "doc_text", "uid": "doc-net" }))["text"].clone();
@@ -1135,6 +1156,7 @@ fn two_processes_link_and_sync_both_ways() {
     only_relay(&laptop);
     chat_both_ways(&home, &laptop);
     memory_both_ways(&home, &laptop);
+    env_both_ways(&home, &laptop);
     doc_both_ways(&home, &laptop);
     let _ = std::fs::remove_dir_all(&dir);
 }
