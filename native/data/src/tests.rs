@@ -696,6 +696,8 @@ fn the_default_folder_has_a_neutral_name() {
 fn a_debug_profile_keeps_the_default_folder_inside_it() {
     let _g = crate::testing::EnvGuard::new(&["SEQUENCE_DEBUG_PROFILE", "HOME", "USERPROFILE"]);
     let profile = crate::testing::TestDir::new(format!("nova-default-folder-profile-{}", std::process::id()));
+    // The person's Documents, read before HOME moves (on Linux and macOS it follows HOME; on Windows it never does).
+    let docs = dirs::document_dir();
     std::env::set_var("SEQUENCE_DEBUG_PROFILE", &*profile);
     std::env::set_var("HOME", profile.join("home"));
     std::env::set_var("USERPROFILE", profile.join("home"));
@@ -704,7 +706,7 @@ fn a_debug_profile_keeps_the_default_folder_inside_it() {
     assert_eq!(path.file_name().and_then(|n| n.to_str()), Some(super::DEFAULT_FOLDER_NAME));
     let made = super::default_folder().expect("it is made on the first ask");
     assert!(std::path::Path::new(&made).is_dir() && std::path::Path::new(&made).starts_with(&*profile), "{made}");
-    if let Some(docs) = dirs::document_dir() {
+    if let Some(docs) = docs {
         assert!(!path.starts_with(docs), "never the person's Documents: {}", path.display());
     }
 }
