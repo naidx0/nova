@@ -70,12 +70,12 @@ fn state_mark(mark: nova_kit::controls::StatusMark, cx: &App) -> Div {
     mark.glyph().build(cx.theme())
 }
 
-fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, retry: Option<Div>, last: bool, cx: &mut App) -> Div {
+fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, end: Option<Div>, last: bool, cx: &mut App) -> Div {
     let r = list_row(ElementId::Name(format!("tool-{i}").into()), name, logo).last(last);
     let r = if sub.is_empty() { r } else { r.sub(sub) };
-    let r = match (retry, on) {
-        // A server that did not answer: Try again, and its page (Disconnect) behind the chevron.
-        (Some(retry), _) => r.right(retry).chevron().on_click(go(slug)),
+    let r = match (end, on) {
+        // The row's own end (Try again on a server that did not answer, or Connected), its page behind the chevron.
+        (Some(end), _) => r.right(end).chevron().on_click(go(slug)),
         (None, true) => r.right(who_cell(i, who, cx)).chevron().on_click(go(slug)),
         (None, false) => {
             let k = key.clone();
@@ -344,13 +344,20 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
         let retry = (tool.broken.is_some() && !wait).then(|| try_again(format!("tile-{}-retry", tool.id), tool.id.to_string(), checking));
         let id = tool.id.clone();
         let who = allowed(on, |c| tool.pilots.iter().find(|(id, _)| id == c).map(|(_, on)| *on), cx);
+        // On for the agents and answering: Connected, as a connected catalogue row says, before who may use it.
+        let connected = (on && tool.broken.is_none() && !wait).then(|| {
+            let sel = format!("tile-{}-connected", tool.id);
+            let mark = state_mark(nova_kit::controls::StatusMark::ok(format!("tool-{}", tool.id), "Connected"), cx).debug_selector(move || sel.clone());
+            div().flex().items_center().gap(u(12.)).child(mark).child(who_cell(i, who.clone(), cx))
+        });
+        let end = retry.or(connected);
         let to = slug.clone();
         let connect = move |e: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
             let id = id.clone();
             tool_write(move |api| real::attach(api, &id, true), w, cx);
             go(to.clone())(e, w, cx);
         };
-        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, retry, i + 1 == n, cx));
+        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, end, i + 1 == n, cx));
     }
     // With search words, a card none of them is in is left out.
     // The connectors on offer are what there is to add (minimal friction: no "No tools yet").
@@ -2113,6 +2120,62 @@ mod tests {
         assert!(cx.debug_bounds(connect).is_some(), "control: a working server not on yet offers Connect");
         assert!(!details(cx).iter().any(|s| s.starts_with("Not working")), "no Not working line");
         assert_eq!(at(cx), before, "Try again stays on Tools, never opening the row's page");
+    }
+
+    /// Coordinator, after #89 (its shot 05): a server added through Add MCP server that answered with its tools read
+    /// "2 tools" and still offered Connect. Connect switched it on for the agents: until it was pressed no Pilot got
+    /// the server. Adding it is connecting it, as the catalogue's Connect is: Save switches it on for every agent, and
+    /// the row says Connected, with no Connect.
+    #[gpui::test]
+    fn a_server_added_that_answers_reads_connected_with_no_connect(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("tools-added-connected");
+        let api = booted.api.clone();
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let _server = FakeServer::start(port);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
+        cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1000.)));
+        cx.run_until_parked();
+        let click = |cx: &mut gpui::VisualTestContext, s: &'static str| {
+            let b = cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|_, cx| nova_kit::overlays::settle(cx));
+            cx.run_until_parked();
+        };
+        let until = |cx: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while !done(cx) {
+                assert!(std::time::Instant::now() < end, "never happened: {what}");
+                cx.run_until_parked();
+                cx.update(|w, cx| w.draw(cx).clear(cx));
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        click(cx, "add-mcp");
+        cx.simulate_input("Docs");
+        click(cx, "mcp-add-kind-seg1");
+        click(cx, "mcp-add-next");
+        click(cx, "mcp-add-url");
+        cx.simulate_input(&format!("http://127.0.0.1:{port}/mcp"));
+        click(cx, "mcp-add-next");
+        click(cx, "mcp-add-save");
+        let stored = || api.store.lock().unwrap().connectors().unwrap().into_iter().find(|c| c.name == "Docs");
+        // Save's count is over once the row's line is its answer.
+        let counted = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| super::super::mcp_add::fresh("c-docs", cx).is_some_and(|l| l.as_ref() != "Checking\u{2026}"));
+        until(cx, "the server to be added and counted", &|cx| counted(cx));
+        assert_eq!(stored().and_then(|c| c.tool_count), Some(2), "it answered with its tools");
+        let c = stored().unwrap();
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let (connected, connect) = (leak(format!("tile-{}-connected", c.id)), leak(format!("tile-{}-connect", c.id)));
+        until(cx, "the row to be drawn", &|cx| cx.debug_bounds(leak(format!("tile-{}", c.id))).is_some());
+        assert!(c.providers.values().any(|on| *on), "Save switched it on for the agents: {:?}", c.providers);
+        assert!(cx.debug_bounds(connected).is_some(), "the row says Connected");
+        assert!(cx.debug_bounds(connect).is_none(), "and offers no Connect");
     }
 
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {

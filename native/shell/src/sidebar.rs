@@ -752,6 +752,9 @@ pub struct SidebarModel {
     pub sessions: Vec<Session>,
     /// What the archive box says of each settled thread besides its title.
     pub settled: Vec<Settled>,
+    /// The thread each working Pilot is in, by row keys (`(Pilot, thread)`): a Pilot that needs the person there is the
+    /// same ask as that thread's row, counted once.
+    pub works_in: Vec<(SharedString, SharedString)>,
 }
 
 /// One signed-in provider in the footer pill: its kit mark ("claude", "codex"), its name ("Claude Code") and the used
@@ -1169,15 +1172,21 @@ struct WorkingRow {
     hint: &'static str,
     lead: nova_kit::overlays::Lead,
     needs: bool,
+    /// Its ask is another row's: a Pilot waiting in a thread listed as waiting. It is listed, not counted again.
+    counted: bool,
 }
 
 /// Every coding thread or Pilot across the workspace that is working or needs the person, needs-you first.
 fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
     let mut out = Vec::new();
+    let mut waiting: Vec<&SharedString> = Vec::new();
     for ch in model.sections.iter().flat_map(|s| &s.channels).filter(|c| c.kind.is_code()) {
         let (status, _) = model.session_line(&ch.key);
         let needs = status == Some(SessionStatus::NeedsYou);
         let working = status == Some(SessionStatus::Working);
+        if needs {
+            waiting.push(&ch.key);
+        }
         if needs || working {
             out.push(WorkingRow {
                 route: ch.route(),
@@ -1185,6 +1194,7 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
                 hint: if needs { "needs you" } else { "working" },
                 lead: nova_kit::overlays::Lead::Icon(ch.glyph()),
                 needs,
+                counted: needs,
             });
         }
     }
@@ -1192,6 +1202,8 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
         let DmWho::Pilot(mark) = dm.who else { continue };
         let needs = matches!(dm.live, MarkState::Waiting | MarkState::Error);
         let working = dm.working || matches!(dm.live, MarkState::Thinking | MarkState::Searching | MarkState::Reading | MarkState::Writing | MarkState::Working | MarkState::HandingOff);
+        // Waiting in a thread that is listed as waiting: one ask, already counted on the thread's row.
+        let same = model.works_in.iter().any(|(p, t)| *p == dm.key && waiting.contains(&t));
         if needs || working {
             out.push(WorkingRow {
                 route: Route::Dm(dm.key.clone()),
@@ -1199,6 +1211,7 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
                 hint: if needs { "needs you" } else { "working" },
                 lead: nova_kit::overlays::Lead::Mark(mark),
                 needs,
+                counted: needs && !same,
             });
         }
     }
@@ -1207,9 +1220,9 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
     needs
 }
 
-/// The pill's words: the count that needs the person (requests too) wins, else the count working.
+/// The pill's words: the count that needs the person (requests too, each ask once) wins, else the count working.
 fn working_words(rows: &[WorkingRow], asks: usize) -> String {
-    let needs = rows.iter().filter(|r| r.needs).count() + asks;
+    let needs = rows.iter().filter(|r| r.counted).count() + asks;
     if needs > 0 {
         format!("{needs} needs you")
     } else {
@@ -3936,7 +3949,34 @@ mod tests {
             usage: vec![],
             sessions,
             settled: vec![],
+            works_in: vec![],
         }
+    }
+
+    fn pilot(key: &str, live: nova_kit::MarkState) -> super::Dm {
+        super::Dm { key: key.into(), who: super::DmWho::Pilot(nova_kit::icons::Mark::Pilot(0)), name: key.into(), status: "".into(), working: false, live, unread: None, presence: None, latest: None }
+    }
+
+    fn coding(key: &str, needs: bool) -> super::Channel {
+        super::Channel { key: key.into(), name: key.into(), needs, kind: super::Kind::Code, ..Default::default() }
+    }
+
+    /// One ask counts once, wherever it shows: a Pilot waiting in a thread lights the thread's row and its own, and the
+    /// foot of the sidebar says "1 needs you", not 2. Two Pilots, each waiting in its own thread, are two asks. A Pilot
+    /// waiting with no thread in the list (a held ask) still counts, and so does a thread no Pilot works in.
+    #[test]
+    fn one_waiting_ask_reads_one_needs_you_wherever_it_shows() {
+        let words = |threads: &[(&str, bool)], pilots: &[(&str, Option<&str>)]| {
+            let mut m = model(vec![], threads.iter().map(|(k, n)| coding(k, *n)).collect());
+            m.direct = pilots.iter().map(|(p, _)| pilot(p, nova_kit::MarkState::Waiting)).collect();
+            m.works_in = pilots.iter().filter_map(|(p, t)| t.map(|t| (gpui::SharedString::from(*p), gpui::SharedString::from(t)))).collect();
+            super::working_words(&super::working_rows(&m), 0)
+        };
+        assert_eq!(words(&[("t1", true)], &[("bo", Some("t1"))]), "1 needs you", "a Pilot and the thread it waits in");
+        assert_eq!(words(&[("t1", true), ("t2", true)], &[("bo", Some("t1")), ("ada", Some("t2"))]), "2 needs you", "two Pilots, two asks");
+        assert_eq!(words(&[], &[("bo", None)]), "1 needs you", "a held ask with no thread");
+        assert_eq!(words(&[("t1", true)], &[]), "1 needs you", "a thread with no Pilot");
+        assert_eq!(words(&[("t1", false)], &[("bo", Some("t1"))]), "1 needs you", "its thread is not listed as waiting: the Pilot's row still counts");
     }
 
     /// People sits above Threads unless the person placed it, with or without Channels; with no
