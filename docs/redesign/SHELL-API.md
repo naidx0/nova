@@ -79,6 +79,7 @@ state (`api.x(..)`), an associated function needs none (`Api::x(..)`).
 | Rules | `rule_scope` | associated |
 | Memory | `recall_memory`, `memory_remember`, `memory_forget`, `memory_pin`, `memory_restore`, `memory_recalled` | method |
 | Memory | `memory_scan_secrets` | associated |
+| Settings, Import, From Gmail | `gmail_import_source` (the connector whose server has Gmail's `search_threads` and `get_thread`, or none), `gmail_import_labels` (its label names, no mail read), `gmail_import_count` (pick: how many mails match from thread ids only; the count is the person's yes), `gmail_import_run` (pick: refused unless the same pick was counted in the last 30 minutes; each mail one unverified note from Gmail, then one Requests row; docs/CORE-API.md, Gmail into memory) | method; labels, count and run async |
 | Automations | `automation_runs`, `automation_run_now`, `automation_repos` | method |
 | Automations | `automation_scheduler_status` | associated |
 | Sidebar, layout (the person's, per workspace) | `sidebar_layout_get`, `sidebar_layout_set`, `sidebar_pin` (core `sidebar`: `app_kv`, `settings://changed` on a write) | method |
