@@ -970,7 +970,13 @@ fn grid(id: &str, head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &
             .border_l(u(1.))
             .border_color(t.hairline)
             .overflow_hidden()
-            .child(nova_kit::typeface::styled(r, color).child(nova_kit::selectable::selectable(key, StyledText::new(text))))
+            // The words stay inside their cell (cut at its edge, as before), the selectable run with them.
+            .child(
+                nova_kit::typeface::styled(r, color)
+                    .flex_shrink(1.)
+                    .min_w(px(0.))
+                    .child(nova_kit::selectable::selectable(key, StyledText::new(text)).w_full().overflow_hidden()),
+            )
     };
     let num = |text: String| {
         div()
