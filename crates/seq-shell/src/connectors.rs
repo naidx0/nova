@@ -2299,6 +2299,44 @@ mod catalog_tests {
         }
     }
 
+    /// Every package the catalogue runs through `npx` starts at one exact version, never at whatever is newest that
+    /// day. The entries come from `CATALOG`, so one added later is held to it too.
+    #[test]
+    fn every_npx_package_the_catalogue_runs_starts_at_an_exact_version() {
+        let exact = |v: &str| {
+            v.split('.').count() == 3
+                && v.split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        // Controls for the check itself.
+        assert!(
+            exact("2.6.1") && !exact("latest") && !exact("^2.6.1") && !exact("2.6") && !exact("")
+        );
+        let mut seen = 0;
+        for k in CATALOG.iter().filter(|k| k.command == "npx") {
+            let d = Draft {
+                name: k.name.into(),
+                kind: k.kind,
+                command: k.command.into(),
+                args: k.args.iter().map(|a| a.to_string()).collect(),
+                url: String::new(),
+            };
+            let run = cx::launch(&cx::validate(&d, &[], &[]).unwrap(), "seqd", "S", None).args;
+            for package in k.args.iter().filter(|a| !a.starts_with('-')) {
+                let ran = run
+                    .iter()
+                    .find_map(|a| a.strip_prefix(&format!("{package}@")))
+                    .unwrap_or_else(|| panic!("{} runs {package} with no version: {run:?}", k.id));
+                assert!(exact(ran), "{}: {package}@{ran}", k.id);
+                seen += 1;
+            }
+        }
+        assert!(
+            seen >= 1,
+            "the catalogue runs no npx package: this test checks nothing"
+        );
+    }
+
     /// What is wrong with a catalogue entry under OpenBot's catalogue rules (Nov 20): an http server has an https address
     /// and no program; a stdio server has a program and no address; and nothing in it is a secret, since the person
     /// types the key in Connect and it goes to the credential store.

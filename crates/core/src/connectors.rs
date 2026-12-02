@@ -544,6 +544,28 @@ const NOTION_PACKAGE: &str = "@notionhq/notion-mcp-server";
 const LINEAR_URL: &str = "https://mcp.linear.app/mcp";
 const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
 
+/// The version each catalogue package runs at under `npx`. `npx -y <package>` alone fetches whatever release is newest
+/// on every start, so a release nobody here has read would run with the person's token and with the trust the tables
+/// and [`vetted`] give that server. The stored row keeps the bare name; a release of Nova moves a pin.
+const PINS: &[(&str, &str)] = &[
+    (GMAIL_PACKAGE, "1.1.11"),
+    (DRIVE_PACKAGE, "2025.1.14"),
+    (NOTION_PACKAGE, "2.6.1"),
+];
+
+/// A stdio server's arguments as they are run: under `npx`, a catalogue package named with no version runs at its pin
+/// ([`PINS`]). A version the person wrote themselves (`name@1.2.3`, `name@latest`) is theirs and stays.
+fn run_args(c: &Connector) -> Vec<String> {
+    let npx = std::path::Path::new(&c.command)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("npx"));
+    let pin = |a: &String| PINS.iter().find(|(p, _)| npx && a == p);
+    c.args
+        .iter()
+        .map(|a| pin(a).map_or_else(|| a.clone(), |(p, v)| format!("{p}@{v}")))
+        .collect()
+}
+
 /// The scope table for a server we know, by the server it runs (an exact stdio package or an exact HTTP URL), never
 /// by its name: a second account under another name keeps its table, and a server named after one we know gets none.
 fn table_of(c: &Connector) -> &'static [(&'static str, Scope)] {
@@ -1095,7 +1117,7 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         Kind::Stdio => {
             args.push("--".into());
             args.push(c.command.clone());
-            args.extend(c.args.iter().cloned());
+            args.extend(run_args(c));
         }
     }
     Launch {
@@ -1627,12 +1649,38 @@ fn stripped_var(key: &std::ffi::OsStr) -> bool {
         || crate::accounts::SECRET_VARS.contains(&k.as_str())
 }
 
+/// Why [`spawn_server`] could not start `program` (with the server's `env`), in words a person can act on. A script
+/// that starts under its interpreter ([`crate::detect::launch`]) and finds none names the interpreter, not the script.
+pub fn not_started(
+    name: &str,
+    program: &str,
+    env: &[(String, String)],
+    e: &std::io::Error,
+) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            let (started, lead) = crate::detect::launch(std::path::Path::new(program), env);
+            if lead.is_empty() {
+                format!("{name} did not start: this computer has no command named {program}.")
+            } else {
+                let interpreter = started.display();
+                format!("{name} did not start: it runs with {interpreter}, and this computer has no command named {interpreter}.")
+            }
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            format!("{name} did not start: {program} is not allowed to run.")
+        }
+        _ => format!("{name} did not start: {e}"),
+    }
+}
+
 /// Start a stdio server with piped stdin and stdout, `env` added, in its own process tree (a Job Object on Windows, a
 /// process group on Unix) that is killed when the handle drops. The [`stripped_var`]s are taken out first (#1221), so a
 /// wrapper's run secret or an account key does not leak into the person's server by accident; `env` goes in after, so
 /// a connector that needs one of those names sets it itself. A same-user process can still read its parent's
 /// environment: this stops accidental leaks, not a hostile server. A bare command name is looked up as an agent's CLI
-/// is ([`crate::detect::resolve_program`]): Windows itself starts only `name.exe`, and `npx` is `npx.cmd` there.
+/// is ([`crate::detect::resolve_program`]): Windows itself starts only `name.exe`, and `npx` is `npx.cmd` there. A
+/// script with a `#!` line, such as a plugin's entry, starts under its interpreter there ([`crate::detect::launch`]).
 pub fn spawn_server(
     program: &str,
     args: &[String],
@@ -1650,9 +1698,10 @@ fn spawn_with(
     stderr: Stdio,
 ) -> std::io::Result<Box<dyn ChildWrapper>> {
     let mut stderr = Some(stderr);
-    let program = crate::detect::resolve_program(std::path::Path::new(program), env);
+    let (program, lead) = crate::detect::launch(std::path::Path::new(program), env);
     let mut c = CommandWrap::with_new(program, |cmd| {
-        cmd.args(args)
+        cmd.args(lead)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr.take().unwrap_or_else(Stdio::null));
@@ -2672,6 +2721,46 @@ mod tests {
         );
         assert_eq!(cfg["mcpServers"]["seqc_docs"]["command"], "seqd");
         assert_eq!(cfg["mcpServers"].as_object().unwrap().len(), 3);
+    }
+
+    /// `npx -y <package>` fetches whatever release is newest on every start, so a release nobody here has read would
+    /// run with the person's token. A catalogue package named with no version starts at the version pinned for it.
+    #[test]
+    fn a_catalogue_npx_package_starts_at_its_pinned_version() {
+        let ran = |command: &str, package: &str| {
+            let d = Draft {
+                name: "Pin".into(),
+                command: command.into(),
+                args: vec!["-y".into(), package.into()],
+                ..Default::default()
+            };
+            let l = launch(&validate(&d, &[], &[]).unwrap(), "seqd", "S", None);
+            assert_eq!(l.args[l.args.len() - 3..l.args.len() - 1], [command, "-y"]);
+            l.args.last().cloned().unwrap()
+        };
+        for package in [GMAIL_PACKAGE, DRIVE_PACKAGE, NOTION_PACKAGE] {
+            let got = ran("npx", package);
+            let version = got
+                .strip_prefix(&format!("{package}@"))
+                .unwrap_or_else(|| panic!("{got} has no version"));
+            let exact = version.split('.').count() == 3
+                && version
+                    .split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            assert!(exact, "{got}");
+            // The program's full path and its Windows shim are npx too.
+            assert_eq!(ran("C:/tools/npx.cmd", package), got);
+        }
+        // Negative controls: a version the person wrote, another package and another program stay as written.
+        for (command, package) in [
+            ("npx", format!("{NOTION_PACKAGE}@latest")),
+            ("npx", format!("{NOTION_PACKAGE}@1.0.0")),
+            ("npx", format!("{NOTION_PACKAGE}-evil")),
+            ("npx", "@modelcontextprotocol/server-github".to_string()),
+            ("node", NOTION_PACKAGE.to_string()),
+        ] {
+            assert_eq!(ran(command, &package), package, "{command}");
+        }
     }
 
     /// The scope env a thread-scoped `seq` gets (the merged server, ticket 1053): the same pairs `thread_launch` puts
