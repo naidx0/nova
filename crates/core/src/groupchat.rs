@@ -3167,14 +3167,14 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!((r[0].kind.as_str(), r[0].body.as_str()), ("reaction", "👍"));
         assert_eq!(pills, ["👍"], "the pill is on the person's line");
-        assert_eq!(said, [asked.clone()], "Wren posted nothing");
+        assert_eq!(said, std::slice::from_ref(&asked), "Wren posted nothing");
 
         // The marker as it streamed, in rows nothing folded into one.
         let (r, said, pills, _) =
             turn("kept-reacts-streamed", vec![text("[[rea"), text("ct:👍]]")]).await;
         assert_eq!(r[0].kind, "reaction");
         assert_eq!(pills, ["👍"]);
-        assert_eq!(said, [asked.clone()], "no part of the marker stays");
+        assert_eq!(said, std::slice::from_ref(&asked), "no part of the marker stays");
 
         let (r, said, pills, steps) = turn(
             "kept-works-then-reacts",
