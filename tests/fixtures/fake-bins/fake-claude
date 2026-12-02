@@ -8,6 +8,9 @@ Transcript: like the real CLI, every answered turn is logged under CLAUDE_CONFIG
 id>.jsonl as an assistant line with message.usage (input 10, output 5, cache creation 3, cache read 100, the --model it was
 started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home."""
 import json, os, re as _re, sys, time
+# Like the real CLI, it writes UTF-8 (its health check prints ✓ and …); Python's own default on a Windows pipe is the
+# locale's code page, where they cannot be written.
+for _s in (sys.stdout, sys.stderr): _s.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     import fake_shot
@@ -619,13 +622,16 @@ for line in turns:
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": not ok}]}})
         out({"type": "assistant", "message": {"id": f"msg_{n}v{k}", "content": [{"type": "text", "text": f" result {k}: {said}"}]}})
     # "MCPX <server> <tool> <json>" (the MCP matrix, crates/seq-shell/tests/mcp_matrix.rs): what Claude Code does with
-    # one server of its --mcp-config, by name. It starts it and lists its tools, asks about the call (can_use_tool), and
+    # one server of its --mcp-config or its own config, by name. It starts it and lists its tools, asks about the call (can_use_tool), and
     # on a yes calls it. The text says " servers=[..]", " tools <server>=[..]" (or why it has none),
     # " call <server>.<tool>: allow|deny" and " result: <the tool's text>". The last such line of a turn is the one run.
     for srv, tool, raw in _re.findall(r"MCPX (\S+) (\w+) (\{.*\})\r?$", new, _re.M)[-1:]:
         import fake_mcp
         inp = json.loads(raw)
         servers = load_mcp_config_arg().get("mcpServers", {}) if "--mcp-config" in a else {}
+        # As Claude Code does, the servers of its own config (`.claude.json`: claude.ai's connectors, the person's own
+        # servers) load beside --mcp-config's, unless the run asked for --mcp-config's alone.
+        if "--strict-mcp-config" not in a: servers = {**_own_servers(), **servers}
         def _say(tag, t): out({"type": "assistant", "message": {"id": f"msg_{n}mx{tag}", "content": [{"type": "text", "text": t}]}})
         _say("s", " servers=" + json.dumps(fake_mcp.names(servers)))
         c, listed = fake_mcp.open_named(servers, srv)
