@@ -41,11 +41,11 @@ pub const fn role(size: f32, weight: FontWeight, mono: bool) -> Role {
 }
 
 /// Rows, labels and paths: 14/400.
-pub const TEXT14: Role = role(14.0, FontWeight::NORMAL, false);
-pub const TEXT13: Role = role(13.0, FontWeight::NORMAL, false);
-pub const TEXT12: Role = role(12.0, FontWeight::NORMAL, false);
-pub const MONO13: Role = role(13.0, FontWeight::NORMAL, true);
-pub const MONO12: Role = role(12.0, FontWeight::NORMAL, true);
+pub const TEXT14: Role = Role::BODY;
+pub const TEXT13: Role = Role::SECONDARY;
+pub const TEXT12: Role = Role::CAPTION;
+pub const MONO13: Role = Role::MONO;
+pub const MONO12: Role = Role::MONO_META;
 
 /// COMPONENTS G "Pane sub-toolbar": 40 tall plus a hairline, the pane fill; file-type icon 14
 /// text-2 at 16, path 14 text-1 at 37; the right slot ends 12 from the pane edge.
@@ -138,7 +138,7 @@ pub fn pane_tab(
     let s = SurfaceTokens::for_theme(&t);
     let hs = hover_state(id.clone(), window, cx);
     let h = hover_mix(&hs, window, cx);
-    let clear = gpui::hsla(0., 0., 0., 0.);
+    let clear = gpui::transparent_black();
     // The open tab's fill is the row's travelling highlight (`frame::tabs`); a tab draws only its hover wash.
     let bg = if selected { clear } else { mix(clear, s.tab_selected, h * 0.7) };
     let fg = if selected { t.text1 } else { mix(t.text3, t.text2, h) };
@@ -177,7 +177,7 @@ pub fn hover_box(id: impl Into<ElementId>, hover_fill: Hsla, window: &mut Window
     div()
         .id(id)
         .cursor_pointer()
-        .bg(mix(gpui::hsla(0., 0., 0., 0.), hover_fill, h))
+        .bg(mix(gpui::transparent_black(), hover_fill, h))
         .on_hover(fade_listener(hs))
 }
 

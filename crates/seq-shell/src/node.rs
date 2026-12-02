@@ -126,6 +126,7 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     let store = Arc::new(Mutex::new(Store::open(&db).map_err(|e| e.to_string())?));
     sequence_core::connectors::flip_interim_grants(&store.lock().unwrap())
         .map_err(|e| e.to_string())?;
+    sequence_core::connectors::flip_old_agents(&store.lock().unwrap())?;
     let mode = sequence_core::router::load(&data.join("agent-settings.json")).permission;
     let (hub, mut asks) = ApprovalHub::new(mode);
     let rules = store.lock().unwrap().rules().unwrap_or_default();

@@ -2505,6 +2505,7 @@ Service with the same attributes); the profile keeps their names.
   "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "url": "",
   "secrets": [{ "key": "GITHUB_TOKEN", "place": "env" }],                              // place: "env" | "header" (http only)
   "providers": { "claude": true, "codex": false }, "teammates": { "ada": false }, "subagents": false,
+  "all_agents": true,                                                                  // absent when off
   "created_at": 1792600000000, "tool_count": 26, "tools": ["create_issue", "..."], "tools_bytes": 8123,
   "tools_tokens": 2031, "checked_at": 1792600000000, "last_error": null }
 // ConnectorsView (connectors_list)
@@ -2517,7 +2518,7 @@ Service with the same attributes); the profile keeps their names.
 | `connectors_list` | `{ providers? }` (agent ids; default claude, codex, gemini) | `ConnectorsView` |
 | `connector_add` | `{ draft: { name, kind, command, args, url }, secrets?: [{ key, place, value }] }` | `Connector` (enabled for nobody; its tools are counted right after) |
 | `connector_remove` | `{ id }` | `bool`; its secrets are deleted from the credential store |
-| `connector_set` | `{ id, who, on? }`: `who` an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
+| `connector_set` | `{ id, who, on? }`: `who` `agents` (every agent), an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
@@ -2535,7 +2536,10 @@ Event `connectors://changed` after every change. Checks (core `validate`, mirror
 1 to 40 characters, unique; a stdio command; an `https://` URL (or `http://localhost`, `127.0.0.1`, `[::1]`); at most 16 secrets,
 each name letters, digits, `-` and `_` (at most 64), unique, with a value; headers only for HTTP.
 
-**Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's; a delegated run (depth above 0) gets a
+**Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's, and an agent's own entry in
+`providers` over `all_agents` (Tools' Connect and its switch set both; an agent the row has no entry for follows
+`all_agents`). Once per store, where the app opens it (`connectors::flip_old_agents`, app_kv
+`connectors.all_agents_flipped`), a row an older build left on for exactly claude, codex and gemini gets `all_agents`; a delegated run (depth above 0) gets a
 connector only when `subagents` is on (the lean sub-agent profile loads no user connectors by default); a new connector is
 enabled for nobody (never auto-trusted).
 
@@ -3957,7 +3961,7 @@ and `added_by` (a `who`: the author of the note's first history row, so a move k
 | `memory_requests` | `{ by, limit? }` | `[Request]` (`{ id, at, asker: { kind, id }, query, hits, remote, kind, via, note? }`), newest first, at most `limit` (50): who asked memory what, and what Pilots wrote. One row per turn's recall (`via: "turn"`, `hits` the notes its words or meaning found), per memory search a Pilot runs (`"search"`; the same words again in the same run within 2 minutes, with no write between, are answered from the first search and not logged again), and per Pilot write (`"write"` a new note, `"keep"` the same words kept again, `"update"` a note that replaced older ones on its topic; `query` is the note's topic and words, `note` its uid); `kind` is `keyword`, `vector`, `both` or `none`, `remote` the hits memory sources added. Kept 30 days, at most 1000 rows; the words are redacted and cut to 200 characters. |
 | `memory_opened` | `{ by, uid }` | `{ uses }`: the person opened the note, which counts as one use, as being recalled into a turn does. |
 | `memory_status` | `{ by }` | `{ vectors }`: whether recall fuses meaning (an embedder is set: Ollama's `nomic-embed-text` on this machine) with words. |
-| `memory_sources` | `{ by }` | `[{ id, name, save, saves }]`: the memory sources every turn's recall also asks: each connector that declares itself one (its `memory` field: `{ tool, arg, save_tool?, save_arg, save }`, the Supermemory catalogue entry's is `search_memory`/`add_memory`) and is switched on for an agent. Their hits rank with the local notes by reciprocal rank fusion, each line marked with the source's name; `saves` says whether it takes notes. |
+| `memory_sources` | `{ by }` | `[{ id, name, save, saves }]`: the memory sources a turn's recall also asks: each connector that declares itself one (its `memory` field: `{ tool, arg, save_tool?, save_arg, save }`, the Supermemory catalogue entry's is `search_memory`/`add_memory`) and is switched on for an agent. A turn asks the ones its own run gets as a connector: on for its agent, or for its teammate. Their hits rank with the local notes by reciprocal rank fusion, each line marked with the source's name; `saves` says whether it takes notes. |
 | `memory_source_set` | `{ by, id, save }` | The declaration after the change: with `save` on, the person's own new notes (never a workspace's) also go to it, once each, starting after the newest note. Writes stay local while it is off, the default. |
 
 ### Operation log (S5, schema 40, `memlayers::oplog`)

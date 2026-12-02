@@ -1,0 +1,57 @@
+# Raw colours outside the palette files, counted by crates/seq-guards/tests/raw_colours.rs.
+# `path count`, from native/. A count may only go down: when a file loses one, lower its line; at 0, remove it.
+# A new line needs a reason a reviewer accepts. Each group says why its colours are here.
+
+# A palette of one thing, the same in light and dark. Owed a home in the kit beside the other palettes.
+# The tool tiles: three gradient stops per kind of tool, and the white of the glyph and its gloss.
+kit/src/icons.rs 41
+# The five signals a person can choose, and the ink that stands for "none".
+scenes/src/pages/settings/general.rs 6
+# One colour per provider on the usage chart, a light and a dark each.
+scenes/src/pages/home/usage.rs 8
+# The focus ring. The same values as `primary`, kept apart so a colour a person chooses never recolours the ring.
+kit/src/controls/focus.rs 2
+# The loading mark's pills are ink on its sky tile in both modes.
+kit/src/controls/spinner.rs 1
+
+# A control's own hover and press: a theme role mixed toward grey or black by the motion's share.
+kit/src/controls/button.rs 2
+kit/src/overlays/button.rs 1
+# The same for the chat box's send button, twice, and one run that is only measured (see the next group).
+kit/src/controls/composer.rs 3
+
+# A text run that is only measured, never painted: the run needs a colour and none is drawn.
+kit/src/controls/text_atoms.rs 1
+kit/src/typeface.rs 1
+scenes/src/pages/settings/ui.rs 1
+shell/src/sidebar.rs 1
+
+# A shadow set by hand: crates/seq-guards/raw-shadows-allow.txt says what it waits for.
+scenes/src/chat/tray.rs 1
+
+# A see-through black or white worked out from two theme colours, so a glide can pass over text.
+scenes/src/nova.rs 2
+
+# White on a colour: a label on the record red, initials on a workspace's own colour.
+scenes/src/chat/items.rs 1
+scenes/src/pages/settings/account.rs 1
+
+# The window's close button on Windows: the platform's red and its white glyph.
+shell/src/chrome.rs 2
+
+# A picture of something that is not the app: a page of a PDF, a video frame, a remote screen. Paper is white in dark
+# too.
+scenes/src/pages/surfaces/files.rs 1
+scenes/src/pages/surfaces/media.rs 10
+scenes/src/pages/surfaces/remote.rs 3
+
+# Sample data: the colour a workspace was given. Data, not a role.
+scenes/src/pages/foundations/data.rs 4
+scenes/src/pages/foundations/switcher.rs 1
+scenes/src/pages/foundations/workspace.rs 1
+scenes/src/pages/settings/data.rs 3
+
+# Owed. The picker's filled star is gold here and `text1` in the model menu and in Settings: one of them goes.
+scenes/src/pages/foundations/composer.rs 1
+# Owed. The swatch sheet draws an older palette by hand; it should read the theme it is a sheet of.
+scenes/src/pages/tokens.rs 22

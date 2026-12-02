@@ -1,0 +1,32 @@
+# Corners set as a number, counted by crates/seq-guards/tests/raw_corners.rs.
+# `path count`, from native/. A count may only go down: when a file loses one, lower its line; at 0, remove it.
+# A new line needs a reason a reviewer accepts. Each group says why its corners are here.
+
+# A shape, not a box: the end of a bar, a tick, a caret, a track, 3 px or less. No corner of the scale is this small.
+kit/src/controls/composer.rs 1
+kit/src/controls/slider.rs 2
+scenes/src/pages/foundations/onboarding.rs 2
+scenes/src/pages/settings/general.rs 1
+scenes/src/pages/settings/skills.rs 1
+scenes/src/pages/surfaces/doc.rs 3
+
+# A picture of something that is not the app (a file's page, a video, a phone's frame), and the design sheet's
+# swatches.
+scenes/src/pages/surfaces/files.rs 1
+scenes/src/pages/surfaces/media.rs 5
+scenes/src/pages/surfaces/preview.rs 1
+scenes/src/pages/tokens.rs 3
+
+# Held. An open pull request changes these files, so nothing in them moves here.
+kit/src/controls/tags.rs 2
+scenes/src/chat/items.rs 19
+scenes/src/chat/mod.rs 1
+scenes/src/pages/settings/account.rs 1
+
+# Owed. A small box rounded at 4 to 7: a reaction, the quote button, a block inside a message, a small chip. The
+# smallest named corner of a box is `ROW` at 10, and a menu row has its own 6 (`menu::ROW_RADIUS`). These want one
+# name for "a small box", which is a design call, and a shot to show what moved.
+kit/src/markdown.rs 1
+kit/src/selectable.rs 1
+scenes/src/chat/reactions.rs 8
+scenes/src/pages/foundations/composer.rs 1

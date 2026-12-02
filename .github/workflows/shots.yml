@@ -1,0 +1,132 @@
+# Shots: a pull request's screenshots, made by CI. The pull request names what to shoot in a fenced `shots` block (scene
+# ids and real-app scripts, one per line; scripts/pr-shots.mjs says how) and this renders each at its base and at its
+# head, light and dark. Not one of the required checks.
+#   plan     reads the block from the pull request's body (Linux, seconds)
+#   render   builds the app with the `shot` feature and renders (Windows: the cheapest runner that renders faithfully.
+#            This GPUI has no offscreen render on Linux, and macOS runners are the scarce ones)
+# This workflow runs the pull request's code, so its token only reads. It hands the PNGs over as an artifact, and
+# shots-publish.yml, which never runs that code, stores them and writes the comment.
+name: shots
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, closed]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  plan:
+    name: what to shoot
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      render: ${{ steps.plan.outputs.render }}
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The body is the author's text: it reaches the script through the environment, never a shell line. A closed pull
+      # request and an edit that left the block as it was render nothing.
+      - name: read the shots block
+        id: plan
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          ACTION: ${{ github.event.action }}
+          BODY_EDITED: ${{ github.event.changes.body != null }}
+          OLD_BODY: ${{ github.event.changes.body.from }}
+        run: node scripts/pr-shots.mjs plan
+
+  render:
+    name: render (Windows)
+    needs: plan
+    if: needs.plan.outputs.render == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # A new push or a changed block replaces the render under way; an edit that renders nothing leaves it alone.
+    concurrency:
+      group: shots-render-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+    steps:
+      # The pull request as its merge with the base: HEAD is the after, its first parent the before.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 25GB
+          workspace-copy: true
+          trusted-dev-drive: true
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
+          cache-targets: false
+          save-if: false
+      # The native tests' cached target (ci.yml saves it on main): the app's dependencies are in it already. Read only.
+      - name: restore the target dir
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
+          key: native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-shots
+          restore-keys: |
+            native-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}-
+            native-${{ runner.os }}-
+      - name: date the unchanged sources back
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        run: node scripts/ci-mtimes.mjs restore native/target
+      # The linker gives a Windows program's main thread 1 MiB of stack, which a debug build's scene render overflows: this
+      # build reserves 8 MiB, as the other desktops give. Only the app's own link step takes the flag.
+      - name: build the pull request's app
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608
+      # A real-app script's Pilots start seqd from beside the app.
+      - name: build seqd beside it, for the real-app scripts
+        if: contains(needs.plan.outputs.plan, '"script"')
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: cargo build --locked -p sequence-daemon --target-dir native/target
+      # The runner's screen is 1024 by 768 and Windows clamps a window to its screen, but a scene is drawn in tiles the
+      # size of the app's window (1404 by 864): on the small screen each tile came out cut, with black bands between.
+      # A screen that stayed small fails here, not as a wrong picture.
+      - name: a screen the app's window fits
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "the screen is $($screen.Width) by $($screen.Height)"
+          if ($screen.Width -lt 1920 -or $screen.Height -lt 1080) { throw "the screen stayed too small to render on" }
+      - name: render the after
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          cp scripts/pr-shots.mjs "$RUNNER_TEMP/pr-shots.mjs"
+          node "$RUNNER_TEMP/pr-shots.mjs" render head "$RUNNER_TEMP/shots"
+      # The base may lack what this pull request adds (a scene, a script step): the comment says so in its column.
+      - name: build the base and render the before
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: |
+          # The sources were dated back above, and a forced checkout writes anew every file whose date is not the one
+          # git recorded: the whole workspace then rebuilt. Git re-reads them first, so only what differs is written.
+          git update-index -q --refresh || true
+          git checkout --quiet --force --detach HEAD^1
+          if cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608; then
+            node "$RUNNER_TEMP/pr-shots.mjs" render base "$RUNNER_TEMP/shots"
+          else
+            echo "::warning::the base did not build with the shot feature: no before shots"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: error
+          retention-days: 7

@@ -228,7 +228,7 @@ pub fn plus(st: &Entity<PaneState>, align: nova_kit::overlays::Align, window: &m
         }))
         .when(held, |d| {
             let chip = (nova_kit::overlays::Tooltip::text(NAME))(window, cx);
-            d.child(div().absolute().top_full().right_0().mt(nova_kit::u(nova_kit::units::sp_2)).child(gpui::deferred(chip).with_priority(3)))
+            d.child(div().absolute().top_full().right_0().mt(nova_kit::u(nova_kit::units::sp_2)).child(gpui::deferred(chip).with_priority(nova_kit::units::layer::TIP)))
         })
         .into_any_element()
 }

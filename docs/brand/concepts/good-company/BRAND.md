@@ -167,7 +167,7 @@ Measured on demo.reasonmachines.com (computed styles, `~/dev/lanes/reason-ref/li
   receipt, window) and a full pill (buttons, marks, chips, composer, search, the top-bar name).
 - NEVER use a shadow in the app. The one exception is something that floats over the page (a menu,
   a hover preview): 0 6px 18px, ink at 8%.
-- NEVER put a box inside a box. Hairlines are 1 px, ink at 8% (white at 8% on dark).
+- NEVER put a box inside a box. Hairlines are 1 px, ink at 6% (white at 7% on dark).
 - MUST keep one left edge per column, and a reading column of 680 at most. A coding thread is the one exception: its
   column and chat box are 800, since code, diffs and tool lines need the width.
 - Because: room and alignment group things faster than borders do.
@@ -256,10 +256,10 @@ Measured on demo.reasonmachines.com (computed styles, `~/dev/lanes/reason-ref/li
   and a chevron, no logo. Nothing hangs under the box; where the thread runs and how full it is live in Details.
 - MUST use one sidebar for a solo builder and for a team. Order: Pilots, channels, threads, people.
   A solo builder can add a channel or a person at any time and nothing moves.
-- MUST draw a Pilot row as Reason draws one: 56 high, a face 32 on the lead edge, the name and
+- MUST draw a Pilot row as Reason draws one: 60 high, a face 32 on the lead edge, the name and
   its last line on the text edge. Every sidebar row's words start on one of two edges: the lead edge (section names,
   thread titles, Show more) or the text edge (nav labels, Pilot names, channel names).
-- MUST draw a coding thread as a two-line row as well, 56 high, with no leading tile: the title on the lead edge,
+- MUST draw a coding thread as a two-line row as well, 60 high, with no leading tile: the title on the lead edge,
   then a meta line of small glyphs in this order: where it runs, the PR and its state, the changes. Nothing sits on
   the meta line without data behind it. A chat stays one line, 32 high.
 - MUST show five rows in a section, then "Show more". Each person can set 3, 5, 10 or all in
@@ -376,8 +376,8 @@ Measured on demo.reasonmachines.com (computed styles, `~/dev/lanes/reason-ref/li
 | Details pane | 380 wide, opens on the right, closed by default (the owner asked for it bigger and airier). Rows 48 high, grey, corners 16, content 16 in with 12 between face, words and control; a sub-agent or routine row is two lines, 60 high. Blocks 24 apart. The face is 56; the name is plain title text that edits on click, nothing under it. Model, autonomy and computer are one block of label and value. Opened by the header's panel icon on every chat surface; after a Pilot's own blocks, and alone elsewhere, four quiet blocks, each only when it has something: Workspace (the thread's place on one row, the device's icon and then the path of its folder with the full path in the tooltip, as the coding thread's card reads it; the branch with its +a -d, the pull request and its state), Working (running sub-threads with their time, a press opens one), Usage (each account's window and its % left on a thin quiet meter: a 4 high neutral track, the third-text fill, the warning tone only under a fifth left; never the provider colour of the Usage page), Context (the share of the room used before the agent's CLI compacts by itself as the one figure, "124k of 200k" under it, the same meter over the whole window with a tick where it compacts, and Compact context as a quiet word on its own line under the meter; the meter takes the warning tone only near that tick, and that is the only warning). A row's glyph sits in a slot the width of a face, so every row's words start on one edge. Under the width where the chat keeps 360 beside it, it covers the chat from the right. Beside a coding thread's code pane its toggle stands at the chat column's top right and the panel opens over the chat column, never over the code pane. |
 | Sidebar | 264 wide. The head holds the workspace, the sidebar button, Back and Forward. Nav rows under it, each a glyph and a label (New, Search, Home; Search opens search and never shows selected). Order: Pilots, channels, threads, people. |
 | Chat row | 32 high, corners 10. Pad 10, icon 18, gap 10, Inter 420, 14 / 18. Dot 8, 12 from the right edge. |
-| Pilot row | 56 high, corners 10. Face 32 at Default text, scaling with the text size and never taller than its row less 8; 6 in from the row's edge, the name 10 after it, 500, 14 / 18; last line 400, 12 / 16 under it. Every list that shows a Pilot (the sidebar, Home) wears this face. |
-| Coding thread row | 56 high, corners 10, no leading tile. Title on the lead edge (screen 17), 500, 14 / 18; under it the meta line 400, 12 / 16, third text: place glyph 12, PR or branch glyph and state, counts in Geist Mono. |
+| Pilot row | 60 high, corners 10. Face 32 at Default text, scaling with the text size and never taller than its row less 8; 6 in from the row's edge, the name 10 after it, 500, 14 / 18; last line 400, 12 / 16, 6 under it. Every list that shows a Pilot (the sidebar, Home) wears this face. |
+| Coding thread row | 60 high, corners 10, no leading tile. Title on the lead edge (screen 17), 500, 14 / 18; 6 under it the meta line 400, 12 / 16, third text: place glyph 12, PR or branch glyph and state, counts in Geist Mono. |
 | Sidebar sections | Show the five most recent rows (3, 5, 10 or all, set per person), then "Show more" as plain text on the lead edge. Any section folds to one line and keeps its count. Unread and waiting rows stay out. |
 | Sidebar states | Selected: a grey pill, never a coloured bar. Unread: 600 weight and an ink dot. Waits for you: a signal dot or count. |
 | Your message | A grey bubble on the right, corners 18 with one 6 px corner. Padding 8 and 14. |

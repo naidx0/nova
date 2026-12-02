@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, hsla, AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
+    div, AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
@@ -135,7 +135,7 @@ impl RenderOnce for ListRow {
         let h = if live { hover_mix(&hs, window, cx) } else { 0.0 };
         let ps = press_state(self.id.clone(), window, cx);
         let p = if live { hover_mix(&ps, window, cx) } else { 0.0 };
-        let base = if self.selected { self.selected_fill.unwrap_or(t.selected) } else { hsla(0., 0., 0., 0.) };
+        let base = if self.selected { self.selected_fill.unwrap_or(t.selected) } else { gpui::transparent_black() };
         let fill = pressed(if self.selected { base } else { mix(base, t.hover, h) }, t.hover, p);
         let press_sel = format!("{}-pressed", self.id);
         let label_sel = format!("{}-label", self.id);
