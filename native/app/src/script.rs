@@ -351,6 +351,8 @@ fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, c
             Step::Connect(agent) => {
                 let api = nova_data::api(cx).ok_or("no app data")?;
                 api.accounts_use_default(agent, agent, "default").map_err(|e| e.to_string())?;
+                // As Settings > Providers does: open chats (New) read again the model they start on.
+                nova_scenes::chat::providers_changed(cx);
             }
             Step::Pilot(_) | Step::PilotAs(..) => {
                 use nova_data::sequence_core::{pilots::Permission, teammates::Draft};
