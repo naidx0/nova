@@ -1,6 +1,6 @@
 //! Memory sources: a connector that declares itself one (its `memory` field: the MCP tool that searches it, the argument
-//! the words go in, and the tool that saves to it) is asked by every turn's recall while it is switched on for an agent,
-//! and its hits rank with the local notes by reciprocal rank fusion, each marked with its name
+//! the words go in, and the tool that saves to it) is asked by a turn's recall while it is switched on for that turn's
+//! agent, and its hits rank with the local notes by reciprocal rank fusion, each marked with its name
 //! ([`crate::recall::RemoteHit`], [`Store::mem_recall_turn_with`]). Writes stay local unless the source's own `save`
 //! setting is on; then the person's own new notes go to it too, once each. The core holds the declarations, the
 //! fusion, the outbox and the reading of a tool's answer; the shell makes the calls (`seq_shell::memsources`).
@@ -65,7 +65,7 @@ pub fn decl(c: &Connector) -> Option<Decl> {
 
 /// Whether a connector is switched on for any agent (a turn of that agent could use it).
 pub fn enabled(c: &Connector) -> bool {
-    c.providers.values().any(|on| *on) || c.teammates.values().any(|on| *on)
+    c.all_agents || c.providers.values().any(|on| *on) || c.teammates.values().any(|on| *on)
 }
 
 fn cursor_key(id: &str) -> String {

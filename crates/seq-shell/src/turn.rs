@@ -1022,7 +1022,14 @@ pub async fn start_turn_inner(
     let remote = if peer {
         vec![]
     } else {
-        crate::memsources::for_turn(&app.store, &crate::connectors::Vault, &prompt).await
+        crate::memsources::for_turn(
+            &app.store,
+            &crate::connectors::Vault,
+            &prompt,
+            &agent,
+            mate.as_ref().map(|t| t.id.as_str()),
+        )
+        .await
     };
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal) = {
         let s = app.store.lock().unwrap();

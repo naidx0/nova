@@ -603,8 +603,8 @@ fn google_rows_moved(
     Ok(all)
 }
 
-/// Install catalogue entry `id` as a connector switched on for `agents` (every Pilot's CLI gets it), or give an
-/// installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
+/// Install catalogue entry `id` as a connector switched on for every agent (every Pilot's CLI gets it; `agents` names
+/// more), or give an installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
 pub fn connect(
     s: &sequence_core::Store,
     vault: &dyn cx::Secrets,
@@ -697,6 +697,8 @@ pub fn connect_with(
             give_bridges(&c, &h);
         }
     }
+    // Connect is for every Pilot's agent, not only the ones `agents` names.
+    cx::switch_agents(&mut c, true);
     for a in agents {
         c.providers.insert(a.to_string(), true);
     }
@@ -2391,6 +2393,32 @@ mod catalog_tests {
         ] {
             let bad = entry_problems(&planted);
             assert!(bad.iter().any(|b| b.contains(rule)), "{rule}: {bad:?}");
+        }
+    }
+
+    /// Connect is for every Pilot's agent: the ones a person picks (an ACP agent such as OpenCode or Devin), not only
+    /// the three the catalogue once named, and the GitHub row Nova's own sign-in installs too.
+    #[test]
+    fn connect_switches_the_connector_on_for_every_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        connect(&s, &v, "notion", Some("ntn-fake-r4"), PROVIDERS).unwrap();
+        github_by_app(&s, &v, true, PROVIDERS).unwrap().unwrap();
+        let all = s.connectors().unwrap();
+        for p in [
+            "claude",
+            "codex",
+            "opencode",
+            "devin",
+            "antigravity",
+            "grok",
+        ] {
+            let mut on: Vec<&str> = cx::for_run(&all, p, None, 0)
+                .into_iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            on.sort();
+            assert_eq!(on, ["GitHub", "Notion"], "{p}");
         }
     }
 

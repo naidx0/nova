@@ -107,6 +107,10 @@ pub struct Connector {
     /// Per teammate, over the provider switch: a teammate's runs follow this when it is set.
     #[serde(default)]
     pub teammates: BTreeMap<String, bool>,
+    /// On for every agent (Tools' Connect and its switch), one the registry gains later too. An agent's own entry in
+    /// `providers` still wins. Off is not written.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all_agents: bool,
     /// Delegated runs (depth above 0) get it too. Off: the lean sub-agent profile loads no connectors.
     #[serde(default)]
     pub subagents: bool,
@@ -344,6 +348,7 @@ pub fn validate(
             .collect(),
         providers: BTreeMap::new(),
         teammates: BTreeMap::new(),
+        all_agents: false,
         subagents: false,
         created_at: now(),
         tool_count: None,
@@ -813,8 +818,53 @@ pub fn remove_reporting(
     Ok(Some(left))
 }
 
-/// Switch a connector for a provider, a teammate (`who` = `teammate:<id>`, `value` None clears it) or sub-agents
-/// (`who` = `subagents`).
+/// What a row was switched on for before a switch meant every agent: three names that stood for all of them (the
+/// third is not an agent a person can pick).
+const OLD_AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
+
+/// The kv key set once [`flip_old_agents`] has run on this store.
+pub const AGENTS_FLIPPED_KEY: &str = "connectors.all_agents_flipped";
+
+/// Once per store, where the app opens it and before anything launches: a row an older build left on for exactly
+/// [`OLD_AGENTS`] is switched on for every agent ([`switch_agents`]), which is what its switch meant; any other row is
+/// kept as it is. Returns how many rows it switched.
+pub fn flip_old_agents(store: &Store) -> Result<usize, String> {
+    let e = |x: rusqlite::Error| x.to_string();
+    if store.kv(AGENTS_FLIPPED_KEY).map_err(e)?.is_some() {
+        return Ok(0);
+    }
+    let old = |c: &Connector| {
+        c.providers.len() == OLD_AGENTS.len()
+            && OLD_AGENTS
+                .iter()
+                .all(|a| c.providers.get(*a) == Some(&true))
+    };
+    let mut n = 0;
+    for mut c in store.connectors().map_err(e)?.into_iter().filter(old) {
+        switch_agents(&mut c, true);
+        store.put_connector(&c).map_err(e)?;
+        n += 1;
+    }
+    store.set_kv(AGENTS_FLIPPED_KEY, "1").map_err(e)?;
+    Ok(n)
+}
+
+/// Tools' Connect and its switch: `c` on or off for every agent. On names each agent the registry knows (what Settings
+/// lists) and keeps the flag, so one added later follows; off covers every agent the row names, an import's too.
+pub fn switch_agents(c: &mut Connector, on: bool) {
+    c.all_agents = on;
+    if on {
+        for p in &crate::providers::registry().providers {
+            c.providers.insert(p.id.clone(), true);
+        }
+    }
+    for v in c.providers.values_mut() {
+        *v = on;
+    }
+}
+
+/// Switch a connector for every agent (`who` = `agents`), one provider, a teammate (`who` = `teammate:<id>`, `value`
+/// None clears it) or sub-agents (`who` = `subagents`).
 pub fn set_enabled(
     store: &Store,
     id: &str,
@@ -827,6 +877,8 @@ pub fn set_enabled(
         .ok_or("That connector is gone.")?;
     if who == "subagents" {
         c.subagents = value.unwrap_or(false);
+    } else if who == "agents" {
+        switch_agents(&mut c, value.unwrap_or(false));
     } else if let Some(t) = who.strip_prefix("teammate:") {
         match value {
             Some(v) => c.teammates.insert(t.into(), v),
@@ -879,7 +931,7 @@ pub fn record_tools(
 }
 
 /// Whether a run gets this connector: a teammate's own switch wins over the provider's; a delegated run gets it only
-/// when the connector allows sub-agents.
+/// when the connector allows sub-agents. An agent the row has no entry for follows `all_agents`.
 pub fn enabled_for(c: &Connector, provider: &str, teammate: Option<&str>, depth: u32) -> bool {
     if depth > 0 && !c.subagents {
         return false;
@@ -887,7 +939,7 @@ pub fn enabled_for(c: &Connector, provider: &str, teammate: Option<&str>, depth:
     if let Some(v) = teammate.and_then(|t| c.teammates.get(t)) {
         return *v;
     }
-    c.providers.get(provider).copied().unwrap_or(false)
+    c.providers.get(provider).copied().unwrap_or(c.all_agents)
 }
 
 pub fn for_run<'a>(
@@ -2130,6 +2182,93 @@ mod tests {
             place: Place::Env,
             value: value.into(),
         }
+    }
+
+    /// Tools' switch is for every agent: each one the registry knows (the ones a person can pick, not three by name),
+    /// one added later, and off again for every agent the row names, an imported row's included.
+    #[test]
+    fn the_agents_switch_reaches_every_agent_and_turns_every_one_off() {
+        let s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        let id = add(&s, &v, &draft("Notes"), &[]).unwrap().id;
+        let all: Vec<&str> = crate::providers::registry()
+            .providers
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert!(
+            all.contains(&"opencode") && all.contains(&"devin") && all.contains(&"claude"),
+            "control: the registry lists the agents a person picks: {all:?}"
+        );
+        let on = set_enabled(&s, &id, "agents", Some(true)).unwrap();
+        for p in all.iter().chain(&["an-agent-added-later"]) {
+            assert!(enabled_for(&on, p, None, 0), "{p}");
+        }
+        // One agent's own switch still wins.
+        let but = set_enabled(&s, &id, "codex", Some(false)).unwrap();
+        assert!(!enabled_for(&but, "codex", None, 0) && enabled_for(&but, "devin", None, 0));
+        let off = set_enabled(&s, &id, "agents", Some(false)).unwrap();
+        for p in all.iter().chain(&["an-agent-added-later"]) {
+            assert!(!enabled_for(&off, p, None, 0), "{p}");
+        }
+        // An import is on for the agents it named; the switch turns those off too.
+        let imported = add(&s, &v, &draft("Imported"), &[]).unwrap().id;
+        for p in ["claude", "opencode", "devin"] {
+            set_enabled(&s, &imported, p, Some(true)).unwrap();
+        }
+        let off = set_enabled(&s, &imported, "agents", Some(false)).unwrap();
+        for p in ["claude", "opencode", "devin"] {
+            assert!(!enabled_for(&off, p, None, 0), "{p}");
+        }
+    }
+
+    /// Before the switch was for every agent it named three. Once per store, a row left on for exactly those is
+    /// switched on for every agent; a row that names one agent, or the three with one off, is kept as it is.
+    #[test]
+    fn a_row_left_on_for_the_old_three_names_is_switched_on_for_every_agent_once() {
+        let s = Store::memory_db().unwrap();
+        let put = |id: &str, providers: Value| {
+            let c: Connector = serde_json::from_value(
+                json!({"id": id, "name": id, "server": format!("seqc_{id}"), "kind": "stdio",
+                "command": "x", "created_at": 0, "providers": providers}),
+            )
+            .unwrap();
+            s.put_connector(&c).unwrap();
+        };
+        let get = |id: &str| s.connector(id).unwrap().unwrap();
+        put(
+            "old",
+            json!({"claude": true, "codex": true, "gemini": true}),
+        );
+        put("one", json!({"claude": true}));
+        put(
+            "off",
+            json!({"claude": true, "codex": false, "gemini": true}),
+        );
+        // Control: until the store is opened by this build a row means only what it says.
+        assert!(!enabled_for(&get("old"), "opencode", None, 0));
+        let (one, off) = (get("one"), get("off"));
+        assert_eq!(flip_old_agents(&s).unwrap(), 1);
+        let old = get("old");
+        assert!(old.all_agents);
+        for p in [
+            "claude",
+            "codex",
+            "opencode",
+            "devin",
+            "an-agent-added-later",
+        ] {
+            assert!(enabled_for(&old, p, None, 0), "{p}");
+        }
+        assert_eq!((get("one"), get("off")), (one, off), "left as they were");
+        assert!(!enabled_for(&get("one"), "opencode", None, 0));
+        // Once per store: a row written with those three names afterwards is not touched.
+        put(
+            "later",
+            json!({"claude": true, "codex": true, "gemini": true}),
+        );
+        assert_eq!(flip_old_agents(&s).unwrap(), 0);
+        assert!(!enabled_for(&get("later"), "opencode", None, 0));
     }
 
     #[test]
