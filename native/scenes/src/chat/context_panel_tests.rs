@@ -158,6 +158,7 @@ fn no_usage_draws_no_context_section(cx: &mut TestAppContext) {
     let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(idle)), cx));
     vcx.simulate_resize(size(px(1400.), px(900.)));
     settle(vcx);
+    open_card(vcx);
     assert!(at(vcx, "obs-card").is_some(), "control: the card is drawn");
     assert_eq!(view.read_with(vcx, |v, _| v.context), None, "no usage yet");
     for sel in ["obs-head-context", "obs-context", "obs-compact"] {
@@ -268,6 +269,7 @@ fn a_stored_thread_reads_its_clis_own_compaction_point(cx: &mut TestAppContext) 
             cx.notify();
         });
         settle(vcx);
+        open_card(vcx);
         let fill = view.read_with(vcx, |v, cx| v.fill(cx)).expect("its context");
         assert_eq!((fill.compact_at, fill.figure().as_str()), (at, figure), "{agent}: where its own settings say it compacts");
         let bar = b(vcx, "obs-context-bar");
@@ -280,6 +282,13 @@ fn a_stored_thread_reads_its_clis_own_compaction_point(cx: &mut TestAppContext) 
             None => assert!(!at_sel(vcx, "obs-context-tick") && !at_sel(vcx, "obs-compact"), "{agent}: a CLI that never compacts has no tick and no Compact context"),
         }
     }
+}
+
+/// Contract change (the run card opens from the side panel's Context row; it stood at the thread's right): opens it.
+fn open_card(vcx: &mut VisualTestContext) {
+    let row = b(vcx, "side-list-context");
+    vcx.simulate_click(row.center(), Modifiers::none());
+    settle(vcx);
 }
 
 fn at_sel(vcx: &mut VisualTestContext, sel: &str) -> bool {
@@ -307,6 +316,7 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
     vcx.simulate_resize(size(px(1400.), px(900.)));
     settle(vcx);
+    open_card(vcx);
     let place = view.read_with(vcx, obs::place_of);
     let icon = crate::computers::of_thread(&api, id);
     assert_eq!(place.icon, icon, "the device's own icon, the header's");
@@ -330,7 +340,8 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     assert!(row.contains(&glyph.center()) && words.left() >= glyph.right(), "Details: the same icon, then the path: {glyph:?} {words:?} in {row:?}");
     assert!(at(vcx, "details-workspace-computer").is_none(), "Details names the place once");
 
-    // Put away, the rail's mark for the place says the same, and a folder with no branch wears no branch mark.
+    // Put away, the side panel's rows stand again. Contract change (the rail is gone, and with it its mark for the
+    // place: the place reads in the card's head, which the Context row opens).
     view.update(vcx, |v, cx| v.toggle_details(cx));
     settle(vcx);
     // The card moves as Details closes: Minimise is measured once it stands still, or the press lands on the path beside
@@ -352,13 +363,7 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     }
     assert!(at(vcx, "obs-card").is_none(), "control: the card is put away");
     assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: no tooltip stands");
-    // The rail slides in: its mark is measured once it stands still, or the hover lands where it was a frame ago.
-    let mark = still(vcx, "obs-rail-computer");
-    assert!(at(vcx, "obs-rail-branch").is_none(), "no branch mark for a folder with no branch");
-    vcx.simulate_mouse_move(mark.center(), None, Modifiers::none());
-    vcx.executor().advance_clock(std::time::Duration::from_millis(600));
-    settle(vcx);
-    assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_some(), "the rail's mark says the same place");
+    assert!(at(vcx, "side-list-context").is_some() && at(vcx, "obs-rail").is_none(), "the rows stand again, no rail");
 }
 
 /// A run's folder reads as its own name ("Agent Work"), never a cut path ("...\Documents\Agent Work"), whatever its
