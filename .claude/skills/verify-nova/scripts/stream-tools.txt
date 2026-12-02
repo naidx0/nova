@@ -1,0 +1,23 @@
+# stream-tools: a coding run that streams 30 repeated tool calls (Bash, 1.5 s apart) and then answers; the run view
+# while it streams and once it is done, light and dark. The app must stay open the whole time.
+connect claude
+pilot Ada
+coding ada Price audit
+wait 1500
+theme light
+type SLOWSTEP 30 check every docs page for prices
+send
+wait 6000
+shot 01-streaming-light
+theme dark
+wait 300
+shot 02-streaming-dark
+theme light
+wait 20000
+shot 03-streaming-later-light
+wait 25000
+shot 04-done-light
+theme dark
+wait 300
+shot 05-done-dark
+quit

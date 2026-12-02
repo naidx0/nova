@@ -4,7 +4,7 @@
 //
 //   node .claude/skills/verify-nova/verify-nova.mjs build                 the app with the `shot` feature, and seqd beside it
 //   node .claude/skills/verify-nova/verify-nova.mjs doctor [<run>]        read-only: is this build (and this run) worth driving?
-//   node .claude/skills/verify-nova/verify-nova.mjs launch <script.txt> [--run <name>] [--reply <file>|--echo]
+//   node .claude/skills/verify-nova/verify-nova.mjs launch <script.txt> [--run <name>] [--reply <file>|--echo] [--seed <folder>]
 //                                                         [--first-run] [--env K=V]... [--ready-timeout <s>]
 //   node .claude/skills/verify-nova/verify-nova.mjs wait <run> [--timeout <s>]   until the script quits; collects the evidence
 //   node .claude/skills/verify-nova/verify-nova.mjs cleanup <run>         stops what the run started, removes its world, keeps evidence
@@ -51,7 +51,7 @@ function opts(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--env") o.env.push(argv[++i]);
-    else if (["--run", "--reply", "--timeout", "--ready-timeout"].includes(a)) o[a.slice(2).replace("-t", "T")] = argv[++i];
+    else if (["--run", "--reply", "--seed", "--timeout", "--ready-timeout"].includes(a)) o[a.slice(2).replace("-t", "T")] = argv[++i];
     else if (a === "--echo") o.echo = true;
     else if (a === "--first-run") o.firstRun = true;
     else if (a.startsWith("--")) die(`unknown option ${a}`, 2);
@@ -157,6 +157,12 @@ export function makeWorld(run, o, script) {
     if (WIN) fs.writeFileSync(bin, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`);
     else fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
   }
+  // --seed <folder>: its files in every folder a run's chat works in, so an answer can link to them: the default
+  // folder of a DM or a New thread (Documents/Agent Work in the run's home) and the `coding` step's folder (code/).
+  if (o.seed) {
+    if (!exists(o.seed)) die(`no seed folder ${o.seed}`, 2);
+    for (const to of [path.join(world, "home", "Documents", "Agent Work"), path.join(world, "code")]) fs.cpSync(o.seed, to, { recursive: true });
+  }
   fs.copyFileSync(script, path.join(evidence, "script.txt"));
   const home = path.join(world, "home");
   const system = WIN ? [path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"), process.env.SystemRoot ?? "C:\\Windows"] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -169,6 +175,8 @@ export function makeWorld(run, o, script) {
     SEQUENCE_SCRIPT: path.join(evidence, "script.txt"), SEQUENCE_SCRIPT_OUT: path.join(evidence, "shots"),
     NOVA_CRASH_DIR: path.join(evidence, "crash"),
     FAKE_SHOT: "1",
+    // One line per agent session the app started, with its argv (`--model`, `--resume`): which model a turn ran on.
+    FAKE_SPAWN_LOG: path.join(evidence, "spawns.jsonl"),
     COMPUTERNAME: DEVICE_NAME,
   };
   if (WIN) Object.assign(env, { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") });
@@ -299,10 +307,13 @@ function collect(run) {
   const db = path.join(run.world, "app", "sequence.db");
   if (py && exists(db)) {
     // Read-only: the store the run wrote, as rows (side effects of what the script did).
-    const code = "import json,sqlite3,sys\nc=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)\nq=lambda s:[list(r) for r in c.execute(s)]\nprint(json.dumps({'threads':q('select id,title,agent,status from threads order by id'),'messages':q('select thread_id,role,kind,substr(body,1,300) from messages order by id')},indent=1,ensure_ascii=False))";
+    const code = "import json,sqlite3,sys\nc=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)\nq=lambda s:[list(r) for r in c.execute(s)]\nprint(json.dumps({'threads':q('select id,title,agent,status,parent_id,kind,project from threads order by id'),'messages':q('select thread_id,role,kind,substr(body,1,300) from messages order by id'),'settings':q(\"select key,value from app_kv where key like 'settings.%'\")},indent=1,ensure_ascii=False))";
     const r = sh(py, ["-I", "-c", code, db]);
     fs.writeFileSync(path.join(run.evidence, "store.json"), r.status === 0 ? r.stdout : JSON.stringify({ error: r.stderr.trim() }) + "\n");
   }
+  // The person's settings as the run left them (a default model, the theme): the world goes at cleanup.
+  const ui = path.join(run.world, "data", "ui-settings.json");
+  if (exists(ui)) fs.copyFileSync(ui, path.join(run.evidence, "ui-settings.json"));
   const files = [];
   const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const r = path.join(rel, e.name); if (e.isDirectory()) walk(path.join(d, e.name), r); else files.push(r); } };
   for (const top of ["work", "Studio"]) if (exists(path.join(run.world, top))) walk(path.join(run.world, top), top);
@@ -410,6 +421,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   else if (cmd === "cleanup") process.exit(cleanup(o._[0]) ? 0 : 1);
   else if (cmd === "list") list();
   else if (cmd === "run") {
+    // A build doctor rejects (stale, no shot feature) is never driven: its shots would prove another app.
+    if (!doctor()) die("doctor failed: fix the build (`build`) before driving it");
     const { run, ok: up } = await launch(o._[0], o);
     let ok = false;
     try {
