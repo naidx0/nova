@@ -3,7 +3,8 @@
 //! and the way it is reached; Connection: a Command plus its arguments, or an https URL; Secrets: any it needs (a name
 //! and a value each: the values go straight to the OS credential store as `SecretValue`, never into the store's
 //! profile, a log or a drawn-back field). Save adds the connector (`connector_add`) off the UI thread, then counts its tools
-//! (`connector_test`): the new row lists it with what the count found, or why it failed. A refusal stays in the sheet.
+//! (`connector_test`): the new row lists it with what the count found, or why it failed. Save switches it on for every
+//! agent, as the catalogue's Connect does. A refusal stays in the sheet.
 //! Without a back end (the scenes' sample) the sheet draws and saves nothing.
 
 use std::cell::RefCell;
@@ -261,7 +262,11 @@ fn save(api: Option<Arc<Api>>, form: Rc<RefCell<Form>>, w: &mut Window, cx: &mut
     let handle = w.window_handle();
     let job = nova_data::seq_shell::rt::spawn({
         let api = api.clone();
-        async move { api.connector_add(d, Some(secrets)).await }
+        async move {
+            let c = api.connector_add(d, Some(secrets)).await?;
+            // Adding a server is connecting it, as the catalogue's Connect is: every agent gets it.
+            api.connector_set(c.id, "agents".into(), Some(true))
+        }
     });
     cx.spawn(async move |cx| {
         let c = match job.await.unwrap_or_else(|e| Err(e.to_string())) {

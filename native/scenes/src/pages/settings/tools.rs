@@ -70,12 +70,12 @@ fn state_mark(mark: nova_kit::controls::StatusMark, cx: &App) -> Div {
     mark.glyph().build(cx.theme())
 }
 
-fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, retry: Option<Div>, last: bool, cx: &mut App) -> Div {
+fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, end: Option<Div>, last: bool, cx: &mut App) -> Div {
     let r = list_row(ElementId::Name(format!("tool-{i}").into()), name, logo).last(last);
     let r = if sub.is_empty() { r } else { r.sub(sub) };
-    let r = match (retry, on) {
-        // A server that did not answer: Try again, and its page (Disconnect) behind the chevron.
-        (Some(retry), _) => r.right(retry).chevron().on_click(go(slug)),
+    let r = match (end, on) {
+        // The row's own end (Try again on a server that did not answer, or Connected), its page behind the chevron.
+        (Some(end), _) => r.right(end).chevron().on_click(go(slug)),
         (None, true) => r.right(who_cell(i, who, cx)).chevron().on_click(go(slug)),
         (None, false) => {
             let k = key.clone();
@@ -342,6 +342,13 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
             (_, false) => super::mcp_add::fresh(&tool.id, cx).unwrap_or_else(|| purpose(&tool.id).1.into()),
         };
         let retry = (tool.broken.is_some() && !wait).then(|| try_again(format!("tile-{}-retry", tool.id), tool.id.to_string(), checking));
+        // On for the agents and answering: Connected, as a connected catalogue row says, before who may use it.
+        let connected = (on && tool.broken.is_none() && !wait).then(|| {
+            let sel = format!("tile-{}-connected", tool.id);
+            let mark = state_mark(nova_kit::controls::StatusMark::ok(format!("tool-{}", tool.id), "Connected"), cx).debug_selector(move || sel.clone());
+            div().flex().items_center().gap(u(12.)).child(mark).child(who_cell(i, who.clone(), cx))
+        });
+        let end = retry.or(connected);
         let id = tool.id.clone();
         let who = allowed(on, |c| tool.pilots.iter().find(|(id, _)| id == c).map(|(_, on)| *on), cx);
         let to = slug.clone();
@@ -350,7 +357,7 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
             tool_write(move |api| real::attach(api, &id, true), w, cx);
             go(to.clone())(e, w, cx);
         };
-        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, retry, i + 1 == n, cx));
+        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, end, i + 1 == n, cx));
     }
     // With search words, a card none of them is in is left out.
     // The connectors on offer are what there is to add (minimal friction: no "No tools yet").
