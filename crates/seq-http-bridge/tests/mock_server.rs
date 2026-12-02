@@ -248,15 +248,72 @@ async fn a_401_keeps_where_the_sign_in_starts() {
     );
 }
 
+/// Contract change (coordinator, after #85: "That's reqwest's own text. Say it in plain words"): the failure was "the
+/// server did not answer: error sending request for url (<connector url>)". It names the address now, never the
+/// path or query a key can ride in, and the HTTP library's own text stays in the log.
 #[tokio::test]
 async fn a_server_that_is_not_there_fails_cleanly() {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/mcp", l.local_addr().unwrap());
+    let at = l.local_addr().unwrap().to_string();
     drop(l);
+    let url = format!("http://{at}/mcp?key=k-in-the-query");
     let err = list_tools(&url, &[], Duration::from_secs(5))
         .await
         .unwrap_err();
-    assert!(err.contains("did not answer"), "{err}");
+    assert_eq!(err, format!("nothing answered at {at}"));
+}
+
+/// A server that reads each request and answers `reply` (raw bytes), then hangs up; its address.
+async fn says(reply: &'static str) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    at
+}
+
+/// The common failures each read as a short reason naming the address: too slow, a secure connection that failed, a
+/// server that hung up without answering, and a server error.
+#[tokio::test]
+async fn each_common_failure_is_one_plain_reason_naming_the_address() {
+    let ask = |url: String, wait: u64| async move {
+        list_tools(&url, &[], Duration::from_millis(wait))
+            .await
+            .unwrap_err()
+    };
+    // It takes the connection and never answers.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let mut kept = vec![];
+        loop {
+            kept.push(l.accept().await.unwrap().0);
+        }
+    });
+    let err = ask(format!("http://{at}/mcp"), 300).await;
+    assert_eq!(err, format!("{at} took too long to answer"));
+    // https:// to a server that speaks plain HTTP.
+    let at = says("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n").await;
+    let err = ask(format!("https://{at}/mcp"), 5000).await;
+    assert_eq!(err, format!("the secure connection to {at} failed"));
+    // It reads the request and hangs up.
+    let at = says("").await;
+    let err = ask(format!("http://{at}/mcp"), 5000).await;
+    assert_eq!(err, format!("{at} closed the connection without answering"));
+    // A server error.
+    let at =
+        says("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+    let err = ask(format!("http://{at}/mcp"), 5000).await;
+    assert_eq!(err, format!("{at} had a problem on its side (HTTP 503)"));
 }
 
 #[test]

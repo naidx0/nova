@@ -645,3 +645,47 @@ pub(crate) fn json_from_slice<T: serde::de::DeserializeOwned>(b: &[u8]) -> serde
 pub(crate) fn json_from_str<T: serde::de::DeserializeOwned>(s: &str) -> serde_json::Result<T> {
     serde_json::from_value(serde_json::from_slice(s.as_bytes())?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error and what caused it, as the HTTP stack chains them.
+    #[derive(Debug)]
+    struct Chained(&'static str, Option<std::io::Error>);
+
+    impl std::fmt::Display for Chained {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Chained {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_ref().map(|e| e as _)
+        }
+    }
+
+    /// A name no resolver knows reads as not found (the tests reach no network, so the chain is built here the way
+    /// the connector of the HTTP stack builds it: "dns error" over the resolver's own error).
+    #[test]
+    fn a_name_that_does_not_resolve_reads_as_not_found() {
+        let lookup = std::io::Error::other("failed to lookup address information");
+        let dns = Chained("client error (Connect)", None);
+        let e = Chained("dns error", Some(lookup));
+        assert_eq!(no_answer(&e, false), NoAnswer::NotFound);
+        assert_eq!(
+            no_answer(&dns, false),
+            NoAnswer::Other,
+            "control: a connect error without the resolver's mark is not read as one"
+        );
+        assert_eq!(
+            words(NoAnswer::NotFound, "mcp.example.test"),
+            "could not find mcp.example.test"
+        );
+        assert_eq!(
+            words(NoAnswer::Other, "mcp.example.test"),
+            "could not reach mcp.example.test"
+        );
+    }
+}

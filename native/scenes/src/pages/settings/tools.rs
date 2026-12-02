@@ -75,7 +75,10 @@ fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, s
     let r = if sub.is_empty() { r } else { r.sub(sub) };
     let r = match on {
         true => r.right(who_cell(i, who, cx)).chevron().on_click(go(slug)),
-        false => r.right(Button::setting(ElementId::Name(format!("attach-{i}").into()), "Connect", ButtonKind::Secondary).on_click(connect)),
+        false => {
+            let k = key.clone();
+            r.right(div().debug_selector(move || format!("tile-{k}-connect")).child(Button::setting(ElementId::Name(format!("attach-{i}").into()), "Connect", ButtonKind::Secondary).on_click(connect)))
+        }
     };
     div().debug_selector(move || format!("tile-{key}")).child(div().when(wait, |d| d.debug_selector(move || format!("tool-{i}-waiting"))).child(r))
 }
@@ -2008,6 +2011,88 @@ mod tests {
         cx.run_until_parked();
         let glide = cx.debug_bounds("settings-nav-glide").expect("the marked fill");
         assert!((glide.top() - mark.top()).abs() < gpui::px(1.), "the fill sits on Profile: {glide:?} vs {mark:?}");
+    }
+
+    /// The fake MCP server (tests/fixtures/fake-mcp) over HTTP at `port` with 2 tools, stopped when dropped.
+    struct FakeServer(std::process::Child);
+
+    impl FakeServer {
+        fn start(port: u16) -> FakeServer {
+            use std::io::BufRead;
+            let server = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/fake-mcp/server.mjs");
+            let mut cmd = std::process::Command::new("node");
+            cmd.args([server, "--http", "--tools", "2", "--port", &port.to_string()]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped());
+            nova_data::sequence_core::process::hide_console(&mut cmd);
+            let mut child = cmd.spawn().expect("node starts the fake server");
+            let mut line = String::new();
+            std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), format!("PORT {port}"), "the server listens where it was asked");
+            FakeServer(child)
+        }
+    }
+
+    impl Drop for FakeServer {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Coordinator, after #85: a server that stopped answering read "Not working: the server did not answer: error
+    /// sending request for url (<connector url>)" and offered Connect. It reads its reason in plain words and offers
+    /// Try again, which asks the server now, inside the ten minutes a last answer otherwise stands for. Its page (the
+    /// row's chevron) keeps Disconnect.
+    #[gpui::test]
+    fn a_server_that_stopped_answering_offers_try_again_and_try_again_asks_it_now(cx: &mut gpui::TestAppContext) {
+        use nova_data::sequence_core::connectors::{Draft, Kind};
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("tools-try-again");
+        let api = booted.api.clone();
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let draft = Draft { name: "Docs".into(), kind: Kind::Http, command: String::new(), args: vec![], url: format!("http://127.0.0.1:{port}/mcp") };
+        let c = nova_data::seq_shell::rt::block_on(api.connector_add(draft, None)).unwrap();
+        assert!(c.last_error.is_some() && c.checked_at.is_some(), "its first count found nothing there: {c:?}");
+        let (nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
+        cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1000.)));
+        cx.run_until_parked();
+        let at = |cx: &mut gpui::VisualTestContext| (nova.read_with(cx, |n, _| n.route.clone()), cx.update(|_, cx| super::super::sheet::shown(cx)));
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let (tile, retry, connect) = (leak(format!("tile-{}", c.id)), leak(format!("tile-{}-retry", c.id)), leak(format!("tile-{}-connect", c.id)));
+        let details = |cx: &mut gpui::VisualTestContext| {
+            super::super::ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+            super::super::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().map(|(_, s, _)| s.clone()).collect::<Vec<_>>())
+        };
+        assert!(cx.debug_bounds(tile).is_some(), "the server's row");
+        let said = details(cx);
+        let plain = format!("Not working: nothing answered at 127.0.0.1:{port}");
+        assert!(said.iter().any(|s| *s == plain), "{plain:?} in {said:?}");
+        assert!(cx.debug_bounds(retry).is_some(), "Try again");
+        assert!(cx.debug_bounds(connect).is_none(), "no Connect on a server that does not answer");
+        // The server comes up; its last answer is fresh, so only Try again asks it now.
+        let _server = FakeServer::start(port);
+        let before = at(cx);
+        let b = cx.debug_bounds(retry).unwrap();
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while cx.debug_bounds(retry).is_some() {
+            assert!(std::time::Instant::now() < end, "Try again never brought the row back");
+            cx.run_until_parked();
+            cx.update(|w, _| w.refresh());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let now = api.store.lock().unwrap().connector(&c.id).unwrap().unwrap();
+        assert_eq!((now.last_error.as_deref(), now.tool_count), (None, Some(2)), "asked again, it listed its tools");
+        assert!(cx.debug_bounds(connect).is_some(), "control: a working server not on yet offers Connect");
+        assert!(!details(cx).iter().any(|s| s.starts_with("Not working")), "no Not working line");
+        assert_eq!(at(cx), before, "Try again stays on Tools, never opening the row's page");
     }
 
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
