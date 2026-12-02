@@ -41,11 +41,11 @@ pub const fn role(size: f32, weight: FontWeight, mono: bool) -> Role {
 }
 
 /// Rows, labels and paths: 14/400.
-pub const TEXT14: Role = role(14.0, FontWeight::NORMAL, false);
-pub const TEXT13: Role = role(13.0, FontWeight::NORMAL, false);
-pub const TEXT12: Role = role(12.0, FontWeight::NORMAL, false);
-pub const MONO13: Role = role(13.0, FontWeight::NORMAL, true);
-pub const MONO12: Role = role(12.0, FontWeight::NORMAL, true);
+pub const TEXT14: Role = Role::BODY;
+pub const TEXT13: Role = Role::SECONDARY;
+pub const TEXT12: Role = Role::CAPTION;
+pub const MONO13: Role = Role::MONO;
+pub const MONO12: Role = Role::MONO_META;
 
 /// COMPONENTS G "Pane sub-toolbar": 40 tall plus a hairline, the pane fill; file-type icon 14
 /// text-2 at 16, path 14 text-1 at 37; the right slot ends 12 from the pane edge.

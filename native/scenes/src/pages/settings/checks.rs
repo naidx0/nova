@@ -471,7 +471,7 @@ fn output_block(run: &GateRun, last: bool, cx: &App) -> Div {
     let lines: Vec<&str> = run.output.lines().collect();
     let shown = lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n");
     let text = if shown.trim().is_empty() { "It printed nothing.".to_string() } else { shown };
-    let code = styled(Role { mono: true, ..Role::SECONDARY }, t.text2).w_full().min_w_0().whitespace_normal().line_height(gpui::relative(1.5)).child(text);
+    let code = styled(Role::MONO, t.text2).w_full().min_w_0().whitespace_normal().line_height(gpui::relative(1.5)).child(text);
     let block = div().debug_selector(|| "check-run-output".into()).w_full().px(u(sp_7)).py(u(sp_6)).bg(t.fill).child(code);
     if last { block } else { block.border_b(nova_kit::units::hair(0.5)).border_color(t.hairline) }
 }
@@ -642,7 +642,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
                 }
                 None => b.into_any_element(),
             };
-            let command = label(s.command.clone(), Role { mono: true, ..Role::SECONDARY }, t.text2).whitespace_nowrap();
+            let command = label(s.command.clone(), Role::MONO, t.text2).whitespace_nowrap();
             let r = row(ElementId::Name(format!("check-suggest-{i}").into()), s.name.clone()).flush()
                 .detail_el_at(super::ui::DETAIL_X, command)
                 .right(div().debug_selector(move || add_sel).child(b))
