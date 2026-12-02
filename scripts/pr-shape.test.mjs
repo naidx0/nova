@@ -48,6 +48,22 @@ test("an attribution footer fails", () => {
   assert.deepEqual(problems("ci(pr): every pull request has one section shape", named), []);
 });
 
+test("pull request text names no real person or private name, by the same rules as the tree's no_person guard", () => {
+  const title = "fix(sync): threads reach every computer on the account";
+  const say = (line) => problems(title, body((s) => (s === "Problem" ? line : `${s} text.`))).join("\n");
+  // The person who reported it, by name or possessive, is a person in the text.
+  assert.match(say("Max saw his threads missing on the other computer."), /names a person/);
+  assert.match(say("Threads made on Max's PC never reached the other one."), /names a person/);
+  assert.match(say("Ping @max when it lands."), /names a person/);
+  // A private name is caught by its hash (the guard's control word stands in for one).
+  assert.match(say("Synced from zzprivatecontrol to the laptop."), /names a person/);
+  // Product words stay: Claude's plan and the reasoning level.
+  assert.equal(say("A person on the Claude Max plan, at Max effort, picks Max 20x."), "");
+  assert.equal(say("A `max_tokens` cap and MAX_ROWS stay as they are."), "");
+  // The title counts too.
+  assert.match(problems("fix(sync): Max's threads reach the Mac", full).join("\n"), /names a person/);
+});
+
 test("the template itself has every section in order, and fails until it is filled in", () => {
   const tpl = fs.readFileSync(path.join(ROOT, ".github", "pull_request_template.md"), "utf8");
   assert.deepEqual(sections(tpl).map((s) => s.name), SECTIONS);
@@ -61,4 +77,6 @@ test("CI runs it on every pull request edit, reading the title and body from env
   assert.match(wf, /PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}/);
   assert.match(wf, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
   assert.match(wf, /run: node scripts\/pr-shape\.mjs\n/);
+  // The check reads the guard's lists, so CI checks that file out beside it.
+  assert.match(wf, /sparse-checkout: \|\n\s+scripts\/pr-shape\.mjs\n\s+crates\/seq-guards\/tests\/no_person\.rs\n/);
 });
