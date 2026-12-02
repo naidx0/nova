@@ -3801,14 +3801,16 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
         let piece = all[p].clone();
         p += 1;
         let (head, r) = match piece {
-            // Steps one by one: a call repeated in the same words right after itself is one row with its count.
+            // Steps one by one: a call made again in the same words is one row with its count, where it first stood.
+            // Each call is a step of its own (kept by its id), so a file read, another read and the first read again
+            // draw as two rows, as they did when the second read was folded into the first's row.
             Piece::One(k) => {
                 let mut ks = vec![k];
                 while let Some(Piece::One(j)) = all.get(p) {
                     ks.push(*j);
                     p += 1;
                 }
-                for (k, s) in merged(steps, ks, false) {
+                for (k, s) in merged(steps, ks) {
                     out.push(shot_step(ix, k, &s, coding, track, window, cx));
                 }
                 continue;
@@ -3837,7 +3839,7 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
             continue;
         };
         // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
-        let rows: Vec<AnyElement> = merged(steps, r, true).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
+        let rows: Vec<AnyElement> = merged(steps, r).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
         let t = cx.theme().clone();
         out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(drop_rows(rows, &t)).into_any_element());
     }
@@ -3925,16 +3927,13 @@ fn repeats(a: &Step, b: &Step) -> bool {
     plain(a) && plain(b) && a.glyph == b.glyph && a.text == b.text && a.failed == b.failed
 }
 
-/// The rows steps `ks` draw as: a call repeated in the same words is one row, where it first stood, standing for all
-/// of them and running while any of them runs. `anywhere`: repeats apart merge too, else only repeats in a row.
-fn merged(steps: &[Step], ks: impl IntoIterator<Item = usize>, anywhere: bool) -> Vec<(usize, Step)> {
+/// The rows steps `ks` draw as: a call repeated in the same words anywhere among them is one row, where it first
+/// stood, standing for all of them and running while any of them runs.
+fn merged(steps: &[Step], ks: impl IntoIterator<Item = usize>) -> Vec<(usize, Step)> {
     let mut out: Vec<(usize, Step)> = Vec::new();
     for k in ks {
         let s = &steps[k];
-        let hit = match anywhere {
-            true => out.iter_mut().find(|(_, o)| repeats(o, s)),
-            false => out.last_mut().filter(|(_, o)| repeats(o, s)),
-        };
+        let hit = out.iter_mut().find(|(_, o)| repeats(o, s));
         match hit {
             Some((_, o)) => {
                 let n = calls(o) + calls(s);
