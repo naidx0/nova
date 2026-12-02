@@ -1639,7 +1639,8 @@ impl Accounts {
     }
 
     /// The sign-in status of the CLI account [`add`](Self::add) would make, with nothing stored: no account, no state.
-    /// Looking for a login the CLI already holds runs this, so a reader that lists the accounts meanwhile sees none.
+    /// Looking for a login the CLI already holds runs this, so a reader that lists the accounts meanwhile sees none, and
+    /// a fresh home made for the check is taken away again.
     pub fn probe(
         &self,
         provider: &str,
@@ -1649,6 +1650,11 @@ impl Accounts {
     ) -> Result<(Account, SignInStatus)> {
         let a = self.draft(provider.into(), label, None, import_default)?;
         let st = self.check(&a, program, (None, None));
+        // The fresh home goes, as `remove_with_pins` takes a removed account's: a later account takes the same id. An
+        // adopted home is the CLI's own and stays.
+        if !a.imported && a.home.starts_with(self.data_dir.join("accounts")) {
+            let _ = std::fs::remove_dir_all(&a.home);
+        }
         Ok((a, st))
     }
 
