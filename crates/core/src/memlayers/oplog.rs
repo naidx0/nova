@@ -1764,13 +1764,13 @@ impl Store {
             .map_err(db)
     }
 
-    /// The portable id of a local `workspace`, `chat` or `pilot`, or the key of a `project` folder.
+    /// The portable id of a local `workspace`, `chat`, `pilot` or `thread` (its id), or the key of a `project` folder.
     pub fn sync_uid(&self, kind: &str, local: &str) -> Result<String, String> {
         // `pilot` is the new spelling; the stored and synced kind stays `captain` (see PILOT_KIND).
         let kind = if kind == "pilot" { PILOT_KIND } else { kind };
         let local = match kind {
             "project" => crate::matememory::project_scope(Some(local)).ok_or("Name a folder.")?,
-            "workspace" | "chat" | "captain" => local.to_string(),
+            "workspace" | "chat" | "captain" | "thread" => local.to_string(),
             _ => return Err(format!("Nothing of kind {kind} has a portable id.")),
         };
         uid_of(&self.conn, kind, &local).map_err(db)
