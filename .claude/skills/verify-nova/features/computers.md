@@ -22,8 +22,8 @@ Preconditions:
 - None beyond the baseline: a fresh world knows only this computer.
 
 - **List.** `open settings:devices`, `wait devices-add`, `wait 300`, `shot 01-devices-light`, `theme dark`, `wait 300`,
-  `shot 02-devices-dark`. Settings opens as a sheet on Devices: where Pilots run, the Available list with This
-  computer ("Needs a work folder", Choose folder), Map and List, Add, and Mailbox.
+  `shot 02-devices-dark`. Settings opens as a sheet on Devices: where Pilots run, the Available list with this
+  computer, named "Desk PC" on Windows and "Studio Mac" on a Mac ("Needs a work folder", Choose folder), Map and List, Add, and Mailbox.
 - **Add, first time.** `theme light`, `click devices-add`, `wait devices-add-card`, `wait 300`,
   `shot 03-add-notice-light`, `theme dark`, `wait 300`, `shot 04-add-notice-dark`. A fresh world has not accepted the
   peer-chats notice, so the Add a computer sheet asks for that first: "Linked computers can run Pilots on each other,
