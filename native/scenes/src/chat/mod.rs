@@ -8718,7 +8718,7 @@ name: old
         assert!(cx.debug_bounds("details-context-words").is_none(), "the row does not say Context again");
     }
 
-    /// Max, Nov 27 walk: Details' Context block says the count ("124k / 200k") and offers "Compact context", which runs
+    /// Details' Context block says the count ("124k of 200k") and offers "Compact context", which runs
     /// what /compact runs: on the sample thread, the "Summarised up to" line.
     #[gpui::test]
     fn details_context_says_the_count_and_compacts(cx: &mut TestAppContext) {
@@ -8746,20 +8746,25 @@ name: old
         let view = cx.update(|_, cx| thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
         let lines = |v: &ThreadView, _: &App| v.model.items.iter().filter(|i| matches!(i, data::Item::System(s) if s.starts_with("Summarised up to"))).count();
         assert_eq!(view.read_with(cx, lines), 0, "control: nothing compacted yet");
-        view.update(cx, |v, cx| v.open_details_at_context(cx));
+        view.update(cx, |v, cx| {
+            if !v.details_open {
+                v.toggle_details(cx);
+            }
+            v.details_scroll.scroll_to_bottom();
+            cx.notify();
+        });
         draw(cx);
         nova_kit::motion::run_out();
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
         draw(cx);
         assert!(cx.debug_bounds("details-context").is_some(), "Details shows its Context block");
-        // Contract change (Max, Nov 30 23:53, Context its own section): the head names it, the row holds the count.
-        assert!(cx.debug_bounds("details-context-value").is_some(), "the count");
+        // Contract change: the block reads the share of the room, the totals under it, one bar, and Compact context on
+        // its own line under the bar. It sat quiet at the end of the count's row.
+        assert!(cx.debug_bounds("details-context-totals").is_some(), "the count");
         let compact = cx.debug_bounds("details-compact").expect("Compact context is its action");
-        // Walk r4, 33 ("the compact context ... not really clean"): the action sits quiet at the end of the Context row,
-        // not on a row of its own under it.
-        let row = cx.debug_bounds("details-context").expect("the Context row");
-        assert!(row.contains(&compact.center()), "Compact is in the Context row: {compact:?} in {row:?}");
-        assert!(compact.left() > cx.debug_bounds("details-context-value").expect("the count").right(), "after the count");
+        let row = cx.debug_bounds("details-context").expect("the Context block");
+        assert!(row.contains(&compact.center()), "Compact is in the Context block: {compact:?} in {row:?}");
+        assert!(compact.top() >= cx.debug_bounds("details-context-bar").expect("the bar").bottom(), "on its own line under the bar");
         cx.simulate_click(compact.center(), gpui::Modifiers::none());
         draw(cx);
         nova_kit::motion::run_out();

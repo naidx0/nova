@@ -171,6 +171,139 @@ pub struct Stage {
 /// A stored thread's plan windows and server as last read: the thread, when, its windows and its servers.
 type Live = (i64, i64, Vec<LimitWindow>, Vec<Server>);
 
+/// The Context section's main figure.
+pub const FIGURE: Role = Role::NAME;
+
+/// Where a stored thread's CLI compacts as last read: the thread, its agent, the window, when, and the point.
+type Compacts = (i64, String, u64, i64, Option<u64>);
+
+/// How full a thread's context is, against the room it has before its CLI compacts by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fill {
+    pub used: u64,
+    pub window: u64,
+    /// The tokens the CLI compacts at by itself; `None` for a CLI that does not.
+    pub compact_at: Option<u64>,
+}
+
+impl Fill {
+    /// The share of the room used: of the compaction point where there is one, else of the whole window.
+    pub fn share(self) -> f32 {
+        (self.used as f32 / self.compact_at.unwrap_or(self.window).max(1) as f32).clamp(0., 1.)
+    }
+
+    /// The main figure: "78%".
+    pub fn figure(self) -> String {
+        format!("{}%", (self.share() * 100.).round() as u32)
+    }
+
+    /// The totals under it: "124k of 200k".
+    pub fn totals(self) -> String {
+        format!("{} of {}", nova_kit::controls::composer::tokens(self.used), nova_kit::controls::composer::tokens(self.window))
+    }
+
+    /// The bar covers the whole window: how much of it is filled.
+    pub fn bar(self) -> f32 {
+        ContextUse { used: self.used, window: self.window }.share()
+    }
+
+    /// Where on the bar the CLI compacts.
+    pub fn tick(self) -> Option<f32> {
+        self.compact_at.map(|at| (at as f32 / self.window.max(1) as f32).clamp(0., 1.))
+    }
+
+    /// The bar's ink: neutral, warming only near the compaction point (the window's end for a CLI that never compacts).
+    pub fn ink(self, t: &Theme) -> Hsla {
+        context_tone(self.share(), t)
+    }
+
+    /// The hover: the whole counts, and where it compacts.
+    pub fn words(self) -> String {
+        use nova_kit::controls::composer::grouped;
+        let counts = format!("{} of {} tokens", grouped(self.used as usize), grouped(self.window as usize));
+        match self.compact_at {
+            Some(at) => format!("{counts}. Compacts by itself at {}.", grouped(at as usize)),
+            None => counts,
+        }
+    }
+}
+
+/// A thread's place as every surface reads it: the device's icon, then the path of the folder it works in (the
+/// computer's name while it has no folder), the full path on hover.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    /// The device's own icon ([`crate::computers`]), the one the header wears.
+    pub icon: &'static str,
+    pub computer: SharedString,
+    /// The folder's path as the person reads it (the home folder as `~`), and whole.
+    pub folder: Option<(SharedString, SharedString)>,
+}
+
+impl Place {
+    pub fn new(icon: &'static str, computer: SharedString, folder: Option<&str>, home: &std::path::Path) -> Self {
+        let folder = folder.filter(|f| !f.is_empty()).map(|f| (crate::pages::settings::memory::tilde(std::path::Path::new(f), home).into(), f.to_string().into()));
+        Self { icon, computer, folder }
+    }
+
+    /// The row's words in `room` px: the path, its first folders giving way to an ellipsis so its last one stays.
+    pub fn words(&self, room: f32, window: &Window) -> SharedString {
+        match &self.folder {
+            Some((shown, _)) => fit_path(shown, room, |s| text_width(s, Role::SECONDARY, window)).into(),
+            None => self.computer.clone(),
+        }
+    }
+
+    /// The hover: the whole path and the computer it is on.
+    pub fn tip(&self) -> SharedString {
+        match &self.folder {
+            Some((_, whole)) => format!("{whole} on {}", self.computer).into(),
+            None => self.computer.clone(),
+        }
+    }
+}
+
+/// `path` cut to `room` px from its start, a folder at a time (an ellipsis, then "/runs/site"); a last folder too long for the
+/// room is left to the row's own ellipsis.
+pub fn fit_path(path: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(path) <= room {
+        return path.to_string();
+    }
+    let sep = if path.contains('\\') { '\\' } else { '/' };
+    let parts: Vec<&str> = path.split(sep).collect();
+    for from in 1..parts.len() {
+        let cut = format!("\u{2026}{sep}{}", parts[from..].join(&sep.to_string()));
+        if measure(&cut) <= room || from + 1 == parts.len() {
+            return cut;
+        }
+    }
+    path.to_string()
+}
+
+/// The place of the thread `v` shows.
+pub fn place_of(v: &ThreadView, cx: &App) -> Place {
+    let computer: SharedString = v.place_name(cx).unwrap_or_else(|| super::run_on::here().into());
+    let icon = match (nova_data::api(cx), v.model.real.as_ref().and_then(|r| r.thread_id)) {
+        (Some(api), Some(id)) => crate::computers::of_thread(&api, id),
+        _ => super::strip::COMPUTER_ICON,
+    };
+    Place::new(icon, computer, v.strip_folder(cx).map(|(_, path)| path.to_string()).as_deref(), &crate::pages::settings::setup::home(cx))
+}
+
+/// Where stored thread `id`'s CLI compacts by itself in a `window` it reported: its own settings, read at most once a
+/// minute (files, not per frame). No run engine: the CLI's default.
+pub fn compact_at(id: i64, agent: &str, window: u64, cx: &App) -> Option<u64> {
+    let now = nova_data::now_ms();
+    if let Some(at) = COMPACTS.with(|c| c.borrow().as_ref().filter(|(t, a, w, read, _)| *t == id && a == agent && *w == window && now - read < 60_000).map(|c| c.4)) {
+        return at;
+    }
+    let at = match nova_data::api(cx).and_then(|api| api.live.get().cloned()) {
+        Some(live) => live.compact_at(id, agent, window),
+        None => seq_providers::compact_at(agent, window, &|_| None),
+    };
+    COMPACTS.with(|c| *c.borrow_mut() = Some((id, agent.to_string(), window, now, at)));
+    at
+}
+
 thread_local! {
     static STAGED: Cell<Option<Stage>> = const { Cell::new(None) };
     static PLACEMENT: Cell<Option<Placement>> = const { Cell::new(None) };
@@ -186,6 +319,8 @@ thread_local! {
     static WHOLE: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     /// A stored thread's plan windows and server, read at most once a minute (`usage.db` and the store, not per frame).
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+    /// Where a stored thread's CLI compacts, read at most once a minute.
+    static COMPACTS: RefCell<Option<Compacts>> = const { RefCell::new(None) };
     /// Where the card is scrolled: one card shows at a time.
     static SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
     /// The thread or channel the window's page shows, set as it draws.
@@ -416,7 +551,7 @@ pub struct Child {
 #[derive(Clone, Debug)]
 pub struct Run {
     pub computer: SharedString,
-    /// The computer's glyph: `laptop`, `cloud-computer`.
+    /// The device's own icon ([`Place::icon`]).
     pub machine: &'static str,
     pub scripts: Vec<Script>,
     pub prs: Vec<Pr>,
@@ -425,7 +560,7 @@ pub struct Run {
     pub others: Vec<Repo>,
     pub servers: Vec<Server>,
     pub children: Vec<Child>,
-    pub context: Option<ContextUse>,
+    pub context: Option<Fill>,
     /// The thread's CLI compacts its own session: Context offers Compact context.
     pub compacts: bool,
     /// The windows of the plan the thread runs on that count its model.
@@ -468,7 +603,7 @@ pub fn sample() -> Run {
             child("Check the error copy", "claude", Some(SessionStatus::Working), 75),
             child("Map the form's fields", "claude", None, 1080),
         ],
-        context: Some(ContextUse { used: 122_000, window: 200_000 }),
+        context: Some(Fill { used: 122_000, window: 200_000, compact_at: Some(167_000) }),
         compacts: true,
         windows: Vec::new(),
     }
@@ -545,7 +680,7 @@ pub fn real(v: &ThreadView, cx: &App) -> Run {
         .map(|r| Child { title: r.title.clone(), face: Face::Mark(r.who), status: r.status, secs: r.since.map(|s| ((now - s).max(0) / 1000) as u64), ix: Some(r.ix) })
         .collect();
     let (windows, servers) = live(v, cx);
-    Run { computer, machine: super::strip::COMPUTER_ICON, scripts: Vec::new(), prs, repo, others: Vec::new(), servers, children, context: v.context, compacts: v.offers_compact(), windows }
+    Run { computer, machine: place_of(v, cx).icon, scripts: Vec::new(), prs, repo, others: Vec::new(), servers, children, context: v.fill(cx), compacts: v.offers_compact(), windows }
 }
 
 /// A stored thread's plan windows (the account and model it runs on, `ThreadView::plan_windows`) and the app it
@@ -582,7 +717,7 @@ pub fn run(v: &ThreadView, cx: &App) -> Run {
         Sample::Idle => sample_idle(),
     };
     if v.context.is_some() {
-        r.context = v.context;
+        r.context = v.fill(cx);
     }
     r.compacts = v.offers_compact();
     r.windows = live(v, cx).0;
@@ -856,7 +991,8 @@ fn version_control(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: 
     let t = cx.theme().clone();
     let s = crate::pages::surfaces::tokens(cx);
     let mut out: Vec<AnyElement> = Vec::new();
-    if let Some(repo) = r.repo.as_ref() {
+    // A folder with no branch, no change and no commit is the head's own row ([`Place`]): it is not named twice.
+    if let Some(repo) = r.repo.as_ref().filter(|p| p.branch.is_some() || p.diff.is_some() || !p.commits.is_empty()) {
         let has = !repo.commits.is_empty();
         let open = has && opened(COMMITS);
         let tip = format!("{}{}{SEP}{}", repo.name, repo.branch.as_ref().map(|b| format!(" on {b}")).unwrap_or_default(), repo.path);
@@ -1119,39 +1255,51 @@ fn usage(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) 
     out
 }
 
-/// Context, its own section after Usage (Max, Nov 30 23:53: "context is obviously under the wrong thing"; DECISIONS,
-/// "One Details panel"): its head says the word, its row is one thin bar with the tokens ("124k / 200k") and, where the
-/// thread's CLI compacts its own session, Compact context at the end. Nothing until a run said how full it is.
+/// The Context section's lines, for the card and Details alike: the share of the room used before the CLI compacts,
+/// the totals under it, one bar over the whole window with a tick where it compacts, and `compact` (Compact context)
+/// on its own line. `sel` leads every selector; `x` is the block's side inset.
+pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<AnyElement>, cx: &App) -> Stateful<Div> {
+    let t = cx.theme().clone();
+    let part = |name: &str| {
+        let s = format!("{sel}-{name}");
+        move || s
+    };
+    let mark = t.text1;
+    let tick = f.tick().map(|at| {
+        let spot = div().flex_none().ml(u(-TICK_W / 2.)).w(u(TICK_W)).h(u(TICK_H)).rounded_full().bg(mark).debug_selector(part("tick"));
+        div().absolute().top_0().left_0().size_full().flex().items_center().child(div().flex_none().w(gpui::relative(at))).child(spot)
+    });
+    let bar = div().debug_selector(part("bar")).relative().w_full().h(u(TICK_H)).flex().items_center().child(crate::pages::foundations::usage_corner::quiet_bar(f.bar(), f.ink(&t), cx)).children(tick);
+    div()
+        .id(sel)
+        .debug_selector(move || sel.into())
+        .flex_none()
+        .px(u(x))
+        .flex()
+        .flex_col()
+        .tooltip(Tooltip::text(f.words()))
+        .child(div().flex().child(figures(f.figure(), FIGURE, t.text1).flex_none().debug_selector(part("figure"))))
+        .child(div().flex().child(figures(f.totals(), Role::SECONDARY, t.text2).flex_none().whitespace_nowrap().debug_selector(part("totals"))))
+        .child(div().py(u(sp_3)).child(bar))
+        .children(compact.map(|c| div().flex().child(c)))
+}
+
+/// Context, its own section after Usage: its head says the word, then [`context_lines`]. Nothing until a run said how
+/// full it is; Compact context only where the thread's CLI compacts its own session.
 fn context(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let t = cx.theme().clone();
-    let Some(c) = r.context else { return Vec::new() };
-    let count = folded(CONTEXT).then(|| figures(c.short(), Role::CAPTION, t.text3).flex_none().into_any_element());
+    let Some(f) = r.context else { return Vec::new() };
+    let count = folded(CONTEXT).then(|| figures(f.figure(), Role::CAPTION, t.text3).flex_none().into_any_element());
     let mut out = vec![head(CONTEXT, "Context", count, view, window, cx).into_any_element()];
     if folded(CONTEXT) {
         return out;
     }
-    let bar = div().flex_1().min_w_0().h_full().flex().items_center().child(crate::pages::foundations::usage_corner::quiet_bar(c.share(), context_tone(c.share(), &t), cx));
     let host = view.clone();
     let compact = r.compacts.then(|| {
-        let word = nova_kit::controls::Button::quiet_text("obs-compact-button", super::details::COMPACT_WORD).on_click(move |_, _, cx| host.update(cx, |v, cx| v.compact(cx)));
-        div().id("obs-compact").flex_none().debug_selector(|| "obs-compact".into()).tooltip(Tooltip::text(super::strip::COMPACT)).child(word)
+        let word = nova_kit::controls::Button::quiet_text("obs-compact-button", super::strip::COMPACT).on_click(move |_, _, cx| host.update(cx, |v, cx| v.compact(cx)));
+        div().id("obs-compact").flex_none().debug_selector(|| "obs-compact".into()).child(word).into_any_element()
     });
-    out.push(
-        div()
-            .id("obs-context")
-            .debug_selector(|| "obs-context".into())
-            .flex_none()
-            .h(u(METER_H))
-            .px(u(ROW_X))
-            .flex()
-            .items_center()
-            .gap(u(ROW_GAP))
-            .tooltip(Tooltip::text(c.words()))
-            .child(bar)
-            .child(end("obs-context-end".into(), figures(c.short(), Role::SECONDARY, t.text2)))
-            .children(compact)
-            .into_any_element(),
-    );
+    out.push(context_lines("obs-context", f, ROW_X, compact, cx).into_any_element());
     out
 }
 
@@ -1174,10 +1322,12 @@ fn sections(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut Ap
         .collect()
 }
 
-/// The card's head: the computer it runs on (T3 Code's first row), Open in, and `end` (put away, or nothing).
+/// The card's head: the thread's place ([`Place`]: the device's icon, then its folder's path, the whole path on
+/// hover), Open in, and `end` (put away, or nothing).
 fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let t = cx.theme().clone();
     let path = r.repo.as_ref().map(|p| p.path.to_string());
+    let place = Place::new(r.machine, r.computer.clone(), path.as_deref(), &crate::pages::settings::setup::home(cx));
     let open_in = super::side::head_button(
         "obs-open-in",
         "folder-open",
@@ -1190,6 +1340,10 @@ fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App
         window,
         cx,
     );
+    // What the head's buttons leave the words, inside the card's hairline and insets.
+    let buttons = if end.is_some() { 2. * super::side::HEAD_BUTTON + sp_1 } else { super::side::HEAD_BUTTON };
+    let room = CARD_W - 2. - 2. * CARD_PAD - ROW_X - ICON - 2. * ROW_GAP - buttons;
+    let glyph = format!("obs-place-icon-{}", place.icon);
     div()
         .id("obs-computer")
         .debug_selector(|| "obs-head".into())
@@ -1199,9 +1353,9 @@ fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App
         .flex()
         .items_center()
         .gap(u(ROW_GAP))
-        .tooltip(Tooltip::text(r.computer.clone()))
-        .child(icon(r.machine, ICON, t.text3))
-        .child(words(r.computer.clone(), Role::SECONDARY, t.text1))
+        .tooltip(Tooltip::text(place.tip()))
+        .child(div().flex_none().debug_selector(move || glyph).child(icon(place.icon, ICON, t.text3)))
+        .child(named("obs-place-words".into(), place.words(room, window), Role::SECONDARY, t.text1))
         .child(div().flex_none().flex().items_center().gap(u(sp_1)).child(open_in).children(end))
 }
 
@@ -1413,10 +1567,11 @@ fn rail(r: &Run, room: bool, view: &Entity<ThreadView>, window: &mut Window, cx:
             cx,
         ));
     }
+    // The one warning: the mark warms near the point where the CLI compacts, as the card's bar does.
     if let Some(c) = r.context {
         col = col.child(rail_button(
             "obs-rail-context",
-            div().w(u(sp_12)).child(crate::pages::foundations::usage_corner::quiet_bar(c.share(), context_tone(c.share(), &t), cx)),
+            div().w(u(sp_12)).child(crate::pages::foundations::usage_corner::quiet_bar(c.bar(), c.ink(&t), cx)),
             Some(figures(c.figure(), Role::META, t.text2)),
             c.words().into(),
             room,
@@ -1533,7 +1688,7 @@ pub fn line(v: &ThreadView, view: &Entity<ThreadView>, gutter: f32, window: &mut
             .items_center()
             .gap(u(sp_3))
             .tooltip(Tooltip::text(c.words()))
-            .child(div().w(u(MINI_BAR_W)).child(crate::pages::foundations::usage_corner::quiet_bar(c.share(), context_tone(c.share(), &t), cx)))
+            .child(div().w(u(MINI_BAR_W)).child(crate::pages::foundations::usage_corner::quiet_bar(c.bar(), c.ink(&t), cx)))
             .child(figures(c.figure(), Role::META, ink))
     });
     Some(

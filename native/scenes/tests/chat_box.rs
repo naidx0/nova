@@ -358,7 +358,9 @@ fn every_details_row_starts_its_words_on_one_edge(cx: &mut TestAppContext) {
     cx.simulate_click(toggle.center(), gpui::Modifiers::none());
     draw(cx);
     let edge = f32::from(at(cx, "details-member-0-words".into()).left());
-    let mut rows = vec!["hdr-search-words".to_string(), "details-board-words".into(), "details-workspace-computer-words".into(), "details-workspace-folder-words".into()];
+    // Contract change: the place is one row (the device's icon, then the folder's path), so the computer has no row
+    // of its own beside the folder's.
+    let mut rows = vec!["hdr-search-words".to_string(), "details-board-words".into(), "details-workspace-folder-words".into()];
     let working = (0..40).map(|i| format!("details-working-{i}-words")).find(|s| seen(cx, s.clone()).is_some()).expect("a working row");
     rows.push(working);
     for r in rows {
