@@ -7,6 +7,7 @@
 //! list ([`folded`]).
 //! The access sheet: each Pilot's Read and Write switches on each side, and the dream's switch, set once.
 
+use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::jiff;
 use nova_data::sequence_core::memlayers::{AccessRow, Asker, MatchKind, Request, RequestNote, AUTO};
@@ -22,7 +23,7 @@ use super::{dream_does, dream_title, fact, person_face, pilot_face, read, real, 
 use crate::pages::home::chart;
 use crate::pages::home::data::Range;
 use crate::pages::settings::system::{STAT_GAP, STAT_MIN_W};
-use crate::pages::settings::ui::{choice_of, group_card, group_fill, list_section, meta, row, section_border, table_head, DETAIL_X, ROW_PAD};
+use crate::pages::settings::ui::{choice_of, group_card, group_fill, list_section, meta, row, section_border, table_head, DETAIL_X, ONE_LINE_H, ROW_PAD};
 
 /// The Overview's counts, in the order their cards stand.
 pub const STATS: [&str; 5] = ["Notes", "Personal", "Workspace", "Searches this week", "Pilots reading"];
@@ -45,6 +46,8 @@ const REQUEST: &str = "memory-request";
 const FOLD: &str = "memory-fold";
 /// The longest a fold spans: requests more than an hour older than its newest start another.
 const FOLD_MS: i64 = 3_600_000;
+/// How many of a fold's lines its list shows before it scrolls.
+const FOLD_LINES: usize = 8;
 /// The access sheet.
 const ACCESS: &str = "memory-access-sheet";
 const ACCESS_W: f32 = 560.0;
@@ -600,7 +603,14 @@ fn filters(reqs: &[Request], who: Option<&Asker>, via: Option<&'static str>, cx:
 /// (searched, recalled, added, changed, kept), the notes (how many a read gave, or the note a write touched) and the
 /// chat it came from. The words asked are in the row's details ([`open_request`]), never its title. With it, the
 /// part's count and its filters for the part's row (the tab names the part; no head repeats it).
-pub fn requests_part(cx: &mut App) -> (String, Option<AnyElement>, Div) {
+/// Where the Notes column starts: past the widest action word at the text size in force, so at Large an action never
+/// runs into the notes (it starts at [`NOTES_X`] while that is room enough).
+fn notes_x(window: &Window) -> f32 {
+    let widest = ACTIONS.iter().map(|(_, w)| nova_kit::typeface::text_width(w, Role::BODY, window)).fold(0., f32::max);
+    NOTES_X.max(ACTION_X + widest.ceil() + 12.)
+}
+
+pub fn requests_part(window: &Window, cx: &mut App) -> (String, Option<AnyElement>, Div) {
     let reqs = requests(cx);
     let t = cx.theme().clone();
     let (who, via) = {
@@ -621,8 +631,9 @@ pub fn requests_part(cx: &mut App) -> (String, Option<AnyElement>, Div) {
         return (count, tools, sec.child(row("memory-requests-none", none).flush().role(Role::BODY).title_color(t.text3)));
     }
     // No filter: what waits for the person first, and a run's routine folded. A filter shows every row it matches.
+    let notes_at = notes_x(window);
     let lines: Vec<Vec<&Request>> = if who.is_none() && via.is_none() { folded(&reqs) } else { shown.into_iter().map(|r| vec![r]).collect() };
-    sec = sec.child(table_head(&[(0., "When"), (PILOT_X, "Pilot"), (ACTION_X, "Action"), (NOTES_X, "Notes"), (WHERE_X, "Where")], cx).mx(u(ROW_PAD)));
+    sec = sec.child(table_head(&[(0., "When"), (PILOT_X, "Pilot"), (ACTION_X, "Action"), (notes_at, "Notes"), (WHERE_X, "Where")], cx).mx(u(ROW_PAD)));
     let now = requests_now(cx);
     // A cell's words end in an ellipsis at its column's edge.
     let fit = |l: Div| clip_line(l, 0.).w_auto().flex_shrink(1.).min_w_0();
@@ -641,7 +652,7 @@ pub fn requests_part(cx: &mut App) -> (String, Option<AnyElement>, Div) {
         let notes = div().min_w_0().flex().items_center().gap(u(sp_4)).children(waits).child(fit(label(said, Role::BODY, t.text2)));
         let place = clip_line(label(where_word(r).to_string(), Role::BODY, t.text2), WHERE_W);
         let id = if n > 1 { format!("memory-fold-{}", r.id) } else { format!("memory-request-{}", r.id) };
-        let line = row(id, when_word(r.at, now)).flush().role(Role::BODY).title_color(t.text2).col(PILOT_X, pilot).col(ACTION_X, action).col(NOTES_X, notes).col(WHERE_X, place);
+        let line = row(id, when_word(r.at, now)).flush().role(Role::BODY).title_color(t.text2).col(PILOT_X, pilot).col(ACTION_X, action).col(notes_at, notes).col(WHERE_X, place);
         if n > 1 {
             let (all, sel): (Vec<Request>, _) = (g.into_iter().cloned().collect(), format!("memory-fold-{}:{n}", r.id));
             sec = sec.child(div().debug_selector(move || sel).child(line.on_click(move |_, w, cx| open_fold(all.clone(), w, cx))));
@@ -695,14 +706,17 @@ fn fold_sheet(rows: &[Request], cx: &mut App) -> AnyElement {
                 .on_click(move |_, w, cx| open_request(&open, w, cx)),
         );
     }
-    let body = div().id("memory-fold-body").debug_selector(|| "memory-fold-body".into()).max_h(u(ACCESS_BODY_H)).overflow_y_scroll().px(u(dialog::PAD)).pt(u(dialog::GAP)).pb(u(ACCESS_FADE)).flex().flex_col().gap(u(sp_8)).child(facts).child(list);
+    // The facts stay put and the list scrolls under them, in a window of whole lines: a line's height does not grow
+    // with the text size, so the list never stops part way through a line at any size.
+    let body = div().id("memory-fold-body").debug_selector(|| "memory-fold-body".into()).max_h(u(FOLD_LINES as f32 * ONE_LINE_H)).overflow_y_scroll().child(list);
     div()
         .debug_selector(|| "memory-fold-card".into())
         .relative()
         .flex()
         .flex_col()
         .child(dialog::head(FOLD, fold_line(&r.via, rows.len()), None, cx))
-        .child(div().pb(u(dialog::PAD)).child(div().relative().child(body).child(fade(&t))))
+        .child(div().px(u(dialog::PAD)).pt(u(dialog::GAP)).pb(u(sp_8)).child(facts))
+        .child(div().px(u(dialog::PAD)).pb(u(dialog::PAD)).child(div().relative().child(body).when(rows.len() > FOLD_LINES, |d| d.child(fade(&t)))))
         .child(dialog::close("memory-fold-close"))
         .into_any_element()
 }

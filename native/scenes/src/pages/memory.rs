@@ -980,7 +980,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
             parts.push(gap(graph_section(&all, team.as_ref(), window, cx).into_any_element()));
         }
         _ => {
-            let (n, filters, list) = overview::requests_part(cx);
+            let (n, filters, list) = overview::requests_part(window, cx);
             (count, tools) = (Some(n), filters);
             parts.push(gap(list.into_any_element()));
         }
