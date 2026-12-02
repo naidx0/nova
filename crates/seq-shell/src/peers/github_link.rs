@@ -1248,7 +1248,7 @@ mod tests {
         assert!(w.m[0].github_findable().on, "on again everywhere");
     }
 
-    /// Max's PC and Mac, linked by his account, never connected again: the link was made before linked computers
+    /// A PC and a Mac linked by one account never connected again: the link was made before linked computers
     /// kept each other's address, both restarted, and with no address neither could dial the other ("Not
     /// connected" for good, so nothing synced). Each computer's line on the account's list says which relay it
     /// listens on (never a direct address), and a linked computer that has none or an old one takes it from there,

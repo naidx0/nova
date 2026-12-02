@@ -965,7 +965,7 @@ fn open_dm(s: &Store, pilot: &str, name: &str) -> i64 {
     t
 }
 
-/// Max's threads, his DM with his Pilot Donny and what he did to them on his PC were not on his Mac. Two computers that
+/// A person's threads, a Pilot's DM and what was done to them on the PC were not on the Mac. Two computers that
 /// both wrote end with the same threads, messages, DMs and thread state, through the engine and the wire, each
 /// operation applied once; a rename made later goes over on its own.
 #[test]
@@ -993,7 +993,7 @@ fn two_computers_end_with_the_same_threads_messages_dms_and_thread_state() {
     pc.add_message(dm, "user", "text", "hi Donny, from the PC")
         .unwrap();
     let ch = pc
-        .create_thread_as("Pure 3SI", "claude", None, "project", None)
+        .create_thread_as("Studio site", "claude", None, "project", None)
         .unwrap();
     pc.add_message(ch, "user", "text", "hi").unwrap();
     let mine = open_dm(mac, "shipper", "Donny");
@@ -1013,7 +1013,7 @@ fn two_computers_end_with_the_same_threads_messages_dms_and_thread_state() {
     let titles: Vec<&str> = pc_view.iter().map(|c| c.0.as_str()).collect();
     assert_eq!(
         titles,
-        ["Donny", "Groceries", "Launch plan", "Pure 3SI"],
+        ["Donny", "Groceries", "Launch plan", "Studio site"],
         "one Donny DM, not one per computer"
     );
     let donny_dm = &pc_view[0];

@@ -79,7 +79,7 @@ fn open_dm(s: &Store, id: &str, name: &str) -> i64 {
     t
 }
 
-/// Max settled and renamed threads on his PC and his Mac kept them as they were. A thread's name, icon, colour, pin,
+/// Threads settled and renamed on a PC kept their old state on the same person's Mac. A thread's name, icon, colour, pin,
 /// archive and settled mark now travel both ways, the newest change winning, and taking another computer's changes
 /// logs nothing of the taker's own (no echo).
 #[test]
@@ -143,7 +143,7 @@ fn a_threads_name_icon_colour_pin_and_settle_land_on_the_other_computer_and_back
     assert_eq!(sync(&a, &b), 0, "and the PC sends nothing back");
 }
 
-/// Max's Pilot Donny's DM on his PC was not Donny's DM on his Mac: a DM is the thread a local key names, so its messages
+/// A Pilot's DM on the PC was not that Pilot's DM on the Mac: a DM is the thread a local key names, so its messages
 /// landed as a plain thread named after the Pilot. They now land in that Pilot's DM on the other computer (its own DM
 /// there when it has one), so both computers read one conversation; a computer with none takes the other's as its own.
 #[test]
@@ -236,14 +236,14 @@ fn a_plain_copy_of_a_dm_folds_into_the_pilots_dm() {
     assert_eq!(bodies(&mac, on_mac).len(), 2);
 }
 
-/// The "hi" Max wrote in his Pure 3SI channel: a channel is a `project` thread and the work it started sits under it.
+/// A "hi" written in a channel on the PC: a channel is a `project` thread and the work it started sits under it.
 /// Both arrive as what they are, not as plain chats side by side.
 #[test]
 fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
     let pc = Store::memory_db().unwrap();
     let mac = Store::memory_db().unwrap();
     let ch = pc
-        .create_thread_as("Pure 3SI", "claude", None, "project", None)
+        .create_thread_as("Studio site", "claude", None, "project", None)
         .unwrap();
     pc.add_message(ch, "user", "text", "hi").unwrap();
     let side = pc
@@ -252,7 +252,7 @@ fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
     pc.add_message(side, "user", "text", "make a page").unwrap();
     sync(&pc, &mac);
     let (ch_m, side_m) = (
-        titled(&mac, "Pure 3SI"),
+        titled(&mac, "Studio site"),
         titled(&mac, "Make a simple viewer"),
     );
     let kind: String = mac
