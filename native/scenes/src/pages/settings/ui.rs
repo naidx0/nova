@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, hsla, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    div, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     canvas, Bounds, Corners, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use nova_kit::controls::{card, fade_listener, hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, Toggle};
@@ -407,7 +407,7 @@ pub fn group_hover(t: &nova_kit::Theme) -> Hsla {
 /// A row's wash at hover share `h` (0 at rest, 1 under the pointer): `tinted` rows rest on the fill, rows in a group
 /// card (`grouped`) wash toward the card's own hover.
 pub(crate) fn wash(tinted: bool, grouped: bool, h: f32, t: &nova_kit::Theme) -> Hsla {
-    mix(if tinted { t.fill } else { hsla(0., 0., 0., 0.) }, if grouped { group_hover(t) } else { t.hover }, h)
+    mix(if tinted { t.fill } else { gpui::transparent_black() }, if grouped { group_hover(t) } else { t.hover }, h)
 }
 
 /// Where a [`table`] row's title starts: after a 16 px lead and the brand's 10 between an icon and its word.
@@ -1005,7 +1005,7 @@ impl RenderOnce for Choice {
             .flex()
             .items_center()
             .rounded(u(nova_kit::units::radius::BUTTON))
-            .bg(mix(hsla(0., 0., 0., 0.), t.hover, if open { 1.0 } else { h }))
+            .bg(mix(gpui::transparent_black(), t.hover, if open { 1.0 } else { h }))
             .when(!self.adds, |d| {
                 let (w, c, _) = nova_kit::controls::select_edge(open, &t);
                 d.border(w).border_color(c)

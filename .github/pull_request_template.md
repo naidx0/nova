@@ -7,7 +7,15 @@
 ## Before and after
 
 <!-- Show the change, whichever fits:
-- UI: screenshots before and after, the same screen at the same window size, light and dark.
+- UI: screenshots before and after, the same screen at the same window size, light and dark. CI makes them: name
+  what to shoot in a fenced block marked `shots`, outside this comment, one per line. A line is a scene id (what
+  `sequence --scene` takes) or the path of a real-app script (a .txt of native/app/src/script.rs steps). CI renders
+  each at the base and at your head and posts one comment with the tables. For example:
+
+  ```shots
+  101
+  tests/fixtures/shots/home.txt
+  ```
 - Speed: the number before and after, how you measured it, on which machine.
 - Behaviour: the steps, then what happened before and what happens now. -->
 

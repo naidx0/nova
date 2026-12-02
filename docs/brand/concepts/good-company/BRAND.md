@@ -167,7 +167,7 @@ Measured on demo.reasonmachines.com (computed styles, `~/dev/lanes/reason-ref/li
   receipt, window) and a full pill (buttons, marks, chips, composer, search, the top-bar name).
 - NEVER use a shadow in the app. The one exception is something that floats over the page (a menu,
   a hover preview): 0 6px 18px, ink at 8%.
-- NEVER put a box inside a box. Hairlines are 1 px, ink at 8% (white at 8% on dark).
+- NEVER put a box inside a box. Hairlines are 1 px, ink at 6% (white at 7% on dark).
 - MUST keep one left edge per column, and a reading column of 680 at most. A coding thread is the one exception: its
   column and chat box are 800, since code, diffs and tool lines need the width.
 - Because: room and alignment group things faster than borders do.

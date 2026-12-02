@@ -310,7 +310,7 @@ impl Button {
     }
     /// The fill and the border this button paints at hover `h` (0 at rest); render paints exactly these.
     pub fn chrome(&self, t: &Theme, h: f32) -> (Hsla, Option<Hsla>) {
-        let transparent = hsla(0., 0., 0., 0.);
+        let transparent = gpui::transparent_black();
         // A text button on a shelf keeps no chrome; it takes the shelf's weight only.
         if self.shelf && self.kind != ButtonKind::Text {
             return (mix(t.composer, t.hover, h), Some(t.border_composer));
@@ -505,7 +505,7 @@ impl RenderOnce for Button {
         if let (Some(at), Some(b)) = (wake, held.read(cx).bounds.get()) {
             motion::decorative_wake_in(b, at.saturating_duration_since(now), window, cx);
         }
-        let transparent = hsla(0., 0., 0., 0.);
+        let transparent = gpui::transparent_black();
         let (mut bg, border) = self.chrome(&t, h);
         if press_k > 0.0 {
             bg = mix(bg, hsla(0., 0., 0., 1.), ButtonMotion::PRESS_DARKEN * press_k);

@@ -1,0 +1,45 @@
+# Shots, the half that may write: after the `shots` workflow ends, this stores the PNGs it rendered and writes the pull
+# request's one comment. It runs from the default branch and never checks out or runs the pull request's code: from the
+# artifact it takes PNG files only, by the names scripts/pr-shots.mjs gives them. The images go to refs/shots/pr-<n>, a
+# ref outside refs/heads (so not in the branch list), and the comment links them by that commit. A pull request that
+# closes without merging has its ref deleted; a merged one keeps its shots.
+name: shots publish
+
+on:
+  workflow_run:
+    workflows: [shots]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  publish:
+    name: store and comment
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # the run's artifact
+      contents: write # refs/shots/pr-<n>
+      pull-requests: write # the comment
+    steps:
+      # The default branch's script, and nothing else of the tree.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts/pr-shots.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: the PNGs, when the run rendered any
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name shots --dir "$RUNNER_TEMP/shots" || echo "no shots in that run"
+      # The run's fields are a fork's to choose: they reach the script through the environment, never a shell line.
+      - name: store them and write the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: node scripts/pr-shots.mjs publish "$RUNNER_TEMP/shots"

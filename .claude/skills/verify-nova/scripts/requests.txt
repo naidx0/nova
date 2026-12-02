@@ -1,0 +1,24 @@
+# requests: a Pilot that asks first works alone; its ask waits in Needs you (Home and the sidebar inbox).
+connect claude
+pilot Bo ask_first
+wait 1500
+theme light
+work bo Tidy the notes | ASK Bash touch notes.md
+wait sb-working
+wait 4000
+open home
+wait home-needs
+wait 300
+shot 01-home-needs-light
+theme dark
+wait 300
+shot 02-home-needs-dark
+theme light
+click sb-working
+wait sb-inbox
+wait 300
+shot 03-inbox-light
+theme dark
+wait 300
+shot 04-inbox-dark
+quit
