@@ -560,24 +560,26 @@ A spring is its angular frequency, its damping ratio (1 is no overshoot, under 1
 
 ## 10. Layers
 
-What paints over what. A menu, a popover, a sheet or a dialog opens through `nova_kit::overlays`, which draws them all
-on one layer above the page. A larger number paints later, so it is on top.
+`native/kit/src/units.rs`, `layer`. What paints over what. A menu, a popover, a sheet or a dialog opens through
+`nova_kit::overlays`, which draws them all on one layer above the page. A card a screen floats over itself takes one
+of the lower layers: `gpui::deferred(card).with_priority(layer::CARD)`. A larger number paints later, so it is on top.
 
-<!-- check: consts -->
-| What | Value | Defined in | What it's for |
-|---|---|---|---|
-| The overlay layer | 100 | `native/kit/src/overlays/mod.rs` `PRIORITY` | Every menu, popover, sheet and dialog the kit opens. Always on top. |
-| The quote bar | 9 | `native/kit/src/selectable.rs` `QUOTE_PRIORITY` | The bar over selected text. |
+<!-- check: mod native/kit/src/units.rs layer -->
+| Name | Layer | What it's for |
+|---|---|---|
+| `CARD` | 1 | A card or a picker a page floats over itself: a hover card in a thread, a routine's picker. |
+| `PICKER` | 2 | A picker or a menu that opens over such a card: the reaction picker, the minimap's card. |
+| `TIP` | 3 | A tooltip or a chip a screen holds open itself, over the picker it explains. |
+| `QUOTE` | 9 | The quote bar over selected text: above every card, picker and tooltip a page draws. |
+| `OVERLAY` | 100 | Every menu, popover, sheet, dialog and toast the kit opens (`nova_kit::overlays`). Always on top. |
 
-A few cards are still drawn by their own screen, under the overlay layer, at a number written in place. They have no
-names yet:
+Two files still write the number in place:
 
 <!-- check: lines -->
 | What | Value | In | The line | What it's for |
 |---|---|---|---|---|
-| A held tooltip | 3 | `native/scenes/src/chat/reactions.rs` | `.with_priority(3)` | A tooltip a screen holds open itself. |
-| A picker a screen draws itself | 2 | `native/scenes/src/chat/reactions.rs` | `.with_priority(2)` | The reaction picker, the minimap's card. |
-| A hover card | 1 | `native/scenes/src/chat/view.rs` | `.with_priority(1)` | A card that shows on hover in a thread. |
+| The chat box's menu | 2 | `native/kit/src/controls/composer.rs` | `.with_priority(2)` | `layer::PICKER`, once the open change to this file lands. |
+| A hover card in a thread | 1 | `native/scenes/src/chat/view.rs` | `.with_priority(1)` | `layer::CARD`, the same. |
 
 ## Guards
 
@@ -590,6 +592,7 @@ may only shrink.
 | Type | `native/kit/tests/brand_type.rs` | Every text size and line height is one the brand book's table names. |
 | Type | `crates/seq-guards/tests/type_sizes.rs` | No `Role { size: .. }` written outside `typeface.rs`. |
 | Type | `crates/seq-guards/tests/raw_type.rs` | No size, line, weight or role set by hand outside `typeface.rs`. |
+| Layers | `crates/seq-guards/tests/raw_layers.rs` | No `.with_priority(2)`: a layer is a name of `units::layer`. |
 | Space | `native/kit/tests/brand_space.rs` | Every gap, padding and margin is on the brand book's scale. |
 | Space | `crates/seq-guards/tests/spacing_grid.rs` | A literal gap is a step of the `sp_*` scale. |
 | Space, heights | `crates/seq-guards/tests/scene_sizes.rs` | No new hand-set height or padding in a screen. |
@@ -600,7 +603,7 @@ may only shrink.
 | Motion | `crates/seq-guards/tests/duration_literals.rs` | A duration in the kit is a named constant. |
 | This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's, and so is every colour and text style of `tokens.json`. |
 
-Corners (beyond the card), faces, shadows and layers have no guard yet.
+Corners (beyond the card), faces and shadows have no guard yet.
 
 ## Known differences from tokens.json and BRAND.md
 
