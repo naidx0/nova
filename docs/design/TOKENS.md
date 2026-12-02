@@ -16,7 +16,8 @@ that test fails until this page says the same; add or remove one and it fails un
    means "needs you"; one filled button per area). The spacing, type, icon and motion guards read their lists from it.
 3. **`docs/brand/concepts/good-company/tokens.json` is the same values for tools outside the app** (the site, a
    design file). Where it differs from the Rust, the json is the one that is wrong; the known differences are at the
-   end of this page. Its colours have none: the same test reads `colour.core` and `colour.roles` against `theme.rs`.
+   end of this page. Its colours and text styles have none: the same test file reads `colour.core`, `colour.roles`
+   and `type.product` against the code.
 
 ## How to use a token
 
@@ -31,7 +32,8 @@ div().bg(t.fill).rounded(u(radius::CARD)).p(u(sp_4)).child(label("Ready", Role::
 
 - A colour is a field of the theme (`t.text2`), never a hex in a screen. No colour at all is
   `gpui::transparent_black()`.
-- Text is a role (`Role::NAME`) passed to `label`, never a size and a weight set by hand.
+- Text is a role (`Role::NAME`) passed to `label`, never a size and a weight set by hand. Machine text is
+  `label(text, Role::MONO, colour)`, not `mono(text, 13., colour)`.
 - A length goes through `u()`, which is a CSS pixel at the reference size. A gap is a step of the scale (`sp_4`).
 - A corner is a `radius::` name.
 - A move takes a row of `motion::ease` or `motion::spring`, never a duration or a curve of its own.
@@ -587,6 +589,7 @@ may only shrink.
 | Colour | `crates/seq-guards/tests/raw_colours.rs` | No hex, `hsla(..)` or named colour outside the palette files. |
 | Type | `native/kit/tests/brand_type.rs` | Every text size and line height is one the brand book's table names. |
 | Type | `crates/seq-guards/tests/type_sizes.rs` | No `Role { size: .. }` written outside `typeface.rs`. |
+| Type | `crates/seq-guards/tests/raw_type.rs` | No size, line, weight or role set by hand outside `typeface.rs`. |
 | Space | `native/kit/tests/brand_space.rs` | Every gap, padding and margin is on the brand book's scale. |
 | Space | `crates/seq-guards/tests/spacing_grid.rs` | A literal gap is a step of the `sp_*` scale. |
 | Space, heights | `crates/seq-guards/tests/scene_sizes.rs` | No new hand-set height or padding in a screen. |
@@ -595,7 +598,7 @@ may only shrink.
 | Icons | `native/kit/tests/brand_icons.rs` | Every icon is drawn at one of the six sizes. |
 | Motion | `native/kit/tests/brand_motion.rs` | No duration or curve is written outside `motion.rs`; nothing loops at rest. |
 | Motion | `crates/seq-guards/tests/duration_literals.rs` | A duration in the kit is a named constant. |
-| This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's, and so is every colour of `tokens.json`. |
+| This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's, and so is every colour and text style of `tokens.json`. |
 
 Corners (beyond the card), faces, shadows and layers have no guard yet.
 
@@ -605,8 +608,10 @@ Kept by hand. A row leaves in the pull request that fixes it.
 
 | What | The code | tokens.json | BRAND.md |
 |---|---|---|---|
-| Weights | 400 to read, 420 to scan, 500 to name or press | 400, 500, 600 | 400, 420, 500 |
-| Sender, button and mark weight | 500 | 600 | 500 |
+| A button's line | 15 / 24 (`BUTTON`) | 15 / 24 | 15 / 15 in the type table |
+| A mark's and a chip's line | 13 / 18 (`MARK`, `CONTROL`) | 13 / 18 | 13 / 16 |
+| A code block's line | 13 / 20 (`CODE`) | 13 / 20 | 13 / 22 |
+| A Pilot's name on a badge | Funnel Display 500 (`PAGE_HEAD`) | 500 | 500 in rule 5, 600 in the type table |
 | Small button label | 14 | 13 | 13 |
 | Small button height | 28 | 28 | 28 in the Button row, 32 in the Small button row |
 | Space scale | `sp_*`: 14 steps from 2 to 32 | 9 steps from 4 to 96 | The 9 steps, plus the paddings its component table names |

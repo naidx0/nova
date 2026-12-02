@@ -52,6 +52,8 @@ mod perf_probe_drift;
 mod pinned_actions;
 #[path = "raw_colours.rs"]
 mod raw_colours;
+#[path = "raw_type.rs"]
+mod raw_type;
 #[path = "row_parts.rs"]
 mod row_parts;
 #[path = "sample_only_draws.rs"]

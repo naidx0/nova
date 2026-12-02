@@ -47,7 +47,7 @@ const NAMED: [&str; 6] = [
 /// The source without its `#[cfg(test)]` items and its comment lines. An item ends at the line that closes it at its
 /// own indentation. Braces are not counted: the app's tests quote code, and a lone brace in a string ends a count
 /// early.
-fn without_test_items(src: &str) -> String {
+pub(super) fn without_test_items(src: &str) -> String {
     let indent = |l: &str| l.len() - l.trim_start().len();
     let mut out = String::new();
     // `Some` inside a `#[cfg(test)]` item: the attribute's indentation, and whether the item's first line is past.
@@ -133,7 +133,7 @@ fn count(src: &str) -> usize {
     n
 }
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(super) fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
@@ -148,7 +148,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// A file of tests: its name says so, or it is a test module all through.
-fn is_test_file(rel: &str, text: &str) -> bool {
+pub(super) fn is_test_file(rel: &str, text: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     name.ends_with("_tests.rs")
         || name == "tests.rs"
@@ -156,7 +156,7 @@ fn is_test_file(rel: &str, text: &str) -> bool {
         || text.contains("#![cfg(test)]")
 }
 
-fn parse_allow(text: &str) -> BTreeMap<String, usize> {
+pub(super) fn parse_allow(text: &str) -> BTreeMap<String, usize> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
