@@ -370,7 +370,7 @@ fn a_place_shows_its_folders_own_name() {
         ("C:\\Users\\ana\\Documents\\Agent Work", "Agent Work"),
         ("/home/ana/code/site", "site"),
         ("/home/ana/code/site/", "site"),
-        ("C:\\dev\\nova\\", "nova"),
+        ("C:\\dev\\harbor\\", "harbor"),
     ] {
         let p = place(whole);
         assert_eq!(p.folder, Some((name.into(), whole.into())), "{whole}");

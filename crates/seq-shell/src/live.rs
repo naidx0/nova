@@ -14489,7 +14489,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
         );
     }
 
-    /// A Pilot's side thread kept its task's first words as its name ("In the Pure3SI project folder, make a
+    /// A Pilot's side thread kept its task's first words as its name ("In the Harbor site folder, make a
     /// simple..."): one titled from its task is named once made, as a new thread is (the fake namer takes the task's
     /// first words that say what the work is). Control: a title its lead gave stays.
     #[cfg(any(windows, target_os = "linux"))]
@@ -14528,7 +14528,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
             .0
         };
         let task =
-            "In the Pure3SI project folder, make a simple page that shows the research document.";
+            "In the Harbor site folder, make a simple page that shows the research document.";
         let named = spawn(None, task);
         let kept = spawn(
             Some("Viewer page"),
@@ -14546,7 +14546,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
         }
         assert_eq!(
             title(named),
-            "Pure3si project folder make",
+            "Harbor site folder make",
             "named as a new thread is"
         );
         assert_eq!(title(kept), "Viewer page", "a title the lead gave stays");
