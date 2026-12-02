@@ -19,6 +19,9 @@ pub const MIN_CAP: usize = MAX_DEPTH + 2;
 pub const MAX_CAP: usize = 16;
 /// Warm sessions kept at least (the pool's size before ticket 1058).
 pub const MIN_WARM: usize = 4;
+/// How long a waiting turn gives the idle CLI it closed to exit before it closes another: a close that never exits
+/// cannot keep the turn waiting forever.
+pub const RECLAIM_GRACE: Duration = Duration::from_secs(5);
 const GIB: u64 = 1 << 30;
 // The deepest level always has a slot.
 const _: () = assert!(MIN_CAP > MAX_DEPTH);
@@ -394,5 +397,56 @@ mod tests {
         );
         drop((held, slot));
         assert_eq!(s.running(), 0, "the reaped claim frees nothing twice");
+    }
+
+    /// Two idle CLIs hold both slots; each close frees its slot only when its process exits, `exit` later.
+    fn idle_pool(s: &Arc<AgentSlots>, exit: Duration) -> (Arc<Mutex<Vec<Slot>>>, Arc<Mutex<usize>>) {
+        let depth = MAX_DEPTH as u32;
+        let idle: Vec<Slot> = (0..2).map(|_| s.try_acquire(depth).unwrap()).collect();
+        let idle = Arc::new(Mutex::new(idle));
+        let closes = Arc::new(Mutex::new(0));
+        let (pool, count) = (idle.clone(), closes.clone());
+        s.on_wait(Box::new(move || {
+            let Some(slot) = pool.lock().unwrap().pop() else {
+                return Some(false);
+            };
+            *count.lock().unwrap() += 1;
+            tokio::spawn(async move {
+                tokio::time::sleep(exit).await;
+                drop(slot);
+            });
+            Some(true)
+        }));
+        (idle, closes)
+    }
+
+    /// A waiting turn closes one idle CLI and waits for it to exit, however slowly: it never closes a second one
+    /// meanwhile (a busy machine whose CLI took over 250 ms to exit lost two warm sessions for one turn).
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_turn_closes_one_idle_cli_however_slowly_it_exits() {
+        let s = AgentSlots::new(2);
+        let (idle, closes) = idle_pool(&s, Duration::from_secs(2));
+        let slot = s.acquire(7, MAX_DEPTH as u32).await;
+        assert_eq!(*closes.lock().unwrap(), 1, "one idle CLI closed");
+        assert_eq!(idle.lock().unwrap().len(), 1, "the other stays warm");
+        assert_eq!(s.running(), 2);
+        drop(slot);
+    }
+
+    /// A closed CLI that never exits does not keep the turn waiting forever: past the grace it closes another.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_that_never_exits_gives_way_to_another_after_the_grace() {
+        let s = AgentSlots::new(2);
+        let (_idle, closes) = idle_pool(&s, Duration::from_secs(3600));
+        let start = tokio::time::Instant::now();
+        let waiter = s.clone();
+        let slot = tokio::spawn(async move { waiter.acquire(7, MAX_DEPTH as u32).await });
+        tokio::time::sleep(RECLAIM_GRACE - Duration::from_millis(1)).await;
+        assert_eq!(*closes.lock().unwrap(), 1, "inside the grace, one close");
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        let slot = slot.await.unwrap();
+        assert_eq!(*closes.lock().unwrap(), 2, "past the grace, a second close");
+        assert!(start.elapsed() >= RECLAIM_GRACE);
+        drop(slot);
     }
 }
