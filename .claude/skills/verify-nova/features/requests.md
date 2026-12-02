@@ -9,7 +9,7 @@ sidebar's foot. The person answers there without opening the Pilot's chat.
 - `req-home` shows each waiting ask as a card under Needs you on Home.
 - `req-inbox` opens the sidebar inbox from the working line, each request with Decline and Accept, then the live runs.
   It opens only while a request waits (a friend's or a computer's ask). A Pilot's tool ask is not one: with only
-  that waiting, the line opens its menu of live runs (`sb-working-menu`) instead.
+  that waiting, the line opens its menu of live runs instead (rows `sb-working-menu-working-<n>`).
 - `req-answer` answers a request in place (Accept or Decline), and the Pilot's run goes on or stops.
 - `req-memory` lists a Pilot's memory writes as requests the person accepts or declines.
 
@@ -17,7 +17,7 @@ sidebar's foot. The person answers there without opening the Pilot's chat.
 
 - Home (`open home`), the Needs you section.
 - The working line at the foot of the sidebar (`sb-working`), which opens the inbox (`sb-inbox`) while a request
-  waits, else its menu of live runs (`sb-working-menu`).
+  waits, else its menu of live runs (rows `sb-working-menu-working-<n>`).
 - The Pilot's own chat, where the ask also shows.
 
 ## Driving it with verify-nova
@@ -35,8 +35,8 @@ Preconditions:
 - **Running.** `wait sb-working`, `wait 4000`. The sidebar's foot shows the working line.
 - **Home.** `open home`, `wait home-needs`, `wait 300`, `shot 01-home-needs-light`, `theme dark`, `wait 300`,
   `shot 02-home-needs-dark`. A card asks to run `npm install left-pad`, naming Bo.
-- **Working line.** `theme light`, `click sb-working`, `wait sb-working-menu`, `wait 300`, `shot 03-working-light`,
-  `theme dark`, `wait 300`, `shot 04-working-dark`. The line says how many need the person; its menu lists Bo's run,
+- **Working line.** `theme light`, `click sb-working`, `wait sb-working-menu-working-0`, `wait 300`,
+  `shot 03-working-light`, `theme dark`, `wait 300`, `shot 04-working-dark`. The line says how many need the person; its menu lists Bo's run,
   which opens the chat. A tool ask is answered on Home or in the chat, not in the sidebar inbox.
 - **Answer.** `click sb-inbox-0-yes` (Accept) or `click sb-inbox-0-no` (Decline) when the ask is a request row; then
   Bo's chat says ` ask 0 Bash: allow` after an Accept and ` ask 0 Bash: deny` after a Decline (the fake runs

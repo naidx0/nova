@@ -18,7 +18,7 @@ wait 300
 shot 02-home-needs-dark
 theme light
 click sb-working
-wait sb-working-menu
+wait sb-working-menu-working-0
 wait 300
 shot 03-working-light
 theme dark
