@@ -432,14 +432,15 @@ a page, a dialog or a card's foot. Importance is the fill (one filled button per
 
 ## 8. Shadows
 
-`native/kit/src/theme.rs`. There is one shadow, and only what floats over the page takes it. Nothing else has a shadow;
-a hairline carries every other edge.
+`native/kit/src/theme.rs`. There is one shadow, and only what floats over the page takes it. A slider's thumb has a
+small drop of its own. Nothing else has a shadow; a hairline carries every other edge.
 
 <!-- check: lines -->
 | What | Value | In | The line | What it's for |
 |---|---|---|---|---|
 | The one shadow | y 6, blur 18, black at 0.08 | `native/kit/src/theme.rs` | `vec![shadow(6.0, 18.0, 0.08)]` | What floats over the page: a menu, a popover, a toast, a hover card. |
 | A toast's shadow | the one shadow | `native/kit/src/theme.rs` | `pub fn shadow_toast(&self) -> Vec<BoxShadow> { self.shadow_popover() }` | A toast floats too. |
+| A slider's thumb | y 1, blur 2, black at 0.1 | `native/kit/src/theme.rs` | `pub fn shadow_thumb(&self) -> Vec<BoxShadow> { vec![shadow(1.0, 2.0, 0.10)] }` | A soft drop under the knob, so it reads as the part you hold. |
 | The chat box | none | `native/kit/src/theme.rs` | `pub fn shadow_composer(&self) -> Vec<BoxShadow> { Vec::new() }` | One hairline, no shadow. |
 
 ## 9. Motion
@@ -592,6 +593,7 @@ may only shrink.
 | Type | `native/kit/tests/brand_type.rs` | Every text size and line height is one the brand book's table names. |
 | Type | `crates/seq-guards/tests/type_sizes.rs` | No `Role { size: .. }` written outside `typeface.rs`. |
 | Type | `crates/seq-guards/tests/raw_type.rs` | No size, line, weight or role set by hand outside `typeface.rs`. |
+| Shadows | `crates/seq-guards/tests/raw_shadows.rs` | No `BoxShadow { .. }` and no `.shadow_md()` outside `theme.rs`. |
 | Layers | `crates/seq-guards/tests/raw_layers.rs` | No `.with_priority(2)`: a layer is a name of `units::layer`. |
 | Space | `native/kit/tests/brand_space.rs` | Every gap, padding and margin is on the brand book's scale. |
 | Space | `crates/seq-guards/tests/spacing_grid.rs` | A literal gap is a step of the `sp_*` scale. |
@@ -603,7 +605,7 @@ may only shrink.
 | Motion | `crates/seq-guards/tests/duration_literals.rs` | A duration in the kit is a named constant. |
 | This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's, and so is every colour and text style of `tokens.json`. |
 
-Corners (beyond the card), faces and shadows have no guard yet.
+Corners (beyond the card) and faces have no guard yet.
 
 ## Known differences from tokens.json and BRAND.md
 

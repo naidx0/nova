@@ -54,6 +54,8 @@ mod pinned_actions;
 mod raw_colours;
 #[path = "raw_layers.rs"]
 mod raw_layers;
+#[path = "raw_shadows.rs"]
+mod raw_shadows;
 #[path = "raw_type.rs"]
 mod raw_type;
 #[path = "row_parts.rs"]
