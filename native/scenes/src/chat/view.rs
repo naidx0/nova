@@ -3243,11 +3243,9 @@ impl ThreadView {
     pub(crate) fn sync_tail(&self, cx: &mut Context<Self>) {
         let tail = self.tail(cx);
         let context = if self.coding || self.pilot_dm() { self.context } else { None };
-        let compacts = self.offers_compact();
         let tall = self.two_layer();
         self.composer.update(cx, |c, cx| {
             c.set_tail(tail, cx);
-            c.compacts = compacts;
             c.set_context(context, cx);
             c.set_tall(tall, cx);
         });
