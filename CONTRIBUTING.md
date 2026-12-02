@@ -97,6 +97,8 @@ tests/fixtures/shots/home.txt
 - CI renders each shot at the pull request's base and at its head, light and dark, at the default window size, and
   posts one comment with a before and after table per shot. It updates that comment on every push, and when you change
   the block. At most 8 lines; a line that is neither a scene id nor a script path fails the `shots` check with the line.
+- A pair whose before and after are the same bytes says "no difference" instead of the after: the change drew nothing
+  new there. A scene draws its own sample data, so it shows a change only where the scene itself draws it.
 - The `shots` check is not required to merge. It renders on GitHub's Windows runner with its software renderer, which
   the comment says too. Text is drawn by Windows there, so glyph edges differ a little from a Mac's.
 - The images live at `refs/shots/pr-<number>`, outside the branch list, and the comment links them by commit. A pull

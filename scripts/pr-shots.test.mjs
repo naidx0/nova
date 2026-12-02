@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseShots, plan, render, scriptName, scriptWorld, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, RENDERED_ON } from "./pr-shots.mjs";
+import { parseShots, plan, render, scriptName, scriptWorld, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, NO_DIFFERENCE, RENDERED_ON } from "./pr-shots.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "pr-shots.mjs");
@@ -158,6 +158,25 @@ test("the comment: one table per shot, light and dark, before and after, every i
   assert.doesNotMatch(body, /\u00b7/);
 });
 
+test("a pair whose before and after are the same bytes says no difference, so nobody reads it as proof", () => {
+  const files = ["101.dark.base.png", "101.dark.head.png", "101.light.base.png", "101.light.head.png"];
+  const body = comment({ repo: "o/r", commit: "c".repeat(40), files, base: "main", head: "abcdef0123456789", same: ["101.light"] });
+  const raw = (f) => `https://raw.githubusercontent.com/o/r/${"c".repeat(40)}/${f}`;
+  assert.ok(body.includes(`| Light | ![101, light, before](${raw("101.light.base.png")}) | ${NO_DIFFERENCE} |`), body);
+  assert.ok(body.includes(`| Dark | ![101, dark, before](${raw("101.dark.base.png")}) | ![101, dark, after](${raw("101.dark.head.png")}) |`), "a pair that differs shows both");
+  // The publisher compares the bytes it publishes: planted, one pair the same and one that differs by a byte.
+  const dir = tmp();
+  try {
+    for (const f of ["101.light.base.png", "101.light.head.png", "101.dark.base.png"]) fs.writeFileSync(path.join(dir, f), PNG);
+    fs.writeFileSync(path.join(dir, "101.dark.head.png"), Buffer.concat([PNG, Buffer.from("!")]));
+    const gh = github({ pulls: [pr()] });
+    published(gh, dir);
+    const posted = gh.did("POST", /issues\/7\/comments$/)[0][2].body;
+    assert.match(posted, new RegExp(`\\| Light \\| !\\[101, light, before\\]\\([^)]+\\) \\| ${NO_DIFFERENCE} \\|`));
+    assert.match(posted, /\| Dark \| !\[101, dark, before\]\([^)]+\) \| !\[101, dark, after\]/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 /** A GitHub that records what the publisher asks of it. */
 function github({ pulls, ref = null, comments = [] }) {
   const calls = [];
@@ -178,7 +197,9 @@ const published = (gh, dir) => publish({ api: gh.api, repo: "o/r", headSha: "h".
 test("the publisher: a first run makes refs/shots/pr-<n> and the comment; a later one adds a commit and edits the comment in place", () => {
   const dir = tmp();
   try {
-    for (const f of ["101.light.head.png", "101.light.base.png", "evil.sh"]) fs.writeFileSync(path.join(dir, f), PNG);
+    for (const f of ["101.light.base.png", "evil.sh"]) fs.writeFileSync(path.join(dir, f), PNG);
+    // The after differs from the before: a pair of the same bytes is not linked, it says no difference.
+    fs.writeFileSync(path.join(dir, "101.light.head.png"), Buffer.concat([PNG, Buffer.from("!")]));
     const first = github({ pulls: [pr({ number: 3, head: { sha: "other" } }), pr()] });
     const a = published(first, dir);
     assert.deepEqual([a.did, a.ref, a.pr, a.comment, a.files, a.skipped], ["published", "refs/shots/pr-7", 7, "created", ["101.light.base.png", "101.light.head.png"], ["evil.sh"]]);

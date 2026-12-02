@@ -37,6 +37,8 @@ export const MARKER = "<!-- pr-shots -->";
 export const BOT = "github-actions[bot]";
 /** Where CI renders, as the comment says it. The contract test holds the workflow's runner to it. */
 export const RENDERED_ON = "GitHub's Windows runner, with its software renderer";
+/** The after cell of a pair whose base and head are the same bytes: the change drew nothing different there. */
+export const NO_DIFFERENCE = "no difference: the same image as before, byte for byte";
 const SCENE = /^[A-Za-z0-9][A-Za-z0-9-]{0,39}$/;
 const SCRIPT = /^[A-Za-z0-9_][A-Za-z0-9_.\/-]{0,119}\.txt$/;
 /** The only files the publisher takes from an artifact: <shot>.<theme>.<side>.png. */
@@ -165,12 +167,14 @@ export function validFiles(dir) {
   return { files, skipped };
 }
 
-/** The comment: a before/after table per shot, light and dark, every image pinned to `commit`. */
-export function comment({ repo, commit, files, base, head }) {
+/** The comment: a before/after table per shot, light and dark, every image pinned to `commit`. A pair in `same`
+ *  (`<shot>.<theme>`, its base and head the same bytes) says so instead of showing the after. */
+export function comment({ repo, commit, files, base, head, same = [] }) {
   const url = (f) => `https://raw.githubusercontent.com/${repo}/${commit}/${f}`;
   const shots = [...new Set(files.map((f) => FILE.exec(f)[1]))].sort();
   const cell = (shot, theme, side) => {
     const f = `${shot}.${theme}.${side}.png`;
+    if (side === "head" && same.includes(`${shot}.${theme}`)) return NO_DIFFERENCE;
     return files.includes(f) ? `![${shot}, ${theme}, ${side === "base" ? "before" : "after"}](${url(f)})` : side === "base" ? "not in the base" : "not rendered";
   };
   const out = [MARKER, "### Shots", "", `Rendered by CI on ${RENDERED_ON}, at the default window size. Before is \`${base}\`, after is this pull request at ${head.slice(0, 9)}.`];
@@ -204,7 +208,10 @@ export function publish({ api, repo, headSha, headOwner, headBranch, dir }) {
   const made = api("POST", `repos/${repo}/git/commits`, { message: `Shots for #${pr.number} at ${headSha.slice(0, 9)}`, tree: api("POST", `repos/${repo}/git/trees`, { tree }).sha, parents });
   if (parents.length) api("PATCH", `repos/${repo}/git/refs/${ref}`, { sha: made.sha });
   else api("POST", `repos/${repo}/git/refs`, { ref: `refs/${ref}`, sha: made.sha });
-  const body = comment({ repo, commit: made.sha, files, base: pr.base.ref, head: headSha });
+  const bytes = (f) => fs.readFileSync(path.join(dir, f));
+  const same = files.filter((f) => f.endsWith(".base.png")).map((f) => f.slice(0, -".base.png".length))
+    .filter((k) => files.includes(`${k}.head.png`) && bytes(`${k}.base.png`).equals(bytes(`${k}.head.png`)));
+  const body = comment({ repo, commit: made.sha, files, base: pr.base.ref, head: headSha, same });
   const mine = (api("GET", `repos/${repo}/issues/${pr.number}/comments?per_page=100`) ?? []).find((c) => c.user?.login === BOT && String(c.body ?? "").startsWith(MARKER));
   if (mine) api("PATCH", `repos/${repo}/issues/comments/${mine.id}`, { body });
   else api("POST", `repos/${repo}/issues/${pr.number}/comments`, { body });
