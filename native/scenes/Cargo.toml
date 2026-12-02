@@ -23,22 +23,22 @@ name = "model_menu_ids"
 path = "tests/model_menu_ids.rs"
 
 [[test]]
-name = "rev1109"
-path = "tests/rev1109.rs"
+name = "model_menu_twin_ids"
+path = "tests/model_menu_twin_ids.rs"
 
 # Its own process under `cargo test` too: its installs run their own `sh`, and any back end booted earlier in a shared
 # process makes every install run the boot's fake (1098), so it failed after a boot under --test-threads=1.
 [[test]]
-name = "rev1095"
-path = "tests/rev1095.rs"
+name = "install_offers"
+path = "tests/install_offers.rs"
 
 [[test]]
-name = "rev1112"
-path = "tests/rev1112.rs"
+name = "install_fake_path"
+path = "tests/install_fake_path.rs"
 
 [[test]]
-name = "rev1112_boot"
-path = "tests/rev1112_boot.rs"
+name = "install_fake_path_boot"
+path = "tests/install_fake_path_boot.rs"
 
 [[test]]
 name = "settings_name"

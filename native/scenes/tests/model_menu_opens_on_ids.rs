@@ -1,5 +1,5 @@
 //! Reviewer tests for PR 1122 (ticket 1117): model menus open on the thread's own ids.
-//! Same catalogue as rev1109: Claude lists `default` and `opus` both as "Opus 5.5"; Codex lists `gpt-twin` reading the same.
+//! Same catalogue as model_menu_twin_ids: Claude lists `default` and `opus` both as "Opus 5.5"; Codex lists `gpt-twin` reading the same.
 
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ fn setup(tag: &str, cx: &mut TestAppContext) -> Arc<Api> {
     static CACHE: std::sync::Once = std::sync::Once::new();
     CACHE.call_once(|| {
         let dir = std::path::Path::new(&dir);
-        let tmp = dir.join("models-cache.rev1122.tmp");
+        let tmp = dir.join("models-cache.model_menu_opens_on_ids.tmp");
         std::fs::write(&tmp, nova_data::serde_json::to_vec(&cache).unwrap()).unwrap();
         std::fs::rename(&tmp, dir.join("models-cache.json")).unwrap();
     });

@@ -5,7 +5,7 @@
 //! resolve to fakes and no real installer can start. All tests hold one lock: they change process-wide env.
 //!
 //! No test here boots a back end: a test boot makes every Install in the process run its fake (1098), and these tests
-//! are about what runs without one. The test-boot case is in rev1112_boot.rs, its own process.
+//! are about what runs without one. The test-boot case is in install_fake_path_boot.rs, its own process.
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;

@@ -1160,8 +1160,8 @@ fn bot_settings_apply_live_and_setting_card_toggles_in_chat(cx: &mut TestAppCont
     });
 }
 
-#[path = "rev1259/settings_real.rs"]
-mod rev1259;
+#[path = "settings_real/upgrade.rs"]
+mod upgrade;
 
 /// Voice on the person's data sets up the microphone (and Pointcast on a Mac) and draws none of the sample's picks,
 /// which no back end reads (verify pass r1).

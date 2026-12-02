@@ -1351,13 +1351,23 @@ impl ThreadView {
         }
     }
 
+    /// The live turn's time: its start's wall time moved on by the executor's clock, the one its wakes wait on. Its
+    /// events and its wakes read one clock, so the seconds a wake shows never lag the timer that woke it (a test's
+    /// clock moves both). The wall's time when no turn runs.
+    pub(super) fn run_now(&self, cx: &App) -> i64 {
+        match self.run_from {
+            Some((at, ms)) => ms + cx.background_executor().now().saturating_duration_since(at).as_millis() as i64,
+            None => nova_data::now_ms(),
+        }
+    }
+
     /// A wake of the live turn's clock: the run's work row shows the second it is in, drawn again only when its words
     /// changed. How long until its next second; `None` once no turn runs, which ends the clock.
     pub(crate) fn tick_run(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
         if !self.turn.is_running() {
             return None;
         }
-        let now = nova_data::now_ms();
+        let now = self.run_now(cx);
         let Some(b) = self.live.as_ref() else { return Some(Duration::from_secs(1)) };
         // A held clock (a scene render) draws the run as its events left it.
         if !nova_kit::motion::fixed_clock() {
@@ -1375,7 +1385,7 @@ impl ThreadView {
             self.on_turn(batch.into_iter().next().unwrap(), cx);
             return;
         }
-        let at = nova_data::now_ms();
+        let at = self.run_now(cx);
         let thinking = match self.model.items.last() {
             Some(Item::Thinking { .. }) => self.model.items.pop(),
             _ => None,
@@ -1421,7 +1431,7 @@ impl ThreadView {
             }
             self.note_context(v);
         }
-        let at = nova_data::now_ms();
+        let at = self.run_now(cx);
         let thinking = match self.model.items.last() {
             Some(Item::Thinking { .. }) => self.model.items.pop(),
             _ => None,
