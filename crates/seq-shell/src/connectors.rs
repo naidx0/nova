@@ -981,18 +981,19 @@ impl Api {
         asking.0.len()
     }
 
-    /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
-    /// records, and the records of agents with no Nova account (an ACP agent such as Devin, [`agent_brought_all`]).
-    /// The "Through Claude" guard (`claude_on`) covers Claude's rows only: another agent's own connectors are its
-    /// account's, shown whatever the guard says. An unreadable accounts database gives no account rows.
     /// What `agent`'s own runs get on this computer, server by server ([`agent_servers`]): the provider page's Tools. A
     /// plain read of the stored rows and of what the agents' own CLIs reported: it starts nothing and asks no server.
     pub fn agent_tools(&self, agent: String) -> R<Vec<AgentServer>> {
-        let all = self.store.lock().unwrap().connectors().map_err(e)?;
+        // The UI's read-only connection: an agent holding the writer does not stall the page.
+        let all = self.ui_store().lock().unwrap().connectors().map_err(e)?;
         let brought = self.brought(env_var(THROUGH_CLAUDE).is_some());
         agent_servers(&all, &Vault, &brought, &agent)
     }
 
+    /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
+    /// records, and the records of agents with no Nova account (an ACP agent such as Devin, [`agent_brought_all`]).
+    /// The "Through Claude" guard (`claude_on`) covers Claude's rows only: another agent's own connectors are its
+    /// account's, shown whatever the guard says. An unreadable accounts database gives no account rows.
     fn brought(&self, claude_on: bool) -> Vec<(String, cx::BroughtServer)> {
         let data = match self.live.get() {
             Some(l) => l.data.clone(),
