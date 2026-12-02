@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, crateClosure, inputs, literals, macosOnly, touching, verdict } from "./ci-changes.mjs";
+import { TARGETS, crateClosure, inputs, literals, macTestModules, macosOnly, touching, verdict } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
@@ -40,8 +40,12 @@ function repo() {
   for (const n of ["b", "c", "d", "t"]) crate(`crates/${n}`, n);
   crate("crates/shell", "seq-shell", 'b = { path = "../b" }\n', 'c = { path = "../c" }\n');
   write("crates/shell/tests/t.rs", 'const F: &str = "tests/fixtures/shell.json";\n');
-  write("crates/shell/src/lib.rs", "pub mod browser;\npub mod live;\n");
-  write("crates/shell/src/browser/mod.rs", "pub mod tab;\n");
+  write("crates/shell/src/lib.rs", "pub mod browser;\npub mod live;\npub mod paths;\npub mod through;\n");
+  write("crates/shell/src/browser/mod.rs", "pub mod tab;\nuse crate::paths;\n");
+  write("crates/shell/src/paths.rs", "pub fn home() {}\n");
+  write("crates/shell/src/through.rs", "pub fn pick() {}\n");
+  // The macOS tests of keys:: are an integration test of their own, of code that lives elsewhere in the package.
+  write("crates/shell/tests/keys.rs", "use seq_shell::through::pick;\n");
   write("crates/shell/src/browser/tab.rs", "pub fn open() {}\n");
   write("crates/shell/src/live.rs", "pub fn turn() {}\n");
   write("native/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["app"]\n');
@@ -176,6 +180,9 @@ test("macOS runs only for macOS-only code: a cfg naming macOS, a module declared
       ["assets/icons/a.svg", "<svg/>\n", true, false, false, "data a test reads: read the same on every desktop"],
       ["crates/b/src/lib.rs", 'pub const API: &str = include_str!("../../../docs/API.md");\npub fn more() {}\n', true, false, false, "a linked crate's plain code"],
       ["crates/shell/src/browser/tab.rs", "pub fn open2() {}\n", false, false, true, "a module the macOS tests filter names (browser::)"],
+      ["crates/shell/tests/keys.rs", "use seq_shell::through::pick;\nfn more() {}\n", false, false, true, "the macOS tests' own file under tests/ (keys::)"],
+      ["crates/shell/src/through.rs", "pub fn pick2() {}\n", false, false, true, "a module the macOS tests use (seq_shell::through)"],
+      ["crates/shell/src/paths.rs", "pub fn home2() {}\n", false, false, true, "a module a macOS tests' module uses (crate::paths)"],
       ["crates/shell/src/live.rs", "pub fn turn2() {}\n", false, false, false, "the package's code the macOS tests leave to Linux"],
       [".github/workflows/ci.yml", null, true, true, true, "the workflow: any doubt runs the job"],
     ];
@@ -237,7 +244,21 @@ test("this repository: the app links the core and the shell crates and reads the
   const nativeMac = ["native/scenes/src/computers.rs", "native/Cargo.lock", "native/Cargo.toml", "native/app/build.rs", "native/vendor/gpui-pre-macos/src/lib.rs", "native/tools/bundle_macos_test.py", ".github/workflows/ci.yml"];
   const nativeNot = ["native/scenes/src/chat/view.rs", "native/kit/src/lib.rs", "crates/core/src/approval.rs", "assets/icons/more-h.svg"];
   assert.deepEqual(mac(TARGETS.macos, [...nativeMac, ...nativeNot]), nativeMac);
-  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "crates/seq-shell/src/subscription.rs", "Cargo.lock", ".github/workflows/ci.yml"];
-  const desktopNot = ["crates/seq-shell/src/live.rs", "crates/core/src/approval.rs"];
+  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "Cargo.lock", ".github/workflows/ci.yml"];
+  // Contract change: the subscription tests run on Linux now, so their module is no longer macOS's.
+  const desktopNot = ["crates/seq-shell/src/subscription.rs", "crates/seq-shell/src/through_agents.rs", "crates/seq-shell/src/live.rs", "crates/core/src/approval.rs"];
   assert.deepEqual(mac(TARGETS.desktop, [...desktopMac, ...desktopNot]), desktopMac);
+  // The macOS-only tests check more than their own modules: every module of the package they name runs them when it
+  // changes (#96 changed through_agents.rs, which only subscription:: tests, and the pull request skipped them). Read
+  // here on its own: the tests' files from the workflow's filter, the names by a plain scan.
+  const pkg = "crates/seq-shell";
+  const tracked = spawnSync("git", ["ls-files", pkg], { cwd: ROOT, encoding: "utf8", windowsHide: true }).stdout.split("\n").filter((f) => f.endsWith(".rs"));
+  const names = macTestModules(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  const macTests = tracked.filter((f) => names.some((n) => [`${pkg}/src/${n}`, `${pkg}/tests/${n}`].some((p) => f === `${p}.rs` || f.startsWith(`${p}/`))));
+  assert.ok(macTests.length > 0, "control: the macOS-only tests' files are found");
+  const used = new Set();
+  for (const f of macTests) for (const m of fs.readFileSync(path.join(ROOT, f), "utf8").matchAll(/\b(?:crate|seq_shell)::(\w+)/g)) used.add(m[1]);
+  const usedFiles = tracked.filter((f) => [...used].some((n) => f === `${pkg}/src/${n}.rs` || f.startsWith(`${pkg}/src/${n}/`)));
+  const checked = [...new Set([...usedFiles, ...macTests])];
+  assert.deepEqual(mac(TARGETS.desktop, checked), checked, "a module the macOS-only tests name runs them");
 });
