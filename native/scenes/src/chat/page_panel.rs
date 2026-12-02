@@ -361,7 +361,7 @@ pub fn pane(
 
 /// An HTML artifact in the pane's web view. The view lives in this window's keyed state, which a frame that does not
 /// draw the pane drops, so leaving the chat or closing the pane takes the native view with it (it never floats over
-/// another page). A new version is a new key, so the view reloads.
+/// another page). A new version is a new key, so the view reloads; a new theme is the same view, given the new tokens.
 #[cfg(feature = "webview")]
 fn web_body(panel: &PagePanel, html: &Arc<str>, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     use crate::pages::surfaces::web::{area, Slot};
@@ -369,10 +369,16 @@ fn web_body(panel: &PagePanel, html: &Arc<str>, window: &mut Window, cx: &mut Ap
     use std::rc::Rc;
     let key = format!("page-web:{}:{}:{}", panel.thread_id, panel.key, html.len());
     let marked = crate::pages::surfaces::nova_css::with_tokens(html, cx.theme());
+    let first = marked.clone();
     let slot = window.use_keyed_state(gpui::ElementId::Name(key.clone().into()), cx, move |_, _| {
-        Rc::new(RefCell::new(Slot::new(key, nova_surfaces::webview::Source::Html(marked))))
+        Rc::new(RefCell::new(Slot::new(key, nova_surfaces::webview::Source::Html(first))))
     });
     let slot = slot.read(cx).clone();
+    // A theme change re-themes the open page in its own web view, once the switch has landed (a fade mixes two themes
+    // every frame).
+    if !nova_kit::theme::fading(cx) {
+        slot.borrow_mut().set_source(nova_surfaces::webview::Source::Html(marked));
+    }
     div().debug_selector(|| "page-panel-web".into()).size_full().child(area(slot, window, cx)).into_any_element()
 }
 
