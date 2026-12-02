@@ -5,7 +5,7 @@
 #   lint       fmt and clippy of the root workspace (Linux)
 #   scripts    the script tests (Linux)
 #   rust       the root workspace's tests (Linux, in three parts)
-#   rust-macos the root tests that need macOS: a browser that starts (MACOS_TESTS)
+#   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
 #   linux      the native app: build and tests, with no display (Linux)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build and tests (Windows)
@@ -33,11 +33,11 @@ concurrency:
 # for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
-  # The root tests that need a desktop: a browser that starts (seq-shell browser::). They run on macOS; Linux runs every
-  # other one. The subscription tests ran here for the keyring, which they never open: they run on Linux, beside the
-  # code they check.
+  # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::,
+  # whose imports keep this machine's peer key; a Linux runner has no Secret Service). They run on macOS; Linux runs
+  # every other one. A change to a module these tests name runs them too (scripts/ci-changes.mjs).
   MACOS_TESTS: >-
-    package(seq-shell) & test(/^browser::/)
+    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/))
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -169,7 +169,7 @@ jobs:
           key: ${{ steps.target.outputs.cache-primary-key }}
 
   rust-macos:
-    name: cargo test (macOS, browser)
+    name: cargo test (macOS, browser and keyring)
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15

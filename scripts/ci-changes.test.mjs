@@ -244,9 +244,10 @@ test("this repository: the app links the core and the shell crates and reads the
   const nativeMac = ["native/scenes/src/computers.rs", "native/Cargo.lock", "native/Cargo.toml", "native/app/build.rs", "native/vendor/gpui-pre-macos/src/lib.rs", "native/tools/bundle_macos_test.py", ".github/workflows/ci.yml"];
   const nativeNot = ["native/scenes/src/chat/view.rs", "native/kit/src/lib.rs", "crates/core/src/approval.rs", "assets/icons/more-h.svg"];
   assert.deepEqual(mac(TARGETS.macos, [...nativeMac, ...nativeNot]), nativeMac);
-  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "Cargo.lock", ".github/workflows/ci.yml"];
-  // Contract change: the subscription tests run on Linux now, so their module is no longer macOS's.
-  const desktopNot = ["crates/seq-shell/src/subscription.rs", "crates/seq-shell/src/through_agents.rs", "crates/seq-shell/src/live.rs", "crates/core/src/approval.rs"];
+  // Contract change: the code the subscription tests check is macOS's too (through_agents.rs, #96; live.rs, which
+  // they name). A module none of the macOS tests name stays Linux's.
+  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "crates/seq-shell/src/subscription.rs", "crates/seq-shell/src/through_agents.rs", "crates/seq-shell/src/live.rs", "Cargo.lock", ".github/workflows/ci.yml"];
+  const desktopNot = ["crates/seq-shell/src/turn.rs", "crates/core/src/approval.rs"];
   assert.deepEqual(mac(TARGETS.desktop, [...desktopMac, ...desktopNot]), desktopMac);
   // The macOS-only tests check more than their own modules: every module of the package they name runs them when it
   // changes (#96 changed through_agents.rs, which only subscription:: tests, and the pull request skipped them). Read
