@@ -272,14 +272,9 @@ struct ConnEntry {
     id: u64,
     conn: Connection,
     tx: tokio::sync::mpsc::Sender<Vec<u8>>,
-    /// Who dialed: on a double connection both ends send on the one the lower key dialed.
+    /// Who dialed: a machine dials only while it has no connection, so its new dial ends its older ones.
     dialer: KeyId,
-    since: Instant,
 }
-
-/// A connection this old is not the other half of two dials that crossed: when its peer dials again, it is dead on
-/// the peer's side.
-const SUPERSEDED_AFTER: Duration = Duration::from_secs(5);
 
 struct Dialing {
     busy: bool,
@@ -516,15 +511,10 @@ impl Shared {
         lock(&self.conns).get(k).is_some_and(|v| !v.is_empty())
     }
 
-    /// The connection both ends send on: the one the lower key dialed, else the newest.
+    /// The connection this side sends on: the newest. An older one may be dead on the other side (it restarted) and
+    /// not have timed out here yet; every connection is read.
     fn writer(&self, k: &KeyId) -> Option<tokio::sync::mpsc::Sender<Vec<u8>>> {
-        let conns = lock(&self.conns);
-        let v = conns.get(k)?;
-        let low = (*k).min(self.key);
-        v.iter()
-            .find(|c| c.dialer == low)
-            .or_else(|| v.last())
-            .map(|c| c.tx.clone())
+        lock(&self.conns).get(k)?.last().map(|c| c.tx.clone())
     }
 
     fn dialable(&self, k: &KeyId) -> bool {
@@ -536,38 +526,33 @@ impl Shared {
     }
 
     fn register(&self, k: KeyId, entry: ConnEntry) {
-        // A machine dials only while it has no connection here (`start_dial`). So a connection `k` has just dialed
-        // means the older ones are gone on its side (it restarted), though they have not timed out here yet: they
-        // close now and the new one is announced as a new link, so sessions sync over it. Left alone, this side kept
-        // writing to the dead one and nothing said the link was back.
-        let stale: Vec<ConnEntry> = if entry.dialer == k {
+        // A machine dials only while it has no connection here (`start_dial`). So when `k` dials and this side still
+        // holds connections to it, either `k` restarted (they are dead on its side and have not timed out here) or
+        // two dials crossed. Its own older dials are dead either way and close. The link is said down and up again,
+        // as after any drop: what was sent on a dead connection goes again and a chat's member greets its host. After
+        // two dials that crossed that costs one resend.
+        let again = entry.dialer == k;
+        let (had, stale) = {
             let mut conns = lock(&self.conns);
-            match conns.get_mut(&k) {
-                Some(v) => {
-                    let (old, young) = std::mem::take(v)
-                        .into_iter()
-                        .partition(|c| c.since.elapsed() >= SUPERSEDED_AFTER);
-                    *v = young;
-                    old
-                }
-                None => vec![],
+            let v = conns.entry(k).or_default();
+            let had = !v.is_empty();
+            let mut stale = vec![];
+            if again {
+                let (old, rest): (Vec<ConnEntry>, Vec<ConnEntry>) =
+                    std::mem::take(v).into_iter().partition(|c| c.dialer == k);
+                *v = rest;
+                stale = old;
             }
-        } else {
-            vec![]
+            v.push(entry);
+            (had, stale)
         };
         for c in &stale {
             c.conn.close(VarInt::from_u32(0), b"superseded");
         }
-        if !stale.is_empty() && !self.connected(&k) {
+        if had && again {
             self.broadcast(LinkEvent::PeerDown(k));
         }
-        let first = {
-            let mut conns = lock(&self.conns);
-            let v = conns.entry(k).or_default();
-            v.push(entry);
-            v.len() == 1
-        };
-        if first {
+        if !had || again {
             self.broadcast(LinkEvent::PeerUp(k));
         }
         let waiting: Vec<Vec<u8>> = lock(&self.pending)
@@ -1261,7 +1246,6 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             conn: conn.clone(),
             tx,
             dialer,
-            since: Instant::now(),
         },
     );
     let writer = async {
