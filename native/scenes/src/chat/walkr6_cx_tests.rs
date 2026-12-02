@@ -18,6 +18,22 @@ fn init(cx: &mut TestAppContext) {
     });
 }
 
+/// Where `sel` stands once it stops moving (an open or a close animates the card and the rail): measured again every
+/// 100 ms until two readings agree, for two seconds at most.
+fn still(vcx: &mut VisualTestContext, sel: &str) -> Bounds<Pixels> {
+    let mut was = vcx.debug_bounds(Box::leak(sel.to_string().into_boxed_str())).unwrap_or_else(|| panic!("{sel} is drawn"));
+    for _ in 0..20 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+        settle(vcx);
+        let now = vcx.debug_bounds(Box::leak(sel.to_string().into_boxed_str())).unwrap_or_else(|| panic!("{sel} is drawn"));
+        if now == was {
+            break;
+        }
+        was = now;
+    }
+    was
+}
+
 fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..4 {
         vcx.run_until_parked();
@@ -318,12 +334,13 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     // Put away, the rail's mark for the place says the same, and a folder with no branch wears no branch mark.
     view.update(vcx, |v, cx| v.toggle_details(cx));
     settle(vcx);
-    // The pointer travels to Minimise before it presses, as a person's does: the path's tooltip, still standing from
-    // the hover above, goes, and cannot sit over the button and catch the press.
-    let away = b(vcx, "obs-minimize");
+    // The card moves as Details closes: Minimise is measured once it stands still, or the press lands on the path beside
+    // it (which opens the folder). The pointer travels there first, as a person's does, so the path's tooltip goes.
+    let away = still(vcx, "obs-minimize");
     vcx.simulate_mouse_move(away.center(), None, Modifiers::none());
     settle(vcx);
     assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: off the path, its tooltip goes");
+    let away = still(vcx, "obs-minimize");
     vcx.simulate_click(away.center(), Modifiers::none());
     vcx.simulate_mouse_move(gpui::point(px(400.), px(400.)), None, Modifiers::none());
     // The card leaves on an animation: wait for it, up to two seconds, before the controls.
@@ -336,17 +353,8 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     }
     assert!(at(vcx, "obs-card").is_none(), "control: the card is put away");
     assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: no tooltip stands");
-    // The rail slides in: measure its mark once it stands still, or the hover can land where it was a frame ago.
-    let mut mark = b(vcx, "obs-rail-computer");
-    for _ in 0..20 {
-        vcx.executor().advance_clock(std::time::Duration::from_millis(100));
-        settle(vcx);
-        let now = b(vcx, "obs-rail-computer");
-        if now == mark {
-            break;
-        }
-        mark = now;
-    }
+    // The rail slides in: its mark is measured once it stands still, or the hover lands where it was a frame ago.
+    let mark = still(vcx, "obs-rail-computer");
     assert!(at(vcx, "obs-rail-branch").is_none(), "no branch mark for a folder with no branch");
     vcx.simulate_mouse_move(mark.center(), None, Modifiers::none());
     vcx.executor().advance_clock(std::time::Duration::from_millis(600));
