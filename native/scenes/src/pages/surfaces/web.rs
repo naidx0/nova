@@ -137,14 +137,14 @@ fn ground(source: &Source, t: &nova_kit::Theme) -> gpui::Hsla {
     }
 }
 
-#[cfg(debug_assertions)]
+#[cfg(test)]
 thread_local! {
     /// Each slot key's slot (its address) and source as an area last drew it, for tests that read what a page shows.
     static DRAWN: RefCell<std::collections::HashMap<String, (usize, Source)>> = Default::default();
 }
 
 /// The slot (its address) and source an area last drew for the first key starting with `prefix`.
-#[cfg(debug_assertions)]
+#[cfg(test)]
 pub fn drawn(prefix: &str) -> Option<(usize, Source)> {
     DRAWN.with(|d| d.borrow().iter().find(|(k, _)| k.starts_with(prefix)).map(|(_, v)| v.clone()))
 }
@@ -155,7 +155,7 @@ pub fn area(slot: Rc<RefCell<Slot>>, _window: &mut Window, cx: &App) -> impl Int
     let t = cx.theme();
     let error = slot.borrow().error.clone();
     let s2 = slot.clone();
-    #[cfg(debug_assertions)]
+    #[cfg(test)]
     DRAWN.with(|d| d.borrow_mut().insert(slot.borrow().key.clone(), (Rc::as_ptr(&slot) as usize, slot.borrow().source.clone())));
     let ground = ground(&slot.borrow().source, t);
     div()
