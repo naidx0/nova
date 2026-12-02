@@ -872,6 +872,21 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // A shared chat hosted on this machine: no Hosted here or member strip; its People and search at the top right.
+    Scene {
+        id: "p10",
+        name: "peer-shared-hosted",
+        route: || {
+            let mut s = crate::chat::peer::call_card_fixture();
+            s.role = "host";
+            crate::chat::peer::stage(s);
+            Route::Channel("peer:n7".into())
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Instagram and X DMs: a people chat's runs of bubbles, and a group with a Pilot called in.
     Scene {
         id: "p05",
