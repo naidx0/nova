@@ -248,7 +248,7 @@ pub fn pills<V: Reacts>(
                 .left_0()
                 .mt(u(4.))
                 .debug_selector(move || format!("reaction-{ix}-{i}-tip"))
-                .child(gpui::deferred(nova_kit::controls::tooltip(s, cx)).with_priority(3))
+                .child(gpui::deferred(nova_kit::controls::tooltip(s, cx)).with_priority(nova_kit::units::layer::TIP))
         });
         row = row.child(
             pill.id(id)
@@ -502,7 +502,7 @@ pub fn affordance<V: Reacts>(
                 .when(left, |d| d.left_0())
                 .when(!left, |d| d.right_0())
                 .child(
-                    gpui::deferred(leaving(picker_card(ix, list, view, window, cx, true), a)).with_priority(2),
+                    gpui::deferred(leaving(picker_card(ix, list, view, window, cx, true), a)).with_priority(nova_kit::units::layer::PICKER),
                 )
                 .into_any_element()
         }));
@@ -524,7 +524,7 @@ pub fn picker_under<V: Reacts>(
         .absolute()
         .top_full()
         .right_0()
-        .child(gpui::deferred(leaving(picker_card(ix, recent, view, window, cx, false), a)).with_priority(2))
+        .child(gpui::deferred(leaving(picker_card(ix, recent, view, window, cx, false), a)).with_priority(nova_kit::units::layer::PICKER))
         .into_any_element()
 }
 

@@ -407,7 +407,7 @@ fn name_card(store: &Entity<Store>, kind: TriggerKind, picker_open: bool, window
         .when(picker_open, |d| {
             // 311: 14 right of the button and 20 below it. Placed, not anchored: it sits inside the
             // column, and `anchored` would snap it into every offscreen tile of a scene render.
-            d.child(div().absolute().left(u(14.)).top(u(64.)).child(deferred(picker(store, kind, window, cx)).with_priority(1)))
+            d.child(div().absolute().left(u(14.)).top(u(64.)).child(deferred(picker(store, kind, window, cx)).with_priority(nova_kit::units::layer::CARD)))
         });
     let input = div()
         .flex_1()
