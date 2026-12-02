@@ -325,3 +325,125 @@ fn a_thread_changed_here_wakes_the_device_sync_and_is_offered_on_its_next_pass()
         "nothing else changed: nothing more"
     );
 }
+
+/// A thread copied to the other computer said nothing of where it lives: the Mac took the PC's coding thread as a chat
+/// of its own with no folder, and a send there started a fresh turn in the default folder. The copy now names the
+/// computer that owns it and its project (the git remote, never the path); the owner's own thread names none, a change
+/// made to the copy keeps the owner on both, and a Pilot's DM is every computer's own.
+#[test]
+fn a_thread_from_the_other_computer_names_the_computer_that_owns_it_and_its_project() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+    std::fs::write(
+        repo.path().join(".git").join("config"),
+        "[remote \"origin\"]\n\turl = https://github.com/acme/widget.git\n",
+    )
+    .unwrap();
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.set_thread_project(t, Some(&repo.path().to_string_lossy()))
+        .unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Fix the build");
+    let owner = mac
+        .thread_owner(copy)
+        .unwrap()
+        .expect("the copy names its owner");
+    assert_eq!(owner.device, pc_dev, "the PC owns it");
+    assert_eq!(
+        owner.project.as_deref(),
+        Some("git:github.com/acme/widget"),
+        "its project by the git remote"
+    );
+    assert_eq!(
+        pc.thread_owner(t).unwrap(),
+        None,
+        "the PC's own thread names no other owner"
+    );
+    let folder: Option<String> = mac
+        .conn
+        .query_row("SELECT project FROM threads WHERE id=?1", [copy], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(folder, None, "the PC's folder path never travels");
+
+    mac.rename_thread(copy, "Fix the CI build").unwrap();
+    sync(&mac, &pc);
+    sync(&pc, &mac);
+    assert_eq!(
+        state(&pc, t).0,
+        "Fix the CI build",
+        "the Mac's rename lands"
+    );
+    assert_eq!(
+        pc.thread_owner(t).unwrap(),
+        None,
+        "and the thread is still the PC's"
+    );
+    assert_eq!(
+        mac.thread_owner(copy).unwrap().map(|o| o.device),
+        Some(pc_dev),
+        "on both"
+    );
+
+    for s in [&pc, &mac] {
+        s.put_teammate(&pilot("shipper", "Donny")).unwrap();
+    }
+    let dm = open_dm(&pc, "shipper", "Donny");
+    pc.add_message(dm, "user", "text", "hi Donny").unwrap();
+    sync(&pc, &mac);
+    let on_mac = dm_of(&mac, "shipper").expect("Donny's DM on the Mac");
+    assert_eq!(
+        mac.thread_owner(on_mac).unwrap(),
+        None,
+        "a Pilot's DM is every computer's own"
+    );
+}
+
+/// A Mac took the PC's threads before thread state travelled. A copy made from the PC's messages alone, and one the
+/// Mac held from then, are the PC's; the Mac logs no state of its own for them.
+#[test]
+fn a_thread_first_seen_in_the_other_computers_messages_is_that_computers() {
+    // The PC on a build from before thread state travelled: it logs messages and no thread state.
+    let pc = Store::memory_db().unwrap();
+    pc.conn
+        .execute_batch(
+            "DROP TRIGGER threads_sync_new; DROP TRIGGER threads_sync_changed; DROP TRIGGER threads_sync_gone;
+             DROP TABLE sync_threads_dirty;",
+        )
+        .unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let t = pc.create_thread("Old chat", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "hello").unwrap();
+
+    let mac = Store::memory_db().unwrap();
+    let dev = mac.mem_device().unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Old chat");
+    let owner = |s: &Store| s.thread_owner(copy).unwrap().map(|o| o.device);
+    assert_eq!(
+        owner(&mac),
+        Some(pc_dev.clone()),
+        "made from the PC's message: the PC's"
+    );
+
+    // The Mac as it was when it took the copy on the older build: no owner kept, its threads not yet looked over.
+    mac.conn
+        .execute_batch(
+            "DELETE FROM sync_thread_owner; DELETE FROM app_kv WHERE key='sync.threads';",
+        )
+        .unwrap();
+    mac.mem_vector().unwrap();
+    assert_eq!(owner(&mac), Some(pc_dev), "held from before: the PC's");
+    assert!(
+        mac.mem_ops_since(&dev, 0)
+            .unwrap()
+            .iter()
+            .all(|o| o.kind != "thread"),
+        "the Mac logs no state of its own for the PC's thread"
+    );
+}
