@@ -3943,8 +3943,8 @@ mod tests {
         }
     }
 
-    fn pilot(key: &str, live: MarkState) -> super::Dm {
-        super::Dm { key: key.into(), who: super::DmWho::Pilot(Mark::Pilot(0)), name: key.into(), status: "".into(), working: false, live, unread: None, presence: None, latest: None }
+    fn pilot(key: &str, live: nova_kit::MarkState) -> super::Dm {
+        super::Dm { key: key.into(), who: super::DmWho::Pilot(nova_kit::icons::Mark::Pilot(0)), name: key.into(), status: "".into(), working: false, live, unread: None, presence: None, latest: None }
     }
 
     fn coding(key: &str, needs: bool) -> super::Channel {
@@ -3958,8 +3958,8 @@ mod tests {
     fn one_waiting_ask_reads_one_needs_you_wherever_it_shows() {
         let words = |threads: &[(&str, bool)], pilots: &[(&str, Option<&str>)]| {
             let mut m = model(vec![], threads.iter().map(|(k, n)| coding(k, *n)).collect());
-            m.direct = pilots.iter().map(|(p, _)| pilot(p, MarkState::Waiting)).collect();
-            m.works_in = pilots.iter().filter_map(|(p, t)| t.map(|t| (SharedString::from(*p), SharedString::from(t)))).collect();
+            m.direct = pilots.iter().map(|(p, _)| pilot(p, nova_kit::MarkState::Waiting)).collect();
+            m.works_in = pilots.iter().filter_map(|(p, t)| t.map(|t| (gpui::SharedString::from(*p), gpui::SharedString::from(t)))).collect();
             super::working_words(&super::working_rows(&m), 0)
         };
         assert_eq!(words(&[("t1", true)], &[("bo", Some("t1"))]), "1 needs you", "a Pilot and the thread it waits in");
