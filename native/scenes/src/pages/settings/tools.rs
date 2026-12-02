@@ -958,7 +958,7 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
     // where to add one, where it says what the service does.
     let a = cx.default_global::<Agents>();
     let none_here = a.seen.is_some() && a.on.is_empty() && vias.is_empty() && own != Some(ToolState::Connected);
-    let sub: SharedString = if none_here { format!("None of your agents offers {name} yet. Add one under Providers.").into() } else { does.into() };
+    let sub: SharedString = if none_here { format!("No agent on this computer offers {name}. Add one under Providers.").into() } else { does.into() };
     let row = list_row(ElementId::Name(format!("connector-{id}").into()), name, brand(logo, ROW_ICON, cx)).sub(sub).right(right).last(last);
     div().debug_selector(move || format!("connector-{id}")).child(row)
 }
@@ -2230,7 +2230,7 @@ mod tests {
             w.draw(cx).clear(cx)
         });
         let said = super::super::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().map(|(_, s, _)| s.clone()).collect::<Vec<_>>());
-        let plain = "None of your agents offers Slack yet. Add one under Providers.";
+        let plain = "No agent on this computer offers Slack. Add one under Providers.";
         assert!(said.iter().any(|s| s == plain), "{plain:?} in {said:?}");
         assert!(cx.debug_bounds("connector-connect-slack").is_some(), "Connect, to Providers");
     }
