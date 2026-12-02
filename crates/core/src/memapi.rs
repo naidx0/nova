@@ -58,6 +58,7 @@ pub const COMMANDS: &[&str] = &[
     "memory_export",
     "memory_import",
     "memory_requests",
+    "memory_request_notes",
     "memory_opened",
     "memory_status",
     "memory_sources",
@@ -301,6 +302,7 @@ pub fn call(store: &Store, cmd: &str, args: &Value) -> Result<Value, ApiError> {
                 arg::<Option<usize>>(args, "limit")?.unwrap_or(50),
             ))?)
         }
+        "memory_request_notes" => out(done(store.mem_request_notes(&by()?, arg(args, "id")?))?),
         "memory_opened" => {
             by()?;
             let (id, _) = uid()?;

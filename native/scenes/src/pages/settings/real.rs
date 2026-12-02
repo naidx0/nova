@@ -2097,6 +2097,12 @@ pub fn requests(api: &Api, limit: usize) -> Vec<core::memlayers::Request> {
     mem(api, "memory_requests", json!({ "by": ME, "limit": limit })).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
+/// The notes request `id` read or wrote, as they stand now (`memory_request_notes`): a change with the words it
+/// replaced.
+pub fn request_notes(api: &Api, id: i64) -> Vec<core::memlayers::RequestNote> {
+    mem(api, "memory_request_notes", json!({ "by": ME, "id": id })).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
 /// Whether memory searches by meaning as well as by words (`memory_status`: an embedder is set).
 pub fn vectors_on(api: &Api) -> bool {
     mem(api, "memory_status", json!({ "by": ME })).ok().and_then(|v| v["vectors"].as_bool()).unwrap_or(false)

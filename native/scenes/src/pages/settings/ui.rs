@@ -685,7 +685,7 @@ impl RenderOnce for Row {
         let grouped = self.flush && !self.edge;
         let wash = wash(self.tinted, grouped, h, &t);
         // A two-line row stands one grid step taller (the card rule, ticket 506); in a group card it keeps Reason's air.
-        // A row that sets its own height keeps it (Tools' 52 rows hold the #771 fold).
+        // A row that sets its own height keeps it (a list row is the kit's one height with or without a line).
         // At a larger text size the two lines outgrow those heights: the row keeps a grid step of air above and under
         // them, so one row's ink never reaches the next (15 over 14 at Large filled a 56 row).
         let held = line_px(self.title_role) + card::DETAIL_GAP + line_px(self.sub_role) + 2. * nova_kit::units::sp_2;

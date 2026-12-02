@@ -1,25 +1,29 @@
 //! The Memory page's Overview and Requests, and the access sheet the Overview's Access line opens.
 //! Overview: the counts (every one recomputable from the notes and the request log), the requests over the last 30
 //! days, the latest searches and the newest notes, then one line each for who has access, the memory sources, how
-//! search works and the dream, and where the notes are kept. Requests: who asked memory what, and what came back.
+//! search works and the dream, and where the notes are kept. Requests: a table of what each Pilot did with memory
+//! (when, who, the action, the notes, the chat it came from), filtered by Pilot and by action; a row opens its details.
+//! Unfiltered, a write that waits for the person stands first and a run's routine folds into one row that opens its
+//! list ([`folded`]).
 //! The access sheet: each Pilot's Read and Write switches on each side, and the dream's switch, set once.
 
+use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::jiff;
-use nova_data::sequence_core::memlayers::{AccessRow, MatchKind, Request, AUTO};
-use nova_kit::controls::{dialog, Button, ButtonKind, Toggle};
+use nova_data::sequence_core::memlayers::{AccessRow, Asker, MatchKind, Request, RequestNote, AUTO};
+use nova_kit::controls::{dialog, Button, ButtonKind, StatusMark, Toggle};
 use nova_kit::icons::icon;
 use nova_kit::overlays::{self, Overlay, Toast};
-use nova_kit::typeface::{label, Role};
+use nova_kit::typeface::{clip_line, label, Role};
 use nova_kit::units::{sp_3, sp_4, sp_6, sp_7, sp_8};
 use nova_kit::{u, ActiveTheme};
 
 use super::kept::{self, Stored};
-use super::{dream_does, dream_title, person_face, pilot_face, read, real, state, ui, who_reads, NoteRow, TeamRow, ITEM_TOP};
+use super::{dream_does, dream_title, fact, person_face, pilot_face, read, real, state, ui, who_reads, NoteRow, TeamRow, ITEM_TOP};
 use crate::pages::home::chart;
 use crate::pages::home::data::Range;
 use crate::pages::settings::system::{STAT_GAP, STAT_MIN_W};
-use crate::pages::settings::ui::{group_card, group_fill, list_section, meta, row, section_border, DETAIL_X};
+use crate::pages::settings::ui::{choice_of, group_card, group_fill, list_section, meta, row, section_border, table_head, DETAIL_X, ONE_LINE_H, ROW_PAD};
 
 /// The Overview's counts, in the order their cards stand.
 pub const STATS: [&str; 5] = ["Notes", "Personal", "Workspace", "Searches this week", "Pilots reading"];
@@ -27,6 +31,23 @@ pub const STATS: [&str; 5] = ["Notes", "Personal", "Workspace", "Searches this w
 pub const LATEST: usize = 5;
 /// The requests the Requests part lists (the log keeps up to the core's cap).
 pub const REQUESTS_SHOWN: usize = 100;
+/// The table's columns from the card's inner edge: When is the row's title, then Pilot, Action, Notes and Where, which
+/// has the room left to the card's other inner edge.
+const PILOT_X: f32 = 176.0;
+const ACTION_X: f32 = 320.0;
+const NOTES_X: f32 = 408.0;
+const WHERE_X: f32 = 668.0;
+const WHERE_W: f32 = crate::pages::home::COLUMN - 2. * ROW_PAD - WHERE_X;
+/// The filters' first choices: no filter.
+const ALL_PILOTS: &str = "All Pilots";
+const ALL_ACTIONS: &str = "All actions";
+/// The open request's sheet, and an open fold's.
+const REQUEST: &str = "memory-request";
+const FOLD: &str = "memory-fold";
+/// The longest a fold spans: requests more than an hour older than its newest start another.
+const FOLD_MS: i64 = 3_600_000;
+/// How many of a fold's lines its list shows before it scrolls.
+const FOLD_LINES: usize = 8;
 /// The access sheet.
 const ACCESS: &str = "memory-access-sheet";
 const ACCESS_W: f32 = 560.0;
@@ -57,7 +78,7 @@ pub fn per_day(reqs: &[Request], today: jiff::civil::Date, days: usize, tz: &jif
             continue;
         }
         let i = days - 1 - back as usize;
-        // A Pilot's write is in the log too (`wrote`), not a read: the chart counts reads.
+        // A Pilot's write is in the log too ([`is_write`]), not a read: the chart counts reads.
         match r.via.as_str() {
             "search" => searches[i] += 1.0,
             "turn" => turns[i] += 1.0,
@@ -92,16 +113,129 @@ pub fn kind_word(k: MatchKind) -> Option<&'static str> {
     }
 }
 
-/// What a Pilot's write did, in words: a new note, the same words kept again, or a note that replaced older ones on its
-/// topic. `None` for a read.
-pub fn wrote(via: &str) -> Option<&'static str> {
+/// The actions a request can be, in the order the filter lists them: the log's word, then the table's.
+pub const ACTIONS: [(&str, &str); 5] = [("search", "Searched"), ("turn", "Recalled"), ("write", "Added"), ("update", "Changed"), ("keep", "Kept")];
+
+/// What a request did, in one word: a Pilot's search, a turn's recall, or a write (a new note, a note that replaced
+/// older ones on its topic, the same words kept again).
+pub fn action_word(via: &str) -> &'static str {
+    ACTIONS.iter().find(|(v, _)| *v == via).map_or("Asked", |(_, w)| w)
+}
+
+/// The same, as the details' title says it.
+fn action_line(via: &str) -> &'static str {
     match via {
-        "write" => Some("added a note"),
-        "keep" => Some("kept a note again"),
-        "update" => Some("changed a note"),
-        _ => None,
+        "search" => "Searched memory",
+        "turn" => "Recalled for a turn",
+        "write" => "Added a note",
+        "update" => "Changed a note",
+        "keep" => "Kept a note again",
+        _ => "Asked memory",
     }
 }
+
+/// Whether the request wrote a note, not read.
+pub fn is_write(via: &str) -> bool {
+    matches!(via, "write" | "update" | "keep")
+}
+
+/// A row's Notes cell: the note a write touched (its topic and words), or how many notes a read gave. Never the words
+/// asked: those are in the row's details.
+pub fn notes_word(r: &Request) -> String {
+    if is_write(&r.via) {
+        r.query.clone()
+    } else {
+        hits_word(r)
+    }
+}
+
+/// A row's Where cell: the chat the action came from, by name; else that the chat was deleted since, or that the log
+/// kept none (a row from before it did, a search no chat ran).
+pub fn where_word(r: &Request) -> &str {
+    match (r.place.as_deref(), r.thread) {
+        (Some(p), _) => p,
+        (None, Some(_)) => "Deleted chat",
+        (None, None) => "Not recorded",
+    }
+}
+
+/// A row's When: the day and the time on the person's clock, since an audit reads by time and several rows share a
+/// day: "Today, 12:00", "29 Nov, 12:00", and the year only when it is not this one ("29 Dec 2025, 12:00").
+pub fn when_word(ms: i64, now: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (Some(t), Some(n)) = (nova_data::local_time(ms), nova_data::local_time(now)) else { return String::new() };
+    let clock = nova_kit::platform::clock(t.3, t.4);
+    let day = format!("{} {}", t.2, MONTHS[(t.1.clamp(1, 12) - 1) as usize]);
+    match ((t.0, t.1, t.2) == (n.0, n.1, n.2), t.0 == n.0) {
+        (true, _) => format!("Today, {clock}"),
+        (false, true) => format!("{day}, {clock}"),
+        (false, false) => format!("{day} {}, {clock}", t.0),
+    }
+}
+
+/// The time the page reads its requests' times against: now, or the sample's day (a render's never moves).
+fn requests_now(cx: &mut App) -> i64 {
+    if ui(cx).real.is_some() {
+        nova_data::now_ms()
+    } else {
+        sample_end()
+    }
+}
+
+/// The table's rows with no filter on (`reqs` newest first), each its requests newest first. First every write whose
+/// note still waits for the person to accept it, on a row of its own. Then the rest in order, where the requests of
+/// one asker doing one thing from one chat within an hour of the newest of them fold into one row: a run's routine (a
+/// recall for each turn, a round of note changes) reads as one line. A request alone is an ordinary row.
+pub fn folded(reqs: &[Request]) -> Vec<Vec<&Request>> {
+    let mut rows: Vec<Vec<&Request>> = reqs.iter().filter(|r| r.unverified).map(|r| vec![r]).collect();
+    // The newest fold of each asker, action and chat: the one a request joins while it is within the hour.
+    let mut open: std::collections::HashMap<(&str, &str, &str, Option<i64>), usize> = std::collections::HashMap::new();
+    for r in reqs.iter().filter(|r| !r.unverified) {
+        let key = (r.asker.kind.as_str(), r.asker.id.as_str(), r.via.as_str(), r.thread);
+        match open.get(&key).copied().filter(|i| rows[*i][0].at - r.at <= FOLD_MS) {
+            Some(i) => rows[i].push(r),
+            None => {
+                open.insert(key, rows.len());
+                rows.push(vec![r]);
+            }
+        }
+    }
+    rows
+}
+
+/// A folded row's Notes cell: how many notes its writes touched, or how many times it read.
+pub fn fold_word(via: &str, n: usize) -> String {
+    if is_write(via) {
+        format!("{n} notes")
+    } else {
+        format!("{n} times")
+    }
+}
+
+/// The same, as the fold's list says it at its head.
+fn fold_line(via: &str, n: usize) -> String {
+    match via {
+        "search" => format!("Searched {n} times"),
+        "turn" => format!("Recalled {n} times"),
+        "write" => format!("Added {n} notes"),
+        "update" => format!("Changed {n} notes"),
+        "keep" => format!("Kept {n} notes again"),
+        _ => format!("Asked {n} times"),
+    }
+}
+
+/// The rows the filters leave: one asker's (`who`), one action's (`via`, the log's word), or both; none is every row.
+pub fn filtered<'a>(reqs: &'a [Request], who: Option<&Asker>, via: Option<&str>) -> Vec<&'a Request> {
+    reqs.iter().filter(|r| who.is_none_or(|a| *a == r.asker) && via.is_none_or(|v| v == r.via)).collect()
+}
+
+/// The Requests filters: one asker's rows and one action's (the log's word); none is all.
+#[derive(Default)]
+struct Filters {
+    who: Option<Asker>,
+    via: Option<&'static str>,
+}
+impl gpui::Global for Filters {}
 
 /// What came back for a request: its notes, and how many of them a memory source gave.
 pub fn hits_word(r: &Request) -> String {
@@ -140,31 +274,109 @@ pub fn requests(cx: &mut App) -> Vec<Request> {
     }
 }
 
-/// The sample's requests, at fixed times before the sample's day.
+/// The sample's requests, 120 of them at fixed times before the sample's day ends, as a busy few days read: runs of
+/// one Pilot recalling, searching or tidying notes from one chat, a few requests on their own, one write that waits
+/// for the person, and one change with what it replaced.
 fn sample_requests() -> Vec<Request> {
-    use nova_data::sequence_core::memlayers::Asker;
-    let end = jiff::civil::date(2026, 11, 29).at(15, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0);
-    let said: [(&str, &str, &str, i64, i64, MatchKind); 8] = [
-        ("scout", "deploy checklist for the web app", "turn", 3, 1, MatchKind::Both),
-        ("atlas", "how do we name release branches", "search", 2, 0, MatchKind::Keyword),
-        ("researcher", "pricing page copy tone", "turn", 4, 0, MatchKind::Vector),
-        ("scout", "staging reset schedule", "search", 1, 0, MatchKind::Keyword),
-        ("atlas", "design review screenshots", "turn", 2, 0, MatchKind::Both),
-        ("researcher", "which package manager", "turn", 1, 0, MatchKind::Keyword),
-        ("scout", "standup time", "search", 0, 0, MatchKind::None),
-        ("atlas", "linter before push", "turn", 2, 0, MatchKind::Keyword),
+    use crate::pages::settings::data::MEMORY_NOTES;
+    const MIN: i64 = 60_000;
+    let end = sample_end();
+    let asked = ["deploy checklist for the web app", "how do we name release branches", "pricing page copy tone", "staging reset schedule", "design review screenshots", "which package manager", "standup time", "linter before push"];
+    let wrote = [
+        "Pricing page ships after the film",
+        "Use the staging domain for previews",
+        "Release branches are named release/<version>",
+        "Smoke tests run before every deploy",
+        "The changelog goes out on Fridays",
+        "Screenshots are taken at the default window size",
+        "The waitlist form posts to the CRM",
+        "Standup is at ten",
+        "Design reviews need light and dark shots",
+        "Deploys wait for a green build",
+        "Support replies within one day",
+        "The launch email goes out at nine",
+        "Invoices are sent on the first of the month",
+        "The staging database resets on Sundays",
     ];
-    let mut all: Vec<Request> = (0..24)
-        .map(|i| {
-            let (p, q, via, hits, remote, kind) = said[i % said.len()];
-            Request { id: 100 - i as i64, at: end - (i as i64 * 29 % 23) * DAY_MS / 2 - i as i64 * 3_600_000, asker: Asker { kind: "pilot".into(), id: p.into() }, query: q.into(), hits, remote, kind, via: via.into(), note: None }
-        })
-        .collect();
-    // Two writes among the reads, each naming a sample note.
-    let wrote = |id: i64, p: &str, q: &str, via: &str, note: usize, back: i64| Request { id, at: end - back, asker: Asker { kind: "pilot".into(), id: p.into() }, query: q.into(), hits: 1, remote: 0, kind: MatchKind::None, via: via.into(), note: Some(format!("sample-{note}")) };
-    all.insert(1, wrote(200, "scout", "deploy checklist: Run the smoke tests before every deploy.", "write", 0, 30 * 60_000));
-    all.insert(3, wrote(201, "atlas", "release branches: Name them release/<version>.", "update", 1, 3 * 3_600_000));
+    let kinds = [MatchKind::Both, MatchKind::Keyword, MatchKind::Vector, MatchKind::Keyword];
+    let places = ["#site-launch", nova_data::sequence_core::memlayers::DM_PLACE, "#launch-film"];
+    // Each run: the Pilot, what it did, its chat, how many requests, how many minutes before the day's end the newest
+    // was made, and the minutes between them.
+    let runs: [(&str, &str, usize, usize, i64, i64); 16] = [
+        ("scout", "turn", 0, 22, 0, 2),
+        ("atlas", "update", 2, 14, 20, 2),
+        ("researcher", "search", 1, 9, 70, 3),
+        ("atlas", "turn", 2, 18, 1535, 2),
+        ("scout", "write", 0, 6, 180, 4),
+        ("researcher", "turn", 1, 25, 2880, 2),
+        ("scout", "search", 0, 12, 4440, 3),
+        ("atlas", "keep", 2, 4, 5760, 5),
+        ("researcher", "search", 1, 1, 7200, 0),
+        ("scout", "turn", 0, 1, 8500, 0),
+        ("atlas", "search", 2, 1, 10100, 0),
+        ("researcher", "turn", 1, 1, 11600, 0),
+        ("scout", "search", 0, 1, 13000, 0),
+        ("atlas", "turn", 2, 1, 14500, 0),
+        ("researcher", "search", 1, 1, 15900, 0),
+        ("scout", "turn", 0, 1, 17300, 0),
+    ];
+    let by = |p: &str| Asker { kind: "pilot".into(), id: p.into() };
+    let from = |chat: usize| (Some(chat as i64 + 1), Some(places[chat].to_string()));
+    let mut all: Vec<Request> = Vec::new();
+    let mut id = 1000;
+    for (p, via, chat, n, back, step) in runs {
+        for k in 0..n {
+            id -= 1;
+            let i = id as usize;
+            let (thread, place) = from(chat);
+            let at = end - (back + k as i64 * step) * MIN;
+            if is_write(via) {
+                all.push(Request { id, at, asker: by(p), query: wrote[k % wrote.len()].into(), hits: 1, remote: 0, kind: MatchKind::None, via: via.into(), note: Some(format!("sample-w{k}")), thread, place, notes: vec![], unverified: false });
+                continue;
+            }
+            let hits = (i % 4) as i64;
+            let notes = (0..hits as usize).map(|j| format!("sample-{}", (i + j) % 4)).collect();
+            let kind = if hits == 0 { MatchKind::None } else { kinds[i % kinds.len()] };
+            all.push(Request { id, at, asker: by(p), query: asked[i % asked.len()].into(), hits, remote: (hits == 3) as i64, kind, via: via.into(), note: None, thread, place, notes, unverified: false });
+        }
+    }
+    // Two writes of sample notes, each in its own words: the newest waits for the person, the other is a change.
+    let note = |id: i64, p: &str, via: &str, note: usize, chat: usize, back: i64, unverified: bool| {
+        let (thread, place) = from(chat);
+        Request { id, at: end - back * MIN, asker: by(p), query: MEMORY_NOTES[note].0.into(), hits: 1, remote: 0, kind: MatchKind::None, via: via.into(), note: Some(format!("sample-{note}")), thread, place, notes: vec![], unverified }
+    };
+    all.push(note(SAMPLE_WAITS, "scout", "write", 2, 0, 5, true));
+    all.push(note(SAMPLE_CHANGE, "atlas", "update", 3, 2, 240, false));
+    // Newest first, as the store gives them.
+    nova_data::sequence_core::sort::by_key(&mut all, |r| std::cmp::Reverse((r.at, r.id)));
     all
+}
+
+/// The sample's day: the time its newest request was made.
+fn sample_end() -> i64 {
+    jiff::civil::date(2026, 11, 29).at(15, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0)
+}
+
+/// The sample's write that waits for the person, and its change (their ids) with the words it replaced.
+const SAMPLE_WAITS: i64 = 200;
+const SAMPLE_CHANGE: i64 = 201;
+const SAMPLE_BEFORE: &str = "Launch film due Nov 14";
+
+/// The notes a request read or wrote, as they stand now: the store's, or the sample's (a render has no store).
+fn request_notes(r: &Request, cx: &mut App) -> Vec<RequestNote> {
+    if let Some(real) = ui(cx).real.as_ref() {
+        return real::request_notes(&real.api, r.id);
+    }
+    // A sample note by its uid; a run's routine write is its own words (the sample keeps no note for each).
+    let (notes, _) = read(cx);
+    let before = (r.id == SAMPLE_CHANGE).then(|| SAMPLE_BEFORE.to_string());
+    let kept = |uid: &String| notes.iter().find(|n| n.uid == *uid).map(|n| (n.topic.to_string(), n.text.to_string()));
+    r.note
+        .iter()
+        .map(|uid| (uid, kept(uid).or_else(|| Some((String::new(), r.query.clone())))))
+        .chain(r.notes.iter().map(|uid| (uid, kept(uid))))
+        .filter_map(|(uid, n)| n.map(|(topic, text)| RequestNote { uid: uid.clone(), topic, text, gone: false, before: before.clone() }))
+        .collect()
 }
 
 /// One count's card, as Usage's stat cards stand.
@@ -349,7 +561,7 @@ pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyEle
         None => (vec![], false),
     };
     let (_, reading, _) = personal_access(v.told, v.access);
-    let now = if ui(cx).real.is_some() { nova_data::now_ms() } else { reqs.first().map_or(0, |r| r.at) };
+    let now = requests_now(cx);
     let figures = counts(v.mine, v.shared, &reqs, now, reading);
     let stats = div().debug_selector(|| "memory-stats".into()).flex().flex_wrap().gap(u(STAT_GAP)).children((0..STATS.len()).map(|i| stat(i, figures[i], cx)));
     let searches: Vec<Request> = reqs.iter().filter(|r| r.via == "search").cloned().collect();
@@ -359,55 +571,235 @@ pub fn overview(v: Seen, home_dir: &std::path::Path, cx: &mut App) -> Vec<AnyEle
     out
 }
 
-/// The Requests part: one row per request, newest first: who asked, their words, a turn's recall or a search, what
-/// came back and what found it, when. With it, its count for the part's row (the tab names the part; no head repeats it).
-pub fn requests_part(cx: &mut App) -> (String, Div) {
-    let reqs = requests(cx);
-    let t = cx.theme().clone();
-    let count = if reqs.len() == 1 { "1 request".to_string() } else { format!("{} requests", reqs.len()) };
-    let mut sec = group_card("memory-requests", cx);
-    if reqs.is_empty() {
-        return (count, sec.child(row("memory-requests-none", "No requests yet").flush().role(Role::BODY).title_color(t.text3)));
-    }
-    for r in reqs.iter().take(REQUESTS_SHOWN) {
-        let lead = asker_face(r, super::FACE, cx);
-        let who = asker_name(r, cx);
-        if let Some(did) = wrote(&r.via) {
-            sec = sec.child(write_row(r, lead, format!("{who} {did}"), cx));
-            continue;
+/// The filters at the end of the part's row: by Pilot (everyone in the log, by name) and by action.
+fn filters(reqs: &[Request], who: Option<&Asker>, via: Option<&'static str>, cx: &mut App) -> Div {
+    let mut askers: Vec<(SharedString, Asker)> = Vec::new();
+    for r in reqs {
+        if !askers.iter().any(|(_, a)| *a == r.asker) {
+            askers.push((asker_name(r, cx), r.asker.clone()));
         }
-        let how = if r.via == "search" { "searched" } else { "recalled for a turn" };
-        let words: SharedString = if r.query.is_empty() { "No words".into() } else { r.query.clone().into() };
-        let kind = kind_word(r.kind).map(|w| {
-            let sel = format!("memory-request-{}-kind:{}", r.id, r.kind.as_str());
-            div().debug_selector(move || sel).child(label(w, Role::META, t.text2))
-        });
-        let end = div().flex().items_center().gap(u(sp_4)).child(meta(hits_word(r), cx)).children(kind).child(meta(real::when(r.at), cx));
-        sec = sec.child(
-            row(format!("memory-request-{}", r.id), words)
-                .flush()
-                .role(Role::BODY)
-                .lead(lead, 0., super::FACE_TITLE_X)
-                .sub(format!("{who} {how}"))
-                .sub_meta()
-                .right(end),
-        );
     }
-    (count, sec)
+    nova_data::sequence_core::sort::by_key(&mut askers, |a| a.0.clone());
+    let shown = who.and_then(|w| askers.iter().find(|(_, a)| a == w)).map_or(ALL_PILOTS.into(), |(n, _)| n.clone());
+    let names = std::iter::once(SharedString::from(ALL_PILOTS)).chain(askers.iter().map(|(n, _)| n.clone())).collect();
+    let by_pilot = choice_of("memory-requests-pilot", shown, names).tall().on_pick(move |name, w, cx| {
+        cx.default_global::<Filters>().who = askers.iter().find(|(n, _)| *n == name).map(|(_, a)| a.clone());
+        w.refresh();
+    });
+    let actions = std::iter::once(ALL_ACTIONS).chain(ACTIONS.iter().map(|(_, w)| *w)).map(SharedString::from).collect();
+    let by_action = choice_of("memory-requests-action", via.map_or(ALL_ACTIONS, action_word), actions).tall().on_pick(|word, w, cx| {
+        cx.default_global::<Filters>().via = ACTIONS.iter().find(|(_, w)| *w == &*word).map(|(v, _)| *v);
+        w.refresh();
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap(u(sp_4))
+        .child(div().debug_selector(|| "memory-requests-pilot".into()).child(by_pilot))
+        .child(div().debug_selector(|| "memory-requests-action".into()).child(by_action))
 }
 
-/// A Pilot's write: the note's words, who wrote it and what it did, the time; pressing it opens the note.
-fn write_row(r: &Request, lead: AnyElement, by: String, cx: &mut App) -> AnyElement {
+/// The Requests part, an audit table: one row per action, newest first, all one height: when, the Pilot, what it did
+/// (searched, recalled, added, changed, kept), the notes (how many a read gave, or the note a write touched) and the
+/// chat it came from. The words asked are in the row's details ([`open_request`]), never its title. With it, the
+/// part's count and its filters for the part's row (the tab names the part; no head repeats it).
+/// Where the Notes column starts: past the widest action word at the text size in force, so at Large an action never
+/// runs into the notes (it starts at [`NOTES_X`] while that is room enough).
+fn notes_x(window: &Window) -> f32 {
+    let widest = ACTIONS.iter().map(|(_, w)| nova_kit::typeface::text_width(w, Role::BODY, window)).fold(0., f32::max);
+    NOTES_X.max(ACTION_X + widest.ceil() + 12.)
+}
+
+pub fn requests_part(window: &Window, cx: &mut App) -> (String, Option<AnyElement>, Div) {
+    let reqs = requests(cx);
     let t = cx.theme().clone();
-    let words: SharedString = r.query.clone().into();
-    let sel = format!("memory-request-{}-wrote:{}", r.id, r.via);
-    let mark = div().debug_selector(move || sel).child(icon("pencil", 12., t.text3));
-    let end = div().flex().items_center().gap(u(sp_4)).child(mark).child(meta(real::when(r.at), cx));
-    let mut row = row(format!("memory-request-{}", r.id), words).flush().role(Role::BODY).lead(lead, 0., super::FACE_TITLE_X).sub(by).sub_meta().right(end);
-    if let Some(uid) = r.note.clone() {
-        row = row.chevron().on_click(move |_, w, cx| super::open_item(&uid, w, cx));
+    let (who, via) = {
+        let f = cx.default_global::<Filters>();
+        // A Pilot whose rows have all aged out filters nothing.
+        (f.who.clone().filter(|w| reqs.iter().any(|r| r.asker == *w)), f.via)
+    };
+    let shown = filtered(&reqs, who.as_ref(), via);
+    let count = match (shown.len(), reqs.len()) {
+        (1, 1) => "1 request".to_string(),
+        (n, all) if n == all => format!("{n} requests"),
+        (n, all) => format!("{n} of {all} requests"),
+    };
+    let tools = (!reqs.is_empty()).then(|| filters(&reqs, who.as_ref(), via, cx).into_any_element());
+    let mut sec = group_card("memory-requests", cx);
+    if shown.is_empty() {
+        let none = if reqs.is_empty() { "No requests yet" } else { "No requests match" };
+        return (count, tools, sec.child(row("memory-requests-none", none).flush().role(Role::BODY).title_color(t.text3)));
     }
-    row.into_any_element()
+    // No filter: what waits for the person first, and a run's routine folded. A filter shows every row it matches.
+    let notes_at = notes_x(window);
+    let lines: Vec<Vec<&Request>> = if who.is_none() && via.is_none() { folded(&reqs) } else { shown.into_iter().map(|r| vec![r]).collect() };
+    sec = sec.child(table_head(&[(0., "When"), (PILOT_X, "Pilot"), (ACTION_X, "Action"), (notes_at, "Notes"), (WHERE_X, "Where")], cx).mx(u(ROW_PAD)));
+    let now = requests_now(cx);
+    // A cell's words end in an ellipsis at its column's edge.
+    let fit = |l: Div| clip_line(l, 0.).w_auto().flex_shrink(1.).min_w_0();
+    for g in lines.into_iter().take(REQUESTS_SHOWN) {
+        // A fold reads as its newest request, with how many it holds where a row says its notes.
+        let (r, n) = (g[0], g.len());
+        let who = asker_name(r, cx);
+        let pilot = div().min_w_0().flex().items_center().gap(u(sp_4)).child(div().flex_none().child(asker_face(r, super::READER_MARK, cx))).child(fit(label(who, Role::BODY, t.text1)));
+        let sel = format!("memory-request-{}-action:{}", r.id, r.via);
+        let action = label(action_word(&r.via), Role::BODY, t.text1).debug_selector(move || sel);
+        let waits = r.unverified.then(|| {
+            let sel = format!("memory-request-{}-waiting", r.id);
+            div().flex_none().debug_selector(move || sel).child(StatusMark::neutral(format!("memory-waiting-{}", r.id), "Unverified"))
+        });
+        let said = if n > 1 { fold_word(&r.via, n) } else { notes_word(r) };
+        let notes = div().min_w_0().flex().items_center().gap(u(sp_4)).children(waits).child(fit(label(said, Role::BODY, t.text2)));
+        let place = clip_line(label(where_word(r).to_string(), Role::BODY, t.text2), WHERE_W);
+        let id = if n > 1 { format!("memory-fold-{}", r.id) } else { format!("memory-request-{}", r.id) };
+        let line = row(id, when_word(r.at, now)).flush().role(Role::BODY).title_color(t.text2).col(PILOT_X, pilot).col(ACTION_X, action).col(notes_at, notes).col(WHERE_X, place);
+        if n > 1 {
+            let (all, sel): (Vec<Request>, _) = (g.into_iter().cloned().collect(), format!("memory-fold-{}:{n}", r.id));
+            sec = sec.child(div().debug_selector(move || sel).child(line.on_click(move |_, w, cx| open_fold(all.clone(), w, cx))));
+        } else {
+            let open = r.clone();
+            sec = sec.child(line.on_click(move |_, w, cx| open_request(&open, w, cx)));
+        }
+    }
+    (count, tools, sec)
+}
+
+/// Opens a fold's list over the page: who did it, from when to when and from which chat, then every request in it,
+/// newest first. A line opens that request's details.
+pub fn open_fold(rows: Vec<Request>, window: &mut Window, cx: &mut App) {
+    overlays::open(Overlay::sheet(FOLD, ITEM_TOP, super::ITEM_W, move |_, cx| fold_sheet(&rows, cx)), window, cx);
+}
+
+/// Scenes: the sample's fold of note changes, open.
+pub fn open_sample_fold(window: &mut Window, cx: &mut App) {
+    let reqs = sample_requests();
+    if let Some(g) = folded(&reqs).into_iter().find(|g| g.len() > 1 && g[0].via == "update") {
+        open_fold(g.into_iter().cloned().collect(), window, cx);
+    }
+}
+
+/// The open fold, as its sheet draws it each frame: its list scrolls inside the sheet, as the access sheet's does.
+fn fold_sheet(rows: &[Request], cx: &mut App) -> AnyElement {
+    let t = cx.theme().clone();
+    let (Some(r), Some(oldest)) = (rows.first(), rows.last()) else { return div().into_any_element() };
+    let now = requests_now(cx);
+    let pilot = div().flex().items_center().gap(u(sp_3)).child(asker_face(r, super::FACT_FACE, cx)).child(label(asker_name(r, cx), Role::SECONDARY, t.text1));
+    let facts = div()
+        .flex()
+        .flex_col()
+        .gap(u(sp_4))
+        .child(fact("memory-fold-pilot", "Pilot", pilot, cx))
+        .child(fact("memory-fold-from", "From", label(when_word(oldest.at, now), Role::SECONDARY, t.text1), cx))
+        .child(fact("memory-fold-to", "To", label(when_word(r.at, now), Role::SECONDARY, t.text1), cx))
+        .child(fact("memory-fold-where", "Where", label(where_word(r).to_string(), Role::SECONDARY, t.text1), cx));
+    let mut list = div().debug_selector(|| "memory-fold-lines".into()).flex().flex_col();
+    for r in rows {
+        let open = r.clone();
+        let words = if r.query.is_empty() { "No words".to_string() } else { r.query.clone() };
+        list = list.child(
+            row(format!("memory-fold-line-{}", r.id), words)
+                .flush()
+                .edge()
+                .role(Role::BODY)
+                .right(meta(when_word(r.at, now), cx))
+                .chevron()
+                .on_click(move |_, w, cx| open_request(&open, w, cx)),
+        );
+    }
+    // The facts stay put and the list scrolls under them, in a window of whole lines: a line's height does not grow
+    // with the text size, so the list never stops part way through a line at any size.
+    let body = div().id("memory-fold-body").debug_selector(|| "memory-fold-body".into()).max_h(u(FOLD_LINES as f32 * ONE_LINE_H)).overflow_y_scroll().child(list);
+    div()
+        .debug_selector(|| "memory-fold-card".into())
+        .relative()
+        .flex()
+        .flex_col()
+        .child(dialog::head(FOLD, fold_line(&r.via, rows.len()), None, cx))
+        .child(div().px(u(dialog::PAD)).pt(u(dialog::GAP)).pb(u(sp_8)).child(facts))
+        .child(div().px(u(dialog::PAD)).pb(u(dialog::PAD)).child(div().relative().child(body).when(rows.len() > FOLD_LINES, |d| d.child(fade(&t)))))
+        .child(dialog::close("memory-fold-close"))
+        .into_any_element()
+}
+
+/// Opens request `r`'s details over the page: who did what, when and from which chat, the words asked and what found
+/// the notes, then the notes it read or wrote (a change with the words it replaced). A note opens from there.
+pub fn open_request(r: &Request, window: &mut Window, cx: &mut App) {
+    let r = r.clone();
+    overlays::open(Overlay::sheet(REQUEST, ITEM_TOP, super::ITEM_W, move |_, cx| request_sheet(&r, cx)), window, cx);
+}
+
+/// Scenes: the sample's change, open.
+pub fn open_sample_request(window: &mut Window, cx: &mut App) {
+    if let Some(r) = sample_requests().iter().find(|r| r.id == SAMPLE_CHANGE) {
+        open_request(r, window, cx);
+    }
+}
+
+/// The open request, as its sheet draws it each frame.
+fn request_sheet(r: &Request, cx: &mut App) -> AnyElement {
+    let t = cx.theme().clone();
+    let notes = request_notes(r, cx);
+    let now = requests_now(cx);
+    let wrote = is_write(&r.via);
+    // Words that may run past one line wrap in the fact's column.
+    let said = |s: String, ink| label(s, Role::SECONDARY, ink).whitespace_normal().flex_1().min_w_0();
+    let pilot = div().flex().items_center().gap(u(sp_3)).child(asker_face(r, super::FACT_FACE, cx)).child(label(asker_name(r, cx), Role::SECONDARY, t.text1));
+    // The chat opens from here while it is still there (a render has none to open).
+    let place = match (r.thread, r.place.clone(), ui(cx).real.is_some()) {
+        (Some(id), Some(name), true) => Button::quiet_text("memory-request-source", name)
+            .on_click(move |_, w, cx| {
+                overlays::close(w, cx);
+                if let Some(api) = nova_data::api(cx) {
+                    crate::pages::home::ui::go(crate::real::route_of(&api, id), w, cx);
+                }
+            })
+            .into_any_element(),
+        _ => label(where_word(r).to_string(), Role::SECONDARY, t.text1).into_any_element(),
+    };
+    let mut facts = div()
+        .flex()
+        .flex_col()
+        .gap(u(sp_4))
+        .child(fact("memory-request-pilot", "Pilot", pilot, cx))
+        .child(fact("memory-request-when", "When", label(when_word(r.at, now), Role::SECONDARY, t.text1), cx))
+        .child(fact("memory-request-where", "Where", place, cx));
+    if !wrote {
+        let words = if r.query.is_empty() { "No words".to_string() } else { r.query.clone() };
+        facts = facts.child(fact("memory-request-asked", "Asked", said(words, t.text1), cx).items_start());
+        if let Some(k) = kind_word(r.kind) {
+            let sel = format!("memory-request-{}-kind:{}", r.id, r.kind.as_str());
+            facts = facts.child(fact("memory-request-found", "Found by", label(k, Role::SECONDARY, t.text1).debug_selector(move || sel), cx));
+        }
+    }
+    for n in notes.iter().filter(|_| r.via == "update") {
+        if let Some(b) = &n.before {
+            facts = facts.child(fact("memory-request-before", "Before", said(b.clone(), t.text2), cx).items_start());
+        }
+        facts = facts.child(fact("memory-request-after", "After", said(n.text.clone(), t.text1), cx).items_start());
+    }
+    let mut list = div().debug_selector(|| "memory-request-notes".into()).flex().flex_col().child(label(if wrote { "Note" } else { "Notes read" }, Role::SECONDARY, t.text3));
+    for n in &notes {
+        let uid = n.uid.clone();
+        let line = row(format!("memory-request-note-{}", n.uid), n.text.clone()).flush().edge().role(Role::BODY);
+        list = list.child(match n.gone {
+            true => line.title_color(t.text2).right(meta("No longer kept", cx)),
+            false => line.chevron().on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
+        });
+    }
+    // What the list leaves out, said plainly: a read lists at most the first notes it gave, and a note purged since
+    // is gone from it.
+    let listed = notes.len() as i64;
+    let rest = match (wrote, r.hits) {
+        (true, _) if listed == 0 => Some("This note is no longer kept.".to_string()),
+        (true, _) => None,
+        (false, 0) => Some("No notes matched.".to_string()),
+        (false, _) if listed == 0 => Some("The notes were not recorded for this request.".to_string()),
+        (false, hits) if hits > listed => Some(format!("{} more not listed", hits - listed)),
+        _ => None,
+    };
+    let rest = rest.map(|s| label(s, Role::SECONDARY, t.text3).debug_selector(|| "memory-request-rest".into()));
+    let body = dialog::body().pb(u(dialog::PAD)).gap(u(sp_8)).child(facts).child(list.children(rest));
+    dialog::shell(REQUEST, action_line(&r.via), None, body, div(), cx).debug_selector(|| "memory-request-card".into()).into_any_element()
 }
 
 /// Opens the access sheet over the page.
@@ -471,10 +863,9 @@ fn fade(t: &nova_kit::Theme) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nova_data::sequence_core::memlayers::Asker;
 
     fn req(at: i64, via: &str) -> Request {
-        Request { id: 1, at, asker: Asker { kind: "pilot".into(), id: "scout".into() }, query: "q".into(), hits: 2, remote: 0, kind: MatchKind::Keyword, via: via.into(), note: None }
+        Request { id: 1, at, asker: Asker { kind: "pilot".into(), id: "scout".into() }, query: "q".into(), hits: 2, remote: 0, kind: MatchKind::Keyword, via: via.into(), note: None, thread: None, place: None, notes: vec![], unverified: false }
     }
 
     /// The counts add up from the notes and the log: the week is the last 7 days of searches (a turn's recall is not
@@ -511,7 +902,109 @@ mod tests {
         let (turns, searches) = per_day(&reqs, today, 30, &tz);
         assert_eq!((turns.iter().sum::<f64>(), searches.iter().sum::<f64>()), (0.0, 1.0));
         assert_eq!(counts(0, 0, &reqs, at + 1, 0)[3], 1);
-        assert_eq!([wrote("write"), wrote("update"), wrote("keep"), wrote("search")], [Some("added a note"), Some("changed a note"), Some("kept a note again"), None]);
+        // Contract change: the table says each action in one word in its Action column (a write's row said "added a
+        // note" on a second line).
+        assert_eq!(["write", "update", "keep", "search", "turn"].map(action_word), ["Added", "Changed", "Kept", "Searched", "Recalled"]);
+        assert_eq!(["write", "update", "keep", "search", "turn"].map(is_write), [true, true, true, false, false]);
+    }
+
+    /// The words asked are never in a row's cells: a read's Notes cell counts its notes and a write's names its note;
+    /// Where says the chat, that it was deleted since, or that none was recorded.
+    #[test]
+    fn a_rows_cells_never_hold_the_words_asked() {
+        let mut r = req(0, "search");
+        r.query = "which package manager".into();
+        (r.thread, r.place) = (Some(7), Some("#site-launch".into()));
+        assert_eq!((action_word(&r.via), notes_word(&r), where_word(&r)), ("Searched", "2 notes".to_string(), "#site-launch"));
+        r.place = None;
+        assert_eq!(where_word(&r), "Deleted chat");
+        r.thread = None;
+        assert_eq!(where_word(&r), "Not recorded");
+        let mut w = req(0, "update");
+        (w.query, w.hits) = ("deploy window: Deploys go out on Tuesdays.".into(), 1);
+        assert_eq!((action_word(&w.via), notes_word(&w)), ("Changed", "deploy window: Deploys go out on Tuesdays.".to_string()));
+    }
+
+    /// When says the day and the time on the person's clock: Today for today, the year only when it is another one.
+    #[test]
+    fn when_says_the_day_and_the_time() {
+        let ms = |y: i16, mo: i8, d: i8, h: i8, m: i8| jiff::civil::date(y, mo, d).at(h, m, 0, 0).to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp().as_millisecond();
+        let now = ms(2026, 11, 29, 15, 0);
+        let clock = nova_kit::platform::clock;
+        assert_eq!(when_word(ms(2026, 11, 29, 9, 5), now), format!("Today, {}", clock(9, 5)));
+        assert_eq!(when_word(ms(2026, 11, 28, 23, 59), now), format!("28 Nov, {}", clock(23, 59)), "yesterday is a date");
+        assert_eq!(when_word(ms(2025, 12, 31, 12, 0), now), format!("31 Dec 2025, {}", clock(12, 0)), "another year says so");
+        assert_ne!(when_word(ms(2026, 11, 29, 9, 5), now), when_word(ms(2026, 11, 29, 9, 6), now), "two rows of one day read apart");
+    }
+
+    /// A busy log folds: of 120 requests, the write that waits for the person stands first on its own row, and the
+    /// rest fold by Pilot, action and chat while they are within an hour of the fold's newest. Every request is in
+    /// exactly one row.
+    #[test]
+    fn routine_requests_fold_and_what_waits_stands_first() {
+        const MIN: i64 = 60_000;
+        let now = 1_000 * 60 * MIN;
+        let mut reqs: Vec<Request> = Vec::new();
+        let mut run = |who: &str, via: &str, chat: i64, n: i64, back: i64| {
+            for k in 0..n {
+                let id = 1_000 - reqs.len() as i64;
+                reqs.push(Request { id, asker: Asker { kind: "pilot".into(), id: who.into() }, thread: Some(chat), ..req(now - (back + k) * MIN, via) });
+            }
+        };
+        run("scout", "turn", 1, 60, 0);
+        run("scout", "update", 1, 14, 10);
+        run("atlas", "search", 2, 31, 120);
+        // The same Pilot, action and chat five hours earlier is another fold; another chat is another fold.
+        run("scout", "turn", 1, 10, 300);
+        run("scout", "turn", 2, 2, 300);
+        run("atlas", "write", 2, 1, 420);
+        run("lead", "search", 3, 1, 480);
+        let mut waits = Request { id: 5, asker: Asker { kind: "pilot".into(), id: "scout".into() }, thread: Some(1), unverified: true, ..req(now - 30 * MIN, "write") };
+        waits.note = Some("u-waits".into());
+        reqs.push(waits);
+        assert_eq!(reqs.len(), 120);
+        nova_data::sequence_core::sort::by_key(&mut reqs, |r| std::cmp::Reverse((r.at, r.id)));
+        let rows = folded(&reqs);
+        assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [1, 60, 14, 31, 10, 2, 1, 1], "eight rows for 120 requests");
+        assert!(rows[0][0].unverified, "what waits for the person is first");
+        assert_eq!(rows.iter().map(Vec::len).sum::<usize>(), 120, "every request is in one row");
+        let mut seen: Vec<i64> = rows.iter().flatten().map(|r| r.id).collect();
+        nova_data::sequence_core::sort::by_key(&mut seen, |id| *id);
+        seen.dedup();
+        assert_eq!(seen.len(), 120, "and in only one");
+        assert!(rows.iter().all(|g| g.windows(2).all(|w| w[0].at >= w[1].at)), "a fold lists its requests newest first");
+        assert!(rows.iter().all(|g| g[0].at - g[g.len() - 1].at <= FOLD_MS), "a fold spans an hour at most");
+        assert_eq!(["update", "turn"].map(|via| fold_word(via, 14)), ["14 notes", "14 times"]);
+        assert_eq!((fold_line("update", 14), fold_line("turn", 60)), ("Changed 14 notes".to_string(), "Recalled 60 times".to_string()));
+    }
+
+    /// The sample is a busy log of 120 requests, so the Requests scenes show the fold at its real size.
+    #[test]
+    fn the_sample_log_is_120_requests_that_fold() {
+        let reqs = sample_requests();
+        assert_eq!(reqs.len(), 120);
+        let rows = folded(&reqs);
+        assert!(rows.len() < 20, "{} rows", rows.len());
+        assert_eq!(rows[0][0].id, SAMPLE_WAITS, "the write that waits stands first");
+        assert!(rows.iter().any(|g| g.len() == 14 && g[0].via == "update"), "a fold of 14 changes");
+        assert!(rows.iter().any(|g| g.len() == 1 && g[0].id == SAMPLE_CHANGE), "the change with its before and after stands alone");
+    }
+
+    /// The filters narrow the rows to one Pilot's, one action's, or both; none is every row.
+    #[test]
+    fn the_filters_narrow_by_pilot_and_by_action() {
+        let by = |id: &str, via: &str, n: i64| Request { id: n, asker: Asker { kind: "pilot".into(), id: id.into() }, ..req(0, via) };
+        let reqs = [by("scout", "search", 1), by("atlas", "search", 2), by("scout", "write", 3), by("scout", "turn", 4)];
+        let ids = |who: Option<&str>, via: Option<&str>| {
+            let who = who.map(|id| Asker { kind: "pilot".into(), id: id.into() });
+            filtered(&reqs, who.as_ref(), via).iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None, None), [1, 2, 3, 4]);
+        assert_eq!(ids(Some("scout"), None), [1, 3, 4]);
+        assert_eq!(ids(None, Some("search")), [1, 2]);
+        assert_eq!(ids(Some("scout"), Some("search")), [1]);
+        assert!(ids(Some("atlas"), Some("write")).is_empty());
+        assert_eq!(ACTIONS.map(|(_, w)| w), ["Searched", "Recalled", "Added", "Changed", "Kept"], "the action filter's order");
     }
 
     /// The quiet lines in words.
