@@ -954,7 +954,12 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
             right = right.child(div().debug_selector(move || format!("connector-remove-{id}")).child(b));
         }
     }
-    let row = list_row(ElementId::Name(format!("connector-{id}").into()), name, brand(logo, ROW_ICON, cx)).sub(does).right(right).last(last);
+    // R2: once the agents are read and none is on this computer, no agent offers the service: the row says so, and
+    // where to add one, where it says what the service does.
+    let a = cx.default_global::<Agents>();
+    let none_here = a.seen.is_some() && a.on.is_empty() && vias.is_empty() && own != Some(ToolState::Connected);
+    let sub: SharedString = if none_here { format!("None of your agents offers {name} yet. Add one under Providers.").into() } else { does.into() };
+    let row = list_row(ElementId::Name(format!("connector-{id}").into()), name, brand(logo, ROW_ICON, cx)).sub(sub).right(right).last(last);
     div().debug_selector(move || format!("connector-{id}")).child(row)
 }
 

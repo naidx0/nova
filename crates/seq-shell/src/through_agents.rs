@@ -1,13 +1,17 @@
 //! No client IDs or client secrets: the person's agents drive the connections, one click, connecting with Claude,
-//! Codex or Antigravity. Gmail, Google Drive and Google Calendar reach Pilots through the person's agent: Claude
+//! Codex or Antigravity. Gmail, Google Drive, Google Calendar and Slack reach Pilots through the person's agent: Claude
 //! Code's claude.ai connectors, which `claude mcp list` reports ([`crate::subscription`] reads it) and every Claude Code
-//! run loads (Nova's runs add `--strict-mcp-config` only when the person asked for Nova's list alone).
+//! run loads (Nova's runs add `--strict-mcp-config` only when the person asked for Nova's list alone), or a server of
+//! the agent's own config for the service.
 
 /// The services Pilots reach through an agent, by their Tools row's id: claude.ai's name for each and its server's host.
-pub const SERVICES: [(&str, &str, &str); 3] = [
+pub const SERVICES: [(&str, &str, &str); 4] = [
     ("gmail", "Gmail", "gmailmcp.googleapis.com"),
     ("drive", "Google Drive", "drivemcp.googleapis.com"),
     ("calendar", "Google Calendar", "calendarmcp.googleapis.com"),
+    // R2: Slack too. A Slack sign-in of Nova's own would need an app registered under the owner's name and a client
+    // secret, which a public repository cannot hold.
+    ("slack", "Slack", "mcp.slack.com"),
 ];
 
 /// The agents a service can come through, in the picker's order: the provider's id, its name, and where its connectors
@@ -384,7 +388,10 @@ mod tests {
                     figma: https://mcp.figma.com/mcp (HTTP) - ✓ Connected\n";
         assert_eq!(claude_services(list), ["slack"]);
         let down = "slack: node /opt/fake/slack.mjs - ✗ Failed to connect\n";
-        assert!(claude_services(down).is_empty(), "a Slack server that failed brings nothing");
+        assert!(
+            claude_services(down).is_empty(),
+            "a Slack server that failed brings nothing"
+        );
         let text = "[mcp_servers.team-chat]\nurl = \"https://mcp.slack.com/mcp\"\n\n\
                     [mcp_servers.notes]\nurl = \"https://notes.example.com/slack-export\"\n";
         let servers: Vec<_> = crate::mcp_import::parse_codex(text, &|_| None)

@@ -2991,13 +2991,13 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // #720: an HTTP connector's own sign-in on its Tools row: waiting for it, the browser out at the sign-in host, and
+    // #720: an HTTP connector's own sign-in on its Tools row (Linear's; Slack comes through the person's agent, R2): waiting for it, the browser out at the sign-in host, and
     // the server's words when it refused.
     Scene {
         id: "614s",
         name: "settings-tools-sign-in",
         route: || {
-            crate::pages::settings::tools::stage_sign_in("slack", None);
+            crate::pages::settings::tools::stage_sign_in("linear", None);
             Route::SettingsPage("tools".into())
         },
         width: WINDOW_W,
@@ -3009,12 +3009,12 @@ pub const SCENES: &[Scene] = &[
         id: "614t",
         name: "settings-tools-sign-in-browser",
         route: || {
-            let url = "https://api.slack.com/oauth/authorize".into();
+            let url = "https://linear.app/oauth/authorize".into();
             let line = nova_data::seq_shell::providers::Connect::Browser {
                 url,
-                host: Some("api.slack.com".into()),
+                host: Some("linear.app".into()),
             };
-            crate::pages::settings::tools::stage_sign_in("slack", Some(line));
+            crate::pages::settings::tools::stage_sign_in("linear", Some(line));
             Route::SettingsPage("tools".into())
         },
         width: WINDOW_W,
@@ -3028,7 +3028,7 @@ pub const SCENES: &[Scene] = &[
         route: || {
             let reason = crate::pages::settings::tools::REFUSED_SAMPLE.into();
             let line = nova_data::seq_shell::providers::Connect::Failed { reason };
-            crate::pages::settings::tools::stage_sign_in("slack", Some(line));
+            crate::pages::settings::tools::stage_sign_in("linear", Some(line));
             Route::SettingsPage("tools".into())
         },
         width: WINDOW_W,
@@ -3044,7 +3044,7 @@ pub const SCENES: &[Scene] = &[
             let why = nova_data::seq_shell::connectors::not_renewed(
                 nova_data::seq_shell::connectors::REFRESH_REFUSED,
             );
-            crate::pages::settings::tools::stage_not_renewed("slack", why);
+            crate::pages::settings::tools::stage_not_renewed("linear", why);
             Route::SettingsPage("tools".into())
         },
         width: WINDOW_W,
