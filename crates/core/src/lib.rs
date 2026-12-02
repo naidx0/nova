@@ -116,7 +116,8 @@ pub mod worktree;
 pub mod writing;
 
 pub use event::{
-    scratch_place, AgentEvent, ExitTermination, StepArea, StepKind, StepPlace, StepStatus,
+    scratch_place, AgentCommand, AgentEvent, ExitTermination, StepArea, StepKind, StepPlace,
+    StepStatus,
 };
 pub use runner::{AgentRun, AgentSpec, RunHandle};
 pub use store::Store;
