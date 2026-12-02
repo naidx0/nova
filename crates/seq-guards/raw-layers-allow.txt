@@ -1,0 +1,7 @@
+# Layers set as a bare number, counted by crates/seq-guards/tests/raw_layers.rs.
+# `path count`, from native/. A count may only go down: when a file loses one, lower its line; at 0, remove it.
+
+# Held. An open pull request changes these files. The chat box's menu is `layer::PICKER` (2) and the thread's three
+# hover cards are `layer::CARD` (1); they take the names after it.
+kit/src/controls/composer.rs 1
+scenes/src/chat/view.rs 3

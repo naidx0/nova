@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, hsla, point, px, App, Bounds, BoxShadow, ElementId, InteractiveElement, IntoElement, MouseButton,
+    canvas, div, px, App, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
     Styled, Window,
 };
@@ -184,13 +184,7 @@ impl RenderOnce for Slider {
                     .border(crate::units::hair(0.5))
                     .border_color(t.slider_thumb_border)
                     // TOKENS 5: "1-2 px soft drop" (TODO fit).
-                    .shadow(vec![BoxShadow {
-                        color: hsla(0., 0., 0., 0.10),
-                        offset: point(px(0.), u(1.)),
-                        blur_radius: u(2.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }]),
+                    .shadow(t.shadow_thumb()),
             )
             .child(
                 div()

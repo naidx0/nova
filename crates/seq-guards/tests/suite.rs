@@ -52,6 +52,16 @@ mod outbound_hosts;
 mod perf_probe_drift;
 #[path = "pinned_actions.rs"]
 mod pinned_actions;
+#[path = "raw_colours.rs"]
+mod raw_colours;
+#[path = "raw_corners.rs"]
+mod raw_corners;
+#[path = "raw_layers.rs"]
+mod raw_layers;
+#[path = "raw_shadows.rs"]
+mod raw_shadows;
+#[path = "raw_type.rs"]
+mod raw_type;
 #[path = "row_parts.rs"]
 mod row_parts;
 #[path = "sample_only_draws.rs"]
@@ -78,6 +88,8 @@ mod temp_dirs;
 mod test_agent_limiter;
 #[path = "test_sleeps.rs"]
 mod test_sleeps;
+#[path = "token_map.rs"]
+mod token_map;
 #[path = "tos_lint.rs"]
 mod tos_lint;
 #[path = "type_sizes.rs"]

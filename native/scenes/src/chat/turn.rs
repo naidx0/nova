@@ -676,8 +676,10 @@ impl ThreadView {
         if existing.is_some() && self.name_after.is_none() {
             // A channel keeps the name it was given (walk r5): only a chat or a coding thread names itself again.
             let title = api.store.lock().ok().and_then(|s| s.thread(id).ok().flatten()).filter(|t| t.kind != "project").map(|t| t.title);
+            // Named from the real ask now, on the cheap namer, not when its turn ends; the run can take
+            // minutes and the thread read "hi" all the while.
             if let Some(title) = title.filter(|t| super::naming::names_again(t, &text)) {
-                self.name_after = Some((id, text.clone(), title));
+                self.name_thread(api.clone(), id, text.clone(), String::new(), title, cx);
             }
         }
         // A reply: its reference goes in just before the line the turn stores (core `note_reply`).
@@ -2318,6 +2320,95 @@ mod tests {
         assert!(at(cx, format!("composer-{key}-plan-on")).is_none(), "and nothing says plan is on");
         let shown = view.read_with(cx, |v, cx| v.composer.read(cx).area.read(cx).placeholder().to_string());
         assert!(!shown.to_lowercase().contains("plan"), "the box never asks for a plan: {shown}");
+    }
+
+    /// A thread that began with "hi" still read "hi" all through the run of the real ask that followed: a greeting's
+    /// thread was named again only when that turn ended.
+    /// It is named from the real ask as soon as it is sent, by the cheap namer, while the turn still runs (fake-claude
+    /// holds it). Control: the turn is still running when the name lands.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_greetings_thread_is_named_from_the_real_ask_while_it_runs(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        init(cx);
+        cx.executor().allow_parking();
+        let bin = std::env::temp_dir().join(format!("greet-name-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins/fake-claude");
+        let held = bin.join("fake-claude");
+        std::fs::write(&held, format!("#!/bin/sh\nexport FAKE_HOLD=1\nexec python3 '{}' \"$@\"\n", script.display())).unwrap();
+        std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let clis = vec![nova_data::sequence_core::detect::DetectedCli { kind: "claude".into(), name: "Claude Code".into(), path: held }];
+        let booted = nova_data::testing::boot_with_clis("greet-name", clis);
+        std::fs::create_dir_all(booted.paths.home.join(".claude")).unwrap();
+        std::fs::write(booted.paths.home.join(".signed-in"), "").unwrap();
+        std::fs::write(booted.paths.home.join(".claude/.signed-in"), "").unwrap();
+        booted.api.accounts_use_default("claude", "Claude Code", "default").unwrap();
+        cx.update(|cx| nova_data::install(booted, cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let folder = std::env::temp_dir().join(format!("greet-name-project-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = api.create_thread("hi".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+        api.store.lock().unwrap().add_message(id, "user", "text", "hi").unwrap();
+        let key = crate::real::thread_key(id);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        composer.update(cx, |c, cx| {
+            c.set_text("research a model factory product for the grid platform", cx);
+            c.send(cx);
+        });
+        let title = |api: &Api| api.store.lock().unwrap().thread(id).unwrap().unwrap().title;
+        for _ in 0..300 {
+            cx.run_until_parked();
+            if title(&api) != "hi" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_ne!(title(&api), "hi", "named from the real ask while it runs");
+        assert!(!view.read_with(cx, |v, _| v.turn.is_idle()), "control: the turn is still running");
+        api.stop_agent(id, None);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A coding thread New started with Atlas added labelled Atlas's first reply "Scout" (the person's other Pilot)
+    /// and the next one "Atlas". Every reply is labelled with the Pilot that wrote it, live and as
+    /// stored. Control: the person has another Pilot, made first.
+    #[gpui::test]
+    fn every_reply_in_a_new_thread_is_labelled_with_the_pilot_that_wrote_it(cx: &mut TestAppContext) {
+        init(cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_added("label-pilot"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        for (id, name) in [("scout", "Scout"), ("atlas", "Atlas")] {
+            let t: nova_data::sequence_core::teammates::Teammate = serde_json::from_value(serde_json::json!({ "id": id, "name": name, "agent": "claude" })).unwrap();
+            api.store.lock().unwrap().put_teammate(&t).unwrap();
+        }
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
+        cx.run_until_parked();
+        let atlas = cx.update(|_, cx| super::super::add::candidates(&[], cx)).into_iter().flat_map(|(_, l)| l).find(|c| c.member.name == "Atlas").expect("Atlas is offered");
+        view.update(cx, |v, cx| v.add_member(atlas, cx));
+        let names = |items: &[Item]| -> Vec<String> {
+            items.iter().filter_map(|i| match i {
+                Item::Message { who: Who::Pilot(m), .. } => Some(m.name().to_string()),
+                Item::PilotLine { mark, .. } => Some(mark.name().to_string()),
+                _ => None,
+            }).collect()
+        };
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        for line in ["hi", "research a model factory for the grid platform"] {
+            composer.update(cx, |c, cx| {
+                c.set_text(line, cx);
+                c.send(cx);
+            });
+            cx.run_until_parked();
+            wait(cx, &view, |v| v.turn.is_idle());
+        }
+        let live = view.read_with(cx, |v, _| names(&v.model.items));
+        assert!(!live.is_empty() && live.iter().all(|n| n == "Atlas"), "live: {live:?}");
+        let key = view.read_with(cx, |v, _| v.model.key.clone());
+        let stored = names(&cx.update(|_, cx| data::source(cx).thread(&key)).items);
+        assert!(!stored.is_empty() && stored.iter().all(|n| n == "Atlas"), "stored: {stored:?}");
     }
 
     /// A coding thread New made on Claude Code, then GPT-6 Luna (a
