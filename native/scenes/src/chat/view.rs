@@ -404,6 +404,8 @@ pub struct ThreadView {
     pub(crate) paced: Option<std::rc::Rc<super::turn::Paced>>,
     /// The live turn's clock: one wake a second while the turn runs ([`Self::tick_run`]), none at rest.
     run_clock: Option<Task<()>>,
+    /// When the live turn began, on the executor's clock and the wall's: its time reads from here ([`Self::run_now`]).
+    pub(super) run_from: Option<(std::time::Instant, i64)>,
     /// The emoji the person reacted with lately, newest first (the picker's first row).
     pub recent_reactions: Vec<SharedString>,
     /// In a room, each report's run in its Pilot's own chat, read once per stored report (`None`: it has none).
@@ -970,6 +972,7 @@ impl ThreadView {
             access_ask: None,
             paced: None,
             run_clock: None,
+            run_from: None,
             recent_reactions: super::turn::recent_reactions(cx),
             own_runs: HashMap::new(),
             coding_rows: HashMap::new(),
@@ -1681,6 +1684,7 @@ impl ThreadView {
                 });
                 self.set_pilot_state(MarkState::Thinking, "Thinking", cx);
                 self.turn = TurnUi::Running(task);
+                self.run_from = Some((cx.background_executor().now(), nova_data::now_ms()));
                 // The run's time moves on by the clock too, not only when an event comes.
                 self.run_clock = Some(cx.spawn(async move |this, cx| {
                     let mut wait = Duration::from_secs(1);
@@ -1702,11 +1706,13 @@ impl ThreadView {
                 // The failover's note lasts while the run goes on elsewhere; once it ends, its rows tell it (review of
                 // the service fallback, Nov 29: "A spinner never stays up after the run ends").
                 self.failover_note = None;
+                let at = self.run_now(cx);
+                self.run_from = None;
                 if let Some(mut b) = self.live.take() {
                     b.event(
                         &mut self.model.items,
                         &nova_data::serde_json::json!({ "type": "done" }),
-                        nova_data::now_ms(),
+                        at,
                     );
                 }
                 match rest {

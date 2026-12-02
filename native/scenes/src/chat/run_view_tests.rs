@@ -110,14 +110,14 @@ fn a_live_runs_time_moves_each_second_between_its_events(cx: &mut TestAppContext
     let key = crate::real::thread_key(id);
     let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
     cx.run_until_parked();
-    let step = |id: &str| nova_data::serde_json::json!({ "type": "step", "kind": "tool", "label": "Read the notes", "target": "", "status": "running", "id": id });
+    let step = |id: &str, label: &str| nova_data::serde_json::json!({ "type": "step", "kind": "tool", "label": label, "target": "", "status": "running", "id": id });
     view.update(cx, |v, cx| {
         let mut b = super::real::Builder::new(false, Mark::Scout);
         b.live = true;
         v.live = Some(b);
         let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
         v.turn_move(TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
-        v.demo_event(step("t1"), cx);
+        v.demo_event(step("t1", "Read the notes"), cx);
     });
     // 10.5 s of the executor's clock, 50 ms at a time; a second step comes at 3 s. Each change of the row is kept.
     let mut seen: Vec<(u32, usize)> = Vec::new();
@@ -125,7 +125,7 @@ fn a_live_runs_time_moves_each_second_between_its_events(cx: &mut TestAppContext
         cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
         if tick == 60 {
-            view.update(cx, |v, cx| v.demo_event(step("t2"), cx));
+            view.update(cx, |v, cx| v.demo_event(step("t2", "Searched the web"), cx));
         }
         if let Some(now) = view.read_with(cx, |v, _| live_work(&v.model.items)).filter(|now| seen.last() != Some(now)) {
             seen.push(now);
