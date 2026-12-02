@@ -357,7 +357,7 @@ fn loose_rows(name: &str, src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut body = String::new();
     let mut head = String::new();
-    let mut flush = |head: &str, body: &str, out: &mut Vec<String>| {
+    let flush = |head: &str, body: &str, out: &mut Vec<String>| {
         let count = |needle: &str| body.matches(needle).count();
         let primaries = count("card::primary(");
         let quiets = count("card::quiet(");

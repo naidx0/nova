@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{div, img, AnyElement, App, Entity, ImageSource, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderImage, Styled, Window};
-use nova_kit::typeface::{label, SEP};
+use nova_kit::typeface::SEP;
 use nova_kit::{u, ActiveTheme};
 use serde_json::Value;
 
@@ -165,7 +165,7 @@ pub fn load(bytes: &[u8], sibling: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<M
         Some(out)
     };
     let mut mesh = Mesh::default();
-    let mut add = |m: usize, world: &M4, mesh: &mut Mesh| {
+    let add = |m: usize, world: &M4, mesh: &mut Mesh| {
         for p in doc["meshes"][m]["primitives"].as_array().into_iter().flatten() {
             if p["mode"].as_u64().unwrap_or(4) != 4 {
                 continue;
@@ -173,12 +173,12 @@ pub fn load(bytes: &[u8], sibling: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<M
             let Some(pos) = p["attributes"]["POSITION"].as_u64().and_then(|a| read(a as usize, 3)) else { continue };
             let base = mesh.pos.len() as u32;
             let nv = pos.len() / 3;
-            mesh.pos.extend(pos.chunks_exact(3).map(|c| apply(world, [c[0], c[1], c[2]])));
+            mesh.pos.extend(pos.as_chunks::<3>().0.iter().map(|c| apply(world, [c[0], c[1], c[2]])));
             let idx: Vec<u32> = match p["indices"].as_u64() {
                 Some(a) => read(a as usize, 1).unwrap_or_default().into_iter().map(|i| i as u32).collect(),
                 None => (0..nv as u32).collect(),
             };
-            for t in idx.chunks_exact(3) {
+            for t in idx.as_chunks::<3>().0 {
                 if t.iter().any(|&i| i as usize >= nv) {
                     continue;
                 }
@@ -294,7 +294,8 @@ pub fn render(mesh: &Mesh, (yaw, pitch): (f32, f32), w: usize, h: usize, ink: [u
 
 /// The last model read and the last frame drawn, so a repaint at rest costs nothing.
 type Frame = ((String, i32, i32, u32), Arc<RenderImage>);
-static MESH: Mutex<Option<(String, Arc<Result<Mesh, String>>)>> = Mutex::new(None);
+type Loaded = (String, Arc<Result<Mesh, String>>);
+static MESH: Mutex<Option<Loaded>> = Mutex::new(None);
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 
 /// The turn of the last frame drawn, to a hundredth of a radian (a scene test reads what a drag did).
@@ -331,7 +332,7 @@ fn frame_of(file: &str, mesh: &Mesh, turn: (f32, f32), ink: gpui::Hsla) -> Arc<R
     let (w, h) = ((VIEW_W * 2.0) as usize, (VIEW_H * 2.0) as usize);
     let mut px = render(mesh, turn, w, h, ink8);
     // GPUI's RenderImage is BGRA.
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
     }
     let buf = image::RgbaImage::from_raw(w as u32, h as u32, px).expect("w * h * 4 bytes");
@@ -411,7 +412,7 @@ fn group(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -461,7 +462,7 @@ mod tests {
         let mut doc = gltf.clone();
         doc["buffers"][0] = serde_json::json!({"byteLength": bin.len()});
         let mut json = doc.to_string().into_bytes();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let mut b = Vec::new();
@@ -498,7 +499,7 @@ mod tests {
         assert_eq!((at(0, 0), at(199, 0), at(0, 149), at(199, 149)), (0, 0, 0, 0), "the corners are the ground");
         // Faces facing different ways shade differently (it reads as a solid, not a silhouette).
         // The three-quarter view shows three faces of the cube, each lit differently and clearly apart.
-        let shades: std::collections::BTreeSet<u8> = px.chunks_exact(4).filter(|p| p[3] == 255).map(|p| p[2]).collect();
+        let shades: std::collections::BTreeSet<u8> = px.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| p[2]).collect();
         let (lo, hi) = (*shades.first().unwrap(), *shades.last().unwrap());
         assert!(shades.len() >= 3 && hi - lo >= 40, "three face shades at least 40 apart: {shades:?}");
         assert_ne!(render(&m, turned(REST, 90.0, 0.0), 200, 150, [11, 99, 189]), px, "a drag turns it");

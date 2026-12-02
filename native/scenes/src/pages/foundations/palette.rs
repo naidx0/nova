@@ -155,7 +155,7 @@ impl Index {
         let roster: Vec<_> = team.iter().map(|t| (t.id.clone(), t.name.clone(), crate::real::mark_of(t))).collect();
         let pilots = roster
             .iter()
-            .map(|(id, name, mark)| row("Chats", Lead::Mark(mark.clone()), name.clone(), Some("DM".into()), Act::Go(Route::Dm(id.clone().into()))))
+            .map(|(id, name, mark)| row("Chats", Lead::Mark(*mark), name.clone(), Some("DM".into()), Act::Go(Route::Dm(id.clone().into()))))
             .collect();
         // Search opens on the most recent work, the 5 most recent things worked on (DMs and threads alike, settled or
         // archived too): one list by last activity.
@@ -173,7 +173,7 @@ impl Index {
                 .iter()
                 .map(|(_, updated, i)| {
                     let (id, name, mark) = &roster[*i];
-                    (*updated, row("Recent", Lead::Mark(mark.clone()), name.clone(), None, Act::Go(Route::Dm(id.clone().into()))))
+                    (*updated, row("Recent", Lead::Mark(*mark), name.clone(), None, Act::Go(Route::Dm(id.clone().into()))))
                 })
                 .collect();
             at.extend(
@@ -228,7 +228,7 @@ impl Index {
                 "message" => {
                     let pilot = h["pilot"].as_str().and_then(|c| self.roster.iter().find(|r| r.0 == c));
                     let lead = match pilot {
-                        Some((_, _, mark)) => Lead::Mark(mark.clone()),
+                        Some((_, _, mark)) => Lead::Mark(*mark),
                         None if h["title"] == "You" => Lead::Avatar(me.initials.clone().into(), crate::people::fill(crate::people::ME)),
                         None => Lead::Icon("message-square"),
                     };
@@ -574,7 +574,7 @@ mod tests {
     #[gpui::test]
     fn search_draws_the_at_lists_rows_and_heads(cx: &mut TestAppContext) {
         use nova_kit::controls::pick_list::{LABEL_H, ROW, ROW_GAP};
-        cx.update(|cx| nova_kit::theme::init(cx));
+        cx.update(nova_kit::theme::init);
         let p = Palette::new(Mode::Search, "", true);
         let rows: Vec<&'static str> = p.rows().iter().map(|r| r.group).collect();
         let (_v, cx) = cx.add_window_view(|_, cx| PaletteView { state: cx.new(|_| p), actions: Actions { mac: true, run: std::rc::Rc::new(|_, _, _| {}) } });
@@ -615,7 +615,7 @@ mod tests {
                 Ok(())
             }
         };
-        cx.update(|cx| nova_kit::theme::init(cx));
+        cx.update(nova_kit::theme::init);
         for (mode, q) in [(Mode::Search, ""), (Mode::Commands, "")] {
             let p = Palette::new(mode, q, true);
             let mut groups: Vec<&'static str> = p.rows().iter().map(|r| r.group).collect();

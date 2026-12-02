@@ -319,13 +319,13 @@ fn gemini_signed_in(config: &Path) -> bool {
     nova_data::seq_accounts::login_dir("gemini", config).join("oauth_creds.json").exists()
 }
 
-/// Is `program` runnable on this computer's PATH (the same extended PATH detection uses).
 #[cfg(test)]
 thread_local! {
     /// Tests: how many times this thread walked the PATH's folders for a program.
     pub static PATH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Is `program` runnable on this computer's PATH (the same extended PATH detection uses).
 fn on_path(program: &str) -> bool {
     #[cfg(test)]
     PATH_WALKS.with(|n| n.set(n.get() + 1));
@@ -721,7 +721,7 @@ fn install_with_api(cli: &Cli, api: Option<std::sync::Arc<Api>>) -> Result<(), S
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        Install::Page { url } => return Err(format!("Install {} from {}.", cli.name, url)),
+        Install::Page { url } => Err(format!("Install {} from {}.", cli.name, url)),
         Install::Command { argv: spec_argv, method } => {
             let fake = nova_data::testing::fake_installer().map(|p| vec![p.to_string_lossy().into_owned()]);
             let argv = fake.as_ref().unwrap_or(spec_argv);
@@ -801,10 +801,12 @@ pub fn at_launch(cx: &mut App) {
     }
 }
 
+type ReadStatus = (Vec<Cli>, Vec<(String, String)>, Option<i64>);
+
 /// What the page reads: the back end's person-asked provider rows, each CLI's place and environment from detection,
 /// and when the newest row was checked. `None` before the first check (an empty book): the page keeps waiting rather
 /// than say nothing is installed.
-fn read_status(api: &Api) -> Option<(Vec<Cli>, Vec<(String, String)>, Option<i64>)> {
+fn read_status(api: &Api) -> Option<ReadStatus> {
     let rows = api.provider_status();
     if rows.is_empty() {
         return None;
@@ -933,7 +935,7 @@ pub fn refresh_one(kind: &str, cx: &mut App) {
                     .clone()
                     .map(|l| l.strip_suffix(" plan").unwrap_or(&l).to_string())
             });
-            let (env, _, cwd) = env_for(&live, &kind1);
+            let (env, _, cwd) = env_for(live, &kind1);
             Some(Cli {
                 kind: d.kind,
                 name: d.name.into(),
@@ -1395,7 +1397,7 @@ mod tests {
             nova_data::install(nova_data::testing::boot_fakes("clis-launch"), cx);
             at_launch(cx);
         });
-        let e = cx.update(|cx| clis(cx)).expect("the list after launch");
+        let e = cx.update(clis).expect("the list after launch");
         let settle = |cx: &mut gpui::TestAppContext, runs: usize| {
             for _ in 0..100 {
                 cx.run_until_parked();

@@ -72,7 +72,7 @@ fn every_body_asleep_or_handing_off_keeps_its_note_and_itself_in_the_frame_and_m
                     assert!(y0 > ry0 + 0.08 * (ry1 - ry0), "{id} asleep at {size}: it clears the top");
                 }
                 // Reduced motion holds a still with its note showing.
-                assert!(s.marks.len() > 0, "{id} {st:?} at {size}: reduced motion still shows the note");
+                assert!(!s.marks.is_empty(), "{id} {st:?} at {size}: reduced motion still shows the note");
                 assert_eq!(s.marks, frame(&v, &view(st, 900.0, 0.0, true, None)).marks, "{id} {st:?}: and holds it");
             }
         }

@@ -9,7 +9,7 @@ use nova_shell::{Chrome, Route};
 
 #[gpui::test]
 fn the_top_bar_stays_off_the_details_pane_and_no_sliver_of_chat_shows(cx: &mut TestAppContext) {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     for (route, moment) in [(Route::Channel("site-launch".into()), chat::Moment::Details104d), (Route::Dm("Lead".into()), chat::Moment::Details107d)] {
         chat::stage(moment);
         let r = route.clone();
@@ -45,7 +45,7 @@ fn the_top_bar_stays_off_the_details_pane_and_no_sliver_of_chat_shows(cx: &mut T
 /// not by the window around it (the 720 shot showed Details at its 380 rest with 75 px of chat beside it).
 #[gpui::test]
 fn a_narrow_canvas_in_a_wide_window_lays_the_panes_out_by_the_canvas(cx: &mut TestAppContext) {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     chat::stage(chat::Moment::Details104d);
     let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(Route::Channel("site-launch".into()), Chrome::Mac));
     vcx.simulate_resize(size(px(nova_kit::units::WINDOW_W), px(WINDOW_H)));

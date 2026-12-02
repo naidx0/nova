@@ -79,7 +79,7 @@ pub fn run_custom(cx: &mut App) {
     let task = cx.background_executor().spawn(async move { nova_data::seq_shell::rt::block_on(api.agent_custom_command(cli.kind.clone(), command)) });
     cx.spawn(async move |cx| {
         let done = task.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             p.update(cx, |p, _| {
                 p.running = false;
                 p.folded = false;
@@ -486,7 +486,7 @@ pub fn failover_chart(list: Vec<Cli>, chains: Vec<Vec<String>>, on: bool, switch
         return None;
     }
     let t = cx.theme().clone();
-    let mut card = open_section("Failover", None, cx).child(
+    let card = open_section("Failover", None, cx).child(
         row("failover-on", FAILOVER_TITLE).flush().role(Role::BODY).right(div().debug_selector(|| "failover-on".into()).child(switch)).last(!on),
     );
     if !on {
@@ -499,7 +499,8 @@ pub fn failover_chart(list: Vec<Cli>, chains: Vec<Vec<String>>, on: bool, switch
         (true, Some(d)) if kinds.contains(&d) => vec![d],
         _ => saved,
     };
-    let commit: std::rc::Rc<dyn Fn(Vec<String>, &mut gpui::Window, &mut App)> = {
+    type Commit = std::rc::Rc<dyn Fn(Vec<String>, &mut gpui::Window, &mut App)>;
+    let commit: Commit = {
         let kinds = kinds.clone();
         std::rc::Rc::new(move |ring: Vec<String>, w, cx| {
             cx.set_global(LoopDraft((ring.len() == 1).then(|| ring[0].clone())));
@@ -631,7 +632,7 @@ fn ask_modes(kind: &str, cx: &mut App) {
     let task = cx.background_executor().spawn(async move { nova_data::seq_shell::rt::block_on(api.agent_modes(k)).unwrap_or_default() });
     cx.spawn(async move |cx| {
         let listed = task.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             p.update(cx, |p, _| p.modes.insert(kind, listed));
             cx.refresh_windows();
         });
@@ -724,7 +725,7 @@ pub fn refresh_models(cx: &mut App) {
     let task = cx.background_executor().spawn(async move { nova_data::seq_shell::rt::block_on(api.models_refresh(Some(true))) });
     cx.spawn(async move |cx| {
         let done = task.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             match done {
                 Ok(r) => p.update(cx, |p, _| p.models = Some(r)),
                 Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Could not read the models").detail(e), cx),
@@ -939,7 +940,7 @@ fn choose_program(cx: &mut App) {
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(paths))) = rx.await else { return };
         let Some(path) = paths.into_iter().next() else { return };
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let field = local_form(cx).read(cx).command.clone();
             field.update(cx, |f, cx| f.set_text(path.display().to_string(), cx));
             cx.refresh_windows();

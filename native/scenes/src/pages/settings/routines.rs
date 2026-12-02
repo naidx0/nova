@@ -244,9 +244,9 @@ mod tests {
         vcx.run_until_parked();
         let list = vcx.update(|_, cx| rows(cx));
         assert!(!list.is_empty(), "the sample has routines");
-        for i in 0..list.len() {
+        for (i, row) in list.iter().enumerate() {
             let sel: &'static str = Box::leak(format!("routine-row-{i}").into_boxed_str());
-            assert!(vcx.debug_bounds(sel).is_some(), "routine {i} ({}) has its row", list[i].name);
+            assert!(vcx.debug_bounds(sel).is_some(), "routine {i} ({}) has its row", row.name);
         }
         assert!(vcx.debug_bounds(Box::leak(format!("routine-row-{}", list.len()).into_boxed_str())).is_none(), "and no row more");
         assert!(vcx.debug_bounds("routines-open").is_some(), "the way to the Routines page");

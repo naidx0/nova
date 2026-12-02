@@ -582,7 +582,7 @@ mod tests {
     fn a_pilots_tip_is_its_name_and_what_it_does() {
         assert_eq!(tip(Mark::Reviewer).as_ref(), "Reviewer | Reviews the work");
         let spec = crate::marks::preset("iris").unwrap().spec;
-        assert_eq!(tip(pilot("reviewer", "Devin Bo", spec.clone())).as_ref(), "Devin Bo | Reviews the work", "a hired Reviewer keeps the role");
+        assert_eq!(tip(pilot("reviewer", "Devin Bo", spec)).as_ref(), "Devin Bo | Reviews the work", "a hired Reviewer keeps the role");
         assert_eq!(tip(pilot("wren", "Wren", spec)).as_ref(), "Wren", "a Pilot with no house role says its name");
     }
 
@@ -633,7 +633,7 @@ mod tests {
         vcx.simulate_mouse_move(face.center(), None, gpui::Modifiers::none());
         vcx.executor().advance_clock(std::time::Duration::from_secs(2));
         vcx.run_until_parked();
-        vcx.update(|w, cx| w.refresh());
+        vcx.update(|w, _cx| w.refresh());
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("tooltip-Reviewer | Reviews the work").is_some(), "the tip shows under the pointer");
     }
@@ -883,6 +883,7 @@ mod tests {
         const LABEL_W: usize = 168;
         const ROW_H: usize = 92;
         const COLS: [(usize, usize); 5] = [(16, 56), (20, 56), (24, 64), (20, 96), (16, 80)]; // (css or mag source, col px)
+        #[allow(clippy::too_many_arguments)]
         fn stamp(px: &mut [u8], w: usize, h: usize, a: &[u8], side: usize, x0: usize, y0: usize, ink: [u8; 3], bg: [u8; 3]) {
             for y in 0..side.min(h - y0) {
                 for x in 0..side.min(w - x0) {
@@ -902,7 +903,7 @@ mod tests {
             let h = 24 + ROW_H * names.len() + 24;
             let mut px = vec![0u8; w * h * 3];
             let bgc = [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8];
-            for c in px.chunks_exact_mut(3) {
+            for c in px.as_chunks_mut::<3>().0 {
                 c.copy_from_slice(&bgc);
             }
             let inkc = [(ink >> 16) as u8, (ink >> 8) as u8, ink as u8];

@@ -196,9 +196,8 @@ fn grants_draw_as_toggles_and_revoke_rows_and_export_writes(cx: &mut TestAppCont
 
     // The same calls the toggle and the Revoke button make.
     real::set_grant(&api, &slug, false).unwrap();
-    assert_eq!(
-        memory::stored(&api, &pilots, &home).readers[0].2,
-        false,
+    assert!(
+        !memory::stored(&api, &pilots, &home).readers[0].2,
         "the toggle is off again"
     );
     // Revoke cannot be undone on the page, so it asks first; the confirm's Revoke takes the grant back by its own key.

@@ -151,7 +151,7 @@ fn step_done(form: &Form, i: usize, cx: &App) -> bool {
 }
 
 /// Next (or Enter in a field): the following step once this one is done, Save on the last.
-fn advance(save: &Rc<dyn Fn(&mut Window, &mut App)>, form: &Rc<RefCell<Form>>, w: &mut Window, cx: &mut App) {
+fn advance(save: &nova_kit::controls::Callback, form: &Rc<RefCell<Form>>, w: &mut Window, cx: &mut App) {
     let (step, done) = {
         let f = form.borrow();
         (f.step, step_done(&f, f.step, cx))
@@ -188,20 +188,14 @@ fn draft(form: &Form, cx: &App) -> Draft {
     Draft {
         name: text(&form.name, cx),
         kind,
-        command: (kind == Kind::Stdio)
-            .then(|| text(&form.command, cx))
-            .unwrap_or_default(),
-        args: (kind == Kind::Stdio)
-            .then(|| {
+        command: if kind == Kind::Stdio { text(&form.command, cx) } else { Default::default() },
+        args: if kind == Kind::Stdio { {
                 text(&form.args, cx)
                     .split_whitespace()
                     .map(str::to_string)
                     .collect()
-            })
-            .unwrap_or_default(),
-        url: (kind == Kind::Http)
-            .then(|| text(&form.url, cx))
-            .unwrap_or_default(),
+            } } else { Default::default() },
+        url: if kind == Kind::Http { text(&form.url, cx) } else { Default::default() },
     }
 }
 
@@ -308,7 +302,7 @@ pub fn open(api: Option<Arc<Api>>, window: &mut Window, cx: &mut App) {
         step: 0,
     }));
     OPEN.with(|o| *o.borrow_mut() = Some(form.clone()));
-    let save_: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let save_: nova_kit::controls::Callback = {
         let (api, form) = (api.clone(), form.clone());
         Rc::new(move |w, cx| save(api.clone(), form.clone(), w, cx))
     };
@@ -402,7 +396,7 @@ pub fn open(api: Option<Arc<Api>>, window: &mut Window, cx: &mut App) {
         drop(form_read);
         let mut acts = Vec::new();
         if step == 0 {
-            acts.push(md::foot_button("mcp-add-cancel", "Cancel", ButtonKind::Quiet, |w, cx| overlays::close(w, cx)));
+            acts.push(md::foot_button("mcp-add-cancel", "Cancel", ButtonKind::Quiet, overlays::close));
         } else {
             let f = f.clone();
             acts.push(md::foot_button("mcp-add-back", "Back", ButtonKind::Quiet, move |w, cx| go(&f, step - 1, w, cx)));

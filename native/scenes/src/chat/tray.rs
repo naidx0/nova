@@ -459,6 +459,6 @@ mod type_tests {
     #[test]
     fn the_goal_title_is_on_the_scale_and_not_under_its_steps() {
         assert_eq!(TITLE_ROLE.size.fract(), 0.0, "a whole size on the scale, not {}", TITLE_ROLE.size);
-        assert!(TITLE_ROLE.size >= STEP_ROLE.size, "title {} under its steps {}", TITLE_ROLE.size, STEP_ROLE.size);
+        const { assert!(TITLE_ROLE.size >= STEP_ROLE.size, "the title is no smaller than its steps") };
     }
 }

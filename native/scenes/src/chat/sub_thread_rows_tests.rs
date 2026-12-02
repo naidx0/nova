@@ -58,7 +58,6 @@ fn f2_starting_a_sub_thread_is_one_row() {
 /// the run ends. The thread panel holds this same view (`thread_panel::child_view`).
 #[gpui::test]
 fn f7_a_sub_thread_shows_its_agent_working_while_it_runs(cx: &mut gpui::TestAppContext) {
-    use super::data::ChatSource;
     use gpui::Entity;
     cx.update(|cx| {
         nova_kit::theme::init(cx);

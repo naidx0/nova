@@ -941,11 +941,14 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.model.kind.direct() && v.tray_open), "a DM, its goal tray open");
     }
 
-    fn open_selector_on<'a>(current: &'static str, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>) {
+    /// The picks the open selector made: the model's name and its row.
+    type Picks = std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>;
+
+    fn open_selector_on<'a>(current: &'static str, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, Picks) {
         open_selector_with(current, super::super::model_menu::Hooks::default(), cx)
     }
 
-    fn open_selector_with<'a>(current: &'static str, hooks: super::super::model_menu::Hooks, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>) {
+    fn open_selector_with<'a>(current: &'static str, hooks: super::super::model_menu::Hooks, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, Picks) {
         cx.update(nova_kit::init);
         let (_view, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::NewThread, nova_shell::Chrome::Mac));
         cx.run_until_parked();
@@ -1008,7 +1011,7 @@ mod tests {
             ..Default::default()
         };
         let (cx, heard) = open_selector_with("Sonnet 5.5", hooks, cx);
-        assert_eq!(cx.update(|_, cx| overlays::is_open(SELECTOR_ID, cx)), true);
+        assert!(cx.update(|_, cx| overlays::is_open(SELECTOR_ID, cx)));
         assert!(cx.debug_bounds("model-menu-default").is_none(), "no row of its own");
         let tagged = cx.debug_bounds("model-menu-row-Opus 5.5").expect("the default model's row");
         let tick = cx.debug_bounds("model-menu-tick").expect("a check");

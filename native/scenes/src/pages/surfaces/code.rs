@@ -45,6 +45,7 @@ const MAX_DIFF_ROWS: usize = 3000;
 
 /// A changed file's Open and Revert (T3 Code's Changes, MIT, T3 Tools Inc.): shown on the hovered or selected row.
 /// Revert only asks; the row's Revert in the question is the one press that restores the file.
+#[allow(clippy::too_many_arguments)]
 fn row_actions(st: &Entity<PaneState>, i: usize, path: &SharedString, on: bool, asking: bool, fill: gpui::Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let bar = div().flex().items_center().gap(u(sp_2));

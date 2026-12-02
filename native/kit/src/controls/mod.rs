@@ -70,3 +70,7 @@ use gpui::{App, ClickEvent, Window};
 
 /// A click handler shared by controls.
 pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+/// A callback with nothing to pass: a press, a save, an open.
+pub type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A row's check changed: the row's index and whether it is now on.
+pub type OnCheck = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;

@@ -241,7 +241,7 @@ mod tests {
         let size = gpui::size(gpui::px(1404.0), gpui::px(864.0));
         let opts = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(gpui::point(gpui::px(0.), gpui::px(0.)), size))), ..Default::default() };
         let window = cx.update(|cx| cx.open_window(opts, |_, cx| cx.new(|_| crate::Nova::new(Route::Home, nova_shell::Chrome::Mac))).unwrap());
-        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let vcx = gpui::VisualTestContext::from_window(window.into(), cx);
         vcx.run_until_parked();
         vcx
     }
@@ -312,7 +312,7 @@ mod tests {
         assert!(mid - rest > 1.0 && mid - rest < present::SHEET_RISE, "it rises into place: {mid} vs {rest}");
         let shut = start + Duration::from_millis(2000);
         set_virtual_now(Some(shut));
-        vcx.update(|w, cx| overlays::close(w, cx));
+        vcx.update(overlays::close);
         draw(vcx, shut + ease::SHEET_OUT.dur / 2);
         let leaving = top(vcx).expect("the sheet fading away");
         assert!(leaving - rest > 0.5 && leaving - rest < present::SHEET_DROP, "it drops as it goes: {leaving} vs {rest}");

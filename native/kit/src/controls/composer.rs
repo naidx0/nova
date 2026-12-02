@@ -278,7 +278,7 @@ pub fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -529,12 +529,15 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Where [`PromptStash`] puts a draft away.
+pub type StashPut = Rc<dyn Fn(String, &mut App)>;
+
 /// Where stashed prompts live (the app's store): how many there are, keeping one, and opening the list at the tab.
 /// Ported from T3 Code's prompt stash (MIT, T3 Tools Inc.).
 #[derive(Clone)]
 pub struct PromptStash {
     pub count: Rc<dyn Fn(&App) -> usize>,
-    pub put: Rc<dyn Fn(String, &mut App)>,
+    pub put: StashPut,
     pub open: AddHook,
 }
 
@@ -1422,6 +1425,7 @@ pub fn send_ink(t: &crate::Theme, empty: bool, h: f32) -> (Hsla, Hsla) {
 }
 
 /// [`icon_button`] with its glyph moved `dy` down (a glyph whose ink sits off its box's centre).
+#[allow(clippy::too_many_arguments)]
 fn icon_button_at(id: String, glyph: &'static str, color: Hsla, dy: f32, ring: bool, f: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let hs = hover_state(gpui::ElementId::Name(id.clone().into()), window, cx);

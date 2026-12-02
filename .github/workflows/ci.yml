@@ -6,7 +6,7 @@
 #   scripts    the script tests (Linux)
 #   rust       the root workspace's tests (Linux, in three parts)
 #   rust-macos the root tests that need macOS: the browser, the keyring, the hub's asks (MACOS_TESTS)
-#   linux      the native app: build and tests, with no display (Linux)
+#   linux      the native app: build, tests with no display, and clippy (Linux)
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build and tests (Windows)
 #   secrets    the secret scan (gitleaks)
@@ -306,6 +306,8 @@ jobs:
           xdg-user-dirs-update
           test -d "$(xdg-user-dir DOCUMENTS)"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native -> target
@@ -336,6 +338,11 @@ jobs:
           node scripts/ci-mtimes.mjs stamp native/target
       - name: tests (no GPU, no display)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast -E "not ($LINUX_SKIP)"
+      # The native workspace's clippy, here alone: it reads the Linux code paths, so macOS- and Windows-only code is
+      # not linted. It runs after a red test run too, so one push shows both.
+      - name: clippy (native)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
       # Only main saves, as in the macOS job.
       - name: save the target dir
         if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'

@@ -444,7 +444,7 @@ fn the_list_has_room_and_the_hint_is_quiet(cx: &mut TestAppContext) {
     assert!(f32::from(row.size.height) >= 55., "rows have room: {row:?}");
     let hint = cx.debug_bounds("auto-describe-hint").expect("the hint drawn");
     assert!(f32::from(hint.size.height) <= 16., "the hint is small text, not a 20 px key box: {hint:?}");
-    assert!(super::widgets::PILL_H >= 50.);
+    const { assert!(super::widgets::PILL_H >= 50.) };
     let window_h = f32::from(cx.update(|w, _| w.viewport_size().height));
     let shown = ["morning-brief", "weekly-traffic-digest", "nightly-factory-run", "site-check", "uptime-alert"]
         .iter()

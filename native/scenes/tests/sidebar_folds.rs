@@ -16,7 +16,7 @@ fn a_folded_section_is_folded_on_the_next_start() {
     let title = model.sections[1].title.to_string();
     settings::set(&format!("sidebar.collapsed.{title}"), "true");
     let folds = nova_scenes::folds(&model);
-    assert_eq!(folds[1], true, "{title} stays folded");
+    assert!(folds[1], "{title} stays folded");
     assert!(!folds[0], "the other sections are not");
     settings::isolate();
     let _ = std::fs::remove_dir_all(&dir);

@@ -1000,7 +1000,7 @@ mod tests {
             }
         }
         assert_eq!(tops[2] - tops[1], NAV_ROW, "rows 30 apart");
-        assert!(NAV_ROW >= 30.0 && NAV_W >= 240.0, "bigger rows, a wider rail");
+        const { assert!(NAV_ROW >= 30.0 && NAV_W >= 240.0, "bigger rows, a wider rail") };
         // Contract change (Reason 06): Settings opens on Overview, the first row, its group drawn with no label as Reason's top group; the next group's label is measured.
         assert!(cx.debug_bounds("settings-group-0").is_none(), "the first group has no label");
         let group = b(cx, "settings-group-1");
@@ -1327,7 +1327,7 @@ mod tests {
         // the colour-dot row — one idiom per axis.
         let (grid, step) = (b(&mut vcx, "mark-grid"), b(&mut vcx, "settings-column"));
         assert!(grid.left() >= step.left() && grid.right() <= step.right(), "the shape grid sits inside the column: {grid:?}");
-        assert_eq!(b(&mut vcx, "colour-dots").top() >= grid.bottom(), true, "the colour dots sit under the shape grid");
+        assert!(b(&mut vcx, "colour-dots").top() >= grid.bottom(), "the colour dots sit under the shape grid");
         // Every one of the twelve shapes is shown whole, none clipped by the card, in a column as narrow as the settings
         // sheet's (605b: the card there is about 670 wide, and the last design once fell off the end).
         let (_nova, sheet) = cx.add_window_view(|_, _| crate::Nova::new(Route::NewThread, nova_shell::Chrome::Mac));
@@ -1651,7 +1651,7 @@ mod tests {
                     && (q.bounds.size.height.0 - f32::from(b.size.height) * scale).abs() <= 1.0
                     && q.border_widths.left.0 > 0.
             };
-            let quad = quads.iter().filter(at_card).last().expect("the card's quad");
+            let quad = quads.iter().rfind(at_card).expect("the card's quad");
             let ring = quad.border_widths.left.0 / scale;
             assert_eq!(ring, 1.0, "theme-card-{i}: a thin ring, picked or not");
             let (ink, sky) = vcx.update(|_, cx| (cx.theme().text1, cx.theme().primary));
@@ -1736,7 +1736,7 @@ mod tests {
             // The form is taller than this window: the card keeps its foot in the window and scrolls the form.
             let foot = vcx.debug_bounds("describe-foot").expect("the foot");
             assert!(f32::from(foot.bottom()) <= 864. && foot.bottom() <= card.bottom(), "{width}: Create stays in the window: {foot:?} {card:?}");
-            vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+            vcx.update(nova_kit::overlays::close);
             vcx.run_until_parked();
         }
     }
@@ -1920,9 +1920,10 @@ mod tests {
         assert!(titled * 2 > nav_pages().len() && steps > titled && stacked > 0, "the check saw titled pages ({titled}), their steps ({steps}) and pages with tabs or a bar ({stacked})");
     }
 
-    /// #956 item 1: a row's hover or tint is painted with `ui::fill_corners`, which rounds the corners the row shares
-    /// with its section card. On every nav page, every named full-width shape on a section card that touches its top or
-    /// bottom edge (its first and last rows) stays inside the card's rounded shape; a row between them stays square.
+    /// #956 item 1: a row's hover or tint is painted with the kit's `fill_corners`, which rounds the corners the row
+    /// shares with its section card. On every nav page, every named full-width shape on a section card that touches
+    /// its top or bottom edge (its first and last rows) stays inside the card's rounded shape; a row between them stays
+    /// square.
     #[gpui::test]
     fn a_first_or_last_rows_wash_stays_inside_its_cards_rounded_corners(cx: &mut gpui::TestAppContext) {
         use gpui::{Bounds, Corners, Pixels};
@@ -1942,7 +1943,7 @@ mod tests {
                 for (name, row) in drawn.iter().filter(|d| !d.0.starts_with("section-card-") && near(d.1.left(), card.left()) && near(d.1.right(), card.right()) && d.1.top() > card.top() - gpui::px(0.5) && d.1.bottom() < card.bottom() + gpui::px(0.5)) {
                     let (top, bottom) = (near(row.top(), card.top()), near(row.bottom(), card.bottom()));
                     let inside = row.top() > card.top() + r && row.bottom() < card.bottom() - r;
-                    let c = ui::fill_corners(*row, *card);
+                    let c = nova_kit::controls::fill_corners(*row, *card);
                     if top || bottom {
                         assert!(pokes(*row, Corners::default(), *card), "{slug} {name}: the check flags a square fill here");
                         assert!(!pokes(*row, c, *card), "{slug} {name}: its wash {c:?} runs past the card's rounded corner");

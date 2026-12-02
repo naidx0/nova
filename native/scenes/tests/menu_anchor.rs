@@ -200,7 +200,7 @@ fn below_the_breakpoint_settings_is_a_nav_list_and_each_page_has_a_back_row(
     assert!(cx.debug_bounds("settings-column").is_none(), "no page beside the list");
     // Contract change (Memory was hard to find anywhere): Memory is a rail row beside Pilots,
     // so at 480 tall Providers sits under the fold; the list scrolls to it as a person's wheel would.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
         ..Default::default()

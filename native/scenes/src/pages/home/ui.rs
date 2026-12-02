@@ -58,9 +58,6 @@ pub fn lead(el: AnyElement) -> Div {
     at_x(PAD).child(div().flex_none().size(u(ICON_COL)).flex().items_center().justify_center().child(el))
 }
 
-/// Stat values (401 "3", "$9.40"; 402 "$184"): the stat role keeps 22/500 now that the page title is 17/525 (cap 16
-/// on the PNGs).
-pub const VALUE: Role = Role::STAT;
 /// Row text in Home and Factory cards and tables: body (TOKENS 2 "13 vs 13.5" settled at 14 in #533).
 pub const ROW: Role = Role::BODY;
 /// Ticket card titles (501): the name role is already 14/500.
@@ -151,11 +148,6 @@ pub fn row(h: f32, last: bool, t: &Theme) -> Div {
 /// Something placed at `x` from a row's left edge, vertically centred in the row.
 pub fn at_x(x: f32) -> Div {
     div().absolute().left(u(x)).top_0().h_full().flex().items_center()
-}
-
-/// Something centred on `cy` (a line of text or an icon), placed at `x` inside a relative box.
-pub fn line(x: f32, cy: f32, h: f32) -> Div {
-    div().absolute().left(u(x)).top(u(cy - h / 2.)).h(u(h)).flex().items_center()
 }
 
 /// A pasted body as one row title: its first line with words in it, markdown marks (headings, bullets, quotes,
@@ -320,6 +312,11 @@ pub fn mate_mark(spec: MarkSpec, size: f32, t: &Theme) -> AnyElement {
     div().flex_none().size(u(size)).child(nova_kit::marks::paint::bot_face(&spec, size, nova_kit::marks::State::Idle, ink, t.card)).into_any_element()
 }
 
+/// A switch changed: whether it is now on.
+pub type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+/// One of a list was picked: its index.
+pub type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// A select (COMPONENTS E) that opens its options as a kit overlay menu below it. `open` says
 /// whether this menu is the open one; `on_toggle` follows the menu opening and closing; `on_pick`
 /// gets the chosen index.
@@ -329,8 +326,8 @@ pub struct Menu {
     pub options: Vec<SharedString>,
     pub selected: usize,
     pub open: bool,
-    pub on_toggle: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    pub on_pick: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    pub on_toggle: OnToggle,
+    pub on_pick: OnPick,
 }
 
 type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -385,7 +382,7 @@ pub fn open_checklist(
     anchor: overlays::Rect,
     options: Vec<(SharedString, bool)>,
     width: f32,
-    on_toggle: Rc<dyn Fn(usize, bool, &mut Window, &mut App)>,
+    on_toggle: nova_kit::controls::OnCheck,
     on_close: Option<Closed>,
     window: &mut Window,
     cx: &mut App,
@@ -500,6 +497,11 @@ pub fn view_more_row(id: &'static str, hidden: usize, open: bool, t: &Theme, on_
     let words = if open { "Show fewer".to_string() } else { format!("Show {hidden} more") };
     row(36., true, t).id(id).debug_selector(move || id.to_string()).cursor_pointer().on_click(move |_, w, cx| on_click(w, cx)).child(at_x(TEXT_X).child(label(words, ROW, t.text2)))
 }
+
+/// Stat values (401 "3", "$9.40"; 402 "$184"): the stat role keeps 22/500 now that the page title is 17/525 (cap 16
+/// on the PNGs).
+#[cfg(test)]
+pub const VALUE: Role = Role::STAT;
 
 #[cfg(test)]
 mod tests {

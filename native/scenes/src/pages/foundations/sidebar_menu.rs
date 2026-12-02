@@ -292,11 +292,14 @@ pub struct Held(pub Layout);
 
 impl Global for Held {}
 
+/// The sample threads a settle scene draws settled, each with how many minutes ago, and the sections it draws folded.
+type SettleStage = (Vec<(&'static str, i64)>, Vec<&'static str>);
+
 thread_local! {
     /// The layout a scene draws the sample with (102z).
     static STAGED: std::cell::RefCell<Option<Layout>> = const { std::cell::RefCell::new(None) };
     /// The sample threads a settle scene draws settled, each with how many minutes ago, and the sections it draws folded.
-    static STAGED_SETTLE: std::cell::RefCell<(Vec<(&'static str, i64)>, Vec<&'static str>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    static STAGED_SETTLE: std::cell::RefCell<SettleStage> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     /// How many of the archive sample's threads (`fixtures::sample_settled`) a settle scene adds, settled.
     static STAGED_ARCHIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1508,6 +1511,35 @@ pub fn dropped(nova: WeakEntity<Nova>, what: SidebarTarget, onto: SidebarTarget,
     window.refresh();
 }
 
+/// Moves a block (a section by index, Direct as `None`) before `before` (a section, Direct), or last (`None`), and
+/// keeps the layout.
+fn move_block(nova: &WeakEntity<Nova>, what: Option<usize>, before: Option<Option<usize>>, cx: &mut App) {
+    nova.update(cx, |v, cx| {
+        let mut blocks = v.model.blocks();
+        let Some(from) = blocks.iter().position(|b| *b == what) else { return };
+        let b = blocks.remove(from);
+        let at = before.and_then(|t| blocks.iter().position(|x| *x == t)).unwrap_or(blocks.len());
+        blocks.insert(at, b);
+        let mut old: Vec<Option<nova_shell::Section>> = std::mem::take(&mut v.model.sections).into_iter().map(Some).collect();
+        let was = std::mem::take(&mut v.collapsed);
+        for x in blocks {
+            match x {
+                Some(i) => {
+                    if let Some(sec) = old.get_mut(i).and_then(Option::take) {
+                        v.model.sections.push(sec);
+                        v.collapsed.push(was.get(i).copied().unwrap_or(false));
+                    }
+                }
+                None => v.model.direct_at = Some(v.model.sections.len()),
+            }
+        }
+        set_people_placed(v.model.blocks().last() != Some(&None));
+        cx.notify();
+    })
+    .ok();
+    remember(nova, cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1599,33 +1631,4 @@ mod tests {
         lay(&Layout { hidden: vec![threads.into()], ..Default::default() }, &mut hid);
         assert_eq!(hid.sections.len(), 1, "a hidden section is not drawn");
     }
-}
-
-/// Moves a block (a section by index, Direct as `None`) before `before` (a section, Direct), or last (`None`), and
-/// keeps the layout.
-fn move_block(nova: &WeakEntity<Nova>, what: Option<usize>, before: Option<Option<usize>>, cx: &mut App) {
-    nova.update(cx, |v, cx| {
-        let mut blocks = v.model.blocks();
-        let Some(from) = blocks.iter().position(|b| *b == what) else { return };
-        let b = blocks.remove(from);
-        let at = before.and_then(|t| blocks.iter().position(|x| *x == t)).unwrap_or(blocks.len());
-        blocks.insert(at, b);
-        let mut old: Vec<Option<nova_shell::Section>> = std::mem::take(&mut v.model.sections).into_iter().map(Some).collect();
-        let was = std::mem::take(&mut v.collapsed);
-        for x in blocks {
-            match x {
-                Some(i) => {
-                    if let Some(sec) = old.get_mut(i).and_then(Option::take) {
-                        v.model.sections.push(sec);
-                        v.collapsed.push(was.get(i).copied().unwrap_or(false));
-                    }
-                }
-                None => v.model.direct_at = Some(v.model.sections.len()),
-            }
-        }
-        set_people_placed(v.model.blocks().last() != Some(&None));
-        cx.notify();
-    })
-    .ok();
-    remember(nova, cx);
 }

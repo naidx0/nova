@@ -166,7 +166,7 @@ pub fn open_folders(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thread
         .enumerate()
         .map(|(i, (name, path, tile))| {
             let target = view.clone();
-            let lead = if now.as_deref() == Some(path.as_str()) { Lead::Icon("check") } else { Lead::Tile(tile) };
+            let lead = if now.as_deref() == Some(path.as_str()) { Lead::Icon("check") } else { Lead::Tile(Box::new(tile)) };
             let label = name.clone();
             MenuEntry::Item(MenuItem::new(format!("folder-{i}"), lead, label).on_select(move |_, cx| target.update(cx, |v, cx| v.set_new_folder(name.clone(), path.clone(), cx))))
         })
@@ -186,7 +186,7 @@ pub fn open_folders(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thread
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(p) = paths.into_iter().next() else { return };
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
-            let _ = target.update(cx, |v, cx| v.set_new_folder(name, p.to_string_lossy().into_owned(), cx));
+            target.update(cx, |v, cx| v.set_new_folder(name, p.to_string_lossy().into_owned(), cx));
         })
         .detach();
     })));
@@ -547,7 +547,7 @@ impl ThreadView {
             cx,
         );
         // Esc in the field is the field's own Cancel: it closes the dialog too, nothing made.
-        field.update(cx, |f, _| f.on_cancel(|w, cx| nova_kit::overlays::close(w, cx)));
+        field.update(cx, |f, _| f.on_cancel(nova_kit::overlays::close));
         self.new_channel = Some(field);
     }
 

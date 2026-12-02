@@ -18,7 +18,7 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(size(px(WINDOW_W), px(WINDOW_H)));
     vcx.run_until_parked();
@@ -64,7 +64,7 @@ const OLD_PARTS: [&str; 4] = ["thread-strip", "strip-live", "strip-model", "stri
 fn nothing_stands_under_the_box_on_any_surface(cx: &mut TestAppContext) {
     let all = surfaces();
     assert!(all.len() >= 6, "control: the sample sidebar lists several surfaces");
-    assert!(nova_scenes::chat::view::COMPOSER_FOOT <= nova_kit::units::sp_8, "the one foot has no room for a row");
+    const { assert!(nova_scenes::chat::view::COMPOSER_FOOT <= nova_kit::units::sp_8, "the one foot has no room for a row") };
     for (name, _kind, route, key) in all {
         let cx = open(cx, route);
         let boxed = at(cx, format!("composer-{key}-box"));
@@ -170,7 +170,8 @@ fn builds(l: &str) -> bool {
 /// What builds a chat box, a strip or a model control outside the kit: a pill of the box's height, the old strip, or a
 /// model chip of its own.
 fn offences(src: &str) -> Vec<String> {
-    let rules: [(&str, fn(&str) -> bool); 3] = [
+    type Rule = (&'static str, fn(&str) -> bool);
+    let rules: [Rule; 3] = [
         ("a box of the kit's pill height", |l| l.contains(".h(") && l.contains("composer::PILL_H")),
         ("a strip under the box", |l| (l.contains("\"thread-strip\"") && builds(l)) || l.contains("fn under_box")),
         // The model is chosen in the box only; a header's model chip is one more.
@@ -476,7 +477,7 @@ fn typing_reaches_the_box_after_each_surface_opens_and_closes(cx: &mut TestAppCo
     // Contract change (the pane usually takes up about 60 of the page): the pane first opens at
     // 40% of the page, where the tabs short of room go under More; this test is about the tab row with the room the pane
     // had, so the pane is widened to it first.
-    cx.update(|w, cx| nova_scenes::pages::surfaces::widen_pane(w, cx));
+    cx.update(nova_scenes::pages::surfaces::widen_pane);
     draw(cx);
     let view = cx.update(|_, cx| nova_scenes::chat::thread(key, cx));
     let composer = view.read_with(cx, |v, _| v.composer.clone());
@@ -544,7 +545,7 @@ fn the_header_doors_to_details_and_the_work_panel_look_different(cx: &mut TestAp
 #[gpui::test]
 fn each_conversation_kind_maps_to_its_box(cx: &mut TestAppContext) {
     use nova_kit::controls::composer::{ONE_LINE_H, PILL_H, SEND_D};
-    assert!(SEND_D >= 32.0, "the send circle is bigger than the old 28: {SEND_D}");
+    const { assert!(SEND_D >= 32.0, "the send circle is bigger than the old 28") };
     let m = nova_scenes::fixtures::sample_sidebar();
     // (what, route, the box's key, two layers)
     let mut cases: Vec<(String, Route, String, bool)> = Vec::new();

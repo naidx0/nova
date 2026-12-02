@@ -757,7 +757,7 @@ impl ThreadView {
                         this.close_newest_side(cx);
                     }
                 }
-                TextAreaEvent::Submit => {
+                TextAreaEvent::Submit
                     if nova_kit::overlays::open_id(cx).is_none()
                         && this.editing.is_none()
                         && !this.search_open
@@ -767,7 +767,7 @@ impl ThreadView {
                             this.composer.read(cx).menu,
                             nova_kit::controls::composer::Menu::None
                         )
-                    {
+                    => {
                         if let Some(ix) = this
                             .model
                             .items
@@ -777,7 +777,6 @@ impl ThreadView {
                             this.start_card(ix, cx);
                         }
                     }
-                }
                 _ => {}
             }),
             cx.subscribe(&composer, |this: &mut Self, _, ev: &ComposerEvent, cx| {
@@ -3107,7 +3106,7 @@ impl ThreadView {
         // A sub-thread a Pilot opened has no pick in its box; it shows the model its turns
         // run on, the thread's own, else its agent's default.
         if name.is_empty() && (self.coding || self.retired_guide) {
-            name = self.model.real.as_ref().and_then(|r| Self::run_model(r)).unwrap_or_default();
+            name = self.model.real.as_ref().and_then(Self::run_model).unwrap_or_default();
         }
         if name.is_empty() {
             return None;
@@ -4480,6 +4479,9 @@ impl Arrival {
     }
 }
 
+/// A model-ask card's index and the bounds it was last painted in.
+type CardAt = (usize, gpui::Bounds<gpui::Pixels>);
+
 /// The list's motion state (motion lane).
 #[derive(Default)]
 struct Rows {
@@ -4496,7 +4498,7 @@ struct Rows {
     /// A model-ask card Start or Cancel took away, fading out where it stood as a closed popover does.
     leaving: Option<(Item, ItemUi, gpui::Bounds<gpui::Pixels>, Transition)>,
     /// Where the model-ask card was last painted (its index and bounds): the list cannot say once it follows its tail.
-    card_at: std::rc::Rc<std::cell::Cell<Option<(usize, gpui::Bounds<gpui::Pixels>)>>>,
+    card_at: std::rc::Rc<std::cell::Cell<Option<CardAt>>>,
 }
 
 impl Rows {
@@ -4817,7 +4819,7 @@ impl ThreadView {
         let folder = if open.is_empty() {
             None
         } else {
-            items::doc_folder(&self.model, cx).ok()
+            items::doc_folder(&self.model, cx)
         };
         for ((slot, ix), a) in open {
             let Some(item) = self.model.items.get(ix) else {
@@ -5102,7 +5104,7 @@ pub(crate) fn project_row(menu: &Entity<nova_kit::overlays::Menu>, view: &Entity
         return;
     }
     let o = v.origin.clone().unwrap_or_default();
-    let lead = o.tile.clone().map(Lead::Tile).unwrap_or(Lead::Icon(super::strip::FOLDER_ICON));
+    let lead = o.tile.clone().map(|t| Lead::Tile(Box::new(t))).unwrap_or(Lead::Icon(super::strip::FOLDER_ICON));
     let name = o.folder.as_ref().map(|f| f.0.clone());
     let Some(anchor) = rect else { return };
     let row = MenuItem::new("project", lead, PROJECT_ROW).on_select(move |w, cx| {
@@ -5147,6 +5149,44 @@ pub fn face_of(step: &data::GoalStep) -> &Face {
 
 pub fn step_done(s: &data::GoalStep) -> bool {
     s.state == StepState::Done
+}
+
+/// The quote button's menu id and its first row, which quotes into this thread's own chat box.
+pub const QUOTE_MENU: &str = "quote-menu";
+pub const QUOTE_HERE: &str = "Reply here";
+
+/// Who takes a quote of a selection in this thread's messages: a menu under the quote button, this chat box first,
+/// then everyone Send to reaches (Pilots, group chats, friends on other computers) with the selected words.
+pub(super) fn quote_owner(me: gpui::WeakEntity<ThreadView>) -> nova_kit::selectable::OnQuote {
+    use nova_kit::overlays::{Align, Lead, MenuEntry, MenuItem, Placement, Side};
+    std::rc::Rc::new(move |key, words, at, window, cx| {
+        let Some(ix) = items::message_ix(key) else { return };
+        let Some(view) = me.upgrade() else { return };
+        let from = view.read(cx).real_thread();
+        let here = {
+            let (me, words) = (me.clone(), words.clone());
+            MenuItem::new("here", Lead::Icon("quote"), QUOTE_HERE)
+                .on_select(move |window, cx| drop(me.update(cx, |v, cx| v.quote_words(ix, words.clone(), window, cx))))
+        };
+        let mut rows = vec![MenuEntry::Item(here)];
+        let sends = super::send_to::entries(super::send_to::Payload::Text { from, text: words.trim().to_string() }, from, cx);
+        // Only "No one to send to yet" comes back when there is no one: this chat box is then the only row.
+        if sends.len() > 1 {
+            rows.push(MenuEntry::Divider);
+            rows.extend(sends);
+        }
+        nova_kit::overlays::open_menu(
+            QUOTE_MENU,
+            at,
+            Placement::new(Side::Bottom, Align::Start).gap(6.),
+            super::send_to::MENU_W,
+            rows,
+            None,
+            None,
+            window,
+            cx,
+        );
+    })
 }
 
 #[cfg(test)]
@@ -5552,7 +5592,7 @@ mod tests {
         });
         assert_eq!(says(cx), (OWN_ANSWER.to_string(), false, Some("Send".to_string())), "nothing picked: a blank send sends nothing");
         view.update(cx, |v, cx| v.answer(0, 0, cx));
-        assert_eq!(says(cx).1, true, "a pick arms the blank send");
+        assert!(says(cx).1, "a pick arms the blank send");
         view.update(cx, |v, cx| v.composer.update(cx, |c, cx| c.send(cx)));
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert!(matches!(&v.model.items[0], Item::PilotLine { question: Some(q), .. } if q.picked == Some(0)), "blank: the picked choice answers"));
@@ -5562,7 +5602,7 @@ mod tests {
             v.set_items(ask(true));
             cx.notify();
         });
-        assert_eq!(says(cx).1, true, "the suggestion arms the blank send");
+        assert!(says(cx).1, "the suggestion arms the blank send");
         view.update(cx, |v, cx| v.on_composer(&ComposerEvent::Send { text: " Email and phone ".into(), attachments: vec![] }, cx));
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
@@ -6594,7 +6634,7 @@ mod tests {
         frame(cx);
         assert!(cx.debug_bounds("scroll-to-end-pill").is_none(), "on the tail: no pill");
         let at = cx.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))),
             ..Default::default()
@@ -6647,7 +6687,7 @@ mod tests {
         let open = height(cx);
         assert!(open > nova_kit::controls::composer::PILL_H + 30.0, "on the tail: the two-layer box ({open})");
         let at = cx.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))),
             ..Default::default()
@@ -7082,10 +7122,10 @@ mod tests {
             (tray.size.width - column.size.width).abs() < px(0.5),
             "{tray:?} against {column:?}"
         );
-        assert!(
+        const { assert!(
             tray::OVERLAP >= 20.0,
             "the composer's corners sit on the tray's fill"
-        );
+        ) };
         let row = cx.debug_bounds("tray-row").expect("the row");
         assert_eq!(
             row.size.width, tray.size.width,
@@ -7451,7 +7491,7 @@ mod tests {
         frame(cx);
         // A wheel up the thread, as the reader scrolls.
         let at = cx.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-        cx.simulate_event(gpui::ScrollWheelEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))), ..Default::default() });
+        cx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))), ..Default::default() });
         frame(cx);
         frame(cx);
         assert!(view.read_with(cx, |v, _| v.scrolled_up), "scrolled up for real");
@@ -7468,42 +7508,4 @@ mod tests {
         assert_eq!(ThreadView::stack_gap(), nova_kit::units::sp_12, "the talk ends the kit's gap over the composer, tray or not");
         assert!(BOTTOM_FADE < ThreadView::stack_gap(), "at rest the fade lies in the air over the box, never on the last bubble");
     }
-}
-
-/// The quote button's menu id and its first row, which quotes into this thread's own chat box.
-pub const QUOTE_MENU: &str = "quote-menu";
-pub const QUOTE_HERE: &str = "Reply here";
-
-/// Who takes a quote of a selection in this thread's messages: a menu under the quote button, this chat box first,
-/// then everyone Send to reaches (Pilots, group chats, friends on other computers) with the selected words.
-pub(super) fn quote_owner(me: gpui::WeakEntity<ThreadView>) -> nova_kit::selectable::OnQuote {
-    use nova_kit::overlays::{Align, Lead, MenuEntry, MenuItem, Placement, Side};
-    std::rc::Rc::new(move |key, words, at, window, cx| {
-        let Some(ix) = items::message_ix(key) else { return };
-        let Some(view) = me.upgrade() else { return };
-        let from = view.read(cx).real_thread();
-        let here = {
-            let (me, words) = (me.clone(), words.clone());
-            MenuItem::new("here", Lead::Icon("quote"), QUOTE_HERE)
-                .on_select(move |window, cx| drop(me.update(cx, |v, cx| v.quote_words(ix, words.clone(), window, cx))))
-        };
-        let mut rows = vec![MenuEntry::Item(here)];
-        let sends = super::send_to::entries(super::send_to::Payload::Text { from, text: words.trim().to_string() }, from, cx);
-        // Only "No one to send to yet" comes back when there is no one: this chat box is then the only row.
-        if sends.len() > 1 {
-            rows.push(MenuEntry::Divider);
-            rows.extend(sends);
-        }
-        nova_kit::overlays::open_menu(
-            QUOTE_MENU,
-            at,
-            Placement::new(Side::Bottom, Align::Start).gap(6.),
-            super::send_to::MENU_W,
-            rows,
-            None,
-            None,
-            window,
-            cx,
-        );
-    })
 }

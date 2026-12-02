@@ -117,8 +117,10 @@ impl Workspace for NoFolder {
 fn cached(key: &Path, load: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
+    type Cached = (Instant, Result<Vec<u8>, String>);
+
     thread_local! {
-        static CACHE: std::cell::RefCell<HashMap<PathBuf, (Instant, Result<Vec<u8>, String>)>> = Default::default();
+        static CACHE: std::cell::RefCell<HashMap<PathBuf, Cached>> = Default::default();
     }
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
@@ -455,7 +457,7 @@ pub fn thousands(v: u32) -> String {
     let s = v.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);

@@ -70,6 +70,7 @@ fn state_mark(mark: nova_kit::controls::StatusMark, cx: &App) -> Div {
     mark.glyph().build(cx.theme())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, end: Option<Div>, last: bool, cx: &mut App) -> Div {
     let r = list_row(ElementId::Name(format!("tool-{i}").into()), name, logo).last(last);
     let r = if sub.is_empty() { r } else { r.sub(sub) };
@@ -135,18 +136,6 @@ fn tool_write(f: impl FnOnce(&nova_data::Api) -> Result<(), String>, window: &mu
     if let Some(e) = e {
         overlays::toast(Toast::error("Could not change that tool").detail(e), cx);
     }
-}
-
-/// A tool card's top: logo, name and state, then the card's own action.
-fn tool_head(logo: impl IntoElement, name: SharedString, sub: SharedString, cx: &mut App) -> Div {
-    let t = cx.theme().clone();
-    div()
-        .h(u(60.))
-        .px(u(14.))
-        .flex()
-        .items_center()
-        .child(logo)
-        .child(nova_kit::controls::card::title_detail(label(name, Role::NAME, t.text1), Some(meta(sub, cx))).ml(u(10.)).flex_1().min_w(gpui::px(0.)))
 }
 
 /// The core's built-in tool switches on the person's data (`tool_switches_get`: "browser and computer
@@ -314,7 +303,7 @@ fn builtin_card(cx: &mut App) -> Option<Div> {
 
 // A sub-row starts under the row's text.
 const SUB_X: f32 = super::ui::LIST_TITLE_X;
-fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, cx: &mut App) -> Div {
+fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, _window: &mut Window, cx: &mut App) -> Div {
     let col = tools_head(cx).children(read_only_notice(&tools, cx)).child(super::ui::lead(bar));
     // The Built-in chip keeps its card alone on screen, as the sample's does.
     if filter == 3 {
@@ -458,19 +447,6 @@ fn catalogue(cx: &mut App) -> Vec<CatalogRow> {
         Some(r) => r.lists.catalog.clone(),
         None => sample_catalogue(cx),
     }
-}
-
-/// What a connector runs and how it signs in: "api.githubcopilot.com/mcp | Token" (the app's " | " separator;
-/// rule 6 bans the middle dot).
-pub fn connector_line(k: &Known) -> String {
-    let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
-    let auth = match k.auth {
-        // GitHub signs in with Nova's GitHub App (Settings > Profile); a token is the Advanced route only.
-        Auth::Token if k.id == nova_data::seq_shell::connectors::GITHUB => "Sign in",
-        Auth::Token => "Token",
-        Auth::OAuth => "Sign in",
-    };
-    format!("{server} | {auth}")
 }
 
 /// The words a sign-in ends with when the server refused it with `error=access_denied` (seq-accounts `mcp_auth` asserts
@@ -974,7 +950,7 @@ const CALENDAR: (&str, &str, &str) = ("Google Calendar", "Pilots read and add ca
 fn boxed(field: Entity<TextField>, cx: &App) -> Div {
     let t = cx.theme();
     // min_w_0: at a narrow column the field gives way, so the Save pill beside it stays inside the card (ui-w24).
-    nova_kit::controls::field_well(&t).flex_1().min_w_0().overflow_hidden().h(u(32.)).px(u(10.)).child(field)
+    nova_kit::controls::field_well(t).flex_1().min_w_0().overflow_hidden().h(u(32.)).px(u(10.)).child(field)
 }
 
 /// A line under a row's text (the token field, the client form).
@@ -1141,7 +1117,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     if ADD_STAGE.with(|b| b.replace(false)) {
         window.defer(cx, |w, cx| super::mcp_add::open(nova_data::api(cx), w, cx));
     }
-    let t = cx.theme().clone();
+    let _t = cx.theme().clone();
     let (filter, attached) = (if BUILT_IN_STAGE.with(|b| b.get()) { 3 } else { ui(cx).tool_filter }, ui(cx).attached.clone());
     // The Built-in chip draws on the person's data only while the core serves its two switches
     // (`tool_switches_get`); the sample always keeps the spec'd look.
@@ -1638,6 +1614,19 @@ fn plugins_with(tabbed: bool, window: &mut Window, cx: &mut App) -> Div {
 
 #[cfg(test)]
 mod tests {
+    /// What a connector runs and how it signs in: "api.githubcopilot.com/mcp | Token" (the app's " | " separator;
+    /// rule 6 bans the middle dot).
+    fn connector_line(k: &nova_data::seq_shell::connectors::Known) -> String {
+        use nova_data::seq_shell::connectors::Auth;
+        let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
+        let auth = match k.auth {
+            // GitHub signs in with Nova's GitHub App (Settings > Profile); a token is the Advanced route only.
+            Auth::Token if k.id == nova_data::seq_shell::connectors::GITHUB => "Sign in",
+            Auth::Token => "Token",
+            Auth::OAuth => "Sign in",
+        };
+        format!("{server} | {auth}")
+    }
 
     /// Contract change (consistency first, Devices' pills included; the coordinator's call for Tools: every row action
     /// the same small outlined pill as Remove and Add MCP server). Before, every Connect was plain, so a column of
@@ -1696,7 +1685,7 @@ mod tests {
         use nova_data::seq_shell::connectors::CATALOG;
         for k in CATALOG {
             assert!(nova_kit::logos::key(k.logo).is_some(), "{}: a real logo", k.id);
-            assert!(super::connector_line(k).contains(" | "), "{}", k.id);
+            assert!(connector_line(k).contains(" | "), "{}", k.id);
         }
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
@@ -1895,7 +1884,7 @@ mod tests {
         click(cx, "connector-manage-calendar");
         assert!(cx.debug_bounds("connector-calendar-manage-add").is_some(), "Add through another agent");
         assert!(cx.debug_bounds("connector-calendar-manage-remove").is_some(), "Remove");
-        cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+        cx.update(nova_kit::overlays::close);
         cx.run_until_parked();
         super::stage_agents(vec![("gmail", "claude"), ("gmail", "codex")], vec!["claude", "codex"]);
         cx.update(|_, cx| super::read_agents(cx));
@@ -1904,7 +1893,7 @@ mod tests {
         click(cx, "connector-manage-gmail");
         assert!(cx.debug_bounds("connector-gmail-manage-add").is_none(), "both agents here bring Gmail: none to add");
         assert!(cx.debug_bounds("connector-gmail-manage-remove").is_some(), "Remove");
-        cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+        cx.update(nova_kit::overlays::close);
         cx.run_until_parked();
         click(cx, "connector-manage-github");
         assert!(cx.debug_bounds("connector-github-manage-add").is_none(), "GitHub goes to every agent: nothing to add");
@@ -2023,7 +2012,7 @@ mod tests {
         cx.update(|_, cx| super::set_sample("github", nova_data::seq_shell::connectors::ToolState::Available, cx));
         cx.run_until_parked();
         let k = nova_data::seq_shell::connectors::CATALOG.iter().find(|k| k.id == "github").unwrap();
-        assert!(super::connector_line(k).ends_with("| Sign in"), "{}", super::connector_line(k));
+        assert!(connector_line(k).ends_with("| Sign in"), "{}", connector_line(k));
         let connect = cx.debug_bounds("connector-connect-github").expect("GitHub offers Connect");
         cx.simulate_click(connect.center(), gpui::Modifiers::none());
         cx.run_until_parked();
@@ -2114,7 +2103,7 @@ mod tests {
         assert!(cx.debug_bounds(tile).is_some(), "the server's row");
         let said = details(cx);
         let plain = format!("Not working: nothing answered at 127.0.0.1:{port}");
-        assert!(said.iter().any(|s| *s == plain), "{plain:?} in {said:?}");
+        assert!(said.contains(&plain), "{plain:?} in {said:?}");
         assert!(cx.debug_bounds(retry).is_some(), "Try again");
         assert!(cx.debug_bounds(connect).is_none(), "no Connect on a server that does not answer");
         // The server comes up; its last answer is fresh, so only Try again asks it now.

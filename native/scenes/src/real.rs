@@ -405,7 +405,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         }
     }
     // The Pilot DMs with a sub-thread at work, at any depth; that Pilot reads as working.
-    let busy_dms: std::collections::HashSet<i64> = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && busy(t)).filter_map(|t| top_of(t)).map(|top| top.id).filter(|id| pilot_dms.contains_key(id)).collect();
+    let busy_dms: std::collections::HashSet<i64> = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && busy(t)).filter_map(&top_of).map(|top| top.id).filter(|id| pilot_dms.contains_key(id)).collect();
     // Threads sort evenly: newest activity first, and a
     // run at work is activity now, so it never sits low however long ago it started.
     nova_data::sequence_core::sort::by_key(&mut threads, |(at, c)| (std::cmp::Reverse(c.live), std::cmp::Reverse(*at)));
@@ -516,7 +516,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             let (live, label, working) = status_of(st);
             // 1236: its DM's unread count, and while it is idle its last line in place of "Idle" (Grok).
             // Read on the UI's own connection (1055); the reply is its streamed rows joined, decoded (review HIGH 1).
-            let dm = ui_guard.as_ref().and_then(|s| nova_data::seq_shell::dm::dm_thread(&**s, &t.id).map(|id| (id, outcome(s, id))));
+            let dm = ui_guard.as_ref().and_then(|s| nova_data::seq_shell::dm::dm_thread(s, &t.id).map(|id| (id, outcome(s, id))));
             // A sub-thread it started is at work: so is the Pilot, whatever its own turn says.
             let sub_busy = !working && dm.as_ref().is_some_and(|(id, _)| busy_dms.contains(id));
             let (live, label, working) = if sub_busy { (MarkState::Working, "Working".into(), true) } else { (live, label, working) };
@@ -1050,7 +1050,7 @@ mod tests {
         let old = api.create_thread("Project folder check".into(), "claude".into(), None, Some(dir.to_string_lossy().into_owned()), None).unwrap();
         assert_eq!(api.store.lock().unwrap().thread(old).unwrap().unwrap().topic, "chat", "control: filed as a chat");
         let m = sidebar(&api);
-        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
+        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
         assert_eq!(row(said).line.as_deref(), Some("Norwegian is the better value."));
         assert_eq!(row(busy).line.as_deref(), Some("Working"));
         assert_eq!(row(old).kind, Kind::Code, "a thread in a folder is a coding thread");
@@ -1061,7 +1061,7 @@ mod tests {
         let reply = serde_json::json!({"type": "text", "delta": "Tests pass, 3 files changed.\nMore."}).to_string();
         api.store.lock().unwrap().add_message(old, "agent", "text", &reply).unwrap();
         let m = sidebar(&api);
-        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
+        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
         assert_eq!(row(old).line.as_deref(), Some(format!("{folder}{}Tests pass, 3 files changed.", nova_kit::typeface::SEP).as_str()), "the folder, then the answer, one part: a comma is no part");
         // An imported session read as broken on load. It is
         // a chat, and its reply's commas cut the line into dotted shreds ("R... ...and..."). A chat's line is one part too.
@@ -1069,7 +1069,7 @@ mod tests {
         let came = api.create_thread("Imported session".into(), "claude".into(), None, None, None).unwrap();
         api.store.lock().unwrap().add_message(came, "agent", "text", &imported).unwrap();
         let m = sidebar(&api);
-        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
+        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
         assert_eq!(row(came).line.as_deref(), Some("Read the logs, the stack and the config, then fix it."), "one part: a chat line keeps its commas as written");
         let _ = std::fs::remove_dir_all(&dir);
     }

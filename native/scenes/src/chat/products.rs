@@ -72,7 +72,7 @@ pub fn page_refs(doc: &nova_kit::markdown::Doc) -> Vec<DocChip> {
         }
         // Never a script, data or other app scheme: only a path or `file:`.
         let path = match lower.split_once(':') {
-            Some(("file", _)) => d.splitn(2, ':').nth(1)?.trim_start_matches("//"),
+            Some(("file", _)) => d.split_once(':')?.1.trim_start_matches("//"),
             Some((scheme, _)) if scheme.len() > 1 => return None,
             _ => d,
         };

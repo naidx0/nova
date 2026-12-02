@@ -11,7 +11,7 @@ use gpui::{
 use nova_kit::controls::{card, card_header, fade_listener, hover_mix, hover_state, mix, popover, Button, ButtonKind, Segmented, Toggle};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{radius, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::units::{sp_5, sp_6, sp_7, sp_8};
 use nova_kit::{u, ActiveTheme};
 use nova_shell::HeaderTitle;
 
@@ -35,9 +35,11 @@ const ICON_WELL: f32 = 44.;
 const FORM_NAME_PAD_Y: f32 = 14.;
 const FORM_TRIGGER_LABEL_H: f32 = 12.;
 
+type OnPick = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// ui-r4 #7: the form's one "selected" look, the kit's tint (Segmented's tint pills): a soft `selected` fill when picked,
 /// bare text-3 when not, 28 tall and round; no outline, so it never reads as a second style beside the segment.
-fn pick_pill(id: String, text: &str, on: bool, f: Option<Box<dyn Fn(&mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
+fn pick_pill(id: String, text: &str, on: bool, f: Option<OnPick>, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
     let t = cx.theme().clone();
     let eid = ElementId::Name(id.clone().into());
     let hs = hover_state(eid.clone(), window, cx);
@@ -118,8 +120,8 @@ fn schedule_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, 
     // Every day unless "Specific days" is on; turning it on starts from the weekdays.
     let some = !sched.days.iter().all(|d| *d);
     let mut days = div().flex().items_center().gap(u(6.));
-    for i in 0..7 {
-        days = days.child(day_chip(store, i, sched.days[i], window, cx));
+    for (i, &on) in sched.days.iter().enumerate() {
+        days = days.child(day_chip(store, i, on, window, cx));
     }
     let s = store.clone();
     let pick = div().debug_selector(|| "auto-some-days".to_string()).child(Toggle::new("auto-some-days", some).on_change(move |on, _, cx| {
@@ -140,7 +142,7 @@ fn schedule_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, 
         .child(form_row("Time zone", None, tz, true, cx))
 }
 
-fn webhook_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, cx: &mut App) -> Div {
+fn webhook_card(store: &Entity<Store>, kind: TriggerKind, _window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let (url, secret, filter, last, copied) = {
         let s = store.read(cx);

@@ -571,7 +571,7 @@ pub fn stop_browser(st: &Entity<PaneState>, cx: &mut App) {
         let done = seq_shell::rt::spawn(async move { api.browser_stop(id).await }).await.unwrap_or_else(|e| Err(e.to_string()));
         cx.update(|cx| {
             if done.is_ok() {
-                let _ = st2.update(cx, |st, cx| {
+                st2.update(cx, |st, cx| {
                     if let Some(r) = st.real.as_mut() {
                         r.browser_running = false;
                     }

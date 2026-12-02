@@ -270,7 +270,7 @@ pub fn url_in_pane(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) ->
         let source = nova_surfaces::webview::Source::Url(url.to_string());
         cx.defer(move |cx| super::web::open(&st2, key, source, cx));
         let page = div().size_full().flex().flex_col().child(bar).child(div().flex_1().min_h(px(0.)).bg(s.well));
-        return super::browser_tabs::framed(st, page, window, cx);
+        super::browser_tabs::framed(st, page, window, cx)
     }
     #[cfg(not(feature = "webview"))]
     {

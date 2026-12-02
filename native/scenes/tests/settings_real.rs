@@ -126,7 +126,7 @@ fn settings_read_and_save_through_the_core(cx: &mut TestAppContext) {
     let got = get("app_settings_get", json!({ "workspace": ws }));
     assert_eq!((got["values"]["sandbox"].as_str(), got["source"]["sandbox"].as_str()), (Some("mac-mini"), Some("workspace")));
     assert_eq!(cx.update(|cx| state::ui(cx).store.override_count(&ws)), 1);
-    save(cx, &ws, "sandbox", &nova_kit::platform::this_device());
+    save(cx, &ws, "sandbox", nova_kit::platform::this_device());
     assert_eq!(get("app_settings_get", json!({ "workspace": ws }))["source"]["sandbox"], "main", "Main's value is not an override");
 
     // A write anywhere else reaches the page through `settings://changed`, with no polling.
@@ -1122,7 +1122,7 @@ fn bot_settings_apply_live_and_setting_card_toggles_in_chat(cx: &mut TestAppCont
     assert_eq!(cx.update(|cx| nova_scenes::chat::turn::mode(cx)), nova_data::sequence_core::approval::Mode::Skip, "UI permission change takes effect in runs");
 
     // 2. Render a `show {kind: "setting"}` card inside a chat thread and toggle `compact_sidebar` inline.
-    cx.update(|cx| nova_kit::controls::text_area::bind_keys(cx));
+    cx.update(nova_kit::controls::text_area::bind_keys);
     let (_view, vcx) = cx.add_window_view(|_, cx| {
         let model = nova_scenes::chat::data::dm(
             "Pilot",

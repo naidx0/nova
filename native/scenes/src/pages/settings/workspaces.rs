@@ -340,7 +340,7 @@ fn workspace_list(ws: &str, wide: bool, window: &mut Window, cx: &mut App) -> Di
     }
     // New workspace opens the sheet that makes one (name and folder) and opens it; Join a workspace the sheet that
     // takes the code or link someone sent.
-    list.child(list_action("ws-new", "plus", "New workspace", |w, cx| crate::pages::foundations::workspace::open_here(w, cx), window, cx))
+    list.child(list_action("ws-new", "plus", "New workspace", crate::pages::foundations::workspace::open_here, window, cx))
         .child(list_action("ws-join", "link", super::join::TITLE, super::join::open_sheet, window, cx))
 }
 

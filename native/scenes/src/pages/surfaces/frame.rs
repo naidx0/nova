@@ -47,9 +47,12 @@ const TABS_CLEAR: f32 = sp_4;
 pub struct PaneSplit(pub Option<f32>);
 impl gpui::Global for PaneSplit {}
 
+/// A pane tab row as laid out: its left edge and the open tab's box (window px).
+type TabRow = (f32, Option<(Tab, gpui::Bounds<gpui::Pixels>)>);
+
 thread_local! {
     /// Each window's pane tab row as last laid out: its left edge and the open tab's box (window px).
-    static TAB_DRAWN: std::cell::RefCell<std::collections::HashMap<String, (f32, Option<(Tab, gpui::Bounds<gpui::Pixels>)>)>> = Default::default();
+    static TAB_DRAWN: std::cell::RefCell<std::collections::HashMap<String, TabRow>> = Default::default();
     /// The divider is held: the split follows the pointer until the button is up.
     static DIVIDER_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The chat column's drawn width: it follows the pointer while held and glides (`ease::SELECT`) when the divider
@@ -184,7 +187,7 @@ pub const PANE_SHARE_KEY: &str = "settings.pane_share";
 /// The pane's width when it first opens on a page `page_w` wide: [`PANE_SHARE`] of it, at least [`PANE_MIN`], at most
 /// [`PANE_REST`] and never past half the page.
 pub fn pane_rest(page_w: f32) -> f32 {
-    (PANE_SHARE * page_w).max(PANE_MIN).min(PANE_REST).min(0.5 * page_w)
+    (PANE_SHARE * page_w).clamp(PANE_MIN, PANE_REST).min(0.5 * page_w)
 }
 
 /// Drags the pane out to where it first opened before Nov 30 (the chat at [`CHAT_W`], or the pane at [`PANE_REST`] on a
@@ -405,7 +408,7 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     let given = |key: &str, cx: &App| crate::pages::foundations::sidebar_menu::icon_of(key, cx);
     let (own, sample_own) = (real.as_ref().and_then(|(_, _, id, _)| given(&crate::real::thread_key(*id), cx)), given(thread, cx));
     let title = match &real {
-        Some((c, name, id, tile)) => HeaderTitle::Session { icon: own.unwrap_or_else(|| nova_data::api(cx).map_or("laptop", |api| crate::computers::of_thread(&api, *id))), name: name.clone(), sub: (!c.is_empty()).then(|| c.clone().into()), within, tile: tile.clone().filter(|_| own.is_none()) },
+        Some((c, name, id, tile)) => HeaderTitle::Session { icon: own.unwrap_or_else(|| nova_data::api(cx).map_or("laptop", |api| crate::computers::of_thread(&api, *id))), name: name.clone(), sub: (!c.is_empty()).then(|| c.clone()), within, tile: tile.clone().filter(|_| own.is_none()) },
         None if thread == channel => HeaderTitle::Channel(channel.to_string().into()),
         None => sample_title(channel, thread, sample_own, within),
     };

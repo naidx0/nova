@@ -153,10 +153,7 @@ fn a_dm_chip_that_is_not_a_page_is_left_alone(cx: &mut TestAppContext) {
     assert!(cx
         .update(|cx| super::page_panel::beside(dm, "note", cx))
         .is_none());
-    assert!(matches!(
-        cx.update(|cx| super::page_panel::beside(dm, "missing", cx)),
-        None
-    ));
+    assert!(cx.update(|cx| super::page_panel::beside(dm, "missing", cx)).is_none());
 }
 
 /// Panes-plan slices 1 and 2: Details and a Page stand open together beside a DM, newest on the right; each head sits

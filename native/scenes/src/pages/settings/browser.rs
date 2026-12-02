@@ -1,12 +1,12 @@
 //! Tools > Browser: whether Pilots use a browser and which, after T3 Code's Browser settings
 //! (`apps/web/src/components/settings/BrowserSettings*.tsx`, MIT, T3 Tools Inc.). A sub-page of Tools, reached from Tools
 //! > Built in's Browser row (no row of its own on the Settings rail). The switch is the browser's one setting (the core's
-//! `tool_switches_*` `browser`, Main's `tools_enabled.browser`), the same one Tools > Built in and the chat's Browser card
-//! draw. The choice is the person's own running Chrome, attached with their Allow (the core's `browser_use`), or Nova's
-//! browser, where the person signs in themselves: no sign-in is copied from their Chrome. Approvals follow each run's
-//! access mode, so there is no asking choice here. T3's Open links in, floating preview, search engine and recording
-//! options have no behaviour in Nova yet; they ship with the browser work that gives them one, never as a switch that
-//! does nothing.
+//! > `tool_switches_*` `browser`, Main's `tools_enabled.browser`), the same one Tools > Built in and the chat's Browser card
+//! > draw. The choice is the person's own running Chrome, attached with their Allow (the core's `browser_use`), or Nova's
+//! > browser, where the person signs in themselves: no sign-in is copied from their Chrome. Approvals follow each run's
+//! > access mode, so there is no asking choice here. T3's Open links in, floating preview, search engine and recording
+//! > options have no behaviour in Nova yet; they ship with the browser work that gives them one, never as a switch that
+//! > does nothing.
 
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_kit::controls::{Button, ButtonKind, Toggle};
@@ -233,7 +233,7 @@ pub fn set_browser_on_in(ws: &str, on: bool, window: &mut Window, cx: &mut App) 
 /// The browser's switch, wherever it is drawn (this page, Tools > Built in): the one setting, never a copy.
 pub fn browser_switch(id: &'static str, cx: &mut App) -> AnyElement {
     let on = browser_on(cx);
-    div().debug_selector(move || id.into()).flex_none().child(Toggle::new(ElementId::Name(id.into()), on).on_change(|on, w, cx| set_browser_on(on, w, cx))).into_any_element()
+    div().debug_selector(move || id.into()).flex_none().child(Toggle::new(ElementId::Name(id.into()), on).on_change(set_browser_on)).into_any_element()
 }
 
 /// Which browser, wherever it is picked (this page, Tools > Built in): the person's own when this computer has one, and
@@ -308,7 +308,7 @@ fn attach(api: Option<std::sync::Arc<nova_data::Api>>, now: Now, window: &mut Wi
     cx.set_global(Attaching { busy: true, line: Some(waiting(&y)) });
     window.refresh();
     let (on, listens) = nova_data::async_channel::bounded::<()>(1);
-    let job = nova_data::seq_shell::rt::spawn(async move { api.browser_use("yours".to_string(), move || drop(on.try_send(()))).await });
+    let job = nova_data::seq_shell::rt::spawn(async move { api.browser_use("yours".to_string(), move || { let _ = on.try_send(()); }).await });
     let allow = waiting(&Yours { listening: true, ..y });
     cx.spawn(async move |cx| {
         if listens.recv().await.is_ok() {
@@ -525,7 +525,7 @@ mod tests {
         let opt = |n: usize| Box::leak(format!("{id}-opt{n}").into_boxed_str()) as &'static str;
         assert!(vcx.debug_bounds(opt(0)).is_some() && vcx.debug_bounds(opt(1)).is_some(), "their Chrome and Nova's");
         assert!(vcx.debug_bounds(opt(2)).is_none(), "and nothing else: no Ask each time");
-        vcx.update(|w, cx| nova_kit::overlays::close_all(w, cx));
+        vcx.update(nova_kit::overlays::close_all);
         vcx.update(|w, cx| set_browser("Nova's browser", w, cx));
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("browser-signins").is_none() && vcx.debug_bounds("browser-signins-bring").is_none(), "Nova's browser: no Sign-ins row");

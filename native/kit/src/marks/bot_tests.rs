@@ -274,8 +274,10 @@ fn a_bot_draws_in_any_offered_colour() {
     }
 }
 
+type Layer = (Vec<Vec<(f32, f32)>>, bool);
+
 /// Whether `q` lies inside any polygon of `layers` (crossings, even-odd per polygon).
-fn on_layers(layers: &[(Vec<Vec<(f32, f32)>>, bool)], q: (f32, f32)) -> bool {
+fn on_layers(layers: &[Layer], q: (f32, f32)) -> bool {
     layers.iter().flat_map(|(ps, _)| ps.iter()).any(|p| {
         let mut c = false;
         for i in 0..p.len() {

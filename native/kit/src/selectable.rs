@@ -421,7 +421,7 @@ mod tests {
     }
 
     impl Render for Page {
-        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
             self.renders.set(self.renders.get() + 1);
             let quoted = self.quoted.clone();
             div()
@@ -455,7 +455,9 @@ mod tests {
         }
     }
 
-    fn open(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext, Rc<std::cell::RefCell<Option<(String, String)>>>, Rc<std::cell::Cell<usize>>) {
+    type Quoted = Rc<std::cell::RefCell<Option<(String, String)>>>;
+
+    fn open(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext, Quoted, Rc<std::cell::Cell<usize>>) {
         cx.update(|cx| {
             crate::theme::init(cx);
             bind_keys(cx);

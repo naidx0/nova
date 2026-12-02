@@ -94,7 +94,7 @@ fn tab_draws_the_band_round_each_sidebar_control_and_a_click_draws_none(cx: &mut
         }
     }
     for m in must() {
-        assert!(seen.iter().any(|s| *s == m), "Tab reaches {m} and draws its band: seen {seen:?}");
+        assert!(seen.contains(&m), "Tab reaches {m} and draws its band: seen {seen:?}");
     }
     for sel in &seen {
         let shape = focus::drawn_ring(sel).unwrap_or_else(|| panic!("{sel}: a drawn band"));

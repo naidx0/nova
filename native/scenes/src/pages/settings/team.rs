@@ -1,7 +1,7 @@
 //! Team: who is in the workspace, what each is there (their role), and, only for an admin, Invite and Remove. Reads the
 //! store's `workspace_overview` (the roster the machine holds, no network); the sample draws three members.
 
-use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui::{div, App, AppContext, Div, Entity, InteractiveElement, ParentElement, SharedString, Styled, Window};
 use nova_data::sequence_core::members::Role;
 use nova_data::sequence_core::workspaces::member_key;
 use nova_kit::controls::{pill_host_h, pill_tag, Button, ButtonKind, TextField};
@@ -208,7 +208,7 @@ mod tests {
         (mine, theirs)
     }
 
-    fn open<'a>(slug: String, cx: &'a mut TestAppContext) -> &'a mut gpui::VisualTestContext {
+    fn open(slug: String, cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage(slug.into()), Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
         vcx.run_until_parked();

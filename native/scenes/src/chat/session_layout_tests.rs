@@ -152,7 +152,7 @@ fn settings_is_visibly_bigger_in_its_card(cx: &mut TestAppContext) {
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let card = vcx.debug_bounds("table-Confirmations-top").expect("General's Confirmations card");
     assert!((f32::from(card.size.width) - ui::ROWS_MAX).abs() < 1., "the column reaches the {} rows: {card:?}", ui::ROWS_MAX);
-    assert!(ui::ONE_LINE_H >= 52. && ui::GROUP_TWO_LINE_H >= 68., "more room per row");
+    const { assert!(ui::ONE_LINE_H >= 52. && ui::GROUP_TWO_LINE_H >= 68., "more room per row") };
     assert_eq!((ui::ROW_LABEL.size, ui::ROW_DETAIL.size), (15., 14.), "larger row type");
     assert_eq!(ui::PAGE_TITLE.size, 20., "a larger page title");
 }

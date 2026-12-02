@@ -165,8 +165,6 @@ pub const SUBLINE: Role = Role::CAPTION;
 /// The mention pill: 16 tall, at least as wide, the ink colour (text 1) with the page colour on it: Slack's red count
 /// in the xAI palette, never the accent blue.
 pub const PILL_H: f32 = 18.0;
-/// A waiting or failed row's state icon: it sits in the same 18 wide slot the dot and the count pill share.
-const STATE_ICON: f32 = 14.0;
 
 /// The right column every row's trailing mark sits in (the green dot, the "1" pill and the plain count did not
 /// line up): one 18-wide slot per mark, the mark centred in it, so dots, pills and counts share a centre line.
@@ -216,9 +214,12 @@ pub fn channel_meta(ch: &Channel, t: &Theme) -> Option<Div> {
     dot_el.or(pill).or(ink_dot).or(draft)
 }
 
+/// Reads a time (ms) as a local date: year, month 1 to 12, day.
+type LocalDate = fn(i64) -> Option<(i16, i8, i8)>;
+
 /// How the app reads a time (ms) as a local date (year, month 1 to 12, day): the scenes give it the system's zone. Unset
 /// (a test, a scene with no app), a date is read in UTC.
-static LOCAL_DATE: std::sync::Mutex<Option<fn(i64) -> Option<(i16, i8, i8)>>> = std::sync::Mutex::new(None);
+static LOCAL_DATE: std::sync::Mutex<Option<LocalDate>> = std::sync::Mutex::new(None);
 
 /// The app's reading of a time as a local date, for [`recency`].
 pub fn on_local_date(f: fn(i64) -> Option<(i16, i8, i8)>) {
@@ -1308,7 +1309,8 @@ fn working_button(rows: &[WorkingRow], asks: usize, ev: &SidebarEvents, window: 
 /// The inbox opened over `at` with no live rows (the scenes' stage of it).
 pub fn open_inbox(at: nova_kit::overlays::Rect, window: &mut Window, cx: &mut App) {
     use nova_kit::overlays::{Align, Overlay, Placement, Side};
-    let nav: Rc<dyn Fn(Route, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
+    type Navigate = Rc<dyn Fn(Route, &mut Window, &mut App)>;
+    let nav: Navigate = Rc::new(|_, _, _| {});
     nova_kit::overlays::open(Overlay::popover(INBOX, at, Placement::new(Side::Top, Align::Start).gap(6.), move |w, cx| inbox(&[], nav.clone(), w, cx)), window, cx);
 }
 
@@ -1656,8 +1658,10 @@ fn direct_add(ev: &SidebarEvents, t: &nova_kit::Theme) -> gpui::Stateful<Div> {
         })
 }
 
+type AddFriend = fn(&mut Window, &mut App);
+
 /// What the People head's + opens (the app sets it: Add friend's sheet); unset, People.
-static ADD_FRIEND: std::sync::Mutex<Option<fn(&mut Window, &mut App)>> = std::sync::Mutex::new(None);
+static ADD_FRIEND: std::sync::Mutex<Option<AddFriend>> = std::sync::Mutex::new(None);
 
 /// The app's Add friend, for the People head's +.
 pub fn on_add_friend(f: fn(&mut Window, &mut App)) {

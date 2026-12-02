@@ -34,7 +34,7 @@ fn deadline(secs: u64, why: &'static str) -> impl Drop {
 }
 
 fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(size(px(WINDOW_W), px(WINDOW_H)));
     vcx.run_until_parked();
@@ -211,7 +211,7 @@ fn the_box_is_46_with_round_buttons_of_32(cx: &mut TestAppContext) {
     use nova_kit::controls::composer::ONE_LINE_H;
     assert!((f32::from(boxed.size.height) - ONE_LINE_H).abs() < 0.5 && PILL_H == 46.0, "two layers, {ONE_LINE_H} high: {boxed:?}");
     assert!((0.65..0.8).contains(&FILL_ALPHA), "translucent, content shows faintly behind it: {FILL_ALPHA}");
-    assert!(SEND_D == 32.0, "round buttons of 32");
+    const { assert!(SEND_D == 32.0, "round buttons of 32") };
     // As Grok's box: centred, slick, wide, send button, all the icons centred. The + and send are
     // round buttons of one size on one line, the + as far in from the left as send from the right. Contract change:
     // that line is the row under the words, EDGE up from the box's foot (was the pill's centre line).
@@ -300,7 +300,7 @@ fn the_pane_header_never_overlaps_at_any_width_on_either_chrome(cx: &mut TestApp
     // ui-r3 #13 follow-up: two windows sharing one header measure redrew each other and this sweep never parked. It
     // runs in about a second; a loop fails here in 15 s (room for gate load), not at nextest's five minutes.
     let _deadline = deadline(15, "the two windows' pane headers redraw without end (a header measure shared between windows?)");
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     for chrome in [Chrome::Mac, Chrome::Win] {
         let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(scene_route("changes"), chrome));
         for w in [720.0, 840.0, 960.0, 1100.0, 1404.0] {

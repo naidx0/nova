@@ -1153,7 +1153,7 @@ mod tests {
         // Contract change (the pane usually takes up about 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
-        vcx.update(|w, cx| crate::pages::surfaces::widen_pane(w, cx));
+        vcx.update(crate::pages::surfaces::widen_pane);
         settle(vcx);
         let width = |vcx: &mut VisualTestContext, i: usize| f32::from(at(vcx, &format!("browser-tab-{i}")).unwrap().size.width);
         for (i, (title, _)) in SAMPLE.iter().take(3).enumerate() {
@@ -1301,7 +1301,7 @@ mod tests {
         // Contract change (the pane usually takes up about 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
-        vcx.update(|w, cx| crate::pages::surfaces::widen_pane(w, cx));
+        vcx.update(crate::pages::surfaces::widen_pane);
         settle(vcx);
         assert!(at(vcx, "browser-tabs-more").is_none(), "control: three tabs fit at the reference window");
         let need: Vec<f32> = SAMPLE.iter().take(3).map(|(t, _)| vcx.update(|w, _| nova_kit::typeface::text_width(t, TEXT13, w))).collect();

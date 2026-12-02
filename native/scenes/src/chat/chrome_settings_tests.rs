@@ -30,7 +30,7 @@ fn the_sidebar_is_wider_and_grows_with_the_window(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let big = f(vcx.debug_bounds("sidebar-scroll").unwrap().size.width);
-    assert!(big >= 340.0 && big <= 360.0, "a fifth of a large window: {big}");
+    assert!((340.0..=360.0).contains(&big), "a fifth of a large window: {big}");
 }
 
 /// 43, 44 ("lines around the sidebar are really tight together ... vertically and side by side"): a row stands 12 in
@@ -63,7 +63,7 @@ fn a_pilots_face_clears_its_name(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_pilots_name_in_its_top_bar_is_the_screen_title(cx: &mut TestAppContext) {
     use crate::chat::dm::{HEAD_TITLE, PILOT_LEAD, PILOT_TITLE};
-    assert!(PILOT_TITLE.size >= 17.0 && PILOT_TITLE.size > HEAD_TITLE.size && PILOT_LEAD >= 24.0, "17 and a 24 face");
+    const { assert!(PILOT_TITLE.size >= 17.0 && PILOT_TITLE.size > HEAD_TITLE.size && PILOT_LEAD >= 24.0, "17 and a 24 face") };
     cx.update(nova_kit::init);
     let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::Route::Dm("Lead".into()), Chrome::Mac));
     vcx.run_until_parked();
@@ -128,13 +128,13 @@ fn a_coding_threads_details_edit_its_name_model_and_project(cx: &mut TestAppCont
     vcx.simulate_click(p, Modifiers::none());
     settle(vcx);
     assert_eq!(open_id(vcx).as_deref(), Some(crate::pages::foundations::composer::SELECTOR_ID), "the model row opens the box's model menu (model and effort)");
-    vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+    vcx.update(nova_kit::overlays::close);
     settle(vcx);
     let p = at(vcx, "details-thread-project");
     vcx.simulate_click(p, Modifiers::none());
     settle(vcx);
     assert_eq!(open_id(vcx).as_deref(), Some(crate::pages::foundations::sidebar_menu::MOVE_MENU), "the project row opens Move to project");
-    vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+    vcx.update(nova_kit::overlays::close);
     settle(vcx);
     let p = at(vcx, "details-thread-name");
     vcx.simulate_click(p, Modifiers::none());

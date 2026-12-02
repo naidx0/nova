@@ -149,14 +149,14 @@ fn others(size: (f32, f32), cx: &mut TestAppContext) {
             overlays::open_select("lang", anchor, ["English", "Deutsch", "Français", "日本語"].map(Into::into).to_vec(), Some(0), |_, _, _| {}, w, cx);
         });
         shows_on_the_first_frame("a select", size, t0, cx);
-        cx.update(|w, cx| overlays::close_all(w, cx));
+        cx.update(overlays::close_all);
         let entries = (0..30).map(|i| MenuEntry::Item(MenuItem::new(format!("r{i}"), overlays::Lead::None, format!("Row {i}")))).collect();
         let low = Rect::new(20., size.1 - 60., 28., 28.);
         cx.update(|w, cx| {
             overlays::open_menu("long", low, Placement::new(Side::Top, Align::Start), 220., entries, None, None, w, cx);
         });
         shown("a menu taller than the room", size, t0, false, cx);
-        cx.update(|w, cx| overlays::close_all(w, cx));
+        cx.update(overlays::close_all);
 
         let plain = Overlay::popover("plain", anchor, Placement::new(Side::Bottom, Align::End), |_, _| div().w(px(200.)).h(px(90.)).into_any_element());
         cx.update(|w, cx| overlays::open(plain, w, cx));
@@ -166,7 +166,7 @@ fn others(size: (f32, f32), cx: &mut TestAppContext) {
         frame(cx);
         let (r, _) = cx.update(|_, cx| overlays::placed(cx)).expect("then placed");
         assert!(r.x >= 0. && r.x + r.w <= size.0 && (r.w - 200.).abs() < 2., "{size:?}: placed inside the window at its size: {r:?}");
-        cx.update(|w, cx| overlays::close_all(w, cx));
+        cx.update(overlays::close_all);
         nova_kit::motion::set_virtual_now(None);
 
         // Tooltips are GPUI's, not the layer's: still shown after their delay over the control.

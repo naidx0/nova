@@ -374,7 +374,7 @@ fn card(modal: bool, window: &mut Window, cx: &mut App) -> Div {
         model: Rc::new(|a, m, cx| {
             let word = first_run::models(&a).into_iter().find(|x| x.0 == m).map_or_else(|| m.clone(), |x| x.1);
             edit(cx, move |d| {
-                d.model = (m != first_run::DEFAULT_MODEL).then(|| (word, m));
+                d.model = (m != first_run::DEFAULT_MODEL).then_some((word, m));
                 d.runs_on = a;
             })
         }),
@@ -411,7 +411,7 @@ fn name_field(d: &Draft, cx: &mut App) -> Entity<TextField> {
         let mut f = TextField::new("Its name", Role::BODY, cx);
         f.set_text(seed, cx);
         f.on_submit(|_, w, cx| create_pilot(w, cx));
-        f.on_cancel(|w, cx| cancel(w, cx));
+        f.on_cancel(cancel);
         f
     });
     state(cx).name = Some(f.clone());
@@ -621,7 +621,7 @@ fn make_real(api: &nova_data::Api, d: &Draft) -> Result<String, String> {
     let presets = api.pilot_defaults_get().map(|x| x.presets).unwrap_or_default();
     let preset = d.preset.as_deref().and_then(|p| presets.iter().find(|t| t.id == p));
     let model = d.model.as_ref().map(|m| m.1.as_str());
-    let id = super::real::hire_as(api, preset, &created_spec(&d), &d.name, Some(&d.runs_on), model, d.effort.as_deref())?;
+    let id = super::real::hire_as(api, preset, &created_spec(d), &d.name, Some(&d.runs_on), model, d.effort.as_deref())?;
     // Full access never stops to ask (Full access means no asks): it keeps no ask-before words.
     let asks: &[String] = if d.permission == FULL { &[] } else { &d.asks_before };
     let profile = serde_json::json!({ "instructions": saved_instructions(d), "ask_before": asks, "permission": d.permission });
@@ -888,7 +888,7 @@ mod tests {
         let mut vcx = open(Some(true), "pilots/new", cx);
         click(&mut vcx, "describe-cancel");
         assert_eq!(route(&mut vcx), Route::SettingsPage("pilots".into()));
-        vcx.update(|w, cx| super::super::open_new_pilot(w, cx));
+        vcx.update(super::super::open_new_pilot);
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("describe-card").is_some(), "control: the card is open");
         click(&mut vcx, "describe-cancel");
@@ -1008,7 +1008,7 @@ mod tests {
                 });
                 vcx.run_until_parked();
                 assert!(vcx.debug_bounds("describe-card").is_some() && vcx.debug_bounds("hire-step").is_none(), "{ready:?} {how}: the focus card");
-                vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+                vcx.update(nova_kit::overlays::close);
                 vcx.run_until_parked();
             }
         }

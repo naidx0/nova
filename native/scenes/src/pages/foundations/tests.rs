@@ -466,10 +466,13 @@ fn lit_on(cx: &mut TestAppContext, route: Route) -> Option<Vec<[i32; 4]>> {
     rows
 }
 
+/// The boxes a scene lights and the boxes its backdrop lights.
+type Lit = (Vec<[i32; 4]>, Vec<[i32; 4]>);
+
 /// What overlay scene `s` lights and what its backdrop lights, each opened as the shot runner opens a scene (its
 /// staging run, then its route), in an app of its own on a thread of its own: `None` when the scene draws no sidebar.
 /// The thread's result is `Err` when opening the scene panics.
-fn lit_scene(s: &'static crate::Scene) -> std::thread::Result<Option<(Vec<[i32; 4]>, Vec<[i32; 4]>)>> {
+fn lit_scene(s: &'static crate::Scene) -> std::thread::Result<Option<Lit>> {
     std::thread::spawn(move || {
         let mut cx = TestAppContext::build(gpui::TestDispatcher::new(0), None);
         cx.update(nova_kit::init);
@@ -592,7 +595,7 @@ fn the_thread_menu_scene_opens_on_a_lit_thread_row(cx: &mut TestAppContext) {
     icons.sort();
     icons.dedup();
     assert_eq!(icons.len(), all, "each row of the thread menu wears its own icon: {items:?}");
-    vcx.update(|w, cx| overlays::close_all(w, cx));
+    vcx.update(overlays::close_all);
     draw(vcx);
     assert!(vcx.debug_bounds("overlay-surface").is_none() && !lit(vcx), "control: closed, the row is not lit");
 }

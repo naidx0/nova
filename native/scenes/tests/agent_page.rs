@@ -37,7 +37,7 @@ fn open(cx: &mut TestAppContext, tag: &str) -> (std::sync::Arc<nova_data::Api>, 
     }).expect("the CLI view");
     settle(cx, |cx| e.read(cx).checked && e.read(cx).checking_one.is_empty());
     let (_nova, vcx) = cx.add_window_view(|_, _| nova_scenes::Nova::new(nova_shell::Route::SettingsPage("agents".into()), nova_shell::Chrome::Win));
-    let mut vcx = vcx.clone();
+    let vcx = vcx.clone();
     // The page is taller than 1080 since the Local agent card (#1238); a window tall enough for all of it, as a person
     // scrolls to its lower cards (#733).
     vcx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1600.)));
@@ -162,7 +162,7 @@ fn open_three(cx: &mut TestAppContext, tag: &str) -> (std::sync::Arc<nova_data::
     }).expect("the CLI view");
     settle(cx, |cx| e.read(cx).checked && e.read(cx).checking_one.is_empty());
     let (_nova, vcx) = cx.add_window_view(|_, _| nova_scenes::Nova::new(nova_shell::Route::SettingsPage("agents".into()), nova_shell::Chrome::Win));
-    let mut vcx = vcx.clone();
+    let vcx = vcx.clone();
     // Tall enough that the Failover card, the page's fourth, is inside the window with its switch row and its chains.
     vcx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1400.)));
     vcx.run_until_parked();
@@ -540,7 +540,7 @@ fn agent_rows_have_room_and_the_version_sits_in_the_shared_column(cx: &mut TestA
     let mut vcx = vcx.clone();
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(AGENT_ROW >= 52. && AGENT_LOGO >= 18., "rows {AGENT_ROW}, logo {AGENT_LOGO}");
+    const { assert!(AGENT_ROW >= 52. && AGENT_LOGO >= 18., "rows of at least 52 and a logo of at least 18") };
     let b = |vcx: &mut gpui::VisualTestContext, s: &str| vcx.debug_bounds(Box::leak(s.to_string().into_boxed_str())).unwrap_or_else(|| panic!("{s} is drawn"));
     let row = b(&mut vcx, "agent-0");
     assert!((row.size.height - gpui::px(AGENT_ROW)).abs() <= gpui::px(1.), "a row is {:?}", row.size.height);
@@ -587,9 +587,9 @@ impl gpui::Render for LoopAt {
 }
 
 fn loop_at(cx: &mut TestAppContext, width: f32) -> gpui::VisualTestContext {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_view, vcx) = cx.add_window_view(move |_, _| LoopAt(width));
-    let mut vcx = vcx.clone();
+    let vcx = vcx.clone();
     vcx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(600.)));
     vcx.run_until_parked();
     vcx
@@ -649,7 +649,7 @@ fn the_grok_coding_app_is_grok_build_on_every_surface_that_lists_coding_apps(cx:
     let history = core::history_detect::sources(home.path());
     assert_eq!(history.iter().find(|s| s.id == "grok").map(|s| s.label), Some("Grok Build"), "history import");
     // The Failover loop on 608v draws the whole name.
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_nova, vcx) = cx.add_window_view(|_, _| nova_scenes::Nova::new(nova_shell::Route::SettingsPage("agents/versions".into()), nova_shell::Chrome::Win));
     let mut vcx = vcx.clone();
     vcx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1600.)));

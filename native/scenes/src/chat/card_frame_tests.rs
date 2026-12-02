@@ -206,7 +206,7 @@ fn member_cluster(v) {
 /// connector id and the click went nowhere.
 #[gpui::test]
 fn a_token_connector_connect_card_opens_its_settings_row(cx: &mut gpui::TestAppContext) {
-    use super::data::{self, ChatSource as _};
+    use super::data;
     cx.executor().allow_parking();
     let booted = nova_data::testing::boot_with_clis("connect-card-route", nova_data::testing::fake_clis());
     cx.update(|cx| {

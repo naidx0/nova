@@ -288,7 +288,7 @@ fn new_check(s: &Suggestion) -> nova_data::serde_json::Value {
 /// "pytest" is Pytest); the command itself when every word is a runner.
 pub fn check_name(command: &str) -> String {
     const RUNNERS: [&str; 12] = ["npm", "pnpm", "yarn", "bun", "npx", "run", "cargo", "make", "python", "python3", "-m", "uv"];
-    let word = command.split_whitespace().filter(|w| !RUNNERS.contains(w) && !w.starts_with('-')).last();
+    let word = command.split_whitespace().rfind(|w| !RUNNERS.contains(w) && !w.starts_with('-'));
     match word {
         Some(w) => {
             let w = w.rsplit(['/', ':']).next().unwrap_or(w);
@@ -365,7 +365,7 @@ fn sheet(api: Option<Arc<Api>>, project: String, gate: Option<Gate>, window: &mu
     let limit = field("120", g.timeout_secs.to_string(), cx);
     let event = Rc::new(Cell::new(EVENTS.iter().position(|e| e.1 == g.event).unwrap_or(0)));
     let (blocking, settle) = (Rc::new(Cell::new(g.blocking)), Rc::new(Cell::new(g.run_on_settle)));
-    let save: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let save: nova_kit::controls::Callback = {
         let (api, project, name, command, branch, limit, event, blocking, settle, g) = (api.clone(), project.clone(), name.clone(), command.clone(), branch.clone(), limit.clone(), event.clone(), blocking.clone(), settle.clone(), g.clone());
         Rc::new(move |w, cx| {
             let text = |f: &Entity<TextField>, cx: &App| f.read(cx).text().trim().to_string();

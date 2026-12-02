@@ -216,6 +216,6 @@ mod head_tests {
     /// "Set a goal" heads the card, so it is no smaller than the body fields under it.
     #[test]
     fn set_a_goal_is_no_smaller_than_its_fields() {
-        assert!(HEAD_ROLE.size >= Role::BODY.size, "head {} under the body {}", HEAD_ROLE.size, Role::BODY.size);
+        const { assert!(HEAD_ROLE.size >= Role::BODY.size, "the head is no smaller than the body") };
     }
 }

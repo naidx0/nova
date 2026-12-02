@@ -16,7 +16,7 @@ use nova_kit::controls::text_area::{AreaStyle, TextArea, TextAreaEvent};
 use nova_kit::controls::{fade_listener, ButtonKind, hover_mix, hover_state, Button, Composer, ComposerConfig, ComposerEvent, TextField};
 use nova_kit::overlays::{self, Align, AnchorSlot, Lead, MenuEntry, MenuItem, Placement, Side};
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{CHAT_COLUMN, sp_1, sp_2, sp_4, sp_6, sp_7, sp_8};
+use nova_kit::units::{CHAT_COLUMN, sp_1, sp_2, sp_4, sp_6, sp_8};
 use nova_kit::{u, ActiveTheme};
 use serde_json::{json, Value};
 
@@ -1863,6 +1863,7 @@ impl PeerView {
 impl PeerView {
     /// A shared file, the receive affordance: the kit's attachment card (its kind's glyph, its name, its kind and size,
     /// "Fetching" while its blob crosses the wire; an image once fetched shows as its thumbnail); a press opens it.
+    #[allow(clippy::too_many_arguments)]
     fn file_chip(&self, i: usize, name: &str, size: i64, hash: &str, grid: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (glyph, word) = super::products::kind_of(name).unwrap_or(("file", "File"));
         let meta = if self.fetching.contains(hash) { "Fetching".into() } else { nova_kit::controls::attachment::meta(word, u64::try_from(size).ok()) };
@@ -2803,7 +2804,7 @@ pub fn person_bar(face: gpui::AnyElement, name: SharedString, info: gpui::AnyEle
 /// A group's bar, the same in a sample group and a peer chat: the channel header's member stack (up to three of the
 /// others' faces side by side, each whole in its ring of the page, then "+N"), then its name; the (i) at the right.
 /// No kind icon and no count beside the name.
-pub fn group_bar(faces: &[Lead], name: SharedString, on_click: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>, info: gpui::AnyElement, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
+pub fn group_bar(faces: &[Lead], name: SharedString, on_click: Option<nova_kit::controls::Callback>, info: gpui::AnyElement, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     let t = cx.theme().clone();
     let side = super::CLUSTER_FACE;
     let (shown, more) = super::cluster_shape(faces.len());
@@ -2860,7 +2861,7 @@ pub fn page(chat_id: &str, window: &mut Window, cx: &mut App) -> Page {
         let bar = match face {
             Some(face) => person_bar(overlays::menu::lead(&face, super::dm::PILL_LEAD, t.text2, &t), name, info, window, cx),
             None => {
-                let open: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |w, _| {
+                let open: nova_kit::controls::Callback = std::rc::Rc::new(move |w, _| {
                     set_contacts(&chat, true);
                     w.refresh();
                 });

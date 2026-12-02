@@ -3410,6 +3410,12 @@ pub fn variant_id(scene: &Scene, mode: Mode, chrome: Chrome) -> String {
     s
 }
 
+/// The @ list as the real box orders it (`chat::real` mentions): Pilots, then the linked computers, then the rest.
+fn devices_at() -> Vec<nova_kit::controls::composer::Mention> {
+    let (pilots, rest): (Vec<_>, Vec<_>) = crate::chat::refs::mention_picker_mixed_fixture().into_iter().partition(|m| m.hint.as_ref() == "Pilot" || m.hint.as_ref() == "Agent");
+    pilots.into_iter().chain(crate::chat::real::device_mentions(&crate::chat::peer::devices_fixture())).chain(rest).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3447,10 +3453,4 @@ mod tests {
         let moved: Vec<&str> = SCENES.iter().filter(|s| moves(&s.route)).map(|s| s.id).collect();
         assert!(moved.is_empty(), "these scenes' routes move the clock: {moved:?}");
     }
-}
-
-/// The @ list as the real box orders it (`chat::real` mentions): Pilots, then the linked computers, then the rest.
-fn devices_at() -> Vec<nova_kit::controls::composer::Mention> {
-    let (pilots, rest): (Vec<_>, Vec<_>) = crate::chat::refs::mention_picker_mixed_fixture().into_iter().partition(|m| m.hint.as_ref() == "Pilot" || m.hint.as_ref() == "Agent");
-    pilots.into_iter().chain(crate::chat::real::device_mentions(&crate::chat::peer::devices_fixture())).chain(rest).collect()
 }

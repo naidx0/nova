@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::serde_json::json;
-use nova_kit::controls::{card, empty_state, slot_out, Button, fade_listener, hover_mix, hover_state, mix, row_fade_listener, shimmer_text, spinner};
+use nova_kit::controls::{empty_state, slot_out, Button, fade_listener, hover_mix, hover_state, mix, row_fade_listener, shimmer_text};
 use nova_kit::icons::icon;
 use nova_kit::overlays::{context, context::ContextMenuExt, Lead, MenuEntry, MenuItem};
 use nova_kit::typeface::{clip_line, label, Role, INK_OVERHANG};
@@ -227,7 +227,7 @@ pub fn worker(w: &Worker, id: i64, max: f32, t: &Theme) -> Div {
     // inside the row's cap.
     let name = |words: SharedString| label(words, Role::META, t.text2).flex_none().whitespace_nowrap().text_ellipsis().debug_selector(move || format!("ticket-worker-name-{id}"));
     match w {
-        Worker::Pilot(who) => row.child(boxed(who.glyph(WORKER_ICON, t))).child(name(who.name().into())),
+        Worker::Pilot(who) => row.child(boxed(who.glyph(WORKER_ICON, t))).child(name(who.name())),
         Worker::Model(m) if super::data::provider_of(m).is_some() || nova_kit::catalog::model(m).is_some() => row.child(boxed(crate::pages::home::ui::model_glyph(m, WORKER_ICON, t))).child(name(m.clone())),
         // A role or Unassigned: the Factory's own mark, never a default glyph (B4).
         Worker::Model(m) => row.child(boxed(icon("factory", WORKER_ICON, t.text2).into_any_element())).child(name(m.clone())),
@@ -263,12 +263,6 @@ pub fn status_line(l: Line, hover: &gpui::Entity<nova_kit::motion::Tween>, windo
         Line::Failed => row.child(label("Failed twice", Role::META, t.text3)),
         Line::Merged => row.child(label("Shipped", Role::META, t.text3)),
     }
-}
-
-/// The words of a line that shares its row with the Review pill: they give way with an ellipsis
-/// where the card is narrow, never a hard cut under the pill.
-fn waits_words(words: &'static str, ink: gpui::Hsla) -> Div {
-    label(words, Role::META, ink).flex_shrink(1.).min_w_0().whitespace_nowrap().text_ellipsis().debug_selector(|| "ticket-state-words".into())
 }
 
 /// Whether a card's status line shimmers: only work in progress.
@@ -619,7 +613,7 @@ fn overview(s: &FactoryState, window: &mut Window, cx: &mut App) -> Div {
 fn alert(s: &FactoryState, needs: &[i64], waiting: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let first = needs.first().copied();
-    let open: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |w, cx| match first {
+    let open: nova_kit::controls::Callback = Rc::new(move |w, cx| match first {
         Some(id) => super::open(id, w, cx),
         // 1048: what waits that is not a ticket is in Mission Control's Needs you.
         None => {
@@ -819,11 +813,10 @@ fn goal_box(window: &mut Window, cx: &mut App) -> AnyElement {
                     file_goal(text, window, cx);
                 }
             }
-            ComposerEvent::SetGoal(text) => {
-                if file_goal(text, window, cx) {
+            ComposerEvent::SetGoal(text)
+                if file_goal(text, window, cx) => {
                     c.update(cx, |c, cx| c.set_text("", cx));
                 }
-            }
             _ => {}
         });
         GoalBox { composer, _sub }

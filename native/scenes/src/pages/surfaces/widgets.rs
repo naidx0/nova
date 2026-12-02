@@ -51,7 +51,7 @@ pub const MONO12: Role = Role::MONO_META;
 /// text-2 at 16, path 14 text-1 at 37; the right slot ends 12 from the pane edge.
 pub fn sub_toolbar(glyph: &'static str, path: impl Into<SharedString>, right: Option<AnyElement>, cx: &App) -> Div {
     let t = cx.theme();
-    let s = SurfaceTokens::for_theme(&t);
+    let s = SurfaceTokens::for_theme(t);
     div()
         .flex_none()
         .relative()
@@ -123,6 +123,7 @@ pub fn tab_glyph(text: &str) -> Option<&'static str> {
 
 /// COMPONENTS E "Pane tabs": 30 tall, label 13, padding 8.5, radius 6; selected fill and text-1,
 /// others text-3; the count 13 text-3 after the label.
+#[allow(clippy::too_many_arguments)]
 pub fn pane_tab(
     id: impl Into<ElementId>,
     text: &str,

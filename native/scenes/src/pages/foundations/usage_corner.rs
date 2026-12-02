@@ -1358,7 +1358,7 @@ mod tests {
                     let (wait, after) = (cx.background_executor().timer(std::time::Duration::from_secs(5)), after.clone());
                     cx.spawn(async move |cx| {
                         wait.await;
-                        let _ = cx.update(|cx| set_fake_windows(after, cx));
+                        cx.update(|cx| set_fake_windows(after, cx));
                     })
                 },
                 cx,
@@ -1384,8 +1384,8 @@ mod tests {
         assert!(cx.debug_bounds("usage-corner-refresh-busy").is_none() && cx.debug_bounds("usage-corner-refresh").is_some(), "done: it stops");
         assert_eq!(overlays_open(cx).as_deref(), Some(POPOVER), "the popover stays open");
         // Home > Usage: the same refresh.
-        cx.update(|w, cx| overlays::close(w, cx));
-        cx.update(|w, cx| open_limits(w, cx));
+        cx.update(overlays::close);
+        cx.update(open_limits);
         cx.run_until_parked();
         cx.update(|w, cx| w.draw(cx).clear(cx));
         let page = cx.debug_bounds("usage-refresh").expect("Usage's refresh");
@@ -1414,7 +1414,7 @@ mod tests {
         assert!(words.iter().any(|w| w == "71%"), "control: Claude's session is 71% used: {words:?}");
         assert!(cx.debug_bounds("usage-pct-acc_claude_work-session:71%").is_some());
         let popover = frac(cx, "usage-tone-acc_claude_work-session:ink", "usage-bar-acc_claude_work-session");
-        cx.update(|w, cx| open_limits(w, cx));
+        cx.update(open_limits);
         cx.run_until_parked();
         cx.update(|w, cx| w.draw(cx).clear(cx));
         assert!(cx.debug_bounds("limits-used-acc_claude_work-session:71%").is_some(), "Usage says the same 71%");

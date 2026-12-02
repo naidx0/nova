@@ -417,15 +417,15 @@ fn a_threads_count_stays_whole_at_every_size(cx: &mut TestAppContext) {
         let counts: Vec<_> = all.iter().filter(|(n, _)| ["sb-code-count", "sb-code-live"].contains(&n.to_string().as_str())).map(|(_, b)| *b).collect();
         assert!(!counts.is_empty(), "201's threads draw their lines");
         // A short line keeps its words: giving way is for a line too long for its row, not one collapsed to "...".
-        for (n, b) in all.iter().filter(|(n, _)| n.to_string() == "sb-code-branch") {
+        for (n, b) in all.iter().filter(|(n, _)| n == "sb-code-branch") {
             if b.size.width < px(40.) {
                 bad.push(format!("{text:?}: {n} collapsed to {:?}", b.size.width));
             }
         }
         // The working thread's live line keeps its count too (201 at Large, Nov 24: "feat/signup-form, +30..."): only
         // the branch shimmers and gives way; the count is drawn whole beside it.
-        for (_, live) in all.iter().filter(|(n, _)| n.to_string() == "sb-code-live") {
-            let whole = all.iter().any(|(n, b)| n.to_string() == "sb-code-count" && b.top() <= live.bottom() && b.bottom() >= live.top());
+        for (_, live) in all.iter().filter(|(n, _)| n == "sb-code-live") {
+            let whole = all.iter().any(|(n, b)| n == "sb-code-count" && b.top() <= live.bottom() && b.bottom() >= live.top());
             if !whole {
                 bad.push(format!("{text:?}: the working line {live:?} draws no whole count"));
             }
@@ -433,7 +433,7 @@ fn a_threads_count_stays_whole_at_every_size(cx: &mut TestAppContext) {
         for c in counts {
             if let Some(line) = lines.iter().find(|l| l.top() <= c.top() && l.bottom() >= c.bottom()) {
                 if c.right() > line.right() + px(0.5) {
-                    let branch = all.iter().filter(|(n, _)| n.to_string() == "sb-code-branch").map(|(_, b)| *b).find(|b| b.top() <= c.bottom() && b.bottom() >= c.top());
+                    let branch = all.iter().filter(|(n, _)| n == "sb-code-branch").map(|(_, b)| *b).find(|b| b.top() <= c.bottom() && b.bottom() >= c.top());
                     bad.push(format!("{text:?}: count {c:?} past its line {line:?}; branch {branch:?}"));
                 }
             }

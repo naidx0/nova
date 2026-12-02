@@ -44,12 +44,14 @@ const DOT_OFF: f32 = 0.25;
 /// How far a step slides as it comes in.
 const SLIDE: f32 = 24.;
 
+type SubmitCode = std::rc::Rc<dyn Fn(&str, &mut App) -> Result<(), String>>;
+
 /// The one sign-in waiting for a code pasted back from the browser: the sign-in row's own field takes it and hands it
 /// to `submit`, never into a transcript, a draft or a log.
 struct CodeAsk {
     provider: String,
     url: Option<String>,
-    submit: std::rc::Rc<dyn Fn(&str, &mut App) -> Result<(), String>>,
+    submit: SubmitCode,
 }
 
 #[derive(Default)]
@@ -632,7 +634,7 @@ fn choose_folder(cx: &mut App) {
         let Ok(Ok(Some(paths))) = rx.await else { return };
         let Some(p) = paths.into_iter().next() else { return };
         let p = p.to_string_lossy().into_owned();
-        let _ = cx.update(|cx| change(cx, move |run, _| run.folder = Some(p)));
+        cx.update(|cx| change(cx, move |run, _| run.folder = Some(p)));
     })
     .detach();
 }

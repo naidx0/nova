@@ -8,11 +8,10 @@
 
 use gpui::{div, AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
 use nova_data::seq_shell::accounts::{LimitState, NoNumber};
-use nova_data::seq_usage::ProbeReason;
 use nova_kit::icons::icon;
 use nova_kit::overlays::{self, AnchorSlot, Overlay, Placement, Tooltip};
 use nova_kit::typeface::{label, parted, Role, SEP};
-use nova_kit::units::{sp_2, sp_4, sp_6, sp_8, sp_12};
+use nova_kit::units::{sp_2, sp_4, sp_6, sp_12};
 use nova_kit::{u, ActiveTheme};
 
 use crate::pages::foundations::usage_corner::{self, Entry};

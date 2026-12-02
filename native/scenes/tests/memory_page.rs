@@ -642,7 +642,7 @@ fn the_access_sheet_keeps_its_padding_and_corners_on_a_long_list(cx: &mut TestAp
     let pad = nova_kit::controls::card::FOOT_BOTTOM;
     assert!(f(body.bottom()) <= f(sheet.bottom()) - pad + 0.5, "the list ends {pad} above the sheet's edge: {body:?} in {sheet:?}");
     assert!(f(fade.bottom()) <= f(body.bottom()) + 0.5, "the fade stays over the list, off the sheet's corners: {fade:?}");
-    vcx.simulate_event(gpui::ScrollWheelEvent {
+    vcx.simulate_event(gpui::ScrollEvent {
         position: body.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-400.))),
         ..Default::default()

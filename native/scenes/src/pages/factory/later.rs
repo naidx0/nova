@@ -34,8 +34,11 @@ impl Render for TicketDrag {
     }
 }
 
+/// Draws the card under the pointer while it is dragged.
+pub type DragView = fn(&TicketDrag, gpui::Point<gpui::Pixels>, &mut Window, &mut App) -> gpui::Entity<TicketDrag>;
+
 /// The drag a card or a row starts.
-pub fn drag(id: i64, title: SharedString, from: Option<Column>) -> (TicketDrag, impl Fn(&TicketDrag, gpui::Point<gpui::Pixels>, &mut Window, &mut App) -> gpui::Entity<TicketDrag>) {
+pub fn drag(id: i64, title: SharedString, from: Option<Column>) -> (TicketDrag, DragView) {
     (TicketDrag { id, title, from }, |d: &TicketDrag, _, _: &mut Window, cx: &mut App| {
         DRAGGING.with(|x| x.set(Some((d.id, d.from))));
         cx.new(|_| d.clone())

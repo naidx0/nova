@@ -145,7 +145,7 @@ pub fn open(api: Option<Arc<Api>>, editing: Option<NoteRow>, team: Option<(Strin
         form.borrow().note.update(cx, |f, cx| f.set_text(text, cx));
     }
     OPEN.with(|o| *o.borrow_mut() = Some(form.clone()));
-    let save_: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let save_: nova_kit::controls::Callback = {
         let (api, form) = (api.clone(), form.clone());
         Rc::new(move |w, cx| save(api.clone(), form.clone(), w, cx))
     };

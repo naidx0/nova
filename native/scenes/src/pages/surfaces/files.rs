@@ -1238,45 +1238,6 @@ fn text(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, cx: &mut App) ->
     with_toolbar(Kind::Text.glyph(), file, None, body, cx)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn json_tree_prints_like_the_fixture_file_and_folds() {
-        let ws = super::super::data::DiskWorkspace::fixture();
-        let text = String::from_utf8(ws.read("config/site.json").unwrap()).unwrap();
-        let doc = parse::json(&text).unwrap();
-        let lines: Vec<String> = json_lines(&doc, &Default::default())
-            .iter()
-            .map(|l| format!("{}{}", "  ".repeat(l.indent), l.text))
-            .collect();
-        let file: Vec<&str> = text.lines().collect();
-        assert_eq!(
-            lines, file,
-            "the tree prints the fixture exactly as written"
-        );
-        let folded: std::collections::HashSet<String> =
-            ["/pages".to_string()].into_iter().collect();
-        let f = json_lines(&doc, &folded);
-        assert_eq!(f[1].text, "\"pages\": [ 3 items ],");
-        assert_eq!(f.len(), 5);
-        assert_eq!(f[1].opens.as_deref(), Some("/pages"));
-    }
-
-    /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).
-    #[test]
-    fn picture_decodes_a_jpeg() {
-        let ws = super::super::data::DiskWorkspace::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("fixtures")
-                .join("codecs"),
-        );
-        let (_, w, h) = picture(&ws, "photo.jpg").expect("photo.jpg decodes");
-        assert_eq!((w, h), (4.0, 4.0));
-    }
-}
-
 /// A file with a NUL in its first 8 KB: nothing here can show it as text.
 fn is_binary(ws: &dyn Workspace, file: &str) -> bool {
     use std::io::Read;
@@ -1334,4 +1295,43 @@ fn other(ws: &dyn Workspace, file: &str, cx: &App) -> AnyElement {
                 .child(open),
         );
     with_toolbar(Kind::Text.glyph(), file, None, body, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_tree_prints_like_the_fixture_file_and_folds() {
+        let ws = super::super::data::DiskWorkspace::fixture();
+        let text = String::from_utf8(ws.read("config/site.json").unwrap()).unwrap();
+        let doc = parse::json(&text).unwrap();
+        let lines: Vec<String> = json_lines(&doc, &Default::default())
+            .iter()
+            .map(|l| format!("{}{}", "  ".repeat(l.indent), l.text))
+            .collect();
+        let file: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines, file,
+            "the tree prints the fixture exactly as written"
+        );
+        let folded: std::collections::HashSet<String> =
+            ["/pages".to_string()].into_iter().collect();
+        let f = json_lines(&doc, &folded);
+        assert_eq!(f[1].text, "\"pages\": [ 3 items ],");
+        assert_eq!(f.len(), 5);
+        assert_eq!(f[1].opens.as_deref(), Some("/pages"));
+    }
+
+    /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).
+    #[test]
+    fn picture_decodes_a_jpeg() {
+        let ws = super::super::data::DiskWorkspace::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("fixtures")
+                .join("codecs"),
+        );
+        let (_, w, h) = picture(&ws, "photo.jpg").expect("photo.jpg decodes");
+        assert_eq!((w, h), (4.0, 4.0));
+    }
 }

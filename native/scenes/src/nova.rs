@@ -240,7 +240,7 @@ impl Swipe {
     fn feed(&self, dx: f32, dy: f32, phase: gpui::TouchPhase) -> Option<isize> {
         use gpui::TouchPhase::*;
         if matches!(phase, Started | Ended | Cancelled) {
-            (self.dx.set(0.), self.dy.set(0.), self.done.set(false));
+            self.dx.set(0.); self.dy.set(0.); self.done.set(false);
             if phase != Started {
                 return None;
             }
@@ -1061,8 +1061,8 @@ impl Nova {
                     if ev.topic == "settings://changed" && pages::settings::state::take_local_sidebar_echo(cx) {
                         return;
                     }
-                    if crate::real::moves_sidebar_on(&ev.topic, &ev.payload) {
-                        if !this.sidebar_dirty {
+                    if crate::real::moves_sidebar_on(&ev.topic, &ev.payload)
+                        && !this.sidebar_dirty {
                             this.sidebar_dirty = true;
                             let weak = cx.entity().downgrade();
                             cx.defer(move |cx| {
@@ -1081,7 +1081,6 @@ impl Nova {
                                 .ok();
                             });
                         }
-                    }
                 }))
             }
         };
@@ -1445,7 +1444,7 @@ impl Render for Nova {
             })
             // A clear two-finger sideways swipe steps the history once per gesture; a region that scrolls sideways has
             // taken the event before it gets here.
-            .on_scroll_wheel(move |ev, window, cx| {
+            .on_scroll(move |ev, window, cx| {
                 let gpui::ScrollDelta::Pixels(d) = ev.delta else { return };
                 if ev.modifiers.modified() {
                     return;

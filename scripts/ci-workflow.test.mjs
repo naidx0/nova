@@ -242,6 +242,13 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     assert.ok(name, `LINUX_SKIP names a test exactly: ${term}`);
     assert.match(ciText, new RegExp(`#\\s+${name}: \\S`), `${name}: its reason is written beside it`);
   }
+  // The native workspace's clippy runs in the Linux job, on its build, denying every warning; a red test run still lints.
+  const linuxSteps = job("linux").steps;
+  const nativeClippy = linuxSteps.findIndex((s) => /cargo clippy --locked --manifest-path native\/Cargo\.toml --workspace --all-targets -- -D warnings/.test(s.run ?? ""));
+  const linuxBuild = linuxSteps.findIndex((s) => /--no-run/.test(s.run ?? ""));
+  assert.ok(linuxBuild >= 0 && nativeClippy > linuxBuild, "linux: the native workspace's clippy, after its build");
+  assert.match(String(linuxSteps[nativeClippy].if ?? ""), /!cancelled\(\) && steps\.build\.outcome == 'success'/, "linux: clippy runs after a red test run too");
+  assert.ok(linuxSteps.some((s) => /dtolnay\/rust-toolchain@/.test(s.uses ?? "") && /clippy/.test(s.with?.components ?? "")), "linux: the toolchain has clippy");
   // A Linux home has its desktop folders, as on a desk: a chat with no folder picked works in Documents.
   assert.match(run("linux"), /xdg-user-dirs-update\n\s*test -d "\$\(xdg-user-dir DOCUMENTS\)"/);
   // Every job stops at 15 minutes instead of dragging; no debuginfo (most of the link time and of the cache); a run that fails still leaves its
@@ -331,7 +338,7 @@ test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its j
   for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
     const text = doc(f);
     assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
-    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "native/tools/bundle_macos_test.py"]) {
+    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings", "native/tools/bundle_macos_test.py"]) {
       assert.ok(ci.includes(cmd), `ci.yml runs ${cmd}`);
       assert.ok(text.includes(cmd), `${f} gives the local command ${cmd}`);
     }

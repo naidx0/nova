@@ -130,7 +130,7 @@ pub fn start(view: &Entity<ThreadView>, cx: &mut App) {
     let view = view.downgrade();
     cx.spawn(async move |cx| {
         let r = job.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.message));
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let Some(view) = view.upgrade() else { return };
             match r {
                 Ok(p) => {
@@ -163,14 +163,13 @@ pub fn create(view: &Entity<ThreadView>, cx: &mut App) {
         _ => {
             // The sample: the tickets join the sample board's queue.
             let s = cx.default_global::<super::FactoryState>();
-            let mut next = s.tickets.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+            let first = s.tickets.iter().map(|t| t.id).max().unwrap_or(0) + 1;
             let mut out = Vec::new();
-            for (p, r) in picked.into_iter().zip(rows.iter()) {
+            for (next, (p, r)) in (first..).zip(picked.into_iter().zip(rows.iter())) {
                 let mut t = super::data::Fixtures.tickets()[0].clone();
                 (t.id, t.title, t.worker, t.status) = (next, p.title.clone().into(), r.shown.clone(), Status::Queued);
                 out.push((next, t.title.clone()));
                 s.tickets.push(t);
-                next += 1;
             }
             out
         }
@@ -567,7 +566,7 @@ mod tests {
     #[gpui::test]
     fn the_card_title_names_the_count_and_the_channel(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
-        let rows = cx.update(|cx| super::sample(cx));
+        let rows = cx.update(super::sample);
         let one = vec![rows[0].clone()];
         assert_eq!(super::card_title(&State::Rows(rows), "site-launch"), "Create 3 tickets in #site-launch");
         assert_eq!(super::card_title(&State::Rows(one), "#launch-film"), "Create 1 ticket in #launch-film");

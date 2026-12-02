@@ -2261,6 +2261,7 @@ impl Real {
         (name.into(), icon)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn thread_model(&self, key: &str, id: i64, kind: Kind, name: String, pilot: Option<(Mark, MarkState, SharedString)>, teammate: Option<String>, th: Option<nova_data::sequence_core::store::Thread>) -> ThreadModel {
         let api = &self.0;
         let th = th.or_else(|| ui_read(api, |s| s.thread(id).ok().flatten()));
@@ -2323,7 +2324,7 @@ impl Real {
             _ => (label, icon),
         };
         // Only a channel's name takes "#": a chat or coding thread is not one.
-        let channel = kind == Kind::Channel && th.as_ref().map_or(true, |t| crate::real::room_kind(t) == nova_shell::Kind::Channel);
+        let channel = kind == Kind::Channel && th.as_ref().is_none_or(|t| crate::real::room_kind(t) == nova_shell::Kind::Channel);
         let placeholder = room_placeholder(channel, &name, members.as_ref());
         ThreadModel {
             key: key.to_string().into(),
@@ -2782,7 +2783,7 @@ mod tests {
             // Contract change (the layered picker): the levels wait behind the bar's access button, which
             // names the lit one.
             let on = cx.debug_bounds(Box::leak(format!("model-menu-access:{word}").into_boxed_str())).is_some();
-            cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+            cx.update(nova_kit::overlays::close);
             draw(cx);
             on
         };
@@ -3829,7 +3830,7 @@ mod tests {
         view.update(cx, |v, cx| v.composer.update(cx, |c, cx| c.set_text("Au", cx)));
         assert_eq!(says(cx), ("Name the release".to_string(), false));
         view.update(cx, |v, cx| v.composer.update(cx, |c, cx| c.set_text("", cx)));
-        assert_eq!(says(cx).1, true);
+        assert!(says(cx).1);
         view.update(cx, |v, cx| v.send_answer(name, cx));
         assert_eq!(api.store.lock().unwrap().form_answers_of(t, ask).unwrap(), None, "no words typed: nothing stored");
         view.update(cx, |v, cx| v.on_composer(&ComposerEvent::Send { text: " Aurora ".into(), attachments: vec![] }, cx));

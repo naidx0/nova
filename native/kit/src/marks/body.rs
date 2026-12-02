@@ -585,11 +585,6 @@ const CUT_LEAN: f32 = -((-0.29552) - 0.95534 * 0.19867) * FRAC_1_SQRT_2 / ((0.95
 /// The clipboard's tan on a light ground: the cast's 0xe4d5b0 darkened to read at 3:1 on white.
 pub const CLIPBOARD_ON_LIGHT: u32 = 0xa3824a;
 
-/// Whether `id` is a body of the Good Company cast ([`CAST`]): these draw in their own colour.
-pub(crate) fn is_brand(id: &str) -> bool {
-    CAST.iter().any(|(k, _)| *k == id)
-}
-
 /// The hue a body draws in. A chosen (non-neutral) `ink` tints any body, including the Good Company cast (BRAND 3 & 7:
 /// shape is the identity; colour is a choice). A neutral `ink` falls back to the cast's default from `pilots.json`
 /// (paper in graphite on light, tan clipboard deeper on light, ink in paper on dark so none sinks), or a palette hue
@@ -1470,4 +1465,10 @@ pub fn import(json: &str) -> Result<(Body, String), String> {
         let first = e.into_iter().next().unwrap_or_else(|| "the definition was refused".into());
         first.lines().next().unwrap_or_default().chars().take(160).collect()
     })
+}
+
+/// Whether `id` is a body of the Good Company cast ([`CAST`]): these draw in their own colour.
+#[cfg(test)]
+pub(crate) fn is_brand(id: &str) -> bool {
+    CAST.iter().any(|(k, _)| *k == id)
 }

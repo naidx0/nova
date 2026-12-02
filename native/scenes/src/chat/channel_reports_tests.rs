@@ -11,7 +11,7 @@ use nova_kit::icons::Mark;
 use nova_shell::Route;
 use std::sync::{Arc, Mutex};
 
-use super::data::{self, ChatSource, Item, Span, Who};
+use super::data::{self, Item, Span, Who};
 use super::view::ThreadView;
 use crate::real::thread_key;
 

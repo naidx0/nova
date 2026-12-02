@@ -1852,26 +1852,24 @@ const PEEK_WELL_H: f32 = 150.;
 pub const PEEK_LINES: usize = 6;
 
 /// The folder a chip's doc is read from: the thread's on the person's data, the sample's (None) on sample data;
-/// no preview at all (Err) on empty data or before the thread is stored.
-pub fn doc_folder(model: &ThreadModel, cx: &App) -> Result<Option<std::path::PathBuf>, ()> {
+/// no preview at all (None) on empty data or before the thread is stored.
+pub fn doc_folder(model: &ThreadModel, cx: &App) -> Option<Option<std::path::PathBuf>> {
     match nova_data::source(cx) {
-        nova_data::Source::Sample => Ok(None),
-        nova_data::Source::Empty => Err(()),
+        nova_data::Source::Sample => Some(None),
+        nova_data::Source::Empty => None,
         nova_data::Source::Real(api) => {
-            let id = model.real.as_ref().and_then(|r| r.thread_id).ok_or(())?;
+            let id = model.real.as_ref().and_then(|r| r.thread_id)?;
             let t = api
                 .store
                 .lock()
                 .ok()
-                .and_then(|s| s.thread(id).ok().flatten())
-                .ok_or(())?;
+                .and_then(|s| s.thread(id).ok().flatten())?;
             t.worktree
                 .map(|w| w.path)
                 .filter(|p| !p.is_empty())
                 .or(t.project)
                 .filter(|p| !p.is_empty())
                 .map(|p| Some(std::path::PathBuf::from(p)))
-                .ok_or(())
         }
     }
 }
@@ -3653,13 +3651,19 @@ fn line_said(s: &Step) -> SharedString {
     line.unwrap_or_default().to_string().into()
 }
 
+/// What a press on a track does.
+pub type TrackDo = Rc<dyn Fn(TrackAct, &mut Window, &mut App)>;
+
+/// Whether a track's part is open.
+pub type TrackIs = Rc<dyn Fn(TrackOpen, &App) -> bool>;
+
 /// What a run's track asks of whoever draws it: which of its folds, groups and commands stand open, and what a press
 /// does. A thread's view answers from its own state ([`Track::of`]); any other surface (a people chat's agent reply)
 /// answers from its own, so the same track draws everywhere without a thread's view behind it.
 #[derive(Clone)]
 pub struct Track {
-    pub is: Rc<dyn Fn(TrackOpen, &App) -> bool>,
-    pub act: Rc<dyn Fn(TrackAct, &mut Window, &mut App)>,
+    pub is: TrackIs,
+    pub act: TrackDo,
 }
 
 /// An open state a track asks about: a fold or group opened, a running group shut by hand, a command shown whole.
@@ -3775,7 +3779,7 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
                     super::data::Drove::Computer => "monitor",
                     super::data::Drove::Browser => super::shots::BROWSER_GLYPH,
                 };
-                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), Some(r).filter(|_| open))
+                (fold_row(ix, r.start, "fold", glyph, words, &steps[r.clone()], open, track, window, cx), open.then_some(r))
             }
             // As T3 Code draws it: a coding run's tool steps in a row are one group row, "Ran 2
             // commands", closed until pressed; the group the run works in now stands open, so its command shows going.
@@ -3783,7 +3787,7 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
                 let going = r.clone().any(|k| steps[k].running);
                 let open = (track.is)(TrackOpen::Fold(ix, r.start), cx) || (going && !(track.is)(TrackOpen::Shut(ix, r.start), cx));
                 let group = &steps[r.clone()];
-                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), Some(r).filter(|_| open))
+                (fold_row(ix, r.start, "group", group_glyph(group), group_words(group), group, open, track, window, cx), open.then_some(r))
             }
         };
         let Some(r) = r else {
@@ -4588,6 +4592,7 @@ pub fn joined(d: Div, mine: bool, head: bool) -> Div {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn peer_bubble(
     name: &SharedString,
     initials: &SharedString,
@@ -4950,7 +4955,7 @@ fn shown_card(
     let action = shown_action(ix, data, view).map(|b| div().mt(u(sp_4)).child(b));
     let card = div()
         .id(gpui::ElementId::Name(format!("shown-card-{ix}").into()))
-        .debug_selector(move || format!("shown-card-{ix}").into())
+        .debug_selector(move || format!("shown-card-{ix}"))
         .w_full()
         .max_w(u(SHOWN_W))
         .ml(u(card_x(dm)));
@@ -5255,7 +5260,7 @@ fn setting_card(
 
     let mut card = div()
         .id(gpui::ElementId::Name(format!("setting-card-{ix}").into()))
-        .debug_selector(move || format!("setting-card-{ix}").into())
+        .debug_selector(move || format!("setting-card-{ix}"))
         .w_full()
         .max_w(u(SHOWN_W))
         .ml(u(card_x(dm)))
@@ -5480,7 +5485,7 @@ fn connect_card(connector: &SharedString, name: &SharedString, dm: bool, cx: &Ap
     };
     div()
         .id(eid("card"))
-        .debug_selector(move || format!("connect-card-{connector}").into())
+        .debug_selector(move || format!("connect-card-{connector}"))
         .w_full()
         .max_w(u(POPUP_CARD_W))
         .ml(u(card_x(dm)))
@@ -5501,7 +5506,7 @@ fn connect_card(connector: &SharedString, name: &SharedString, dm: bool, cx: &Ap
                     Some(label(detail, Role::META, t.text3)),
                 )),
         )
-        .child(div().flex_none().debug_selector(move || format!("connect-action-{connector}").into()).child(go))
+        .child(div().flex_none().debug_selector(move || format!("connect-action-{connector}")).child(go))
         .into_any_element()
 }
 
@@ -5519,7 +5524,7 @@ fn connect_why(step: Option<&nova_data::seq_shell::providers::Connect>) -> Optio
     }
 }
 
-/// The sign-in step a card is on, by connector id; Connected clears it and Failed holds the reason for the next try.
+// The sign-in step a card is on, by connector id; Connected clears it and Failed holds the reason for the next try.
 thread_local! {
     static CONNECT_STEP: std::cell::RefCell<std::collections::HashMap<String, Option<nova_data::seq_shell::providers::Connect>>> = Default::default();
 }
@@ -5588,7 +5593,7 @@ pub(crate) fn connect_sign_in(connector: String, window: &mut Window, cx: &mut A
                 step,
                 nova_data::seq_shell::providers::Connect::Connected { .. }
             );
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 CONNECT_STEP.with(|m| {
                     let mut m = m.borrow_mut();
                     if done {
@@ -6134,7 +6139,7 @@ pub fn trace(rows: &[Item]) -> Trace {
         said: vec![],
         made: vec![],
     };
-    let mut met = |m: Mark, tr: &mut Trace| {
+    let met = |m: Mark, tr: &mut Trace| {
         if !tr.marks.contains(&m) {
             tr.marks.push(m);
         }
@@ -6659,10 +6664,6 @@ fn handoff(
         .into_any_element()
 }
 
-/// A session's line in the thread (J3): a hairline card, `who`'s mark, the title, the state's word (no dot: Good
-/// Company BRAND.md 2), "3 files", a chevron. The whole line opens the session.
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)] // one positional arg per part of the line
 /// The quiet Pilot-to-Pilot line's height and its faces: as a session line's.
 pub const RELAY_H: f32 = SESSION_LINE_H;
 pub const RELAY_FACE: f32 = SESSION_LINE_MARK;
@@ -6756,6 +6757,9 @@ fn relay(out: bool, pilots: &[(Mark, Option<i64>)], ui: &ItemUi, view: &Entity<T
         .into_any_element()
 }
 
+/// A session's line in the thread (J3): a hairline card, `who`'s mark, the title, the state's word (no dot: Good
+/// Company BRAND.md 2), "3 files", a chevron. The whole line opens the session.
+#[allow(clippy::too_many_arguments)] // one positional arg per part of the line
 fn session_line(
     who: Mark,
     title: &SharedString,
@@ -7091,6 +7095,7 @@ fn spans_text(body: &[Span]) -> String {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bubble(
     text: &SharedString,
     spans: &[Span],
@@ -7599,7 +7604,7 @@ fn action_pills(
     card: gpui::Stateful<Div>,
     ui: &ItemUi,
     view: &Entity<ThreadView>,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = cx.theme().clone();
@@ -8011,6 +8016,7 @@ pub(crate) fn card_waits(items: &[Item]) -> bool {
     items.iter().any(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if q.picked.is_none()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn thinking(
     m: Mark,
     state: nova_kit::MarkState,

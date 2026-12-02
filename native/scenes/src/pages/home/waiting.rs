@@ -592,6 +592,9 @@ struct Swipe {
     held: Option<(usize, usize)>,
 }
 
+/// A frame's pose of the card on top, the poses of the cards still leaving, and the place and count to show.
+type Poses = (Place, Vec<(WaitItem, Place)>, Option<(usize, usize)>);
+
 impl Swipe {
     fn new() -> Self {
         Self { out: Vec::new(), rise: None, held: None }
@@ -616,7 +619,7 @@ impl Swipe {
 
     /// This frame's pose of the card on top, the poses of the cards still leaving (first decided first), and the place
     /// and count to show while they move; what has finished is let go.
-    fn frame(&mut self) -> (Place, Vec<(WaitItem, Place)>, Option<(usize, usize)>) {
+    fn frame(&mut self) -> Poses {
         self.out.retain(|l| l.go.active());
         if self.rise.is_some_and(|r| !r.active()) {
             self.rise = None;
@@ -729,7 +732,7 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
         .items_center()
         .gap(u(sp_4))
         .child(label(PILOTS_DECIDE, Role::META, meta_ink(&t)))
-        .child(div().debug_selector(|| "home-autonomy".into()).child(nova_kit::controls::Toggle::new("home-autonomy", autonomy).on_change(|on, w, cx| super::set_autonomy(on, w, cx))));
+        .child(div().debug_selector(|| "home-autonomy".into()).child(nova_kit::controls::Toggle::new("home-autonomy", autonomy).on_change(super::set_autonomy)));
     let right = div().flex().items_center().gap(u(sp_5)).child(switch).child(page).into_any_element();
     let focus = window.use_keyed_state("home-deck-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let keys = {
@@ -1672,7 +1675,7 @@ mod scales {
         frames(vcx);
         at(1_400);
         frames(vcx);
-        vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+        vcx.update(nova_kit::overlays::close);
         frames(vcx);
         at(1_500);
         frames(vcx);

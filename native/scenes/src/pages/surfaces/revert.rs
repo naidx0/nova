@@ -90,7 +90,7 @@ pub fn confirm(st: &Entity<PaneState>, path: SharedString, cx: &mut App) {
                 Ok(()) => toast(Toast::new(ToastKind::Done, DONE), cx),
                 Err(e) => toast(Toast::error(e), cx),
             }
-            st.update(cx, |s, cx| super::real::refresh(s, cx));
+            st.update(cx, super::real::refresh);
             cx.refresh_windows();
         });
     })

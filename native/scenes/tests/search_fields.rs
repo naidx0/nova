@@ -10,7 +10,7 @@ use nova_shell::{Chrome, Route};
 fn open(cx: &mut TestAppContext, page: &'static str) -> (gpui::Entity<Nova>, VisualTestContext) {
     cx.update(nova_kit::theme::init);
     let (view, vcx) = cx.add_window_view(move |_, _| Nova::new(Route::SettingsPage(page.into()), Chrome::Mac));
-    let mut vcx = vcx.clone();
+    let vcx = vcx.clone();
     vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
     vcx.run_until_parked();
     (view, vcx)

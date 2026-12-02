@@ -1100,7 +1100,7 @@ mod hire_words_tests {
         use super::super::ui::{CARD_GAP, LIST_PAD, LIST_ROW, LIST_TITLE_X};
         use nova_kit::controls::{item::ITEM_PAD, ITEM_H, ITEM_TEXT_X, LEAD};
         assert_eq!((LIST_ROW, super::super::developer::AGENT_ROW), (ITEM_H, ITEM_H), "one row height");
-        assert!(LIST_PAD == ITEM_PAD && LIST_TITLE_X == ITEM_TEXT_X && LEAD == 24., "a 24 px face in the lead column, then the name");
+        const { assert!(LIST_PAD == ITEM_PAD && LIST_TITLE_X == ITEM_TEXT_X && LEAD == 24., "a 24 px face in the lead column, then the name") };
         assert_eq!(CARD_GAP, super::super::ui::SECTION_GAP, "sections are the Agents page's gap apart");
         assert_eq!(CARD_GAP, 32., "the section gap (reason-ref/09-settings, was 40)");
         let src = include_str!("pilots.rs");

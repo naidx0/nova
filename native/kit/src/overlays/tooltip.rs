@@ -21,7 +21,7 @@ use gpui::{
 use crate::motion;
 use crate::motion::present::{self, Appear};
 use crate::theme::{ActiveTheme, Theme};
-use crate::typeface::{label, Role};
+use crate::typeface::Role;
 use crate::units::{radius, u};
 
 /// The chip's text role.

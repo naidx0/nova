@@ -29,7 +29,7 @@ fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
     cx
 }
 
-fn b<'a>(cx: &mut VisualTestContext, s: &'static str) -> gpui::Bounds<gpui::Pixels> {
+fn b(cx: &mut VisualTestContext, s: &'static str) -> gpui::Bounds<gpui::Pixels> {
     cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
 }
 
@@ -222,7 +222,9 @@ fn the_scan_flags_every_role_pair_and_only_rows() {
     for (found, src) in [
         ((1, 0), "div().child(label(a, Role::BODY, c)).child(label(b, Role::SECONDARY, c))"),
         ((1, 0), "rows.child(clipped(label(a, Role::NAME, c), 9.)).flex_col().when(on || off, |d| d.child(label(b, Role::BODY, c)))"),
-        ((0, 1), "div().child(line(TEXT_X, 9., 18.).child(label(a, ROW, c))).child(line(TEXT_X, 24., 16.).child(match h { Some(h) => label(h, Role::META, c), None => meta(b, cx) }))"),
+        // Contract change: this case named Home's `line` helper, deleted as dead code; `at` (surfaces/widgets.rs) is the
+        // same kind of helper, a box pinned at its first argument, so the case reads the same shape.
+        ((0, 1), "div().child(at(TEXT_X, 0.).child(label(a, ROW, c))).child(at(TEXT_X, 16.).child(match h { Some(h) => label(h, Role::META, c), None => meta(b, cx) }))"),
         ((0, 0), "div().flex_col().child(card::title_detail(label(a, Role::BODY, c), Some(meta(b, cx))))"),
         ((0, 0), "div().flex_col().child(icon(g)).child(label(a, Role::BODY, c)).child(Button::secondary(i, t))"),
         ((0, 0), "div().flex_col().child(label(a, Role::META, c)).child(label(v, VALUE, c)).child(label(n, Role::META, c))"),

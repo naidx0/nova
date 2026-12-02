@@ -982,7 +982,7 @@ mod tests {
                 vcx.run_until_parked();
                 vcx.update(|window, cx| window.draw(cx).clear(cx));
             }
-            vcx.update(|window, cx| super::widen_pane(window, cx));
+            vcx.update(super::widen_pane);
             for _ in 0..3 {
                 vcx.run_until_parked();
                 vcx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1030,7 +1030,7 @@ mod tests {
         // Contract change (the pane usually takes up about 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
-        vcx.update(|window, cx| super::widen_pane(window, cx));
+        vcx.update(super::widen_pane);
         for _ in 0..3 {
             vcx.run_until_parked();
             vcx.update(|window, cx| window.draw(cx).clear(cx));

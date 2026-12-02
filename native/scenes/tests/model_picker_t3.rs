@@ -387,7 +387,7 @@ fn a_menu_opened_with_the_threads_level_checks_that_level(cx: &mut TestAppContex
     let (_, cx, _) = open("", cx);
     let saved = levels.iter().find(|l| drawn(cx, &format!("model-menu-level-{}:on", l.label))).expect("one level is checked").clone();
     let other = levels.iter().find(|l| l.id != saved.id).expect("a second level").clone();
-    cx.update(|w, cx| overlays::close_all(w, cx));
+    cx.update(overlays::close_all);
     frames(cx);
     let on_pick: OnPick = std::rc::Rc::new(|_, _, _, _, _, _| {});
     cx.update(|w, cx| {
@@ -805,7 +805,7 @@ fn a_description_is_the_models_own_or_nothing(cx: &mut TestAppContext) {
     scroll_to(cx, "model-menu-row-Haiku 4.5");
     point(cx, "model-menu-row-Haiku 4.5");
     assert!(drawn(cx, &format!("model-menu-desc:{}", desc("claude-haiku-4-5"))), "Haiku 4.5's own line");
-    cx.update(|w, cx| overlays::close_all(w, cx));
+    cx.update(overlays::close_all);
     frames(cx);
     // A model the person added by hand: the CLI says nothing about it.
     settings::set("models.custom", "codex\tmy-tuned-model\tMy Tuned");

@@ -505,50 +505,51 @@ pub fn sample() -> &'static dyn FactorySource {
 impl FactorySource for Fixtures {
     fn tickets(&self) -> Vec<Ticket> {
         use CheckState::*;
-        let mut v = Vec::new();
-        v.push(ticket(101, "Cookie banner", Mark::Shipper, "GPT-6 Luna", Status::Queued));
-        v.push(Ticket {
-            prompt: "Add a signup form to the homepage so visitors can join the waitlist without leaving the page.".into(),
-            spec: "The homepage hero gets an email field and a Join button. Entries save to the waitlist and get a confirmation email. A repeat email shows a short note instead of an error.".into(),
-            spec_by: Who::Pilot(Mark::Lead),
-            added_by: Who::me(),
-            asked_by: Some(Who::me().name()),
-            planned_by: Some(Who::Pilot(Mark::Lead).name()),
-            checks: checks([Passed, Running, Waiting]),
-            run: Some(signup_run()),
-            files: 3,
-            ..ticket(SIGNUP_FORM, "Signup form", Mark::Lead, "Composer 2", Status::Building)
-        });
-        v.push(Ticket {
-            prompt: "Count visits to the launch page and show them on the dashboard.".into(),
-            spec: "The launch page records one visit per session. The dashboard shows visits per day for the last 30 days.".into(),
-            checks: checks([Running, Waiting, Waiting]),
-            conversation: vec![
-                Msg { who: Who::me(), at: clock(13, 2), text: "Put the date range in the chart title.".into() },
-                Msg { who: Who::Pilot(Mark::Shipper), at: clock(13, 3), text: "Done. It reads Visits, Oct 6 to Nov 5.".into() },
-            ],
-            ..ticket(103, "Launch page visits", Mark::Shipper, "Sonnet 5.5", Status::Building)
-        });
-        v.push(Ticket {
-            prompt: "Add a light and dark switch to the site header.".into(),
-            spec: "A two-way switch in the header. The choice is saved and follows the system until it is changed.".into(),
-            checks: checks([Passed, Failed, Passed]),
-            output: Some(Output {
-                check: "Lint clean".into(),
-                lines: ["src/header/ThemeToggle.tsx", "  12:3  error  'stored' is assigned but never used", "", "1 problem"].map(SharedString::from).to_vec(),
-            }),
-            files: 2,
-            ..ticket(104, "Dark mode toggle", Mark::Scout, "Grok 4", Status::Checking)
-        });
-        v.push(Ticket {
-            prompt: "Compress the blog images so pages load faster.".into(),
-            spec: "Images are resized and converted to WebP at build time. Pages keep the original as a fallback.".into(),
-            checks: checks([Passed, Passed, Passed]),
-            files: 4,
-            ..ticket(105, "Image compression", Mark::Shipper, "GPT-6 Luna", Status::NeedsPerson)
-        });
-        v.push(Ticket { checks: checks([Passed; 3]), files: 1, ..ticket(106, "Footer links", Mark::Lead, "Composer 2", Status::Done) });
-        v.push(Ticket { checks: checks([Passed; 3]), files: 1, ..ticket(107, "Launch banner copy", Mark::Scout, "Sonnet 5.5", Status::Done) });
+        let mut v = vec![
+            ticket(101, "Cookie banner", Mark::Shipper, "GPT-6 Luna", Status::Queued),
+            Ticket {
+                prompt: "Add a signup form to the homepage so visitors can join the waitlist without leaving the page.".into(),
+                spec: "The homepage hero gets an email field and a Join button. Entries save to the waitlist and get a confirmation email. A repeat email shows a short note instead of an error.".into(),
+                spec_by: Who::Pilot(Mark::Lead),
+                added_by: Who::me(),
+                asked_by: Some(Who::me().name()),
+                planned_by: Some(Who::Pilot(Mark::Lead).name()),
+                checks: checks([Passed, Running, Waiting]),
+                run: Some(signup_run()),
+                files: 3,
+                ..ticket(SIGNUP_FORM, "Signup form", Mark::Lead, "Composer 2", Status::Building)
+            },
+            Ticket {
+                prompt: "Count visits to the launch page and show them on the dashboard.".into(),
+                spec: "The launch page records one visit per session. The dashboard shows visits per day for the last 30 days.".into(),
+                checks: checks([Running, Waiting, Waiting]),
+                conversation: vec![
+                    Msg { who: Who::me(), at: clock(13, 2), text: "Put the date range in the chart title.".into() },
+                    Msg { who: Who::Pilot(Mark::Shipper), at: clock(13, 3), text: "Done. It reads Visits, Oct 6 to Nov 5.".into() },
+                ],
+                ..ticket(103, "Launch page visits", Mark::Shipper, "Sonnet 5.5", Status::Building)
+            },
+            Ticket {
+                prompt: "Add a light and dark switch to the site header.".into(),
+                spec: "A two-way switch in the header. The choice is saved and follows the system until it is changed.".into(),
+                checks: checks([Passed, Failed, Passed]),
+                output: Some(Output {
+                    check: "Lint clean".into(),
+                    lines: ["src/header/ThemeToggle.tsx", "  12:3  error  'stored' is assigned but never used", "", "1 problem"].map(SharedString::from).to_vec(),
+                }),
+                files: 2,
+                ..ticket(104, "Dark mode toggle", Mark::Scout, "Grok 4", Status::Checking)
+            },
+            Ticket {
+                prompt: "Compress the blog images so pages load faster.".into(),
+                spec: "Images are resized and converted to WebP at build time. Pages keep the original as a fallback.".into(),
+                checks: checks([Passed, Passed, Passed]),
+                files: 4,
+                ..ticket(105, "Image compression", Mark::Shipper, "GPT-6 Luna", Status::NeedsPerson)
+            },
+            Ticket { checks: checks([Passed; 3]), files: 1, ..ticket(106, "Footer links", Mark::Lead, "Composer 2", Status::Done) },
+            Ticket { checks: checks([Passed; 3]), files: 1, ..ticket(107, "Launch banner copy", Mark::Scout, "Sonnet 5.5", Status::Done) },
+        ];
         // Minutes in their column at the frozen clock: a fresh queue, a run 12 minutes in, one stuck for three hours.
         for (id, m) in [(101, 4), (102, 12), (103, 180), (104, 8), (105, 2 * 1440), (106, 60), (107, 300)] {
             if let Some(t) = v.iter_mut().find(|t| t.id == id) {

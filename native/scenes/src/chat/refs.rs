@@ -560,7 +560,6 @@ pub fn run_text(text: &str) -> String {
     }
     kept
 }
-/// Whether a message carries inline references (it draws as words and chips, not Markdown).
 
 /// Whether a body is one plain paragraph that names someone: it draws through `flow`, so each mention is its chip
 /// (a body with Markdown keeps the document renderer).
@@ -612,6 +611,7 @@ pub fn source(spans: &[Span]) -> String {
     spans.iter().map(|s| match s { Span::Text(x) => x.to_string(), Span::Mention { name, .. } => format!("@{name}") }).collect()
 }
 
+/// Whether a message carries inline references (it draws as words and chips, not Markdown).
 pub fn has_refs(spans: &[Span]) -> bool {
     spans.iter().any(|s| matches!(s, Span::Text(t) if line_pieces(&attached(t).0).iter().any(|p| matches!(p, LinePiece::Ref { .. }))))
 }
@@ -1075,7 +1075,7 @@ mod tests {
         assert_eq!(group_slots(4, false), (4, 0));
         assert_eq!(group_slots(6, false), (3, 3));
         assert_eq!(group_slots(6, true), (6, 0));
-        assert!(GROUP_AT == 2);
+        const { assert!(GROUP_AT == 2) };
     }
 
     /// Good Company BRAND.md 16: a mention is never plain @text. A body with Markdown splits at blank lines, the

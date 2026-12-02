@@ -6,8 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    canvas, Bounds, Corners, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use nova_kit::controls::{card, fade_listener, hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, Toggle};
 use nova_kit::overlays::{self, AnchorSlot};
@@ -244,52 +243,10 @@ pub fn subtitle(e: impl IntoElement) -> Div {
     gap(8., e).debug_selector(|| "settings-subtitle".into())
 }
 
-/// The radii of a row's fill on its card (#956): the kit's, shared by every card.
-pub use nova_kit::controls::fill_corners;
 
 /// A section head's height: the 28 px control row when it carries a right slot, else the 15/600 line in a 20 box.
 pub const SECTION_HEAD_H: f32 = 20.0;
 pub const SECTION_HEAD_H_CONTROLS: f32 = 32.0;
-
-/// A settings section: its 15/600 head (glyph, title, right slot) outside the card, [`SECTION_HEAD_GAP`] above it
-/// (grok-ref 7a). It returns the section's Div, so children (the rows) follow the head and land on the card, which is
-/// drawn under them from the head's foot down; a debug selector or handler on it names the whole section.
-pub fn section(title: impl Into<SharedString>, glyph: Option<&'static str>, right: Option<AnyElement>, cx: &App) -> Div {
-    let t = cx.theme();
-    // reason-ref/09-settings: a section label carries no glyph; the argument stays for callers and draws nothing.
-    let _ = glyph;
-    let title: SharedString = title.into();
-    let (head_sel, card_sel) = (format!("section-head-{title}"), format!("section-card-{title}"));
-    let head_h = if right.is_some() { SECTION_HEAD_H_CONTROLS } else { SECTION_HEAD_H };
-    let head = div()
-        .debug_selector(move || head_sel)
-        .flex_none()
-        .h(u(head_h))
-        .mb(u(SECTION_HEAD_GAP))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(u(12.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .min_w_0()
-                .child(label(title, SECTION_TITLE, t.text3).debug_selector(|| "card-head-title".into())),
-        )
-        .children(right);
-    let surface = card(cx)
-        .debug_selector(move || card_sel)
-        .absolute()
-        .top(u(head_h + SECTION_HEAD_GAP))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .border_color(section_border(t));
-    // The surface is a kit card, which marks itself for the rows' washes.
-    div().relative().flex().flex_col().child(surface).child(head)
-}
 
 /// A list that grows (a workspace's projects, its connected tools) is more like a table
 /// view, without super soft borders, and its add can be just text with a plus. The rows
@@ -485,7 +442,7 @@ pub struct Row {
     /// The caller's element in the title's place (a name being edited) ([`Row::title_el`]).
     title_el: Option<AnyElement>,
     /// A press on the title alone, and its handle ([`Row::on_title_click`]).
-    title_click: Option<(String, Rc<dyn Fn(&mut Window, &mut App)>)>,
+    title_click: Option<(String, nova_kit::controls::Callback)>,
     title_x: f32,
     title_role: Role,
     title_color: Option<Hsla>,
@@ -845,11 +802,6 @@ pub fn line(id: impl Into<ElementId>, title: impl Into<SharedString>, control: i
     row(id, title).right(control).last(last)
 }
 
-/// A settings row on an [`open_section`]: [`line`] laid flush on the page with a hairline under it.
-pub fn open_line(id: impl Into<ElementId>, title: impl Into<SharedString>, control: impl IntoElement) -> Row {
-    row(id, title).right(control).flush()
-}
-
 /// The source a workspace's setting comes from, only when it is not Main: "Overrides Main" as quiet
 /// meta text with a Reset link that drops the override (604). An inherited row draws nothing.
 pub fn source_tag(ws: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut App) -> Option<AnyElement> {
@@ -896,7 +848,7 @@ pub struct Choice {
     /// A select that adds to a list ([`Choice::adds`]).
     adds: bool,
     /// A select of checked rows ([`Choice::checks`]): each option's check and what a flip does.
-    checks: Option<(Vec<bool>, Rc<dyn Fn(usize, bool, &mut Window, &mut App)>)>,
+    checks: Option<(Vec<bool>, nova_kit::controls::OnCheck)>,
     /// A star at the end of each checked row ([`Choice::stars`]): which are starred and what a star press does.
     stars: Option<(Vec<bool>, OnRow)>,
     /// The kit's control height (32) instead of a settings row's 28 ([`Choice::tall`]).
@@ -958,7 +910,6 @@ impl Choice {
     }
 }
 
-/// A choice bound to a setting: the workspace's value, written back on pick.
 #[cfg(test)]
 thread_local! {
     /// The settings keys a draw put a [`switch`] or [`setting`] on, so a test can ask whether each one reaches the core.
@@ -967,6 +918,7 @@ thread_local! {
     pub(crate) static DRAWN_DETAILS: std::cell::RefCell<Vec<(String, String, Role)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// A choice bound to a setting: the workspace's value, written back on pick.
 pub fn setting(ws: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut App) -> Choice {
     let (ws, key): (SharedString, SharedString) = (ws.into(), key.into());
     #[cfg(test)]
@@ -1077,7 +1029,7 @@ const STAR_W: f32 = 24.0;
 /// A checklist (home's `open_checklist`: its keys, checks and look) with a star over the end of each row; a star press
 /// flips that row's star in place (`<id>-star<i>:<starred>`) and never its check.
 #[allow(clippy::too_many_arguments)] // the checklist's own arguments plus the stars
-fn open_starred(id: String, anchor: overlays::Rect, rows: Vec<(SharedString, bool)>, starred: Vec<bool>, on_toggle: Rc<dyn Fn(usize, bool, &mut Window, &mut App)>, on_star: OnRow, on_close: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) {
+fn open_starred(id: String, anchor: overlays::Rect, rows: Vec<(SharedString, bool)>, starred: Vec<bool>, on_toggle: nova_kit::controls::OnCheck, on_star: OnRow, on_close: nova_kit::controls::Callback, window: &mut Window, cx: &mut App) {
     use gpui::AppContext as _;
     use overlays::menu::{GLYPH, GLYPH_X, PAD, ROW_H};
     let names: Vec<SharedString> = rows.iter().map(|r| r.0.clone()).collect();

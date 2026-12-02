@@ -10,7 +10,7 @@ use nova_kit::motion;
 use nova_scenes::Nova;
 use nova_shell::{Chrome, Route};
 
-fn open<'a>(cx: &'a mut TestAppContext, route: Route) -> &'a mut VisualTestContext {
+fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
     cx.update(nova_kit::theme::init);
     motion::set_virtual_now(Some(Instant::now() - Duration::from_secs(60)));
     let (_nova, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));

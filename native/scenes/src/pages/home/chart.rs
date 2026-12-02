@@ -147,6 +147,7 @@ pub fn y_axis(max: f64, fmt: fn(f64) -> String) -> Vec<(f64, String)> {
 
 /// The points that carry a word on the x axis: every one up to [`X_LABELS_MAX`], else an even step back from today, so
 /// today is always named.
+#[cfg(test)]
 pub fn labelled(n: usize) -> Vec<usize> {
     labelled_in(n, None, 0.)
 }
@@ -611,7 +612,7 @@ mod tests {
         let mut t = std::time::Instant::now();
         nova_kit::motion::set_virtual_now(Some(t));
         let (_, vcx) = cx.add_window_view(|_, _| Probe(0.9, "fade", 1));
-        let mut settle = |vcx: &mut gpui::VisualTestContext, t: &mut std::time::Instant| {
+        let settle = |vcx: &mut gpui::VisualTestContext, t: &mut std::time::Instant| {
             for _ in 0..40 {
                 *t += std::time::Duration::from_millis(50);
                 nova_kit::motion::set_virtual_now(Some(*t));
@@ -683,6 +684,6 @@ mod tests {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         let n = FADED.with(|f| f.borrow().iter().filter(|i| **i == "fade").count());
         assert!(n >= 3 * 2 * 2, "3 series, a fill and a line, two ramped halves each: {n}");
-        assert!(EDGE_FADE > 0.03 && EDGE_FADE < 0.1, "about 6% of the width at each end");
+        const { assert!(EDGE_FADE > 0.03 && EDGE_FADE < 0.1, "about 6% of the width at each end") };
     }
 }

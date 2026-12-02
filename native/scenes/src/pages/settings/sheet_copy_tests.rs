@@ -198,12 +198,15 @@ fn settle(vcx: &mut gpui::VisualTestContext) {
     }
 }
 
-/// What one page drew in the sheet: every handle with its bounds, and each row's second line laid out.
+/// What one page drew in the sheet: every handle with its bounds, and (on the Mac, whose text system measures as
+/// it draws) each row's second line laid out.
 struct Drawn {
     slug: String,
     sels: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
+    #[cfg(target_os = "macos")]
     details: Vec<(String, String, Role)>,
     /// Each second line's shaped width.
+    #[cfg(target_os = "macos")]
     widths: Vec<f32>,
 }
 
@@ -245,9 +248,18 @@ fn every_page(cx: &mut gpui::TestAppContext) -> Vec<Drawn> {
             w.refresh();
             w.draw(cx).clear(cx)
         });
+        #[cfg(target_os = "macos")]
         let details = ui::DRAWN_DETAILS.with(|d| d.borrow().clone());
+        #[cfg(target_os = "macos")]
         let widths = vcx.update(|w, _| details.iter().map(|(_, s, role)| ui::text_w(s, *role, w)).collect());
-        out.push(Drawn { slug, sels: vcx.debug_selectors(), details, widths });
+        out.push(Drawn {
+            slug,
+            sels: vcx.debug_selectors(),
+            #[cfg(target_os = "macos")]
+            details,
+            #[cfg(target_os = "macos")]
+            widths,
+        });
     }
     nova_kit::motion::set_virtual_now(None);
     out
@@ -284,7 +296,7 @@ fn the_rail_scrolls_to_its_last_row_under_a_fade(cx: &mut gpui::TestAppContext) 
         assert!(row.bottom() > rail.bottom(), "control: at {w}x{h} the rows run past the rail ({row:?} in {rail:?})");
         assert!(vcx.debug_bounds("settings-nav-fade-bottom").is_some(), "{w}x{h}: rows below, so the rail's foot fades");
         assert!(vcx.debug_bounds("settings-nav-fade-top").is_none(), "{w}x{h}: at its top, no fade there");
-        vcx.simulate_event(gpui::ScrollWheelEvent { position: rail.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100_000.))), ..Default::default() });
+        vcx.simulate_event(gpui::ScrollEvent { position: rail.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100_000.))), ..Default::default() });
         settle(&mut vcx);
         let (rail, row) = (vcx.debug_bounds("settings-nav").unwrap(), vcx.debug_bounds(label_sel).unwrap());
         assert!(row.top() >= rail.top() && row.bottom() <= rail.bottom(), "{w}x{h}: scrolled, {last} is whole in the rail ({row:?} in {rail:?})");
@@ -333,6 +345,7 @@ fn no_settings_page_draws_a_metric_twice(cx: &mut gpui::TestAppContext) {
 }
 
 /// Each second line drawn narrower than its words (by more than a pixel), as "page: words".
+#[cfg(target_os = "macos")]
 fn cut_lines(p: &Drawn) -> Vec<String> {
     let mut seen: std::collections::HashMap<&str, usize> = Default::default();
     let mut out = Vec::new();

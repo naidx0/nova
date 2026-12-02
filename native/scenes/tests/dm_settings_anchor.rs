@@ -101,7 +101,7 @@ fn the_check_fails_a_card_away_from_the_face(cx: &mut TestAppContext) {
     let moved = |dx: f32, dy: f32| Bounds::new(gpui::point(card.left() + px(dx), card.top() + px(dy)), card.size);
     assert!(hangs(face, moved(16., 0.), w, h).is_err(), "16 px right of the face's left edge");
     assert!(hangs(face, moved(0., -16.), w, h).is_err(), "16 px further up");
-    cx.update(|window, cx| overlays::close(window, cx));
+    cx.update(overlays::close);
     assert!(!cx.update(|_, cx| overlays::is_open(nova_scenes::chat::dm::ID, cx)), "the card closed");
     settle(cx, &mut t);
     cx.update(|window, cx| {

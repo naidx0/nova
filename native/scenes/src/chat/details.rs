@@ -65,7 +65,6 @@ pub fn session_line(status: Option<SessionStatus>) -> (&'static str, &'static st
 pub fn row_words(status: Option<SessionStatus>, _step: Option<SharedString>) -> SharedString {
     session_line(status).0.into()
 }
-const RUN_DOT: f32 = 6.0;
 
 /// One loop the Pilot runs: what its row reads, and the stored automation its toggle writes (`None` in samples).
 #[derive(Clone, Debug, PartialEq)]
@@ -1136,7 +1135,8 @@ mod tests {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
         });
-        let rooms: [(&str, fn() -> nova_shell::Route); 2] = [
+        type Room = (&'static str, fn() -> nova_shell::Route);
+        let rooms: [Room; 2] = [
             ("channel", || { super::super::stage(super::super::Moment::Details104d); nova_shell::Route::Channel("site-launch".into()) }),
             ("group", || { crate::fixtures::stage_group_chats(); nova_shell::Route::Dm("group-team".into()) }),
         ];

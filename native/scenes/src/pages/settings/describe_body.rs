@@ -82,7 +82,7 @@ pub fn ask(words: String, window: &mut Window, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         if let Ok(r) = rx.recv().await {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 if cx.has_global::<super::state::Ui>() {
                     let s = cx.global_mut::<super::state::Ui>();
                     if s.described.ask == n && s.editing == Some(EDITING) {
@@ -208,8 +208,11 @@ mod tests {
         }));
     }
 
+    /// What a scripted Pilot was asked, one entry per ask.
+    type AskLog = Arc<Mutex<Vec<(String, Option<(String, Vec<String>)>)>>>;
+
     /// A Pilot that answers from a script, one answer per ask, and keeps what it was asked.
-    fn scripted(answers: Vec<Result<String, String>>) -> (Maker, Arc<Mutex<Vec<(String, Option<(String, Vec<String>)>)>>>) {
+    fn scripted(answers: Vec<Result<String, String>>) -> (Maker, AskLog) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let left = Arc::new(Mutex::new(answers.into_iter()));
         let log = asked.clone();

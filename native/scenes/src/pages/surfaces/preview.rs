@@ -10,7 +10,7 @@ use gpui::{
 use nova_kit::controls::{Button, Segmented};
 use nova_kit::icons::icon;
 use nova_kit::typeface::label;
-use nova_kit::units::{sp_12, sp_2, sp_3, sp_4, sp_5, sp_6};
+use nova_kit::units::{sp_2, sp_3, sp_4, sp_5, sp_6};
 use nova_kit::{u, ActiveTheme, Theme};
 
 use super::data::thousands;
@@ -365,7 +365,7 @@ pub fn go_to(st: &Entity<PaneState>, typed: &str, cx: &mut App) -> bool {
     let Some(address) = typed_address(typed) else { return false };
     let Some(Page::App(base)) = st.read(cx).real.as_ref().and_then(|r| r.page.clone()) else { return false };
     st.update(cx, |s, cx| {
-        s.typed_url = (address != base).then(|| (base, address));
+        s.typed_url = (address != base).then_some((base, address));
         cx.notify();
     });
     true
@@ -662,9 +662,11 @@ pub fn failure_line(page: &Page) -> Option<String> {
     }
 }
 
+type Retry = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// A preview that did not open: why, in one plain line, and Try again when asking again can help (a local app that
 /// was not answering). A page with nothing to show has no button: asking again would say the same.
-fn failed(line: String, retry: Option<Box<dyn Fn(&mut Window, &mut App)>>, cx: &App) -> AnyElement {
+fn failed(line: String, retry: Option<Retry>, cx: &App) -> AnyElement {
     let again = retry.map(|go| {
         div().debug_selector(|| "preview-retry".into()).child(
             Button::secondary("preview-retry", "Try again").on_click(move |_, w, cx| go(w, cx)),
@@ -676,6 +678,7 @@ fn failed(line: String, retry: Option<Box<dyn Fn(&mut Window, &mut App)>>, cx: &
 }
 
 /// The page's title and its text without markup (scripts and styles left out), for the stub drawn without a webview.
+#[cfg(any(test, not(feature = "webview")))]
 pub fn stub_text(page: &Page) -> (String, String) {
     let (title, html) = match page {
         Page::Html(t, h) => (t.to_string(), h.as_str()),

@@ -74,12 +74,15 @@ pub fn line(o: &Origin, window: &mut Window, cx: &mut App) -> Div {
     line_with(None, Some(o), None, false, window, cx)
 }
 
+/// Opens a place's menu from a rect.
+pub type OpenAt = std::rc::Rc<dyn Fn(nova_kit::overlays::Rect, &mut Window, &mut App)>;
+
 /// The place as a control (after T3 Code's environment picker): the linked computer the next message runs on
 /// (`name`; `None` is this computer) and the menu a press opens from the place's own rect.
 pub struct Place {
     pub name: Option<SharedString>,
     pub slot: nova_kit::overlays::AnchorSlot,
-    pub open: std::rc::Rc<dyn Fn(nova_kit::overlays::Rect, &mut Window, &mut App)>,
+    pub open: OpenAt,
 }
 
 /// The line under a coding thread's chat box: the model first, then where the thread runs.

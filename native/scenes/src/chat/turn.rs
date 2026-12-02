@@ -40,6 +40,9 @@ fn working(m: Mark) -> SharedString {
     format!("{} is working", m.name()).into()
 }
 
+/// A Pilot's member id, name, agent program, and the profile's own model and effort when it has them.
+type PilotRow = (String, String, String, Option<String>, Option<String>);
+
 /// A group chat turn: the chat, the person who speaks in it here, its agents' marks by member id (in join order), and
 /// the ones the message calls on.
 pub struct GroupTurn {
@@ -50,7 +53,7 @@ pub struct GroupTurn {
     /// Its plain agents: member id, name and agent program.
     plain: Vec<(String, String, String)>,
     /// Its Pilots: member id, name, agent program, and the profile's own model and effort when it has them.
-    pilots: Vec<(String, String, String, Option<String>, Option<String>)>,
+    pilots: Vec<PilotRow>,
     /// Why a call reached nobody ("Ada is paused.", "No one here is called @wreb."): posted as a system line.
     note: Option<SharedString>,
 }
@@ -200,37 +203,6 @@ impl Pacer {
         }
         out
     }
-}
-
-/// The bytes of `text` a live reply's pacer has let out `elapsed` after it began, so a line that is already whole (the
-/// first run's) streams at the pace a reply does.
-pub(crate) fn paced(text: &str, elapsed: Duration) -> usize {
-    let mut p = Pacer::default();
-    p.push(Msg::Ev(serde_json::json!({ "type": "text", "delta": text })));
-    let mut shown = 0;
-    for _ in 0..elapsed.as_millis() / PACE_TICK.as_millis() {
-        if p.is_empty() {
-            break;
-        }
-        for m in p.tick() {
-            if let Msg::Ev(v) = m {
-                shown += v["delta"].as_str().map_or(0, str::len);
-            }
-        }
-    }
-    shown
-}
-
-/// How long [`paced`] takes to let all of `text` out.
-pub(crate) fn paced_for(text: &str) -> Duration {
-    let mut p = Pacer::default();
-    p.push(Msg::Ev(serde_json::json!({ "type": "text", "delta": text })));
-    let mut ticks = 0;
-    while !p.is_empty() {
-        p.tick();
-        ticks += 1;
-    }
-    PACE_TICK * ticks
 }
 
 /// Merges consecutive `{"type":"text","delta":...}` events in a drained stream batch into one delta string.
@@ -3220,7 +3192,7 @@ mod tests {
                 api.accounts_remove(&a.id).unwrap();
             }
         }
-        assert_eq!(cx.update(|cx| clis::any_ready(cx)), Some(true), "control: the old rule saw a ready program");
+        assert_eq!(cx.update(clis::any_ready), Some(true), "control: the old rule saw a ready program");
         let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
         let composer = view.read_with(vcx, |v, _| v.composer.clone());
         composer.update(vcx, |c, cx| {

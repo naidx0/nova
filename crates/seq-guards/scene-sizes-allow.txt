@@ -16,7 +16,7 @@ pages/settings/mod.rs 2
 pages/settings/people.rs 2
 pages/settings/skills.rs 3
 pages/settings/system.rs 3
-pages/settings/tools.rs 20
+pages/settings/tools.rs 18
 pages/settings/ui.rs 4
 pages/settings/where_.rs 1
 pages/settings/workspaces.rs 10

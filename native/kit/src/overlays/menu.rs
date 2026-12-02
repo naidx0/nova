@@ -39,7 +39,7 @@ pub enum Lead {
     /// "#" for a channel.
     Hash,
     /// A project's tile: its glyph or letters on its colour (plan section 14).
-    Tile(crate::project_tile::ProjectTile),
+    Tile(Box<crate::project_tile::ProjectTile>),
 }
 
 /// Draws `lead` in a `size` box.
@@ -66,7 +66,7 @@ pub struct MenuItem {
     /// Content of the panel this row opens beside the menu (013 "Model").
     pub submenu: Option<Content>,
     /// The panel is a pick list (Commands, Skills, Tools): the menu's keys move and pick inside it.
-    pub list: Option<SubList>,
+    pub list: Option<Box<SubList>>,
     pub on_select: Option<Select>,
 }
 
@@ -129,7 +129,7 @@ impl MenuItem {
         let list = SubList { id: list_id.into(), rows: Rc::new(rows), state: PickState::new(), on_pick: Rc::new(on_pick), width };
         let draw = list.clone();
         self.submenu = Some(Rc::new(move |w, cx| draw.content(w, cx)));
-        self.list = Some(list);
+        self.list = Some(Box::new(list));
         self
     }
     pub fn on_select(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -864,7 +864,7 @@ mod tests {
             frame(cx);
             frame(cx);
             assert!(cx.debug_bounds("submenu-ghost").is_none(), "gone once it has faded");
-            cx.update(|w, cx| super::super::close(w, cx));
+            cx.update(super::super::close);
             at(t0, 2000);
             frame(cx);
             frame(cx);

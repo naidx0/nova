@@ -237,8 +237,10 @@ fn commands_stamp(home: &std::path::Path) -> Stamp {
     out
 }
 
+type CommandsSeen = (std::path::PathBuf, Stamp, Vec<(SharedString, SharedString)>);
+
 thread_local! {
-    static COMMANDS: std::cell::RefCell<Vec<(std::path::PathBuf, Stamp, Vec<(SharedString, SharedString)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static COMMANDS: std::cell::RefCell<Vec<CommandsSeen>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The commands under `home`'s `.claude/commands`, by file name, with the file's `description:` (else its first line).

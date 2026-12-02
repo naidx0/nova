@@ -213,7 +213,7 @@ pub fn definition(strokes: &[Vec<P>], name: &str) -> Result<String, String> {
         outline = smooth(&outline);
     }
     let outline = fit(&outline);
-    let (x0, y0, x1, y1) = body::bounds(&[outline.clone()]);
+    let (x0, y0, x1, y1) = body::bounds(std::slice::from_ref(&outline));
     if (x1 - x0).min(y1 - y0) < MIN_SIDE {
         return Err(TOO_THIN.into());
     }

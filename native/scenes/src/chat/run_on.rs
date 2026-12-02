@@ -110,11 +110,6 @@ impl ThreadView {
         }
     }
 
-    /// The place on the line under the chat box, as a control.
-    pub(super) fn place(&self, cx: &mut Context<Self>) -> crate::pages::surfaces::origin::Place {
-        self.place_for(cx.entity().downgrade())
-    }
-
     /// The place for `view`, this view's own handle, from anywhere it is drawn (its Details pane too).
     pub(super) fn place_for(&self, view: gpui::WeakEntity<Self>) -> crate::pages::surfaces::origin::Place {
         crate::pages::surfaces::origin::Place {
@@ -191,9 +186,17 @@ pub fn pinned(api: &nova_data::Api, id: i64) -> Option<(String, SharedString)> {
 }
 
 #[cfg(test)]
+impl ThreadView {
+    /// The place on the line under the chat box, as a control.
+    pub(super) fn place(&self, cx: &mut Context<Self>) -> crate::pages::surfaces::origin::Place {
+        self.place_for(cx.entity().downgrade())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{div, AppContext as _, Entity, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext};
+    use gpui::{div, AppContext as _, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext};
     use nova_data::seq_shell::peers::devices::DeviceRow;
     use nova_kit::controls::ComposerEvent;
 
@@ -223,7 +226,7 @@ mod tests {
                 w.draw(cx).clear(cx);
             });
             cx.run_until_parked();
-            if ids.iter().all(|id| cx.debug_bounds(*id).is_some()) {
+            if ids.iter().all(|id| cx.debug_bounds(id).is_some()) {
                 return true;
             }
         }

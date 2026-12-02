@@ -311,7 +311,7 @@ fn the_headers_icons_read_bigger(cx: &mut TestAppContext) {
         let glyph = at(vcx, &format!("{sel}-glyph")).unwrap_or_else(|| panic!("{sel} draws its glyph"));
         assert!((f32::from(glyph.size.width) - super::HEADER_ICON).abs() < 0.5, "{sel}'s glyph is {} wide, not {}: {glyph:?}", glyph.size.width, super::HEADER_ICON);
     }
-    assert!(super::HEADER_ICON > 16., "bigger than the kit's 16");
+    const { assert!(super::HEADER_ICON > 16., "bigger than the kit's 16") };
 }
 
 /// What the pane in `vcx`'s window shows, by the + menu's names.

@@ -132,10 +132,10 @@ fn oklch(v: u32) -> (f32, f32, f32) {
         if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     };
     let (r, g, b) = (lin(16), lin(8), lin(0));
-    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-    let (ll, a, bb) = (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s);
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let (ll, a, bb) = (0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s, 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s, 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s);
     (ll, a.hypot(bb), bb.atan2(a).to_degrees().rem_euclid(360.0))
 }
 
@@ -229,19 +229,19 @@ fn the_offered_colours_are_twelve_distinct_hues_and_a_dropped_one_wears_its_near
         d.min(360.0 - d)
     };
     let name = |i: usize| super::palette::swatch(i).name;
-    for c in 0..super::palette::ALL {
+    for (c, &wears) in WEARS.iter().enumerate() {
         // Contract change (Pilot shapes r3: no grey on offer): graphite, with no hue to go by, wears whichever offered
         // colour keeps the eight seed swatches apart (checked below).
         let grey = oklch(super::palette::swatch(c).ink_light).1 < 0.02;
         let want = if OFFERED_COLOURS.contains(&c) {
             c
         } else if grey {
-            WEARS[c]
+            wears
         } else {
             *OFFERED_COLOURS.iter().min_by(|a, b| gap(c, **a).total_cmp(&gap(c, **b))).unwrap()
         };
-        assert!(OFFERED_COLOURS.contains(&WEARS[c]), "{} wears an offered colour", name(c));
-        assert_eq!(WEARS[c], want, "{} wears {}, not {}", name(c), name(want), name(WEARS[c]));
+        assert!(OFFERED_COLOURS.contains(&wears), "{} wears an offered colour", name(c));
+        assert_eq!(wears, want, "{} wears {}, not {}", name(c), name(want), name(wears));
         if !matches!(name(c), "blue" | "red") {
             let spec = MarkSpec::from_seed(seed_of(BotDesign::Fox, 2)).colour(c);
             assert_eq!(wearing(&spec), want, "a Pilot saved in {} draws {}", name(c), name(want));

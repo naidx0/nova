@@ -29,7 +29,7 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
 
 #[gpui::test]
 fn no_label_in_the_box_tail_or_the_header_is_cut_at_any_width(cx: &mut TestAppContext) {
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(scene_route("changes"), Chrome::Mac));
     let mut strips = 0;
     for w in [WINDOW_W, 1100.0, 900.0, 720.0] {

@@ -19,7 +19,7 @@ fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
 /// [`open`], the pane widened to the room it first had before Nov 30 (`widen_pane`).
 fn open_wide(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
     let vcx = open(cx, route);
-    vcx.update(|w, cx| nova_scenes::pages::surfaces::widen_pane(w, cx));
+    vcx.update(nova_scenes::pages::surfaces::widen_pane);
     for _ in 0..3 {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
@@ -268,7 +268,7 @@ fn diff_layout_is_picked_from_two_preview_tiles_like_the_theme(cx: &mut TestAppC
 #[gpui::test]
 fn no_pane_tab_runs_under_the_header_buttons_at_any_width(cx: &mut TestAppContext) {
     use gpui::{px, size};
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let mut bad: Vec<String> = Vec::new();
     for chrome in [Chrome::Mac, Chrome::Win] {
         let (_, vcx) = cx.add_window_view(move |_, _| Nova::new(scene_route("changes"), chrome));
@@ -327,7 +327,7 @@ fn no_pane_tab_runs_under_the_header_buttons_at_any_width(cx: &mut TestAppContex
 #[gpui::test]
 fn a_canvas_wider_than_its_window_lays_out_at_the_canvas(cx: &mut TestAppContext) {
     use gpui::{px, size};
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(scene_route("changes"), Chrome::Mac));
     let lay = |canvas: f32, window: f32, vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| nova.update(cx, |v, _| v.canvas = Some(size(px(canvas), px(nova_kit::units::WINDOW_H)))));
@@ -370,7 +370,7 @@ fn outside_the_canvas_column(drawn: &[(String, gpui::Bounds<gpui::Pixels>)]) -> 
 #[gpui::test]
 fn the_canvas_doc_stays_right_of_the_sidebar_at_every_width_and_size(cx: &mut TestAppContext) {
     use nova_kit::typeface::TextSize;
-    cx.update(|cx| nova_kit::theme::init(cx));
+    cx.update(nova_kit::theme::init);
     let scene = nova_scenes::registry::find("213").expect("213");
     let mut bad = Vec::new();
     for w in [nova_kit::units::WINDOW_MIN_W, scene.width] {

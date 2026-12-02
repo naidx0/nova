@@ -893,12 +893,12 @@ fn qr_block(cx: &gpui::App) -> gpui::Div {
     for y in 0..n {
         for x in 0..n {
             let finder = |cx0: i32, cy0: i32| {
-                let (dx, dy) = (x as i32 - cx0, y as i32 - cy0);
+                let (dx, dy) = (x - cx0, y - cy0);
                 (0..7).contains(&dx) && (0..7).contains(&dy) && (dx == 0 || dx == 6 || dy == 0 || dy == 6 || ((2..5).contains(&dx) && (2..5).contains(&dy)))
             };
-            let in_finder_zone = |cx0: i32, cy0: i32| (cx0..cx0 + 8).contains(&(x as i32)) && (cy0..cy0 + 8).contains(&(y as i32));
-            let on = if in_finder_zone(0, 0) || in_finder_zone(n as i32 - 7, 0) || in_finder_zone(0, n as i32 - 7) {
-                finder(0, 0) || finder(n as i32 - 7, 0) || finder(0, n as i32 - 7)
+            let in_finder_zone = |cx0: i32, cy0: i32| (cx0..cx0 + 8).contains(&{ x }) && (cy0..cy0 + 8).contains(&{ y });
+            let on = if in_finder_zone(0, 0) || in_finder_zone(n - 7, 0) || in_finder_zone(0, n - 7) {
+                finder(0, 0) || finder(n - 7, 0) || finder(0, n - 7)
             } else {
                 (x * 7 + y * 13 + x * y) % 3 == 0
             };
@@ -1245,7 +1245,7 @@ pub(crate) mod tests {
             });
             if want == First::Team {
                 assert!(cx.debug_bounds("customize-sheet").is_some() && cx.debug_bounds("team-members").is_some(), "{key}: the Customize sheet opens on Team");
-                cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+                cx.update(nova_kit::overlays::close);
                 redraw(cx);
             }
         }
@@ -1431,7 +1431,7 @@ pub(crate) mod tests {
         redraw(cx);
         let at = |cx: &mut gpui::VisualTestContext| f32::from(cx.debug_bounds("onb-dots").expect("the dots are drawn").top());
         let provider_top = at(cx);
-        let count = cx.update(|_, cx| onboarding_providers(&cx.theme()).len());
+        let count = cx.update(|_, cx| onboarding_providers(cx.theme()).len());
         assert!(count > 0);
         for i in 0..count {
             let sel: &'static str = Box::leak(format!("onb-provider-line-{i}").into_boxed_str());
@@ -1480,7 +1480,7 @@ pub(crate) mod tests {
         let (_api, _nova, cx) = provider_step_with(cx, "onb-778-bounds", None, vec![c.clone()]);
         nova_kit::motion::set_virtual_now(Some(std::time::Instant::now() + std::time::Duration::from_secs(5)));
         redraw(cx);
-        let i = cx.update(|_, cx| onboarding_providers(&cx.theme()).iter().position(|p| tile_cli(&p.name, std::slice::from_ref(&c)).is_some())).unwrap();
+        let i = cx.update(|_, cx| onboarding_providers(cx.theme()).iter().position(|p| tile_cli(&p.name, std::slice::from_ref(&c)).is_some())).unwrap();
         let b = |cx: &mut gpui::VisualTestContext, s: String| cx.debug_bounds(Box::leak(s.into_boxed_str())).unwrap_or_else(|| panic!("drawn"));
         let (row, text) = (b(cx, format!("onb-status-row-{i}")), b(cx, format!("onb-status-{i}")));
         assert!(f32::from(text.right()) <= f32::from(row.right()) - 11.5, "{text:?} ends inside the padding of {row:?}");

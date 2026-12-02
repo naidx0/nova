@@ -475,7 +475,7 @@ fn minimising_the_preview_restores_the_chat_width(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Contract change (the pane usually takes up about 60% of the page): at its first 40% the
     // pane leaves this window's chat its whole column; widened to the room it had, it takes some of it.
-    cx.update(|w, cx| super::widen_pane(w, cx));
+    cx.update(super::widen_pane);
     cx.run_until_parked();
     let open = composer_width(cx);
     assert!(open < before, "the pane takes the right side: {open} against {before}");
@@ -731,7 +731,7 @@ fn a_big_folder_lists_500_entries_then_a_show_all_row(cx: &mut TestAppContext) {
     let rows = |cx: &mut VisualTestContext| (0..520).filter(|i| cx.debug_bounds(Box::leak(format!("file-f{i:04}.txt").into_boxed_str())).is_some()).count();
     assert_eq!(rows(cx), 500, "the cap");
     let tree = cx.debug_bounds("file-tree").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent { position: tree.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))), ..Default::default() });
+    cx.simulate_event(gpui::ScrollEvent { position: tree.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))), ..Default::default() });
     cx.run_until_parked();
     let all = cx.debug_bounds("tree-show-all").expect("a Show all row closes the list");
     cx.simulate_click(all.center(), gpui::Modifiers::none());
@@ -747,7 +747,6 @@ fn a_big_folder_lists_500_entries_then_a_show_all_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_page_a_run_writes_in_a_plain_folder_shows_in_files_and_preview(cx: &mut TestAppContext) {
     use crate::chat::data::Item;
-    use crate::chat::data::ChatSource as _;
     use crate::chat::view::ThreadView;
     cx.update(|cx| {
         nova_kit::theme::init(cx);

@@ -9,7 +9,6 @@ use nova_data::sequence_core::factory::{Card, Column as CoreColumn, FactoryBoard
 use nova_data::sequence_core::homeapi::TicketActivity;
 use nova_data::sequence_core::teammates::Teammate;
 use nova_data::sequence_core::tickets::{Status as CoreStatus, Worker as CoreWorker};
-use nova_shell::Route;
 
 use super::data::{Check, CheckState, Column, Msg, Need, Output, Priority, Run, Status, Step, Ticket, Worker};
 use super::FactoryState;

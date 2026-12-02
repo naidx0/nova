@@ -17,7 +17,7 @@ use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
 use nova_data::serde_json::{json, Value};
 use nova_data::{Api, AppEvent};
-use nova_kit::units::{sp_2, sp_3, sp_4, sp_5, sp_6, sp_7, sp_8};
+use nova_kit::units::{sp_3, sp_4, sp_5, sp_6, sp_7};
 use nova_kit::controls::card as kcard;
 use nova_kit::controls::dialog;
 use nova_kit::controls::{signal_dot, Button, ButtonKind, Segmented, TextField, Toggle};
@@ -598,7 +598,10 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
         Action::Add | Action::AddServer => {
             let server = matches!(what, Action::AddServer);
             match api.devices_pair() {
-                Err(e) if e == RELAY_WAIT => Ok(pair_when_relay(api, server, cx)),
+                Err(e) if e == RELAY_WAIT => {
+                    pair_when_relay(api, server, cx);
+                    Ok(())
+                },
                 done => done.map(|c| show_code(api, c, server, cx)),
             }
         }
@@ -842,7 +845,6 @@ fn memory_line(d: &DeviceRow, now: i64) -> Option<String> {
 /// Where a Pilot's runs go unless it has its own place (`pilot_place`'s fallback, the `sandbox` key).
 pub(super) const PILOTS_RUN_ON: &str = "Pilots run on";
 pub(super) const LIST_HEAD: &str = "Available to Pilots";
-pub(super) const LIST_HEAD_SEL: &str = "section-head-Available to Pilots";
 
 /// A linked computer's state in words, and whether it is connected: the tip of the dot beside its name (Online is a
 /// green status dot, styled like the blue ones).
@@ -903,7 +905,7 @@ pub(super) const ACCOUNT_WORD: &str = "GitHub";
 /// the place of its name.
 fn own_places(devs: &[Dev], all: &[data::Sandbox], places: &[Place], owners: &[usize]) -> Vec<Option<usize>> {
     let local = |i: usize| places.get(i).map_or(i == 0, |p| p.id == nova_data::sequence_core::sandboxes::LOCAL);
-    let named = |i: usize, d: &Dev| all[i].name.to_string().eq_ignore_ascii_case(&d.name.to_string());
+    let named = |i: usize, d: &Dev| all[i].name.to_string().eq_ignore_ascii_case(d.name.as_ref());
     devs.iter().enumerate().map(|(di, d)| (0..all.len()).position(|i| owners[i] == di && if d.this { local(i) } else { named(i, d) })).collect()
 }
 
@@ -1031,7 +1033,7 @@ fn device_menu(di: usize, d: &Dev, place: Option<(usize, &'static str, Option<Pl
     let (id, name, key, this, folder) = (if d.key.is_empty() { d.name.to_string() } else { d.key.clone() }, d.name.to_string(), d.key.clone(), d.this, d.folder.is_some());
     let api = api.cloned();
     let dev = d.clone();
-    let item = move |what: &str, icon: &'static str, text: String, f: Rc<dyn Fn(&mut Window, &mut App)>| {
+    let item = move |what: &str, icon: &'static str, text: String, f: nova_kit::controls::Callback| {
         MenuEntry::Item(MenuItem::new(format!("{what}-{di}"), Lead::Icon(icon), text).on_select(move |w, cx| f(w, cx)))
     };
     let dots = more(ElementId::Name(format!("device-more-{di}").into())).on_click(move |_, window, cx| {
@@ -1073,7 +1075,7 @@ fn device_menu(di: usize, d: &Dev, place: Option<(usize, &'static str, Option<Pl
         if let (false, Some(api)) = (this, api.clone()) {
             let (word, what) = run_item(&api, &key);
             let (a1, a2, a3, k2, k3) = (api.clone(), api.clone(), api.clone(), key.clone(), key.clone());
-            let then = |api: Arc<Api>, what: Action| -> Rc<dyn Fn(&mut Window, &mut App)> {
+            let then = |api: Arc<Api>, what: Action| -> nova_kit::controls::Callback {
                 Rc::new(move |w, cx| {
                     act(&api, what.clone(), cx);
                     w.refresh();
@@ -1559,7 +1561,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         if open && owners[chosen] == di {
             let last = k == n;
             let work = d.folder.as_ref().filter(|_| d.this && own[di] == Some(chosen)).map(|f| {
-                let path = mono(format!("{f}"), 13., cx.theme().text2);
+                let path = mono(f.to_string(), 13., cx.theme().text2);
                 div().flex().items_center().gap(u(sp_6)).child(path).child(folder_button(api.as_ref(), "Choose", ButtonKind::Secondary)).into_any_element()
             });
             let block = sandbox_rows(&all[chosen], places.get(chosen).cloned(), work, d.this, cx).debug_selector(|| "dev-open".into());
@@ -1731,6 +1733,9 @@ fn device_detail(d: &Dev, n: &where_map::Node, nested: Vec<AnyElement>, api: Opt
 }
 
 #[cfg(test)]
+pub(super) const LIST_HEAD_SEL: &str = "section-head-Available to Pilots";
+
+#[cfg(test)]
 mod devices_tests {
     //! 617 on a throwaway store: this computer's peer state on the in-memory network with two simulated devices (a
     //! laptop it pairs, a phone the laptop pairs), the page driven by clicks. Never a real network or the person's data.
@@ -1815,7 +1820,7 @@ mod devices_tests {
         placed(cx);
         click(cx, what);
         if cx.update(|_, cx| overlays::is_open(where_add::SHEET, cx)) {
-            cx.update(|w, cx| overlays::close(w, cx));
+            cx.update(overlays::close);
         }
         cx.update(|_, cx| overlays::settle(cx));
         placed(cx);
@@ -1873,7 +1878,7 @@ mod devices_tests {
         for gone in ["add-device", "pair-code-field", "pairing", "pair-qr", "pair-phone"] {
             assert!(cx.debug_bounds(gone).is_none(), "{gone}: linking waits for the notice");
         }
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
         cx.update(|_, cx| overlays::settle(cx));
         placed(cx);
         assert_eq!(starts.load(Ordering::SeqCst), 0);
@@ -2316,7 +2321,7 @@ mod devices_tests {
         click(cx, "device-more-0");
         placed(cx);
         assert!(cx.debug_bounds("device-rename-0").is_some() && cx.debug_bounds("device-remove-0").is_none(), "this computer cannot remove itself");
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
         cx.update(|_, cx| overlays::settle(cx));
 
         // Connect makes a code the laptop redeems; the pairing row carries no QR tile or Phone row (no phone
@@ -3710,7 +3715,7 @@ mod tests {
         placed(cx);
         assert!(drawn(cx, "device-open-0") && drawn(cx, "device-rename-0"), "the place's Open and Rename, in the menu");
         assert!(!drawn(cx, "dev-open"), "the menu does not open the computer");
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
         cx.update(|_, cx| overlays::settle(cx));
         assert!(!drawn(cx, "device-folder"), "a chosen work folder has no button on the row");
         let docker = ["dev-0-sb-1", "dev-0-sb-2", "dev-0-sb-3", "dev-0-sb-4"].into_iter().find_map(|s| cx.debug_bounds(s)).expect("Docker nests under This Mac");
@@ -3729,7 +3734,7 @@ mod tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices".into()), Chrome::Mac));
         cx.run_until_parked();
         let find = |cx: &mut VisualTestContext, di: usize| (0..6).find_map(|i| cx.debug_bounds(Box::leak(format!("dev-{di}-sb-{i}").into_boxed_str()))).unwrap_or_else(|| panic!("computer {di} is drawn"));
-        let (mini, studio) = (find(cx, 1), find(cx, 2));
+        let (mini, _studio) = (find(cx, 1), find(cx, 2));
         // Less friction: nothing is open until a row is pressed, and a second press closes it.
         assert!(cx.debug_bounds("dev-open").is_none(), "closed until asked for");
         let press = |cx: &mut VisualTestContext| {
@@ -3850,7 +3855,7 @@ mod tests {
             assert!(!cx.update(|_, cx| overlays::is_open(SHEET, cx)), "{open} closes on its x");
         }
         // Run setup's question is the kit's confirm: the core's question as its title, Run, and the x.
-        cx.update(|w, cx| super::sample_sandbox_setup(w, cx));
+        cx.update(super::sample_sandbox_setup);
         cx.run_until_parked();
         assert!(cx.update(|_, cx| overlays::is_open(super::ASK, cx)), "the question opens");
         for part in ["sandbox-ask-dialog", "sandbox-ask-title", "sandbox-ask-close", "sandbox-ask-ok"] {
