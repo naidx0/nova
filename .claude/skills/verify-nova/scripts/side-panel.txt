@@ -1,0 +1,43 @@
+# side-panel: a coding thread's side panel rests as plain rows at its right, lifts into one card under the pointer
+# (the hovered row lit, More last) and settles when the pointer leaves; Context opens the run card, and the header's
+# panel toggle hides the panel and shows it again. Light and dark.
+# Seed: a signed-in Claude, one Pilot and a coding thread with it in the world's code/ folder.
+connect claude
+pilot Ada
+coding ada Fix the header
+wait 1500
+theme light
+# The thread runs once, so it is past its first run and has a run to show.
+type Make the header stay put when the page scrolls
+send
+wait 9000
+wait side-list-context
+shot 01-rest-light
+# The pointer over Changes lifts the rows into the card.
+hover side-list-changes
+wait 600
+shot 02-hover-light
+# Away, it settles back to plain rows.
+hover composer-column
+wait 600
+shot 03-settled-light
+# Context opens the run card over the chat; its minimise puts it back.
+click side-list-context
+wait obs-card
+wait 400
+shot 04-context-card-light
+click obs-minimize
+wait 400
+# The header's toggle hides the panel entirely, and shows it again.
+click hdr-side
+wait 400
+shot 05-hidden-light
+click hdr-side
+wait side-list-context
+theme dark
+wait 400
+shot 06-rest-dark
+hover side-list-changes
+wait 600
+shot 07-hover-dark
+quit
