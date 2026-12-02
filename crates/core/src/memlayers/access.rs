@@ -157,6 +157,7 @@ impl Store {
         let asker = super::Asker::of(who, pilot.as_deref());
         let found = self.mem_search_as(
             &asker,
+            Some(thread),
             who,
             place,
             query,
