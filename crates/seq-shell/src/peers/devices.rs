@@ -1167,8 +1167,15 @@ pub fn default_device_name() -> String {
 fn device_name_from(names: &[Option<String>]) -> String {
     (names.iter().flatten())
         .map(|n| n.trim().to_string())
-        .find(|n| views::plain_line(n, 80))
+        .find(|n| name_shown(n))
         .unwrap_or_else(|| "This computer".into())
+}
+
+/// Whether `name` can name a computer: one plain line, never a bare number (a Windows PC's COMPUTERNAME read
+/// "29733").
+fn name_shown(name: &str) -> bool {
+    let n = name.trim();
+    views::plain_line(n, 80) && !n.chars().all(|c| c.is_ascii_digit())
 }
 
 /// The name the system shows for this computer (a Mac app has no `HOSTNAME`, so the other computer listed
@@ -1177,6 +1184,13 @@ fn system_name() -> Option<String> {
     if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("/usr/sbin/scutil");
         c.args(["--get", "ComputerName"]);
+        sequence_core::process::hide_console(&mut c);
+        let out = c.output().ok().filter(|o| o.status.success())?;
+        return String::from_utf8(out.stdout).ok();
+    }
+    if cfg!(windows) {
+        // Its host name, as `hostname` prints it, for a COMPUTERNAME that is no name.
+        let mut c = std::process::Command::new("hostname");
         sequence_core::process::hide_console(&mut c);
         let out = c.output().ok().filter(|o| o.status.success())?;
         return String::from_utf8(out.stdout).ok();
@@ -1207,7 +1221,7 @@ fn kept_name(db: &Path) -> Option<String> {
         .ok()
         .flatten()
         .flatten()
-        .filter(|n| views::plain_line(n, 80))
+        .filter(|n| name_shown(n))
 }
 
 fn key_of(s: &str) -> R<KeyId> {
@@ -1222,7 +1236,7 @@ pub(crate) fn shown(name: &str) -> String {
 
 impl Machine {
     pub(crate) fn device_name(&self) -> String {
-        if views::plain_line(&self.dev.name, 80) {
+        if name_shown(&self.dev.name) {
             self.dev.name.trim().to_string()
         } else {
             default_device_name()
@@ -3869,6 +3883,18 @@ mod tests {
             "DESKTOP-PC00001"
         );
         assert_eq!(device_name_from(&[None, s(" "), None]), "This computer");
+        // A Windows PC's COMPUTERNAME read "29733" and the computer was listed by that number: a number is never a
+        // name, so the system's host name stands.
+        assert_eq!(
+            device_name_from(&[s("29733"), None, s("DESKTOP-AKGMH12\r\n")]),
+            "DESKTOP-AKGMH12"
+        );
+        assert_eq!(
+            device_name_from(&[s("29733"), None, None]),
+            "This computer",
+            "control: a number alone is no name"
+        );
+        assert!(name_shown("Studio 2") && !name_shown("29733") && !name_shown(" 42 "));
     }
 
     /// Phase 2: the fake ssh sees `ssh -o BatchMode=yes -- <host> <cmd>` as separate arguments, and the exact pairing
