@@ -935,3 +935,43 @@ fn the_requests_page_fits_a_narrow_window(cx: &mut TestAppContext) {
     draw(&mut vcx);
     assert!(drawn(&mut vcx, "table-head-where".into()), "at full width the table keeps its columns");
 }
+
+/// At the smallest window and at 720 points, at Default and at Large text, with the Windows caption buttons and with
+/// the Mac's traffic lights: Home's view switch in the top bar stays whole and clear of the window's controls, and
+/// Memory's Overview, Notes and Graph fit their window as Requests does: the page's column and what it holds end inside
+/// it, so nothing is cut off and no part scrolls sideways.
+#[gpui::test]
+fn the_top_bar_and_every_memory_part_fit_a_narrow_window(cx: &mut TestAppContext) {
+    use nova_kit::typeface::TextSize;
+    let api = boot(cx, "memory-page-narrow-parts");
+    let ws = northwind(&api);
+    seed(&api, real::ME, None, "Use pnpm, never npm, in the web repos.");
+    seed(&api, real::ME, Some(&ws), "Deploys go out on Tuesdays after the release checklist is green.");
+    for chrome in [Chrome::Win, Chrome::Mac] {
+        let (_nova, vcx) = cx.add_window_view(move |_, _| Nova::new(nova_shell::sidebar::memory(), chrome));
+        let mut vcx = vcx.clone();
+        for size in [TextSize::Default, TextSize::Large] {
+            vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
+            for w in [nova_kit::units::WINDOW_MIN_W, 720.] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(964.)));
+                for part in 0..4 {
+                    vcx.update(|_, cx| show_part(part, cx));
+                    draw(&mut vcx);
+                    draw(&mut vcx);
+                    let switch = vcx.debug_bounds("home-view").unwrap_or_else(|| panic!("{chrome:?} {size:?} at {w}: the view switch"));
+                    let room = vcx.debug_bounds("header-title").expect("the title's place");
+                    let controls = gpui::px(w - chrome.header_right_inset());
+                    assert!(switch.left() >= room.left() && switch.right() <= room.right() && switch.right() <= controls, "{chrome:?} {size:?} at {w}, part {part}: the view switch stands whole, clear of the window's controls: {switch:?} in {room:?}");
+                    let edge = gpui::px(w);
+                    let parts: &[&str] = &["home-page-column", "memory-part", "memory-chart-card", "memory-stats", "memory-latest", "memory-recent", "memory-access-card", "memory-dream-line", "memory-sides", "memory-notes", "memory-graph", "memory-requests"];
+                    for &sel in parts {
+                        if let Some(b) = vcx.debug_bounds(sel) {
+                            assert!(b.right() <= edge, "{chrome:?} {size:?} at {w}, part {part}: {sel} ends inside the window: {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+    }
+}
