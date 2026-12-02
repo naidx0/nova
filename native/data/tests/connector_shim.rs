@@ -24,3 +24,37 @@ fn a_cmd_shim_on_the_path_starts_a_connectors_server_by_its_bare_name() {
     let bare = bare.expect("the shim starts by its bare name");
     assert_eq!(bare.tools.len(), 2, "{:?}", bare.tools);
 }
+
+/// A server that is a script with a `#!` line, the usual shape of a plugin's entry, starts on Windows under the
+/// interpreter that line names. Windows itself refuses the file ("not a valid Win32 application"), so a plugin whose
+/// entry was a script installed and then never started.
+#[cfg(windows)]
+#[test]
+fn a_script_with_a_shebang_line_starts_under_the_interpreter_it_names() {
+    use nova_data::sequence_core::connectors::list_tools;
+    const SCRIPT: &str = r#"#!/usr/bin/env node
+const lines = require("node:readline").createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (m.id === undefined) return;
+  const result = m.method === "initialize"
+    ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "script", version: "1" } }
+    : { tools: [{ name: "ping", description: "Ping.", inputSchema: { type: "object" } }] };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\n");
+});
+"#;
+    let dir = std::env::temp_dir().join(format!("nova-connector-script-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let script = dir.join("bin").join("plugin");
+    std::fs::write(&script, SCRIPT).unwrap();
+    let script = script.to_string_lossy().into_owned();
+    let count = |program: &str, args: &[String]| nova_data::seq_shell::rt::block_on(list_tools(program, args, &[], std::time::Duration::from_secs(30)));
+    // Positive control: the script is a working server when its interpreter is named.
+    let named = count("node", std::slice::from_ref(&script)).expect("node runs the script");
+    assert_eq!(named.tools.len(), 1, "{:?}", named.tools);
+    let own = count(&script, &[]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let own = own.expect("the script starts by itself");
+    assert_eq!(own.tools.len(), 1, "{:?}", own.tools);
+}
