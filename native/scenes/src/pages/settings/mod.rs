@@ -1326,7 +1326,7 @@ mod tests {
         // the colour-dot row — one idiom per axis.
         let (grid, step) = (b(&mut vcx, "mark-grid"), b(&mut vcx, "settings-column"));
         assert!(grid.left() >= step.left() && grid.right() <= step.right(), "the shape grid sits inside the column: {grid:?}");
-        assert_eq!(b(&mut vcx, "colour-dots").top() >= grid.bottom(), true, "the colour dots sit under the shape grid");
+        assert!(b(&mut vcx, "colour-dots").top() >= grid.bottom(), "the colour dots sit under the shape grid");
         // Every one of the twelve shapes is shown whole, none clipped by the card, in a column as narrow as the settings
         // sheet's (605b: the card there is about 670 wide, and the last design once fell off the end).
         let (_nova, sheet) = cx.add_window_view(|_, _| crate::Nova::new(Route::NewThread, nova_shell::Chrome::Mac));
@@ -1650,7 +1650,7 @@ mod tests {
                     && (q.bounds.size.height.0 - f32::from(b.size.height) * scale).abs() <= 1.0
                     && q.border_widths.left.0 > 0.
             };
-            let quad = quads.iter().filter(at_card).last().expect("the card's quad");
+            let quad = quads.iter().filter(at_card).next_back().expect("the card's quad");
             let ring = quad.border_widths.left.0 / scale;
             assert_eq!(ring, 1.0, "theme-card-{i}: a thin ring, picked or not");
             let (ink, sky) = vcx.update(|_, cx| (cx.theme().text1, cx.theme().primary));
@@ -1735,7 +1735,7 @@ mod tests {
             // The form is taller than this window: the card keeps its foot in the window and scrolls the form.
             let foot = vcx.debug_bounds("describe-foot").expect("the foot");
             assert!(f32::from(foot.bottom()) <= 864. && foot.bottom() <= card.bottom(), "{width}: Create stays in the window: {foot:?} {card:?}");
-            vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+            vcx.update(nova_kit::overlays::close);
             vcx.run_until_parked();
         }
     }

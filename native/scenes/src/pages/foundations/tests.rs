@@ -592,7 +592,7 @@ fn the_thread_menu_scene_opens_on_a_lit_thread_row(cx: &mut TestAppContext) {
     icons.sort();
     icons.dedup();
     assert_eq!(icons.len(), all, "each row of the thread menu wears its own icon: {items:?}");
-    vcx.update(|w, cx| overlays::close_all(w, cx));
+    vcx.update(overlays::close_all);
     draw(vcx);
     assert!(vcx.debug_bounds("overlay-surface").is_none() && !lit(vcx), "control: closed, the row is not lit");
 }

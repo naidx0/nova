@@ -5145,6 +5145,44 @@ pub fn step_done(s: &data::GoalStep) -> bool {
     s.state == StepState::Done
 }
 
+/// The quote button's menu id and its first row, which quotes into this thread's own chat box.
+pub const QUOTE_MENU: &str = "quote-menu";
+pub const QUOTE_HERE: &str = "Reply here";
+
+/// Who takes a quote of a selection in this thread's messages: a menu under the quote button, this chat box first,
+/// then everyone Send to reaches (Pilots, group chats, friends on other computers) with the selected words.
+pub(super) fn quote_owner(me: gpui::WeakEntity<ThreadView>) -> nova_kit::selectable::OnQuote {
+    use nova_kit::overlays::{Align, Lead, MenuEntry, MenuItem, Placement, Side};
+    std::rc::Rc::new(move |key, words, at, window, cx| {
+        let Some(ix) = items::message_ix(key) else { return };
+        let Some(view) = me.upgrade() else { return };
+        let from = view.read(cx).real_thread();
+        let here = {
+            let (me, words) = (me.clone(), words.clone());
+            MenuItem::new("here", Lead::Icon("quote"), QUOTE_HERE)
+                .on_select(move |window, cx| drop(me.update(cx, |v, cx| v.quote_words(ix, words.clone(), window, cx))))
+        };
+        let mut rows = vec![MenuEntry::Item(here)];
+        let sends = super::send_to::entries(super::send_to::Payload::Text { from, text: words.trim().to_string() }, from, cx);
+        // Only "No one to send to yet" comes back when there is no one: this chat box is then the only row.
+        if sends.len() > 1 {
+            rows.push(MenuEntry::Divider);
+            rows.extend(sends);
+        }
+        nova_kit::overlays::open_menu(
+            QUOTE_MENU,
+            at,
+            Placement::new(Side::Bottom, Align::Start).gap(6.),
+            super::send_to::MENU_W,
+            rows,
+            None,
+            None,
+            window,
+            cx,
+        );
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5548,7 +5586,7 @@ mod tests {
         });
         assert_eq!(says(cx), (OWN_ANSWER.to_string(), false, Some("Send".to_string())), "nothing picked: a blank send sends nothing");
         view.update(cx, |v, cx| v.answer(0, 0, cx));
-        assert_eq!(says(cx).1, true, "a pick arms the blank send");
+        assert!(says(cx).1, "a pick arms the blank send");
         view.update(cx, |v, cx| v.composer.update(cx, |c, cx| c.send(cx)));
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert!(matches!(&v.model.items[0], Item::PilotLine { question: Some(q), .. } if q.picked == Some(0)), "blank: the picked choice answers"));
@@ -5558,7 +5596,7 @@ mod tests {
             v.set_items(ask(true));
             cx.notify();
         });
-        assert_eq!(says(cx).1, true, "the suggestion arms the blank send");
+        assert!(says(cx).1, "the suggestion arms the blank send");
         view.update(cx, |v, cx| v.on_composer(&ComposerEvent::Send { text: " Email and phone ".into(), attachments: vec![] }, cx));
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
@@ -7464,42 +7502,4 @@ mod tests {
         assert_eq!(ThreadView::stack_gap(), nova_kit::units::sp_12, "the talk ends the kit's gap over the composer, tray or not");
         assert!(BOTTOM_FADE < ThreadView::stack_gap(), "at rest the fade lies in the air over the box, never on the last bubble");
     }
-}
-
-/// The quote button's menu id and its first row, which quotes into this thread's own chat box.
-pub const QUOTE_MENU: &str = "quote-menu";
-pub const QUOTE_HERE: &str = "Reply here";
-
-/// Who takes a quote of a selection in this thread's messages: a menu under the quote button, this chat box first,
-/// then everyone Send to reaches (Pilots, group chats, friends on other computers) with the selected words.
-pub(super) fn quote_owner(me: gpui::WeakEntity<ThreadView>) -> nova_kit::selectable::OnQuote {
-    use nova_kit::overlays::{Align, Lead, MenuEntry, MenuItem, Placement, Side};
-    std::rc::Rc::new(move |key, words, at, window, cx| {
-        let Some(ix) = items::message_ix(key) else { return };
-        let Some(view) = me.upgrade() else { return };
-        let from = view.read(cx).real_thread();
-        let here = {
-            let (me, words) = (me.clone(), words.clone());
-            MenuItem::new("here", Lead::Icon("quote"), QUOTE_HERE)
-                .on_select(move |window, cx| drop(me.update(cx, |v, cx| v.quote_words(ix, words.clone(), window, cx))))
-        };
-        let mut rows = vec![MenuEntry::Item(here)];
-        let sends = super::send_to::entries(super::send_to::Payload::Text { from, text: words.trim().to_string() }, from, cx);
-        // Only "No one to send to yet" comes back when there is no one: this chat box is then the only row.
-        if sends.len() > 1 {
-            rows.push(MenuEntry::Divider);
-            rows.extend(sends);
-        }
-        nova_kit::overlays::open_menu(
-            QUOTE_MENU,
-            at,
-            Placement::new(Side::Bottom, Align::Start).gap(6.),
-            super::send_to::MENU_W,
-            rows,
-            None,
-            None,
-            window,
-            cx,
-        );
-    })
 }

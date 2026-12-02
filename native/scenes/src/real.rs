@@ -1048,7 +1048,7 @@ mod tests {
         let old = api.create_thread("Project folder check".into(), "claude".into(), None, Some(dir.to_string_lossy().into_owned()), None).unwrap();
         assert_eq!(api.store.lock().unwrap().thread(old).unwrap().unwrap().topic, "chat", "control: filed as a chat");
         let m = sidebar(&api);
-        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
+        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
         assert_eq!(row(said).line.as_deref(), Some("Norwegian is the better value."));
         assert_eq!(row(busy).line.as_deref(), Some("Working"));
         assert_eq!(row(old).kind, Kind::Code, "a thread in a folder is a coding thread");
@@ -1059,7 +1059,7 @@ mod tests {
         let reply = serde_json::json!({"type": "text", "delta": "Tests pass, 3 files changed.\nMore."}).to_string();
         api.store.lock().unwrap().add_message(old, "agent", "text", &reply).unwrap();
         let m = sidebar(&api);
-        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
+        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
         assert_eq!(row(old).line.as_deref(), Some(format!("{folder}{}Tests pass, 3 files changed.", nova_kit::typeface::SEP).as_str()), "the folder, then the answer, one part: a comma is no part");
         // An imported session read as broken on load. It is
         // a chat, and its reply's commas cut the line into dotted shreds ("R... ...and..."). A chat's line is one part too.
@@ -1067,7 +1067,7 @@ mod tests {
         let came = api.create_thread("Imported session".into(), "claude".into(), None, None, None).unwrap();
         api.store.lock().unwrap().add_message(came, "agent", "text", &imported).unwrap();
         let m = sidebar(&api);
-        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
+        let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
         assert_eq!(row(came).line.as_deref(), Some("Read the logs, the stack and the config, then fix it."), "one part: a chat line keeps its commas as written");
         let _ = std::fs::remove_dir_all(&dir);
     }

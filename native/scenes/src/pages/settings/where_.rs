@@ -1819,7 +1819,7 @@ mod devices_tests {
         placed(cx);
         click(cx, what);
         if cx.update(|_, cx| overlays::is_open(where_add::SHEET, cx)) {
-            cx.update(|w, cx| overlays::close(w, cx));
+            cx.update(overlays::close);
         }
         cx.update(|_, cx| overlays::settle(cx));
         placed(cx);
@@ -1877,7 +1877,7 @@ mod devices_tests {
         for gone in ["add-device", "pair-code-field", "pairing", "pair-qr", "pair-phone"] {
             assert!(cx.debug_bounds(gone).is_none(), "{gone}: linking waits for the notice");
         }
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
         cx.update(|_, cx| overlays::settle(cx));
         placed(cx);
         assert_eq!(starts.load(Ordering::SeqCst), 0);
@@ -2320,7 +2320,7 @@ mod devices_tests {
         click(cx, "device-more-0");
         placed(cx);
         assert!(cx.debug_bounds("device-rename-0").is_some() && cx.debug_bounds("device-remove-0").is_none(), "this computer cannot remove itself");
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
         cx.update(|_, cx| overlays::settle(cx));
 
         // Connect makes a code the laptop redeems; the pairing row carries no QR tile or Phone row (no phone
@@ -3714,7 +3714,7 @@ mod tests {
         placed(cx);
         assert!(drawn(cx, "device-open-0") && drawn(cx, "device-rename-0"), "the place's Open and Rename, in the menu");
         assert!(!drawn(cx, "dev-open"), "the menu does not open the computer");
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
         cx.update(|_, cx| overlays::settle(cx));
         assert!(!drawn(cx, "device-folder"), "a chosen work folder has no button on the row");
         let docker = ["dev-0-sb-1", "dev-0-sb-2", "dev-0-sb-3", "dev-0-sb-4"].into_iter().find_map(|s| cx.debug_bounds(s)).expect("Docker nests under This Mac");
@@ -3733,7 +3733,7 @@ mod tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices".into()), Chrome::Mac));
         cx.run_until_parked();
         let find = |cx: &mut VisualTestContext, di: usize| (0..6).find_map(|i| cx.debug_bounds(Box::leak(format!("dev-{di}-sb-{i}").into_boxed_str()))).unwrap_or_else(|| panic!("computer {di} is drawn"));
-        let (mini, studio) = (find(cx, 1), find(cx, 2));
+        let (mini, _studio) = (find(cx, 1), find(cx, 2));
         // Less friction: nothing is open until a row is pressed, and a second press closes it.
         assert!(cx.debug_bounds("dev-open").is_none(), "closed until asked for");
         let press = |cx: &mut VisualTestContext| {
@@ -3854,7 +3854,7 @@ mod tests {
             assert!(!cx.update(|_, cx| overlays::is_open(SHEET, cx)), "{open} closes on its x");
         }
         // Run setup's question is the kit's confirm: the core's question as its title, Run, and the x.
-        cx.update(|w, cx| super::sample_sandbox_setup(w, cx));
+        cx.update(super::sample_sandbox_setup);
         cx.run_until_parked();
         assert!(cx.update(|_, cx| overlays::is_open(super::ASK, cx)), "the question opens");
         for part in ["sandbox-ask-dialog", "sandbox-ask-title", "sandbox-ask-close", "sandbox-ask-ok"] {

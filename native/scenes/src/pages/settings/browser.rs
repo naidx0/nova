@@ -525,7 +525,7 @@ mod tests {
         let opt = |n: usize| Box::leak(format!("{id}-opt{n}").into_boxed_str()) as &'static str;
         assert!(vcx.debug_bounds(opt(0)).is_some() && vcx.debug_bounds(opt(1)).is_some(), "their Chrome and Nova's");
         assert!(vcx.debug_bounds(opt(2)).is_none(), "and nothing else: no Ask each time");
-        vcx.update(|w, cx| nova_kit::overlays::close_all(w, cx));
+        vcx.update(nova_kit::overlays::close_all);
         vcx.update(|w, cx| set_browser("Nova's browser", w, cx));
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("browser-signins").is_none() && vcx.debug_bounds("browser-signins-bring").is_none(), "Nova's browser: no Sign-ins row");

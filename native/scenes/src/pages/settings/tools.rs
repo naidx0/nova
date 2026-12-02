@@ -1838,7 +1838,7 @@ mod tests {
         click(cx, "connector-manage-calendar");
         assert!(cx.debug_bounds("connector-calendar-manage-add").is_some(), "Add through another agent");
         assert!(cx.debug_bounds("connector-calendar-manage-remove").is_some(), "Remove");
-        cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+        cx.update(nova_kit::overlays::close);
         cx.run_until_parked();
         super::stage_agents(vec![("gmail", "claude"), ("gmail", "codex")], vec!["claude", "codex"]);
         cx.update(|_, cx| super::read_agents(cx));
@@ -1847,7 +1847,7 @@ mod tests {
         click(cx, "connector-manage-gmail");
         assert!(cx.debug_bounds("connector-gmail-manage-add").is_none(), "both agents here bring Gmail: none to add");
         assert!(cx.debug_bounds("connector-gmail-manage-remove").is_some(), "Remove");
-        cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+        cx.update(nova_kit::overlays::close);
         cx.run_until_parked();
         click(cx, "connector-manage-github");
         assert!(cx.debug_bounds("connector-github-manage-add").is_none(), "GitHub goes to every agent: nothing to add");

@@ -888,7 +888,7 @@ mod tests {
         let mut vcx = open(Some(true), "pilots/new", cx);
         click(&mut vcx, "describe-cancel");
         assert_eq!(route(&mut vcx), Route::SettingsPage("pilots".into()));
-        vcx.update(|w, cx| super::super::open_new_pilot(w, cx));
+        vcx.update(super::super::open_new_pilot);
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("describe-card").is_some(), "control: the card is open");
         click(&mut vcx, "describe-cancel");
@@ -1008,7 +1008,7 @@ mod tests {
                 });
                 vcx.run_until_parked();
                 assert!(vcx.debug_bounds("describe-card").is_some() && vcx.debug_bounds("hire-step").is_none(), "{ready:?} {how}: the focus card");
-                vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+                vcx.update(nova_kit::overlays::close);
                 vcx.run_until_parked();
             }
         }

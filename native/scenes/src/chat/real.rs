@@ -2782,7 +2782,7 @@ mod tests {
             // Contract change (the layered picker): the levels wait behind the bar's access button, which
             // names the lit one.
             let on = cx.debug_bounds(Box::leak(format!("model-menu-access:{word}").into_boxed_str())).is_some();
-            cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+            cx.update(nova_kit::overlays::close);
             draw(cx);
             on
         };
@@ -3829,7 +3829,7 @@ mod tests {
         view.update(cx, |v, cx| v.composer.update(cx, |c, cx| c.set_text("Au", cx)));
         assert_eq!(says(cx), ("Name the release".to_string(), false));
         view.update(cx, |v, cx| v.composer.update(cx, |c, cx| c.set_text("", cx)));
-        assert_eq!(says(cx).1, true);
+        assert!(says(cx).1);
         view.update(cx, |v, cx| v.send_answer(name, cx));
         assert_eq!(api.store.lock().unwrap().form_answers_of(t, ask).unwrap(), None, "no words typed: nothing stored");
         view.update(cx, |v, cx| v.on_composer(&ComposerEvent::Send { text: " Aurora ".into(), attachments: vec![] }, cx));

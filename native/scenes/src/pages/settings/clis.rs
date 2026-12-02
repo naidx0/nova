@@ -1397,7 +1397,7 @@ mod tests {
             nova_data::install(nova_data::testing::boot_fakes("clis-launch"), cx);
             at_launch(cx);
         });
-        let e = cx.update(|cx| clis(cx)).expect("the list after launch");
+        let e = cx.update(clis).expect("the list after launch");
         let settle = |cx: &mut gpui::TestAppContext, runs: usize| {
             for _ in 0..100 {
                 cx.run_until_parked();

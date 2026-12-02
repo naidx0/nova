@@ -475,7 +475,7 @@ fn minimising_the_preview_restores_the_chat_width(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Contract change (the pane usually takes up about 60% of the page): at its first 40% the
     // pane leaves this window's chat its whole column; widened to the room it had, it takes some of it.
-    cx.update(|w, cx| super::widen_pane(w, cx));
+    cx.update(super::widen_pane);
     cx.run_until_parked();
     let open = composer_width(cx);
     assert!(open < before, "the pane takes the right side: {open} against {before}");

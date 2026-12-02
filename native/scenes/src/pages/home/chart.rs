@@ -572,7 +572,7 @@ mod tests {
         let mut t = std::time::Instant::now();
         nova_kit::motion::set_virtual_now(Some(t));
         let (_, vcx) = cx.add_window_view(|_, _| Probe(0.9, "fade", 1));
-        let mut settle = |vcx: &mut gpui::VisualTestContext, t: &mut std::time::Instant| {
+        let settle = |vcx: &mut gpui::VisualTestContext, t: &mut std::time::Instant| {
             for _ in 0..40 {
                 *t += std::time::Duration::from_millis(50);
                 nova_kit::motion::set_virtual_now(Some(*t));

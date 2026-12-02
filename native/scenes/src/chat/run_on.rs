@@ -224,7 +224,7 @@ mod tests {
                 w.draw(cx).clear(cx);
             });
             cx.run_until_parked();
-            if ids.iter().all(|id| cx.debug_bounds(*id).is_some()) {
+            if ids.iter().all(|id| cx.debug_bounds(id).is_some()) {
                 return true;
             }
         }

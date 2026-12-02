@@ -3740,7 +3740,7 @@ mod tests {
         click(cx, "provider-add");
         click(cx, "add-cli-claude");
         let primaries = |cx: &mut gpui::VisualTestContext| ["add-continue-checking:Continue with Claude", "add-continue:Continue with Claude"].map(|s| drawn(cx, s).is_some());
-        assert_eq!(primaries(cx)[0], false, "control: a settled pick holds no waiting primary");
+        assert!(!primaries(cx)[0], "control: a settled pick holds no waiting primary");
         cx.update(|_, cx| {
             cx.default_global::<PickChecks>().0.insert("claude".into(), PickProbe::Checking);
             cx.refresh_windows();
@@ -4430,7 +4430,7 @@ mod tests {
         }
         let added = Prov { accounts: vec![acct("acc_grok", "grok", "xAI", None, ConnectedAs::CliSignIn, true)], ..grok };
         assert!(connected(&added, Some(&clis::SignIn::SignedIn)), "added and signed in: connected");
-        assert!(available(&[added.clone()]).is_empty(), "added: no longer offered");
+        assert!(available(std::slice::from_ref(&added)).is_empty(), "added: no longer offered");
         assert!(!connected(&added, Some(&clis::SignIn::SignedOut)), "the CLI says signed out: its CLI sign-in does not count");
         assert!(connected(&added, None), "an added account counts before the check answers (a default-home row needs the check)");
         let keyed = Prov { accounts: vec![acct("acc_grok_key", "grok", "Key", None, ConnectedAs::ApiKey, true)], ..added };
@@ -4917,7 +4917,7 @@ mod tests {
             assert!(drawn(cx, &sel).is_some(), "{sel} inside the one menu");
         }
         click(cx, &format!("acct-{second}-default"));
-        let default = |cx: &mut gpui::VisualTestContext| api.accounts_list().unwrap().into_iter().flat_map(|p| p.accounts).find(|a| a.is_default).map(|a| a.id);
+        let default = |_cx: &mut gpui::VisualTestContext| api.accounts_list().unwrap().into_iter().flat_map(|p| p.accounts).find(|a| a.is_default).map(|a| a.id);
         assert_eq!(default(cx), Some(second.clone()), "Set as default makes it the default");
         redraw(cx);
         assert!(drawn(cx, &format!("acct-crown-{second}")).is_some() && drawn(cx, &format!("acct-crown-{id}")).is_none(), "the crown moves with it");

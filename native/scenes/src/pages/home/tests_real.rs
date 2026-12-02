@@ -3325,7 +3325,7 @@ fn the_usage_popover_opens_at_once_and_reads_behind(cx: &mut TestAppContext) {
         vcx.run_until_parked();
     }
     assert_eq!(corner_reads(), after, "a redraw reads nothing");
-    vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+    vcx.update(nova_kit::overlays::close);
     vcx.run_until_parked();
     vcx.update(|w, cx| open(Rect { x: 20., y: 600., w: 176., h: 40. }, w, cx));
     vcx.update(|w, cx| w.draw(cx).clear(cx));

@@ -567,7 +567,7 @@ mod tests {
     #[gpui::test]
     fn the_card_title_names_the_count_and_the_channel(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
-        let rows = cx.update(|cx| super::sample(cx));
+        let rows = cx.update(super::sample);
         let one = vec![rows[0].clone()];
         assert_eq!(super::card_title(&State::Rows(rows), "site-launch"), "Create 3 tickets in #site-launch");
         assert_eq!(super::card_title(&State::Rows(one), "#launch-film"), "Create 1 ticket in #launch-film");

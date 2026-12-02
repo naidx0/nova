@@ -1675,7 +1675,7 @@ mod scales {
         frames(vcx);
         at(1_400);
         frames(vcx);
-        vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+        vcx.update(nova_kit::overlays::close);
         frames(vcx);
         at(1_500);
         frames(vcx);

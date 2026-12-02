@@ -177,7 +177,7 @@ fn the_notice_comes_first_and_nothing_is_hosted_without_it(cx: &mut TestAppConte
     frame(vcx);
     assert!(vcx.debug_bounds("share-notice").is_none(), "accepted: error={:?} node={}", state.read_with(vcx, |s, _| s.error.clone()), vcx.update(|_, cx| nova_data::peers(cx).is_some()));
     assert!(vcx.debug_bounds("share-mode").is_some(), "the mode choice follows");
-    assert_eq!(vcx.update(|_, cx| nova_data::peers(cx).is_some()), true);
+    assert!(vcx.update(|_, cx| nova_data::peers(cx).is_some()));
 }
 
 /// A run inside a chat (kind `member`) is never shared on its own, and sharing twice changes nothing.

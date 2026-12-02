@@ -626,7 +626,7 @@ mod tests {
         assert!(cards.top() > title.bottom(), "the cards sit under the hero: {title:?} {cards:?}");
         let (m, c) = (cx.debug_bounds("bot-card-morning").unwrap(), cx.debug_bounds("bot-card-computer").unwrap());
         assert!((m.top() - c.top()).abs() < gpui::px(1.) && m.right() < c.left(), "two to a row: {m:?} {c:?}");
-        assert_eq!(cx.debug_bounds("bot-morning-row-2").is_some(), true, "three results");
+        assert!(cx.debug_bounds("bot-morning-row-2").is_some(), "three results");
         let f = cx.debug_bounds("bot-computer-frame").unwrap();
         assert!((f32::from(f.size.width) / f32::from(f.size.height) - FRAME_RATIO).abs() < 0.02, "the screen is 16:10: {f:?}");
     }

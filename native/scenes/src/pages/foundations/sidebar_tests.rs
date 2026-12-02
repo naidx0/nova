@@ -201,7 +201,7 @@ fn a_section_menu_collapses_and_marks_its_threads_read(cx: &mut TestAppContext) 
     assert!(view.read_with(cx, |v, _| v.model.sections[0].channels.iter().all(|c| c.unread.is_none())));
     right_click(cx, "section-title-0");
     click(cx, "sidebar-section-menu-collapse");
-    assert_eq!(view.read_with(cx, |v, _| v.collapsed[0]), true);
+    assert!(view.read_with(cx, |v, _| v.collapsed[0]));
     // Contract change (sizing): the rows fold away on the section's spring, gone once it has run.
     nova_kit::motion::run_out();
     cx.update(|w, cx| {
@@ -671,7 +671,7 @@ fn waiting_and_failed_rows_wear_icons_and_working_keeps_its_dot(cx: &mut TestApp
 #[gpui::test]
 fn a_pilot_rows_state_is_a_dot_while_working_and_a_check_when_done(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Chrome::Mac);
-    let mut size = |cx: &mut VisualTestContext, sel: &'static str| cx.debug_bounds(sel).map(|b| f32::from(b.size.width));
+    let size = |cx: &mut VisualTestContext, sel: &'static str| cx.debug_bounds(sel).map(|b| f32::from(b.size.width));
     assert_eq!(size(cx, "sb-pilot-live-Lead"), None, "working: no dot, the words say it");
     assert_eq!(size(cx, "sb-pilot-done-Shipper"), None, "done: no check, the words say it");
     assert_eq!(size(cx, "sb-pilot-live-Scout"), None, "idle: no mark");
@@ -1932,7 +1932,7 @@ fn a_settled_thread_leaves_its_section_and_the_open_one_stays() {
     model.pinned.clear();
     model.rows_per_section = 5;
     let n = model.sections[0].channels.len();
-    assert!(n >= 3 && n <= 5, "the sample's first section fits the cap: {n}");
+    assert!((3..=5).contains(&n), "the sample's first section fits the cap: {n}");
     // Rows that are unread or wait on the person stay in view past a fold; these are plain ones.
     for c in &mut model.sections[0].channels {
         (c.unread, c.mentions, c.needs, c.failed) = (None, None, false, false);
@@ -3118,7 +3118,7 @@ fn search_is_a_nav_row_under_new(cx: &mut TestAppContext) {
         assert_eq!((cx.debug_bounds("sb-count-nav-0"), cx.debug_bounds("sb-count-nav-1")), (None, None), "{chrome:?}: no key at rest, as New");
         click(cx, "nav-slot-1");
         assert_eq!(open_id(cx).as_deref(), Some(super::palette::ID), "{chrome:?}: the row opens search");
-        cx.update(|w, cx| overlays::close(w, cx));
+        cx.update(overlays::close);
     }
 }
 
@@ -3137,7 +3137,7 @@ fn every_sidebar_row_reads_on_two_edges(cx: &mut TestAppContext) {
     for (s, k) in [("dm-name-0", "sb-dm-0"), ("dm-name-1", "sb-dm-1")] {
         let row = b(cx, Box::leak(k.to_string().into_boxed_str()));
         // Contract change: the face box is the sidebar's Pilot face (40), so the name starts after it.
-        let face = (row.left() + px(nova_shell::sidebar::BOT_MARK_X + nova_shell::sidebar::pilot_face(nova_shell::sidebar::BOT_ROW_H) + nova_kit::units::nav::ICON_GAP));
+        let face = row.left() + px(nova_shell::sidebar::BOT_MARK_X + nova_shell::sidebar::pilot_face(nova_shell::sidebar::BOT_ROW_H) + nova_kit::units::nav::ICON_GAP);
         assert!((b(cx, s).left() - face).abs() < px(0.6) && b(cx, s).left() >= text, "{s} starts one gap after its face {face:?}: {:?}", b(cx, s));
     }
     let lead = b(cx, "sb-glyph-nav-0").left();
@@ -3546,7 +3546,7 @@ fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) 
     settle(cx);
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let line = cx.debug_bounds("sb-session-line-release-checklist").expect("its second line");
-    let parts: Vec<gpui::Bounds<Pixels>> = cx.debug_selectors_visible().into_iter().filter(|(n, b)| n.to_string() == "sb-code-branch" && line.contains(&b.center())).map(|(_, b)| b).collect();
+    let parts: Vec<gpui::Bounds<Pixels>> = cx.debug_selectors_visible().into_iter().filter(|(n, b)| n == "sb-code-branch" && line.contains(&b.center())).map(|(_, b)| b).collect();
     assert_eq!(parts.len(), 2, "the folder and the reply: {parts:?}");
     let whole = cx.update(|w, _| nova_kit::typeface::text_width("landing-site", nova_shell::sidebar::SUBLINE, w));
     assert!(f32::from(parts[0].size.width) + 0.5 >= whole, "the folder is whole: {} of {whole}", f32::from(parts[0].size.width));

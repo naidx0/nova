@@ -1026,7 +1026,7 @@ mod tests {
         assert!(cx.debug_bounds("sc-git.corp.example-added").is_some(), "the added host, not signed in");
         assert!(cx.debug_bounds("sc-git.corp.example-sign-in").is_some() && cx.debug_bounds("sc-git.corp.example-remove").is_some());
         assert!(cx.debug_bounds("sc-add").is_some(), "+ Add host");
-        cx.update(|w, cx| add_host_open(w, cx));
+        cx.update(add_host_open);
         cx.run_until_parked();
         assert!(cx.debug_bounds("sc-add-host-field").is_some(), "the field opens");
         cx.update(|_, cx| add_host(" GHE.New.Example ".into(), cx));

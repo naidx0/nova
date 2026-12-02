@@ -1245,7 +1245,7 @@ pub(crate) mod tests {
             });
             if want == First::Team {
                 assert!(cx.debug_bounds("customize-sheet").is_some() && cx.debug_bounds("team-members").is_some(), "{key}: the Customize sheet opens on Team");
-                cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+                cx.update(nova_kit::overlays::close);
                 redraw(cx);
             }
         }
@@ -1431,7 +1431,7 @@ pub(crate) mod tests {
         redraw(cx);
         let at = |cx: &mut gpui::VisualTestContext| f32::from(cx.debug_bounds("onb-dots").expect("the dots are drawn").top());
         let provider_top = at(cx);
-        let count = cx.update(|_, cx| onboarding_providers(&cx.theme()).len());
+        let count = cx.update(|_, cx| onboarding_providers(cx.theme()).len());
         assert!(count > 0);
         for i in 0..count {
             let sel: &'static str = Box::leak(format!("onb-provider-line-{i}").into_boxed_str());
@@ -1480,7 +1480,7 @@ pub(crate) mod tests {
         let (_api, _nova, cx) = provider_step_with(cx, "onb-778-bounds", None, vec![c.clone()]);
         nova_kit::motion::set_virtual_now(Some(std::time::Instant::now() + std::time::Duration::from_secs(5)));
         redraw(cx);
-        let i = cx.update(|_, cx| onboarding_providers(&cx.theme()).iter().position(|p| tile_cli(&p.name, std::slice::from_ref(&c)).is_some())).unwrap();
+        let i = cx.update(|_, cx| onboarding_providers(cx.theme()).iter().position(|p| tile_cli(&p.name, std::slice::from_ref(&c)).is_some())).unwrap();
         let b = |cx: &mut gpui::VisualTestContext, s: String| cx.debug_bounds(Box::leak(s.into_boxed_str())).unwrap_or_else(|| panic!("drawn"));
         let (row, text) = (b(cx, format!("onb-status-row-{i}")), b(cx, format!("onb-status-{i}")));
         assert!(f32::from(text.right()) <= f32::from(row.right()) - 11.5, "{text:?} ends inside the padding of {row:?}");

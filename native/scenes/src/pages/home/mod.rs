@@ -588,7 +588,7 @@ mod tests {
         assert!((f32::from(col.right() - col.left()) - COLUMN).abs() <= 0.5, "{col:?}");
         let header = nova_kit::units::HEADER_H + 1.0;
         let first_gap = f32::from(col.top()) - header;
-        assert!(first_gap >= 0.0 && first_gap <= TOP + 0.5, "the empty block starts {first_gap} under the header, within {TOP}");
+        assert!((0.0..=TOP + 0.5).contains(&first_gap), "the empty block starts {first_gap} under the header, within {TOP}");
         assert_eq!(controls.top(), col.top(), "the Controls are the first card");
     }
 

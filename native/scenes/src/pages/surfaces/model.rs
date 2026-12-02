@@ -462,7 +462,7 @@ mod tests {
         let mut doc = gltf.clone();
         doc["buffers"][0] = serde_json::json!({"byteLength": bin.len()});
         let mut json = doc.to_string().into_bytes();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let mut b = Vec::new();
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!((at(0, 0), at(199, 0), at(0, 149), at(199, 149)), (0, 0, 0, 0), "the corners are the ground");
         // Faces facing different ways shade differently (it reads as a solid, not a silhouette).
         // The three-quarter view shows three faces of the cube, each lit differently and clearly apart.
-        let shades: std::collections::BTreeSet<u8> = px.chunks_exact(4).filter(|p| p[3] == 255).map(|p| p[2]).collect();
+        let shades: std::collections::BTreeSet<u8> = px.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).map(|p| p[2]).collect();
         let (lo, hi) = (*shades.first().unwrap(), *shades.last().unwrap());
         assert!(shades.len() >= 3 && hi - lo >= 40, "three face shades at least 40 apart: {shades:?}");
         assert_ne!(render(&m, turned(REST, 90.0, 0.0), 200, 150, [11, 99, 189]), px, "a drag turns it");

@@ -1008,7 +1008,7 @@ mod tests {
             ..Default::default()
         };
         let (cx, heard) = open_selector_with("Sonnet 5.5", hooks, cx);
-        assert_eq!(cx.update(|_, cx| overlays::is_open(SELECTOR_ID, cx)), true);
+        assert!(cx.update(|_, cx| overlays::is_open(SELECTOR_ID, cx)));
         assert!(cx.debug_bounds("model-menu-default").is_none(), "no row of its own");
         let tagged = cx.debug_bounds("model-menu-row-Opus 5.5").expect("the default model's row");
         let tick = cx.debug_bounds("model-menu-tick").expect("a check");

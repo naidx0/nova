@@ -574,7 +574,7 @@ mod tests {
     #[gpui::test]
     fn search_draws_the_at_lists_rows_and_heads(cx: &mut TestAppContext) {
         use nova_kit::controls::pick_list::{LABEL_H, ROW, ROW_GAP};
-        cx.update(|cx| nova_kit::theme::init(cx));
+        cx.update(nova_kit::theme::init);
         let p = Palette::new(Mode::Search, "", true);
         let rows: Vec<&'static str> = p.rows().iter().map(|r| r.group).collect();
         let (_v, cx) = cx.add_window_view(|_, cx| PaletteView { state: cx.new(|_| p), actions: Actions { mac: true, run: std::rc::Rc::new(|_, _, _| {}) } });
@@ -615,7 +615,7 @@ mod tests {
                 Ok(())
             }
         };
-        cx.update(|cx| nova_kit::theme::init(cx));
+        cx.update(nova_kit::theme::init);
         for (mode, q) in [(Mode::Search, ""), (Mode::Commands, "")] {
             let p = Palette::new(mode, q, true);
             let mut groups: Vec<&'static str> = p.rows().iter().map(|r| r.group).collect();

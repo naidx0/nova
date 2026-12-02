@@ -208,7 +208,7 @@ mod tests {
         (mine, theirs)
     }
 
-    fn open<'a>(slug: String, cx: &'a mut TestAppContext) -> &'a mut gpui::VisualTestContext {
+    fn open(slug: String, cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage(slug.into()), Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
         vcx.run_until_parked();

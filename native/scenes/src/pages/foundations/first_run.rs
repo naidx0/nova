@@ -219,7 +219,7 @@ impl Run {
     /// The step before the one on screen.
     pub fn previous(&self) -> Option<Step> {
         let at = self.at?;
-        Step::ALL.into_iter().filter(|s| *s < at).next_back()
+        Step::ALL.into_iter().rfind(|s| *s < at)
     }
 
     /// Back: the step before, with every answer kept.
@@ -1365,7 +1365,7 @@ mod tests {
         for id in ["claude", "codex"] {
             assert!(offered.iter().any(|a| a == id), "{id} is offered in the menu: {offered:?}");
         }
-        vcx.update(|w, cx| nova_kit::overlays::close_all(w, cx));
+        vcx.update(nova_kit::overlays::close_all);
         assert!(!drawn(vcx, "first-sign-in-codex".into()), "control: no sign-in row before a Codex model is picked");
         let gpt = models("codex").first().map(|(id, _)| id.clone()).expect("the registry has Codex models");
         vcx.update(|_, cx| (super::view::on().model)("codex".into(), gpt.clone(), cx));

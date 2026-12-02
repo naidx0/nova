@@ -3182,7 +3182,7 @@ mod tests {
                 api.accounts_remove(&a.id).unwrap();
             }
         }
-        assert_eq!(cx.update(|cx| clis::any_ready(cx)), Some(true), "control: the old rule saw a ready program");
+        assert_eq!(cx.update(clis::any_ready), Some(true), "control: the old rule saw a ready program");
         let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
         let composer = view.read_with(vcx, |v, _| v.composer.clone());
         composer.update(vcx, |c, cx| {

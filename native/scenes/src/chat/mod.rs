@@ -2941,6 +2941,29 @@ pub fn empty_state(
 /// An empty channel's one line: how to start.
 pub const CHANNEL_START: &str = "Say hello, or type @ to call a Pilot in.";
 
+/// 102tt's thread, replayed from stored events the way the store's rows read back.
+fn turns_102tt() -> Vec<data::Item> {
+    let mut b = real::Builder::new(false, Mark::Shipper);
+    let mut items = vec![];
+    let ev = |b: &mut real::Builder, items: &mut Vec<data::Item>, v: serde_json::Value, at: i64| b.event(items, &v, at);
+    b.person(&mut items, "hi", 0);
+    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"Not logged in \u{00b7} Please run /login"}), 300);
+    ev(&mut b, &mut items, serde_json::json!({"type":"error","message":"Claude is signed out. Connect it in Settings.\nNot logged in \u{00b7} Please run /login"}), 310);
+    ev(&mut b, &mut items, serde_json::json!({"type":"exit","code":0}), 320);
+    b.person(&mut items, "hello", 1_000);
+    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"I\u{2019}ll check the run log for prior context first."}), 2_000);
+    ev(&mut b, &mut items, serde_json::json!({"type":"step","kind":"term","label":"Ran","target":"tail -n 40 runlogs/4.jsonl","status":"done","id":"exec-1"}), 2_100);
+    ev(&mut b, &mut items, serde_json::json!({"type":"step","kind":"tool","label":"Used workspace","target":"","status":"failed","id":"exec-2"}), 6_100);
+    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"Hello! The earlier attempts were blocked by a login prompt. Tell me what you\u{2019}d like to work on."}), 5_500);
+    ev(&mut b, &mut items, serde_json::json!({"type":"done","summary":""}), 6_000);
+    items.push(data::Item::Receipt("1 tool call; denied 1; 1 provider switch".into()));
+    b.person(&mut items, "hi", 10_000);
+    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"Hi! What would you like to work on?"}), 12_000);
+    ev(&mut b, &mut items, serde_json::json!({"type":"done","summary":""}), 12_100);
+    items.push(data::Item::Receipt("2 tool calls; denied 1; 1 provider switch".into()));
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8786,7 +8809,7 @@ name: old
         // Contract change (the pane took up almost 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
-        cx.update(|w, cx| crate::pages::surfaces::widen_pane(w, cx));
+        cx.update(crate::pages::surfaces::widen_pane);
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
             nova_kit::motion::run_out();
@@ -9267,7 +9290,7 @@ name: old
         assert!(!cx.update(|_, cx| nova_kit::overlays::is_open(super::dm::ID, cx)), "the settings panel stays shut: one surface");
         let rail = crate::pages::foundations::data::model_providers(gpui::black());
         assert!(rail.len() >= 2, "every connected agent has its own models: {}", rail.len());
-        cx.update(|window, cx| nova_kit::overlays::close(window, cx));
+        cx.update(nova_kit::overlays::close);
         draw(cx);
         nova_kit::motion::run_out();
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
@@ -10100,7 +10123,7 @@ name: old
                 cx.run_until_parked();
             }
             assert!(drawn > 0, "{w}: the column was drawn");
-            cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+            cx.update(nova_kit::overlays::close);
         }
     }
 
@@ -10183,7 +10206,7 @@ name: old
                     under |= b.top() >= scroll.bottom() - gpui::px(0.5);
                 }
                 assert_eq!(under, cx.debug_bounds("model-menu-more-fade:access").is_some(), "{tag}: the access list fades its fold exactly when more is under");
-                cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+                cx.update(nova_kit::overlays::close);
                 // The layer's size is the app's: a window left open would lend the next one its own.
                 cx.update(|w, _| w.remove_window());
                 cx.run_until_parked();
@@ -10341,7 +10364,7 @@ name: old
                 let rows = (f32::from(list.size.height) - 6.) / row_h;
                 assert!(shown >= 1 && (rows - rows.round()).abs() < 0.05, "{tag}: no side has the room: the list is shorter, in whole rows: {shown} {list:?}");
             }
-            cx.update(|w, cx| nova_kit::overlays::close(w, cx));
+            cx.update(nova_kit::overlays::close);
             settle(cx);
             assert!(cx.debug_bounds("start-hero:hushed").is_none(), "{tag}: the hero row is back once the picker closes");
             // The layer's size is the app's: a window left open would lend the next one its own.
@@ -10464,27 +10487,4 @@ name: old
         );
         cx.update(nova_kit::overlays::close);
     }
-}
-
-/// 102tt's thread, replayed from stored events the way the store's rows read back.
-fn turns_102tt() -> Vec<data::Item> {
-    let mut b = real::Builder::new(false, Mark::Shipper);
-    let mut items = vec![];
-    let ev = |b: &mut real::Builder, items: &mut Vec<data::Item>, v: serde_json::Value, at: i64| b.event(items, &v, at);
-    b.person(&mut items, "hi", 0);
-    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"Not logged in \u{00b7} Please run /login"}), 300);
-    ev(&mut b, &mut items, serde_json::json!({"type":"error","message":"Claude is signed out. Connect it in Settings.\nNot logged in \u{00b7} Please run /login"}), 310);
-    ev(&mut b, &mut items, serde_json::json!({"type":"exit","code":0}), 320);
-    b.person(&mut items, "hello", 1_000);
-    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"I\u{2019}ll check the run log for prior context first."}), 2_000);
-    ev(&mut b, &mut items, serde_json::json!({"type":"step","kind":"term","label":"Ran","target":"tail -n 40 runlogs/4.jsonl","status":"done","id":"exec-1"}), 2_100);
-    ev(&mut b, &mut items, serde_json::json!({"type":"step","kind":"tool","label":"Used workspace","target":"","status":"failed","id":"exec-2"}), 6_100);
-    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"Hello! The earlier attempts were blocked by a login prompt. Tell me what you\u{2019}d like to work on."}), 5_500);
-    ev(&mut b, &mut items, serde_json::json!({"type":"done","summary":""}), 6_000);
-    items.push(data::Item::Receipt("1 tool call; denied 1; 1 provider switch".into()));
-    b.person(&mut items, "hi", 10_000);
-    ev(&mut b, &mut items, serde_json::json!({"type":"text","delta":"Hi! What would you like to work on?"}), 12_000);
-    ev(&mut b, &mut items, serde_json::json!({"type":"done","summary":""}), 12_100);
-    items.push(data::Item::Receipt("2 tool calls; denied 1; 1 provider switch".into()));
-    items
 }

@@ -307,7 +307,7 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
     vcx.simulate_resize(size(px(1400.), px(900.)));
     settle(vcx);
-    let place = view.read_with(vcx, |v, cx| obs::place_of(v, cx));
+    let place = view.read_with(vcx, obs::place_of);
     let icon = crate::computers::of_thread(&api, id);
     assert_eq!(place.icon, icon, "the device's own icon, the header's");
     let (_, whole_path) = place.folder.clone().expect("control: the thread works in a folder");
