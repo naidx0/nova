@@ -1818,7 +1818,7 @@ fn made_of(api: &Api, id: i64) -> Option<super::data::Made> {
         None => t.parent_id.and_then(|p| api.store.lock().ok()?.thread(p).ok().flatten()).and_then(|l| l.project).filter(|p| !p.is_empty()),
     };
     let rows = api.projects_list().unwrap_or_default();
-    Some(super::data::Made { title: t.title.into(), tile: crate::project::tile_at(path.as_deref(), &rows) })
+    Some(super::data::Made { title: t.title.into(), tile: crate::project::thread_tile(path.as_deref(), &rows) })
 }
 
 /// Whether a Pilot's line says the task its handoff row carries (core's `ask_line` of it: the mentions and case aside,
@@ -2131,8 +2131,8 @@ pub fn group_for_thread(api: &Api, id: i64) -> Option<crate::real::Group> {
     None
 }
 
-/// The sticky model a new thread starts on (after T3 Code's sticky composer model): the one picked last, while a
-/// connected provider still lists it, else the lead Pilot's (the first Pilot whose provider is added), else the first
+/// The sticky model a new thread starts on (after T3 Code's sticky composer model): the default set in Settings, else
+/// the one picked last, while a connected provider still lists it, else the lead Pilot's (the first Pilot whose provider is added), else the first
 /// connected provider's first model.
 pub const NEW_MODEL_KEY: &str = "new_thread.model";
 /// The level the kept pick was made at (a level id; empty for none): New starts its box and its picker on both.
@@ -2153,8 +2153,18 @@ fn new_thread_choice(api: &Api) -> Option<(String, String, Option<String>)> {
     let level = |a: &str, m: &str, e: Option<String>| e.filter(|e| listed(a, m).is_some_and(|x| x.efforts.contains(e)));
     let kept = ui_read(api, |s| s.kv(NEW_MODEL_KEY).ok().flatten());
     let kept = kept.and_then(|v| v.split_once('/').map(|(a, m)| (a.to_string(), m.to_string())));
+    let kept_level = || ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten());
+    // The default the person set in Settings leads; the kept pick's level goes with it when it is the same model.
+    let set = ui_read(api, |s| s.app_settings(None).ok()).and_then(|a| {
+        let d = &a.values["default_model"];
+        Some((d["provider"].as_str()?.to_string(), d["model"].as_str()?.to_string()))
+    });
+    if let Some((a, m)) = set.filter(|(a, m)| listed(a, m).is_some()) {
+        let e = level(&a, &m, kept_level().filter(|_| kept.as_ref() == Some(&(a.clone(), m.clone()))));
+        return Some((a, m, e));
+    }
     if let Some((a, m)) = kept.filter(|(a, m)| listed(a, m).is_some()) {
-        let e = level(&a, &m, ui_read(api, |s| s.kv(NEW_EFFORT_KEY).ok().flatten()));
+        let e = level(&a, &m, kept_level());
         return Some((a, m, e));
     }
     let pilot = api.teammates_list(None).unwrap_or_default().into_iter().find_map(|t| t.model.clone().filter(|m| listed(&t.agent, m).is_some()).map(|m| (t.agent.clone(), m, t.effort.clone())));
@@ -2254,7 +2264,11 @@ impl Real {
         let p = reg.provider(agent);
         let name = match (p, model) {
             (Some(p), Some(m)) => p.models.iter().find(|x| x.id == m).map(|x| x.label.clone().unwrap_or(x.name.clone())).unwrap_or(m.to_string()),
-            (Some(p), None) => p.name.clone(),
+            // No model of its own: the one the provider runs by default, by its name (never the provider's).
+            (Some(p), None) => p.models.first().map_or(p.name.clone(), |m| {
+                let name = m.label.clone().unwrap_or(m.name.clone());
+                name.strip_suffix(super::dm::DEFAULT_TAIL).map_or(name.clone(), str::to_string)
+            }),
             (None, m) => m.unwrap_or(agent).to_string(),
         };
         let icon = nova_kit::catalog::Provider::parse(agent).map(|p| p.icon()).unwrap_or("");
@@ -2675,6 +2689,45 @@ mod tests {
         assert_eq!(new.real.as_ref().map(|r| (r.agent.as_str(), r.model.as_deref())), Some(("", None)), "no agent stands in");
         api.accounts_add("codex", "Work", nova_data::seq_shell::accounts::NewAccount::CliSignIn).unwrap();
         assert_eq!(super::new_thread_model(&api).map(|(a, _)| a).as_deref(), Some("codex"), "the one added provider is the default");
+    }
+
+    /// Settings said Codex GPT-6 Luna, yet New started on "Claude Code High", the pick kept from an earlier New: the
+    /// default the person set in Settings is what New starts on, at the kept level when the kept pick is that model.
+    /// Control: with no default set, the kept pick still leads.
+    #[gpui::test]
+    fn a_new_thread_starts_on_the_default_model_set_in_settings(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("new-default-model"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        new_on_claude_alone(&api);
+        api.accounts_add("codex", "Work", nova_data::seq_shell::accounts::NewAccount::CliSignIn).unwrap();
+        super::keep_new_thread_model(&api, "claude", "default", Some("high"));
+        let kept = Some(("claude".to_string(), "default".to_string()));
+        assert_eq!(super::new_thread_model(&api), kept, "control: no default set, the kept pick");
+        api.store.lock().unwrap().app_settings_set(None, &serde_json::json!({ "default_model": { "provider": "codex", "model": "gpt-6-luna" } })).unwrap();
+        assert_eq!(super::new_thread_model(&api), Some(("codex".to_string(), "gpt-6-luna".to_string())), "the default set in Settings");
+        assert_eq!(super::new_thread_effort(&api, "codex", "gpt-6-luna"), None, "the kept level was another model's");
+        super::keep_new_thread_model(&api, "codex", "gpt-6-luna", Some("high"));
+        assert_eq!(super::new_thread_effort(&api, "codex", "gpt-6-luna").as_deref(), Some("high"), "the kept level of the same model");
+    }
+
+    /// The composer's picker read "Claude Code High" on a thread with no model of its own: a provider, not a model. It
+    /// names the model the provider runs by default ("Opus 5.5"), without the "(default)" tail. Control: a thread's own
+    /// model is named as before.
+    #[gpui::test]
+    fn a_thread_with_no_model_of_its_own_names_its_providers_default_model(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("label-default-model"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let reg = nova_data::Api::list_models();
+        let claude = reg.provider("claude").expect("Claude is listed");
+        let first = claude.models.first().expect("a model");
+        let want = first.label.clone().unwrap_or(first.name.clone());
+        let want = want.strip_suffix(crate::chat::dm::DEFAULT_TAIL).unwrap_or(&want).to_string();
+        let real = super::Real(api.clone());
+        let (label, _) = real.model_label("claude", None);
+        assert_eq!(label.as_ref(), want, "the default model's name");
+        assert_ne!(label.as_ref(), claude.name, "never the provider's name");
+        let sonnet = claude.models.iter().find(|m| m.id == "sonnet").expect("Sonnet is listed");
+        assert_eq!(real.model_label("claude", Some("sonnet")).0.as_ref(), sonnet.label.clone().unwrap_or(sonnet.name.clone()), "control: its own model");
     }
 
     /// Only the person's own added provider, and every Pilot gone: the test owns its New.
