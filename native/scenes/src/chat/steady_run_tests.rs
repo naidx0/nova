@@ -231,6 +231,7 @@ fn repeated_steps_without_ids_draw_as_one_row(cx: &mut TestAppContext) {
                 closing: None,
                 // Open under the "Steps of a run" default.
                 collapsed: crate::pages::settings::appearance::steps_open(false),
+                turn: None,
             },
         ])
     });

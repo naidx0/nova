@@ -68,11 +68,11 @@ fn an_open_runs_rows_stay_inside_the_window(cx: &mut TestAppContext) {
         vcx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(800.)));
         let person = Who::Person { name: "Sam".into(), initials: "S".into(), fill: 0 };
         let answer = if activity {
-            Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "18s".into(), steps: steps(), closing: None, collapsed: false }
+            Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "18s".into(), steps: steps(), closing: None, collapsed: false, turn: None }
         } else {
             let mut m = Item::message(Who::Pilot(Mark::Lead), "6:50 PM", vec![data::t("On it.")]);
             if let Item::Message { work, .. } = &mut m {
-                *work = Some(data::Work { duration: "18s".into(), steps: steps(), collapsed: false });
+                *work = Some(data::Work { duration: "18s".into(), steps: steps(), collapsed: false, turn: None });
             }
             m
         };

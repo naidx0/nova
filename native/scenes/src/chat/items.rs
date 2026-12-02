@@ -1169,6 +1169,7 @@ pub fn render(
             steps,
             closing,
             collapsed,
+            ..
         } => activity(
             *m,
             verb,

@@ -439,7 +439,7 @@ pub fn scene_items(computer: bool) -> Vec<super::data::Item> {
     vec![
         Item::Day("Today 11:40".into()),
         Item::bubble(ask),
-        Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "24s".into(), steps, closing: None, collapsed: false },
+        Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "24s".into(), steps, closing: None, collapsed: false, turn: None },
         Item::line(Mark::Lead, said),
     ]
 }

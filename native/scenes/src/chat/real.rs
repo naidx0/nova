@@ -183,13 +183,12 @@ pub fn child_ended(items: &mut [Item], child: i64) -> bool {
     hit
 }
 
-/// A turn's work is one row (not "Worked", "Worked", "Worked for 23s": one Worked for everything). The agent's own
-/// steps and the Pilot's calls to Sequence's tools came as separate work rows, and words said between them broke the
-/// fold: neighbouring work rows of one Pilot become one, its steps in order, the words between them a thought step,
-/// the longest of their times its time. Returns whether it merged any.
-/// `step` is the quiet activity row Sequence's own MCP server leaves for a call the agent already drew. The stored
-/// row names only the act ("Looked up memory"); the agent's step can carry the arguments ("Looked up memory tree").
-/// One of the two stays, with the thread the activity row opened and the fuller words.
+/// A step joins a work row's steps. One call's two rows are one, found by the call's id; two calls the agent named are
+/// two rows whatever their words (a call made again draws as one row with its count, `items::work_steps`). Words join
+/// a row only where a side has no call id: `step` is then the quiet activity row Sequence's own MCP server leaves for
+/// a call the agent already drew (or a step stored before calls had ids). The stored row names only the act ("Looked up
+/// memory"); the agent's step can carry the arguments ("Looked up memory tree"). One of the two stays, with the thread
+/// the activity row opened and the fuller words.
 fn absorb_step(steps: &mut Vec<Step>, step: Step) {
     let own_tool = |text: &str| {
         matches!(
@@ -217,14 +216,13 @@ fn absorb_step(steps: &mut Vec<Step>, step: Step) {
                 .strip_prefix(short)
                 .is_some_and(|rest| rest.starts_with(char::is_whitespace))
     };
-    // Two calls that drove the screen or the browser stay two rows, each with its own shot, even in the same words
-    // ("Took a screenshot", twice); other calls in the same words stay one row.
-    let other_call = |a: &Step, b: &Step| {
-        (super::shots::drove(a).is_some() || super::shots::drove(b).is_some())
-            && matches!((&a.call, &b.call), (Some(x), Some(y)) if !x.id.is_empty() && !y.id.is_empty() && x.id != y.id)
-    };
+    let call = |s: &Step| s.call.as_ref().map(|c| c.id.clone()).filter(|id| !id.is_empty());
     for have in steps.iter_mut() {
-        if !duplicate(&have.text, &step.text) || other_call(have, &step) {
+        let same = match (call(have), call(&step)) {
+            (Some(a), Some(b)) => a == b,
+            _ => duplicate(&have.text, &step.text),
+        };
+        if !same {
             continue;
         }
         if step.text.len() > have.text.len() {
@@ -480,6 +478,11 @@ pub fn fold_files(items: &mut Vec<Item>) -> bool {
 /// The step a `thread` message reads as in the run ("Messaged a thread", `event.rs` and `claude.rs`).
 const MESSAGED_THREAD: &str = "Messaged a thread";
 
+/// A turn's work is one row (not "Worked", "Worked", "Worked for 23s": one Worked for everything): a later work row of
+/// the same turn and Pilot joins the first, wherever it stands, its steps in order, the longest of their times its time.
+/// Rows no run wrote (Nova's own tool rows, a store from before turns were kept) join as they did before ids: the next
+/// work row of the same Pilot, past at most one plain line of its words, which becomes a thought step. Two rows of two
+/// turns never join. Returns whether it merged any.
 pub fn fold_work(items: &mut Vec<Item>) -> bool {
     let mut merged = hang_sessions(items);
     merged |= join_relays(items);
@@ -505,26 +508,37 @@ pub fn fold_work(items: &mut Vec<Item>) -> bool {
     }
     let mut i = 0;
     while i < items.len() {
-        let Item::Activity { mark, .. } = &items[i] else {
+        let Item::Activity { mark, turn, .. } = &items[i] else {
             i += 1;
             continue;
         };
-        let mark = *mark;
-        // The next work row of the same Pilot, past at most one plain line of its words.
-        let thought = match items.get(i + 1) {
-            Some(Item::PilotLine { mark: m, text, question: None, citations, .. }) if *m == mark && citations.is_empty() && !text.trim().is_empty() => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")),
-            _ => None,
+        let (mark, turn) = (*mark, turn.clone());
+        // A later row of the same turn and Pilot, whatever stands between them.
+        let same = turn.as_ref().and_then(|k| (i + 1..items.len()).find(|&j| matches!(&items[j], Item::Activity { mark: m, turn: Some(t), .. } if *m == mark && t == k)));
+        let (next, thought) = match same {
+            Some(j) => (j, None),
+            None => {
+                // A row no run wrote: the next work row of the same Pilot, past at most one plain line of its words.
+                let thought = match items.get(i + 1) {
+                    Some(Item::PilotLine { mark: m, text, question: None, citations, .. }) if *m == mark && citations.is_empty() && !text.trim().is_empty() => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")),
+                    _ => None,
+                };
+                let next = i + 1 + usize::from(thought.is_some());
+                if !matches!(items.get(next), Some(Item::Activity { mark: m, turn: t, .. }) if *m == mark && (turn.is_none() || t.is_none())) {
+                    i += 1;
+                    continue;
+                }
+                (next, thought)
+            }
         };
-        let next = i + 1 + usize::from(thought.is_some());
-        if !matches!(items.get(next), Some(Item::Activity { mark: m, .. }) if *m == mark) {
-            i += 1;
-            continue;
-        }
-        let Item::Activity { steps: more, duration: d2, collapsed: c2, verb: v2, .. } = items.remove(next) else { unreachable!() };
+        let Item::Activity { steps: more, duration: d2, collapsed: c2, verb: v2, turn: t2, .. } = items.remove(next) else { unreachable!() };
         if thought.is_some() {
             items.remove(i + 1);
         }
-        let Item::Activity { steps, duration, collapsed, verb, .. } = &mut items[i] else { unreachable!() };
+        let Item::Activity { steps, duration, collapsed, verb, turn, .. } = &mut items[i] else { unreachable!() };
+        if turn.is_none() {
+            *turn = t2;
+        }
         steps.extend(thought.map(|w| Step { glyph: "brain", text: w.into(), meta: None, running: false, failed: false, opens: None, call: None }));
         for step in more {
             if !step.text.trim().is_empty() {
@@ -614,8 +628,9 @@ pub struct Builder {
     react: nova_data::sequence_core::groupchat::ReactionFilter,
     /// Where a reply's words since its last step start (its row, its span, the byte): a step folds them into the work.
     said: Option<(usize, usize, usize)>,
-    /// Each call's id and the words of its row, so its later update replaces that row even when its words change.
-    calls: Vec<(String, SharedString)>,
+    /// The turn the next events belong to: the stored row's run ([`Self::row`]), or a live run's own key ([`Self::turn`]).
+    /// `None` for a row no run wrote: its work joins by position, as before turns were kept.
+    turn: Option<SharedString>,
     /// The call under way (its running step came, its end not yet): a screenshot that arrives belongs to its row.
     open_call: Option<String>,
     /// A screenshot that came before any step of its call: the next step is that call.
@@ -666,7 +681,7 @@ pub fn merge_tails(items: &mut Vec<Item>) -> bool {
 
 impl Builder {
     pub fn new(dm: bool, base: Mark) -> Self {
-        Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, calls: Vec::new(), open_call: None, pending: None, thinks: false, edited: Vec::new() }
+        Self { dm, base, speaker: base, live: false, open_text: false, activity_at: None, joined: Vec::new(), names: Vec::new(), touched: None, echo: (String::new(), 0), react: Default::default(), said: None, turn: None, open_call: None, pending: None, thinks: false, edited: Vec::new() }
     }
 
     /// A work product (a doc, sheet, diagram, CSV or artifact) lands in the chat as a chip anyone can open, on the
@@ -743,6 +758,53 @@ impl Builder {
     /// How long from `now` until a live run's work row shows its next second: one second while no work has begun.
     pub fn next_second(&self, now: i64) -> std::time::Duration {
         nova_kit::motion::until_next_second(self.activity_at.map_or(0, |start| (now - start).max(0) as u64))
+    }
+
+    /// The stored row read next was written by run `run` (core `Message::run_id`): its events key on that turn.
+    pub fn row(&mut self, run: Option<&str>) {
+        self.turn = run.map(|r| r.to_string().into());
+    }
+
+    /// The turn this event belongs to. A live builder streams one run: it keys that run the first time it is asked.
+    fn turn(&mut self) -> Option<SharedString> {
+        if self.live && self.turn.is_none() {
+            static LIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            self.turn = Some(format!("live-{}", LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).into());
+        }
+        self.turn.clone()
+    }
+
+    /// The speaker's work for this turn in a channel's reply, and the words said just before this event, taken out of
+    /// the reply they were said in as a thought ([`said_thought`]). A turn's work is where its first step put it: a
+    /// question, a sub-thread's row or words said after them never start a second, and a reply said after them that
+    /// is left with nothing goes, its words now the work's. A row no run wrote takes the speaker's reply, as before.
+    fn reply_work<'a>(&mut self, items: &'a mut Vec<Item>, said: Option<(usize, usize, usize)>, at: i64) -> Option<(&'a mut Work, Option<Step>)> {
+        let last = items.len().checked_sub(1);
+        let plain = !matches!(items.last(), Some(Item::Message { id: Some(TAIL), .. }));
+        let thought = match (last, items.last_mut()) {
+            (Some(l), Some(Item::Message { body, .. })) => said_thought(body, said, plain, l),
+            _ => None,
+        };
+        let turn = self.turn();
+        let speaker = self.speaker;
+        let own = turn.as_ref().and_then(|k| items.iter().rposition(|i| matches!(i, Item::Message { who: Who::Pilot(m), work: Some(Work { turn: Some(t), .. }), .. } if *m == speaker && t == k)));
+        let ix = match own {
+            Some(ix) => {
+                if thought.is_some() && last.is_some_and(|l| l > ix) && items.last().is_some_and(bare_reply) {
+                    items.pop();
+                }
+                if ix + 1 < items.len() {
+                    self.touched = Some(self.touched.map_or(ix, |t| t.min(ix)));
+                }
+                ix
+            }
+            None => {
+                self.head(items, at)?;
+                items.iter().rposition(|x| !matches!(x, Item::Message { id: Some(TAIL), .. }))?
+            }
+        };
+        let Some(Item::Message { work, .. }) = items.get_mut(ix) else { return None };
+        Some((work.get_or_insert_with(|| Work { duration: "".into(), steps: vec![], collapsed: true, turn }), thought))
     }
 
     /// The next agent rows are `mark`'s, in a message of their own (a group chat's next Pilot).
@@ -908,22 +970,12 @@ impl Builder {
             _ if self.open_call.as_deref() == Some(id.as_str()) => self.open_call = None,
             _ => {}
         }
-        // A service call that failed says so in its words ("Gmail search through Codex failed"): still its one row.
-        let was = self.calls.iter().rfind(|(c, _)| !id.is_empty() && *c == id).map(|(_, t)| t.to_string());
-        if !id.is_empty() {
-            self.calls.retain(|(c, _)| *c != id);
-            self.calls.push((id.clone(), step.text.clone()));
-        }
         if !self.dm {
             // A channel's reply carries its own work row, folded until someone opens it.
             let start = *self.activity_at.get_or_insert(at);
-            let last = items.len().wrapping_sub(1);
-            let plain = !matches!(items.last(), Some(Item::Message { id: Some(TAIL), .. }));
-            if let Some(Item::Message { work, body, .. }) = self.head(items, at) {
-                let thought = said_thought(body, said, plain, last);
-                let w = work.get_or_insert_with(|| Work { duration: "".into(), steps: vec![], collapsed: true });
+            if let Some((w, thought)) = self.reply_work(items, said, at) {
                 w.steps.extend(thought);
-                add_step(&mut w.steps, step, &id, was.as_deref());
+                add_step(&mut w.steps, step, &id);
                 w.duration = nova_kit::platform::duration(((at - start).max(0) / 1000) as u32).into();
             }
         } else {
@@ -941,22 +993,35 @@ impl Builder {
             }
             let thought = thought.filter(|w| !w.is_empty()).map(|w| Step { glyph: "brain", text: w.into(), meta: None, running: false, failed: false, opens: None, call: None });
             // Not "Worked for 1s", then "Worked for 18s": a turn's steps go to its one track, whatever came between
-            // them.
-            let track = self.activity_at.and(items.iter().rposition(|x| matches!(x, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. } | Item::Activity { .. })));
-            let track = track.filter(|&k| matches!(&items[k], Item::Activity { mark, .. } if *mark == self.speaker));
-            if let (Some(start), Some(Item::Activity { steps, duration, .. })) = (self.activity_at, track.and_then(|k| items.get_mut(k))) {
-                steps.extend(thought);
-                add_step(steps, step, &id, was.as_deref());
-                *duration = nova_kit::platform::duration(((at - start).max(0) / 1000) as u32).into();
-                if track.is_some_and(|k| k + 1 < items.len()) {
-                    self.touched = Some(self.touched.map_or(track.unwrap(), |t| t.min(track.unwrap())));
+            // them. The turn's own track, wherever it stands; a row no run wrote looks back to the person's last words.
+            let turn = self.turn();
+            let speaker = self.speaker;
+            let track = match &turn {
+                Some(k) => items.iter().rposition(|x| matches!(x, Item::Activity { turn: Some(t), mark, .. } if t == k && *mark == speaker)),
+                None => self
+                    .activity_at
+                    .and(items.iter().rposition(|x| matches!(x, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. } | Item::Activity { .. })))
+                    .filter(|&k| matches!(&items[k], Item::Activity { mark, .. } if *mark == speaker)),
+            };
+            match track {
+                Some(k) => {
+                    let start = *self.activity_at.get_or_insert(at);
+                    if let Some(Item::Activity { steps, duration, .. }) = items.get_mut(k) {
+                        steps.extend(thought);
+                        add_step(steps, step, &id);
+                        *duration = nova_kit::platform::duration(((at - start).max(0) / 1000) as u32).into();
+                    }
+                    if k + 1 < items.len() {
+                        self.touched = Some(self.touched.map_or(k, |t| t.min(k)));
+                    }
                 }
-            } else {
-                self.activity_at = Some(at);
-                let mut steps: Vec<Step> = thought.into_iter().collect();
-                add_step(&mut steps, step, &id, was.as_deref());
-                // A direct thread keeps its work to one quiet line in the bubbles.
-                items.push(Item::Activity { mark: self.speaker, verb: "worked".into(), duration: "".into(), steps, closing: None, collapsed: true });
+                None => {
+                    self.activity_at = Some(at);
+                    let mut steps: Vec<Step> = thought.into_iter().collect();
+                    add_step(&mut steps, step, &id);
+                    // A direct thread keeps its work to one quiet line in the bubbles.
+                    items.push(Item::Activity { mark: self.speaker, verb: "worked".into(), duration: "".into(), steps, closing: None, collapsed: true, turn });
+                }
             }
         }
         if let Some(c) = made {
@@ -975,12 +1040,8 @@ impl Builder {
         self.open_text = false;
         let said = self.said.take().filter(|_| said_before);
         let start = *self.activity_at.get_or_insert(at);
-        let last = items.len().wrapping_sub(1);
-        let plain = !matches!(items.last(), Some(Item::Message { id: Some(TAIL), .. }));
         let live = self.live;
-        let Some(Item::Message { work, body, .. }) = self.head(items, at) else { return };
-        let thought = said_thought(body, said, plain, last);
-        let w = work.get_or_insert_with(|| Work { duration: "".into(), steps: vec![], collapsed: true });
+        let Some((w, thought)) = self.reply_work(items, said, at) else { return };
         match w.steps.last_mut() {
             Some(st) if thought.is_none() && st.glyph == "brain" && st.running => st.text = format!("{}{text}", st.text).into(),
             _ => {
@@ -1248,33 +1309,26 @@ fn said_thought(body: &mut Vec<super::data::Span>, said: Option<(usize, usize, u
     })
 }
 
-/// A step joins a reply's work: the calls before it stop running, and a step's result (it carries the call's id)
-/// replaces the call's row.
-fn add_step(steps: &mut Vec<Step>, step: Step, id: &str, was: Option<&str>) {
+/// A step joins a reply's work: the calls before it stop running, and a call's update (its result, a failure said in
+/// its words) replaces the row its id names, whatever the words. A call never seen before is a row of its own, even in
+/// the words of another: a call made again is one row with its count only as it is drawn (`items::work_steps`).
+fn add_step(steps: &mut Vec<Step>, step: Step, id: &str) {
     for st in steps.iter_mut() {
         st.running = false;
     }
-    // A screen or browser call's row is the one that carries its id, whatever the words; other calls keep their rows
-    // by words, so a second call in the same words still lands on the first's row.
-    let drove = |x: &Step| super::shots::drove(x).is_some();
-    let own = |x: &Step| match &x.call {
-        Some(c) if !c.id.is_empty() && (drove(x) || drove(&step)) => c.id == id,
-        _ => !id.is_empty() && (x.text == step.text || was == Some(x.text.as_ref())),
-    };
-    match steps.iter().rposition(own) {
+    match steps.iter().rposition(|x| !id.is_empty() && x.call.as_ref().is_some_and(|c| c.id == id)) {
         Some(i) => {
-            // A call never seen before that lands on a row in its words is that call again (a file read twice, a
-            // provider that titles every read "Read file"): the row counts it, and later updates of a call keep the count.
-            let again = steps[i].call.as_ref().map_or(0, |c| c.again) + u32::from(!id.is_empty() && was.is_none() && steps[i].call.as_ref().is_some_and(|c| !c.id.is_empty() && c.id != id));
             let old = std::mem::replace(&mut steps[i], step);
             super::shots::keep(&mut steps[i], old);
-            if let Some(c) = steps[i].call.as_mut() {
-                c.again = again;
-            }
         }
-        // Nova's own row for an act and the agent's row with its words are one row.
+        // A step with no id (an older store's), or Nova's own row for an act the agent named in its words: one row.
         None => absorb_step(steps, step),
     }
+}
+
+/// A reply with nothing left in it: no words, work, products, card or reactions.
+fn bare_reply(i: &Item) -> bool {
+    matches!(i, Item::Message { who: Who::Pilot(_), body, chip: None, brain: None, replies: None, error: None, rate_limit: None, work: None, products, joined: false, reactions, quote: None, .. } if body.is_empty() && products.is_empty() && reactions.is_empty())
 }
 
 /// The run receipt as one line: "3 tool calls; Read 2, Write 1; asked 2 ..." (tool calls, scopes, approvals, provider
@@ -1579,6 +1633,7 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
             day = day_of(m.created_at);
             items.push(Item::Day(day_label(m.created_at, now)));
         }
+        b.row(m.run_id.as_deref());
         let by = authors.get(&m.id).cloned();
         match &by {
             Some((mark, _)) => b.speak_as(*mark),
@@ -1948,6 +2003,7 @@ pub fn tool_rows_after(api: &Api, id: i64, items: &mut Vec<Item>, base: Mark, af
     let people: HashMap<String, String> = chat_of(api, id).into_iter().filter(|m| m.kind == MemberKind::Person && m.id != "me").map(|m| (m.id, m.name)).collect();
     let said: HashMap<i64, String> = if people.is_empty() { HashMap::new() } else { ui_read(api, |s| s.message_authors(id).unwrap_or_default()).into_iter().collect() };
     for m in rows.into_iter().filter(|m| m.id <= upto) {
+        b.row(m.run_id.as_deref());
         let by = authors.get(&m.id).map(|x| x.0);
         if let Some(mark) = by {
             b.speak_as(mark);
@@ -2947,6 +3003,7 @@ mod tests {
             steps: vec![step("Opened a sub-thread", Some(7)), step("Opened a sub-thread", Some(8))],
             closing: None,
             collapsed: false,
+            turn: None,
         }];
         let meta = |items: &[Item], k: usize| match &items[0] {
             Item::Activity { steps, .. } => steps[k].meta.as_ref().map(|m| m.to_string()),
@@ -2969,7 +3026,7 @@ mod tests {
         use super::super::data::{mcp_activity, Item};
         use nova_kit::icons::Mark;
         let step = |text: &str| super::Step { glyph: "play", text: text.to_string().into(), meta: None, running: false, failed: false, opens: None, call: None };
-        let work = |mark: Mark, d: &str, steps: Vec<super::Step>| Item::Activity { mark, verb: "worked".into(), duration: d.into(), steps, closing: None, collapsed: true };
+        let work = |mark: Mark, d: &str, steps: Vec<super::Step>| Item::Activity { mark, verb: "worked".into(), duration: d.into(), steps, closing: None, collapsed: true, turn: None };
         let mut items = vec![
             Item::bubble("start a coding thread"),
             work(Mark::Lead, "", vec![step("Ran ls"), step("Looked up memory tree")]),
@@ -3032,8 +3089,8 @@ mod tests {
     fn empty_work_rows_are_dropped_before_folding() {
         use super::super::data::Item;
         use nova_kit::icons::Mark;
-        let empty = || Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "1s".into(), steps: vec![super::Step { glyph: "wrench", text: " ".into(), meta: None, running: false, failed: false, opens: None, call: None }], closing: None, collapsed: false };
-        let full = || Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "2s".into(), steps: vec![super::Step { glyph: "wrench", text: "Read the settings".into(), meta: None, running: false, failed: false, opens: None, call: None }], closing: None, collapsed: true };
+        let empty = || Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "1s".into(), steps: vec![super::Step { glyph: "wrench", text: " ".into(), meta: None, running: false, failed: false, opens: None, call: None }], closing: None, collapsed: false, turn: None };
+        let full = || Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "2s".into(), steps: vec![super::Step { glyph: "wrench", text: "Read the settings".into(), meta: None, running: false, failed: false, opens: None, call: None }], closing: None, collapsed: true, turn: None };
         let mut items = vec![empty(), empty(), full()];
         assert!(super::fold_work(&mut items));
         assert_eq!(items.len(), 1, "{items:?}");

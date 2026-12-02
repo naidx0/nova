@@ -136,7 +136,7 @@ fn thread_with(steps: Vec<Step>, cx: &mut TestAppContext) -> (gpui::Entity<Threa
     let person = Who::Person { name: "Sam".into(), initials: "S".into(), fill: 0 };
     let mut reply = Item::message(Who::Pilot(Mark::Lead), "6:50 PM", vec![data::t("Here is the page.")]);
     if let Item::Message { work, .. } = &mut reply {
-        *work = Some(data::Work { duration: "12s".into(), steps, collapsed: false });
+        *work = Some(data::Work { duration: "12s".into(), steps, collapsed: false, turn: None });
     }
     view.update(vcx, |v, _| v.set_items(vec![Item::message(person, "6:48 PM", vec![data::t("check the signup page")]), reply]));
     frames(vcx);
