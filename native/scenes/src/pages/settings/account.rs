@@ -1019,7 +1019,9 @@ pub fn import(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let all = import_all_button(arg, cx).into_any_element();
     // A repository from the GitHub sign-in comes in here too, beside the agents' setups: one way in for every import.
     let github = gap(super::ui::CARD_GAP, super::github_import::card(window, cx));
-    column("Import", Some(all), cx).child(super::ui::lead(first)).child(github).children(cards.map(|c| gap(super::ui::CARD_GAP, c)))
+    // And the person's mail, into their own memory.
+    let gmail = gap(super::ui::CARD_GAP, super::gmail_import::card(window, cx));
+    column("Import", Some(all), cx).child(super::ui::lead(first)).child(github).child(gmail).children(cards.map(|c| gap(super::ui::CARD_GAP, c)))
 }
 
 /// [`import`]'s cards with `more` as the setup card's last row, under its own head and button (General's card).

@@ -28,6 +28,8 @@ const ROOT = path.resolve(process.env.VERIFY_NOVA_ROOT || path.join(REPO, "targe
 const APP = path.join(REPO, "native", "target", "debug", `sequence${EXE}`);
 const SEQD = path.join(REPO, "native", "target", "debug", `seqd${EXE}`);
 const FAKES = path.join(REPO, "tests", "fixtures", "fake-bins");
+// [command, server file]: on the run's PATH, so Add MCP server can name them (fake-gmail-mcp: a made-up mailbox).
+const FAKE_SERVERS = [["fake-gmail-mcp", "gmail.mjs"]];
 const CLIS = ["claude", "codex"];
 // The words a run's chat answers with while the fakes in this checkout have no shot mode (FAKE_SHOT): their default
 // answer echoes the whole prompt and the fake's config folder, which no screenshot should show.
@@ -144,6 +146,13 @@ function makeWorld(run, o, script) {
     const fake = path.join(FAKES, `fake-${c}`);
     if (WIN) fs.writeFileSync(path.join(world, "bin", `${c}.cmd`), `@echo off\r\n"${py}" "${fake}" %*\r\n`);
     else fs.symlinkSync(fake, path.join(world, "bin", c));
+  }
+  // The fake MCP servers a journey adds on Tools by command name (tests/fixtures/fake-mcp), run by this node.
+  for (const [name, file] of FAKE_SERVERS) {
+    const js = path.join(REPO, "tests", "fixtures", "fake-mcp", file);
+    const bin = path.join(world, "bin", WIN ? `${name}.cmd` : name);
+    if (WIN) fs.writeFileSync(bin, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`);
+    else fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
   }
   fs.copyFileSync(script, path.join(evidence, "script.txt"));
   const home = path.join(world, "home");

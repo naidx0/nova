@@ -34,6 +34,7 @@ pub mod flows;
 pub mod github_app;
 pub mod github_import;
 pub mod gitwatch;
+pub mod gmail_import;
 pub mod home;
 pub mod instance;
 pub mod leave;
