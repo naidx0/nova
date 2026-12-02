@@ -1,5 +1,6 @@
-//! The code glyph before a file link (`signup.rs`) lacked an attached file's spacing. A file link in a Pilot's reply
-//! keeps the attachment tile's glyph-to-name gap: one spec, measured in the scene that showed it.
+//! The code glyph before a file link (`signup.rs`) in a Pilot's reply: it sits in the line's words, a word space from its
+//! name, as the word before it sits a space from it. The attachment tile's wider gap (a chip's, 10) left the name
+//! floating off its icon in running text (Dec 2 review, 1324/04). Measured in the scene that showed it.
 #![cfg(test)]
 use gpui::{Pixels, TestAppContext};
 
@@ -34,15 +35,20 @@ fn same(a: Pixels, b: Pixels) -> bool {
     (f32::from(a) - f32::from(b)).abs() < 0.05
 }
 
+/// A word space: the first step of BRAND's space scale (tokens.json `space.scale`), what a space is at the text's size.
+const WORD_SPACE: f32 = 4.0;
+
 #[gpui::test]
-fn a_file_link_in_a_reply_keeps_the_attachment_tiles_gap(cx: &mut TestAppContext) {
+fn a_file_link_in_a_reply_sits_a_word_space_from_its_name(cx: &mut TestAppContext) {
     let vcx = open(cx);
     let tile = tile_gap(vcx);
     let icons: Vec<_> = nova_kit::markdown::drawn_all().into_iter().flat_map(|(_, d)| d.icons).collect();
     let link = icons.first().expect("control: the reply's signup.rs link paints its icon");
     let gap = link.name_x - link.bounds.right();
-    assert!(same(gap, tile), "file link icon to name {gap:?}, attachment tile glyph to name {tile:?}");
-    assert!(!same(gap + gpui::px(1.), tile), "negative control: a link 1 px looser is caught");
+    assert!(same(gap, gpui::px(WORD_SPACE)), "file link icon to name {gap:?}, wants a word space {WORD_SPACE}");
+    assert!(!same(gap + gpui::px(1.), gpui::px(WORD_SPACE)), "negative control: a link 1 px looser is caught");
+    // The tile is a chip and keeps its own gap; only the link in running text sits tight.
+    assert!(gap < tile, "the link sits closer than the tile: link {gap:?}, tile {tile:?}");
 }
 
 /// The reply's sample names a neutral folder, never a person's path (the product's name is seq-guards'

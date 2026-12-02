@@ -1,0 +1,110 @@
+//! A sub-thread opened beside a chat gets the panel's width: a coding sub-thread's run card starts on its rail there
+//! (it took most of the panel, so the thread's words wrapped one to a line), and the preview over a thread's replies
+//! keeps its words inside its card.
+#![cfg(test)]
+use gpui::{div, px, size, Bounds, Entity, IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext};
+use nova_shell::{Chrome, Route};
+
+use super::data::Item;
+use super::view::ThreadView;
+
+fn init(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+        cx.set_reduce_motion(true);
+    });
+}
+
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        vcx.run_until_parked();
+        nova_kit::motion::run_out();
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+    }
+}
+
+fn at(cx: &mut VisualTestContext, sel: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(sel.to_string().into_boxed_str()))
+}
+
+struct Holder(Entity<ThreadView>);
+
+impl Render for Holder {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// A coding sub-thread opened beside a Pilot's DM starts with its run card on the rail at the panel's edge, so the
+/// thread's words have the panel's width; the card stood beside them and left the words a sliver. Control: the same
+/// thread as its own page stands its card.
+#[gpui::test]
+fn a_coding_sub_thread_beside_a_chat_starts_with_its_card_on_the_rail(cx: &mut TestAppContext) {
+    init(cx);
+    let key = crate::pages::surfaces::SAMPLE_THREAD;
+    let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Dm("Lead".into()), Chrome::Mac));
+    vcx.simulate_resize(size(px(1404.), px(864.)));
+    settle(vcx);
+    let dm = vcx.update(|_, cx| super::thread("dm:Lead", cx));
+    let child = vcx.update(|_, cx| super::thread(key, cx));
+    // A thread with a project and turns is a coding thread (`ThreadView::new`); the fixture says so by hand.
+    child.update(vcx, |c, _| c.coding = true);
+    dm.update(vcx, |v, cx| {
+        let host = cx.entity();
+        let p = v.model.items.iter().position(|i| matches!(i, Item::Message { .. } | Item::PilotLine { .. })).unwrap_or(0);
+        v.reply_panel = Some(super::thread_panel::Panel::new(p, child.clone(), &host, cx));
+        cx.notify();
+    });
+    settle(vcx);
+    let panel = at(vcx, "thread-panel").expect("the sub-thread opens beside the DM");
+    assert!(at(vcx, "obs-card").is_none(), "the card does not stand in the panel");
+    let rail = at(vcx, "obs-rail").expect("the card starts on its rail");
+    assert!(rail.left() >= panel.left() && rail.right() <= panel.right() + px(0.5), "the rail is at the panel's edge: {rail:?} in {panel:?}");
+    let column = at(vcx, "composer-column").expect("the sub-thread's chat box");
+    assert!(f32::from(column.size.width) >= f32::from(panel.size.width) - f32::from(rail.size.width) - 64.0, "the thread has the panel's width: {column:?} in {panel:?}");
+    assert!(!super::obs::minimized(), "the person's own choice for the card is untouched");
+    // Control: as its own page the coding thread stands its card.
+    let (_page, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(crate::pages::surfaces::scene_route("changes"), Chrome::Mac));
+    vcx.simulate_resize(size(px(1404.), px(864.)));
+    settle(vcx);
+    assert!(at(vcx, "obs-card").is_some(), "control: on its own page the card stands");
+}
+
+/// The preview over a thread's replies keeps a long reply inside its card, cut with an ellipsis; it ran past the
+/// card's right edge over the chat beside it.
+#[gpui::test]
+fn the_reply_preview_keeps_a_long_reply_inside_its_card(cx: &mut TestAppContext) {
+    init(cx);
+    super::stage(super::Moment::GoalQueue103);
+    let view = cx.update(|cx| super::thread("site-launch", cx));
+    let long = "I'll pick this up: first let me find the Pure3SI project and the research document. Empty output, let me check the directory listing again and then read the brief.";
+    view.update(cx, |v, _| {
+        for i in v.model.items.iter_mut() {
+            if let Item::Message { replies: Some(r), .. } = i {
+                for e in r.entries.iter_mut() {
+                    e.text = long.into();
+                }
+                r.title = format!("{long} (title)").into();
+            }
+        }
+    });
+    let (_root, vcx) = cx.add_window_view({
+        let view = view.clone();
+        move |_, _| Holder(view)
+    });
+    for _ in 0..8 {
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        if at(vcx, "thread-preview").is_some() {
+            break;
+        }
+    }
+    let card = at(vcx, "thread-preview").expect("103 stages the preview open");
+    let text = at(vcx, "thread-preview-entry-0-text").expect("the reply's words");
+    assert!(text.right() <= card.right(), "the reply's words end inside the card: {text:?} in {card:?}");
+    let title = at(vcx, "thread-preview-title").expect("the title");
+    assert!(title.right() <= card.right(), "the title ends inside the card: {title:?} in {card:?}");
+}
