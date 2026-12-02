@@ -3174,7 +3174,11 @@ mod tests {
             turn("kept-reacts-streamed", vec![text("[[rea"), text("ct:👍]]")]).await;
         assert_eq!(r[0].kind, "reaction");
         assert_eq!(pills, ["👍"]);
-        assert_eq!(said, std::slice::from_ref(&asked), "no part of the marker stays");
+        assert_eq!(
+            said,
+            std::slice::from_ref(&asked),
+            "no part of the marker stays"
+        );
 
         let (r, said, pills, steps) = turn(
             "kept-works-then-reacts",
