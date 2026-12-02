@@ -1569,8 +1569,7 @@ fn thread_folder(api: &nova_data::Api, id: i64) -> Option<std::path::PathBuf> {
 }
 
 /// Chip `key` (`file/<name>`) at the file the thread's runs meant, when its folder does not hold that name: a file of
-/// that name a run read or wrote, or that name beside one (Pointcast 2026-12-02 13: `model-factory.md` read against
-/// Agent Work, the run's work in another project). `None` keeps the key as it is.
+/// that name a run read or wrote, or that name beside one. `None` keeps the key as it is.
 fn run_file(key: &str, view: &Entity<ThreadView>, cx: &App) -> Option<String> {
     let rel = key.strip_prefix("file/")?;
     let id = view.read(cx).model.real.as_ref().and_then(|r| r.thread_id)?;
@@ -1641,8 +1640,7 @@ fn open_product(key: &str, model: &ThreadModel, view: &Entity<ThreadView>, windo
         return false;
     };
     let folder = thread_folder(&api, id);
-    // A file opens in the thread's own pane whenever the pane can show it (Pointcast 2026-12-02: links opened in
-    // Notepad and Notion); only what it cannot show (a spreadsheet, a Word file) goes to the system app.
+    // A file opens in the thread's own pane whenever the pane can show it; only what it cannot show (a spreadsheet, a Word file) goes to the system app.
     let open_file = |path: std::path::PathBuf, window: &mut Window, cx: &mut App| {
         if !path.exists() {
             nova_kit::overlays::toast(missing_file(&path), cx);

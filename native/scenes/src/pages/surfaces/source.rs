@@ -262,8 +262,7 @@ fn row(key: &str, i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
 /// is drawn a screen of lines at a time, each line selecting on its own.
 pub const WHOLE_LINES: usize = 2000;
 
-/// The file's lines; `top` pads the first row. Its text selects for Copy (Pointcast 2026-12-02: a JSON file "doesn't
-/// really select anything").
+/// The file's lines; `top` pads the first row. Its text selects for Copy.
 pub fn view(id: &str, doc: Arc<Doc>, top: f32, cx: &App) -> AnyElement {
     if doc.lines.len() <= WHOLE_LINES {
         return whole(id, &doc, top, cx);
@@ -305,7 +304,7 @@ pub fn text_view(id: &str, text: &str, name: &str, top: f32, cx: &App) -> AnyEle
     view(id, doc, top, cx)
 }
 
-/// The whole file as one selectable run beside its line numbers, in a scroll.
+/// The whole file as one selectable run beside its line numbers, in a scroll, on the mono role's own line.
 fn whole(id: &str, doc: &Doc, top: f32, cx: &App) -> AnyElement {
     let t = cx.theme();
     let font = Font { family: MONO.into(), features: Default::default(), fallbacks: None, weight: FontWeight::NORMAL, style: gpui::FontStyle::Normal };
@@ -325,10 +324,9 @@ fn whole(id: &str, doc: &Doc, top: f32, cx: &App) -> AnyElement {
         text.push_str(line);
     }
     let numbers = (1..=doc.lines.len()).fold(div().flex_none().w(u(36.)).flex().flex_col().items_end(), |c, i| {
-        c.child(div().h(u(ROW_H)).flex().items_center().child(label(i.to_string(), MONO13, t.text3)))
+        c.child(div().h(u(nova_kit::typeface::line_of(MONO13))).flex().items_center().child(label(i.to_string(), MONO13, t.text3)))
     });
     let code = styled(MONO13, t.text1)
-        .line_height(u(ROW_H))
         .whitespace_nowrap()
         .child(nova_kit::selectable::selectable(format!("src:{id}"), StyledText::new(text).with_runs(runs)));
     div()
@@ -382,7 +380,7 @@ mod tests {
         }
     }
 
-    /// Pointcast 2026-12-02: a JSON file in the pane "doesn't really select anything". A file's text in the viewer
+    /// A JSON file in the pane selected nothing. A file's text in the viewer
     /// selects like any text: a drag from one line into the next picks the words across both, for Copy.
     #[gpui::test]
     fn a_files_text_selects_across_lines_for_copy(cx: &mut gpui::TestAppContext) {
@@ -395,7 +393,7 @@ mod tests {
         vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(400.)));
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         let run = vcx.debug_bounds("sel:src:src-test").expect("the file's text is a selectable run");
-        let row = gpui::px(ROW_H);
+        let row = gpui::px(nova_kit::typeface::line_of(MONO13));
         let (from, to) = (gpui::point(run.left() + gpui::px(1.), run.top() + row / 2.), gpui::point(run.left() + gpui::px(60.), run.top() + row * 1.5));
         vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
         vcx.update(|w, cx| w.draw(cx).clear(cx));

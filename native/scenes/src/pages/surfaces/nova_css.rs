@@ -166,8 +166,7 @@ fn page_scheme(html: &str) -> Option<bool> {
 }
 
 /// `html` with Nova's tokens first in its head (or before it all, for a fragment); a page that has them already is
-/// left as it is. The tokens are the app's theme unless the page was made for one ground (Pointcast 2026-12-02 08: a
-/// light page drew dark ink on the dark app's ground): then that ground's.
+/// left as it is. The tokens are the app's theme unless the page was made for one ground: then that ground's.
 pub fn with_tokens(html: &str, t: &Theme) -> String {
     if html.contains(MARK) {
         return html.to_string();
@@ -257,7 +256,7 @@ mod tests {
         (dark, bg)
     }
 
-    /// Pointcast 2026-12-02 08: a page styled for a light ground (its own dark ink, no ground of its own, as a browser
+    /// A page styled for a light ground (its own dark ink, no ground of its own, as a browser
     /// shows it on white) was given the dark app's ground and colour scheme, and read as dark text on dark. A page
     /// renders as its author styled it: one with its own design and no word on dark gets the light ground, one that
     /// asks for dark only gets dark, one that supports both and a plain page follow the app.
@@ -285,7 +284,7 @@ mod tests {
         assert_eq!(ground(&with_tokens(both_meta, &dark)), (true, dark_bg.clone()));
 
         let plain = "<h1>Plan</h1><p>No design of its own.</p>";
-        assert_eq!(ground(&with_tokens(plain, &dark)), (true, dark_bg), "control: a plain page reads as Nova, in the app's dark");
+        assert_eq!(ground(&with_tokens(plain, &dark)), (true, dark_bg), "control: a plain page follows the app's dark");
         assert_eq!(ground(&with_tokens(plain, &light)), (false, light_bg));
     }
 

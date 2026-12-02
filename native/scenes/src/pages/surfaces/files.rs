@@ -619,7 +619,7 @@ fn lines(
 }
 
 /// A Markdown file's blocks, parsed once and kept while its size and time on disk stay the same (the Read view read
-/// and parsed the whole file on every frame, Pointcast 2026-12-02 13).
+/// and parsed the whole file on every frame).
 fn md_doc(ws: &dyn Workspace, file: &str) -> Result<Arc<Vec<Block>>, String> {
     type Cache = HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, u64, Arc<Vec<Block>>)>;
     thread_local! {
@@ -761,7 +761,7 @@ pub(super) fn md_blocks(key: &str, blocks: &[Block], cx: &App) -> Div {
     let mut col = div().flex().flex_col();
     let mut prev: Option<&Block> = None;
     for (i, b) in blocks.iter().enumerate() {
-        // Each block's words select for Copy (Pointcast 2026-12-02: nothing in a file selected).
+        // Each block's words select for Copy.
         let sel = |part: usize| format!("{key}:{i}:{part}");
         let gap = match (prev, b) {
             (None, _) => 0.0,
@@ -1353,7 +1353,7 @@ mod tests {
         assert_eq!(f[1].opens.as_deref(), Some("/pages"));
     }
 
-    /// Pointcast 2026-12-02 13 ("look how it loads"): the Read view read and parsed the whole file again on every
+    /// The Read view read and parsed the whole file again on every
     /// frame. A Markdown file is parsed once and kept while it is unchanged on disk; a change is read again.
     #[test]
     fn a_markdown_file_is_parsed_once_until_it_changes() {

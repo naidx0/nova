@@ -801,27 +801,27 @@ fn an_html_page_beside_a_chat_reads_as_its_page_or_its_source(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("page-panel-web").is_some(), "and back to the page");
 }
 
-/// Pointcast 2026-12-02 (13, 26): file links in a chat opened in Notepad or Notion, and "Source `model-factory.md`"
-/// opened the Files pane on "Cannot read model-factory.md": the thread's folder was Agent Work, while the run had
-/// written `Pure3SI/docs/model-factory.html` by its whole path, the brief beside it. A file link opens inside Nova, in
+/// File links in a chat opened in another app, and "Source `launch-brief.md`"
+/// opened the Files pane on "Cannot read launch-brief.md": the thread's folder was Agent Work, while the run had
+/// written `Studio/docs/launch-brief.html` by its whole path, the brief beside it. A file link opens inside Nova, in
 /// the thread's Files pane, at the file the run meant (the system app is never asked: the test platform has none).
 #[gpui::test]
 fn a_file_link_opens_in_the_pane_at_the_file_the_run_meant(cx: &mut TestAppContext) {
     let api = boot("file-link-resolve", cx);
     let dir = std::env::temp_dir().join(format!("file-link-resolve-{}", std::process::id()));
-    let (folder, docs) = (dir.join("Agent Work"), dir.join("Pure3SI").join("docs"));
+    let (folder, docs) = (dir.join("Agent Work"), dir.join("Studio").join("docs"));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::create_dir_all(&docs).unwrap();
-    std::fs::write(docs.join("model-factory.md"), "# Launch Brief\n").unwrap();
-    std::fs::write(docs.join("model-factory.html"), "<h1>Launch Brief</h1>").unwrap();
+    std::fs::write(docs.join("launch-brief.md"), "# Launch Brief\n").unwrap();
+    std::fs::write(docs.join("launch-brief.html"), "<h1>Launch Brief</h1>").unwrap();
     std::fs::write(dir.join("crash.log"), "panicked at nested_pump.rs\n").unwrap();
     let id = {
         let s = api.store.lock().unwrap();
-        let id = s.create_thread_as("Pure3SI page", "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
+        let id = s.create_thread_as("Studio page", "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
         s.add_message(id, "user", "text", "make the brief a page").unwrap();
-        let wrote = nova_data::serde_json::json!({"type": "step", "kind": "edit", "label": "Wrote", "target": docs.join("model-factory.html").to_string_lossy(), "status": "done"});
+        let wrote = nova_data::serde_json::json!({"type": "step", "kind": "edit", "label": "Wrote", "target": docs.join("launch-brief.html").to_string_lossy(), "status": "done"});
         s.add_message(id, "assistant", "step", &wrote.to_string()).unwrap();
-        s.add_message(id, "assistant", "text", "Done. Source `model-factory.md` untouched.").unwrap();
+        s.add_message(id, "assistant", "text", "Done. Source `launch-brief.md` untouched.").unwrap();
         id
     };
     let start = crate::pages::surfaces::real_route(id, &crate::pages::surfaces::Open::Changes);
@@ -845,9 +845,9 @@ fn a_file_link_opens_in_the_pane_at_the_file_the_run_meant(cx: &mut TestAppConte
     };
 
     // A bare name the run's folder does not hold: the file beside what the run wrote.
-    vcx.update(|window, cx| super::items::open_link(super::items::Link::Chip("file/model-factory.md"), &view.downgrade(), window, cx));
+    vcx.update(|window, cx| super::items::open_link(super::items::Link::Chip("file/launch-brief.md"), &view.downgrade(), window, cx));
     frame(&nova, vcx);
-    assert_eq!(opened(vcx), format!("file/{}", whole(docs.join("model-factory.md"))), "the brief, in the pane");
+    assert_eq!(opened(vcx), format!("file/{}", whole(docs.join("launch-brief.md"))), "the brief, in the pane");
 
     // A whole path outside the folder: in the pane too, never the system app.
     let log = format!("file/{}", whole(dir.join("crash.log")));
