@@ -267,8 +267,9 @@ pub fn shows_in_pane(path: &Path) -> bool {
 }
 
 /// The file a bare or relative name `rel` stands for on a thread working in `folder`, whose runs touched `touched`
-/// (whole paths, oldest first). `None` keeps the name as it is.
-pub fn resolve(rel: &str, folder: Option<&Path>, touched: &[String]) -> Option<PathBuf> {
+/// (whole paths, oldest first) and whose project's threads and side threads wrote `shared` (oldest first). `None` keeps
+/// the name as it is.
+pub fn resolve(rel: &str, folder: Option<&Path>, touched: &[String], shared: &[String]) -> Option<PathBuf> {
     let r = Path::new(rel);
     if rel.is_empty() || r.is_absolute() || r.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
         return None;
@@ -281,6 +282,28 @@ pub fn resolve(rel: &str, folder: Option<&Path>, touched: &[String]) -> Option<P
     whole.iter().find(|p| p.ends_with(r) && p.is_file()).map(|p| p.to_path_buf()).or_else(|| {
         whole.iter().find_map(|p| p.ancestors().skip(1).filter(|d| d.parent().is_some()).map(|d| d.join(r)).find(|c| c.is_file()))
     })
+    // Else a file of that name another thread of the work wrote, the newest write first.
+    .or_else(|| shared.iter().rev().map(Path::new).find(|p| p.is_absolute() && p.ends_with(r) && p.is_file()).map(Path::to_path_buf))
+}
+
+/// The paths a thread's runs wrote, from its stored rows: each edit step's target and each artifact's path, with the
+/// row's id (rows are numbered in the order they were stored, across threads).
+pub fn written_paths(rows: &[nova_data::sequence_core::store::Message]) -> Vec<(i64, String)> {
+    use nova_data::serde_json::Value;
+    let mut out = Vec::new();
+    for m in rows.iter().filter(|m| matches!(m.kind.as_str(), "step" | "artifact")) {
+        let Ok(v) = crate::json_from_str::<Value>(&m.body) else { continue };
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
+        let path = match s("type") {
+            "step" if s("kind") == "edit" => s("target"),
+            "artifact" => s("path"),
+            _ => "",
+        };
+        if !path.is_empty() {
+            out.push((m.id, path.to_string()));
+        }
+    }
+    out
 }
 
 /// The paths a thread's runs read and wrote, oldest first, from its stored rows: each read or edit step's target and
@@ -486,14 +509,14 @@ mod tests {
         let page = docs.join("launch-brief.html").to_string_lossy().into_owned();
         let notes = docs.join("notes.md").to_string_lossy().into_owned();
 
-        assert_eq!(resolve("launch-brief.md", f, std::slice::from_ref(&page)), Some(docs.join("launch-brief.md")), "beside the page the run wrote");
-        assert_eq!(resolve("docs/launch-brief.md", f, std::slice::from_ref(&page)), Some(docs.join("launch-brief.md")), "a relative path under a folder the run touched");
-        assert_eq!(resolve("notes.md", f, &[notes.clone(), page.clone()]), Some(docs.join("notes.md")), "a file of that name the run read");
-        assert_eq!(resolve("here.md", f, std::slice::from_ref(&page)), None, "control: in the folder, the folder's (kept as it is)");
-        assert_eq!(resolve("missing.md", f, std::slice::from_ref(&page)), None, "control: nowhere known, never guessed");
-        assert_eq!(resolve("launch-brief.md", f, &[]), None, "control: nothing touched, nothing guessed");
-        assert_eq!(resolve(&page, f, &[]), None, "control: a whole path is kept");
-        assert_eq!(resolve("../Studio/docs/notes.md", f, &[page]), None, "control: never climbs");
+        assert_eq!(resolve("launch-brief.md", f, std::slice::from_ref(&page), &[]), Some(docs.join("launch-brief.md")), "beside the page the run wrote");
+        assert_eq!(resolve("docs/launch-brief.md", f, std::slice::from_ref(&page), &[]), Some(docs.join("launch-brief.md")), "a relative path under a folder the run touched");
+        assert_eq!(resolve("notes.md", f, &[notes.clone(), page.clone()], &[]), Some(docs.join("notes.md")), "a file of that name the run read");
+        assert_eq!(resolve("here.md", f, std::slice::from_ref(&page), &[]), None, "control: in the folder, the folder's (kept as it is)");
+        assert_eq!(resolve("missing.md", f, std::slice::from_ref(&page), &[]), None, "control: nowhere known, never guessed");
+        assert_eq!(resolve("launch-brief.md", f, &[], &[]), None, "control: nothing touched, nothing guessed");
+        assert_eq!(resolve(&page, f, &[], &[]), None, "control: a whole path is kept");
+        assert_eq!(resolve("../Studio/docs/notes.md", f, &[page], &[]), None, "control: never climbs");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

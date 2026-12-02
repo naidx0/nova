@@ -1569,19 +1569,32 @@ fn thread_folder(api: &nova_data::Api, id: i64) -> Option<std::path::PathBuf> {
 }
 
 /// Chip `key` (`file/<name>`) at the file the thread's runs meant, when its folder does not hold that name: a file of
-/// that name a run read or wrote, or that name beside one. `None` keeps the key as it is.
+/// that name a run read or wrote, or that name beside one, else one a thread of its project or a side thread it started
+/// wrote (the newest write). `None` keeps the key as it is.
 fn run_file(key: &str, view: &Entity<ThreadView>, cx: &App) -> Option<String> {
     let rel = key.strip_prefix("file/")?;
     let id = view.read(cx).model.real.as_ref().and_then(|r| r.thread_id)?;
     let api = nova_data::api(cx)?;
     let folder = thread_folder(&api, id);
-    let touched = {
+    let (touched, shared) = {
         let s = api.store.lock().ok()?;
         let mut t = super::products::touched_paths(&s.messages(id, 0, 5000).ok()?);
         t.extend(s.artifacts(id).ok().unwrap_or_default().into_iter().map(|a| a.path).filter(|p| !p.is_empty()));
-        t
+        // The work around it: the threads of its project and the side threads it started, never a thread elsewhere.
+        let project = s.thread(id).ok().flatten().and_then(|t| t.project).filter(|p| !p.is_empty());
+        let mut shared: Vec<(i64, String)> = s
+            .threads()
+            .ok()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.id != id && (t.parent_id == Some(id) || (project.is_some() && t.project == project)))
+            .filter_map(|t| s.messages(t.id, 0, 5000).ok())
+            .flat_map(|rows| super::products::written_paths(&rows))
+            .collect();
+        shared.sort_by_key(|(at, _)| *at);
+        (t, shared.into_iter().map(|(_, p)| p).collect::<Vec<_>>())
     };
-    let found = super::products::resolve(rel, folder.as_deref(), &touched)?;
+    let found = super::products::resolve(rel, folder.as_deref(), &touched, &shared)?;
     Some(format!("file/{}", nova_data::seq_clis::strip_verbatim(&found).to_string_lossy().replace('\\', "/")))
 }
 
