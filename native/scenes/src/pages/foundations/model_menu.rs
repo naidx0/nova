@@ -1,5 +1,5 @@
-//! The composer's model picker, layered as T3 Code's is (Max: "there's a cool system inside of t3 code where provider
-//! favorites models reasoning levels and then to the bottom you can see you know Permission access modes"). On the left
+//! The composer's model picker, layered as T3 Code's is: provider, favourites, models, reasoning levels, and at the
+//! bottom the permission access modes. On the left
 //! a rail: the Favourites star, then each connected agent's logo ("narrow stuff down by provider first"). Beside it the
 //! search over the chosen agent's current models; their older generations wait behind one "Older models" row at the
 //! end, and the highlighted model's own description sits under them. On the right the highlighted model's reasoning
@@ -30,7 +30,7 @@ use nova_data::seq_shell::agents::{levels_of, nearest_level, AccessLevel};
 use super::composer::{fresh_models, level_icon, levels_of as effort_levels_of, model_providers, pref_id, shared_picker, OnPick, Picker, SELECTOR_ID};
 use super::data::{model_notes, older_flags, ModelProvider};
 
-/// The list's one line while no provider is added (walk r2 finding 6).
+/// The list's one line while no provider is added.
 pub const NOTHING_TO_PICK: &str = "No models to pick yet";
 
 thread_local! {
@@ -64,7 +64,7 @@ pub struct Hooks {
     /// access (a Pilot's model).
     pub access: Option<Access>,
     /// Agents (their kinds) offered although Nova holds no signed-in account for them yet: the first run offers every
-    /// provider it lists, and a pick from one leads into its own sign-in (Max, Dec 1).
+    /// provider it lists, and a pick from one leads into its own sign-in.
     pub offer: Option<Rc<std::collections::BTreeSet<String>>>,
 }
 
@@ -384,7 +384,7 @@ impl ModelMenu {
         cx.notify();
     }
 
-    /// Walk r2 finding 6: the choice's provider may not be added (or switched off); the menu opens on the first model
+    /// The choice's provider may not be added (or switched off); the menu opens on the first model
     /// that is offered, and never lists or ticks the other. A starred choice opens on the favourites, an older one with
     /// its agent's older models shown.
     fn open_on_offered(&mut self, cx: &App) {
@@ -545,7 +545,7 @@ impl ModelMenu {
         effort_levels_of(&Self::name_at(providers, at))
     }
 
-    /// The target's levels; none for a provider that is not offered (walk r2 finding 6).
+    /// The target's levels; none for a provider that is not offered.
     fn target_levels(&self, providers: &[ModelProvider], cx: &App) -> Vec<super::composer::Level> {
         if self.providers_off(providers, self.target.0, cx) {
             Vec::new()
@@ -1421,7 +1421,7 @@ impl Render for ModelMenu {
             if hot {
                 end = end.child(named(vec![format!("model-menu-star-{name}")], star));
             }
-            // The first nine take cmd-1 to cmd-9 (T3 Code's Ctrl+N, Codex's cmd-N in Max's 04), on every row.
+            // The first nine take cmd-1 to cmd-9 (T3 Code's Ctrl+N, Codex's cmd-N), on every row.
             if n < NUMBERED {
                 let key = nova_kit::keys::shortcut(&format!("cmd-{}", n + 1));
                 end = end.child(named(vec![format!("model-menu-key-{}:{key}", n + 1)], kbd(key, cx)));
@@ -1746,8 +1746,8 @@ mod rev1218 {
         assert_eq!(order, vec![1, 2, 0], "Sonnet (starred), then Haiku and Opus in Settings' order");
     }
 
-    /// The owner ("multiple providers and not just Claude Code and Codex"). Contract change (Max: "next to [Claude Code]
-    /// or [Codex], it should be like a star maybe for... favorites... A bit more layered"; was a sideways row of tabs):
+    /// Multiple providers, not just Claude Code and Codex. Contract change (a star for favourites beside the agents, a
+    /// more layered menu; was a sideways row of tabs):
     /// on the real registry every agent it lists (Claude Code, Codex, OpenCode, Gemini, Cursor and more) is a logo in
     /// the rail; the rail never spills out of the menu, it scrolls, and an agent at its far end is in reach.
     #[gpui::test]
@@ -1801,7 +1801,7 @@ mod rev1218 {
         assert!(on.top() >= rail.top() - gpui::px(0.5) && on.bottom() <= rail.bottom() + gpui::px(0.5), "the chosen agent is in view: {on:?} in {rail:?}");
     }
 
-    /// Walk r2 finding 6 (K10): with no provider added the menu listed and ticked Claude's models (the shown provider was
+    /// With no provider added the menu once listed and ticked Claude's models (the shown provider was
     /// the current choice's, connected or not). It offers no provider's models and no tick, says there is nothing to pick
     /// yet, and its bar is the box's own way on. With one provider added, only that provider's models are listed.
     #[gpui::test]

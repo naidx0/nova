@@ -1,5 +1,5 @@
-//! Review 8 (Nov 20 2026, "dragging a file pane's divider is fluid and locks at 33, 40, 50, 66 and 75% of the
-//! screen"): the divider between a coding thread's chat and its pane follows the pointer, locks onto those shares of the
+//! Dragging a file pane's divider is fluid and locks at 33, 40, 50, 66 and 75% of the
+//! screen: the divider between a coding thread's chat and its pane follows the pointer, locks onto those shares of the
 //! page within a few px, stays where it is let go, and a double-click puts it back.
 
 use gpui::{point, px, size, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext};
@@ -21,8 +21,8 @@ fn frames(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-/// The chat column at rest beside the pane. Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like
-/// 60 of the page"): it is what the pane's first-open 40% leaves, where it was the chat's fixed 429.
+/// The chat column at rest beside the pane. Contract change (the pane usually takes up about
+/// 60 of the page): it is what the pane's first-open 40% leaves, where it was the chat's fixed 429.
 fn rest_w() -> f32 {
     let page_w = WIN_W - (sidebar_w() + 1.);
     page_w - pane_rest(page_w)
@@ -115,7 +115,7 @@ fn reopening_the_pane_slides_it_in(cx: &mut TestAppContext) {
     vcx.simulate_click(close.center(), Modifiers::none());
     frames(vcx);
     assert!(vcx.debug_bounds("pane-chat").is_none(), "shut");
-    // Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu): the pane opens again from the + menu's pick.
+    // Contract change (the </> header button is dropped, Code is in the + menu): the pane opens again from the + menu's pick.
     let plus = vcx.debug_bounds("hdr-panels").expect("the +");
     vcx.simulate_click(plus.center(), Modifiers::none());
     frames(vcx);
@@ -138,7 +138,7 @@ fn reopening_the_pane_slides_it_in(cx: &mut TestAppContext) {
     nova_kit::motion::set_virtual_now(None);
 }
 
-/// Owner's walk, Nov 28, 37: files opened "at 75% of the screen". On a full-screen window the pane opens at its reading
+/// Files opened at 75% of the screen. On a full-screen window the pane opens at its reading
 /// width (room for its tabs) and the chat takes the rest; it never takes three quarters of the page.
 #[gpui::test]
 fn on_a_wide_window_the_pane_opens_at_its_reading_width(cx: &mut TestAppContext) {

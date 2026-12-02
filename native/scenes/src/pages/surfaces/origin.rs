@@ -17,7 +17,7 @@ pub const LINE_X: f32 = sp_3;
 pub const LINE_END: f32 = 0.0;
 /// The room between the line's items: generous, not bunched.
 pub const GAP: f32 = sp_8;
-/// Review 6 (owner, Nov 20 2026: "check it at different window sizes and set min sizes so things do not break"): when
+/// Checked at different window sizes, with min sizes so things do not break: when
 /// the line is short of room, the place's name ("This computer", the default) gives way first, down to its icon; then
 /// the branch, then the channel, down to these widths, each ending in an ellipsis. The model never shrinks.
 pub const FROM_MIN: f32 = 72.0;
@@ -82,7 +82,7 @@ pub struct Place {
     pub open: std::rc::Rc<dyn Fn(nova_kit::overlays::Rect, &mut Window, &mut App)>,
 }
 
-/// The line under a coding thread's chat box: the model first (owner, Nov 19 review 5), then where the thread runs.
+/// The line under a coding thread's chat box: the model first, then where the thread runs.
 /// `narrow`: beside an open pane the place is its icon alone (a laptop or a cloud), so the branch keeps its room.
 pub fn line_with(model: Option<gpui::AnyElement>, o: Option<&Origin>, place: Option<Place>, narrow: bool, window: &mut Window, cx: &mut App) -> Div {
     let _ = window;
@@ -92,8 +92,8 @@ pub fn line_with(model: Option<gpui::AnyElement>, o: Option<&Origin>, place: Opt
         .flex_none()
         .w_full()
         .h(u(H))
-        // Owner, Nov 19 review 4: under the chat box it starts on the chat box's own text, not centred in the column. Its
-        // end only keeps the hover fill off the edge, so the channel and the branch have the room (review 6).
+        // Under the chat box it starts on the chat box's own text, not centred in the column. Its
+        // end only keeps the hover fill off the edge, so the channel and the branch have the room.
         .pl(u(LINE_X))
         .pr(u(LINE_END))
         .flex()
@@ -109,7 +109,7 @@ pub fn line_with(model: Option<gpui::AnyElement>, o: Option<&Origin>, place: Opt
     let named = !narrow || away.is_some();
     let other = away.is_some() || o.kind == Kind::Cloud;
     let name: SharedString = away.unwrap_or_else(|| o.place().into());
-    // Max, Nov 22: the place is the folder the thread runs in (its icon and name, the full path on hover), not "This
+    // The place is the folder the thread runs in (its icon and name, the full path on hover), not "This
     // computer"; another computer, a choice the person made, is still named before it. No folder and no other
     // computer: nothing.
     if o.folder.is_none() && !other {
@@ -162,7 +162,7 @@ fn part(sel: &'static str) -> Div {
 
 /// The line's right end: the channel it hangs under and its branch.
 fn finish(mut d: Div, o: &Origin, t: &nova_kit::theme::Theme) -> Div {
-    // Max, Nov 22: "the row under the chat box is bunched together ... use the whole width". The line's two ends: what
+    // The row under the chat box was bunched together; it uses the whole width. The line's two ends: what
     // runs it at the left, the branch at the right; the split takes only spare room, so in a narrow column (beside a
     // pane) the branch keeps its name.
     d = d.child(div().debug_selector(|| "origin-split".into()).flex_1().min_w_0());
@@ -182,8 +182,8 @@ fn finish(mut d: Div, o: &Origin, t: &nova_kit::theme::Theme) -> Div {
                 .child(clip_line(label(b, Role::MONO_META, t.text3), 0.).w_auto().flex_shrink(1.).min_w_0()),
         );
     }
-    // Owner, Nov 19 review 4: "Working, we don't actually need under at all. Working is inside the actual
-    // conversation." The line says where the thread runs; the state reads in the chat and on its sidebar row.
+    // "Working" is not needed under the box: it is inside the
+    // conversation. The line says where the thread runs; the state reads in the chat and on its sidebar row.
     d
 }
 

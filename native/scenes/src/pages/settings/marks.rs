@@ -26,7 +26,7 @@ impl Default for MarkEditor {
 }
 
 /// The colours the editor offers, as colour indices: the eight Pilot swatches the bot marks draw in, ink first, then the
-/// vivid row (owner, Nov 28 walk: "There's not enough colours to choose from").
+/// vivid row, so there are enough colours to choose from.
 pub fn offered() -> impl Iterator<Item = usize> {
     marks::OFFERED_COLOURS.iter().copied()
 }
@@ -62,7 +62,7 @@ impl MarkEditor {
     pub fn shuffle(&mut self, taken: &[MarkSpec]) {
         let cand = allocate(taken, self.seed.wrapping_add(1)).seed;
         // The look rides the seed: never land on a (shape, swatch) another Pilot wears, and always change the shape
-        // (review of PR 1292: the legacy allocation knew nothing of pairs).
+        // (the legacy allocation knew nothing of pairs).
         use nova_kit::marks::{look_of, next_free_shape, seed_with, swatch_of_colour, LOOK_SEEDS};
         let looks: Vec<_> = taken.iter().map(look_of).collect();
         let now = self.chosen();
@@ -102,7 +102,7 @@ impl MarkEditor {
     }
 }
 
-/// A colour choice (walk r6, owner, Nov 29 2026: "the colours don't look too HD"): a flat swatch, no hairline round it,
+/// A colour choice, crisp rather than soft: a flat swatch, no hairline round it,
 /// in a control-tall circle; the chosen one is ringed in its own colour two pixels wide with a clear gap, and the
 /// pointer shows the ring in the control border. Whole pixels throughout.
 pub fn colour_dot(sel: String, ink: Hsla, on: bool, cx: &App) -> gpui::Stateful<gpui::Div> {

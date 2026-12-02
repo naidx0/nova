@@ -1,4 +1,4 @@
-//! The kit's rule (walk 1739 K9: "a lot of the lines can be fading on the sides... they seem very thick"): one device
+//! The kit's rule (lines fade on the sides and must not look thick): one device
 //! pixel in the hairline colour, fading out over its ends. One component for every divider.
 
 use gpui::{div, linear_color_stop, linear_gradient, relative, App, Div, ParentElement, Styled};

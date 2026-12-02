@@ -1312,7 +1312,7 @@ fn every_look_turned() -> Vec<MarkSpec> {
     out
 }
 
-/// Review of #1281: the thinned face slice kept the full size eye scale, so thinking's look up, error's drop and
+/// #1281: the thinned face slice kept the full size eye scale, so thinking's look up, error's drop and
 /// working's dashes crossed the slice edge at 14 to 28 px. In every state, held frame and loop frame the eyes, as
 /// drawn, stay inside the face slice.
 #[test]
@@ -1331,7 +1331,7 @@ fn eyes_inside_the_middle_slice_in_every_state_and_frame() {
     assert!(bad.is_empty(), "{} poses put an eye over the face slice edge, first: {:?}", bad.len(), &bad[..bad.len().min(12)]);
 }
 
-/// Review of #1281: a state change blends two poses; a turned rest (25 or 30 degrees) blending into an upright state
+/// #1281: a state change blends two poses; a turned rest (25 or 30 degrees) blending into an upright state
 /// cut the corner and drew the slices closer than the gap. Every blend between every pair of states, sampled through
 /// the change at several loop positions, keeps neighbouring slices 1.5 px apart.
 #[test]
@@ -1359,7 +1359,7 @@ fn slices_never_touch_during_blends() {
     assert!(bad.is_empty(), "{} blend frames bring two slices under 1.5 px, first: {:?}", bad.len(), &bad[..bad.len().min(12)]);
 }
 
-/// Review of #1281: the four-slice Quad at 14 px thinned one slice beside the face to a hairline while the slice past
+/// #1281: the four-slice Quad at 14 px thinned one slice beside the face to a hairline while the slice past
 /// it stayed thicker. Slices thin evenly (every slice but the face keeps one share of its master thickness), none under
 /// 1 px, and the gap holds after the floor.
 #[test]

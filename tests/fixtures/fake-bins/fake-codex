@@ -425,17 +425,17 @@ for line in sys.stdin:
             note("item/started", dict(ids, item=msg))
             for d in [" The parser ", "is fixed."]: note("item/agentMessage/delta", dict(ids, itemId="msg_1", delta=d))
             note("item/completed", dict(ids, item=dict(msg, text=" The parser is fixed.")))
-        if "two messages" in text:  # a commentary message, then the answer: two agent messages in one turn (Nov 25 walk)
+        if "two messages" in text:  # a commentary message, then the answer: two agent messages in one turn
             ids = {"threadId": p["threadId"], "turnId": turn}
             for n, (mid, parts) in enumerate([("msg_a", ["Hi! I'm ready ", "to help with the project."]), ("msg_b", ["Hi! What would you ", "like me to work on?"])]):
                 msg = {"type": "agentMessage", "id": mid, "text": ""}
                 note("item/started", dict(ids, item=msg))
                 for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
                 note("item/completed", dict(ids, item=dict(msg, text="".join(parts))))
-        if "marker split" in text:  # a reaction marker split across streamed chunks, then prose (Nov 25 walk)
+        if "marker split" in text:  # a reaction marker split across streamed chunks, then prose
             ids = {"threadId": p["threadId"], "turnId": turn}
             for d in ["[[re", "act:wor", "king]]I can see ", "the project folder."]: note("item/agentMessage/delta", dict(ids, itemId="msg_m", delta=d))
-        if "long command" in text:  # a command whose text is a whole HTML heredoc (Nov 25 walk)
+        if "long command" in text:  # a command whose text is a whole HTML heredoc
             ids = {"threadId": p["threadId"], "turnId": turn}
             heredoc = "/bin/bash -lc \"cat > tree.html <<'EOF'\n<!doctype html>\n" + "<p>row</p>\n" * 60 + "EOF\""
             cmd = {"type": "commandExecution", "id": "cmd_h", "command": heredoc, "cwd": start.get("cwd") or ".", "processId": None,

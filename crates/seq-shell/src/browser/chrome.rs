@@ -740,7 +740,7 @@ mod tests {
         ]);
         let w = candidates("windows", &e);
         assert_eq!(w[0], PathBuf::from("D:/mine/browser.exe"));
-        // Contract change (owner, walk Nov 29 16:22, shot 26: "Doesn't let me add my Chrome at all"): every Windows has
+        // Contract change (an installed Chrome could not be added at all): every Windows has
         // Edge, so Edge first meant an installed Chrome was never the one used. Chrome first, Edge when it is the only one.
         assert_eq!(
             w[1],

@@ -1,6 +1,5 @@
-//! Walk r5, lane K1 (owner, Nov 29 13:59, 02.png): "the code icon in signup.rs, you can see right away the spacing is
-//! not there... make sure everything is consistent. It doesn't look too bad when you add and embed the files." A file
-//! link in a Pilot's reply keeps the attachment tile's glyph-to-name gap: one spec, measured in the scene the owner shot.
+//! The code glyph before a file link (`signup.rs`) lacked an attached file's spacing. A file link in a Pilot's reply
+//! keeps the attachment tile's glyph-to-name gap: one spec, measured in the scene that showed it.
 #![cfg(test)]
 use gpui::{Pixels, TestAppContext};
 

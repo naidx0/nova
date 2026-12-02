@@ -50,7 +50,7 @@ fn a_draft_comes_back_after_a_restart_sending_clears_it_and_the_row_pencils_only
     assert_eq!(draft_row(&api, &key), Some(false), "no draft, no pencil");
 }
 
-// The reviewer's cases for PR 1248 (~/dev/lanes/review-tests/rev1248), kept as written.
+// PR 1248's adversarial cases, kept as written.
 
 fn boot(tag: &str, cx: &mut TestAppContext) -> std::sync::Arc<nova_data::Api> {
     cx.update(|cx| {

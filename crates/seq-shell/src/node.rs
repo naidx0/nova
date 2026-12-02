@@ -363,9 +363,9 @@ mod tests {
     #[test]
     fn a_server_shows_a_code_asks_for_the_typed_yes_and_links() {
         let net = MemNetwork::default();
-        let (mut node, mut laptop) = (machine(&net, "Max"), machine(&net, "Max"));
+        let (mut node, mut laptop) = (machine(&net, "Rae"), machine(&net, "Rae"));
         node.set_device_name("build-box");
-        laptop.set_device_name("Max's laptop");
+        laptop.set_device_name("Rae's laptop");
         let work = tempfile::tempdir().unwrap();
         node.choose_device_folder(work.path().to_path_buf(), T0)
             .unwrap();
@@ -422,7 +422,7 @@ mod tests {
             .device_list()
             .devices
             .iter()
-            .any(|d| !d.this && d.name == "Max's laptop"));
+            .any(|d| !d.this && d.name == "Rae's laptop"));
         // Linked: no new code is shown.
         let before = out.len();
         link_step(&mut node, &mut l, None, &mut out, now + 10 * 60_000).unwrap();
@@ -432,9 +432,9 @@ mod tests {
     #[test]
     fn a_server_that_joins_shows_no_code_and_links_on_the_typed_yes() {
         let net = MemNetwork::default();
-        let (mut node, mut laptop) = (machine(&net, "Max"), machine(&net, "Max"));
+        let (mut node, mut laptop) = (machine(&net, "Rae"), machine(&net, "Rae"));
         node.set_device_name("build-box");
-        laptop.set_device_name("Max's laptop");
+        laptop.set_device_name("Rae's laptop");
         let work = tempfile::tempdir().unwrap();
         node.choose_device_folder(work.path().to_path_buf(), T0)
             .unwrap();
@@ -483,7 +483,7 @@ mod tests {
         }
         let shown = String::from_utf8(out.clone()).unwrap();
         assert!(
-            shown.contains("Max's laptop said yes")
+            shown.contains("Rae's laptop said yes")
                 && shown.contains(&node.pair_number_with(&laptop.key())),
             "{shown}"
         );
@@ -499,7 +499,7 @@ mod tests {
             .device_list()
             .devices
             .iter()
-            .any(|d| !d.this && d.name == "Max's laptop"));
+            .any(|d| !d.this && d.name == "Rae's laptop"));
     }
 
     #[test]

@@ -502,8 +502,7 @@ mod tests {
         let centre = |cx: &mut gpui::VisualTestContext, s: &'static str| f32::from(cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn")).center().y);
         let bottom = |cx: &mut gpui::VisualTestContext, s: &'static str| f32::from(cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn")).bottom());
         // A label's box is 20 tall: its centre is 10 under its top.
-        // Contract change (owner, Nov 29: "Threads should be [above] people and people should be at the bottom"; from
-        // Nov 28 walk r3 People sat between Channels and Threads): Threads follows Channels and People comes last.
+        // Contract change (People sat between Channels and Threads): Threads follows Channels and People comes last.
         assert!((centre(cx, "section-title-1") - 10.0 - bottom(cx, "sb-row-release-notes") - nova_shell::sidebar::GROUP_GAP).abs() < 0.6, "Threads");
         assert!((centre(cx, "direct-title") - 10.0 - bottom(cx, "sb-row-release-checklist") - nova_shell::sidebar::GROUP_GAP).abs() < 0.6, "People");
     }

@@ -309,7 +309,7 @@ struct Streamed {
 impl Streamed {
     /// Whether the text this notification shows starts another agent message than the one shown before it in the
     /// turn (a commentary message, then the answer): it then starts a paragraph of its own, never glued to the last
-    /// one's full stop (Max, Nov 25 walk: "...help with the project.Hi! What would you like...").
+    /// one's full stop ("...help with the project.Hi! What would you like...").
     fn starts_message(&mut self, method: &str, params: &Value) -> bool {
         let (id, text) = match method {
             "item/agentMessage/delta" => (params["itemId"].as_str(), params["delta"].as_str()),
@@ -1352,7 +1352,7 @@ mod tests {
         );
     }
 
-    /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A run that is not a coding
+    /// Coding tasks route to coding threads wherever they start: a run that is not a coding
     /// thread runs Codex in its read-only sandbox whatever the mode, so every write reaches the hub, which refuses it.
     #[test]
     fn a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode() {
@@ -1370,9 +1370,9 @@ mod tests {
         }
     }
 
-    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a
+    /// Rewritten (the app has no plan mode switch): a
     /// turn's start carries the person's words and no collaboration mode, so Codex never plans unasked. Was
-    /// the_plan_switch_runs_codex_in_its_plan_collaboration_mode (walk r6 RT).
+    /// the_plan_switch_runs_codex_in_its_plan_collaboration_mode.
     #[test]
     fn a_codex_turn_carries_no_plan_mode() {
         let p = super::wire::turn_start("t1", "fix it");

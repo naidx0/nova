@@ -123,7 +123,7 @@ fn handle_cmd(
     let now = now_ms();
     let cmd = v["cmd"].as_str().unwrap_or_default();
     match cmd {
-        // A Pilot stored as the app stores one, and read back by id (walk r6, Pilots between linked computers).
+        // A Pilot stored as the app stores one, and read back by id (Pilots between linked computers).
         "pilot_put" => {
             let r = serde_json::from_value(v["pilot"].clone())
                 .map_err(|e| e.to_string())
@@ -489,7 +489,7 @@ fn node_main() -> ! {
         Ok(Box::new(IrohNet::with_options(id, o.clone())?) as Box<dyn seq_shell::peers::net::Net>)
     });
     // `SEQ_TWO_PC_PERSON` names the person; two people (friends) are two profiles with two names.
-    let person = envv("SEQ_TWO_PC_PERSON").unwrap_or_else(|| "Max".into());
+    let person = envv("SEQ_TWO_PC_PERSON").unwrap_or_else(|| "Rae".into());
     let mut m = Machine::open(&dir, &OsVault, &person, factory, now_ms()).unwrap();
     // As the app starts it (`commands::start_with`): it runs asks, and a link's chat offers its agent.
     m.set_runner(true);
@@ -1113,9 +1113,9 @@ fn two_people_add_each_other_by_friend_code_and_chat() {
         e.push(("SEQ_TWO_PC_PERSON".into(), name.into()));
         e
     };
-    let (max, sam) = (person("Max"), person("Sam"));
+    let (rae, sam) = (person("Rae"), person("Sam"));
     let (a, b) = (
-        Proc::spawn("Max-mac", &dir.join("max"), &refs(&max)),
+        Proc::spawn("Rae-mac", &dir.join("rae"), &refs(&rae)),
         Proc::spawn("Sam-pc", &dir.join("sam"), &refs(&sam)),
     );
     ready(&a);
@@ -1135,7 +1135,7 @@ fn two_people_add_each_other_by_friend_code_and_chat() {
     );
     a.json(json!({ "cmd": "friend_approve" }));
     let friend_of = |p: &Proc| p.cmd(json!({ "cmd": "friends" }))["friends"].clone();
-    for (p, other) in [(&a, "Sam"), (&b, "Max")] {
+    for (p, other) in [(&a, "Sam"), (&b, "Rae")] {
         assert!(
             wait(150, || friend_of(p)
                 .as_array()
@@ -1168,7 +1168,7 @@ fn two_people_add_each_other_by_friend_code_and_chat() {
             p.tail()
         );
     }
-    for (from, to, text) in [(&a, &b, "hi Sam, from Max"), (&b, &a, "hi Max, from Sam")] {
+    for (from, to, text) in [(&a, &b, "hi Sam, from Rae"), (&b, &a, "hi Rae, from Sam")] {
         from.json(json!({ "cmd": "say", "chat": chat, "text": text }));
         assert!(
             wait(60, || to
@@ -1185,7 +1185,7 @@ fn two_people_add_each_other_by_friend_code_and_chat() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r6: the computer that shows the code has no work folder yet (a new install). Its yes still links both,
+/// The computer that shows the code has no work folder yet (a new install). Its yes still links both,
 /// and both list each other; the folder is chosen afterwards.
 #[test]
 fn a_computer_with_no_work_folder_still_links() {
@@ -1206,7 +1206,7 @@ fn a_computer_with_no_work_folder_still_links() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r6: the Mac asks the PC from its thread pinned there, and the ask runs in the PC's thread for the link.
+/// The Mac asks the PC from its thread pinned there, and the ask runs in the PC's thread for the link.
 /// The person at the PC then types a second line into that same thread: the line and its reply reach the Mac's pinned
 /// thread, once each, and the Mac's own ask is not echoed back into it.
 #[test]
@@ -1460,7 +1460,7 @@ fn a_server_with_no_window_links_with_seq_node() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r6: a Pilot made on one computer shows on the other and an edit there comes back, each keeping its own
+/// A Pilot made on one computer shows on the other and an edit there comes back, each keeping its own
 /// sandbox; a device stand-in stays on the computer that made it.
 #[test]
 fn pilots_reach_the_other_computer_and_edits_come_back() {

@@ -157,7 +157,7 @@ fn a_chip_and_a_segment_acknowledge_a_press_at_once_and_ease_it_out(cx: &mut Tes
     set_virtual_now(None);
 }
 
-/// Max, Nov 29 2026 ("when clicking things getting some sort of click feedback"): a menu row and the overlay's glyph
+/// A click gets feedback: a menu row and the overlay's glyph
 /// button press like every other row and pill, a tint on the way down that eases out.
 #[gpui::test]
 fn a_menu_row_and_a_glyph_button_acknowledge_a_press_at_once_and_ease_it_out(cx: &mut TestAppContext) {

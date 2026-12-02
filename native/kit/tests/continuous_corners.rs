@@ -1,4 +1,4 @@
-//! Walk r4 (owner, Nov 28: "Apple ... don't use regular rounding ... the curve isn't a regular curve"): every rounded
+//! Apple's corners are not regular rounding (the curve is not a regular curve): every rounded
 //! quad draws continuous corners (a squircle, Figma's corner smoothing at 60%) in GPUI's quad shader on both renderers,
 //! cut back as a corner nears half its shape so a circle or a capsule stays one. The shader sources are read here; the
 //! corner's geometry is checked through the same formulas.

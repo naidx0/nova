@@ -15,7 +15,7 @@ use super::ui::{app_switch, column, gap, line, open_section};
 /// Where a run's steps start open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Steps {
-    /// Closed everywhere: the one working line, opened by a press (Max, DECISIONS: "'Worked for Xs' collapsed").
+    /// Closed everywhere: the one working line, opened by a press (DECISIONS: "'Worked for Xs' collapsed").
     #[default]
     Closed,
     /// Closed in chats so you do not have to watch; open in coding threads.
@@ -113,7 +113,7 @@ fn steps_ctl() -> Segmented {
     })
 }
 
-/// Where a coding thread's run details stand (Max, Nov 29 18:24: "allow people to choose B... make it in settings").
+/// Where a coding thread's run details stand (the person chooses, in Settings).
 fn run_details_ctl() -> Segmented {
     use crate::chat::obs::{placement, set_placement, settings_staged, Placement};
     let shown = settings_staged().map(|s| s.placement).unwrap_or_else(placement);
@@ -221,7 +221,7 @@ fn diff_tiles(split: bool, window: &mut Window, cx: &mut App) -> Div {
     tiles
 }
 
-/// The Diffs card (Max, Nov 22): how a changed file's lines read, saved on this device and drawn on the next frame.
+/// The Diffs card: how a changed file's lines read, saved on this device and drawn on the next frame.
 /// The layout leads as two preview tiles; the card holds the rest.
 fn diffs(window: &mut Window, cx: &mut App) -> Div {
     use crate::pages::surfaces::diff_view::{save, saved};
@@ -259,7 +259,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
     if crate::chat::obs::settings_staged().is_some_and(|s| s.scrolled) {
         super::scroll(cx).scroll_to_bottom();
     }
-    // Nov 23 (Max's review, after Reason's Overview): the three theme tiles across the column, then one Look group (the
+    // After Reason's Overview: the three theme tiles across the column, then one Look group (the
     // signal, text size and code font), the sidebar's density, threads and diffs. No row explains itself in grey.
     let look = open_section("Look", None, cx)
         .child(line("accent-row", "Signal", super::general::accent_ctl(window, cx), false).flush())
@@ -286,8 +286,8 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
 mod tests {
     use super::*;
 
-    /// Contract change (Max, DECISIONS, Coding thread: "'Worked for Xs' collapsed"; BRAND "Four surfaces" agrees, and
-    /// the open default came in f0e09f4f1 with no owner words behind it): a run starts closed in every thread, a coding
+    /// Contract change (DECISIONS, Coding thread: "'Worked for Xs' collapsed"; BRAND "Four surfaces" agrees, and
+    /// the open default came in f0e09f4f1 with no decision behind it): a run starts closed in every thread, a coding
     /// thread's too, until the person chooses Open in code or Always open.
     #[test]
     fn steps_open_where_the_person_chose() {

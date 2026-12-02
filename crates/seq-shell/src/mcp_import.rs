@@ -644,7 +644,7 @@ mod tests {
         );
     }
 
-    /// #783 review 3: a setup snippet whose header names the item the sign-in keeps its refresh token in is skipped
+    /// #783: a setup snippet whose header names the item the sign-in keeps its refresh token in is skipped
     /// with why, and an import of it adds nothing.
     #[test]
     fn a_header_named_like_the_kept_refresh_token_is_skipped() {

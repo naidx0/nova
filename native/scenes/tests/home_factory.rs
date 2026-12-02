@@ -73,7 +73,7 @@ fn home_is_the_start_page_with_the_composer_and_no_needs_you(cx: &mut TestAppCon
     let needs = cx.debug_bounds("home-needs").expect("Needs you under the start box while something waits");
     assert!(needs.top() > composer.bottom(), "under the composer: {needs:?} vs {composer:?}");
     assert!(cx.debug_bounds("control-controls").is_none(), "the controls stay on the Needs you page");
-    // Contract change (owner, walk r6: "Home docs usage" is the switch, and Memory goes into it as a fourth segment):
+    // Contract change (Home, Docs and Usage are the switch, and Memory goes into it as a fourth segment):
     // the switch is Home, Docs, Usage and Memory.
     assert!(cx.debug_bounds("home-view-seg3").is_some() && cx.debug_bounds("home-view-seg4").is_none(), "the switch is Home, Docs, Usage and Memory");
     // A suggestion fills the composer; nothing is sent.
@@ -81,8 +81,8 @@ fn home_is_the_start_page_with_the_composer_and_no_needs_you(cx: &mut TestAppCon
     assert!(cx.debug_bounds("home-composer").is_some(), "Home stays");
 }
 
-/// A7: arrows or a digit switch the Home tab; the workspace switcher is 28. Contract change (walk r6 audit gap 11:
-/// one look for switching a view): the Home switch is the BRAND Segments track like every view switch, a pill track
+/// A7: arrows or a digit switch the Home tab; the workspace switcher is 28. Contract change
+/// (one look for switching a view): the Home switch is the BRAND Segments track like every view switch, a pill track
 /// around the chosen pill, each segment the kit's pick height; it was Reason's tint pills, 28 tall with no track.
 #[gpui::test]
 fn the_home_switch_is_the_track_the_keys_move(cx: &mut TestAppContext) {

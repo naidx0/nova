@@ -83,7 +83,7 @@ impl Default for FactoryState {
     }
 }
 
-/// The sample workspace's projects (owner, Nov 17 walk: each project is its own board, picked from a pill in the header).
+/// The sample workspace's projects (each project is its own board, picked from a pill in the header).
 /// A sample ticket belongs to the first project when its id is odd, else the second.
 pub fn sample_projects() -> Vec<(String, String)> {
     vec![("web".into(), "Website launch".into()), ("app".into(), "Mobile app".into())]
@@ -375,8 +375,8 @@ pub fn update(window: &mut Window, cx: &mut App, f: impl FnOnce(&mut FactoryStat
     window.refresh();
 }
 
-/// Review 8 (Nov 20 2026, "starting things should be easy from Mission Control: one plus starts a group chat, a Pilot
-/// or a channel of people"): the plus before the tabs, and its menu's rows (id, glyph, words).
+/// Starting things is easy from Mission Control: one plus starts a group chat, a Pilot
+/// or a channel of people. The plus before the tabs, and its menu's rows (id, glyph, words).
 pub const START: [(&str, &str, &str); 3] = [("group", "users", "Group chat"), ("pilot", "spark", "Pilot"), ("channel", "hashtag", "Channel")];
 
 /// What the plus's tip says.
@@ -389,7 +389,7 @@ fn start_plus() -> gpui::AnyElement {
         .id("mc-new-tip")
         .debug_selector(|| "mc-new".into())
         .relative()
-        // R10k (review 10: "what does that plus do"): the tip says what it starts.
+        // The tip says what the plus starts.
         .tooltip(nova_kit::overlays::Tooltip::text(START_TIP))
         .child(slot.probe())
         .child(nova_kit::controls::Button::icon_only("mc-new", "plus").on_click(move |_, window, cx| {
@@ -619,7 +619,7 @@ mod tests {
         }
     }
 
-    /// Owner (Nov 17 walk, "where do you select the project?"): every project is its own board, picked from a pill that
+    /// Every project is its own board, picked from a pill that
     /// always shows in the header ("All projects" until one is picked); picking one shows only its tickets.
     #[gpui::test]
     fn the_project_pill_picks_one_boards_tickets(cx: &mut gpui::TestAppContext) {

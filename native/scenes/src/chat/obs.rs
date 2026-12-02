@@ -1,12 +1,10 @@
-//! A coding thread's run card (Max, Nov 29 18:04 and 18:24: "a control plane with observability... This is for coding
-//! thread runs"; "a floating card... observability first... lineage, servers natively instead of clicking... allow
-//! people to choose B... go with minimize it to C, keep it simple"). Where the run is (the computer, its scripts),
+//! A coding thread's run card: a floating control plane for coding thread runs, observability first, with its servers
+//! run natively instead of by clicking, kept simple and easy to put away. Where the run is (the computer, its scripts),
 //! what it ships (pull requests, the repository on its branch with its commits, other repositories), what it started
 //! (servers, the threads under it) and what it has left (context, and the plan's windows on pace bars). After T3 Code's
 //! thread details card (MIT, T3 Tools Inc.: ThreadDetailsPanel.tsx, threadDetailsPanelStyles.ts, ThreadDetailsUsage.tsx):
-//! rows 32 high, sections apart by air with no rules. Max, Nov 29 19:06 ("minimum user friction, doesn't hurt their
-//! eyes... don't show too much information at once, but a good control panel"): the page's ground with a hairline and
-//! no shadow (r4: "that huge shadow background is just the worst thing"), regular weight, one size for rows, 14 glyphs, and by default only the computer, the scripts on
+//! rows 32 high, sections apart by air with no rules. Little friction, easy on the eyes, never too much at once: the
+//! page's ground with a hairline and no shadow (a large shadow read heavy), regular weight, one size for rows, 14 glyphs, and by default only the computer, the scripts on
 //! one line, the repository on its branch, the open pull requests, the servers, the threads running and the usage; the
 //! commits, the other repositories and the finished threads wait behind a press.
 //! - Floating card, the default: the card floats at the chat's right; its minimize puts it away to the full-height rail
@@ -33,7 +31,7 @@ use crate::pages::home::limits::LimitWindow;
 
 use super::view::ThreadView;
 
-/// The card's width (Max on r5: "a little wide"; r6: "a little bit smaller would be cool"): 240, a long title ending
+/// The card's width (it read a little wide): 240, a long title ending
 /// in an ellipsis inside it.
 pub const CARD_W: f32 = 240.;
 /// The card's distance from the top bar, the window's right edge and its floor.
@@ -43,13 +41,13 @@ pub const CARD_INSET: f32 = sp_6;
 pub const CARD_GAP: f32 = CARD_INSET;
 /// The card's corners: Details' groups'.
 const CARD_R: f32 = super::details::GROUP_RADIUS;
-/// The card's inner inset (T3's `px-1`, r6: tighter), a step more over and under (Max on r6, 22:03: "You can use the
-/// vertical length a bit more").
+/// The card's inner inset (T3's `px-1`, tighter), a step more over and under to use the
+/// vertical length a bit more.
 const CARD_PAD: f32 = sp_2;
 const CARD_PAD_Y: f32 = sp_4;
 /// The air between the parts of the block on top (the computer, its scripts, the repository), and the clear air above
-/// Servers, Lineage and Usage, where T3 drew a rule (Max on r6: "Spacing between ... servers and lineage and usage and
-/// the devices and stuff on top").
+/// Servers, Lineage and Usage, where T3 drew a rule (space, not a rule, sets those sections
+/// and the block on top apart).
 const SECTION_GAP: f32 = sp_4;
 const BLOCK_GAP: f32 = sp_8;
 /// The soft fade where the card's list is cut.
@@ -61,7 +59,7 @@ const ROW_X: f32 = sp_3;
 const ROW_GAP: f32 = sp_3;
 /// A row's hover wash rounds like T3's `rounded-lg`.
 const ROW_R: f32 = sp_4;
-/// Every lead glyph (Max, Nov 29 19:06: "smaller icons") and the small marks at a row's end.
+/// Every lead glyph, small, and the small marks at a row's end.
 const ICON: f32 = 14.;
 const SMALL: f32 = 12.;
 /// A section's folding label.
@@ -76,7 +74,7 @@ const TICK_W: f32 = sp_1;
 const TICK_H: f32 = sp_5;
 /// How many commits and running threads show before "Show N more" (T3 Code's three).
 pub const SHOWN: usize = 3;
-/// How many pull requests show, the open ones first (Max, Nov 29 19:06: "the open PR, or the top 2").
+/// How many pull requests show, the open ones first.
 pub const PRS_SHOWN: usize = 2;
 /// A script's run button, on one line under the head.
 const CHIP_H: f32 = sp_12;
@@ -609,7 +607,7 @@ pub fn set_page(route: &Route) {
 }
 
 /// The card or its rail stands at this coding thread's right (Side); open Details takes its place, and a work panel
-/// open beside it takes it away completely, rail and all (Max on r6, 22:03: "it should minimize like completely").
+/// open beside it takes it away completely, rail and all.
 pub fn card_on(v: &ThreadView) -> bool {
     coding(v) && placement() == Placement::Side && !v.details_open && !v.beside
 }
@@ -812,7 +810,7 @@ fn section(sel: &'static str, rows: Vec<AnyElement>) -> Div {
     div().debug_selector(move || sel.into()).flex().flex_col().children(rows)
 }
 
-/// The project's scripts as compact run buttons on one line (Max, Nov 29 19:06): the play glyph and the name, what it
+/// The project's scripts as compact run buttons on one line: the play glyph and the name, what it
 /// runs on hover.
 fn scripts(r: &Run, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let t = cx.theme().clone();
@@ -862,7 +860,7 @@ fn version_control(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: 
         let tip = format!("{}{}{SEP}{}", repo.name, repo.branch.as_ref().map(|b| format!(" on {b}")).unwrap_or_default(), repo.path);
         let lead = match (has, repo.diff.is_some()) {
             (true, _) => folding("obs-repo".into(), COMMITS, view, window, cx),
-            // Max, Nov 30 10:05 (the panel shows "what plus minus changes"): a row with no commits to fold opens them.
+            // The panel shows the plus and minus of the changes: a row with no commits to fold opens them.
             (false, true) => {
                 let host = view.clone();
                 row("obs-repo".into(), window, cx).cursor_pointer().on_click(move |_, w, cx| open_changes(&host, w, cx))
@@ -878,7 +876,7 @@ fn version_control(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: 
                     None => div().flex_1(),
                 })
                 .children(repo.diff.map(|(plus, minus)| {
-                    // The +/- opens the thread's Changes pane in one press (Max, Nov 30 10:05), whatever the row folds.
+                    // The +/- opens the thread's Changes pane in one press, whatever the row folds.
                     let host = view.clone();
                     end("obs-branch-end".into(), div().flex().gap(u(sp_3)).child(figures(format!("+{plus}"), Role::SECONDARY, s.ok_diff)).child(figures(format!("\u{2212}{minus}"), Role::SECONDARY, s.bad_diff)))
                         .id("obs-branch-end")
@@ -1017,7 +1015,7 @@ fn lineage(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App
     let t = cx.theme().clone();
     let n = running(r);
     let count = (n > 0).then(|| div().flex_none().flex().items_center().gap(u(sp_2)).child(figures(format!("{n} running"), Role::CAPTION, t.text2)).debug_selector(|| "obs-lineage-count".into()).into_any_element());
-    // Walk r6: the block is "Sub-threads", DECISIONS' name for it (it was "Lineage").
+    // The block is "Sub-threads", DECISIONS' name for it (it was "Lineage").
     let mut out = vec![head(LINEAGE, "Sub-threads", count, view, window, cx).into_any_element()];
     if folded(LINEAGE) {
         return out;
@@ -1119,7 +1117,7 @@ fn usage(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) 
     out
 }
 
-/// Context, its own section after Usage (Max, Nov 30 23:53: "context is obviously under the wrong thing"; DECISIONS,
+/// Context, its own section after Usage (DECISIONS,
 /// "One Details panel"): its head says the word, its row is one thin bar with the tokens ("124k / 200k") and, where the
 /// thread's CLI compacts its own session, Compact context at the end. Nothing until a run said how full it is.
 fn context(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -1213,8 +1211,8 @@ pub fn cut() -> (bool, bool) {
     })
 }
 
-/// The card's surface (Max, Nov 29 19:06, "the lighter gray throws me off"; r4, "I don't like this kind of shadow
-/// backdrop"): the page's own ground and the chat box's hairline, no shadow.
+/// The card's surface (a lighter grey and a shadow backdrop both read
+/// wrong): the page's own ground and the chat box's hairline, no shadow.
 fn surface(d: Div, t: &Theme) -> Div {
     d.rounded(u(CARD_R)).border(hair(1.)).border_color(t.border_composer).bg(t.bg)
 }
@@ -1289,7 +1287,7 @@ fn floating(card: AnyElement, right: f32) -> Div {
     div().absolute().top(u(CARD_INSET)).bottom(u(CARD_INSET)).right(u(right + CARD_INSET)).w(u(CARD_W)).flex().flex_col().child(card)
 }
 
-/// The card's put away at its top right (Max, Nov 29 19:06: "easy to minimize [to] the icon tab"): the panel glyph in
+/// The card's put away at its top right (easy to put away to its icon): the panel glyph in
 /// the secondary ink, plain to find; to the rail (remembered), or, shown over a narrow chat, back to it.
 fn away_button(room: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
@@ -1368,7 +1366,7 @@ fn rail_rule(cx: &App) -> Div {
     div().flex_none().w(u(RAIL_RULE_W)).h(hair(0.5)).bg(cx.theme().hairline).my(u(sp_2))
 }
 
-/// The card put away (Max, r4: "the rail when it just went full vertical was way cleaner"): a full-height rail flush
+/// The card put away (a full-height rail reads cleaner): a full-height rail flush
 /// on the window's right edge behind one hairline, the card's own glyph first to bring it back; each mark one fact
 /// with its state and its words on hover, and a press on any brings the card back.
 fn rail(r: &Run, room: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {

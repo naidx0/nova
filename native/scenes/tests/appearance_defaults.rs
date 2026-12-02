@@ -1,4 +1,4 @@
-//! Review 8 (Nov 20 2026, Settings > Appearance: "make sure the default is open ... leave it at five, medium text"): a
+//! Settings > Appearance defaults to open sections, five rows and medium text: a
 //! person who never touched Appearance gets the sidebar's sections open, five rows in each before See all, and Medium
 //! text. Persistence is off in tests, so these are the defaults, not a saved choice.
 

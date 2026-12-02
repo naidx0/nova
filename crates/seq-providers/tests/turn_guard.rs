@@ -948,8 +948,8 @@ async fn an_edit_with_no_check_gets_exactly_one_gate_continuation() {
     assert!(ends_with_exit(&evs), "{evs:?}");
 }
 
-/// Walk r6 CT (Max, Nov 30 21:58: the coding thread's answer read "Fixed ... in README.md.This project has no tests
-/// or build to run."): a continuation's answer (here a settled task's) is a new paragraph after the first answer,
+/// A coding thread's answer must not read "Fixed ... in README.md.This project has no tests or build to run.": a
+/// continuation's answer (here a settled task's) is a new paragraph after the first answer,
 /// never glued onto its last word. (After a step the reply already starts a new row.)
 #[tokio::test]
 async fn a_continuations_answer_starts_a_paragraph_of_its_own() {

@@ -274,7 +274,7 @@ fn main() {
                     nova_scenes::pages::settings::clis::at_launch(cx);
                     // Nova's own updates: the automatic check and its alert (Settings, General, Updates).
                     nova_scenes::pages::settings::updates_at_launch(cx);
-                    // Old threads named from a greeting take it back, once per data folder (17:39 walk, P5).
+                    // Old threads named from a greeting take it back, once per data folder.
                     nova_scenes::chat::naming::repair_at_launch(cx);
                     // Warm CLI sessions close with the app, as in the Tauri app.
                     cx.on_app_quit(|cx| {
@@ -342,7 +342,7 @@ fn main() {
         }
         phase("pre_window");
         // The window's first frame draws inside `open_window`: a saved route that hangs it would leave the app running
-        // with no window (walk r2 finding 1). The watch starts the app again, which opens New thread (`launch_route`).
+        // with no window. The watch starts the app again, which opens New thread (`launch_route`).
         let start = start_route(args.scene.as_deref());
         let drawn = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         if nova_scenes::launch_restoring() {
@@ -569,7 +569,7 @@ fn bench_ui(handle: gpui::WindowHandle<Nova>, cx: &mut App) {
     if let Ok(only) = std::env::var("NOVA_BENCH_ONLY") {
         steps.retain(|(n, _, _)| *n == "idle" || only.split(',').any(|o| n.contains(o)));
     }
-    // A populated profile (what Max's real one looks like): 200 threads in the sidebar and one session of 4000 rows.
+    // A populated profile (what a real one looks like): 200 threads in the sidebar and one session of 4000 rows.
     let seeded_keys = nova_data::api(cx).and_then(|api| {
         let s = api.store.lock().unwrap();
         let (mut short, mut long) = (None, None);

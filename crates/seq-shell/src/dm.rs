@@ -43,8 +43,8 @@ pub fn open(s: &Store, mate: &Teammate, project: Option<&str>) -> Result<i64, St
         .map_err(e)?
         .and_then(|v| v.parse::<i64>().ok());
     if let Some(id) = known {
-        // A DM made before this Pilot was is a removed Pilot's that kept its id (Max's store, Nov 22: "Devin Bo" made
-        // at 19:32 opened thread 4 from 01:16 with 96 messages). Let it go: a plain thread no Pilot owns, kept with its
+        // A DM made before this Pilot was is a removed Pilot's that kept its id (a new "Devin Bo" could open an old
+        // thread with 96 messages). Let it go: a plain thread no Pilot owns, kept with its
         // history, and this Pilot starts a fresh DM. New ids are cleaned on insert (Store::put_teammate); this settles
         // the stores made before that.
         let made = s.thread_created_at(id).map_err(e)?;
@@ -566,7 +566,7 @@ mod tests {
         serde_json::from_value(json!({ "id": id, "name": name, "agent": "claude" })).unwrap()
     }
 
-    /// Max's walk (Nov 22, 02.png): a new Pilot is a fresh bot. A Pilot's id comes from a preset or a first name, so a
+    /// A new Pilot is a fresh bot. A Pilot's id comes from a preset or a first name, so a
     /// new one can take the id a removed Pilot had; it must open a new, empty DM, never the removed one's history. The
     /// old conversation stays, as a plain thread no Pilot owns.
     #[test]
@@ -619,7 +619,7 @@ mod tests {
         assert_eq!(
             dm_thread(&s, "reviewer"),
             Some(dm),
-            "the stale link, as Max's store has it"
+            "the stale link, as an old store has it"
         );
 
         let fresh = open(&s, &newer, None).unwrap();

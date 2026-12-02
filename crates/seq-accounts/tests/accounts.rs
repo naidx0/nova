@@ -233,12 +233,12 @@ fn claude_status_reports_identity_and_plan_and_caches_them_on_the_account() {
     std::fs::write(a.home.join(".signed-in"), "").unwrap();
     std::fs::write(
         a.home.join(".fake-status.json"),
-        r#"{"email":"max@example.com","orgName":"Acme","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"}"#,
+        r#"{"email":"ana@example.com","orgName":"Acme","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"}"#,
     )
     .unwrap();
     let st = s.status(&a.id, Some(&claude_fake())).unwrap();
     assert_eq!(st.state, SignInState::SignedIn);
-    assert_eq!(st.identity.as_deref(), Some("max@example.com"));
+    assert_eq!(st.identity.as_deref(), Some("ana@example.com"));
     let p = st.plan.clone().unwrap();
     assert_eq!(
         (p.name.as_str(), p.raw.as_str()),
@@ -246,7 +246,7 @@ fn claude_status_reports_identity_and_plan_and_caches_them_on_the_account() {
     );
     assert_eq!(p.source, PlanSource::CliStatus);
     let row = s.get(&a.id).unwrap();
-    assert_eq!(row.identity.as_deref(), Some("max@example.com"));
+    assert_eq!(row.identity.as_deref(), Some("ana@example.com"));
     assert_eq!(row.plan.as_deref(), Some("Max 20x"));
     let j = serde_json::to_value(&st).unwrap();
     assert_eq!(j["plan"]["source"], "cli_status");

@@ -66,12 +66,12 @@ fn draws_the_account(cx: &mut VisualTestContext) {
         assert!(cx.debug_bounds(p).is_none(), "Profile no longer draws {p}");
     }
     assert!(cx.debug_bounds("account-me-lead").is_some(), "Profile draws the avatar");
-    // Max, Nov 23: Settings carry too much explaining. The row's title is the person's name, so it needs no grey line.
+    // Settings carry too much explaining. The row's title is the person's name, so it needs no grey line.
     assert!(cx.debug_bounds("account-me-detail").is_none(), "the name row has no second line");
 }
 
 /// Start at login stays on General's Startup card (1037). Where Pilots run moved to Devices' first card, "Where
-/// agents run", above this computer's switch (Max, Nov 23 review): one place says where agents run, and the switch
+/// agents run", above this computer's switch: one place says where agents run, and the switch
 /// carries no grey line.
 fn general_keeps_the_startup_rows(cx: &mut VisualTestContext, nova: &gpui::Entity<Nova>) {
     let go = |cx: &mut VisualTestContext, page: &'static str| {
@@ -106,7 +106,7 @@ fn on_the_sample_each_list_is_on_its_own_page_and_profile_is_about_you(cx: &mut 
 fn on_a_temp_store_each_list_is_on_its_own_page_and_profile_is_name_and_avatar(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let booted = nova_data::testing::boot_temp("settings-account");
-    // One past session in the temp home: with nothing found Import draws no history card (Max's rule, walk r6), and
+    // One past session in the temp home: with nothing found Import draws no history card (minimal friction), and
     // a check that finds the card nowhere proves nothing.
     let session = booted.paths.home.join(".claude/projects/-Users-sam-app/0b6f4c2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f.jsonl");
     std::fs::create_dir_all(session.parent().unwrap()).unwrap();

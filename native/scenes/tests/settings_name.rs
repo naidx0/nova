@@ -24,11 +24,11 @@ fn clicking_the_name_edits_it_and_enter_saves_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("profile-name-field").is_some(), "an inline field in place of the name");
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
-    cx.simulate_input("Max Rivera");
+    cx.simulate_input("Bo Chen");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("profile-name-field").is_none(), "Enter closes the field");
-    assert_eq!(SAVED.lock().unwrap().as_deref(), Some("Max Rivera"), "saved through the app's store");
+    assert_eq!(SAVED.lock().unwrap().as_deref(), Some("Bo Chen"), "saved through the app's store");
     let me = nova_kit::platform::me();
-    assert_eq!((me.name.as_str(), me.initials.as_str()), ("Max Rivera", "MR"));
+    assert_eq!((me.name.as_str(), me.initials.as_str()), ("Bo Chen", "BC"));
 }

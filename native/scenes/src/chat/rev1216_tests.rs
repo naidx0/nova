@@ -1,4 +1,4 @@
-//! Review of PR 1216 (ticket 1057, "Load earlier"), written from the done-when before reading the builder's tests.
+//! Ticket 1057 ("Load earlier"), written from the done-when before reading the builder's tests.
 #![cfg(test)]
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use nova_data::sequence_core::teammates::Draft;

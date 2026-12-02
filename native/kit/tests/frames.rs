@@ -1,4 +1,4 @@
-//! Idle CPU (interaction review 13, PERFORMANCE.md slice B): an idle pilot draws no frames, and a
+//! Idle CPU (PERFORMANCE.md slice B): an idle pilot draws no frames, and a
 //! working pilot asks for decorative redraws (at most 30 a second, by timer) instead of a frame on
 //! every vsync.
 

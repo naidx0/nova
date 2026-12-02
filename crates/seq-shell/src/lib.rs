@@ -31,6 +31,7 @@ pub mod dream;
 pub mod first_run;
 pub mod flows;
 pub mod github_app;
+pub mod github_import;
 pub mod gitwatch;
 pub mod home;
 pub mod instance;

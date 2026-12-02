@@ -1,4 +1,4 @@
-//! Lane 3 bench (Max's walkthrough, Nov 15: opening a large session, a theme switch and a text-size change lag): what
+//! Lane 3 bench (opening a large session, a theme switch and a text-size change lagged): what
 //! the chat costs per frame at 80, 800 and 4000 rows, headless (layout and paint into the scene, no GPU).
 //! `cargo test --release -p nova-scenes perf_chat -- --nocapture --test-threads=1` prints one `PERF` line per measure.
 #![cfg(test)]
@@ -116,7 +116,7 @@ fn perf_chat_4000(cx: &mut TestAppContext) {
     bench(4000, cx);
 }
 
-/// Max, Nov 25 walk ("streaming is so choppy"; DECISIONS: streaming must be smooth): a reply streams delta by delta
+/// Streaming is never choppy (DECISIONS: streaming must be smooth): a reply streams delta by delta
 /// through the live turn's own path. Each delta costs one frame of the same size however long the reply already is:
 /// the cost of a token late in a long reply is within a small factor of one early, in a Pilot chat's bubble, a coding
 /// thread's plain answer and a channel's post alike, and no delta alone is a long frame.

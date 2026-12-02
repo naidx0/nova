@@ -1,4 +1,4 @@
-//! Walk r4, lane F1: a run's tool rows (23), and the chat box's model (its provider's logo came out again in walk r5).
+//! A run's tool rows, and the chat box's model (its provider's logo came out again later).
 //! Each test failed on main 784c0d1e3.
 #![cfg(test)]
 use gpui::{TestAppContext, VisualTestContext};
@@ -92,10 +92,8 @@ fn an_open_runs_rows_stay_inside_the_window(cx: &mut TestAppContext) {
     }
 }
 
-/// Contract change (walk r5, owner Nov 29: "Model in the chat box should be like Reason Machines. It just says the model
-/// name and then it just says the effort level ... neither of those do you see the logo. So the model picker should be
-/// more prominent, not the actual model inside of the chat box"; walk r4 had led New's model with its provider's logo,
-/// on "make it pop up more prominently in the actual chat box"): with Claude Code connected, New's box names its model
+/// Contract change (as Reason Machines does, the chat box's model is its name and effort level with no logo; it had led
+/// New's model with its provider's logo to stand out more): with Claude Code connected, New's box names its model
 /// in words alone and draws no logo.
 #[gpui::test]
 fn the_chat_box_names_its_model_in_words_with_no_logo(cx: &mut TestAppContext) {

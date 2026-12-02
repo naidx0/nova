@@ -1,7 +1,6 @@
-//! The footer's Usage popover (B13, owner: "click bottom left and you can see whichever accounts you have attached
-//! and how much you have left, so it's very clear in terms of subscriptions, not spend"). Max, Nov 30 ("its not clear
-//! and for multiple providers"): one row per signed-in provider, "No limit reported" for a provider with none, and "See
-//! usage" at the foot. Max, Nov 30 00:41: each window one row of its label, a 6 px bar, the percent alone and a reset
+//! The footer's Usage popover (B13): a click bottom left shows every attached account and how much is left, in terms
+//! of subscriptions, not spend. One row per signed-in provider, "No limit reported" for a provider with none, and "See
+//! usage" at the foot. Each window is one row of its label, a 6 px bar, the percent alone and a reset
 //! countdown; a refresh at the head.
 
 use gpui::prelude::FluentBuilder;
@@ -19,24 +18,24 @@ use crate::pages::home::{self, Tab};
 use crate::pages::settings::providers;
 
 // Heights and paddings by role (#1029), one name per place a design fixes a size.
-// Owner, Nov 17 walk (T3's usage view): the meter is a real bar, the percent is the row's biggest number.
+// After T3's usage view: the meter is a real bar, the percent is the row's biggest number.
 const METER_H: f32 = 8.;
 const USAGE_ROW_PAD_Y: f32 = 12.;
 const USAGE_ROW_GAP: f32 = 10.;
 #[cfg(test)]
 const CORNER_PAD_X: f32 = 14.;
 const CORNER_PAD_Y: f32 = 8.;
-// The popover's compact rows (Max, Nov 27 walk, 06.png).
+// The popover's compact rows.
 /// Details' quiet meter ([`quiet_bar`]).
 const QUIET_METER_H: f32 = 4.;
-/// The popover's window bars (Max, Nov 30 00:41: "make the actual bars... a little bit thicker"; were 4): round ends.
+/// The popover's window bars (a little thicker; were 4): round ends.
 pub const POPOVER_BAR_H: f32 = 6.;
 const POPOVER_ROW_PAD: f32 = 8.;
 const POPOVER_ROW_GAP: f32 = 6.;
 const POPOVER_LOGO: f32 = 16.;
 
 pub const POPOVER: &str = "usage-corner";
-/// Wide enough that a window's bar, its percent and its countdown share one line with a short label (Max, Nov 30 00:41).
+/// Wide enough that a window's bar, its percent and its countdown share one line with a short label.
 const WIDTH: f32 = 368.0;
 
 /// How much of an account's current window is left and when it resets. On real data it comes from
@@ -86,7 +85,7 @@ pub struct Entry {
     /// Its provider has another account in the list: the row marks the default "In use" and offers "Use" on the others.
     pub switchable: bool,
     /// What Nova counted on it today, from its own usage rows: runs (sessions) and tokens. A row with no plan limit says
-    /// this instead of "No limit data" (Max, Nov 27 walk, 02: Antigravity in use and "No limit data for Antigravity").
+    /// this instead of "No limit data" (Antigravity in use once read "No limit data for Antigravity").
     pub runs: usize,
     pub tokens: u64,
 }
@@ -138,8 +137,8 @@ pub fn today_text(e: &Entry) -> String {
     format!("{} today", counted_text(e))
 }
 
-/// "3 runs, 48k tokens": what Nova counted, the footer row's words (walk 23:21: "no ellipsis on Cursor's line (shorter
-/// words)"; the popover is today's).
+/// "3 runs, 48k tokens": what Nova counted, the footer row's words (no ellipsis on Cursor's line, so shorter
+/// words; the popover is today's).
 pub fn counted_text(e: &Entry) -> String {
     let runs = if e.runs == 1 { "1 run".to_string() } else { format!("{} runs", e.runs) };
     let tokens = match e.tokens {
@@ -199,7 +198,7 @@ fn sample_limit(account_id: &str) -> Option<Limit> {
     }
 }
 
-/// The scenes' sample counts for today: Cursor reports no plan limits and was used (Max's 02, with Antigravity).
+/// The scenes' sample counts for today: Cursor reports no plan limits and was used, as is Antigravity.
 fn sample_today(account_id: &str) -> (usize, u64) {
     match account_id {
         "acc_cursor_personal" => (4, 61_400),
@@ -216,7 +215,7 @@ pub fn corner_reads() -> usize {
     CORNER_READS.with(std::cell::Cell::get)
 }
 
-/// The popover's accounts as read last (walk r6, 09: "the bottom of usage doesn't load right away"): drawn at once, read
+/// The popover's accounts as read last (the bottom of usage loads right away): drawn at once, read
 /// again behind on every opening.
 #[derive(Default)]
 struct Kept {
@@ -263,7 +262,7 @@ pub fn entries(cx: &mut App) -> Vec<Entry> {
     }
 }
 
-/// The scenes' accounts: the sample's, and Antigravity connected with nothing counted on it today (Max's 02).
+/// The scenes' accounts: the sample's, and Antigravity connected with nothing counted on it today.
 fn scene_entries(fake: Option<&Rows>) -> Vec<Entry> {
     let mut list = switchable(entries_from(providers::sample(), fake, now_ms()));
     list.push(Entry { id: "acc_antigravity".into(), logo: "antigravity".into(), provider: "Antigravity".into(), name: "Antigravity".into(), ..Default::default() });
@@ -323,8 +322,8 @@ fn now_ms() -> i64 {
     nova_data::jiff::Timestamp::now().as_millisecond()
 }
 
-/// One signed-in provider as the footer pill and the Usage popover show it (Max, Nov 30: "its not clear and for
-/// multiple providers"): the account a new chat of it runs on, its mark and product, its plan when known, and every
+/// One signed-in provider as the footer pill and the Usage popover show it (clear for
+/// multiple providers): the account a new chat of it runs on, its mark and product, its plan when known, and every
 /// window that account reported, as the store read them (`Api::account_limits`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderUsage {
@@ -481,7 +480,7 @@ fn bar(share: f32, logo: &str, cx: &App) -> gpui::Div {
     div().w_full().h(u(METER_H)).rounded_full().bg(t.fill).child(div().w(gpui::relative(share)).h_full().rounded_full().bg(meter_ink(share, logo, t)))
 }
 
-/// A quiet meter's track (Max, Nov 27 walk, 201d): Details' groups are the `fill` grey, the brand meter's own track, so
+/// A quiet meter's track (201d): Details' groups are the `fill` grey, the brand meter's own track, so
 /// it vanished there. The toggle's off track holds 1.5:1 on page and card and stands off the grey.
 pub fn quiet_track(t: &nova_kit::Theme) -> gpui::Hsla {
     t.toggle_off
@@ -562,7 +561,7 @@ fn row_of(e: &Entry, quiet: bool, cx: &App) -> AnyElement {
         .items_center()
         .gap(u(8.))
         .child(crate::pages::settings::ui::brand(&e.logo, if quiet { POPOVER_LOGO } else { 20. }, cx))
-        // Max, Nov 23 (04): a long name ran its plan under "67% left". The name and plan give way, cut with an ellipsis,
+        // A long name ran its plan under "67% left". The name and plan give way, cut with an ellipsis,
         // and the percent keeps its width.
         .child(
             div()
@@ -587,7 +586,7 @@ fn row_of(e: &Entry, quiet: bool, cx: &App) -> AnyElement {
             })
         }));
     let mut r = div().flex().flex_col().gap(u(if quiet { POPOVER_ROW_GAP } else { USAGE_ROW_GAP })).py(u(USAGE_ROW_PAD_Y)).debug_selector(move || format!("usage-row-{id}")).child(head);
-    // Every row keeps the same skeleton (Max, Nov 16): head, track, status — a plan with no data
+    // Every row keeps the same skeleton: head, track, status — a plan with no data
     // fills none and says so where the reset sits, not in the number's slot.
     let rid = e.id.clone();
     let left = e.limit.map_or(0., |l| l.left_pct as f32 / 100.);
@@ -612,7 +611,7 @@ fn row_of(e: &Entry, quiet: bool, cx: &App) -> AnyElement {
     r.into_any_element()
 }
 
-/// The accounts as the popover and Home > Usage list them (Max, Nov 23: one line per idle account read as noise): a row
+/// The accounts as the popover and Home > Usage list them (one line per idle account read as noise): a row
 /// for each account with a limit, a run today or something to press, then one quiet line naming every account with no
 /// limit and no run today, each name's reason on hover.
 pub fn account_rows(list: &[Entry], cx: &App) -> Vec<AnyElement> {
@@ -678,7 +677,7 @@ fn pressable(id: String, cx: &App) -> gpui::Stateful<gpui::Div> {
         .on_click(|_, w, cx| open_limits(w, cx))
 }
 
-/// What a provider with no window says (Max, Nov 30).
+/// What a provider with no window says.
 pub const NO_LIMIT: &str = "No limit reported";
 /// The popover's foot, which opens Home > Usage.
 pub const SEE_USAGE: &str = "See usage";
@@ -724,14 +723,14 @@ pub fn popover_label(logo: &str, label: &str) -> String {
     kept.join(nova_kit::typeface::SEP)
 }
 
-/// "71%": a window's used share, rounded, the number alone (Max, Nov 30 00:41: "just the percentage. You don't have to
-/// use the word use").
+/// "71%": a window's used share, rounded, the number alone (no word
+/// "used").
 pub fn percent_text(w: &LimitWindow) -> String {
     format!("{}%", w.used_pct.round().clamp(0.0, 100.0) as u32)
 }
 
-/// How long until a window resets (Max, Nov 30 00:41: "an icon for like a circle, I guess, for reset... and then just
-/// a timer on that"): "45m" under an hour, "2h 14m" under a day, "3d 4h" past it, a zero part dropped and a part minute
+/// How long until a window resets (a circle icon for reset, then a timer):
+/// "45m" under an hour, "2h 14m" under a day, "3d 4h" past it, a zero part dropped and a part minute
 /// counted as one; `None` once the reset is here.
 pub fn countdown(at_ms: i64, now_ms: i64) -> Option<String> {
     let left = at_ms - now_ms;
@@ -782,7 +781,7 @@ pub fn columns(list: &[ProviderUsage], now: i64, window: &Window) -> Columns {
     Columns { label: label.ceil(), pct: pct.ceil(), reset: reset.ceil(), fits: fit.into_iter().map(|(l, _)| l).collect() }
 }
 
-/// One window of a provider's row (Max, Nov 30 00:41): its label, a bar of its used share (quiet ink, the warning tone at
+/// One window of a provider's row: its label, a bar of its used share (quiet ink, the warning tone at
 /// 90% and up), the percent and the reset glyph with its countdown, in the popover's shared [`Columns`]. A label wider
 /// than its column takes a line of its own over the rest; never cut.
 fn window_line(p: &ProviderUsage, w: &LimitWindow, cols: &Columns, now: i64, cx: &App) -> AnyElement {
@@ -827,7 +826,7 @@ fn window_line(p: &ProviderUsage, w: &LimitWindow, cols: &Columns, now: i64, cx:
     div().debug_selector(move || sel).flex().flex_col().gap(u(2.)).children(own).child(line).into_any_element()
 }
 
-/// One provider's row (Max, Nov 30): its mark, its name and its plan when known, then each window it reports, or that
+/// One provider's row: its mark, its name and its plan when known, then each window it reports, or that
 /// it reports none. The row opens Usage's Limits.
 fn provider_row(p: &ProviderUsage, cols: &Columns, now: i64, cx: &App) -> AnyElement {
     let t = cx.theme().clone();
@@ -891,7 +890,7 @@ pub fn refreshing(cx: &App) -> bool {
     cx.try_global::<Refreshing>().is_some_and(|r| r.0)
 }
 
-/// The Usage refresh (Max, Nov 30 00:41: "There should be a button... click refresh"), the popover's and Home >
+/// The Usage refresh button, the popover's and Home >
 /// Usage's: reads every provider's limits again now, one at a time; when it is done the popover, the pill and Usage
 /// read them.
 pub fn refresh_limits(cx: &mut App) {
@@ -946,7 +945,7 @@ pub fn refresh_button(id: &'static str, press: fn(&mut Window, &mut App), window
         .into_any_element()
 }
 
-/// The Usage popover (Max, Nov 30): its head with the refresh at the top right, a row per signed-in provider in the
+/// The Usage popover: its head with the refresh at the top right, a row per signed-in provider in the
 /// pill's order, nearest its limit first, and "See usage" at its foot.
 fn content(window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
@@ -988,8 +987,8 @@ pub fn open(at: Rect, window: &mut Window, cx: &mut App) {
 mod tests {
     use super::*;
 
-    /// The meter is a real bar, 8 px, not the 3 px hairline (owner, Nov 17 walk). It fills in the provider's Usage
-    /// colour and turns the bad red when low (Max, Nov 23).
+    /// The meter is a real bar, 8 px, not the 3 px hairline. It fills in the provider's Usage
+    /// colour and turns the bad red when low.
     #[test]
     fn the_meter_is_the_providers_colour_and_red_when_low() {
         use crate::pages::home::usage::series;
@@ -1003,7 +1002,7 @@ mod tests {
         assert_eq!(METER_H, 8.);
     }
 
-    /// Max, Nov 27 walk (201d): in Details the usage rows drew the brand meter's orange and green bars on a track the
+    /// 201d: in Details the usage rows drew the brand meter's orange and green bars on a track the
     /// grey of the group under them. Quiet: a neutral track that stands off that grey, an ink fill, the warning tone
     /// only near the limit. The brand meter keeps its own colours and its track still reads on the page.
     #[test]
@@ -1034,7 +1033,7 @@ mod tests {
         }
     }
 
-    /// Max's shot (05): "No limit data for Team key, Personal" sat under "Personal ChatGPT Pro" and read as both. Names
+    /// "No limit data for Team key, Personal" sat under "Personal ChatGPT Pro" and read as both. Names
     /// repeat across providers, so the line names each account with its provider.
     #[test]
     fn the_no_limit_line_names_the_provider() {
@@ -1050,7 +1049,7 @@ mod tests {
         assert_eq!(seen.len(), sample.len(), "every sample account reads apart: {seen:?}");
     }
 
-    /// Max, Nov 23 (04): a long account name ran its plan ("ChatGPT Free") under "67% left". In the popover's width the
+    /// A long account name ran its plan ("ChatGPT Free") under "67% left". In the popover's width the
     /// name and plan end before the percent starts, however long the name. And the accounts with no limit data share
     /// one quiet line, each named once, not a "No limit data" row each.
     #[gpui::test]
@@ -1079,7 +1078,7 @@ mod tests {
         assert!(none.top() >= left.bottom(), "under the account with data");
     }
 
-    /// Walk Nov 27 1255 (S2, 02.png): the popover said "No limit data for Antigravity" while Max was using it. A
+    /// The popover said "No limit data for Antigravity" while Antigravity was in use. A
     /// provider that reports no limits shows what Nova counted today, never a dead sentence; a real reason (signed out,
     /// the keychain) still wins.
     #[test]
@@ -1097,7 +1096,7 @@ mod tests {
         }
     }
 
-    /// Contract change (Max, Nov 30: "at the foot, See usage, which opens Home > Usage"; was Nov 27's no footer links):
+    /// Contract change (at the foot, See usage, which opens Home > Usage; was no footer links):
     /// the popover is one row per signed-in provider named by its product, the account in use only; a row still opens
     /// Usage's Limits, and "See usage" at the foot opens Home > Usage.
     #[gpui::test]
@@ -1143,8 +1142,8 @@ mod tests {
         AccountLimits { account_id: id.into(), provider: String::new(), account_label: String::new(), plan: plan.map(Into::into), state: nova_data::seq_shell::accounts::LimitState::Fresh, reason: None, windows }
     }
 
-    /// Contract change (Max, Nov 30: "one row per provider... a provider with no window says No limit reported"; was
-    /// walk r6's list of only the plans with a limit): every signed-in provider is listed once, in the page's order, on
+    /// Contract change (one row per provider, and a provider with no window says No limit reported; was
+    /// a list of only the plans with a limit): every signed-in provider is listed once, in the page's order, on
     /// the account a new chat of it runs on, with that account's windows and plan; another account's never.
     #[test]
     fn every_signed_in_provider_is_listed_once_on_its_account_in_use() {
@@ -1161,7 +1160,7 @@ mod tests {
         assert_eq!(m.iter().map(|m| (m.logo.as_ref(), m.used)).collect::<Vec<_>>(), [("claude", Some(0.71)), ("codex", None), ("cursor", None)], "the pill reads the same list");
     }
 
-    /// Max, Nov 30 00:41 ("an icon for like a circle, I guess, for reset... and then just a timer on that as well"; was
+    /// A circle icon for reset with a timer on it (was
     /// "resets 3:40 PM"): a window's reset is a countdown, minutes under an hour, hours and minutes under a day, days and
     /// hours past it. A zero part is dropped, a part minute counts as one, and a reset already passed says nothing. The
     /// percent is the number alone ("just the percentage. You don't have to use the word use").
@@ -1199,8 +1198,7 @@ mod tests {
         cx.debug_selectors().into_iter().filter(|(s, _)| s.starts_with("usage-")).filter_map(|(s, _)| s.split_once(':').map(|(_, w)| w.to_string())).collect()
     }
 
-    /// Max, Nov 30 00:41 ("so much you know resets this day three hours ago... I don't want to say three hours ago...
-    /// You don't have to use the word use"): the popover says each window's percent and its countdown, never "used",
+    /// The popover says each window's percent and its countdown, never "used",
     /// "ago" or "as of", a weekday or a clock time. Control: the sample holds a window read hours ago and windows with a
     /// reset, which said "as of 3h ago" and "resets Wed 3:05 PM".
     #[gpui::test]
@@ -1220,7 +1218,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 30 00:41: each window is one row: its label, a bar of its used share (about 6 px, round ends; quiet ink,
+    /// Each window is one row: its label, a bar of its used share (about 6 px, round ends; quiet ink,
     /// the warning tone at 90% and up), the percent right-aligned and the reset glyph with its countdown. The rows of a
     /// popover share their columns: every bar on one pair of edges, every percent ending on one line. Under the
     /// provider's head: its mark, its name and its plan when known; a provider with no window says so.
@@ -1273,8 +1271,8 @@ mod tests {
         assert!(label.top() >= name.bottom(), "under the head");
     }
 
-    /// Max, Nov 30: with no window from any provider, each row says so, and "See usage" still opens Home > Usage. Was
-    /// walk r6's single "Open Usage" line.
+    /// With no window from any provider, each row says so, and "See usage" still opens Home > Usage. Was
+    /// a single "Open Usage" line.
     #[gpui::test]
     fn a_provider_with_no_window_says_no_limit_reported(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1341,7 +1339,7 @@ mod tests {
         assert_eq!(popover_label("antigravity", "Gemini"), "Gemini", "nothing left: the label as given");
     }
 
-    /// Max, Nov 30 00:41 ("There should be a button... click refresh"): the popover's head holds a refresh at its top
+    /// The popover's head holds a refresh at its top
     /// right. A press reads every provider's limits again, once while one runs; while it runs the button turns (the
     /// kit's loading ring, a wait the person started); when it is done the rows show the new numbers. Home > Usage's
     /// refresh is the same one.

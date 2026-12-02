@@ -302,7 +302,7 @@ pub enum Line {
 }
 
 impl Ticket {
-    /// "Asked by Max, planned by Lead" (T31), or as much of it as is known.
+    /// "Asked by Ana, planned by Lead" (T31), or as much of it as is known.
     pub fn origin(&self) -> Option<String> {
         match (&self.asked_by, &self.planned_by) {
             (Some(a), Some(p)) => Some(format!("Asked by {a}, planned by {p}")),

@@ -1,4 +1,4 @@
-//! Max's review 15 (Nov 24: "the + menu lags a little"): building the menu costs about 2 ms (a debug build, 12 opens),
+//! The + menu lagged a little: building the menu costs about 2 ms (a debug build, 12 opens),
 //! so the lag was its timing. The + opened on the release, and every popover was drawn once invisible to be measured,
 //! then placed, then faded in. Now the + opens on the press, and a menu (whose size its rows give) is placed and
 //! shown on the first frame after it. Other popovers keep the measured path, and tooltips are GPUI's own.
@@ -81,7 +81,7 @@ fn shown(what: &str, size: (f32, f32), t0: Instant, settles: bool, cx: &mut Visu
     let (first, side) = cx.update(|_, cx| overlays::placed(cx)).unwrap_or_else(|| panic!("{what} at {size:?}: placed on the first frame after it opened"));
     let drawn = rect_of(cx.debug_bounds("overlay-surface").unwrap_or_else(|| panic!("{what} at {size:?}: its surface is drawn on that frame")));
     assert!(first.x >= 0. && first.y >= 0. && first.x + first.w <= size.0 && first.y + first.h <= size.1, "{what} at {size:?}: inside the window: {first:?}");
-    // Contract change (walk r3, Nov 28: menus scale from .9, was .94, so the grow reads and its motion blur has
+    // Contract change (menus scale from .9, was .94, so the grow reads and its motion blur has
     // something to smear): the first frame may sit up to the new 10 % from its place.
     assert!(near(drawn, first, first.w.max(first.h) * 0.10 + 1.0), "{what} at {size:?}: the first frame grows from its placed box: {drawn:?} against {first:?}");
     for ms in [16, 48, 96, 200, 400] {

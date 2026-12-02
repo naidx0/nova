@@ -1,4 +1,4 @@
-//! Inline code draws at BRAND's mono 13 inside body text at 15 (review 15 #7). GPUI had one size per line, so code
+//! Inline code draws at BRAND's mono 13 inside body text at 15. GPUI had one size per line, so code
 //! in a message drew at 15. The vendor patch gives a run its own size (`TextRun::font_size`): the macOS text system
 //! shapes it at that size, the line keeps the 15 line's baseline, wrapping and the selection's x positions read the
 //! smaller glyphs, and the painter draws them at the run's size.

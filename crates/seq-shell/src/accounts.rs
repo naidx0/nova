@@ -621,7 +621,7 @@ impl Api {
     }
 
     /// The usage rows since `since` (epoch ms) of the usage set's accounts only, oldest first: what Cost and Tokens
-    /// count, so they show the accounts Limits shows (review 12: "Cost and Tokens don't show the same data"). A row read
+    /// count, so they show the accounts Limits shows (Cost and Tokens must show the same data). A row read
     /// under an id no enabled account holds (an old `default`, a removed account, a provider turned off) is not counted.
     /// No file yet: none.
     pub fn usage_events(&self, since: i64) -> R<Vec<seq_usage::UsageEvent>> {
@@ -665,7 +665,7 @@ mod tests {
             .with_store(Box::new(seq_vault::MemStore::default()))
     }
 
-    /// Max's walk (Nov 25, 15.png): Save in Add provider said "Could not save the provider" for Devin (and Antigravity).
+    /// Save in Add provider must never say "Could not save the provider" (as it did for Devin and Antigravity).
     /// Every provider the dialog offers must save as the person's added default-home account, whatever model its probe
     /// listed; the subject set is the registry's own list, not a hand-written one.
     #[test]
@@ -684,7 +684,7 @@ mod tests {
         }
     }
 
-    /// Review 12: Cost and Tokens counted every row in `usage.db` while Limits listed the usage set, so the views showed
+    /// Cost and Tokens once counted every row in `usage.db` while Limits listed the usage set, so the views showed
     /// different data. The rows they count are the usage set's: one of an enabled account counts, one under an old
     /// `default` id, a removed account or a provider turned off does not.
     #[test]

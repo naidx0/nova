@@ -1,4 +1,4 @@
-//! Walk r4, lane RA: a sub-thread a Pilot starts, opened from anywhere, on the person's data. It opens whole (the
+//! A sub-thread a Pilot starts, opened from anywhere, on the person's data. It opens whole (the
 //! chat across the body, the work panel shut), its title renames in place, and while it works its top right says so.
 //! Fake data only: a temp profile, no provider.
 
@@ -66,11 +66,11 @@ fn open(cx: &mut TestAppContext, dm: i64, kid: i64) -> &mut VisualTestContext {
 /// the work panel shut and one press away, its chat box there to type in.
 #[gpui::test]
 fn a_sub_thread_opens_whole_with_its_chat_box_and_the_work_panel_shut(cx: &mut TestAppContext) {
-    let (_api, dm, kid) = setup(cx, "walkr4-ra-open");
+    let (_api, dm, kid) = setup(cx, "subthread-open");
     let vcx = open(cx, dm, kid);
     assert!(vcx.debug_bounds("pane-closed-chat").is_some(), "the chat takes the whole body");
     assert!(vcx.debug_bounds("pane-tab-0").is_none(), "no Changes tab opens with it");
-    // Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu): the work panel opens from the +.
+    // Contract change (the </> header button is dropped, Code is in the + menu): the work panel opens from the +.
     assert!(vcx.debug_bounds("hdr-panels").is_some() && vcx.debug_bounds("pane-close").is_none(), "the work panel is shut, behind the +");
     let column = vcx.debug_bounds("composer-column").expect("its chat box, to type in");
     let body = vcx.debug_bounds("pane-closed-chat").unwrap();
@@ -81,7 +81,7 @@ fn a_sub_thread_opens_whole_with_its_chat_box_and_the_work_panel_shut(cx: &mut T
 /// Return keeps the new name in the store.
 #[gpui::test]
 fn a_sub_threads_title_renames_in_place(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-rename");
+    let (api, dm, kid) = setup(cx, "subthread-rename");
     let vcx = open(cx, dm, kid);
     let title = vcx.debug_bounds("header-session-title").expect("the title");
     vcx.simulate_click(title.center(), Modifiers::none());
@@ -102,7 +102,7 @@ fn a_sub_threads_title_renames_in_place(cx: &mut TestAppContext) {
 /// thread came from); the title itself still renames.
 #[gpui::test]
 fn the_pilot_after_a_sub_threads_title_opens_its_dm(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-from");
+    let (api, dm, kid) = setup(cx, "subthread-from");
     let route = Route::Thread(thread_key(dm).into(), thread_key(kid).into());
     let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
     vcx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
@@ -120,7 +120,7 @@ fn the_pilot_after_a_sub_threads_title_opens_its_dm(cx: &mut TestAppContext) {
 /// right says so; at rest it says nothing.
 #[gpui::test]
 fn a_working_sub_thread_says_so_at_its_top_right(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-working");
+    let (api, dm, kid) = setup(cx, "subthread-working");
     api.store.lock().unwrap().set_status(kid, "running").unwrap();
     let vcx = open(cx, dm, kid);
     let working = vcx.debug_bounds("header-working").expect("it says it works");
@@ -130,18 +130,18 @@ fn a_working_sub_thread_says_so_at_its_top_right(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_sub_thread_at_rest_says_nothing_at_its_top_right(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-rest");
+    let (api, dm, kid) = setup(cx, "subthread-rest");
     api.store.lock().unwrap().set_status(kid, "done").unwrap();
     let vcx = open(cx, dm, kid);
     assert!(vcx.debug_bounds("header-session-title").is_some(), "control: the page drew");
     assert!(vcx.debug_bounds("header-working").is_none(), "nothing works");
 }
 
-/// Walk r4 round 2 (230s: the sidebar says Ada "Idle" while her thread says Working): a Pilot with a sub-thread at work
+/// The sidebar said Ada "Idle" while her thread said Working: a Pilot with a sub-thread at work
 /// reads as working in the sidebar.
 #[gpui::test]
 fn a_pilot_whose_sub_thread_works_reads_as_working_in_the_sidebar(cx: &mut TestAppContext) {
-    let (api, _dm, kid) = setup(cx, "walkr4-ra-side");
+    let (api, _dm, kid) = setup(cx, "subthread-side");
     let row = |cx: &mut TestAppContext| cx.update(|_| nova_scenes::real::sidebar(&api)).direct.into_iter().find(|d| d.name.as_ref() == "Ada").expect("Ada's row");
     api.store.lock().unwrap().set_status(kid, "done").unwrap();
     let rest = row(cx);
@@ -152,32 +152,32 @@ fn a_pilot_whose_sub_thread_works_reads_as_working_in_the_sidebar(cx: &mut TestA
     assert_eq!((busy.status.as_ref(), busy.live), ("Working", nova_kit::MarkState::Working), "and says so");
 }
 
-/// Walk r4 round 2 (230s: "Done" under the reply while the header and sidebar say Working; a reload of a running thread
+/// "Done" stood under the reply while the header and sidebar said Working (a reload of a running thread
 /// before its live events): a thread at work never ends on the at-rest Done line.
 #[gpui::test]
 fn a_running_sub_thread_never_ends_on_the_done_line(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-nodone");
+    let (api, dm, kid) = setup(cx, "subthread-nodone");
     api.store.lock().unwrap().set_status(kid, "running").unwrap();
     let vcx = open(cx, dm, kid);
     assert!(vcx.debug_bounds("msg-row-1").is_some(), "control: its answer drew");
     assert!(vcx.debug_bounds("session-status").is_none(), "no Done while it works");
 }
 
-/// Contract change (walk r6 CS2): a finished sub-thread ends on its answer too; the "Done" line is gone everywhere.
+/// Contract change: a finished sub-thread ends on its answer too; the "Done" line is gone everywhere.
 #[gpui::test]
 fn a_finished_sub_thread_ends_on_its_answer(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-done");
+    let (api, dm, kid) = setup(cx, "subthread-done");
     api.store.lock().unwrap().set_status(kid, "done").unwrap();
     let vcx = open(cx, dm, kid);
     assert!(vcx.debug_bounds("msg-row-1").is_some(), "control: its answer drew");
     assert!(vcx.debug_bounds("session-status").is_none(), "no Done line under it");
 }
 
-/// Walk r4 round 2 (lane RB's walk, a): a finished sub-thread stays listed, as done, in Threads and in its Pilot's
+/// A finished sub-thread stays listed, as done, in Threads and in its Pilot's
 /// Details.
 #[gpui::test]
 fn a_finished_sub_thread_stays_listed_as_done(cx: &mut TestAppContext) {
-    let (api, dm, kid) = setup(cx, "walkr4-ra-stays");
+    let (api, dm, kid) = setup(cx, "subthread-stays");
     let ada = api.teammates_list(None).unwrap().into_iter().find(|t| t.name == "Ada").unwrap();
     {
         let s = api.store.lock().unwrap();

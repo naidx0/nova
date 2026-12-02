@@ -2495,7 +2495,7 @@ mod tests {
         );
     }
 
-    /// #783 review 3: a profile secret named like the item the sign-in keeps its refresh token in would be read back
+    /// A profile secret named like the item the sign-in keeps its refresh token in would be read back
     /// from the store and sent to the server as a header. Refused in any case (Windows' store ignores case), in either
     /// place; the sign-in header itself stays allowed (a pasted key).
     #[test]
@@ -3442,7 +3442,7 @@ mod tests {
         );
     }
 
-    /// Review of #1188: the table follows the server a connector runs, never its name. A second Gmail account added
+    /// The table follows the server a connector runs, never its name. A second Gmail account added
     /// as "Work Gmail" on the same package keeps send as Send; a different server named "Gmail" gets no table.
     #[test]
     fn rv_gmail_under_another_name_send_is_refused_without_send() {

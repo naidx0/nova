@@ -1,4 +1,4 @@
-//! Round 2 after Max's Nov 27 walks, lane L: Reason's layouts in our brand. Each test fails on lane R's head 0cf34fdb2.
+//! Reason's layouts in our brand. Each test fails on 0cf34fdb2.
 #![cfg(test)]
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use nova_shell::Chrome;
@@ -35,9 +35,9 @@ fn l1_the_session_more_button_opens_the_thread_menu(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| nova_kit::overlays::open_id(cx).map(|s| s.to_string())).as_deref(), Some(THREAD_MENU));
 }
 
-/// Contract change (walk r6 CS2; was L1, Reason 03's status line): a finished session ends on its answer. The "Done"
-/// line under it said what the idle composer and the Worked for row already say (Max, Dec 1, minimal text: "People
-/// aren't stupid. They can interpret things").
+/// Contract change (was Reason 03's status line): a finished session ends on its answer. The "Done"
+/// line under it said what the idle composer and the Worked for row already say (minimal text: people can interpret
+/// things).
 #[gpui::test]
 fn l1_a_finished_session_ends_on_its_answer(cx: &mut TestAppContext) {
     let vcx = scene("201f", cx);
@@ -102,8 +102,7 @@ fn l2_new_has_an_empty_top_bar(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("header-name-pill").is_none(), "no name pill on New");
 }
 
-/// L3, Reason 06, rewritten for walk r4 lane S (07: "Settings opens up really large now", "a little thinner and
-/// smaller"; then 23:21, a desktop settings window): the gear opens a card capped at `MAX_W` x `MAX_H`, centred over the app under the scrim (the app shows
+/// Reason 06, rewritten (Settings opened too large; then a desktop settings window): the gear opens a card capped at `MAX_W` x `MAX_H`, centred over the app under the scrim (the app shows
 /// round it, no plain ground), at least EDGE in from each side; its rail on the page's own ground, open on Overview.
 #[gpui::test]
 fn l3_settings_is_a_capped_card_that_opens_on_overview(cx: &mut TestAppContext) {
@@ -114,8 +113,7 @@ fn l3_settings_is_a_capped_card_that_opens_on_overview(cx: &mut TestAppContext) 
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let sheet = vcx.debug_bounds("settings-sheet").expect("the Settings card");
     let (w, h) = (f32::from(sheet.size.width), f32::from(sheet.size.height));
-    // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"; the coordinator's
-    // call: about 88% of the window, capped around 1600): the card is a share of the window, still EDGE in from it.
+    // Contract change (Settings did not visibly grow; now about 88% of the window, capped around 1600): the card is a share of the window, still EDGE in from it.
     let (ww, wh) = (nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_H);
     assert!((w - (ww * SHARE).min(MAX_W)).abs() < 1.0 && (h - (wh * SHARE).min(MAX_H)).abs() < 1.0, "{SHARE} of the window, capped at {MAX_W} x {MAX_H}: {sheet:?}");
     assert!(w <= ww - 2.0 * EDGE && h <= wh - 2.0 * EDGE, "at least EDGE in from each side");
@@ -129,7 +127,7 @@ fn l3_settings_is_a_capped_card_that_opens_on_overview(cx: &mut TestAppContext) 
     assert!(vcx.debug_bounds("settings-group-0").is_none(), "its group has no label, as Reason's top group");
 }
 
-/// Owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger." The sheet held a 960 card, so its column
+/// Settings did not visibly grow: the sheet held a 960 card, so its column
 /// was 671 whatever the rows' cap. Visibly bigger, as Reason's and shadcn's settings: a card 88% of the window (capped
 /// at 1600) whose column reaches the 800 rows, a wider rail (264, 34 rows, 15 labels), taller rows with 15 labels, and
 /// a 20 page title.
@@ -159,10 +157,9 @@ fn settings_is_visibly_bigger_in_its_card(cx: &mut TestAppContext) {
     assert_eq!(ui::PAGE_TITLE.size, 20., "a larger page title");
 }
 
-/// L4 (Reason 04, 05; owner review 2 item 8): the chat box's model chooser is one menu (no rail of large marks, no
-/// third column), Settings at its foot. When it closes, typing goes back to the chat box. Contract change (Max: "there's
-/// a cool system inside of t3 code where provider favorites models reasoning levels and then to the bottom you can see
-/// you know Permission access modes and I just want to bring that to life"): still one menu, now in layers: a rail of
+/// Reason 04, 05: the chat box's model chooser is one menu (no rail of large marks, no
+/// third column), Settings at its foot. When it closes, typing goes back to the chat box. Contract change (after
+/// T3 Code's layered picker: providers, favourites, models, reasoning levels, then access modes at the foot): still one menu, now in layers: a rail of
 /// the agents' logos with Settings at its foot, the list, the reasoning column, all inside it.
 #[gpui::test]
 fn l4_the_model_chooser_is_reasons_narrow_menu_and_the_box_types_after(cx: &mut TestAppContext) {
@@ -197,11 +194,11 @@ fn l4_the_model_chooser_is_reasons_narrow_menu_and_the_box_types_after(cx: &mut 
     assert!(text.ends_with("hi"), "typing lands in the chat box after the menu: {text:?}");
 }
 
-/// Owner, walking the installed picker (Nov 28): moving between the chooser's rows must not make it jump or snap.
+/// In the installed picker, moving between the chooser's rows must not make it jump or snap.
 /// Contract change (the picker redo, Nov 28 23:21): one list; the pointer moving over its model rows moves nothing, not
-/// the menu, not a row. Contract change ("I don't like the effort picker under the model, I'd like to pop it to the right."): the pointer on a model brings
-/// out its effort flyout beside the menu, level with that row; nothing in the menu moves for it. Contract change (Max:
-/// "provider favorites models reasoning levels"): the levels are the menu's own column, which takes the model the
+/// the menu, not a row. Contract change (the effort picker pops out to the right, not under the model): the pointer on a model brings
+/// out its effort flyout beside the menu, level with that row; nothing in the menu moves for it. Contract change (providers,
+/// favourites, models, reasoning levels): the levels are the menu's own column, which takes the model the
 /// pointer is on and holds its place; nothing in the menu moves for it.
 #[gpui::test]
 fn l4_the_chooser_holds_still_as_the_pointer_moves_between_rows(cx: &mut TestAppContext) {
@@ -247,8 +244,8 @@ fn l4_the_chooser_holds_still_as_the_pointer_moves_between_rows(cx: &mut TestApp
     }
 }
 
-/// Walk r4, 20 ("I don't like this square stuff. Never in our brand identity"): New's Coding thread or Chat channel pick
-/// is round, never squared. Contract change (walk r6 audit gap 11: one look for switching a view): the pick is the
+/// Nothing square, never in our brand identity: New's Coding thread or Chat channel pick
+/// is round, never squared. Contract change (one look for switching a view): the pick is the
 /// BRAND Segments track, as Reason's "Cloud | Your computer", a pill track around the chosen kind's pill, both fully
 /// round; it was a 28 tint pill with no track.
 #[gpui::test]
@@ -266,8 +263,8 @@ fn r4_new_picks_its_kind_on_round_pills_not_squares(cx: &mut TestAppContext) {
     );
 }
 
-/// Walk r4 (real app, f1 shot app-02-new-channel-light): picking Chat channel showed the channel's form while the pill
-/// stayed on Coding thread. The walk's window was covered: macOS stops its frames, so the shot's frame was the first to
+/// In the real app, picking Chat channel showed the channel's form while the pill
+/// stayed on Coding thread. The window was covered: macOS stops its frames, so the shot's frame was the first to
 /// draw the pick, and the pill drew the first frame of its glide, on the old kind. A frame nobody sees the glide on
 /// shows the pick. The pill follows the pick both ways.
 fn kind_pill_over(vcx: &mut VisualTestContext, seg: &'static str) {
