@@ -16497,7 +16497,7 @@ for line in sys.stdin:
         async fn close(&mut self) {
             let slot = self.slot.take();
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(300)).await; // wait: the CLI's exit, read late
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await; // wait: the CLI's exit, read late
                 drop(slot);
             });
         }
