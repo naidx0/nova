@@ -28,6 +28,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 export const MAX_SHOTS = 8;
 export const THEMES = ["light", "dark"];
@@ -130,26 +131,76 @@ export const SEAM_SCENE = "201lv";
 /** A quarter of the window's tile (px): the check's second drawing, its tile edges where the first had none. */
 export const SEAM_TILE = "702x432";
 
-/** The tile check: `bin` draws the scene in window tiles and in quarter tiles, and the two must be the same bytes. A
- *  tile drawn unlike its neighbours (a seam) moves with the tile edges, so a seam makes them differ. The control draws
- *  both with no settling frames, as the seam was made, and must find one, or the check proves nothing. Returns what
- *  is wrong. */
-export function seam({ bin, dir, repo, run = sh }) {
+/** The pixels of an 8-bit RGB or RGBA PNG, as the app saves its shots: `{ width, height, channels, data }`. */
+export function pngPixels(buf) {
+  if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG)) throw new Error("not a PNG");
+  let at = 8, ihdr = null;
+  const idat = [];
+  while (at + 8 <= buf.length) {
+    const len = buf.readUInt32BE(at), type = buf.toString("latin1", at + 4, at + 8), body = buf.subarray(at + 8, at + 8 + len);
+    if (type === "IHDR") ihdr = body;
+    else if (type === "IDAT") idat.push(body);
+    else if (type === "IEND") break;
+    at += 12 + len;
+  }
+  if (!ihdr) throw new Error("not a PNG: no header");
+  const width = ihdr.readUInt32BE(0), height = ihdr.readUInt32BE(4), [depth, color, , , interlace] = ihdr.subarray(8, 13);
+  const channels = { 2: 3, 6: 4 }[color];
+  if (depth !== 8 || !channels || interlace) throw new Error(`a PNG of depth ${depth}, colour type ${color}${interlace ? ", interlaced" : ""}: not one the app saves`);
+  const raw = zlib.inflateSync(Buffer.concat(idat)), stride = width * channels, data = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (stride + 1)], row = y * (stride + 1) + 1, o = y * stride;
+    if (f > 4) throw new Error(`row ${y}: no PNG filter ${f}`);
+    for (let i = 0; i < stride; i++) {
+      const a = i >= channels ? data[o + i - channels] : 0, b = y ? data[o - stride + i] : 0, c = y && i >= channels ? data[o - stride + i - channels] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      data[o + i] = (raw[row + i] + [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f]) & 255;
+    }
+  }
+  return { width, height, channels, data };
+}
+
+/** How many pixels of two drawings of a scene differ by more than `level` in a colour, more than `margin` px from every
+ *  tile edge of `tile` (px). Text a tile edge cuts is rasterized a little differently on each side of it, within a glyph
+ *  of the edge; a seam moves what a tile draws, far from its edges too. Drawings of different sizes differ everywhere. */
+export function seamPixels(a, b, { tile = SEAM_TILE.split("x").map(Number), margin = 24, level = 32 } = {}) {
+  if (a.width !== b.width || a.height !== b.height) return Math.max(a.width * a.height, b.width * b.height);
+  const far = (v, t) => Math.min(v % t, t - (v % t)) > margin;
+  let n = 0;
+  for (let y = 0; y < a.height; y++) {
+    if (!far(y, tile[1])) continue;
+    for (let x = 0; x < a.width; x++) {
+      if (!far(x, tile[0])) continue;
+      const i = (y * a.width + x) * a.channels, j = (y * b.width + x) * b.channels;
+      if (Math.abs(a.data[i] - b.data[j]) > level || Math.abs(a.data[i + 1] - b.data[j + 1]) > level || Math.abs(a.data[i + 2] - b.data[j + 2]) > level) n++;
+    }
+  }
+  return n;
+}
+
+/** The tile check: `bin` draws the scene in window tiles and in quarter tiles, and the two must match away from the
+ *  quarter tiles' edges ([`seamPixels`]). A tile drawn unlike its neighbours (a seam) moves with the tile edges, so a
+ *  seam makes them differ. The control draws both with no settling frames, as the seam was made, and must find one,
+ *  or the check proves nothing. Returns what is wrong. */
+export function seam({ bin, dir, repo, run = sh, log = console.log }) {
   fs.mkdirSync(dir, { recursive: true });
   const problems = [];
   const draw = (name, env) => {
     const out = path.join(dir, `${name}.png`);
     const r = run(bin, ["--scene", SEAM_SCENE, "--theme", "light", "--chrome", "mac", "--shot", out], { cwd: repo, timeout: 180_000, env: { ...process.env, ...env } });
-    if (r.status === 0 && fs.existsSync(out)) return fs.readFileSync(out);
+    if (r.status === 0 && fs.existsSync(out)) return pngPixels(fs.readFileSync(out));
     problems.push(`${name}: ${String(r.stderr || r.error || `exit ${r.status}`).trim().split("\n").pop()}`);
     return null;
   };
-  const same = (tag, env) => {
+  const differ = (tag, env) => {
     const [a, b] = [draw(`${tag}-tiles`, env), draw(`${tag}-quarters`, { ...env, SEQUENCE_SHOT_TILE: SEAM_TILE })];
-    return a && b ? a.equals(b) : null;
+    if (!a || !b) return null;
+    const n = seamPixels(a, b);
+    log(`${tag}: ${n} pixels of ${a.width * a.height} differ away from the tile edges`);
+    return n;
   };
-  if (same("settled", { SEQUENCE_SHOT_SETTLE: "" }) === false) problems.push(`${SEAM_SCENE}: its window tiles and quarter tiles differ: a tile is drawn unlike its neighbours`);
-  if (same("control", { SEQUENCE_SHOT_SETTLE: "0" }) === true) problems.push(`${SEAM_SCENE}: the control, drawn with no settling frames, found no seam: the check proves nothing`);
+  if (differ("settled", { SEQUENCE_SHOT_SETTLE: "" }) > 0) problems.push(`${SEAM_SCENE}: its window tiles and quarter tiles differ: a tile is drawn unlike its neighbours`);
+  if (differ("control", { SEQUENCE_SHOT_SETTLE: "0" }) === 0) problems.push(`${SEAM_SCENE}: the control, drawn with no settling frames, found no seam: the check proves nothing`);
   return problems;
 }
 
