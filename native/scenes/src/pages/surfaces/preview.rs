@@ -759,7 +759,7 @@ fn live(_st: &Entity<PaneState>, page: Page, _window: &mut Window, _cx: &mut App
         .debug_selector(|| "preview-page".into())
         .size_full()
         .bg(t.bg)
-        .p(u(sp_12))
+        .p(u(nova_kit::units::sp_12))
         .flex()
         .flex_col()
         .gap(u(10.))

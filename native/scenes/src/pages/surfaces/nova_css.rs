@@ -7,7 +7,7 @@ use nova_kit::typeface::{DISPLAY, MONO, UI};
 use nova_kit::units::radius;
 use nova_kit::Theme;
 
-/// The tag that marks the tokens, so a page is never given them twice.
+/// The tag that marks the tokens, so a page is never given them twice (`webview::html_ground` reads its `--seq-bg`).
 const MARK: &str = "<style id=\"seq-tokens\">";
 
 /// A colour as CSS: hex when opaque, `rgba()` when not.
@@ -163,6 +163,12 @@ fn page_scheme(html: &str) -> Option<bool> {
         // Its own colours and no word on dark: it was made for the white ground a browser gives it.
         (false, false) => ((lower.contains("<style") || lower.contains("style=")) && lower.contains("color")).then_some(false),
     }
+}
+
+/// The token sheet `marked` was given ([`with_tokens`]), without its tags.
+pub fn sheet_of(marked: &str) -> Option<&str> {
+    let rest = &marked[marked.find(MARK)? + MARK.len()..];
+    rest.get(..rest.find("</style>")?)
 }
 
 /// `html` with Nova's tokens first in its head (or before it all, for a fragment); a page that has them already is
