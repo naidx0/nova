@@ -37,7 +37,7 @@ async fn each_cli_is_checked_by_the_probe_it_answers() {
             "claude",
             &[(
                 "FAKE_ACCOUNT",
-                r#"{"email":"max@example.com","subscriptionType":"max"}"#,
+                r#"{"email":"ana@example.com","subscriptionType":"max"}"#,
             )],
         ),
         &tmp,

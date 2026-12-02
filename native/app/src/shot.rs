@@ -233,8 +233,8 @@ fn width_override(v: Option<&str>) -> Option<f32> {
     v.and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| *w >= 320.0)
 }
 
-/// SEQUENCE_SHOT_TEXT=small|default|large renders every scene at that text size (review 12 §5: Small and Large are
-/// looked at, not only tested).
+/// SEQUENCE_SHOT_TEXT=small|default|large renders every scene at that text size (Small and Large are looked at, not
+/// only tested).
 fn text_override(v: Option<&str>) -> Option<nova_kit::typeface::TextSize> {
     v.and_then(|s| nova_kit::typeface::TextSize::parse(s.trim()))
 }

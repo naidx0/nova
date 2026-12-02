@@ -1,4 +1,4 @@
-//! Settings frame times (Max's review 12: "Settings feels low FPS moving through it"). Headless layout + paint per
+//! Settings frame times (Settings felt low FPS moving through it). Headless layout + paint per
 //! frame, no GPU, over every top-level settings page the registry draws. Every build holds the page to its builds per
 //! switch (a count, which does not flake); a release build also holds it to its frame times. The `FPS` lines are the
 //! report: `cargo test -p nova-scenes --test integration settings_fps --release -- --nocapture --test-threads=1`.

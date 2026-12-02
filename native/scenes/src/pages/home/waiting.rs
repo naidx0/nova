@@ -507,8 +507,8 @@ pub const PILOTS_DECIDE_EMPTY: &str = "Only spending and installs will ask you."
 /// The deck's space between its parts, and its actions' height (BRAND 6: 16 inside a card).
 const DECK_GAP: f32 = 16.;
 
-/// How a decided deck card leaves and the next one comes up (Max: "a nice, like, swiping animation as soon as you do get
-/// rid of them and get them out the way"). The decided card goes off whole, on its own card surface over the deck, on
+/// How a decided deck card leaves and the next one comes up (a swipe
+/// that gets each decided card out of the way). The decided card goes off whole, on its own card surface over the deck, on
 /// the kit's swipe spring and a little past the card, so it is off before the spring rests. The next card comes up from
 /// the stack [`motion::SWIPE_RISE_AFTER`] later, once the decided one is [`DECK_CLEAR`] of the way off: `DECK_RISE` below its
 /// place, `DECK_INSET` of its width in at each side (GPUI scales no element: about 0.97 of its size) and unseen, to its
@@ -659,7 +659,7 @@ fn deck_face(w: &WaitItem, top: bool, moving: bool, t: &nova_kit::Theme, cx: &Ap
         )))
         // ui-r4 #15: under the "Needs you" head a card wears its status only when it says more ("Done").
         .children(st.2.then(|| div().flex_none().debug_selector(move || status).child(nova_kit::controls::pill_dot(st.0, st.1, cx))));
-    // A card's own body (Generated UI's themed chart block, Max's amendment) sits between the ask and the actions.
+    // A card's own body (Generated UI's themed chart block) sits between the ask and the actions.
     let body = w.trend.as_ref().map(|d| div().pt(u(DECK_GAP)).debug_selector(move || trend).child(crate::pages::surfaces::doc::trend_figure(d, t)));
     (ask, body)
 }
@@ -699,7 +699,7 @@ fn leaving(k: usize, w: &WaitItem, at: Place, t: &nova_kit::Theme, cx: &App) -> 
 /// and Later, a grey pill at the far right, which moves to the next ask and leaves this one waiting. "See all" under
 /// the card still opens the whole list. Slice 4: the focused card takes Y (the main action), N (the other one) and S
 /// (Later), with no legend; the keys reach only the focused card, so a Y typed in the box types a letter. The head
-/// shows no cost (Max: "it's just not relevant for me nor for the users").
+/// shows no cost (it is not relevant to the person).
 fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let n = rows.len();
@@ -718,8 +718,8 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
     }
     let shown = held.unwrap_or((at, n));
     let page = label(format!("{} of {}", shown.0 + 1, shown.1), Role::META, meta_ink(&t)).debug_selector(|| "home-deck-page".into());
-    // Max's amendment: one switch at the head's right sets every Pilot's default mode. It says what it does (Max: "this
-    // autonomty tag on stuff that needs you signals wahat?"): on, Pilots answer their own approvals; spending and
+    // One switch at the head's right sets every Pilot's default mode. It says what it does (a bare Autonomy tag
+    // did not): on, Pilots answer their own approvals; spending and
     // installs still ask.
     let switch = div()
         .id("home-pilots-decide")
@@ -760,7 +760,7 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
             }
         }
     };
-    // Review 14: the deck's decisions and Later stretch to fill the row, the main one first; Later stays last, at the far
+    // The deck's decisions and Later stretch to fill the row, the main one first; Later stays last, at the far
     // right.
     let mut cells: Vec<(String, Button)> = Vec::new();
     for a in in_order(&w.actions) {
@@ -785,7 +785,7 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
     let top = div().relative().top(u(pose.y)).mx(relative(pose.inset)).opacity(pose.fade).flex().flex_col().gap(u(DECK_GAP)).child(ask).children(body).child(foot);
     // The first decided stays in front of the ones decided after it, as it was in the stack.
     let gone: Vec<Div> = gone.iter().enumerate().rev().map(|(k, (item, at))| leaving(k, item, *at, &t, cx)).collect();
-    // Max's amendment: the cards behind show as edges under this one, two at most. An edge the stack no longer has folds
+    // The cards behind show as edges under this one, two at most. An edge the stack no longer has folds
     // away as the next card comes up out of it, so nothing under the deck (or the start box over it) jumps.
     let (had, has) = (shown.1.saturating_sub(1).min(2), n.saturating_sub(1).min(2));
     let edges = (1..=had).map(|k| {
@@ -829,7 +829,7 @@ fn deck(rows: &[WaitItem], autonomy: bool, window: &mut Window, cx: &mut App) ->
 const DECK_EDGE_IN: f32 = 10.;
 const DECK_EDGE_H: f32 = 6.;
 
-/// The deck card's status marker (Max's amendment, our tokens only; BRAND keeps peach out of the product): what the
+/// The deck card's status marker (our tokens only; BRAND keeps peach out of the product): what the
 /// asker's work is at. A merge or a draft waits on finished work ("Done", `ok`); anything else waits on the person
 /// ("Needs you", the signal).
 /// A deck card's status, and whether it says more than the "Needs you" head it sits under.
@@ -1109,7 +1109,7 @@ mod tests {
         let other = at(cx, &format!("wait-{}-{}", next.id, primary.id)).expect("drawn");
         assert!((f32::from(allow.right()) - f32::from(other.right())).abs() <= 1.0, "one edge: {allow:?} {other:?}");
         assert!(at(cx, &format!("wait-{device}-deny")).is_none(), "no X at rest");
-        // Contract change (walk-r2 lane R): one line of the title's 14 body, whose line is the kit's (Reason's 20).
+        // Contract change: one line of the title's 14 body, whose line is the kit's (Reason's 20).
         let line = nova_kit::units::u(nova_kit::typeface::line_of(nova_kit::typeface::Role::BODY)) + nova_kit::units::u(2. * nova_kit::typeface::INK_OVERHANG) + nova_kit::units::u(4.);
         let one_line = |cx: &mut gpui::VisualTestContext, allow: gpui::Bounds<gpui::Pixels>| {
             let title = at(cx, &format!("wait-title-{device}")).expect("the title");
@@ -1308,7 +1308,7 @@ mod tests {
         gpui::ClickEvent::Mouse(gpui::MouseClickEvent { down: left_press(at), up })
     }
 
-    /// Mutant ME (review 793 round 5): the press handler asks GPUI itself whether the window is in front. The row's
+    /// Mutant ME: the press handler asks GPUI itself whether the window is in front. The row's
     /// last frame saw the window in front and it is settled, but GPUI has the test window behind and nothing else
     /// (no activation observer) can refuse it: only the handler's own check says No. In front, the same press counts.
     #[gpui::test]
@@ -1756,7 +1756,7 @@ mod scales {
         nova_kit::motion::set_virtual_now(Some(t0 + std::time::Duration::from_millis(ms)));
     }
 
-    /// Max: "a nice, like, swiping animation as soon as you do get rid of them and get them out the way". Frame by frame,
+    /// A decided card swipes out of the way. Frame by frame,
     /// 5 ms apart: a decided card leaves whole and opaque on the swipe spring, steadily off its way (the main action
     /// right, the other left, Later down), and is gone at 280 ms. The next card shows nothing until the decided one is two
     /// fifths of the way off, then comes up from the stack (below its place, a little smaller, unseen) and is at rest at

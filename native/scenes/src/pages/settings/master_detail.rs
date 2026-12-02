@@ -1,4 +1,4 @@
-//! The list, detail and add pattern every set-up page shares (Max, Nov 22: T3 Code's organization for Providers, made
+//! The list, detail and add pattern every set-up page shares (T3 Code's organization for Providers, made
 //! universal; Add MCP server takes the same dialog). The structure follows T3 Code's settings (MIT, Copyright
 //! (c) 2026 T3 Tools Inc.: `ProviderSettingsPanel`, `ProviderInstanceCard`, `AddProviderInstanceDialog`); the look is
 //! ours (tokens, type, Hugeicons, BRAND.md).
@@ -18,11 +18,12 @@ use nova_kit::{u, ActiveTheme};
 
 /// The list's width: a logo, a name with its version, a two-line status and the switch (T3 gives it about a third).
 pub const LIST_W: f32 = 272.0;
-/// A list item's inset, all round: spread out, not condensed (Max, Nov 22).
-const ITEM_PAD_X: f32 = sp_8;
-const ITEM_PAD_Y: f32 = sp_6;
-/// The logo's box in a list item and in the detail's head.
+/// A list item's side inset: the kit's list row's.
+const ITEM_PAD_X: f32 = nova_kit::controls::item::ITEM_PAD;
+/// The logo's box in the detail's head and the add dialog's tiles.
 const LOGO: f32 = 20.0;
+/// A list item's lead column: the kit's list row's, so a provider's name starts where every list row's title does.
+const LEAD: f32 = nova_kit::controls::LEAD;
 /// The detail's inset from the divider and the card's edge.
 pub const DETAIL_PAD: f32 = sp_12;
 /// A field row's inset top and bottom: two lines of words and a 32 control breathe.
@@ -118,7 +119,7 @@ pub fn split(id: &'static str, stacked: bool, list: impl IntoElement, detail: im
     card.child(list).child(div().debug_selector(move || format!("{id}-detail")).flex_1().min_w_0().flex().flex_col().child(detail))
 }
 
-/// A line's type rank: its role and its ink (review 12 §2: never one grey at one size).
+/// A line's type rank: its role and its ink (never one grey at one size).
 pub struct Rank(pub Role, pub fn(&nova_kit::Theme) -> gpui::Hsla);
 
 /// The list's five ranks, each distinct in size, weight or ink: a provider's name, its state, its version, a section's
@@ -164,8 +165,8 @@ pub fn item(it: Item, on_select: impl Fn(&mut Window, &mut App) + 'static, last:
     // The row being picked takes no hover fill (the pointer is on it by definition); the one left keeps its fading out.
     let k = if it.selected { 0. } else { hover_mix(&hs, window, cx) * (1.0 - sel_k) };
     let fill = mix(mix(gpui::transparent_black(), t.hover, k), t.selected, sel_k);
-    // The name never cuts (review 12: Cursor read "..." beside its long build string): it is line one alone. Line two is
-    // the state, then 8, then the version, which gives way first (review 12 §2; audit r1 607: it sat on the name line).
+    // The name never cuts (Cursor read "..." beside its long build string): it is line one alone. Line two is
+    // the state, then 8, then the version, which gives way first (audit r1 607: it sat on the name line).
     let nsel = format!("{}-name", it.id);
     let name = div().min_w_0().flex().child(div().flex_none().debug_selector(move || nsel).child(label(it.name, NAME_RANK.0, (NAME_RANK.1)(&t)).whitespace_nowrap()));
     let mut words = div().flex_1().min_w_0().flex().flex_col().gap(u(sp_2)).child(name);
@@ -174,32 +175,37 @@ pub fn item(it: Item, on_select: impl Fn(&mut Window, &mut App) + 'static, last:
         let ssel = format!("{}-status:{s}", it.id);
         // BRAND 2: no status dot; a state that needs the person reads in the warning ink instead (audit r1 607).
         let ink = if it.warn { t.bad_text } else { (STATE_RANK.1)(&t) };
-        line = line.child(div().debug_selector(move || ssel).flex_none().max_w_full().overflow_hidden().child(clip_line(nova_kit::typeface::parted(s, STATE_RANK.0, ink), 0.).w_auto()));
+        // A state that needs the person is a glyph and its words, as every list row's state is; never a bare word.
+        let glyph = it.warn.then(|| {
+            let gsel = format!("{}-status-glyph", it.id);
+            div().debug_selector(move || gsel).flex_none().child(icon("alert-circle", nova_kit::controls::STATUS_GLYPH, ink))
+        });
+        line = line.child(div().debug_selector(move || ssel).flex_none().max_w_full().overflow_hidden().flex().items_center().gap(u(sp_2)).children(glyph).child(clip_line(nova_kit::typeface::parted(s, STATE_RANK.0, ink), 0.).w_auto()));
     }
     if let Some(v) = it.version {
         let vsel = format!("{}-version:{v}", it.id);
         line = line.child(clip_line(version(v, cx), 0.).w_auto().min_w_0().flex_shrink(1.).debug_selector(move || vsel));
     }
     words = words.child(line);
-    let (sel, state) = (it.id.clone(), format!("{}:{}", it.id, if it.selected { "selected" } else { "rest" }));
-    // The fill follows the card's rounded corners where the row meets them (Max's walk, 01.png: it was square).
+    let (sel, state, lead_sel) = (it.id.clone(), format!("{}:{}", it.id, if it.selected { "selected" } else { "rest" }), format!("{}-lead", it.id));
+    // The fill follows the card's rounded corners where the row meets them (it was square).
     let wash = nova_kit::controls::edge_wash(format!("{}-wash", it.id), fill);
     div()
         .id(eid)
         .debug_selector(move || sel)
         .relative()
+        .h(u(nova_kit::controls::ITEM_H))
         .px(u(ITEM_PAD_X))
-        .py(u(ITEM_PAD_Y))
         .flex()
-        .items_start()
-        .gap(u(sp_6))
+        .items_center()
+        .gap(u(nova_kit::controls::item::ITEM_GAP))
         .when_border(!last, &t)
         .cursor_pointer()
         .on_hover(row_fade_listener(hs))
         .on_click(move |_, w, cx| on_select(w, cx))
         .child(wash)
         .child(div().debug_selector(move || state).absolute().top_0().left_0().size(u(1.)))
-        .child(div().flex_none().size(u(LOGO)).flex().items_center().justify_center().child(it.lead))
+        .child(div().debug_selector(move || lead_sel).flex_none().w(u(LEAD)).flex().items_center().justify_center().child(it.lead))
         .child(words)
         .children(it.right.map(|r| div().flex_none().child(r)))
 }
@@ -230,13 +236,13 @@ pub fn add_item(id: &'static str, text: &'static str, on_click: impl Fn(&mut Win
         .px(u(ITEM_PAD_X))
         .flex()
         .items_center()
-        .gap(u(sp_6))
+        .gap(u(nova_kit::controls::item::ITEM_GAP))
         .border_t(hair(1.))
         .border_color(t.hairline)
         .cursor_pointer()
         .on_hover(fade_listener(hs))
         .on_click(move |_, w, cx| on_click(w, cx))
-        .child(div().size(u(LOGO)).flex().items_center().justify_center().child(icon("plus", 14., ink)))
+        .child(div().flex_none().w(u(LEAD)).flex().items_center().justify_center().child(icon("plus", 14., ink)))
         .child(label(text, ACTION_RANK.0, ink))
 }
 
@@ -306,7 +312,7 @@ pub fn field_row(id: impl Into<SharedString>, title: impl Into<SharedString>, de
         // A path has no spaces to wrap at: the line ends in an ellipsis inside its column, never under the control.
         words = words.child(div().debug_selector(move || dsel).w_full().min_w_0().overflow_hidden().child(nova_kit::typeface::parted(d, Role::SECONDARY, t.text3).truncate()));
     }
-    // A narrow detail wraps the control under its words instead of squeezing them (Max: spread out, never condense).
+    // A narrow detail wraps the control under its words instead of squeezing them (spread out, never condense).
     let row = div().debug_selector(move || sel).mx(u(DETAIL_PAD)).py(u(FIELD_PAD_Y)).flex().flex_wrap().items_center().gap(u(FIELD_GAP)).child(words).children(control.map(|c| div().flex_none().flex().justify_end().child(c)));
     if last {
         row
@@ -349,8 +355,8 @@ pub fn stepper(id: &str, steps: &[&str], at: usize, window: &mut Window, cx: &Ap
     bar
 }
 
-/// A choice tile in the add dialog's grid: logo and name. A picked tile says so the way a choice pill does (DECISIONS,
-/// Nov 25 walk): the ink hairline and the selected fill, never a ring or tick, never a change of size. Selectors:
+/// A choice tile in the add dialog's grid: logo and name. A picked tile says so the way a choice pill does
+/// (DECISIONS): the ink hairline and the selected fill, never a ring or tick, never a change of size. Selectors:
 /// `<id>`, `<id>:<on|off>`.
 pub fn tile(id: impl Into<SharedString>, lead: AnyElement, name: impl Into<SharedString>, on: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let t = cx.theme().clone();
@@ -422,8 +428,8 @@ pub struct FootAct {
     primary: bool,
 }
 
-/// Review 14 (Max, Nov 24 2026): a sheet foot's buttons stretch to fill the foot, 8 apart, at the
-/// button's one height (32), in the decision row's weights (Max, Nov 26: 60 for the primary, 40 for each quiet one).
+/// A sheet foot's buttons stretch to fill the foot, 8 apart, at the
+/// button's one height (32), in the decision row's weights (60 for the primary, 40 for each quiet one).
 /// A cell never shrinks under its own label, so "Continue with Antigravity" is not clipped beside "Cancel".
 fn stretched(sel: String, id: &'static str, b: Button, weight: f32) -> AnyElement {
     let cell = |d: Div| d.flex_basis(gpui::px(0.)).flex_grow(weight).flex_shrink_0().flex();
@@ -462,7 +468,7 @@ mod tests {
         }
     }
 
-    /// Owner, walk Nov 29 16:22, shot 13 ("right away you can see the issues here"): a program path has no spaces to
+    /// A program path has no spaces to
     /// wrap at, so it ran under Change. A field's description ends before its control, cut with an ellipsis.
     #[gpui::test]
     fn a_long_description_ends_before_its_control(cx: &mut TestAppContext) {

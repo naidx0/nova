@@ -1390,6 +1390,11 @@ mod tests {
         let painted = vcx.update(|_, cx| nova_kit::selectable::painted(cx));
         assert!(painted.iter().any(|(k, _)| k.as_ref() == "first-chrome-address"), "as text the person can select: {painted:?}");
         assert!(drawn(vcx, "first-chrome-address-copy".into()) && !drawn(vcx, "first-chrome-address-copied".into()), "with Copy");
+        // The same small button as Connect beside it: words only, so the shorter word is the smaller button.
+        let (copy, connect) = (vcx.debug_bounds("first-chrome-address-copy").unwrap(), vcx.debug_bounds("first-chrome-connect").unwrap());
+        assert_eq!(copy.size.height, connect.size.height, "Copy is Connect's height");
+        // A leading glyph would add its 16 and the 8 after it: Copy would be as wide as Connect.
+        assert!(f32::from(connect.size.width - copy.size.width) >= 12., "Copy reads smaller than Connect: {copy:?} beside {connect:?}");
         click(vcx, "first-chrome-address-copy");
         assert_eq!(vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).as_deref(), Some(url), "Copy puts the address on the clipboard");
         assert!(drawn(vcx, "first-chrome-address-copied".into()), "and says Copied");
@@ -1506,6 +1511,43 @@ mod tests {
         assert!(vcx.debug_bounds("first-other-more-on").is_some(), "More in Settings is taken: Settings > Coding apps opens after the run");
     }
 
+    /// One list, one row: every row on the sign-in step (the common apps, Other, the apps under it, More in Settings) is
+    /// the kit's item row, one height; every button at a row's end is the row size, whether the row built it for the
+    /// first run or Settings gave it; and a done app says so in a word beside its check, never a bare check.
+    #[gpui::test]
+    fn the_sign_in_rows_are_one_height_with_row_size_buttons(cx: &mut gpui::TestAppContext) {
+        use crate::pages::settings::clis;
+        let (_api, vcx) = walk(cx, "first-run-one-row");
+        let list = vec![found("claude", false, false), found("codex", false, false), found("antigravity", false, false)];
+        let known = clis::known();
+        let apps: Vec<clis::Cli> = known.into_iter().map(|c| if c.kind == "kiro" { clis::Cli { path: Some("kiro-cli".into()), version: Some("1.0.0".into()), sign_in: clis::SignIn::SignedIn, ..c } } else { c }).collect();
+        vcx.update(|_, cx| {
+            cx.set_global(Staged(list));
+            clis::set(cx, apps.clone());
+        });
+        redraw(vcx);
+        click(vcx, "first-sign-in-other");
+        let mut rows: Vec<String> = ["antigravity", "codex", "claude"].iter().map(|k| format!("first-sign-in-{k}")).collect();
+        rows.push("first-sign-in-other".into());
+        rows.push("first-other-more".into());
+        rows.extend(apps.iter().map(|c| format!("first-other-{}", c.kind)).filter(|s| vcx.debug_bounds(leak(s.clone())).is_some()));
+        assert!(rows.len() >= 7, "control: three apps, Other, three under it and More: {rows:?}");
+        let css = |p: gpui::Pixels| f32::from(p) / f32::from(nova_kit::units::u(1.));
+        for r in &rows {
+            let b = vcx.debug_bounds(leak(r.clone())).unwrap_or_else(|| panic!("{r} is drawn"));
+            assert_eq!(css(b.size.height), nova_kit::controls::ITEM_H, "{r}: the one row height");
+        }
+        let mut buttons: Vec<String> = ["antigravity", "codex", "claude"].iter().map(|k| format!("first-sign-in-{k}-go")).collect();
+        buttons.extend((0..apps.len()).flat_map(|i| [format!("agent-get-{i}"), format!("agent-install-{i}")]).filter(|s| vcx.debug_bounds(leak(s.clone())).is_some()));
+        assert!(buttons.len() >= 5, "control: three Sign in and two of Settings' controls: {buttons:?}");
+        for btn in &buttons {
+            let b = vcx.debug_bounds(leak(btn.clone())).unwrap_or_else(|| panic!("{btn} is drawn"));
+            assert_eq!(css(b.size.height), nova_kit::controls::PillSize::Small.height(), "{btn}: the row button size");
+        }
+        assert!(vcx.debug_bounds("first-other-done-kiro").is_some(), "control: Kiro is done");
+        assert!(vcx.debug_bounds("status-first-other-done-kiro-label").is_some(), "a done app says it in a word");
+    }
+
     /// The signed-out row has no line, but a failed sign-in still says why under it (the control for the line check).
     #[gpui::test]
     fn the_github_row_has_no_line_until_a_sign_in_fails(cx: &mut gpui::TestAppContext) {
@@ -1598,8 +1640,9 @@ mod tests {
     }
 
     /// The step's one action is Apple's large control (50 tall), the width of the panel's content, at the panel's foot
-    /// under the step's controls; the panel stands clear of the window's bottom edge. Sign in is the app's own button at
-    /// its dialog size, as everywhere else in the app, no pill of the first run's own. Contract change (DECISIONS,
+    /// under the step's controls; the panel stands clear of the window's bottom edge. Contract change: Sign in is the
+    /// app's own button at its row size (the small pill), as every button at the end of a list row is in Settings, no
+    /// pill of the first run's own; it was the dialog size, which made one list carry two button heights. Contract change (DECISIONS,
     /// onboarding: "Back is the top bar's word button at the top left, the size of Skip setup, never a pill under the
     /// choices"): Back is no longer a link under the action; where it stands is held by
     /// `back_is_the_top_bars_word_on_every_step_after_the_first`.
@@ -1607,7 +1650,7 @@ mod tests {
     fn the_action_is_large_and_spans_the_panel(cx: &mut gpui::TestAppContext) {
         let (_api, vcx) = walk(cx, "first-run-foot");
         let pill = vcx.debug_bounds("first-sign-in-claude-go").expect("a Sign in button");
-        assert!((f32::from(pill.size.height) - nova_kit::controls::card::PILL_H).abs() <= 0.5, "Sign in is the app's dialog-size button: {pill:?}");
+        assert!((f32::from(pill.size.height) - nova_kit::controls::PillSize::Small.height()).abs() <= 0.5, "Sign in is the app's row-size button: {pill:?}");
         click(vcx, "first-next:on");
         let card = vcx.debug_bounds("first-card").expect("the panel");
         let foot = vcx.debug_bounds("first-foot").expect("the foot");
@@ -1706,14 +1749,15 @@ mod tests {
         modes(vcx, "first-ready-rows");
     }
 
-    /// BRAND 20: "The done colour is for a diff line and a drawn check, never a sentence." Walk r6 audit, gap 2: the
-    /// signed-in line was green text. In the steps' view the done colour colours a check and nothing else. Control: a
-    /// sentence planted in it is caught.
+    /// BRAND 20: "The done colour is for a diff line and a drawn check, never a sentence." In the steps' view the done
+    /// colour colours a check and nothing else. Contract change: a done row's check and its word come from the kit's
+    /// status mark (the check in the done colour, the word in second text), so the view names no colour of its own for
+    /// it. Control: a sentence planted in the done colour is caught.
     #[test]
     fn the_done_colour_draws_only_a_check() {
         let sentences = |src: &str| src.lines().filter(|l| l.contains("t.ok") && !l.contains("icon(\"check\"")).map(str::trim).map(str::to_string).collect::<Vec<_>>();
         let view = include_str!("first_run_view.rs");
-        assert!(view.lines().any(|l| l.contains("icon(\"check\"") && l.contains("t.ok")), "control: the view draws its check in the done colour");
+        assert!(view.contains("StatusMark::ok("), "control: the view draws its done states as the kit's status mark");
         assert_eq!(sentences("    label(\"Signed in\", SECONDARY, t.ok)").len(), 1, "control: a sentence in the done colour is caught");
         assert_eq!(sentences(view), Vec::<String>::new(), "the done colour draws only a check");
     }

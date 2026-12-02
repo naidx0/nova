@@ -86,7 +86,7 @@ fn each_model_row_stores_its_own_id(cx: &mut TestAppContext) {
     assert_eq!(next(&api), ("codex".to_string(), "gpt-twin".to_string()), "the Codex row runs on Codex");
 }
 
-/// Max, Nov 22 (T3 Code's rule), through the real path: the composer's model menu offers only providers switched on
+/// T3 Code's rule, through the real path: the composer's model menu offers only providers switched on
 /// AND connected. Contract change (provider add flow, Nov 24): a provider is saved only after its passing test run,
 /// so before any check both added fakes are offered; once the person's check finds them signed out neither is in the
 /// rail, and once their login exists and the check sees it, both are again.

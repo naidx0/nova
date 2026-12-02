@@ -15,7 +15,7 @@ fn settle(cx: &mut gpui::VisualTestContext) {
     }
 }
 
-/// Contract change (Max, Nov 27 2026 walk): the popover's footer links went; a product row is the way to Usage, and
+/// Contract change: the popover's footer links went; a product row is the way to Usage, and
 /// its whole box takes the click, 3 px inside its top edge too.
 #[gpui::test]
 fn usage_popover_row_near_miss(cx: &mut TestAppContext) {

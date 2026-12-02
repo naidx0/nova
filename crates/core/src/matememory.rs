@@ -1,4 +1,4 @@
-//! A teammate's own memory (owner, wave 11 walkthrough: "Teammates are people with their own memory"). What an AI teammate
+//! A teammate's own memory: teammates are people with their own memory. What an AI teammate
 //! learns persists across chats and workspaces: global entries go with it everywhere, project entries only into turns in
 //! that workspace. Its turns are given the entries that fit [`PROMPT_TOKENS`], ranked by how new and how often used they
 //! are; the teammate adds and removes its own with the `teammate_memory` harness tool, and the person sees and deletes them

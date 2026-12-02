@@ -1,6 +1,5 @@
-//! Owner, walk Nov 29 18:24 (Tools, shot 02): "client IDs and client secrets... the agents are driving all of the
-//! connections... connect it through their agents... one click connect... choose I want to connect with Claude or
-//! Codex or Antigravity". Gmail, Google Drive and Google Calendar reach Pilots through the person's agent: Claude
+//! No client IDs or client secrets: the person's agents drive the connections, one click, connecting with Claude,
+//! Codex or Antigravity. Gmail, Google Drive and Google Calendar reach Pilots through the person's agent: Claude
 //! Code's claude.ai connectors, which `claude mcp list` reports ([`crate::subscription`] reads it) and every Claude Code
 //! run loads (Nova's runs add `--strict-mcp-config` only when the person asked for Nova's list alone).
 
@@ -118,7 +117,7 @@ pub fn picked_key(service: &str) -> String {
     format!("tools.through.{service}")
 }
 
-/// Owner: "maybe one connector fails, we can let people set up multiple connectors". The agents a service comes
+/// One connector may fail, so people can set up several. The agents a service comes
 /// through (`have`), in the order a run falls back through them when the Pilot's own agent lacks it: the person's
 /// picks first, newest first, then the rest as found.
 pub fn fallback_order<'a>(mut have: Vec<&'a str>, picked: &[String]) -> Vec<&'a str> {
@@ -238,7 +237,7 @@ impl crate::Api {
         store.set_kv(&picked_key(s.0), &v).map_err(crate::e)
     }
 
-    /// Owner, on Manage: "if you delete just Claude or Codex... that actually specifically means". Takes `service` out
+    /// Manage's delete of just Claude or Codex means exactly that one. Takes `service` out
     /// of `agent` alone, through that agent's own CLI, so its own config loses that one entry: Codex's `mcp remove`
     /// for each `[mcp_servers]` entry that serves it (with `CODEX_HOME` at the file Nova read), Claude Code's for each
     /// server of its own. Nova never writes an agent's config itself. A claude.ai connector, which only the person can
@@ -358,7 +357,7 @@ mod tests {
         assert!(read("Checking MCP server health…\n\nNo MCP servers configured.\n").is_empty());
     }
 
-    /// Owner: "Codex through its own MCP config". A Codex `config.toml` sets up Gmail at its host and
+    /// Codex connects through its own MCP config. A Codex `config.toml` sets up Gmail at its host and
     /// Calendar by its server's name; Figma is no service of ours, and Drive is not set up.
     #[test]
     fn codex_config_says_which_google_services_it_sets_up() {

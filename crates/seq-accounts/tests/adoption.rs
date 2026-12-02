@@ -69,7 +69,7 @@ fn the_adopted_claude_home_sets_no_config_dir() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Review 12: Max's Claude account read "Default" where its plan is Max. The plan is what the CLI's own status says
+/// A Claude account on the Max plan must not read "Default". The plan is what the CLI's own status says
 /// (`claude auth status --json`, no token read), and the account row carries it.
 #[cfg(unix)]
 #[test]
@@ -82,7 +82,7 @@ fn the_adopted_claude_account_shows_the_plan_its_status_reports() {
     let fake = root.join("claude");
     std::fs::write(
         &fake,
-        "#!/bin/sh\necho '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"max@example.com\",\"subscriptionType\":\"max\"}'\n",
+        "#!/bin/sh\necho '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"ana@example.com\",\"subscriptionType\":\"max\"}'\n",
     )
     .unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();

@@ -1861,7 +1861,7 @@ mod tests {
         )));
         assert_eq!((got.0, got.1.as_str()), (StepKind::Tool, "Showed links"));
     }
-    /// Nov 27 walk: Antigravity can announce a call bare and send its title only in a later update with no status.
+    /// Antigravity can announce a call bare and send its title only in a later update with no status.
     /// The row takes the late title, never a blank or the internal call id; empty thought chunks make no event.
     #[test]
     fn a_late_title_names_a_bare_call_and_empty_thoughts_are_dropped() {

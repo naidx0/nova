@@ -1,4 +1,4 @@
-//! Max (Nov 25): Continue after the first run's sign-in froze the window. `clis::refresh_one` ran the provider check
+//! Continue after the first run's sign-in froze the window. `clis::refresh_one` ran the provider check
 //! (which launches the CLI under a global lock) inside `cx.spawn`, the foreground. A check belongs on the background
 //! executor. The checks are derived from seq-shell (every `pub fn` that takes `CHECKING`, and any that calls one); the
 //! scan reads each foreground `cx.spawn` up to its first `cx.update`.

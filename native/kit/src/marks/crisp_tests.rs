@@ -1,8 +1,6 @@
-//! Owner, Nov 29 2026 13:59 (walk r5, 01): "our pilots just don't look crisp ... a lot of the edges look rough ... we
-//! want consistency and something that will carry over and not break on us and not look ugly on us"; 14:09: "our pilot
-//! icons were really abstract ... we had to size them down and it looked really weird." Every cast Pilot is rasterised
-//! at rest at every size the app draws it (20 to 28 px first, the sidebar's faces), at @1x and @2x, the way the GPU
-//! fills it: each layer anti-aliased on its own and painted in order. Walk r6 (16:22): every Pilot wears its own shape
+//! Pilots must look crisp, with no rough edges, consistent at every size and never ugly when sized down. Every cast
+//! Pilot is rasterised at rest at every size the app draws it (20 to 28 px first, the sidebar's faces), at @1x and @2x,
+//! the way the GPU fills it: each layer anti-aliased on its own and painted in order. Every Pilot wears its own shape
 //! again, flat in one colour, its straight sides on the pixel grid, its anti-aliased edge one pixel wide, its resting
 //! eyes on whole pixels.
 
@@ -106,7 +104,7 @@ pub(super) fn rough(s: &Shot, ink: u32, ground: u32, straight: bool) -> Vec<Stri
             let a = at(x, y);
             let near = |f: &dyn Fn(f32) -> bool| (-1..=1).any(|dy| (-1..=1).any(|dx| f(at(x + dx, y + dy))));
             // The anti-aliased band: a part-covered pixel touches a full one and an empty one, or it is a fringe. A curve
-            // (walk r6: the cast's own shapes) grazes pixels a tint the eye takes for ground or ink: under FAINT either
+            // (the cast's own shapes) grazes pixels a tint the eye takes for ground or ink: under FAINT either
             // way a pixel counts as resolved.
             if a > FAINT && a < 1.0 - FAINT && !(near(&|v| v >= 1.0 - FAINT) && near(&|v| v <= FAINT)) {
                 out.push(format!("a fringe pixel at ({x}, {y}), coverage {a:.2}"));
@@ -178,10 +176,9 @@ pub(super) fn off_grid(layers: &[(Vec<Vec<P>>, bool)], scale: f32) -> Vec<String
     out
 }
 
-/// Owner, Nov 29 2026 16:22 (walk r6, 06, 07, 15): "I don't like how the pilots are square... these square [Pilots],
-/// it's not cool enough... I just hate these little eyes, not really cool. We should go back to the original one."
-/// This rewrites walk r5's one-family check (every cast Pilot one silhouette, pixel for pixel): the cast wears its own
-/// shapes again (briefcase, magnifier, rocket and the rest), and what stays from r5 is the crispness: every original,
+/// Square Pilots with little eyes were dropped for the originals. This rewrites the house tile's one-family check
+/// (every cast Pilot one silhouette, pixel for pixel): the cast wears its own shapes again (briefcase, magnifier,
+/// rocket and the rest), and what stays from the tile is the crispness: every original,
 /// at every size the app draws it and at @1x and @2x, is flat in one colour, its anti-aliased edge one pixel wide, its
 /// straight sides and its resting eyes on whole pixels.
 #[test]
@@ -218,7 +215,7 @@ fn every_pilot_of_the_cast_is_its_own_crisp_flat_silhouette_at_every_size() {
     }
 }
 
-/// Walk r6 follow-up: the sidebar, DM header and Details draw the nine looks on the state engine
+/// The sidebar, DM header and Details draw the nine looks on the state engine
 /// ([`super::bot_marks::as_body`]), so the outline the engine draws at rest is as crisp as the cast's: flat, its edge one
 /// pixel wide, its straight sides and its resting eyes on whole pixels, at every size and at @1x and @2x.
 #[test]
@@ -288,8 +285,8 @@ fn a_planted_rough_mark_fails_the_crisp_check() {
     assert!(!rough(&shoot(&sliver, &[], size, 1.0, ink, ground), ink, ground, false).is_empty(), "a hairline: a fringe");
 }
 
-/// The house tile stays in the kit for whatever needs one, but no Pilot wears it by default (owner, walk r6: "We
-/// should go back to the original one").
+/// The house tile stays in the kit for whatever needs one, but no Pilot wears it by default (the
+/// originals came back).
 #[test]
 fn no_pilot_of_the_cast_wears_the_house_tile() {
     for (id, _) in CAST {
@@ -335,10 +332,9 @@ fn every_pilot_wears_its_own_face() {
     }
 }
 
-/// Owner, Nov 29 2026 17:13 (walk r6, 01, the onboarding look picker: robot, bot, bat, mushroom, acorn, bell, cat, fox,
-/// hood): "the best pilots we had". They are the cast now, so they meet the same bar as the bodies: every design at
-/// rest, at 16 to 46 px, @1x and @2x, in every offered colour's ink, draws its silhouette with a one pixel anti-aliased
-/// edge and its straight sides on the grid.
+/// The onboarding look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood are the cast now, so they
+/// meet the same bar as the bodies: every design at rest, at 16 to 46 px, @1x and @2x, in every offered colour's ink,
+/// draws its silhouette with a one pixel anti-aliased edge and its straight sides on the grid.
 #[test]
 fn every_bot_design_is_crisp_at_every_size() {
     use super::bot_marks::{bot_px, BotDesign};

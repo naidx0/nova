@@ -16,7 +16,7 @@ test("strip drops co-author trailers and agent attribution lines, any case, and 
   assert.equal(strip("Generated with the brand script\n"), "Generated with the brand script\n", "an ordinary sentence stays");
 });
 
-test("BOT names the agent identities seen on main and none of Max's", () => {
+test("BOT names the agent identities seen on main and none of the maintainer's", () => {
   for (const who of ["Devin <158243242+devin-ai-integration[bot]@users.noreply.github.com>", "Devin <devin@example.com>", "Cursor Agent <cursoragent@cursor.com>", "github-actions[bot] <x@users.noreply.github.com>"]) assert.ok(BOT.test(who), who);
   for (const who of ["devuser <you@mail.test>", "Sam Doe <you@mail.test>", "devuser <naidx0@users.noreply.github.com>"]) assert.ok(!BOT.test(who), who);
 });
@@ -27,7 +27,7 @@ test("problem names each fault and passes a clean commit", () => {
   assert.match(problem({ author: "devuser <you@mail.test>", message: "x\n\nCo-authored-by: Devin <d@example.com>\n" }), /attribution/);
 });
 
-test("check refuses a branch with an agent commit; fix rewrites it to Max's and check then passes", () => {
+test("check refuses a branch with an agent commit; fix rewrites it to the maintainer's and check then passes", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "authorship-"));
   try {
     const env = { ...process.env };

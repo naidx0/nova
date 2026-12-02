@@ -132,12 +132,12 @@ fn every_focused_control_draws_a_thin_ring_on_its_own_shape(cx: &mut TestAppCont
         window.focus(&f, cx);
         window.draw(cx).clear(cx);
     });
-    // Review 12 section 4 (Max, Nov 24): the chat box holds no model; the picker is the strip's last item, under the
+    // The chat box holds no model; the picker is the strip's last item, under the
     // box, so the composer has no model ring to reach (contract change: "cmp-model" was the eighth control).
     let want: [(&str, &str, f32); 7] = [
         ("h-chip", "r-chip-focus-ring", 15.0),
         ("h-toggle", "r-toggle-focus-ring", ToggleGeometry::SCREEN.track_radius()),
-        // Contract change (walk r4, owner Nov 28, shot 05): the segmented track is a pill, so its ring rounds as one (was 7).
+        // Contract change: the segmented track is a pill, so its ring rounds as one (was 7).
         ("h-seg", "r-seg-focus-ring", nova_kit::controls::segmented_corners().0),
         ("h-row", "r-row-focus-ring", radius::ROW),
         ("h-slider", "r-slider-focus-ring", 10.5),
@@ -164,7 +164,7 @@ fn every_focused_control_draws_a_thin_ring_on_its_own_shape(cx: &mut TestAppCont
     assert_eq!(seen, all, "every control draws its ring when the keyboard reaches it");
 }
 
-/// Walk r4 lane S, 08 ("what's this blue outline? Reason Machines doesn't do that"): a control the pointer pressed keeps
+/// No stray blue outline after a click (Reason Machines draws none): a control the pointer pressed keeps
 /// no ring when a shortcut key comes next; only Tab (or Shift+Tab) brings the keyboard ring back.
 #[gpui::test]
 fn a_shortcut_after_a_click_draws_no_ring_only_tab_does(cx: &mut TestAppContext) {

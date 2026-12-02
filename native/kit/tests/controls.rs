@@ -42,7 +42,7 @@ fn host(cx: &mut TestAppContext) -> (Rc<Cell<Option<bool>>>, Rc<Cell<Option<f32>
 fn toggle_flips_on_release_and_back(cx: &mut TestAppContext) {
     let (toggled, _, cx) = host(cx);
     let b = cx.debug_bounds("toggle").expect("toggle drawn");
-    // Contract change (review 7, Nov 20 2026: "toggles are big, make them fit"): 36 x 20, T3 Code's switch; it was
+    // Contract change ("toggles are big, make them fit"): 36 x 20, T3 Code's switch; it was
     // 46 x 28 (Good Company BRAND 16).
     assert_eq!(b.size, gpui::size(gpui::px(36.), gpui::px(20.)), "screen toggle is 36 x 20");
     let c = b.center();

@@ -285,7 +285,7 @@ fn the_sign_ins_read_back_only_the_refresh_token_they_kept() {
         "let v = seq_vault::default_store().get(&name);",
         "seq_vault::connector_load(id, OAUTH_KEY);",
         "seq_vault::connector_load_from(\n    store,\n    id,\n    OAUTH_KEY,\n);",
-        // #783 round 3 (review 18's probe): a comment holding the allowed argument, line or block; the key's name given
+        // A comment holding the allowed argument, line or block; the key's name given
         // to another value; a get on a name already borrowed, or taken as a value; a grouped or renamed import; the
         // debug profile's store; a read after a string holding `//`.
         "seq_vault::connector_load_from(store, // , OAUTH_REFRESH_KEY)\n    id, OAUTH_KEY)",

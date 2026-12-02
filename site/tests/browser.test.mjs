@@ -24,9 +24,8 @@ const { OFFERS, MODES, JOBS, SOURCES } = await load('@/hello/script');
 const CODE = '7ZK4M2Q9XT3HB6NP';
 
 /*
- * The download contract, rewritten when Nova 0.2 shipped on naidx0/nova. Max: "when it's ready, just
- * routing the website to actually take you to the GitHub and just you know giving the one-click installs
- * and etc." So /install, and only /install, prints the commands and links the downloads; every other page
+ * The download contract, rewritten when Nova 0.2 shipped on naidx0/nova: the website takes a visitor to the
+ * GitHub release and the one-click installs. So /install, and only /install, prints the commands and links the downloads; every other page
  * sends a visitor there.
  */
 const REPO = 'https://github.com/naidx0/nova';

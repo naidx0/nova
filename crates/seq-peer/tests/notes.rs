@@ -1775,7 +1775,7 @@ fn own_agent(w: &mut World, i: usize, id: &str, owner: &str) {
 
 #[test]
 fn a_history_page_holds_threads_reactions_and_member_agents_to_the_same_rule() {
-    // The review of PR 851 (mutant X5: side threads and reactions let past `signer_is_author`, and no test failed): a
+    // Mutant X5 (side threads and reactions let past `signer_is_author`, and no test failed): a
     // throwaway key's thread and reaction under Bo's name, and Bo's key under Ana's agent, are left out of a page.
     let (mut w, ana, bo) = world_with_past(12);
     own_agent(&mut w, ana, "anacodex", "ana");
@@ -1852,7 +1852,7 @@ fn a_history_page_holds_threads_reactions_and_member_agents_to_the_same_rule() {
 
 #[test]
 fn the_live_log_holds_threads_and_member_agents_to_the_same_rule() {
-    // The review of PR 851, mutant X5 on the live log: the same kinds of entry, sent live by a hostile host.
+    // Mutant X5 on the live log: the same kinds of entry, sent live by a hostile host.
     let (mut w, ana, bo) = world_with_past(0);
     own_agent(&mut w, ana, "anacodex", "ana");
     own_agent(&mut w, bo, "bocodex", "bo");

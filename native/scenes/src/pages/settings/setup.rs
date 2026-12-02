@@ -287,7 +287,7 @@ pub fn has_memory(home: &Path, name: &str) -> bool {
     }
 }
 
-/// Import everything's memory (owner, walk Nov 29 16:22: "Where is memory?"): `name`'s memory notes and its rules
+/// Import everything's memory (memory must not go missing): `name`'s memory notes and its rules
 /// (`CLAUDE.md`, `AGENTS.md`) into the person's first workspace, as [`bring`] does. Answers how many notes came in.
 pub fn bring_memory(s: &Store, data: &Path, home: &Path, folder: Option<&Path>, name: &str) -> Result<u64, String> {
     let Some((_, _, Some(source))) = SOURCES.iter().find(|x| x.0 == name) else { return Ok(0) };

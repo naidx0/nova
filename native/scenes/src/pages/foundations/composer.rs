@@ -71,9 +71,9 @@ pub const ID: &str = "composer-add";
 /// Which reference's item set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
-    /// 002: Add: Attach, Mention, Set a goal | Permissions (Max, Nov 25 walk: Attach files first).
+    /// 002: Add: Attach, Mention, Set a goal | Permissions (Attach files first).
     Add,
-    /// A thread's "+": Attach, Mention, Set a goal; the model is under the box, never here (Max, Nov 25 walk).
+    /// A thread's "+": Attach, Mention, Set a goal; the model is under the box, never here.
     Thread,
     /// 013: Attach, Mention, Model, Set a goal, Sandbox.
     WithModel,
@@ -122,13 +122,13 @@ pub struct Picker {
     pub order: Vec<String>,
     /// Providers turned off in Settings > Providers (R10n): neither their rail row nor their models are offered.
     pub off: BTreeSet<String>,
-    /// The providers that can start a turn now, by kind (Max Nov 22, T3 Code's rule): only these are offered. Signed
+    /// The providers that can start a turn now, by kind (T3 Code's rule): only these are offered. Signed
     /// out, expired, or not checked yet, a provider is left out; Settings > Providers is where it is fixed. Every
     /// picker the app builds reads it before its first draw ([`Self::read_prefs`]); `None` (a bare `Picker::new` in a
     /// unit test) filters nothing.
     pub connected: Option<BTreeSet<String>>,
     /// False when the thread's model is not a listed row: the menu ticks no row rather than the last one picked
-    /// anywhere (walk 1739 K4).
+    /// anywhere.
     pub ticked: bool,
 }
 
@@ -326,7 +326,7 @@ pub fn composer_rect(layer_w: f32, layer_h: f32) -> Rect {
 
 /// The composer's "+" button as the real channel box (scene 102) draws it: SEND_D square, EDGE in from the box's left
 /// and its foot. The box is the chat column centred in the pane right of the sidebar and its 1 px rule, its foot
-/// COMPOSER_FOOT over the floor (walk r6: the old frame's 280 sidebar and 22 foot put the + menu 10.5 over the
+/// COMPOSER_FOOT over the floor (the old frame's 280 sidebar and 22 foot put the + menu 10.5 over the
 /// real + instead of 5.5).
 pub fn plus_rect(layer_w: f32, layer_h: f32) -> Rect {
     use nova_kit::controls::composer::{EDGE, SEND_D};
@@ -337,7 +337,7 @@ pub fn plus_rect(layer_w: f32, layer_h: f32) -> Rect {
 }
 
 /// The "+" menu's Permissions hint: the mode a composer turn runs in, in the Pilot settings' words (ticket 1042; it read
-/// the retired wording whatever was set; Nov 25 walk: Auto and Full access, DECISIONS "Approvals").
+/// the retired wording whatever was set; Auto and Full access, DECISIONS "Approvals").
 pub fn permissions_hint(mode: nova_data::sequence_core::approval::Mode) -> &'static str {
     use nova_data::sequence_core::approval::Mode;
     match mode {
@@ -387,7 +387,7 @@ pub fn open_menu_at(variant: Variant, anchor: Rect, placement: Placement, mac: b
         Variant::Add => vec![
             MenuEntry::Label("Add".into()),
             // Audit ui-r4 #12: no "@" at its right end; it read as a stray grey dot, the only row with one.
-            // Attach files leads (Max, Nov 25 walk). Images come in through it; no Screenshot or Sandbox here (ticket 1043).
+            // Attach files leads. Images come in through it; no Screenshot or Sandbox here (ticket 1043).
             MenuEntry::Item(item("attach", "paperclip", "Attach files")),
             MenuEntry::Item(item("mention", "at", "Mention a pilot")),
             // Goals run in a Pilot's DM too, not only in channel threads (owner, Nov 15 night).
@@ -420,7 +420,7 @@ pub fn open_menu_at(variant: Variant, anchor: Rect, placement: Placement, mac: b
         }
     };
     let width = if variant == Variant::Add { 250.0 } else { 240.0 };
-    // The Model submenu's panel is the selector plus its 0.5 outline each side (Max, Nov 23 2026, 01.png: the kit's
+    // The Model submenu's panel is the selector plus its 0.5 outline each side (the kit's
     // stock 440 panel cut a 480 selector, so the chosen row, the effort strip and ⌘M stuck out past its edge).
     let m = cx.new(|_| {
         let mut m = Menu::new(ID, width, entries);
@@ -852,7 +852,7 @@ mod tests {
     }
 
     /// Audit ui-r4 #12 (002): no "+" row says something at its right end; "Mention a pilot" carried an "@" that read as
-    /// a stray grey dot, and Permissions left with its dead row (Nov 27 walk).
+    /// a stray grey dot, and Permissions left with its dead row.
     #[gpui::test]
     fn the_add_menu_has_no_stray_hint(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::init);
@@ -869,7 +869,7 @@ mod tests {
         assert!(hinted.is_empty(), "no row carries a hint: {hinted:?}");
     }
 
-    /// Max, Nov 23 2026 (01.png, real providers): in the "+" menu's Model submenu the chosen row, its effort strip, the
+    /// With real providers, in the "+" menu's Model submenu the chosen row, its effort strip, the
     /// right column and ⌘M all sit inside the panel. The panel was the kit's stock 440 around a 480 selector.
     #[gpui::test]
     fn the_model_submenu_holds_the_whole_selector(cx: &mut gpui::TestAppContext) {
@@ -888,7 +888,7 @@ mod tests {
             })
         });
         draw_frames(cx);
-        // Read at rest: since walk r3 PO the submenu grows from its row as it opens, its content pinned at its place.
+        // Read at rest: the submenu grows from its row as it opens, its content pinned at its place.
         nova_kit::motion::skip_ahead(std::time::Duration::from_secs(1));
         draw_frames(cx);
         let panel = cx.debug_bounds("submenu").expect("the Model submenu is open");
@@ -981,8 +981,8 @@ mod tests {
         // change ("I'm seeing Sonnet and it's Default High, High"): no Default word on the default model's row either.
         assert!(cx.debug_bounds("model-menu-default").is_none() && cx.debug_bounds("model-menu-default-tag-Opus 5.5").is_none());
         assert!(cx.debug_bounds("model-menu-row-Opus 5.5 (default)").is_none(), "the registry's default entry is folded into Opus 5.5");
-        // The owner ("I don't like the effort picker under the model, I'd like to pop it to the right."): no levels under
-        // the row. Contract change (Max: "provider favorites models reasoning levels"; was a flyout): they are the
+        // The effort picker sits right of the model, not under it: no levels under
+        // the row. Contract change (the layered picker; was a flyout): they are the
         // menu's own column, right of the list.
         let (list, effort) = (cx.debug_bounds("model-menu-list").expect("the list"), cx.debug_bounds("model-menu-effort").expect("the levels"));
         assert!(cx.debug_bounds("model-menu-group-Claude Code").is_some() && effort.left() >= list.right() - gpui::px(0.5), "the levels right of the list: {effort:?} {list:?}");
@@ -1023,8 +1023,8 @@ mod tests {
 
     /// 1035. Contract change (the picker redo, Nov 28): one column of search, a provider's header, its models with the
     /// effort pills under the chosen one, Settings and "Save as this Pilot's model", top to bottom. Save closes it,
-    /// centred under the choices (its label's centre within 1 px). Contract change (Max: "provider favorites models
-    /// reasoning levels and then to the bottom"): search on top, the agents a rail left of the models with Settings at
+    /// centred under the choices (its label's centre within 1 px). Contract change (the layered
+    /// picker, provider first and the bar at the bottom): search on top, the agents a rail left of the models with Settings at
     /// its foot, the levels right of them, and Save in the bar under it all, still centred.
     #[gpui::test]
     fn the_menu_lays_out_search_providers_effort_settings_and_centres_save(cx: &mut gpui::TestAppContext) {
@@ -1047,7 +1047,7 @@ mod tests {
         let (cx, heard) = open_selector_on("Sonnet 5.5", cx);
         let words: Vec<String> = levels_of("Sonnet 5.5").iter().map(|l| l.label.to_string()).collect();
         assert_eq!(words, ["Low", "Medium", "High", "Extra", "Max"]);
-        // Contract change (Max: "provider favorites models reasoning levels"; was a flyout Right opened): the levels are
+        // Contract change (the layered picker; was a flyout Right opened): the levels are
         // the menu's own column, there on open.
         for w in &words {
             assert!(cx.debug_bounds(Box::leak(format!("model-menu-level-{w}").into_boxed_str())).is_some(), "{w} in the column");
@@ -1080,7 +1080,7 @@ mod tests {
     /// Nov 22: Down and Up move through the models, Tab steps the effort level, Enter picks with it and closes.
     /// Contract change ("I don't like the effort picker under the model, I'd like to pop it to the right."): Right opens the effort flyout on the model the
     /// keys are on and Up and Down then step its levels; Left closes it and Down moves through the models again.
-    /// Contract change (Max: "narrow stuff down by provider first then you get your model"; the levels are a column):
+    /// Contract change (narrow down by provider first, then pick the model; the levels are a column):
     /// Right moves the keys into the column and Up and Down step it; Left brings them back to the models; Tab moves on
     /// to the column again and Enter picks the model at its level.
     #[gpui::test]
@@ -1129,7 +1129,7 @@ mod tests {
     }
 
     /// B10: the menu is kit rows only: no side-line highlight, gradient or non-kit control in its source. Contract
-    /// change (Max's 03 and 04, the layered picker): a narrow window's reasoning levels are the kit's stepped Slider, the
+    /// change (the layered picker): a narrow window's reasoning levels are the kit's stepped Slider, the
     /// access list the kit's rows, and a cut column's fade the kit's fold fade.
     #[test]
     fn the_menu_source_has_no_side_line_gradient_or_foreign_control() {
@@ -1145,7 +1145,7 @@ mod tests {
         assert!(planted.contains(".border_l"), "the scan finds a planted side line");
     }
 
-    /// 363, contract change (review 12 §4): the box draws no model chip at any width; the model is the strip's last item.
+    /// 363, contract change: the box draws no model chip at any width; the model is the strip's last item.
     #[gpui::test]
     fn the_box_draws_no_model_chip_at_any_width(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::init);
@@ -1173,7 +1173,7 @@ mod tests {
         }
     }
 
-    /// 363, contract change (review 12 §4): the box shows no chip, and a pick still moves the model and its icon (the
+    /// 363, contract change: the box shows no chip, and a pick still moves the model and its icon (the
     /// strip reads them).
     #[gpui::test]
     fn a_pick_moves_the_model_while_the_box_shows_none(cx: &mut gpui::TestAppContext) {
@@ -1201,8 +1201,8 @@ mod tests {
         assert_eq!(names, ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]);
     }
 
-    /// Walk r6, minimal text (owner, Nov 29: "People aren't stupid. They can interpret things... minimal friction for
-    /// their interfaces"): an empty Favourites group draws nothing, no "No favorites" line. Control: a search that
+    /// Minimal text, minimal friction: an empty Favourites group draws nothing, no "No favorites" line. Control: a
+    /// search that
     /// matches nothing still says "No models".
     #[gpui::test]
     fn an_empty_favourites_group_draws_nothing(cx: &mut gpui::TestAppContext) {
@@ -1218,7 +1218,7 @@ mod tests {
         assert!(cx.debug_bounds("model-empty").is_some(), "control: a search with no match says No models");
     }
 
-    /// Max writes British (DECISIONS, Nov 29 21:25: "make favourites, we can pick favourites"): the starred group is
+    /// The product writes British ("favourites"): the starred group is
     /// Favourites, as the model menu's rail already names it.
     #[test]
     fn the_starred_group_is_favourites() {
@@ -1234,7 +1234,7 @@ mod tests {
     fn favourites_and_search() {
         let mut p = Picker::new(true);
         let ps = providers();
-        // Walk 1739 K10: nothing is starred by default, so the test stars its own model.
+        // Nothing is starred by default, so the test stars its own model.
         p.toggle_favourite(&"Sonnet 5.5".into());
         p.showing = 0;
         assert_eq!(p.listed(&ps).len(), 1, "Favourites lists the starred model");
@@ -1298,7 +1298,7 @@ mod tests {
         assert!(!p.is_off(&ps[0]) && p.is_off(&ps[2]));
     }
 
-    /// Walk 1739 K10: "we're favoriting Claude a lot, as soon as we launch... which should not be the case." Nothing
+    /// A fresh launch stars nothing, not even Claude's models. Nothing
     /// is starred until the person stars it.
     #[test]
     fn nothing_is_starred_on_a_fresh_start() {
@@ -1308,7 +1308,7 @@ mod tests {
         assert!(!p.listed(&ps).iter().any(|&(pi, mi)| p.choice.favourites.contains(&ps[pi].models[mi].0)), "no row wears a star");
     }
 
-    /// Walk 1739 K4 (14): the Lead DM ran a model the menu did not list, and the menu ticked Haiku 5.5, the last pick
+    /// The Lead DM ran a model the menu did not list, and the menu ticked Haiku 5.5, the last pick
     /// made anywhere. A model that is not a row ticks no row.
     #[test]
     fn the_menu_ticks_no_row_for_a_model_it_does_not_list() {
@@ -1362,29 +1362,29 @@ mod tests {
     fn composer_sits_centred_in_the_body() {
         let r = composer_rect(1404.0, 864.0);
         // Contract change (Good Company BRAND 16): sidebar 264, reading column 680, plus 10 in.
-        // Contract change (owner, Nov 20 review 6, "make the chat box a little thinner"): 44 high, it was 48; the
+        // Contract change (a thinner chat box): 44 high, it was 48; the
         // bottom edge stays where it was, so the top and the plus move down.
-        // Contract change (Max, Nov 22: "the chat box looks too big"; round 2, Grok's box): 38 high, the bottom still at 842.
-        // Contract change (review 12 amendment, Nov 24): 40 high with 32 buttons 4 in, the bottom still at 842.
-        // Contract change (Max, Nov 25): the reading column is 720 and the box 44 high with 36 buttons 4 in, the
+        // Contract change (the chat box looked too big; Grok's box): 38 high, the bottom still at 842.
+        // Contract change: 40 high with 32 buttons 4 in, the bottom still at 842.
+        // Contract change: the reading column is 720 and the box 44 high with 36 buttons 4 in, the
         // bottom still at 842.
-        // Contract change (Max, Nov 25 walk, "stretch the overall workspace wider"): the reading column is 880, so the
+        // Contract change (a wider workspace): the reading column is 880, so the
         // box starts 80 further left, still centred in what the sidebar leaves.
         // Contract change (UX batch 3): the wider 280 sidebar moves the centred column 8 right.
-        // Contract change (Max, Nov 27 walk, Reason's 32 controls): the plus is 32, 6 in from the box's ends.
-        // Contract change (owner, Nov 27 23:32, Reason's send bar): 46 high with 28 buttons 9 in, the bottom still at 842.
-        // Contract change (owner's third walk, Nov 28: send "bigger if anything"): 32 buttons 7 in.
-        // Contract change (walk r4 C, owner Nov 28: "the chat box is very small"): 52 high with 36 buttons 8 in, the
+        // Contract change (Reason's 32 controls): the plus is 32, 6 in from the box's ends.
+        // Contract change (Reason's send bar): 46 high with 28 buttons 9 in, the bottom still at 842.
+        // Contract change (a bigger send): 32 buttons 7 in.
+        // Contract change (the chat box was too small): 52 high with 36 buttons 8 in, the
         // bottom still at 842.
-        // Contract change (walk r5, owner Nov 29: "the Reason Machines kind of double-layered thicker chat box ...
-        // universal"): the two-layer box, 93 with one line, the plus 8 in from its left and its foot, the bottom still
+        // Contract change (Reason's double-layered box, everywhere):
+        // the two-layer box, 93 with one line, the plus 8 in from its left and its foot, the bottom still
         // at 842.
-        // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"): a conversation's box rests as Reason's one row, 46
+        // Contract change (still too thick; Reason's and Grok's were much thinner): a conversation's box rests as Reason's one row, 46
         // with the plus 9 in, the bottom still at 842.
         assert_eq!((r.x, r.y, r.w, r.h), (402.0, 796.0, 880.0, 46.0));
         let p = plus_rect(1404.0, 864.0);
         // Contract change (on the Pilot box: "the circle should get bigger"): 32 buttons 7 in.
-        // Contract change (walk r6, owner: "the real + is 5 px lower. Restore the 5.5 px gap"): the + the real
+        // Contract change (the real + is 5 px lower; restore the 5.5 px gap): the + the real
         // channel box draws, right of the 281 sidebar this window has and 16 over the floor.
         assert_eq!((p.x, p.y), (410.0, 809.0));
     }

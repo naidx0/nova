@@ -2,7 +2,7 @@
 //! shared listeners — a true row's wash is full the frame the pointer arrives and fades out over
 //! `HOVER` (the kit's `hover.rs` test covers the listener itself; these cover the call sites:
 //! settings shortcut rows, the Factory review list and the Providers add menu). The DM Pilot
-//! settings panel's rows went with the panel (Max's walkthrough, Nov 21 2026: no second
+//! settings panel's rows went with the panel (no second
 //! panel repeating Model and Autonomy over Details).
 
 use std::time::{Duration, Instant};

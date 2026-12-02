@@ -76,8 +76,8 @@ fn leak(s: String) -> &'static str {
 fn new_pilot_is_one_form_in_its_card_and_cancel_closes_it(cx: &mut TestAppContext) {
     // 1048: New Pilot lives in Settings > Pilots (Home is the start page).
     let (nova, cx) = open(cx, Route::SettingsPage("pilots".into()));
-    // Contract change (coordinator relay, Nov 29: "Max dropped chat-style setup. Replace that dialog with the same
-    // 'Make it yours' form as your onboarding"): the card holds the one Pilot form, no talk and no steps; a pick
+    // Contract change (chat-style setup is dropped: the dialog is the same 'Make it yours' form as
+    // onboarding): the card holds the one Pilot form, no talk and no steps; a pick
     // changes it in place, the screen stays, and Cancel closes it.
     click(cx, "new-pilot");
     assert!(cx.debug_bounds("describe-form").is_some() && cx.debug_bounds("describe-sentence").is_none(), "the card holds the one form, no talk");

@@ -1,4 +1,4 @@
-//! Review of PR 1257 (#1029 surfaces on kit buttons). Written from the done-when, not from the builder's tests:
+//! #1029 surfaces on kit buttons. Written from the done-when, not from the builder's tests:
 //! a converted control still fires its action, and nothing moves vertically against the reference.
 
 use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext};
@@ -58,7 +58,7 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
-/// Contract change (SURFACES, Max, Nov 23 night, after T3 Code): in a coding thread a message that waits is a ghost
+/// Contract change (SURFACES, after T3 Code): in a coding thread a message that waits is a ghost
 /// bubble at the thread's foot, right-aligned over the chat box, with "Queued" under it; no chip, no popover. Its
 /// remove shows under the pointer and takes it out. (The chip and its popover were Nov 22's; Grok's chat box.)
 #[gpui::test]
@@ -81,7 +81,7 @@ fn the_queue_in_a_coding_thread_is_a_ghost_bubble_with_its_remove(cx: &mut TestA
     assert!(cx.debug_bounds("ghost-0").is_none(), "removed, and the ghost goes");
 }
 
-/// Review 13 §1: the queued ghost's Steer shows at rest, at full ink on the ghost's own line; edit and remove still
+/// The queued ghost's Steer shows at rest, at full ink on the ghost's own line; edit and remove still
 /// wait for the pointer. (The one click that steers: chat::turn's one_click_on_the_ghosts_steer_at_rest_steers.)
 #[gpui::test]
 fn the_ghost_steer_shows_at_rest(cx: &mut TestAppContext) {
@@ -107,7 +107,7 @@ fn pane_close_closes_the_pane(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("pane-tabs").is_none(), "closing the pane removes its tabs");
 }
 
-/// Contract change (Max, Nov 27 walk, as Reason draws it): the model is the quiet words and a chevron inside the chat
+/// Contract change (as Reason draws it): the model is the quiet words and a chevron inside the chat
 /// box, before send, at every width with the pane open or closed; where the thread runs is Details' Workspace.
 #[gpui::test]
 fn the_model_is_in_the_box_at_every_width(cx: &mut TestAppContext) {
@@ -129,12 +129,12 @@ fn the_model_is_in_the_box_at_every_width(cx: &mut TestAppContext) {
         }
         // PC audit ui-r1 row 1 (contract change): where the chat beside the pane would be too narrow for the pane's
         // header, the pane covers the chat; there is no box to measure. With room it never does.
-        // Walk r4 (orchestrator, Nov 28: one pane at a time with a switch): a covered chat is not drawn at all.
+        // One pane at a time with a switch: a covered chat is not drawn at all.
         if pane && cx.debug_bounds("pane-chat").is_none_or(|c| f32::from(c.size.width) < 1.0) {
             assert!(w < 1100.0, "{w}: the pane covers the chat only where it lacks the room");
             continue;
         }
-        // Max, Nov 27 walk: the model is the box's tail, quiet words then a chevron, before send; nothing under the box.
+        // The model is the box's tail, quiet words then a chevron, before send; nothing under the box.
         let mut at = |sel: &'static str| cx.debug_bounds(sel).unwrap_or_else(|| panic!("{w}: no {sel}"));
         let (model, words, boxed, send) = (at("composer-signup-form-model"), at("composer-signup-form-model-name"), at("composer-signup-form-box"), at("composer-signup-form-send-slot"));
         assert!(model.top() >= boxed.top() && model.bottom() <= boxed.bottom() && model.left() >= boxed.left(), "{w}: in the box: {model:?} in {boxed:?}");
@@ -170,7 +170,7 @@ fn the_queue_chip_reads_in_both_themes(_cx: &mut TestAppContext) {
     }
 }
 
-/// Contract change (Max, Nov 27 walk: nothing under any box): the box's tail is its last group, right before send, and
+/// Contract change (nothing under any box): the box's tail is its last group, right before send, and
 /// the words keep their room before it. Was the_strip_under_the_box_spreads_out.
 #[gpui::test]
 fn the_tail_ends_the_box_before_send(cx: &mut TestAppContext) {
@@ -184,17 +184,17 @@ fn the_tail_ends_the_box_before_send(cx: &mut TestAppContext) {
     let (model, send, text) = (at("composer-signup-form-model"), at("composer-signup-form-send-slot"), at("composer-signup-form-words"));
     let gap = f32::from(send.left()) - f32::from(model.right());
     assert!((gap - nova_kit::controls::composer::TAIL_GAP).abs() <= 0.5, "the tail stands {} before send: {gap}", nova_kit::controls::composer::TAIL_GAP);
-    // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner";
-    // walk r5 had the words over the tail's row): at rest the box is Reason's one row, the words ending before the tail.
+    // Contract change (still too thick, where Reason Machines' and Grokbot's are much thinner; the words stood
+    // over the tail's row): at rest the box is Reason's one row, the words ending before the tail.
     assert!(text.bottom() <= model.top() + gpui::px(0.5), "the words stand over the tail's row: {text:?} {model:?}");
 }
 
-/// Review 12 §3 and its amendment (rewrites the 38 and 26 of Nov 22): the box is BRAND's 40 with round buttons of 32, one line, its fill
+/// The box's contract (rewrites the 38 and 26 of Nov 22): the box is BRAND's 40 with round buttons of 32, one line, its fill
 /// still lets what scrolls under it show faintly.
 #[gpui::test]
-// Contract change (Max, Nov 27 walk: Reason's 32 controls, no mic until dictation ships): round buttons of 32.
-// Contract change (owner, Nov 27 23:32, Reason's send bar): measured, Reason's box is 46 with a 28 send circle.
-// Contract change (owner's third walk, Nov 28: send "bigger if anything"): round buttons of 32 again, 7 in.
+// Contract change (Reason's 32 controls, no mic until dictation ships): round buttons of 32.
+// Contract change (Reason's send bar): measured, Reason's box is 46 with a 28 send circle.
+// Contract change (send bigger if anything): round buttons of 32 again, 7 in.
 fn the_box_is_46_with_round_buttons_of_32(cx: &mut TestAppContext) {
     let cx = open(cx, scene_route("changes"));
     for _ in 0..3 {
@@ -202,19 +202,19 @@ fn the_box_is_46_with_round_buttons_of_32(cx: &mut TestAppContext) {
     }
     use nova_kit::controls::composer::{FILL_ALPHA, PILL_H, SEND_D};
     let boxed = cx.debug_bounds("composer-signup-form-box").expect("the chat box");
-    // Contract change (walk r5, owner Nov 29: "the Reason Machines kind of double-layered thicker chat box ...
-    // universal", "it looks thick and big instead of a little bit longer"; walk r4 C had made the pill 52 high with round
+    // Contract change (not the Reason Machines double-layered thicker chat box everywhere, which looked thick and big
+    // instead of a little longer; the pill had been 52 high with round
     // buttons of 36): round buttons of 28 (Reason's, 09).
-    // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"): at rest the box is Reason's one row, 46.
+    // Contract change (still too thick, where Reason Machines' and Grokbot's are much thinner): at rest the box is Reason's one row, 46.
     // Contract change ("I prefer it in channels as well, maybe just pilots can have a different one"; "It looks OK for a pilot DM in general"): a coding thread's box rests as the two layers, one line of words over the
     // row; the one row stays 46 (a Pilot's DM). Contract change ("the circle should get bigger"): 32.
     use nova_kit::controls::composer::ONE_LINE_H;
     assert!((f32::from(boxed.size.height) - ONE_LINE_H).abs() < 0.5 && PILL_H == 46.0, "two layers, {ONE_LINE_H} high: {boxed:?}");
     assert!((0.65..0.8).contains(&FILL_ALPHA), "translucent, content shows faintly behind it: {FILL_ALPHA}");
     assert!(SEND_D == 32.0, "round buttons of 32");
-    // Max, Nov 22 (Grok's box): "centred, slick, wide, send button, all the icons centred". The + and send are
-    // round buttons of one size on one line, the + as far in from the left as send from the right. Contract change
-    // (walk r5): that line is the row under the words, EDGE up from the box's foot (was the pill's centre line).
+    // As Grok's box: centred, slick, wide, send button, all the icons centred. The + and send are
+    // round buttons of one size on one line, the + as far in from the left as send from the right. Contract change:
+    // that line is the row under the words, EDGE up from the box's foot (was the pill's centre line).
     use nova_kit::controls::composer::EDGE;
     let mid = f32::from(boxed.bottom()) - EDGE - SEND_D / 2.0;
     assert!(cx.debug_bounds("composer-signup-form-mic").is_none(), "no mic");
@@ -227,7 +227,7 @@ fn the_box_is_46_with_round_buttons_of_32(cx: &mut TestAppContext) {
     let (left, right) = (f32::from(plus.left() - boxed.left()), f32::from(boxed.right() - send.right()));
     assert!((left - EDGE).abs() <= 1.0 && (right - EDGE).abs() <= 1.0, "even ends: + {left} in, send {right} in");
     assert!(plus.right() < send.left(), "the + at the left, send at the right");
-    // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"; walk r5 had the words over the row): at rest the words sit on the
+    // Contract change (still too thick, where Reason Machines' and Grokbot's are much thinner; the words stood over the row): at rest the words sit on the
     // row's centre line between the + and send, as Reason's.
     // Contract change ("I prefer it in channels as well, maybe just pilots can have a different one"; "It looks OK for a pilot DM in general"): the words stand over the row of the + and send.
     let text = at("composer-signup-form-words");
@@ -242,7 +242,7 @@ fn under_a_goal_the_chip_sits_in_the_trays_footer(cx: &mut TestAppContext) {
     let route = nova_scenes::registry::SCENES.iter().find(|s| s.id == "103").map(|s| (s.route)()).expect("scene 103");
     let cx = open(cx, route);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    // Contract change (Max, Nov 26 walk): a channel draws no goal bar and no Queued chip; both are left on a group chat.
+    // Contract change: a channel draws no goal bar and no Queued chip; both are left on a group chat.
     cx.update(|_, cx| nova_scenes::chat::thread("site-launch", cx).update(cx, |v, cx| {
         v.model.kind = nova_scenes::chat::data::Kind::Group;
         v.model.goal = Some(nova_scenes::chat::data::launch_goal());
@@ -261,7 +261,7 @@ fn under_a_goal_the_chip_sits_in_the_trays_footer(cx: &mut TestAppContext) {
     assert!((over - bare_gap).abs() < 0.5, "the same gap over the box as the bare queue's: {over} against {bare_gap}");
 }
 
-/// Max (Nov 24 screenshot): the Changes pane's header had a filled Merge pill beside an outlined square "Open in", and
+/// The Changes pane's header had a filled Merge pill beside an outlined square "Open in", and
 /// History and Ship further down in a third look. BRAND rule 20: one button family. Derived over every button the pane
 /// draws: one height, full pills, at most one filled, and one gap between neighbours.
 #[gpui::test]

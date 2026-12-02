@@ -1,4 +1,4 @@
-//! The choice pill (the site's `.hl-tiles`; Max, Nov 25 walk): what a talk flow offers under a question. Natural width,
+//! The choice pill (the site's `.hl-tiles`): what a talk flow offers under a question. Natural width,
 //! a mark and a label. A picked pill says so itself, with an ink hairline and the selected fill: nothing is added to
 //! it, so a pick never changes its size or moves its neighbours. One pill serves one-of and any-of questions.
 
@@ -30,7 +30,7 @@ pub fn choice_pill(id: impl Into<SharedString>, lead: Option<AnyElement>, name: 
     let s = highlight_mix(ElementId::Name(format!("{id}-picked").into()), on, 0.0, window, cx);
     let sel = format!("{id}:{}", if on { "on" } else { "off" });
     let pressed = t.selected;
-    // A tab stop with the kit ring: Enter or Space picks it (walk r2 finding 3: the first run's chips had no keyboard).
+    // A tab stop with the kit ring: Enter or Space picks it (the first run's chips had no keyboard).
     let ring = super::focus::KeyRing::new(&ElementId::Name(id.clone()), None, window, cx);
     let pill = div()
         .id(ElementId::Name(id))
@@ -73,8 +73,8 @@ mod tests {
         }
     }
 
-    /// Max (Nov 25, 03.png and 07.png: "the little dots when you select it in the pills look horrible", "spacing is
-    /// off"): a picked pill grew a tick disc and pushed its neighbours along. Picked or not, it is one box.
+    /// A picked pill grew a tick disc and pushed its neighbours along ("the little dots ... look horrible"). Picked
+    /// or not, it is one box.
     #[gpui::test]
     fn a_pick_does_not_change_the_pills_size_or_move_its_neighbour(cx: &mut TestAppContext) {
         cx.update(crate::theme::init);

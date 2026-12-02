@@ -1,4 +1,4 @@
-//! Coding goes to coding threads (Max, Nov 30: "Coding tasks should be routed to coding threads no matter where."). A
+//! Coding goes to coding threads wherever it starts. A
 //! Pilot's own chat lists no shell or edit tool and a coding thread lists them all; the coding thread's Plan switch
 //! reaches the run's arguments; a Pilot asked in a channel to fix a bug in a repository hands it to a coding thread in
 //! a worktree of that repository, and the channel keeps only the Pilot's answer with that coding thread under it.
@@ -258,8 +258,8 @@ const WRITES: [&str; 6] = [
     "PowerShell",
 ];
 
-/// A Pilot's own chat run lists no shell or edit tool; a coding thread's run lists every one. Rewritten (Max, Nov 30
-/// 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a coding thread's runs carry no
+/// A Pilot's own chat run lists no shell or edit tool; a coding thread's run lists every one. Rewritten (a plan
+/// mode the person never set up must not appear): a coding thread's runs carry no
 /// plan mode, turn after turn, even where an earlier build kept its Plan switch on. Was
 /// a_pilots_own_chat_lists_no_write_tools_and_a_coding_thread_does_with_plan_in_its_args.
 #[tokio::test]
@@ -340,7 +340,7 @@ fn prompts(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Max, Nov 30 23:53 ("context is obviously under the wrong thing"), DECISIONS "One Details panel": Context's
+/// Context sits under the right heading (DECISIONS "One Details panel"): Context's
 /// Compact context runs the CLI's own compaction. A coding thread's `/compact` reaches Claude Code as its slash command,
 /// bare, with no preamble, history or memory packed around it, so the CLI compacts the session it holds. Control: the
 /// turn before it is packed as ever.
@@ -415,7 +415,7 @@ async fn a_pilot_asked_in_a_channel_hands_the_fix_to_a_coding_thread_in_that_rep
         let t = s
             .create_thread_as("site", "claude", None, "project", None)
             .unwrap();
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Rae").unwrap();
         s.add_thread_teammate(t, "lead", "me").unwrap();
         t
     };

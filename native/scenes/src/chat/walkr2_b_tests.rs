@@ -1,4 +1,4 @@
-//! Round 2 after Max's Nov 28 walk, lane B: each test fails on 989dcd806.
+//! Each test fails on 989dcd806.
 #![cfg(test)]
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use nova_kit::icons::Mark;
@@ -38,7 +38,7 @@ fn long_post() -> Item {
     Item::message(Who::Pilot(Mark::Lead), "5:48 PM", vec![data::t(&words.join("\n\n"))])
 }
 
-/// B1 (06.png: "I can't type in there, can't interact with it, I can't even scroll"): a thread opened from a post taller
+/// The thread's chat box could not be typed in or scrolled: a thread opened from a post taller
 /// than the window drew the post at its full height and pushed the thread's replies and chat box out of the panel. The
 /// replies and the chat box keep their room; the post scrolls in what is left.
 #[gpui::test]
@@ -102,7 +102,7 @@ fn b1_words_in_the_thread_panel_select(cx: &mut TestAppContext) {
 }
 
 
-/// B2 (01.png): a page the turn published before its words were stored drew as a post of its own ("tm:lead" and the
+/// A page the turn published before its words were stored drew as a post of its own ("tm:lead" and the
 /// page's chip) over the reply, and the reply's words named the page again as a second chip, `memory-and-dreaming.html`.
 /// One chip per page, under the reply's words.
 #[test]
@@ -124,7 +124,7 @@ fn b2_a_page_published_before_the_words_is_one_chip_under_them() {
     assert!(refs.is_empty(), "the words draw no second chip: {refs:?}");
 }
 
-/// B3 (07.png): a channel named longer than Details is wide ("Harbor one-page brief") drew its name pill wider
+/// A channel named longer than Details is wide ("Harbor one-page brief") drew its name pill wider
 /// than the pane, cut at both edges. The pill stays inside the pane's padding and the name ends in an ellipsis.
 #[gpui::test]
 fn b3_a_long_channel_name_stays_inside_details(cx: &mut TestAppContext) {
@@ -142,7 +142,7 @@ fn b3_a_long_channel_name_stays_inside_details(cx: &mut TestAppContext) {
     }
 }
 
-/// B4 (02.png): a Pilot DM with Details open ran its reply column into the pane and cut Details at the window's right
+/// A Pilot DM with Details open ran its reply column into the pane and cut Details at the window's right
 /// edge. At every window width the chat and Details both fit, side by side.
 #[gpui::test]
 fn b4_a_pilot_dm_and_details_both_fit(cx: &mut TestAppContext) {
@@ -158,7 +158,7 @@ fn b4_a_pilot_dm_and_details_both_fit(cx: &mut TestAppContext) {
     }
 }
 
-/// B4 (02.png): the "Scroll to end" pill sat on the reply's words. Words fade out under the pill: the bottom fade
+/// The "Scroll to end" pill sat on the reply's words. Words fade out under the pill: the bottom fade
 /// reaches over the pill's top.
 #[gpui::test]
 fn b4_scroll_to_end_sits_clear_of_the_words(cx: &mut TestAppContext) {
@@ -175,7 +175,7 @@ fn b4_scroll_to_end_sits_clear_of_the_words(cx: &mut TestAppContext) {
     assert!(fade.top() <= pill.top() && fade.bottom() >= pill.bottom(), "the fade {fade:?} covers the pill's band {pill:?}");
 }
 
-/// B4 in the whole window (the sidebar beside the page), as Max saw it.
+/// Details and the chat fit in the whole window (the sidebar beside the page), as the app draws it.
 #[gpui::test]
 fn b4_a_pilot_dm_and_details_both_fit_in_the_window(cx: &mut TestAppContext) {
     init(cx);
@@ -183,7 +183,7 @@ fn b4_a_pilot_dm_and_details_both_fit_in_the_window(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_reduce_motion(true));
     frames(cx);
     let view = cx.update(|_, cx| super::thread("dm:Lead", cx));
-    // 02.png's thread: a person's line with a link run into a word, and an answer with long code spans.
+    // The thread: a person's line with a link run into a word, and an answer with long code spans.
     view.update(cx, |v, cx| {
         v.set_items(vec![
             Item::bubble("tell me about this blog pleasehttps://devin.ai/blog/memory-and-dreaming-and-the-rest-of-the-very-long-path"),
@@ -197,7 +197,7 @@ fn b4_a_pilot_dm_and_details_both_fit_in_the_window(cx: &mut TestAppContext) {
         let pane = cx.debug_bounds("details-pane").unwrap_or_else(|| panic!("{w}: Details"));
         let rows = cx.debug_bounds("thread-rows").unwrap_or_else(|| panic!("{w}: the rows"));
         assert!(pane.right() <= gpui::px(w) + gpui::px(0.5), "{w}: Details {pane:?} inside the window");
-        // The words stand the beside gutter in from the divider, the chat box with them (17:39 walk, 11). At 900 Details
+        // The words stand the beside gutter in from the divider, the chat box with them. At 900 Details
         // covers the page (`side::fit`).
         if w < 1000. {
             continue;

@@ -5,9 +5,8 @@
 //! The kit takes the look as drawn values; the app turns a stored look (`sequence_core::project_look`) into them, so the
 //! kit stays free of the store.
 //!
-//! Review 10 (Max, Nov 20 2026: "they don't have to choose a colored background ... just the color of the icon itself"):
-//! a plain tile draws the glyph or letters in the project's colour on no fill, in the shade of it that reads on the
-//! theme it is drawn in.
+//! No coloured background to choose, just the colour of the icon itself: a plain tile draws the glyph or letters in the
+//! project's colour on no fill, in the shade of it that reads on the theme it is drawn in.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, App, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window};
@@ -72,7 +71,7 @@ impl RenderOnce for Tile {
             }
             None => label(look.letters.clone(), Role { size: size * TILE_LETTERS, weight: FontWeight::BOLD, mono: false }, ink)
                 // A mark's lettering keeps its share of the fixed tile at every text size: the size and line are
-                // the tile's, not the text-size table's (review 12, amendment 5: Large spilled the letters out).
+                // the tile's, not the text-size table's (Large spilled the letters out).
                 .text_size(u(size * TILE_LETTERS))
                 .line_height(u(size))
                 .debug_selector(move || face_sel.to_string())
@@ -137,7 +136,7 @@ mod plain_tests {
         }
     }
 
-    /// Review 10: a plain tile has no fill and draws in its light shade on a light theme and its dark shade on a dark
+    /// A plain tile has no fill and draws in its light shade on a light theme and its dark shade on a dark
     /// one; a filled tile keeps its fill and the ink that reads on it. The fill is a drawn layer the test can see.
     #[gpui::test]
     fn a_plain_tile_draws_no_fill_and_its_themes_shade(cx: &mut TestAppContext) {

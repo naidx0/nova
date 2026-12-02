@@ -1,5 +1,5 @@
 //! #507: the Pilot's card's lines. Every row sits on the 4 px grid with its state glyph centred, and the card draws no
-//! border on a row. Contract change (Max's walkthrough, Nov 21 2026: no second panel repeating Model and
+//! border on a row. Contract change (no second panel repeating Model and
 //! Autonomy over Details): the card is the Pilot's status (its head and the run's newest steps), so its settings cards
 //! and their dividers are gone; the grid holds for what it shows.
 

@@ -64,14 +64,25 @@ pub fn tag_shows(name: &str, role: Role, project: &str, light: bool, window: &Wi
 /// A read channel's name: the row size in the regular weight. Unread it takes [`UNREAD_ROLE`].
 pub const CHANNEL_ROLE: Role = Role { weight: gpui::FontWeight::NORMAL, ..SB_ROW };
 
+/// The gap between a coding line's parts (the computer, the folder, the branch or newest answer): wider than a meta
+/// line's SEP_GAP, so where a thread works and what it last did read as separate things.
+pub const CODE_PART_GAP: f32 = 12.0;
+
+/// The widest a coding line's leading part (its folder, its computer) stands before it too gives way: half the line.
+const CODE_LEAD_MAX: f32 = 120.0;
+
 /// A coding thread's second line (BRAND 10): its branch and where it stands in third text, a count ("+5 -2") in mono.
 /// Its parts are joined with SEP and drawn a gap apart, never with a comma.
 fn code_line(text: &SharedString, t: &Theme) -> Div {
     // The line is as tall as its slot: a box only as tall as the caption's own line cut the descenders ("g", "p") off.
     // It takes the room its row leaves and no more, so the branch has an edge to give way at.
-    let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+    let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(CODE_PART_GAP)).overflow_hidden().whitespace_nowrap();
+    let words: Vec<&str> = text.split(SEP).filter(|p| !p.starts_with(['+', '-', '\u{2212}'])).collect();
+    let last = words.last().copied();
     for part in text.split(SEP) {
         let count = part.starts_with(['+', '-', '\u{2212}']);
+        // A leading part (the folder it works in, the computer) stays whole up to a cap; the last one gives way.
+        let lead = !count && words.len() > 1 && Some(part) != last;
         let part = part.to_string();
         // The count stays whole; the branch gives way with an ellipsis (at Large it was cut mid-letter: "+30 -!").
         d = if count {
@@ -79,7 +90,8 @@ fn code_line(text: &SharedString, t: &Theme) -> Div {
         } else {
             // Reason's subline (walk-r2 lane L, owner Nov 28 "the font hierarchies ... are really clean"): 12 at the
             // third ink, under the 13 title (was 13 in text 2, as loud as the title).
-            d.child(label(part, SUBLINE, t.text3).flex_shrink(1.).min_w_0().text_ellipsis().debug_selector(|| "sb-code-branch".into()))
+            let l = label(part, SUBLINE, t.text3).text_ellipsis().debug_selector(|| "sb-code-branch".into());
+            d.child(if lead { l.flex_none().max_w(u(CODE_LEAD_MAX)) } else { l.flex_shrink(1.).min_w_0() })
         };
     }
     d
@@ -1835,10 +1847,10 @@ pub fn row_w() -> f32 {
 /// its latest message: 44).
 /// Good Company BRAND 16: a chat row is 32, a two-line row (a coding thread, a Pilot) 48.
 pub const ROW_H: f32 = 32.0;
-/// The one two-line row (Pilots, People, Channels, Threads): 56, so text-only rows read as units the way a face
-/// groups a Pilot's lines (Max, Nov 30 23:53: "I don't mind a little bit of space for channels and threads, the same
-/// way you can kind of see the spacing for like pilots"; was 52, a 1.87 between-to-inside gap ratio, now 2.21).
-pub const TWO_LINE_H: f32 = 56.0;
+/// The one two-line row (Pilots, People, Channels, Threads): 60, so text-only rows read as units the way a face
+/// groups a Pilot's lines. The gap between rows stays at least twice the gap inside one ([`row::LINE_GAP`]); 52 gave
+/// 1.87, 56 with a 4 gap gave 2.21, 60 with a 6 gap gives 2.03.
+pub const TWO_LINE_H: f32 = 60.0;
 /// The sidebar's two row formats, as Reason's (owner, Nov 29 14:07: "Channels and threads have their own way of
 /// showing, the same way Reason does under Sessions"). A face row (Pilots and People): a face, the title and a second
 /// line beside it. A session row (Channels and Threads): text-led, the title and a small meta line under it. Both
@@ -1857,19 +1869,19 @@ pub mod row {
     pub const SESSION_UNREAD: Role = TITLE_UNREAD;
     /// Either format's second line: Reason's 12 / 16 in third text.
     pub const SUB: Role = Role::CAPTION;
-    /// The room between the title's line and the second line: 4, so the gap the eye sees (the title's baseline to the
-    /// second line's capitals) is 11.5 at Default, at least Reason's 10.0 (Max, Nov 30: "the Reason machines has better
-    /// spacing here between the title and kind of the subtext"; was 2, a 9.5 gap).
-    pub const LINE_GAP: f32 = nova_kit::units::sp_2;
-    /// The least air over the title's line and under the second line's: 9 in the 56 row at Default text, which keeps
-    /// the row 56 at Default and 62 at Large (was 7 in a 52 row, 58 at Large).
+    /// The room between the title's line and the second line: 6, so the gap the eye sees (the title's baseline to the
+    /// second line's capitals) is 13.5 at Default, 3 over Reason's 10.0: the title and its description read apart
+    /// (it was 4, an 11.5 gap, and 2, a 9.5 gap, before that).
+    pub const LINE_GAP: f32 = nova_kit::units::sp_3;
+    /// The least air over the title's line and under the second line's: 10 in the 60 row at Default text, which keeps
+    /// the row 60 at Default and grows it at Large (was 9 in a 56 row, 7 in a 52 row).
     pub const PAD_Y: f32 = (super::TWO_LINE_H - 18.0 - LINE_GAP - 16.0) / 2.0;
     /// The face column's inset from the row's left edge (owner, Nov 17: one 4 px step inside the selected fill).
     pub const FACE_X: f32 = 6.0;
     /// The text's inset from the row's right edge.
     pub const RIGHT: f32 = 10.0;
     /// A two-line row's fill in from its pitch over and under: lit rows stand 4 apart (Reason's session rows: 42
-    /// fills 3 apart in a 45 pitch, measured on 03-session-thread-light.png), and the pitch keeps BRAND's 56.
+    /// fills 3 apart in a 45 pitch, measured on 03-session-thread-light.png), and the pitch keeps BRAND's 60.
     pub const FILL_Y: f32 = 2.0;
 
     /// The two lines' stack under a `title`: its line, the gap, the second line.
@@ -1882,11 +1894,17 @@ pub mod row {
         ((h - stack(title)) / 2.0).round()
     }
 
-    /// Either format's height: 56 at Default text, grown at Large so the lines keep [`PAD_Y`] over and under them
+    /// Either format's height: 60 at Default text, grown at Large so the lines keep at least [`PAD_Y`] over and under them
     /// (walk r5 lane S2: at Large two-line rows nearly touched their edges).
     pub fn h() -> f32 {
-        super::TWO_LINE_H.max(stack(TITLE) + 2.0 * PAD_Y).max(stack(SESSION_TITLE) + 2.0 * PAD_Y)
+        // Grown in step with the lines at Large, not by their growth alone: the gap inside keeps its fixed 6, so the
+        // gap between rows keeps twice it (an even [`PAD_Y`] gave 1.92 at Large).
+        let grown = |title: Role| super::TWO_LINE_H * stack(title) / DEFAULT_STACK;
+        super::TWO_LINE_H.max(grown(TITLE)).max(grown(SESSION_TITLE))
     }
+
+    /// The two lines' stack at Default text: an 18 title line, the gap and a 16 second line.
+    const DEFAULT_STACK: f32 = 18.0 + LINE_GAP + 16.0;
 
     /// A face row's title type, read or unread.
     pub fn title(unread: bool) -> Role {
@@ -2494,8 +2512,11 @@ fn channel_more(me: &SidebarTarget, ch: &Channel, h: f32, selected: bool, k: f32
         .opacity(k)
         .children(shown)
         .child(icon("dots", 14., t.text2))
+        // No `occlude`: a control that blocks the row's hitbox takes the row's hover away, the row's fade runs out,
+        // the control (drawn only while the row is hovered) goes and the row is hovered again, a blink every 150 ms
+        // under a resting pointer. Its click still stops here.
         .when(k > 0.0, |d| {
-            d.cursor_pointer().occlude().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("More")).on_click(move |e, w, cx| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("More")).on_click(move |e, w, cx| {
                 cx.stop_propagation();
                 open(me.clone(), e.position(), w, cx);
                 menu_opened(me.clone(), cx);
@@ -2546,8 +2567,11 @@ fn settle_check(ch: &Channel, h: f32, selected: bool, k: f32, ev: &SidebarEvents
         .opacity(k)
         .children(shown)
         .child(icon("check", SETTLE_GLYPH, t.text2))
+        // No `occlude`: a control that blocks the row's hitbox takes the row's hover away, the row's fade runs out,
+        // the control (drawn only while the row is hovered) goes and the row is hovered again, a blink every 150 ms
+        // under a resting pointer. Its click still stops here.
         .when(k > 0.0, |d| {
-            d.cursor_pointer().occlude().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("Settle")).on_click(move |_, w, cx| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("Settle")).on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 settle(key.clone(), w, cx)
             })
@@ -2624,7 +2648,7 @@ fn session_lines(model: &SidebarModel, ch: &Channel, text: &SharedString, select
                 let (head, count) = split_count(text);
                 let parts: Vec<String> = head.split(SEP).map(str::to_string).collect();
                 let last = parts.len() - 1;
-                let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+                let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(CODE_PART_GAP)).overflow_hidden().whitespace_nowrap();
                 for (i, part) in parts.into_iter().enumerate() {
                     let s = nova_kit::controls::shimmer_text(part, SUBLINE, t.text3, t.text1, true, window, cx);
                     d = d.child(if i < last { s.flex_none() } else { s.flex_shrink(1.).min_w_0().text_ellipsis().debug_selector(|| "sb-code-live".into()) });

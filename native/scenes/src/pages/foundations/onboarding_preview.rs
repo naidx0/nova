@@ -251,7 +251,7 @@ impl Preview {
             .px(u(sp_4))
             .pt(u(sp_8))
             .child({
-                // Max, Nov 21 2026: the app's own icon heads the sidebar, not an empty circle.
+                // The app's own icon heads the sidebar, not an empty circle.
                 let icon = if t.mode == nova_kit::theme::Mode::Dark { ICON_NIGHT_SVG } else { ICON_DAY_SVG };
                 div().flex_none().h(u(ROW_H)).px(u(sp_4)).flex().items_center().gap(u(sp_4))
                     .child(div().debug_selector(|| "onb-preview-app-icon".into()).child(logo(icon, AVATAR, "onb-preview-app-icon-img", window, cx)))
@@ -292,7 +292,7 @@ impl Preview {
                     ),
                 )
             }
-            // Max, Nov 21 2026: the first Pilot's shape waits in its place, quiet, not an empty circle.
+            // The first Pilot's shape waits in its place, quiet, not an empty circle.
             None => side.child(
                 div().flex_none().h(u(ROW_H)).px(u(sp_4)).flex().items_center().gap(u(sp_4)).debug_selector(|| "onb-preview-direct-empty".into())
                     .child(div().opacity(WAITING).debug_selector(|| "onb-preview-pilot-shape".into()).child(mark(Mark::Lead, AVATAR, &t)))
@@ -383,7 +383,7 @@ impl Preview {
                     .flex_col()
                     .items_center()
                     .gap(u(sp_6))
-                    // Max, Nov 21 2026: before a pick the pane holds the n with eyes; a pick shows what it opens.
+                    // Before a pick the pane holds the n with eyes; a pick shows what it opens.
                     .child(match first {
                         None => div().debug_selector(|| "onb-preview-mark".into()).child(logo(mark_svg(t.mode == nova_kit::theme::Mode::Dark), LANDING_MARK, "onb-preview-mark-img", window, cx)),
                         Some(_) => div().flex_none().size(u(LANDING_TILE)).rounded(u(radius::ROW)).bg(t.hover).flex().items_center().justify_center().child(icon(glyph, NAV_ICON, t.text1)),
@@ -607,7 +607,7 @@ fn knuckle(size: f32, at: f32, window: &mut Window, cx: &App) -> gpui::Div {
     bone(Some(size), size, at, window, cx).flex_none().rounded_full()
 }
 
-/// The first run's right half (Max, Nov 25: "on the right side you literally see your app being built"): the app's
+/// The first run's right half, where you see your app being built: the app's
 /// shell floating `pad` in from the edges of the brand's sky plate (BRAND 12: day in light, night in dark), every part a hairline skeleton until its answer fills it, and `pane` (what the step on
 /// screen sets up) in the main area over the composer's skeleton.
 pub fn company(c: &Company, pane: Option<(String, gpui::AnyElement, Vec<String>)>, pad: f32, window: &mut Window, cx: &mut App) -> gpui::Div {
@@ -852,7 +852,7 @@ mod tests {
         }
     }
 
-    /// Max (Nov 25 walk: "the motion doesn't load fluidly on the side-by-side"): the parts a step is not about dimmed
+    /// The side-by-side's motion was not fluid: the parts a step is not about dimmed
     /// the instant its answer landed. They ease on the enter token, from where they stood, and a first draw starts at rest.
     #[gpui::test]
     fn the_shell_eases_its_dim_instead_of_snapping_it(cx: &mut gpui::TestAppContext) {

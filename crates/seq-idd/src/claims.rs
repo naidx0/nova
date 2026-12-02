@@ -214,7 +214,7 @@ mod tests {
         let mut b = serde_json::json!({
             "iss": "https://accounts.google.com", "aud": "client-x",
             "exp": now() / 1000 + 3600,
-            "email": "max@example.com", "email_verified": true
+            "email": "ana@example.com", "email_verified": true
         });
         for (k, v) in over.as_object().unwrap() {
             b[k] = v.clone();
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(
             g.email_of(&sign("k1", body(serde_json::json!({}))))
                 .unwrap(),
-            "max@example.com"
+            "ana@example.com"
         );
     }
 

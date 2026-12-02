@@ -4150,10 +4150,10 @@ impl Render for ThreadView {
             // over the box, never under a veil (Max, Nov 26 walk, 01.png).
             if self.scrolled_up {
                 let clear = gpui::Hsla { a: 0.0, ..t.bg };
-                // owner's walk, Nov 28 (02.png): the "Scroll to end" pill sat on the words. Under the pill the page's
-                // fill holds solid, and the words fade out above it.
-                let solid = if self.new_below { 0.0 } else { tail_gap + nova_kit::units::sp_4 + SCROLL_PILL_H };
-                let h = solid + BOTTOM_FADE;
+                // The pill floats on its own surface over the words (a solid band under it took the same room as a row
+                // and cut the words off), which fade out across its band and the token's step, never cut.
+                let band = if self.new_below { 0.0 } else { tail_gap + nova_kit::units::sp_4 + SCROLL_PILL_H };
+                let h = band + BOTTOM_FADE;
                 root = root.child(
                     div()
                         .debug_selector(|| "chat-bottom-fade".into())
@@ -4164,13 +4164,9 @@ impl Render for ThreadView {
                         .h(u(h))
                         .bg(gpui::linear_gradient(
                             0.,
-                            gpui::linear_color_stop(t.bg, solid / h),
+                            gpui::linear_color_stop(t.bg, 0.),
                             gpui::linear_color_stop(clear, 1.),
-                        ))
-                        // Its solid foot, named so a measure reads what it hides (walk r4 C).
-                        .when(solid > 0.0, |d| {
-                            d.child(div().debug_selector(|| "chat-bottom-solid".into()).absolute().left_0().right_0().bottom_0().h(u(solid)))
-                        }),
+                        )),
                 );
             }
         }
@@ -7421,16 +7417,17 @@ mod tests {
         }
         let fade = cx.debug_bounds("chat-bottom-fade").expect("scrolled up, the fade");
         // Contract change (owner's walk, Nov 28, 02.png: "Scroll to end" sat on the words; was the token tall): scrolled up
-        // with that pill out, the fill holds solid under the pill and the token's step fades above it.
-        let solid = ThreadView::stack_gap() + nova_kit::units::sp_4 + SCROLL_PILL_H;
-        assert_eq!(f32::from(fade.size.height), solid + BOTTOM_FADE, "scrolled up it covers the pill's band and the token: {fade:?}");
+        // with that pill out, the fade spans the pill's band and the token's step (a fade, no solid foot).
+        let band = ThreadView::stack_gap() + nova_kit::units::sp_4 + SCROLL_PILL_H;
+        assert_eq!(f32::from(fade.size.height), band + BOTTOM_FADE, "scrolled up it covers the pill's band and the token: {fade:?}");
         assert!(BOTTOM_FADE - ThreadView::stack_gap() <= nova_kit::units::sp_1, "and dims at most 2 px of the last bubble");
     }
 
-    /// Walk r4 C (102se at Large: the "Scroll to end" pill measured on the newest words): a reader really up the thread
-    /// sees the pill on the solid band of the page's fill, a band the measure can read, so the words under it are hidden.
+    /// The "Scroll to end" pill, measured on the newest words. Contract change: the solid band under the pill cut the
+    /// words off as a fixed strip; the pill floats on its own surface in the fade, with no solid band of the page's fill
+    /// under it.
     #[gpui::test]
-    fn a_reader_up_the_thread_sees_the_pill_on_a_solid_band(cx: &mut TestAppContext) {
+    fn a_reader_up_the_thread_sees_the_pill_float_in_the_fade(cx: &mut TestAppContext) {
         let (view, cx) = thread_of(80, false, cx);
         frame(cx);
         frame(cx);
@@ -7441,11 +7438,9 @@ mod tests {
         frame(cx);
         assert!(view.read_with(cx, |v, _| v.scrolled_up), "scrolled up for real");
         let pill = cx.debug_bounds("scroll-to-end-pill").expect("the pill");
-        let solid = cx.debug_bounds("chat-bottom-solid").expect("the solid band under it");
-        assert!(solid.top() <= pill.top() && solid.bottom() >= pill.bottom(), "the pill lies on the band: {pill:?} {solid:?}");
+        assert!(cx.debug_bounds("chat-bottom-solid").is_none(), "no solid band under the pill");
         let fade = cx.debug_bounds("chat-bottom-fade").expect("the fade");
-        assert_eq!(solid.bottom(), fade.bottom(), "the band is the fade's solid foot");
-        assert_eq!(f32::from(fade.size.height - solid.size.height), BOTTOM_FADE, "and the token's step fades above it");
+        assert!(fade.top() <= pill.top() && fade.bottom() >= pill.bottom(), "the pill floats in the fade: {pill:?} {fade:?}");
     }
 
     /// Contract change (Max, Nov 27 12:55 walk, 09.png; was 10 at rest and 24 over a tray): the talk ends 24 over the

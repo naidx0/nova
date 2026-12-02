@@ -1,5 +1,7 @@
 # CI: every pull request to main and every push to main. The `checks` job at the end is the one to require: it is green
 # only when every job above it is. CONTRIBUTING.md lists the local commands that run the same checks.
+#   changes    which of the long jobs the pull request reaches (scripts/ci-changes.mjs): the two native jobs and the
+#              macOS root tests run only when it reaches what they build or read
 #   lint       fmt and clippy of the root workspace (Linux)
 #   scripts    the script tests (Linux)
 #   rust       the root workspace's tests (Linux, in three parts)
@@ -7,6 +9,7 @@
 #   macos      the native app: build, tests and the bundle test (macOS)
 #   windows    the native app: build and tests (Windows)
 #   secrets    the secret scan (gitleaks)
+# Only main saves a cache; a pull request restores main's. caches.yml keeps main to one target dir per family.
 # Fake binaries only (tests/fixtures): no real CLI, account or network in tests. Actions are pinned to a commit.
 name: ci
 
@@ -18,27 +21,52 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces. A run of main is never cut short: it is the one that saves the
+# cached targets every pull request builds from, and merges that land close together cancelled each one before it could.
+# While one runs, the newest push waits and the pushes between are dropped.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # No debuginfo in CI: it is most of the link time and of the cache's size, and no test reads it. Incremental builds are
 # for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
   # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::).
-  # They run on macOS; Linux runs every other one. The two hub tests are Linux and Windows only (#[cfg]) and red on Linux:
-  # the app allows the fake's Write without asking the hub. No CI job ran them before this workflow either; they go back
-  # to the Linux run with their fix.
+  # They run on macOS; Linux runs every other one.
   MACOS_TESTS: >-
-    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/)
-    | test(=live::tests::a_group_chat_pilot_asks_the_hub_on_the_threads_account)
-    | test(=control_run_mate_session::control_run_mate_asks_the_hub_and_never_bypasses))
+    package(seq-shell) & (test(/^browser::/) | test(/^subscription::/))
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # The app embeds the commit it was built from (native/app/build.rs), so every new commit rebuilt the app crate and all
+  # its tests. Here every build carries this one name; native/app/tests/build_commit.rs checks that a checkout's build
+  # still reads HEAD.
+  NOVA_BUILD_COMMIT: "000000000000"
 
 jobs:
+  # A pull request that touches nothing the native app builds or reads (docs, a script, a crate it never links) skips the
+  # two native jobs: they are the long ones. One that touches nothing the desktop tests' crate builds or reads (a change
+  # to the app alone) skips those tests: macOS runners are the scarce ones. A push to main runs everything.
+  changes:
+    name: what the change reaches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.reach.outputs.native }}
+      desktop: ${{ steps.reach.outputs.desktop }}
+    steps:
+      # A pull request is checked out as its merge with main: the first parent is main, so the diff is the change alone.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: does it reach the native app, and the desktop tests
+        id: reach
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then node scripts/ci-changes.mjs reach HEAD^1 HEAD; else node scripts/ci-changes.mjs reach; fi
+
   lint:
     name: fmt and clippy (Linux)
     runs-on: ubuntu-latest
@@ -55,6 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -82,7 +111,7 @@ jobs:
   rust:
     name: cargo test (Linux, ${{ matrix.part }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +127,7 @@ jobs:
         with:
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
       # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
@@ -115,16 +145,19 @@ jobs:
         with:
           tool: cargo-nextest
       - name: build the tests
+        id: build
         run: |
           cargo nextest run --workspace --locked --no-run
           node scripts/ci-mtimes.mjs stamp target
       # A process per test, and .config/nextest.toml's tests that take the whole runner.
       - name: cargo test
         run: cargo nextest run --workspace --locked --no-fail-fast --partition count:${{ matrix.part }}/3 -E "not ($MACOS_TESTS)"
-      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
       # All three parts build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && matrix.part == 1 && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -132,6 +165,8 @@ jobs:
 
   rust-macos:
     name: cargo test (macOS, browser and keyring)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -141,6 +176,7 @@ jobs:
         with:
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The target dir as in the jobs above; this one builds seq-shell only.
       - name: restore the target dir
         id: target
@@ -157,13 +193,15 @@ jobs:
         with:
           tool: cargo-nextest
       - name: build the tests
+        id: build
         run: |
           cargo nextest run --locked -p seq-shell --no-run
           node scripts/ci-mtimes.mjs stamp target
       - name: cargo test
         run: cargo nextest run --locked -p seq-shell --no-fail-fast -E "$MACOS_TESTS"
+      # Only main saves, as above.
       - name: save the target dir
-        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: target
@@ -171,8 +209,10 @@ jobs:
 
   macos:
     name: native app (macOS)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -181,6 +221,7 @@ jobs:
           workspaces: native -> target
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
       # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
@@ -204,6 +245,7 @@ jobs:
       # dependencies turn on, so the test step rebuilt gpui and every crate above it (5m 53s). nextest builds the
       # `sequence` binary too (native/app's integration tests run it); the next line checks it is there.
       - name: build (the app and the test binaries)
+        id: build
         run: |
           cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run
           test -x native/target/debug/sequence
@@ -221,9 +263,11 @@ jobs:
       # A process per test (native/.config/nextest.toml): the motion tests read one clock.
       - name: tests (no GPU)
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-fail-fast
-      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
       - name: save the target dir
-        if: always() && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: native/target
@@ -231,6 +275,8 @@ jobs:
 
   windows:
     name: native app (Windows, ${{ matrix.part }}/2)
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     # The tests split over two runners (nextest --partition); each builds, from the same cache, and runs half.
@@ -252,6 +298,7 @@ jobs:
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE }}/native -> target
           cache-targets: false
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cargo registry comes from rust-cache; the target dir from this cache, built from the newest main (or this PR's first
       # run). ci-mtimes dates the sources that commit shares with this one back, so only the changed crates rebuild.
       - name: restore the target dir
@@ -271,6 +318,7 @@ jobs:
           tool: cargo-nextest
       # One build for the app and the tests (see the macOS job).
       - name: build (the app and the test binaries)
+        id: build
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash
         run: |
@@ -296,10 +344,12 @@ jobs:
         continue-on-error: true
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         run: cargo nextest run --locked --manifest-path native/Cargo.toml --workspace -j 4 --no-fail-fast --partition count:${{ matrix.part }}/2
-      # main keeps its cache current; a PR saves only when it found none (its first run), so PR caches do not crowd out main's.
+      # Only main saves, and only a target whose build finished: every pull request restores main's. The repository's
+      # caches are capped at 10 GB, and a gigabyte per pull request evicted main's own. caches.yml then deletes main's
+      # older entry of the family.
       # Both halves build the same target: the first saves it.
       - name: save the target dir
-        if: always() && matrix.part == 1 && (github.ref == 'refs/heads/main' || steps.target.outputs.cache-matched-key == '')
+        if: always() && matrix.part == 1 && github.ref == 'refs/heads/main' && steps.build.outcome == 'success'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ env.DEV_DRIVE_WORKSPACE }}/native/target
@@ -320,17 +370,21 @@ jobs:
           # 8.26 or later: the action's default (8.24.3) ignores the [[allowlists]] in .gitleaks.toml.
           GITLEAKS_VERSION: "8.30.1"
 
-  # The one check to require in branch protection: green when every job above is.
+  # The one check to require in branch protection: green when every job above is. A job named in SKIPPABLE may be
+  # skipped instead, and only when the changes job passed and gave that job's answer as false.
   checks:
     name: checks
     if: always()
-    needs: [lint, scripts, rust, rust-macos, macos, windows, secrets]
+    needs: [changes, lint, scripts, rust, rust-macos, macos, windows, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts/ci-changes.mjs
+          sparse-checkout-cone-mode: false
       - name: Every job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          for r in $RESULTS; do [ "$r" = success ] || { echo "a job ended $r: $RESULTS"; exit 1; }; done
-          echo "all passed: $RESULTS"
+          NEEDS: ${{ toJSON(needs) }}
+          SKIPPABLE: macos:native windows:native rust-macos:desktop
+        run: node scripts/ci-changes.mjs verdict

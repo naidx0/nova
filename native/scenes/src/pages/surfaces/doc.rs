@@ -1385,7 +1385,7 @@ fn chart(d: &Value, t: &Theme) -> Div {
 
 #[cfg(test)]
 mod tests {
-    /// Max's review 15 (Nov 24 2026): a shown card is not a report. No bold title (600 names or presses, BRAND 5) and
+    /// A shown card is not a report. No bold title (600 names or presses, BRAND 5) and
     /// every size on BRAND's ramp; a figure is the kit's stat role. Only the page's own title and its heading blocks stay
     /// bold.
     #[test]

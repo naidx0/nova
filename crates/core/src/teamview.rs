@@ -240,7 +240,7 @@ mod tests {
         let (s, ws) = team();
         let link = s.invite_link("/q", "ana", Role::Member, 1).unwrap();
         s.accept_link(&link.code, "dan", "Dan").unwrap();
-        s.share_agent("/q", "dan", &mate("max", "Max", "gemini"))
+        s.share_agent("/q", "dan", &mate("juno", "Juno", "gemini"))
             .unwrap();
         let o = s.workspace_overview(&ws, "ana").unwrap();
         assert_eq!(o.agent_count, 2);

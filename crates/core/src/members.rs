@@ -742,14 +742,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let s = Store::open(dir.join("sequence.db")).unwrap();
-        s.ensure_owner("site", "max", "Max").unwrap();
+        s.ensure_owner("site", "ana", "Ana").unwrap();
         s.conn
             .execute(
-                "INSERT INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES('site','kim','Kim','viewer','max',1)",
+                "INSERT INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES('site','kim','Kim','viewer','ana',1)",
                 [],
             )
             .unwrap();
-        assert_eq!(s.role_in(Some("site"), "max").label(), "Owner");
+        assert_eq!(s.role_in(Some("site"), "ana").label(), "Owner");
         assert_eq!(s.role_in(Some("site"), "kim").label(), "Guest");
         assert_eq!(s.role_in(Some("site"), "priya").label(), "Member");
         assert_eq!(s.role_in(None, "me").label(), "Owner");

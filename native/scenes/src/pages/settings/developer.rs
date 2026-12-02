@@ -101,7 +101,7 @@ pub(super) fn local_models_card(cx: &mut App) -> Div {
     let chip = glyph("cpu", "laptop");
     let mut card = open_section("Local models", None, cx);
     // The fold slot is kept only while a row has models to unfold: an empty one left Scan a wider gap than any other
-    // control on the card's 16 row padding (Nov 27 walk).
+    // control on the card's 16 row padding.
     let folds = LOCAL.iter().any(|(kind, _)| local_state(kind, cx).is_some_and(|l| !l.models.is_empty()));
     for (n, (kind, name)) in LOCAL.into_iter().enumerate() {
         let t = cx.theme().clone();
@@ -147,19 +147,18 @@ pub(super) fn local_models_card(cx: &mut App) -> Div {
     card
 }
 
-/// Agent rows are one line each, 52 tall. Contract change (review 9, Nov 20 2026: "not everything in pill section
-/// cards ... if we do put them there, give them enough spacing", the Plugins list "a little bit clearer"): they were 40
-/// (owner 22:51Z, "can condense"); the newer word wins.
-pub const AGENT_ROW: f32 = 52.0;
-/// An agent's logo, and where its name starts: 16 in from the card, the logo, then 12.
-pub const AGENT_LOGO: f32 = 18.0;
-pub const AGENT_TITLE_X: f32 = 16.0 + AGENT_LOGO + 12.0;
+/// Agent rows are one line each, the kit's list-row height, as every Settings list's rows are.
+pub const AGENT_ROW: f32 = nova_kit::controls::ITEM_H;
+/// An agent's logo at the kit's row icon size, centred in its lead column, and where its name starts: the kit row's.
+pub const AGENT_LOGO: f32 = nova_kit::controls::LEAD_ICON;
+pub const AGENT_LOGO_X: f32 = nova_kit::controls::item::ITEM_PAD + (nova_kit::controls::LEAD - AGENT_LOGO) / 2.0;
+pub const AGENT_TITLE_X: f32 = nova_kit::controls::ITEM_TEXT_X;
 /// Where an agent's version starts: the column every Settings list shares.
 pub const AGENT_VERSION_X: f32 = super::ui::DETAIL_X;
 
 /// Add coding app: any ACP agent of the person's own, by its program and arguments (T3 Code's "Local ACP command").
-/// The agents Sequence knows are already on the list, each one click to install, get, sign in or update (review 8).
-/// It heads the Coding apps section, so it names what it adds by that section's word (walk r6: one thing, one name).
+/// The agents Sequence knows are already on the list, each one click to install, get, sign in or update.
+/// It heads the Coding apps section, so it names what it adds by that section's word (one thing, one name).
 fn add_agent_button() -> Button {
     Button::setting("add-agent", "Add coding app", nova_kit::controls::ButtonKind::Secondary).icon("plus").on_click(go("agents/new"))
 }
@@ -233,7 +232,7 @@ pub fn start_update(kind: String, cx: &mut App) {
     .detach();
 }
 
-/// The update tooltip's words (review 8, T3 Code names the version): the version it moves to, the latest when it is
+/// The update tooltip's words (T3 Code names the version): the version it moves to, the latest when it is
 /// known, else the floor Sequence needs, else "Update to latest".
 /// A version under the floor Sequence supports: the version, then an alert glyph that names the floor on hover.
 fn unsupported(i: usize, version: String, tip: String, cx: &App) -> Div {
@@ -322,7 +321,7 @@ fn not_installed(i: usize, a: &Cli, loading: bool, cx: &mut App) -> gpui::AnyEle
                 .child(Button::setting(ElementId::Name(format!("agent-install-{i}").into()), "Install", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, _, cx| clis::install_and_check(cli.clone(), cx)))
                 .into_any_element()
         }
-        // Review 8 ("one click"): with no installer here, Get it opens the vendor's own install page.
+        // One click: with no installer here, Get it opens the vendor's own install page.
         (None, ..) => match clis::install_page(&a.kind) {
             Some(url) => div()
                 .debug_selector(move || format!("agent-get-{i}"))
@@ -392,7 +391,7 @@ fn real_agents_card(list: Vec<Cli>, latest: &[(String, String)], loading: bool, 
     for (i, a) in list.iter().enumerate() {
         let Some(a) = coding_app(a) else { continue };
         let a = &a;
-        let mut r = row(ElementId::Name(format!("agent-{i}").into()), a.name.clone()).flush().lead(brand(&a.kind, AGENT_LOGO, cx), 16., AGENT_TITLE_X).role(Role::BODY).height(AGENT_ROW);
+        let mut r = row(ElementId::Name(format!("agent-{i}").into()), a.name.clone()).flush().lead(brand(&a.kind, AGENT_LOGO, cx), AGENT_LOGO_X, AGENT_TITLE_X).role(nova_kit::controls::item::ITEM_TITLE).height(AGENT_ROW);
         let line = clis::provider_line(a, latest.iter().find(|(k, _)| *k == a.kind).map(|(_, v)| v.as_str()));
         let signing = super::acp_auth::run_of(&a.kind, cx);
         let failed = match &signing {
@@ -401,7 +400,7 @@ fn real_agents_card(list: Vec<Cli>, latest: &[(String, String)], loading: bool, 
         };
         // One line in the column every Settings list shares (Plugins' "what it does"), cut before the controls: a failed
         // sign-in's words, else the version. A version under the floor keeps its place and gains an alert glyph whose tip
-        // names the floor (review 10: an alert, not a sentence beside the update pill).
+        // names the floor (an alert, not a sentence beside the update pill).
         let version = line.version.as_ref().map(|v| format!("v{v}"));
         match (failed, line.unsupported_tip(), version) {
             (Some(e), _, _) => r = r.detail_at(AGENT_VERSION_X, e),
@@ -432,7 +431,7 @@ fn agents_card(window: &mut Window, cx: &mut App) -> Div {
     real_agents_card(list, &latest, false, window, cx)
 }
 
-/// The sample's Agents list (608; review 8, "adding an agent is one click"): every agent program Sequence knows, in the
+/// The sample's Agents list (608; adding an agent is one click): every agent program Sequence knows, in the
 /// registry's order, drawn by the same card as the person's own. Most are signed in; one waits to sign in, one is
 /// behind its latest, two install in a click and the rest open their install page, so the scene shows each one-click
 /// state. No Hermes: it is not an agent program Sequence runs (it read as a model provider).
@@ -641,12 +640,12 @@ fn rule_preview(cx: &mut App) -> Div {
         .child(body)
 }
 
-/// The tabs of Providers (607-611): Accounts, Model menu, Coding apps and Rules, the kit's view switch (walk r6, gap
-/// 11: one look to switch a view, the track; they were underline tabs). Modes went (Nov 23): its controls saved where
+/// The tabs of Providers (607-611): Accounts, Model menu, Coding apps and Rules, the kit's view switch (one look
+/// to switch a view, the track; they were underline tabs). Modes went (Nov 23): its controls saved where
 /// nothing in the core reads them; it returns as ("Modes", "agents/modes") once the role routing, escalation and spend
-/// cap exist in the core. Walk r6 (610's model list sat under a lit Providers tab, and "Agents" named both the Pilots
-/// and the coding CLIs): the model list is its own tab and the CLIs' tab is "Coding apps". The model list sets which
-/// models the model menu shows, so "Model menu" (the owner: "I feel like it shouldn't be called Models"); the first
+/// cap exist in the core. 610's model list sat under a lit Providers tab, and "Agents" named both the Pilots
+/// and the coding CLIs, so the model list is its own tab and the CLIs' tab is "Coding apps". The model list sets which
+/// models the model menu shows, so "Model menu", not "Models"; the first
 /// tab lists each provider's sign-ins under the page's own title, so "Accounts".
 pub const MODELS_TABS: [(&str, &str); 4] = [("Accounts", "providers"), ("Model menu", "agents/models"), ("Coding apps", "agents"), ("Rules", "agents/rules")];
 
@@ -756,10 +755,10 @@ pub fn versions_page(updating: bool, window: &mut Window, cx: &mut App) -> Div {
     }
 }
 
-/// Add agent (608b; contract change, review 8): any ACP agent of the person's own, by its name, program and arguments,
+/// Add agent (608b; contract change): any ACP agent of the person's own, by its name, program and arguments,
 /// started without a shell (T3 Code's Add provider > Local ACP command). The agents Sequence knows need no adding: they
 /// are on the Agents list, one click each. It was a provider, model and effort picked into a preset row.
-/// Walk r6 (a page titled "Add agent" under the lit Providers row): headed Providers > Add coding app (the button
+/// It was a page titled "Add agent" under the lit Providers row; now headed Providers > Add coding app (the button
 /// that opens it), whose Providers goes back to the Coding apps tab it was opened from.
 pub fn add_agent_page(window: &mut Window, cx: &mut App) -> Div {
     let foot = div().flex().items_center().gap(u(10.)).child(div().debug_selector(|| "agent-new-done".into()).child(Button::secondary("agent-new-done", "Done").large().on_click(go("agents"))));
@@ -780,7 +779,7 @@ mod local_tests {
         }
     }
 
-    /// Nov 27 walk (reason-ref/09-settings: every row's control sits on the card's 16 row padding): with nothing found
+    /// Every row's control sits on the card's 16 row padding (reason-ref/09-settings): with nothing found
     /// to unfold, the empty fold slot left Scan a wider gap than any other control. Each Scan ends 16 from the edge.
     #[gpui::test]
     fn scan_keeps_the_row_padding_when_nothing_unfolds(cx: &mut gpui::TestAppContext) {
