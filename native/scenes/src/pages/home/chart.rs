@@ -127,6 +127,24 @@ pub fn nice_max(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].into_iter().map(|m| m * p).find(|m| *m >= v * (1.0 - 1e-9)).unwrap_or(10.0 * p)
 }
 
+/// The y axis's ticks for a plot whose highest point is `max`, each its value and its word: zero, the middle and the
+/// top ([`nice_max`]). A chart with nothing in it says only its zero (the free plan's axis once read "1, 1, 0"). A tick
+/// whose word reads as another value is left out, as is one that repeats its neighbour's: a count's axis at a top of 1
+/// read "1, 1, 0", the middle 0.5 rounded up.
+pub fn y_axis(max: f64, fmt: fn(f64) -> String) -> Vec<(f64, String)> {
+    let top = nice_max(max);
+    let said = if max <= 0.0 { 1 } else { 3 };
+    let mut out: Vec<(f64, String)> = Vec::new();
+    for v in [0.0, top / 2.0, top].into_iter().take(said) {
+        let word = fmt(v);
+        let rounded = v.fract() != 0.0 && word == fmt(v.round());
+        if !rounded && out.last().is_none_or(|(_, w)| *w != word) {
+            out.push((v, word));
+        }
+    }
+    out
+}
+
 /// The points that carry a word on the x axis: every one up to [`X_LABELS_MAX`], else an even step back from today, so
 /// today is always named.
 #[cfg(test)]
@@ -344,13 +362,12 @@ pub fn plot(c: Chart, cx: &mut App) -> Div {
     let x = move |i: usize| if n < 2 { 0.5 } else { i as f32 / (n - 1) as f32 };
     // The axis reads at the meta size, the smallest on the product's scale (BRAND 5); it drew at an off-scale 11.
     let small = Role::META;
-    let ticks: Vec<String> = [0.0, top / 2.0, top].iter().map(|v| (c.fmt)(*v)).collect();
+    let axis = y_axis(totals.iter().copied().fold(0.0, f64::max), c.fmt);
+    let ticks: Vec<String> = axis.iter().map(|(_, w)| w.clone()).collect();
     let axis_w = gutter(&ticks, small, cx).max(AXIS_W);
     let mut out = div().relative().w_full().h(u(c.height)).debug_selector(move || format!("{id}-chart")).child(div().absolute().debug_selector(move || format!("{id}-sum:{drawn:.2}")));
-    // The y axis: zero, the middle and the top, right-aligned against the plot; no gridlines across it. A chart with
-    // nothing in it says only its zero (the free plan's axis once read "1, 1, 0").
-    let said = if totals.iter().all(|v| *v <= 0.0) { 1 } else { 3 };
-    for (k, (v, word)) in [0.0, top / 2.0, top].into_iter().zip(ticks).enumerate().take(said) {
+    // The y axis, right-aligned against the plot; no gridlines across it.
+    for (k, (v, word)) in axis.into_iter().enumerate() {
         let y = ph * (1.0 - (v / top) as f32);
         out = out.child(
             div()
@@ -535,6 +552,29 @@ mod tests {
         assert_eq!(span_word(buckets(Range::Quarter, date(2026, 11, 29))[12]), "Nov 23 to Nov 29");
         // 402q's 90-day axis ended "Nov 23" on Nov 29: a week is named by its last day.
         assert_eq!(x_word(Range::Quarter, buckets(Range::Quarter, date(2026, 11, 29))[12]), "Nov 29");
+    }
+
+    /// A count's axis says distinct whole numbers, each where it stands: with a highest point of 1 the middle tick
+    /// (0.5) would read 1 again, and with 3 (a top of 5) it would read 3 at 2.5, so it is left out. Money keeps its
+    /// middle, which it writes exactly.
+    #[test]
+    fn a_counts_axis_says_distinct_whole_numbers() {
+        fn count(v: f64) -> String {
+            format!("{}", v.round() as i64)
+        }
+        let words = |max: f64| y_axis(max, count).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+        assert_eq!(words(0.), ["0"], "nothing: only the zero");
+        assert_eq!(words(1.), ["0", "1"]);
+        assert_eq!(words(2.), ["0", "1", "2"]);
+        assert_eq!(words(3.), ["0", "5"]);
+        assert_eq!(words(38.), ["0", "25", "50"]);
+        assert_eq!(words(14_100_000.), ["0", "10000000", "20000000"]);
+        for max in [1., 2., 3., 7., 19., 38., 210., 2_100., 14_100_000.] {
+            let axis = y_axis(max, count);
+            assert!(axis.iter().all(|(v, w)| *w == count(*v) && v.fract() == 0.), "{max}: every tick is a whole number at its place: {axis:?}");
+            assert!(axis.windows(2).all(|p| p[0].1 != p[1].1), "{max}: no word twice: {axis:?}");
+        }
+        assert_eq!(y_axis(1., cents).into_iter().map(|(_, w)| w).collect::<Vec<_>>(), ["$0.00", "$0.50", "$1.00"], "money keeps its middle");
     }
 
     struct Probe(f64, &'static str, usize);

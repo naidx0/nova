@@ -13,12 +13,12 @@ mod browser_controls;
 mod decision_buttons;
 #[path = "details_header.rs"]
 mod details_header;
-#[path = "walk_pilots.rs"]
-mod walk_pilots;
-#[path = "walk_live_focus.rs"]
-mod walk_live_focus;
-#[path = "walk_pilot_look_and_focus.rs"]
-mod walk_pilot_look_and_focus;
+#[path = "pilot_details.rs"]
+mod pilot_details;
+#[path = "live_focus.rs"]
+mod live_focus;
+#[path = "pilot_look_and_focus.rs"]
+mod pilot_look_and_focus;
 #[path = "describe_real.rs"]
 mod describe_real;
 #[path = "dm_panel_lines.rs"]
@@ -121,30 +121,30 @@ mod real_glue;
 mod registry_card;
 #[path = "rest_pose.rs"]
 mod rest_pose;
-#[path = "rev1061_hire_break.rs"]
-mod rev1061_hire_break;
-#[path = "rev1086_memory_stored.rs"]
-mod rev1086_memory_stored;
-#[path = "rev1106_review.rs"]
-mod rev1106_review;
-#[path = "rev1108_cappages.rs"]
-mod rev1108_cappages;
-#[path = "rev1122.rs"]
-mod rev1122;
+#[path = "first_pilot_save.rs"]
+mod first_pilot_save;
+#[path = "memory_stored_rows.rs"]
+mod memory_stored_rows;
+#[path = "settings_rows_kept.rs"]
+mod settings_rows_kept;
+#[path = "pilot_rows_remove.rs"]
+mod pilot_rows_remove;
+#[path = "model_menu_opens_on_ids.rs"]
+mod model_menu_opens_on_ids;
 #[path = "real_backend_parking.rs"]
 mod real_backend_parking;
-#[path = "rev1257_surfaces.rs"]
-mod rev1257_surfaces;
+#[path = "surface_buttons.rs"]
+mod surface_buttons;
 #[path = "one_composer.rs"]
 mod one_composer;
 #[path = "channel_said.rs"]
 mod channel_said;
 #[path = "chat_box.rs"]
 mod chat_box;
-#[path = "rev1258_buttons.rs"]
-mod rev1258_buttons;
-#[path = "rev1266_review.rs"]
-mod rev1266_review;
+#[path = "notes_and_devices_buttons.rs"]
+mod notes_and_devices_buttons;
+#[path = "back_forward.rs"]
+mod back_forward;
 #[path = "route_history.rs"]
 mod route_history;
 #[path = "row_hover.rs"]
@@ -185,8 +185,8 @@ mod smooth_scroll;
 mod surfaces;
 #[path = "two_line_cards.rs"]
 mod two_line_cards;
-#[path = "walk_chat_core.rs"]
-mod walk_chat_core;
+#[path = "chat_core.rs"]
+mod chat_core;
 #[path = "sub_thread_reports.rs"]
 mod sub_thread_reports;
 

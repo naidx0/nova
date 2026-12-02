@@ -142,7 +142,7 @@ fn select(cx: &mut VisualTestContext, view: &Entity<ThreadView>, text: &str, nth
 
 /// 1. DM header: the two "Opus 5.5" rows each store their own id.
 #[gpui::test]
-fn rev1109_dm_header_same_text_rows_store_their_own_id(cx: &mut TestAppContext) {
+fn dm_header_same_text_rows_store_their_own_id(cx: &mut TestAppContext) {
     let api = setup("rev1109-a", cx);
     let cx = window(cx);
     let (_, dm_id, view) = dm_of(cx, &api, None);
@@ -160,7 +160,7 @@ fn rev1109_dm_header_same_text_rows_store_their_own_id(cx: &mut TestAppContext) 
 
 /// 2. Composer chip: Runs on > Codex stores a Codex id; Codex's "Opus 5.5" row stores codex/gpt-twin, never Claude's.
 #[gpui::test]
-fn rev1109_composer_runs_on_then_twin_row_stores_that_agents_id(cx: &mut TestAppContext) {
+fn composer_runs_on_then_twin_row_stores_that_agents_id(cx: &mut TestAppContext) {
     let api = setup("rev1109-b", cx);
     let cx = window(cx);
     let id = api.create_thread("Parser".into(), "claude".into(), None, None, None).unwrap();
@@ -176,7 +176,7 @@ fn rev1109_composer_runs_on_then_twin_row_stores_that_agents_id(cx: &mut TestApp
 
 /// 2b. After that pick, an effort change in the chip's menu keeps codex/gpt-twin (the old text path kept it).
 #[gpui::test]
-fn rev1109_composer_effort_change_after_twin_pick_keeps_the_id(cx: &mut TestAppContext) {
+fn composer_effort_change_after_twin_pick_keeps_the_id(cx: &mut TestAppContext) {
     let api = setup("rev1109-b2", cx);
     let cx = window(cx);
     let id = api.create_thread("Parser".into(), "claude".into(), None, None, None).unwrap();
@@ -194,7 +194,7 @@ fn rev1109_composer_effort_change_after_twin_pick_keeps_the_id(cx: &mut TestAppC
 
 /// 3. Pilot panel: Runs on > Codex then the twin row saves codex/gpt-twin on the Pilot.
 #[gpui::test]
-fn rev1109_pilot_panel_runs_on_then_twin_row(cx: &mut TestAppContext) {
+fn pilot_panel_runs_on_then_twin_row(cx: &mut TestAppContext) {
     let api = setup("rev1109-c", cx);
     let cx = window(cx);
     let (mate, _, view) = dm_of(cx, &api, Some("default"));
@@ -209,7 +209,7 @@ fn rev1109_pilot_panel_runs_on_then_twin_row(cx: &mut TestAppContext) {
 
 /// 4. Pilot panel on `opus`: an effort change keeps `opus` (rev1093's contract, now through the real menu).
 #[gpui::test]
-fn rev1109_pilot_panel_effort_change_keeps_opus(cx: &mut TestAppContext) {
+fn pilot_panel_effort_change_keeps_opus(cx: &mut TestAppContext) {
     let api = setup("rev1109-d", cx);
     let cx = window(cx);
     let (mate, _, view) = dm_of(cx, &api, Some("opus"));
@@ -220,7 +220,7 @@ fn rev1109_pilot_panel_effort_change_keeps_opus(cx: &mut TestAppContext) {
 
 /// 4b. DM composer chip on a Pilot on `opus`: an effort change keeps `opus`.
 #[gpui::test]
-fn rev1109_dm_composer_effort_change_keeps_opus(cx: &mut TestAppContext) {
+fn dm_composer_effort_change_keeps_opus(cx: &mut TestAppContext) {
     let api = setup("rev1109-d2", cx);
     let cx = window(cx);
     let (mate, _, view) = dm_of(cx, &api, Some("opus"));
@@ -231,7 +231,7 @@ fn rev1109_dm_composer_effort_change_keeps_opus(cx: &mut TestAppContext) {
 
 /// 5. No ids (old callers): the text path exactly as before.
 #[gpui::test]
-fn rev1109_missing_ids_fall_back_to_text(cx: &mut TestAppContext) {
+fn missing_ids_fall_back_to_text(cx: &mut TestAppContext) {
     let api = setup("rev1109-e", cx);
     let cx = window(cx);
     let (mate, _, view) = dm_of(cx, &api, Some("opus"));
@@ -248,7 +248,7 @@ fn rev1109_missing_ids_fall_back_to_text(cx: &mut TestAppContext) {
 
 /// 6. "Save as this Pilot's model" after picking the second Opus row saves `opus`.
 #[gpui::test]
-fn rev1109_save_after_second_opus_row_saves_opus(cx: &mut TestAppContext) {
+fn save_after_second_opus_row_saves_opus(cx: &mut TestAppContext) {
     let api = setup("rev1109-f", cx);
     let cx = window(cx);
     let (mate, _, view) = dm_of(cx, &api, Some("sonnet"));

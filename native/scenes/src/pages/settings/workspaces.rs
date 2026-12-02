@@ -950,8 +950,8 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
 
 /// The reviewer's cases for PR 1067 (kept beside the other tests; they reach the page's private parts).
 #[cfg(test)]
-#[path = "../../../tests/rev1067/ws_review.rs"]
-mod rev1067;
+#[path = "../../../tests/workspaces_page/edit_cases.rs"]
+mod edit_cases;
 
 #[cfg(test)]
 mod tests {

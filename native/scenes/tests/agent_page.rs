@@ -452,7 +452,7 @@ fn an_acp_agent_signs_in_from_its_own_pill_waits_and_names_a_failure(cx: &mut Te
 
 /// 1098: on a test back end no Install can run a real installer: the boot names the fake every Install runs in place
 /// of the offer's own program (a program that is not there, so `install` fails closed), set in this process only. The
-/// offers stay the real commands the pills name; that they run the fake is locked in rev1112_boot.rs, on a PATH of
+/// offers stay the real commands the pills name; that they run the fake is locked in install_fake_path_boot.rs, on a PATH of
 /// fakes (never here, where PATH is this computer's).
 #[gpui::test]
 fn every_install_pill_on_a_test_back_end_runs_the_fake(cx: &mut TestAppContext) {
@@ -488,7 +488,7 @@ fn every_install_pill_on_a_test_back_end_runs_the_fake(cx: &mut TestAppContext) 
     }
 }
 
-/// Moved from rev1095.rs (1098: the one test there that boots a back end, which makes every Install in its process run
+/// Moved from install_offers.rs (1098: the one test there that boots a back end, which makes every Install in its process run
 /// the fake). The real flow on a throwaway back end with the repo's fake CLIs: a failed install says so, and the list is
 /// checked again when it ends (one more finished check), with no further checks after that (no loop).
 #[gpui::test]

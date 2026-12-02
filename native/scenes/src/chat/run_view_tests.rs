@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::data::{self, Item, Span, Who};
-use super::view::ThreadView;
+use super::view::{ThreadView, TurnGo};
+use nova_kit::icons::Mark;
+use nova_kit::MarkState;
 
 pub(super) fn boot(tag: &str, cx: &mut TestAppContext) -> Arc<nova_data::Api> {
     cx.update(|cx| {
@@ -97,50 +99,42 @@ fn live_work(items: &[Item]) -> Option<(u32, usize)> {
 }
 
 /// "Working for 10s" stood still for seconds at a time: a live run's time was set only when one of its events came, so
-/// it waited through every long step. A slow run (an event every 1.5 s) now shows each second as it turns and each
-/// step as it comes, with no input to the window.
+/// it waited through every long step. A run now shows each second as it turns and each step as it comes, with no input
+/// to the window. Its time and the timer that wakes it read one clock, the executor's, so a busy machine cannot drop a
+/// second: this test moves that clock and no wall time has to pass.
 #[gpui::test]
 fn a_live_runs_time_moves_each_second_between_its_events(cx: &mut TestAppContext) {
-    std::env::set_var("FAKE_NARRATE_MS", "1500");
     let api = boot("run-view-clock", cx);
-    let t: Teammate = nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "atlas", "name": "Atlas", "agent": "claude" })).unwrap();
-    api.store.lock().unwrap().put_teammate(&t).unwrap();
     let folder = nova_data::testing::TestDir::new("run-view-clock");
     let id = api.create_thread("Model factory".into(), "claude".into(), None, Some(folder.path().to_string_lossy().into_owned()), None).unwrap();
     let key = crate::real::thread_key(id);
     let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
     cx.run_until_parked();
-    let atlas = cx.update(|_, cx| super::add::candidates(&[], cx)).into_iter().flat_map(|(_, l)| l).find(|c| c.member.name == "Atlas").expect("Atlas is offered");
-    view.update(cx, |v, cx| v.add_member(atlas, cx));
-    let composer = view.read_with(cx, |v, _| v.composer.clone());
-    composer.update(cx, |c, cx| {
-        c.set_text("@Atlas NARRATE research the model factory", cx);
-        c.send(cx);
+    let step = |id: &str, label: &str| nova_data::serde_json::json!({ "type": "step", "kind": "tool", "label": label, "target": "", "status": "running", "id": id });
+    view.update(cx, |v, cx| {
+        let mut b = super::real::Builder::new(false, Mark::Scout);
+        b.live = true;
+        v.live = Some(b);
+        let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+        v.turn_move(TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
+        v.demo_event(step("t1", "Read the notes"), cx);
     });
-    // The test's clock moves with the real one, 50 ms at a time: the run is a real process, and nothing touches the
-    // window. Each change of the row is kept.
+    // 10.5 s of the executor's clock, 50 ms at a time; a second step comes at 3 s. Each change of the row is kept.
     let mut seen: Vec<(u32, usize)> = Vec::new();
-    for _ in 0..1200 {
+    for tick in 1..=210 {
         cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
-        let (idle, now) = view.read_with(cx, |v, _| (v.turn.is_idle(), live_work(&v.model.items)));
-        if idle {
-            break;
+        if tick == 60 {
+            view.update(cx, |v, cx| v.demo_event(step("t2", "Searched the web"), cx));
         }
-        if let Some(now) = now.filter(|now| seen.last() != Some(now)) {
+        if let Some(now) = view.read_with(cx, |v, _| live_work(&v.model.items)).filter(|now| seen.last() != Some(now)) {
             seen.push(now);
         }
-        std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(view.read_with(cx, |v, _| v.turn.is_idle()), "the run ended: {seen:?}");
     let mut secs: Vec<u32> = seen.iter().map(|(s, _)| *s).collect();
     secs.dedup();
-    let last = *secs.last().expect("the row showed the run's time");
-    assert!(last >= 6, "control: the run took seconds: {seen:?}");
-    // Set by its events alone, the row showed 0s, 3s, 4s, 6s, 7s, 9s. A busy machine may still miss a second or two.
-    assert!(secs.windows(2).all(|w| w[1] <= w[0] + 2), "the row never waited for an event to move on: {secs:?}");
-    assert!(secs.len() as u32 * 10 >= (last + 1) * 8, "it showed the seconds as they turned: {secs:?}");
+    assert_eq!(secs, (0..=10).collect::<Vec<u32>>(), "it showed each second as it turned: {seen:?}");
     let mut steps: Vec<usize> = seen.iter().map(|(_, n)| *n).collect();
     steps.dedup();
-    assert!(steps.len() >= 3 && steps.windows(2).all(|w| w[1] > w[0]), "its steps came one by one while it ran: {seen:?}");
+    assert_eq!(steps, [1, 2], "its steps came one by one while it ran: {seen:?}");
 }

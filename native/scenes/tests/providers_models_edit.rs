@@ -29,7 +29,7 @@ fn open(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(nova_kit::theme::init);
     let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("providers/claude/models".into()), Chrome::Mac));
     // The page with its add form open is longer than the 1080 test window (BRAND 5's line boxes, Nov 23 2026); a
-    // person scrolls, the test opens a taller window, as rev1108_cappages does.
+    // person scrolls, the test opens a taller window, as pilot_rows_remove does.
     vcx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1600.)));
     frames(vcx);
     vcx

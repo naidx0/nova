@@ -1,5 +1,5 @@
-// Run: node --test tools/walk/poke.test.mjs
-// tools/walk/poke.m posts presses, scrolls and keys to one pid's own window. A plain
+// Run: node --test tools/poke/poke.test.mjs
+// tools/poke/poke.m posts presses, scrolls and keys to one pid's own window. A plain
 // posted press lands at the window's corner and is dropped. The self-test opens a window of its own off screen, sends the old
 // plain press (negative control: must reach nothing) and poke's press, release, scroll and key (positive control: must arrive at
 // the point sent). macOS only; it never moves the pointer or touches another app.
