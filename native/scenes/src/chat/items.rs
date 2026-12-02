@@ -1537,6 +1537,14 @@ pub fn open_link(
     cx: &mut App,
 ) {
     let Some(view) = view.upgrade() else { return };
+    let meant = match link {
+        Link::Chip(key) => run_file(key, &view, cx),
+        _ => None,
+    };
+    let link = match (&meant, link) {
+        (Some(k), Link::Chip(_)) => Link::Chip(k),
+        _ => link,
+    };
     if let Link::Chip(key) = link {
         // Every conversation keeps itself: a Page opens in its own side pane (pages-share-plan slice 3:
         // a DM, a channel and a chat alike). A coding thread opens its folder's pages in its Preview.
@@ -1552,6 +1560,30 @@ pub fn open_link(
     if let Some(route) = link_route(link, &view.read(cx).model, sample) {
         crate::pages::surfaces::go(route, window, cx);
     }
+}
+
+/// The folder thread `id` works in: its worktree's, else its project's.
+fn thread_folder(api: &nova_data::Api, id: i64) -> Option<std::path::PathBuf> {
+    let thread = api.store.lock().ok().and_then(|s| s.thread(id).ok().flatten())?;
+    thread.worktree.map(|w| w.path).filter(|p| !p.is_empty()).or(thread.project).filter(|p| !p.is_empty()).map(std::path::PathBuf::from)
+}
+
+/// Chip `key` (`file/<name>`) at the file the thread's runs meant, when its folder does not hold that name: a file of
+/// that name a run read or wrote, or that name beside one (Pointcast 2026-12-02 13: `model-factory.md` read against
+/// Agent Work, the run's work in another project). `None` keeps the key as it is.
+fn run_file(key: &str, view: &Entity<ThreadView>, cx: &App) -> Option<String> {
+    let rel = key.strip_prefix("file/")?;
+    let id = view.read(cx).model.real.as_ref().and_then(|r| r.thread_id)?;
+    let api = nova_data::api(cx)?;
+    let folder = thread_folder(&api, id);
+    let touched = {
+        let s = api.store.lock().ok()?;
+        let mut t = super::products::touched_paths(&s.messages(id, 0, 5000).ok()?);
+        t.extend(s.artifacts(id).ok().unwrap_or_default().into_iter().map(|a| a.path).filter(|p| !p.is_empty()));
+        t
+    };
+    let found = super::products::resolve(rel, folder.as_deref(), &touched)?;
+    Some(format!("file/{}", nova_data::seq_clis::strip_verbatim(&found).to_string_lossy().replace('\\', "/")))
 }
 
 /// A page on disk in thread `thread`'s Preview: stored as its newest page, then shown; the system browser off the
@@ -1608,25 +1640,17 @@ fn open_product(key: &str, model: &ThreadModel, view: &Entity<ThreadView>, windo
     let Some(id) = model.real.as_ref().and_then(|r| r.thread_id) else {
         return false;
     };
-    let thread = api
-        .store
-        .lock()
-        .ok()
-        .and_then(|s| s.thread(id).ok().flatten());
-    let folder = thread
-        .and_then(|t| {
-            t.worktree
-                .map(|w| w.path)
-                .filter(|p| !p.is_empty())
-                .or(t.project)
-        })
-        .filter(|p| !p.is_empty())
-        .map(std::path::PathBuf::from);
-    let open_file = |path: std::path::PathBuf, cx: &mut App| {
-        if path.exists() {
-            cx.open_with_system(&path);
-        } else {
+    let folder = thread_folder(&api, id);
+    // A file opens in the thread's own pane whenever the pane can show it (Pointcast 2026-12-02: links opened in
+    // Notepad and Notion); only what it cannot show (a spreadsheet, a Word file) goes to the system app.
+    let open_file = |path: std::path::PathBuf, window: &mut Window, cx: &mut App| {
+        if !path.exists() {
             nova_kit::overlays::toast(missing_file(&path), cx);
+        } else if super::products::shows_in_pane(&path) {
+            let whole = nova_data::seq_clis::strip_verbatim(&path).to_string_lossy().replace('\\', "/");
+            go(real_route(id, &Open::File(whole.into())), window, cx);
+        } else {
+            cx.open_with_system(&path);
         }
     };
     match target(key, folder.as_deref()) {
@@ -1637,7 +1661,7 @@ fn open_product(key: &str, model: &ThreadModel, view: &Entity<ThreadView>, windo
         ),
         // A page outside the folder opens beside the chat too, never in the outside browser (P7).
         Target::System(_) if super::page_panel::open(view, key, cx) => {}
-        Target::System(path) => open_file(path, cx),
+        Target::System(path) => open_file(path, window, cx),
         Target::Page(path) => show_page(&path.to_string_lossy(), Some(id), window, cx),
         Target::Artifact(k) => {
             let a = api
@@ -1654,7 +1678,7 @@ fn open_product(key: &str, model: &ThreadModel, view: &Entity<ThreadView>, windo
                 ),
                 Some(a) => {
                     match write_out(id, &a.key, artifact_ext(&a.kind, &a.language), &a.content) {
-                        Ok(path) => open_file(path, cx),
+                        Ok(path) => open_file(path, window, cx),
                         Err(e) => crate::pages::home::backend::fail(e.to_string(), cx),
                     }
                 }

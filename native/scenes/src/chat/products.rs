@@ -252,21 +252,55 @@ pub fn target(key: &str, folder: Option<&Path>) -> Target {
     match inside {
         Some(_) if folder.is_some() && matches!(kind_of(path), Some((_, "Page"))) => Target::Page(abs),
         Some(rel) if pane_shows(&rel) => Target::Pane(format!("file/{rel}")),
+        // A file named by its whole path outside the folder opens in the pane too, by that path; a page outside stays
+        // `System` for the caller to show beside the chat.
+        None if p.is_absolute() && pane_shows(path) && !matches!(kind_of(path), Some((_, "Page"))) => {
+            Target::Pane(format!("file/{}", nova_data::seq_clis::strip_verbatim(p).to_string_lossy().replace('\\', "/")))
+        }
         _ => Target::System(abs),
     }
+}
+
+/// Whether the pane shows the file at `path` (every kind but office files and drawings).
+pub fn shows_in_pane(path: &Path) -> bool {
+    pane_shows(&path.to_string_lossy())
 }
 
 /// The file a bare or relative name `rel` stands for on a thread working in `folder`, whose runs touched `touched`
 /// (whole paths, oldest first). `None` keeps the name as it is.
 pub fn resolve(rel: &str, folder: Option<&Path>, touched: &[String]) -> Option<PathBuf> {
-    let _ = (rel, folder, touched);
-    None
+    let r = Path::new(rel);
+    if rel.is_empty() || r.is_absolute() || r.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    if folder.is_some_and(|f| f.join(r).exists()) {
+        return None;
+    }
+    let whole: Vec<&Path> = touched.iter().rev().map(Path::new).filter(|p| p.is_absolute()).collect();
+    // A file of that name the run read or wrote, newest first; else that name beside (or under a folder above) one.
+    whole.iter().find(|p| p.ends_with(r) && p.is_file()).map(|p| p.to_path_buf()).or_else(|| {
+        whole.iter().find_map(|p| p.ancestors().skip(1).filter(|d| d.parent().is_some()).map(|d| d.join(r)).find(|c| c.is_file()))
+    })
 }
 
-/// The paths a thread's runs read and wrote, oldest first, from its stored rows.
+/// The paths a thread's runs read and wrote, oldest first, from its stored rows: each read or edit step's target and
+/// each artifact's path.
 pub fn touched_paths(rows: &[nova_data::sequence_core::store::Message]) -> Vec<String> {
-    let _ = rows;
-    Vec::new()
+    use nova_data::serde_json::Value;
+    let mut out = Vec::new();
+    for m in rows.iter().filter(|m| matches!(m.kind.as_str(), "step" | "artifact")) {
+        let Ok(v) = crate::json_from_str::<Value>(&m.body) else { continue };
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
+        let path = match s("type") {
+            "step" if matches!(s("kind"), "read" | "edit") => s("target"),
+            "artifact" => s("path"),
+            _ => "",
+        };
+        if !path.is_empty() {
+            out.push(path.to_string());
+        }
+    }
+    out
 }
 
 /// The extension a published artifact of `kind` is written out with.

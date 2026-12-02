@@ -58,7 +58,10 @@ impl DiskWorkspace {
     }
 
     fn resolve(&self, rel: &str) -> Option<PathBuf> {
-        // Paths come from our own listings, but never leave the root.
+        // A file a run named by its whole path is read where it is; a relative name never leaves the root.
+        if let Some(p) = whole(rel) {
+            return Some(p);
+        }
         if rel.split('/').any(|seg| seg == "..") || Path::new(rel).is_absolute() {
             return None;
         }
@@ -100,17 +103,26 @@ impl Workspace for NoFolder {
         SharedString::default()
     }
 
-    fn read(&self, _: &str) -> std::io::Result<Vec<u8>> {
-        Err(std::io::ErrorKind::NotFound.into())
+    fn read(&self, rel: &str) -> std::io::Result<Vec<u8>> {
+        match whole(rel) {
+            Some(p) => cached(&p, || std::fs::read(&p).map_err(|e| e.to_string())).map_err(std::io::Error::other),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        }
     }
 
     fn list(&self, _: &str) -> Vec<Entry> {
         Vec::new()
     }
 
-    fn abs(&self, _: &str) -> Option<PathBuf> {
-        None
+    fn abs(&self, rel: &str) -> Option<PathBuf> {
+        whole(rel).filter(|p| p.exists())
     }
+}
+
+/// `rel` when it is a whole path (a file a run named outside its folder): read where it is. Never a folder listing.
+fn whole(rel: &str) -> Option<PathBuf> {
+    let p = Path::new(rel);
+    (p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir)).then(|| p.to_path_buf())
 }
 
 /// A per-thread cache of file reads and listings that lives one second.
