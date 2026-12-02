@@ -25,7 +25,7 @@ fn median(v: &mut [f64]) -> f64 {
     v[v.len() / 2]
 }
 
-fn report(what: &str, route: &str, frames: &mut Vec<f64>, renders: usize) {
+fn report(what: &str, route: &str, frames: &mut [f64], renders: usize) {
     let worst = frames.iter().cloned().fold(0.0, f64::max);
     let total: f64 = frames.iter().sum();
     let n = frames.len();

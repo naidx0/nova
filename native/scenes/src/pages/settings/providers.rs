@@ -1063,12 +1063,6 @@ fn connecting(kind: &str, cx: &App) -> Option<Connect> {
     cx.try_global::<Connecting>().and_then(|c| c.0.get(kind).cloned())
 }
 
-/// A Connect step staged for a test of another page that follows it.
-#[cfg(test)]
-pub(crate) fn stage_connecting(kind: &str, c: Connect, cx: &mut App) {
-    set_connecting(kind, c, cx);
-}
-
 fn set_connecting(kind: &str, c: Connect, cx: &mut App) {
     cx.default_global::<Connecting>().0.insert(kind.to_string(), c);
     cx.refresh_windows();
@@ -2061,7 +2055,7 @@ enum AddPick {
 /// The add wizard's check of the one CLI the person picked. No row or timer touches another provider.
 enum PickProbe {
     Checking,
-    Row(seq_providers::status::ProviderStatus),
+    Row(Box<seq_providers::status::ProviderStatus>),
 }
 
 #[derive(Default)]
@@ -2095,7 +2089,7 @@ fn probe_pick(kind: &str, cx: &mut App, again: bool) {
         cx.update(|cx| {
             cx.default_global::<PickChecks>()
                 .0
-                .insert(kind1, PickProbe::Row(row));
+                .insert(kind1, PickProbe::Row(Box::new(row)));
             cx.refresh_windows();
         });
     })
@@ -2104,7 +2098,7 @@ fn probe_pick(kind: &str, cx: &mut App, again: bool) {
 
 fn probe_row<'a>(kind: &str, cx: &'a App) -> Option<&'a seq_providers::status::ProviderStatus> {
     match cx.try_global::<PickChecks>().and_then(|p| p.0.get(kind)) {
-        Some(PickProbe::Row(row)) => Some(row),
+        Some(PickProbe::Row(row)) => Some(row.as_ref()),
         _ => None,
     }
 }

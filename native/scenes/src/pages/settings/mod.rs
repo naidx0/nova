@@ -999,7 +999,7 @@ mod tests {
             }
         }
         assert_eq!(tops[2] - tops[1], NAV_ROW, "rows 30 apart");
-        assert!(NAV_ROW >= 30.0 && NAV_W >= 240.0, "bigger rows, a wider rail");
+        const { assert!(NAV_ROW >= 30.0 && NAV_W >= 240.0, "bigger rows, a wider rail") };
         // Contract change (Reason 06): Settings opens on Overview, the first row, its group drawn with no label as Reason's top group; the next group's label is measured.
         assert!(cx.debug_bounds("settings-group-0").is_none(), "the first group has no label");
         let group = b(cx, "settings-group-1");
@@ -1650,7 +1650,7 @@ mod tests {
                     && (q.bounds.size.height.0 - f32::from(b.size.height) * scale).abs() <= 1.0
                     && q.border_widths.left.0 > 0.
             };
-            let quad = quads.iter().filter(at_card).next_back().expect("the card's quad");
+            let quad = quads.iter().rfind(at_card).expect("the card's quad");
             let ring = quad.border_widths.left.0 / scale;
             assert_eq!(ring, 1.0, "theme-card-{i}: a thin ring, picked or not");
             let (ink, sky) = vcx.update(|_, cx| (cx.theme().text1, cx.theme().primary));

@@ -252,8 +252,7 @@ pub fn pieces(rim: &Rim, presence: f32, seed: u32, sweep: f32, cage: f32, unit: 
     let dir = if sweep < 0.0 { -1.0 } else { 1.0 };
     let since = sweep.abs() / mix(SWEEP_RATE, if more { 1.0 } else { 0.0 });
     let mut out = Vec::new();
-    for i in 0..if more { HOOPS } else { 1 } {
-        let roll = rolls[i];
+    for (i, &roll) in rolls.iter().enumerate().take(if more { HOOPS } else { 1 }) {
         let tilt = HOOP_TILT + (noise(seed, 460 + i as u32) - 0.5) * HOOP_TILT_JITTER;
         let ring = if more { cage_ring } else { rim.at(roll) + margin };
         let lanes = if i > 0 || more { LANES } else { mix(WORK_LANES, noise(seed, 47)).round() as usize };
@@ -476,7 +475,7 @@ pub fn palette(ink: u32, seed: u32) -> Vec<Vec<u32>> {
         .iter()
         .flat_map(|pick| {
             let mut band: Vec<&(i32, Vec<u32>)> = pick.iter().map(|&n| &shades[n]).collect();
-            band.sort_by(|x, y| y.0.cmp(&x.0));
+            band.sort_by_key(|x| std::cmp::Reverse(x.0));
             band.into_iter().map(|(_, run)| run.clone()).collect::<Vec<_>>()
         })
         .collect()

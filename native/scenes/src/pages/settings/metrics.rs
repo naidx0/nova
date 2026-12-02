@@ -58,6 +58,7 @@ pub fn completion(r: &MetricsRow) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn line(id: &str, label: &str, spend_usd: f64, runs: i64, completed: i64, failed: i64, held: i64, refusals: i64) -> MetricsRow {
     MetricsRow { id: id.into(), label: label.into(), spend_micro_usd: (spend_usd * 1_000_000.0) as i64, tokens: 0, runs, completed, failed, approvals_held: held, refusals }
 }

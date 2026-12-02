@@ -29,7 +29,7 @@ fn open(cx: &mut TestAppContext, route: Route) -> &mut VisualTestContext {
     cx
 }
 
-fn b<'a>(cx: &mut VisualTestContext, s: &'static str) -> gpui::Bounds<gpui::Pixels> {
+fn b(cx: &mut VisualTestContext, s: &'static str) -> gpui::Bounds<gpui::Pixels> {
     cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
 }
 

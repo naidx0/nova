@@ -1863,6 +1863,7 @@ impl PeerView {
 impl PeerView {
     /// A shared file, the receive affordance: the kit's attachment card (its kind's glyph, its name, its kind and size,
     /// "Fetching" while its blob crosses the wire; an image once fetched shows as its thumbnail); a press opens it.
+    #[allow(clippy::too_many_arguments)]
     fn file_chip(&self, i: usize, name: &str, size: i64, hash: &str, grid: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (glyph, word) = super::products::kind_of(name).unwrap_or(("file", "File"));
         let meta = if self.fetching.contains(hash) { "Fetching".into() } else { nova_kit::controls::attachment::meta(word, u64::try_from(size).ok()) };

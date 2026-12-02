@@ -211,7 +211,7 @@ fn the_box_is_46_with_round_buttons_of_32(cx: &mut TestAppContext) {
     use nova_kit::controls::composer::ONE_LINE_H;
     assert!((f32::from(boxed.size.height) - ONE_LINE_H).abs() < 0.5 && PILL_H == 46.0, "two layers, {ONE_LINE_H} high: {boxed:?}");
     assert!((0.65..0.8).contains(&FILL_ALPHA), "translucent, content shows faintly behind it: {FILL_ALPHA}");
-    assert!(SEND_D == 32.0, "round buttons of 32");
+    const { assert!(SEND_D == 32.0, "round buttons of 32") };
     // As Grok's box: centred, slick, wide, send button, all the icons centred. The + and send are
     // round buttons of one size on one line, the + as far in from the left as send from the right. Contract change:
     // that line is the row under the words, EDGE up from the box's foot (was the pill's centre line).

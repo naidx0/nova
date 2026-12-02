@@ -1425,6 +1425,7 @@ pub fn send_ink(t: &crate::Theme, empty: bool, h: f32) -> (Hsla, Hsla) {
 }
 
 /// [`icon_button`] with its glyph moved `dy` down (a glyph whose ink sits off its box's centre).
+#[allow(clippy::too_many_arguments)]
 fn icon_button_at(id: String, glyph: &'static str, color: Hsla, dy: f32, ring: bool, f: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let hs = hover_state(gpui::ElementId::Name(id.clone().into()), window, cx);

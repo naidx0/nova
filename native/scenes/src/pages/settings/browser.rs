@@ -308,7 +308,7 @@ fn attach(api: Option<std::sync::Arc<nova_data::Api>>, now: Now, window: &mut Wi
     cx.set_global(Attaching { busy: true, line: Some(waiting(&y)) });
     window.refresh();
     let (on, listens) = nova_data::async_channel::bounded::<()>(1);
-    let job = nova_data::seq_shell::rt::spawn(async move { api.browser_use("yours".to_string(), move || drop(on.try_send(()))).await });
+    let job = nova_data::seq_shell::rt::spawn(async move { api.browser_use("yours".to_string(), move || { let _ = on.try_send(()); }).await });
     let allow = waiting(&Yours { listening: true, ..y });
     cx.spawn(async move |cx| {
         if listens.recv().await.is_ok() {

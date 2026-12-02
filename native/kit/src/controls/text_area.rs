@@ -1169,6 +1169,7 @@ fn runs(len: usize, marked: Option<&Range<usize>>, inked: (&[Range<usize>], Hsla
 }
 
 /// Shapes `text` (or the placeholder when empty) in `color`, underlining the IME marked range.
+#[allow(clippy::too_many_arguments)]
 fn shape(
     text: &str,
     marked: Option<&Range<usize>>,

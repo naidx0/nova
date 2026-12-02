@@ -815,7 +815,7 @@ mod tests {
             assert_eq!(disc_ink(STATUS_REACTIONS[0].1, &t), t.text1, "control: Seen's disc is the first ink");
         }
         assert_eq!((PILL_COUNT.size, PILL_COUNT.weight), (13., gpui::FontWeight::MEDIUM), "the count is the kit's control words");
-        assert!(PILL_EMOJI >= 15., "the emoji keeps its size");
+        const { assert!(PILL_EMOJI >= 15., "the emoji keeps its size") };
         assert_eq!(PILL_PAD, 0., "the emoji starts on the message's edge, no inset frame");
     }
 

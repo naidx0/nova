@@ -401,6 +401,7 @@ pub fn grid(tiles: Vec<Stateful<Div>>) -> Div {
 
 /// The add dialog: the kit's one pop-up shell (`controls::dialog`: surface, head with its line and x) round the
 /// stepper, the step's body, then the foot. `id` names it; `close` names its x.
+#[allow(clippy::too_many_arguments)]
 pub fn dialog(id: &'static str, title: impl Into<SharedString>, sub: Option<SharedString>, close: &'static str, stepper: Div, body: impl IntoElement, foot: Div, cx: &App) -> Div {
     let t = cx.theme();
     let body_in = BODY_IN.with(|b| b.replace(1.0));

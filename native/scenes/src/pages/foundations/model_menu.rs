@@ -1634,6 +1634,7 @@ pub fn open(anchor: Rect, placement: Placement, current: &str, on_pick: OnPick, 
 }
 
 /// [`open`] with the owner's extra rows.
+#[allow(clippy::too_many_arguments)]
 pub fn open_with(anchor: Rect, placement: Placement, current: &str, on_pick: OnPick, hooks: Hooks, restore: Option<gpui::FocusHandle>, window: &mut Window, cx: &mut App) {
     fresh_models();
     let pick = shared_picker(cx);

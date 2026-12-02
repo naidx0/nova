@@ -2683,6 +2683,7 @@ pub const DM_PROMPTS: [&str; 4] = [
 
 /// An empty direct thread with a Pilot: its face, "Message <name>" and four prompt pills; a pill sends its prompt. No
 /// line explains the thread (DECISIONS, Minimal text: "People aren't stupid. They can interpret things").
+#[allow(clippy::too_many_arguments)]
 fn dm_hero(
     model: &ThreadModel,
     m: Mark,
@@ -5400,7 +5401,7 @@ and pages"));
         assert!((f32::from(words.size.width) - want).abs() < 1.0, "at the steps' 14: {words:?} vs {want}");
         // Contract change: Reason's body is 14 too, so the ramp is by colour; the steps keep the
         // working line's size and never read bigger than the message.
-        assert!(items::STEP_WORDS.size == items::WORK_ROLE.size && items::WORK_ROLE.size <= nova_kit::typeface::Role::MESSAGE.size, "one ramp: the steps on the working line's size, never over the message");
+        const { assert!(items::STEP_WORDS.size == items::WORK_ROLE.size && items::WORK_ROLE.size <= nova_kit::typeface::Role::MESSAGE.size, "one ramp: the steps on the working line's size, never over the message") };
         assert_eq!(real::glyph("think"), "lightbulb");
         assert_eq!(
             real::glyph("search"),
@@ -8497,11 +8498,11 @@ name: old
     #[gpui::test]
     fn the_working_label_shimmers_visibly_and_is_one_role_smaller(cx: &mut TestAppContext) {
         init(cx);
-        assert!(
+        const { assert!(
             items::WORK_ROLE.size < nova_kit::typeface::Role::MESSAGE.size
                 || nova_kit::typeface::Role::MESSAGE.size == 14.0,
             "under the message text"
-        );
+        ) };
         let src = include_str!("items.rs");
         // A stage change streams in with a shimmer, not a snap: the line is drawn by
         // `staged_line`, whose shimmer can sweep a new stage word in; it still runs from third text.

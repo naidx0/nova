@@ -540,7 +540,7 @@ fn agent_rows_have_room_and_the_version_sits_in_the_shared_column(cx: &mut TestA
     let mut vcx = vcx.clone();
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(AGENT_ROW >= 52. && AGENT_LOGO >= 18., "rows {AGENT_ROW}, logo {AGENT_LOGO}");
+    const { assert!(AGENT_ROW >= 52. && AGENT_LOGO >= 18., "rows of at least 52 and a logo of at least 18") };
     let b = |vcx: &mut gpui::VisualTestContext, s: &str| vcx.debug_bounds(Box::leak(s.to_string().into_boxed_str())).unwrap_or_else(|| panic!("{s} is drawn"));
     let row = b(&mut vcx, "agent-0");
     assert!((row.size.height - gpui::px(AGENT_ROW)).abs() <= gpui::px(1.), "a row is {:?}", row.size.height);

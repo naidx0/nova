@@ -187,7 +187,7 @@ pub const PANE_SHARE_KEY: &str = "settings.pane_share";
 /// The pane's width when it first opens on a page `page_w` wide: [`PANE_SHARE`] of it, at least [`PANE_MIN`], at most
 /// [`PANE_REST`] and never past half the page.
 pub fn pane_rest(page_w: f32) -> f32 {
-    (PANE_SHARE * page_w).max(PANE_MIN).min(PANE_REST).min(0.5 * page_w)
+    (PANE_SHARE * page_w).clamp(PANE_MIN, PANE_REST).min(0.5 * page_w)
 }
 
 /// Drags the pane out to where it first opened before Nov 30 (the chat at [`CHAT_W`], or the pane at [`PANE_REST`] on a

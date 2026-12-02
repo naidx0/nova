@@ -968,7 +968,8 @@ mod tests {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
         });
-        let rooms: [(&str, fn() -> nova_shell::Route, &'static str); 2] = [
+        type Room = (&'static str, fn() -> nova_shell::Route, &'static str);
+        let rooms: [Room; 2] = [
             ("channel", || { super::super::stage(super::super::Moment::Thread102); nova_shell::Route::Channel("site-launch".into()) }, "channel-title"),
             ("group", || { crate::fixtures::stage_group_chats(); nova_shell::Route::Dm("group-team".into()) }, "group-title"),
         ];

@@ -123,6 +123,7 @@ pub fn tab_glyph(text: &str) -> Option<&'static str> {
 
 /// COMPONENTS E "Pane tabs": 30 tall, label 13, padding 8.5, radius 6; selected fill and text-1,
 /// others text-3; the count 13 text-3 after the label.
+#[allow(clippy::too_many_arguments)]
 pub fn pane_tab(
     id: impl Into<ElementId>,
     text: &str,

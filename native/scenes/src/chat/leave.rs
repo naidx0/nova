@@ -219,8 +219,11 @@ mod tests {
     use nova_kit::controls::ComposerEvent;
     use nova_kit::icons::Mark;
 
-    /// Each Pilot line: its plain words, and its card (title, what it says, pills) when it has one.
-    fn questions(api: &Api, thread: i64) -> Vec<(String, Option<(String, String, Vec<String>)>)> {
+    /// A Pilot line's card: its title, what it says, its pills.
+    type PilotCard = (String, String, Vec<String>);
+
+    /// Each Pilot line: its plain words, and its card when it has one.
+    fn questions(api: &Api, thread: i64) -> Vec<(String, Option<PilotCard>)> {
         super::super::real::items_of(api, thread, false, Mark::Shipper)
             .into_iter()
             .filter_map(|i| match i {

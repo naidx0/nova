@@ -63,7 +63,7 @@ fn a_pilots_face_clears_its_name(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_pilots_name_in_its_top_bar_is_the_screen_title(cx: &mut TestAppContext) {
     use crate::chat::dm::{HEAD_TITLE, PILOT_LEAD, PILOT_TITLE};
-    assert!(PILOT_TITLE.size >= 17.0 && PILOT_TITLE.size > HEAD_TITLE.size && PILOT_LEAD >= 24.0, "17 and a 24 face");
+    const { assert!(PILOT_TITLE.size >= 17.0 && PILOT_TITLE.size > HEAD_TITLE.size && PILOT_LEAD >= 24.0, "17 and a 24 face") };
     cx.update(nova_kit::init);
     let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::Route::Dm("Lead".into()), Chrome::Mac));
     vcx.run_until_parked();

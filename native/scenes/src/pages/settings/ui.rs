@@ -910,7 +910,6 @@ impl Choice {
     }
 }
 
-/// A choice bound to a setting: the workspace's value, written back on pick.
 #[cfg(test)]
 thread_local! {
     /// The settings keys a draw put a [`switch`] or [`setting`] on, so a test can ask whether each one reaches the core.
@@ -919,6 +918,7 @@ thread_local! {
     pub(crate) static DRAWN_DETAILS: std::cell::RefCell<Vec<(String, String, Role)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// A choice bound to a setting: the workspace's value, written back on pick.
 pub fn setting(ws: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut App) -> Choice {
     let (ws, key): (SharedString, SharedString) = (ws.into(), key.into());
     #[cfg(test)]

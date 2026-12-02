@@ -2261,6 +2261,7 @@ impl Real {
         (name.into(), icon)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn thread_model(&self, key: &str, id: i64, kind: Kind, name: String, pilot: Option<(Mark, MarkState, SharedString)>, teammate: Option<String>, th: Option<nova_data::sequence_core::store::Thread>) -> ThreadModel {
         let api = &self.0;
         let th = th.or_else(|| ui_read(api, |s| s.thread(id).ok().flatten()));

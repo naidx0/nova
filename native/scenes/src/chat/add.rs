@@ -166,7 +166,7 @@ pub fn open_folders(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thread
         .enumerate()
         .map(|(i, (name, path, tile))| {
             let target = view.clone();
-            let lead = if now.as_deref() == Some(path.as_str()) { Lead::Icon("check") } else { Lead::Tile(tile) };
+            let lead = if now.as_deref() == Some(path.as_str()) { Lead::Icon("check") } else { Lead::Tile(Box::new(tile)) };
             let label = name.clone();
             MenuEntry::Item(MenuItem::new(format!("folder-{i}"), lead, label).on_select(move |_, cx| target.update(cx, |v, cx| v.set_new_folder(name.clone(), path.clone(), cx))))
         })

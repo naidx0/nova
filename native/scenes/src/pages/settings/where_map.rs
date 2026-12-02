@@ -587,7 +587,7 @@ mod tests {
             assert!(room(&layout(n), vw) >= LINE_ROOM - 0.01, "{n}: {} for the pills", room(&layout(n), vw));
         }
         assert!(room(&layout(2), vw - 1.) < LINE_ROOM, "one narrower and the room is gone");
-        assert!(MAP_MIN_W <= 679., "a 1280 window's 679 column keeps the map");
+        const { assert!(MAP_MIN_W <= 679., "a 1280 window's 679 column keeps the map") };
     }
 
     #[test]

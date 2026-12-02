@@ -64,7 +64,7 @@ const OLD_PARTS: [&str; 4] = ["thread-strip", "strip-live", "strip-model", "stri
 fn nothing_stands_under_the_box_on_any_surface(cx: &mut TestAppContext) {
     let all = surfaces();
     assert!(all.len() >= 6, "control: the sample sidebar lists several surfaces");
-    assert!(nova_scenes::chat::view::COMPOSER_FOOT <= nova_kit::units::sp_8, "the one foot has no room for a row");
+    const { assert!(nova_scenes::chat::view::COMPOSER_FOOT <= nova_kit::units::sp_8, "the one foot has no room for a row") };
     for (name, _kind, route, key) in all {
         let cx = open(cx, route);
         let boxed = at(cx, format!("composer-{key}-box"));
@@ -545,7 +545,7 @@ fn the_header_doors_to_details_and_the_work_panel_look_different(cx: &mut TestAp
 #[gpui::test]
 fn each_conversation_kind_maps_to_its_box(cx: &mut TestAppContext) {
     use nova_kit::controls::composer::{ONE_LINE_H, PILL_H, SEND_D};
-    assert!(SEND_D >= 32.0, "the send circle is bigger than the old 28: {SEND_D}");
+    const { assert!(SEND_D >= 32.0, "the send circle is bigger than the old 28") };
     let m = nova_scenes::fixtures::sample_sidebar();
     // (what, route, the box's key, two layers)
     let mut cases: Vec<(String, Route, String, bool)> = Vec::new();

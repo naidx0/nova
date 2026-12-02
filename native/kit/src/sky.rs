@@ -51,7 +51,7 @@ mod tests {
     fn the_sky_stops_are_the_generators() {
         assert_eq!(differ(DAY.stops, &stops_in(BLEND, "day")), Vec::<usize>::new(), "day");
         assert_eq!(differ(NIGHT.stops, &stops_in(BLEND, "night")), Vec::<usize>::new(), "night");
-        assert!(DAY.streak > 0. && NIGHT.streak > 0., "the streaks are drawn");
+        const { assert!(DAY.streak > 0. && NIGHT.streak > 0., "the streaks are drawn") };
         // Control: a stop planted one shade off is caught.
         let mut planted = DAY.stops.to_vec();
         planted[2][1] += 0.01;

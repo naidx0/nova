@@ -82,7 +82,6 @@ fn pick_size(v: SharedString) {
     set_code_font(family, size);
 }
 
-/// The Code font section Appearance mounts at the end of its type settings.
 #[cfg(test)]
 thread_local! {
     /// Tests: how many times this thread asked the system for every installed font.

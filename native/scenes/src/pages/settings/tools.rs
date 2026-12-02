@@ -70,6 +70,7 @@ fn state_mark(mark: nova_kit::controls::StatusMark, cx: &App) -> Div {
     mark.glyph().build(cx.theme())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, last: bool, cx: &mut App) -> Div {
     let r = list_row(ElementId::Name(format!("tool-{i}").into()), name, logo).last(last);
     let r = if sub.is_empty() { r } else { r.sub(sub) };

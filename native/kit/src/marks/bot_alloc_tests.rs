@@ -229,19 +229,19 @@ fn the_offered_colours_are_twelve_distinct_hues_and_a_dropped_one_wears_its_near
         d.min(360.0 - d)
     };
     let name = |i: usize| super::palette::swatch(i).name;
-    for c in 0..super::palette::ALL {
+    for (c, &wears) in WEARS.iter().enumerate() {
         // Contract change (Pilot shapes r3: no grey on offer): graphite, with no hue to go by, wears whichever offered
         // colour keeps the eight seed swatches apart (checked below).
         let grey = oklch(super::palette::swatch(c).ink_light).1 < 0.02;
         let want = if OFFERED_COLOURS.contains(&c) {
             c
         } else if grey {
-            WEARS[c]
+            wears
         } else {
             *OFFERED_COLOURS.iter().min_by(|a, b| gap(c, **a).total_cmp(&gap(c, **b))).unwrap()
         };
-        assert!(OFFERED_COLOURS.contains(&WEARS[c]), "{} wears an offered colour", name(c));
-        assert_eq!(WEARS[c], want, "{} wears {}, not {}", name(c), name(want), name(WEARS[c]));
+        assert!(OFFERED_COLOURS.contains(&wears), "{} wears an offered colour", name(c));
+        assert_eq!(wears, want, "{} wears {}, not {}", name(c), name(want), name(wears));
         if !matches!(name(c), "blue" | "red") {
             let spec = MarkSpec::from_seed(seed_of(BotDesign::Fox, 2)).colour(c);
             assert_eq!(wearing(&spec), want, "a Pilot saved in {} draws {}", name(c), name(want));

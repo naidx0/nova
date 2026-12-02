@@ -544,7 +544,7 @@ mod tests {
                 frame(vcx);
                 let deck = get(vcx, "home-deck".into()).expect("the deck");
                 let g = get(vcx, "home-deck-gone-0".into()).expect("still leaving at 60 ms");
-                let off = ((g.left() - deck.left()) / deck.size.width);
+                let off = (g.left() - deck.left()) / deck.size.width;
                 assert!(off > 0.2 && off < 0.4, "at 60 ms it is under two fifths of the way off: {off}");
                 at(go + 120);
                 frame(vcx);
@@ -662,7 +662,7 @@ mod tests {
         });
         // The store write lands on a real background thread: wait for the sent text itself
         // (bounded), not for one parked pass, which under load reads before the write lands.
-        let mut texts: Vec<String> = Vec::new();
+        let mut texts: Vec<String>;
         for _ in 0..600 {
             vcx.run_until_parked();
             if let Some(id) = vcx.update(|_, cx| view.read(cx).real_thread()) {

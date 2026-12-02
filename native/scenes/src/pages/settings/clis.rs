@@ -319,13 +319,13 @@ fn gemini_signed_in(config: &Path) -> bool {
     nova_data::seq_accounts::login_dir("gemini", config).join("oauth_creds.json").exists()
 }
 
-/// Is `program` runnable on this computer's PATH (the same extended PATH detection uses).
 #[cfg(test)]
 thread_local! {
     /// Tests: how many times this thread walked the PATH's folders for a program.
     pub static PATH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Is `program` runnable on this computer's PATH (the same extended PATH detection uses).
 fn on_path(program: &str) -> bool {
     #[cfg(test)]
     PATH_WALKS.with(|n| n.set(n.get() + 1));

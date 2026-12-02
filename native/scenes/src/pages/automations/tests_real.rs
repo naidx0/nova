@@ -150,7 +150,7 @@ fn a_git_automation_watches_a_push_to_one_of_the_persons_repositories(cx: &mut T
     std::fs::create_dir_all(std::path::Path::new(&project).join(".git")).unwrap();
     let s = cx.update(store);
     s.read_with(cx, |s, _| {
-        assert_eq!(s.repos, [project.clone()], "the person's Git folders, not the sample's");
+        assert_eq!(s.repos, std::slice::from_ref(&project), "the person's Git folders, not the sample's");
         assert_eq!((s.form.git.repo.as_str(), s.form.git.events), (project.as_str(), [false, true, false, false]), "a push to their repository");
     });
     type_in(&s, cx, "Review pushes", "Review the newest commit.");

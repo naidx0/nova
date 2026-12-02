@@ -584,7 +584,7 @@ mod tests {
         at(t0, 2000);
         assert_eq!(a.presence(), Presence { dx: 0.0, dy: SHEET_DROP, alpha: 0.0 });
         assert!(a.gone());
-        assert!(SHEET_DROP < SHEET_RISE, "it leaves quieter than it came");
+        const { assert!(SHEET_DROP < SHEET_RISE, "it leaves quieter than it came") };
         assert!(ease::SHEET_OUT.dur < ease::SHEET_IN.dur && spring::SHEET_OUT.omega > spring::SHEET_IN.omega, "and faster");
         set_virtual_now(None);
     }

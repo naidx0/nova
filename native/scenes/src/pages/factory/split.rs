@@ -163,14 +163,13 @@ pub fn create(view: &Entity<ThreadView>, cx: &mut App) {
         _ => {
             // The sample: the tickets join the sample board's queue.
             let s = cx.default_global::<super::FactoryState>();
-            let mut next = s.tickets.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+            let first = s.tickets.iter().map(|t| t.id).max().unwrap_or(0) + 1;
             let mut out = Vec::new();
-            for (p, r) in picked.into_iter().zip(rows.iter()) {
+            for (next, (p, r)) in (first..).zip(picked.into_iter().zip(rows.iter())) {
                 let mut t = super::data::Fixtures.tickets()[0].clone();
                 (t.id, t.title, t.worker, t.status) = (next, p.title.clone().into(), r.shown.clone(), Status::Queued);
                 out.push((next, t.title.clone()));
                 s.tickets.push(t);
-                next += 1;
             }
             out
         }

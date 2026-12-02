@@ -1276,7 +1276,7 @@ mod tests {
 
     #[test]
     fn entries_keep_every_kind_the_chat_may_show() {
-        let rows = vec![
+        let rows = [
             json!({ "kind": "message", "host_seq": 3, "from": "ana", "text": "hi", "msg": { "type": "prompt" } }),
             json!({ "kind": "thread", "host_seq": 4, "from": "bo", "with": ["ana"], "text": "side" }),
             json!({ "kind": "artifact", "host_seq": 5, "from": "ana", "hash": "ab", "name": "log.txt", "mime": "text/plain", "size": 12 }),

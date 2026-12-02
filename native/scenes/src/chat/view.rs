@@ -4813,7 +4813,7 @@ impl ThreadView {
         let folder = if open.is_empty() {
             None
         } else {
-            items::doc_folder(&self.model, cx).ok()
+            items::doc_folder(&self.model, cx)
         };
         for ((slot, ix), a) in open {
             let Some(item) = self.model.items.get(ix) else {
@@ -5098,7 +5098,7 @@ pub(crate) fn project_row(menu: &Entity<nova_kit::overlays::Menu>, view: &Entity
         return;
     }
     let o = v.origin.clone().unwrap_or_default();
-    let lead = o.tile.clone().map(Lead::Tile).unwrap_or(Lead::Icon(super::strip::FOLDER_ICON));
+    let lead = o.tile.clone().map(|t| Lead::Tile(Box::new(t))).unwrap_or(Lead::Icon(super::strip::FOLDER_ICON));
     let name = o.folder.as_ref().map(|f| f.0.clone());
     let Some(anchor) = rect else { return };
     let row = MenuItem::new("project", lead, PROJECT_ROW).on_select(move |w, cx| {
@@ -7116,10 +7116,10 @@ mod tests {
             (tray.size.width - column.size.width).abs() < px(0.5),
             "{tray:?} against {column:?}"
         );
-        assert!(
+        const { assert!(
             tray::OVERLAP >= 20.0,
             "the composer's corners sit on the tray's fill"
-        );
+        ) };
         let row = cx.debug_bounds("tray-row").expect("the row");
         assert_eq!(
             row.size.width, tray.size.width,

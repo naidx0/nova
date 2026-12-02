@@ -62,7 +62,9 @@ fn seed(api: &nova_data::Api) -> Seeded {
     Seeded { dm, ada, bo }
 }
 
-fn relays(items: &[Item]) -> Vec<(usize, bool, Vec<(String, Option<i64>)>)> {
+type RelayLine = (usize, bool, Vec<(String, Option<i64>)>);
+
+fn relays(items: &[Item]) -> Vec<RelayLine> {
     items
         .iter()
         .enumerate()

@@ -651,8 +651,8 @@ fn literal_len(s: &str, i: usize) -> usize {
     let escape = |c: char| c as u32 == 0x5c;
     if rest.starts_with("//") {
         rest.find(NL).unwrap_or(rest.len())
-    } else if rest.starts_with("/*") {
-        rest[2..].find("*/").map_or(rest.len(), |j| j + 4)
+    } else if let Some(body) = rest.strip_prefix("/*") {
+        body.find("*/").map_or(rest.len(), |j| j + 4)
     } else if rest.starts_with('"') {
         let mut esc = false;
         for (j, c) in rest.char_indices().skip(1) {

@@ -52,6 +52,7 @@ const BOT_SPECIMEN_MS: f64 = 600.0;
 
 /// A state frame (bm3): the Lead's bot held at `at_ms` into the mood `state` plays, so the
 /// four frames of a row show four poses.
+#[allow(clippy::too_many_arguments)]
 fn frame_card(state: State, at_ms: f32, caption: &str, top: f32, left: f32, w: f32, size: f32, mark_c: f32, cap_c: f32, t: &Theme) -> Div {
     let spec = preset("researcher").expect("the Lead preset").spec;
     at(left, top)
@@ -60,6 +61,7 @@ fn frame_card(state: State, at_ms: f32, caption: &str, top: f32, left: f32, w: f
         .child(centred_in(w, cap_c - 10., div().h(u(CAPTION_H)).flex().items_center().child(label(caption.to_string(), Role::SECONDARY, t.text3))))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mark_card(m: Mark, caption: &str, top: f32, left: f32, w: f32, size: f32, mark_c: f32, cap_c: f32, t: &Theme) -> Div {
     at(left, top)
         .child(tile(w, 132.5, t))

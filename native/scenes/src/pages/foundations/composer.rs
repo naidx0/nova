@@ -941,11 +941,14 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.model.kind.direct() && v.tray_open), "a DM, its goal tray open");
     }
 
-    fn open_selector_on<'a>(current: &'static str, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>) {
+    /// The picks the open selector made: the model's name and its row.
+    type Picks = std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>;
+
+    fn open_selector_on<'a>(current: &'static str, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, Picks) {
         open_selector_with(current, super::super::model_menu::Hooks::default(), cx)
     }
 
-    fn open_selector_with<'a>(current: &'static str, hooks: super::super::model_menu::Hooks, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, std::rc::Rc<std::cell::RefCell<Vec<(String, usize)>>>) {
+    fn open_selector_with<'a>(current: &'static str, hooks: super::super::model_menu::Hooks, cx: &'a mut gpui::TestAppContext) -> (&'a mut gpui::VisualTestContext, Picks) {
         cx.update(nova_kit::init);
         let (_view, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::NewThread, nova_shell::Chrome::Mac));
         cx.run_until_parked();

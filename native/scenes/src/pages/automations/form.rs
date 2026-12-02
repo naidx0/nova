@@ -120,8 +120,8 @@ fn schedule_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, 
     // Every day unless "Specific days" is on; turning it on starts from the weekdays.
     let some = !sched.days.iter().all(|d| *d);
     let mut days = div().flex().items_center().gap(u(6.));
-    for i in 0..7 {
-        days = days.child(day_chip(store, i, sched.days[i], window, cx));
+    for (i, &on) in sched.days.iter().enumerate() {
+        days = days.child(day_chip(store, i, on, window, cx));
     }
     let s = store.clone();
     let pick = div().debug_selector(|| "auto-some-days".to_string()).child(Toggle::new("auto-some-days", some).on_change(move |on, _, cx| {

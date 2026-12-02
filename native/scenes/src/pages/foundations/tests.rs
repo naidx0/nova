@@ -466,10 +466,13 @@ fn lit_on(cx: &mut TestAppContext, route: Route) -> Option<Vec<[i32; 4]>> {
     rows
 }
 
+/// The boxes a scene lights and the boxes its backdrop lights.
+type Lit = (Vec<[i32; 4]>, Vec<[i32; 4]>);
+
 /// What overlay scene `s` lights and what its backdrop lights, each opened as the shot runner opens a scene (its
 /// staging run, then its route), in an app of its own on a thread of its own: `None` when the scene draws no sidebar.
 /// The thread's result is `Err` when opening the scene panics.
-fn lit_scene(s: &'static crate::Scene) -> std::thread::Result<Option<(Vec<[i32; 4]>, Vec<[i32; 4]>)>> {
+fn lit_scene(s: &'static crate::Scene) -> std::thread::Result<Option<Lit>> {
     std::thread::spawn(move || {
         let mut cx = TestAppContext::build(gpui::TestDispatcher::new(0), None);
         cx.update(nova_kit::init);

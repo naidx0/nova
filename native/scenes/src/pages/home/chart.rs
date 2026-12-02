@@ -644,6 +644,6 @@ mod tests {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         let n = FADED.with(|f| f.borrow().iter().filter(|i| **i == "fade").count());
         assert!(n >= 3 * 2 * 2, "3 series, a fill and a line, two ramped halves each: {n}");
-        assert!(EDGE_FADE > 0.03 && EDGE_FADE < 0.1, "about 6% of the width at each end");
+        const { assert!(EDGE_FADE > 0.03 && EDGE_FADE < 0.1, "about 6% of the width at each end") };
     }
 }

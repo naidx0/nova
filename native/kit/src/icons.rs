@@ -883,6 +883,7 @@ mod tests {
         const LABEL_W: usize = 168;
         const ROW_H: usize = 92;
         const COLS: [(usize, usize); 5] = [(16, 56), (20, 56), (24, 64), (20, 96), (16, 80)]; // (css or mag source, col px)
+        #[allow(clippy::too_many_arguments)]
         fn stamp(px: &mut [u8], w: usize, h: usize, a: &[u8], side: usize, x0: usize, y0: usize, ink: [u8; 3], bg: [u8; 3]) {
             for y in 0..side.min(h - y0) {
                 for x in 0..side.min(w - x0) {
