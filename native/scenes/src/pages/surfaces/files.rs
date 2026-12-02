@@ -917,7 +917,7 @@ fn csv(ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
             cx,
         );
     };
-    let grid = grid(head, body, true, cx);
+    let grid = grid("csv-table", head, body, true, cx);
     let body = scroll("csv-grid")
         .px(u(sp_8))
         .pt(u(sp_8))
@@ -927,8 +927,9 @@ fn csv(ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
 }
 
 /// A sheet: a numbered header row and up to 2,000 rows, numeric columns right-aligned, hairlines between cells. A CSV's
-/// last column (its notes) reads quieter (`quiet_last`); a JSON table's columns are all data.
-fn grid(head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -> Div {
+/// last column (its notes) reads quieter (`quiet_last`); a JSON table's columns are all data. Each cell's words select
+/// for Copy, as the runs `<id>:h:<column>` and `<id>:<row>:<column>`.
+fn grid(id: &str, head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let s = tokens(cx);
     let ncols = head.len();
@@ -939,8 +940,13 @@ fn grid(head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -
                 .all(|r| r.get(c).map(|v| parse::numeric(v)).unwrap_or(true))
         })
         .collect();
-    let cell = |text: String, c: usize, is_head: bool| {
+    let cell = |text: String, row: Option<usize>, c: usize| {
+        let is_head = row.is_none();
         let right = numeric[c] && !is_head;
+        let key = match row {
+            Some(i) => format!("{id}:{i}:{c}"),
+            None => format!("{id}:h:{c}"),
+        };
         let color = if is_head || c == last {
             t.text3
         } else {
@@ -964,7 +970,7 @@ fn grid(head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -
             .border_l(u(1.))
             .border_color(t.hairline)
             .overflow_hidden()
-            .child(label(text, r, color))
+            .child(nova_kit::typeface::styled(r, color).child(nova_kit::selectable::selectable(key, StyledText::new(text))))
     };
     let num = |text: String| {
         div()
@@ -988,7 +994,7 @@ fn grid(head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -
         .bg(s.table_head)
         .child(num(String::new()));
     for (c, h) in head.iter().enumerate() {
-        hr = hr.child(cell(h.clone(), c, true));
+        hr = hr.child(cell(h.clone(), None, c));
     }
     grid = grid.child(hr);
     // A sheet lays out every row: a long one shows its first rows.
@@ -1001,7 +1007,7 @@ fn grid(head: &[String], body: &[Vec<String>], quiet_last: bool, cx: &mut App) -
             .border_color(t.hairline)
             .child(num((i + 1).to_string()));
         for c in 0..ncols {
-            row = row.child(cell(r.get(c).cloned().unwrap_or_default(), c, false));
+            row = row.child(cell(r.get(c).cloned().unwrap_or_default(), Some(i), c));
         }
         grid = grid.child(row);
     }
@@ -1195,21 +1201,33 @@ fn json(
     let body: AnyElement = if raw {
         lines(st, ws, file, "json-raw", cx)
     } else if let (Some((head, rows)), false) = (&table, tree) {
-        let grid = grid(head, rows, false, cx).debug_selector(|| "json-table".into());
+        let grid = grid("json-table", head, rows, false, cx).debug_selector(|| "json-table".into());
         scroll("json-table-scroll").px(u(sp_8)).pt(u(sp_8)).pb(u(sp_12)).child(grid).into_any_element()
     } else {
         match parse::json(&text) {
             Err(e) => notice(format!("Not valid JSON: {e}"), cx).into_any_element(),
             Ok(doc) => {
+                use super::widgets::CODE_ROW_H;
+                // The text is one run that selects across its lines, as Raw's does; the gutter beside it holds the line
+                // numbers and the fold toggles, so a drag over the words selects and never folds.
+                let lines: Vec<JsonLine> = json_lines(&doc, &folded).into_iter().take(5000).collect();
+                let text = lines
+                    .iter()
+                    .map(|l| super::widgets::expand_tabs(&format!("{}{}", "  ".repeat(l.indent), l.text)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 let mut col = div().flex().flex_col().w_full();
-                for (i, l) in json_lines(&doc, &folded).into_iter().take(5000).enumerate() {
-                    let row = super::widgets::code_row(
-                        i + 1,
-                        &format!("{}{}", "  ".repeat(l.indent), l.text),
-                        t.text3,
-                        t.text1,
-                        36.,
-                        52.,
+                for (i, l) in lines.into_iter().enumerate() {
+                    let row = div().relative().h(u(CODE_ROW_H)).w_full().child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(u(36.))
+                            .h(u(CODE_ROW_H))
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .child(label((i + 1).to_string(), super::widgets::MONO13, t.text3)),
                     );
                     let row = match l.opens {
                         Some(path) => {
@@ -1222,16 +1240,24 @@ fn json(
                             );
                             let h = nova_kit::controls::hover_mix(&hs, window, cx);
                             row.id(ElementId::Name(format!("json-row-{i}").into()))
-                                .cursor_pointer()
                                 .on_hover(nova_kit::controls::row_fade_listener(hs))
-                                .on_click(move |_, w, cx| {
-                                    let p = path.clone();
-                                    update(&st3, w, cx, |s| {
-                                        if !s.json_folded.remove(&p) {
-                                            s.json_folded.insert(p);
-                                        }
-                                    })
-                                })
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(format!("json-fold-hit-{i}").into()))
+                                        .absolute()
+                                        .left_0()
+                                        .w(u(52.))
+                                        .h(u(CODE_ROW_H))
+                                        .cursor_pointer()
+                                        .on_click(move |_, w, cx| {
+                                            let p = path.clone();
+                                            update(&st3, w, cx, |s| {
+                                                if !s.json_folded.remove(&p) {
+                                                    s.json_folded.insert(p);
+                                                }
+                                            })
+                                        }),
+                                )
                                 .child(
                                     crow(40., 11., 22.)
                                         .opacity(if is_folded { 1.0 } else { h })
@@ -1251,9 +1277,12 @@ fn json(
                     };
                     col = col.child(row);
                 }
+                let code = nova_kit::typeface::styled(super::widgets::MONO13, t.text1)
+                    .line_height(u(CODE_ROW_H))
+                    .child(nova_kit::selectable::selectable(format!("json-tree:{file}"), StyledText::new(text)));
                 scroll("json-tree")
                     .pt(u(sp_5))
-                    .child(col)
+                    .child(div().relative().w_full().child(col).child(div().absolute().top_0().left(u(52.)).child(code)))
                     .into_any_element()
             }
         }
@@ -1369,6 +1398,46 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &again) && again.len() > first.len(), "read again once it changed: {again:?}");
         assert!(md_doc(&ws, "gone.md").is_err(), "control: a missing file says so");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drag from `from` to `to` in the window, drawn between each step as a person's would be.
+    fn drag(vcx: &mut gpui::VisualTestContext, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) -> Option<String> {
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.update(|_, cx| nova_kit::selectable::selected_text(cx))
+    }
+
+    /// A JSON file's Table and Tree (the views it opens on) selected nothing; only Raw did. Each
+    /// cell of the Table selects for Copy, and the Tree's text selects across its lines as Raw's does.
+    #[gpui::test]
+    fn a_json_files_table_and_tree_select_for_copy(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_kit::selectable::bind_keys(cx);
+        });
+        let route = super::super::scene_route("file/data/launches.json");
+        let (_nova, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, nova_shell::Chrome::Mac));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(vcx.debug_bounds("json-table").is_some(), "control: the file opens on its Table");
+        let cell = vcx.debug_bounds("sel:json-table:0:0").expect("a cell of the Table is a selectable run");
+        let y = cell.center().y;
+        let picked = drag(vcx, gpui::point(cell.left() + gpui::px(1.), y), gpui::point(cell.right() - gpui::px(1.), y)).expect("the drag selected the cell's words");
+        assert!(picked.starts_with("Signup"), "the cell's own words: {picked:?}");
+
+        let tree = vcx.debug_bounds("json-mode-seg1").expect("Tree in the toolbar").center();
+        vcx.simulate_click(tree, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let run = vcx.debug_bounds("sel:json-tree:data/launches.json").expect("the Tree's text is a selectable run");
+        let row = gpui::px(super::super::widgets::CODE_ROW_H);
+        let (from, to) = (gpui::point(run.left() + gpui::px(1.), run.top() + row / 2.), gpui::point(run.left() + gpui::px(200.), run.top() + row * 2.5));
+        let picked = drag(vcx, from, to).expect("the drag selected the Tree's words");
+        assert!(picked.starts_with("[\n  {\n") && picked.contains("\"page\""), "across the lines: {picked:?}");
     }
 
     /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).

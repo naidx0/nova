@@ -24,7 +24,7 @@ pub const PANE_TAB_H: f32 = 30.0;
 pub const PANE_TAB_R: f32 = 6.0;
 const PANE_TAB_ICON: f32 = 16.0;
 /// A code row.
-const CODE_ROW_H: f32 = 22.0;
+pub const CODE_ROW_H: f32 = 22.0;
 
 /// A box placed by its top-left corner (CSS px) in its positioned parent.
 pub fn at(x: f32, y: f32) -> Div {
