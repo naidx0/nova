@@ -37,7 +37,7 @@ async fn probe_with(account: &str) -> probe::ProbeResult {
 #[tokio::test]
 async fn a_subscription_sign_in_is_ready_with_its_plan_and_email() {
     let r = probe_with(
-        r#"{"email":"max@example.com","subscriptionType":"max","tokenSource":"claude.ai"}"#,
+        r#"{"email":"ana@example.com","subscriptionType":"max","tokenSource":"claude.ai"}"#,
     )
     .await;
     assert_eq!(
@@ -54,7 +54,7 @@ async fn a_subscription_sign_in_is_ready_with_its_plan_and_email() {
         (
             Some("max"),
             Some("Claude Max Subscription"),
-            Some("max@example.com")
+            Some("ana@example.com")
         )
     );
     assert_eq!(r.message, None);
@@ -180,7 +180,7 @@ fn only_token_source_none_with_nothing_else_is_signed_out() {
 #[tokio::test]
 async fn a_ready_claude_lists_its_models() {
     let r = probe_with(
-        r#"{"email":"max@example.com","subscriptionType":"max","tokenSource":"claude.ai"}"#,
+        r#"{"email":"ana@example.com","subscriptionType":"max","tokenSource":"claude.ai"}"#,
     )
     .await;
     assert_eq!(r.status, Status::Ready);

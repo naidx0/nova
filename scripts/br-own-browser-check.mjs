@@ -273,7 +273,7 @@ function waitFor(cdp, pick, ms) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function parseArgs(argv) {
-  const o = { userData: null, out: path.join(os.homedir(), "dev/lanes/walk-r6/BR/own-browser"), urls: [], wait: 60 };
+  const o = { userData: null, out: path.join(os.homedir(), "dev/own-browser-check"), urls: [], wait: 60 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--user-data") o.userData = argv[++i];

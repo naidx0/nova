@@ -13,7 +13,7 @@ use std::path::Path;
 const PENDING: [(&str, &str); 3] = [
     // The composer's + menu: the composer is out of this ticket's reach (531 brief); #619 fixes the string.
     ("pages/foundations/composer.rs", "Mention a pilot"),
-    // A timeout in plain words (walk r6): these two are sample strings on surfaces other lanes own (the chat and
+    // A timeout in plain words: these two are sample strings on surfaces other lanes own (the chat and
     // the routines).
     ("chat/data.rs", "Request timed out"),
     ("pages/automations/data.rs", "example.com timed out"),
@@ -91,7 +91,7 @@ fn spaced_hash(s: &str) -> bool {
     s.strip_prefix("# ").is_some_and(named) || s.match_indices(" # ").any(|(i, _)| named(&s[i + 3..]))
 }
 
-/// A timeout named by the machine's word, not by what happened (walk r6: "Claude did not answer in time.", "The page
+/// A timeout named by the machine's word, not by what happened (say "Claude did not answer in time.", "The page
 /// would not load."). A setting that names the limit ("Run timeout") is a name, not an event, so it passes.
 fn timed_out(s: &str) -> bool {
     s.to_lowercase().contains("timed out")
@@ -225,7 +225,7 @@ fn swept(all: Vec<(String, String)>, only: &[&str]) -> Vec<(String, String)> {
     files
 }
 
-/// Empty-state filler (Max: "People aren't stupid"): a "No ..." or "Nothing ..." line that
+/// Empty-state filler (people can interpret things): a "No ..." or "Nothing ..." line that
 /// says "yet". An empty place shows its add action alone, or nothing.
 fn filler_yet(s: &str) -> bool {
     (s.starts_with("No ") || s.starts_with("Nothing ")) && words(s).any(|w| w == "yet")
@@ -238,7 +238,7 @@ fn jargon(s: &str) -> bool {
     ["timed out", "refused the connection", "channel id"].iter().any(|j| low.contains(j))
 }
 
-/// A US spelling: the product writes British, as DECISIONS quotes Max ("colour"). Code inside a string
+/// A US spelling: the product writes British, as DECISIONS says ("colour"). Code inside a string
 /// (a style sheet's `color:`) is not copy.
 fn us_spelling(s: &str) -> bool {
     const US: [&str; 16] = ["summariz", "organiz", "customiz", "analyz", "recogniz", "prioritiz", "minimiz", "maximiz", "categoriz", "color", "favorit", "behavior", "honor", "center", "cancele", "cancelin"];
@@ -279,7 +279,7 @@ fn the_chat_and_the_swept_files_use_plain_words_for_errors_and_links() {
     assert!(found.is_empty(), "a machine's words: {}", found.join(" | "));
 }
 
-/// Max writes British (DECISIONS: "colour", "favourites"). Every drawn string spells so, but in the `chat/` files not
+/// The product writes British ("colour", "favourites"). Every drawn string spells so, but in the `chat/` files not
 /// yet swept with the chat's own copy.
 #[test]
 fn drawn_strings_spell_british() {
@@ -314,7 +314,7 @@ fn the_filler_jargon_spelling_and_placeholder_rules_find_a_planted_string() {
 }
 
 /// The pages a coding app is added and set up on. The Providers tab calls them "Coding apps" and adds with "Add
-/// coding app" (walk r6, gap 19: one thing, one name), so these pages never call one an agent.
+/// coding app" (one thing, one name), so these pages never call one an agent.
 const CODING_APP_PAGES: [&str; 2] = ["pages/settings/agent_page.rs", "pages/settings/registry_card.rs"];
 
 /// A coding app called an agent.

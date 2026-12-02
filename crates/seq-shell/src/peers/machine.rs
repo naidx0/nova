@@ -1799,8 +1799,8 @@ impl Machine {
     }
 
     /// The chat the owner's own turn in store thread `thread` streams to (`own_run_started`): the thread's own chat
-    /// (`n<id>`) when this machine shares it, or the link's chat it hosts whose asks run in that thread (walk r6: a line
-    /// typed there reaches the computer that asked). None runs the turn as before.
+    /// (`n<id>`) when this machine shares it, or the link's chat it hosts whose asks run in that thread (a line typed
+    /// there reaches the computer that asked). None runs the turn as before.
     pub fn tap_chat(&self, thread: i64) -> Option<String> {
         let own = sequence_core::groupchat::chat_id_of(thread);
         if self.hosted.contains_key(&own) {
@@ -3085,7 +3085,7 @@ impl Machine {
         }
         // The maker of a code a join here waits on, so its yes comes at once (it dials this machine after the yes), and
         // a computer whose yes is held for this person's own: cutting the connection its yes opened and dialling again
-        // on the person's yes left the other end sending on the dead one (Mac-PC two-computers check, walk r6).
+        // on the person's yes left the other end sending on the dead one (Mac-PC two-computers check).
         let for_wait: HashSet<KeyId> = (self.waiting.iter())
             .map(|w| w.maker)
             .chain(self.held_keys())

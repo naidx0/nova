@@ -60,7 +60,7 @@ pub fn sub_toolbar(glyph: &'static str, path: impl Into<SharedString>, right: Op
         .bg(s.pane)
         .border_b(u(1.))
         .border_color(t.hairline)
-        // One row between the pane's edges (walk r4: at Large in a narrow pane the right slot ran past the pane's left
+        // One row between the pane's edges (at Large in a narrow pane the right slot ran past the pane's left
         // edge): the path and the right slot's words give way with an ellipsis, never the pane's edge.
         .child(
             div()
@@ -86,7 +86,7 @@ pub fn sub_toolbar(glyph: &'static str, path: impl Into<SharedString>, right: Op
 }
 
 /// A pane tab's drawn width, as [`pane_tab`] lays it out with or without its name.
-/// Max, 17:39 walk (08: "cramped while there is room"): a tab's sides stand the kit's 8 in (6 before), and the tabs
+/// Not cramped while there is room: a tab's sides stand the kit's 8 in (6 before), and the tabs
 /// 6 apart (4 before).
 pub const PANE_TAB_PAD: f32 = sp_4;
 pub const PANE_TABS_GAP: f32 = sp_3;
@@ -94,7 +94,7 @@ pub const PANE_TABS_GAP: f32 = sp_3;
 pub const PANE_MORE_W: f32 = 200.0;
 
 pub fn pane_tab_w(text: &str, count: Option<usize>, words: bool, window: &Window) -> f32 {
-    // Walk-r2 lane L, owner's third walk (Nov 28: "I don't mind the icons, but icons with the text is what I meant"): a
+    // Icons with the text: a
     // tab is its icon and its word; More is its dots.
     let mut w = 2.0 * PANE_TAB_PAD + PANE_TAB_ICON;
     if words && text != "More" {
@@ -106,7 +106,7 @@ pub fn pane_tab_w(text: &str, count: Option<usize>, words: bool, window: &Window
     w
 }
 
-/// A pane tab's kit icon by its name (T91, B11; owner, Nov 19 review 4: "some have icons, some don't"): every tab wears
+/// A pane tab's kit icon by its name (T91, B11; some had icons, some did not): every tab wears
 /// one, in the row and in More.
 pub fn tab_glyph(text: &str) -> Option<&'static str> {
     match text {

@@ -254,7 +254,7 @@ pub struct ErrorInfo {
     pub detail: SharedString,
     /// The retries under the header, oldest first; a running one is the retry in flight.
     pub attempts: Vec<Step>,
-    /// A lost sign-in: the provider whose Settings page the card's Sign in opens, in place of Retry (walk r2 item 2).
+    /// A lost sign-in: the provider whose Settings page the card's Sign in opens, in place of Retry.
     pub sign_in: Option<SharedString>,
 }
 
@@ -290,7 +290,7 @@ pub struct Question {
     pub picked: Option<usize>,
 }
 
-/// R10o (review 10, Nov 20 2026: "when it actually makes the thread it shows there and uses the right icon"): the
+/// When the hand-off makes the thread, it shows there with the right icon: the
 /// thread a channel's hand-off opened: its title and its project's tile (`None` for a thread with no project).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Made {
@@ -1342,7 +1342,7 @@ pub fn items_working() -> Vec<Item> {
     items
 }
 
-/// 230r (walk r4 lane RA): the person asks Lead, Lead waits on a sub-thread the Reviewer runs, and the Reviewer's report
+/// 230r: the person asks Lead, Lead waits on a sub-thread the Reviewer runs, and the Reviewer's report
 /// comes back under it: a summary, then details behind Show details, with inline code to read.
 pub fn items_230r() -> Vec<Item> {
     let step = |glyph: &'static str, text: &str, running: bool| Step { glyph, text: text.to_string().into(), meta: None, running, failed: false, opens: None, call: None };
@@ -1493,8 +1493,8 @@ pub fn items_sessions(n: usize) -> Vec<Item> {
             t(" fix the signup form, rename the plans and add the launch page tests."),
         ],
     )];
-    // The Pilot answers, and the sub-threads it started hang on its tree under that answer (owner, Nov 29 12:50 walk,
-    // 03: "you see everything under it systematically"; it pointed at "the count above" from under loose cards).
+    // The Pilot answers, and the sub-threads it started hang on its tree under that answer, so
+    // everything it started reads under it in order (loose cards pointed at "the count above").
     items.push(Item::message(Who::Pilot(Mark::Shipper), "10:41", vec![t("On it. I'll report back here as each one finishes.")]));
     let all = [
         (Mark::Lead, "Fix the signup form validation", S::Working, 3),
@@ -1894,7 +1894,7 @@ pub fn items_114() -> Vec<Item> {
 /// A formatted reply with every element the chat draws (102m, the markdown test; sample data only).
 pub const MARKDOWN_SAMPLE: &str = "## Launch checklist\n\nThe **signup form** is *live* on staging, with `email` as the only field.\n\n1. Draft the copy\n2. Build the form\n   - email first\n   - name optional\n\n- Watch the links\n- ~~Pop-ups~~ dropped\n\n> Keep the first signup step to one field.\n\n```bash\nnpm run build && npm run deploy -- --target staging --notify launch-team --wait-for-checks --timeout 600\n```\n\n| Page | Broken links |\n|---|---|\n| Home | 0 |\n| Signup | 2 |\n\n[Staging site](https://staging.example.com) has the form.";
 
-/// A Pilot's long reply as it really answers (walk r5, 12.png and Grok Bot's 07.png): a verdict, a bold lead, points
+/// A Pilot's long reply as it really answers: a verdict, a bold lead, points
 /// with bold heads, a path in code and a next step.
 pub const STRUCTURED_REPLY: &str = "The launch page is close. Three things are missing before it can go live, and one is a blocker.\n\n**What is missing**\n\n- **Signup check:** the form posts, but nothing confirms the address. Add the one-line check in `site/src/signup/form.tsx` so a typo does not land in the list.\n- **Header link:** the top menu still points at the old page, which now returns a 404 on staging.\n- **Social card:** there is no preview image, so a shared link shows a blank box.\n\n**What is fine**\n\nThe copy reads well, the page loads in under a second, and the mobile layout holds at every width I tried.\n\nWant me to fix the signup check first? It is the only one that loses people.";
 
@@ -1913,7 +1913,7 @@ pub fn items_markdown() -> Vec<Item> {
     ]
 }
 
-/// 102fl: a reply naming files in code and a web link (walk r4, shot 02).
+/// 102fl: a reply naming files in code and a web link.
 pub fn items_file_links() -> Vec<Item> {
     vec![
         Item::message(Who::me(), "10:50", vec![at("Lead", Some(Mark::Lead)), t(" what changed for the launch?")]),
@@ -2337,7 +2337,7 @@ pub fn items_212() -> Vec<Item> {
             steps: vec![
                 step("globe", "Opened staging.example.com", None, false),
                 step("eye", "Read the signup form", None, false),
-                // R10g (review 10): the click is the pointer; the approval card's glyph is its own.
+                // The click is the pointer; the approval card's glyph is its own.
                 step("pointer", "Clicking Join", Some("2s"), true),
             ],
             closing: None,
@@ -2405,7 +2405,7 @@ pub fn items_105o() -> Vec<Item> {
     items
 }
 
-/// 105t (walk r4, 23): 105o's open run with a tool load as the provider stored it, a long path and a failed command.
+/// 105t: 105o's open run with a tool load as the provider stored it, a long path and a failed command.
 pub fn items_105t() -> Vec<Item> {
     let mut items = items_105o();
     for item in &mut items {
@@ -2506,7 +2506,7 @@ pub fn items_dm_delegate() -> Vec<Item> {
     vec![
         Item::Day("Today 10:31".into()),
         Item::bubble("start a coding thread for me under a Sonnet 5.5 subagent, call it tree drawing"),
-        // The answer first, the sub-thread on its tree under it, as a channel draws it (walk r5, D3).
+        // The answer first, the sub-thread on its tree under it, as a channel draws it.
         Item::line(Mark::Lead, "Started tree drawing on Sonnet 5.5. I'll report back when it finishes."),
         spawned_item(
             Mark::Lead,
@@ -2752,7 +2752,7 @@ fn group(key: &str, name: &str, items: Vec<Item>, members: Members) -> ThreadMod
     }
 }
 
-// A channel carries no goal (Max, Nov 26 walk): agents work in its threads.
+// A channel carries no goal: agents work in its threads.
 fn channel(key: &str, items: Vec<Item>) -> ThreadModel {
     ThreadModel {
         key: key.to_string().into(),
@@ -3229,7 +3229,7 @@ pub fn shared(cx: &gpui::App) -> (Rc<Vec<Mention>>, Rc<Vec<Command>>) {
 
 #[cfg(test)]
 mod tests {
-    /// R10g (review 10, Nov 20 2026: "the click icon should be different than the approval icon"): no step in any
+    /// The click icon differs from the approval icon: no step in any
     /// sample thread draws the approval card's glyph, and the browser's click draws the pointer, which the kit has.
     #[test]
     fn a_browser_click_is_not_the_approval_glyph() {
@@ -3342,7 +3342,7 @@ mod tests {
     #[test]
     fn fixtures_cover_every_thread_the_sidebar_routes_to() {
         let s = Fixtures;
-        // Contract change (Max, Nov 26 walk): a channel carries no goal.
+        // Contract change: a channel carries no goal.
         assert!(s.thread("site-launch").goal.is_none());
         assert_eq!(s.thread("dm:Lead").kind, Kind::Dm);
         assert!(s.thread("dm:Scout").items.is_empty());

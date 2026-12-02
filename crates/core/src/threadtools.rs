@@ -34,7 +34,7 @@ pub const ENV_ON_ITS_OWN: &str = "SEQUENCE_THREAD_ON_ITS_OWN";
 /// asks it to start agents there (Nova MCP slice 2). The run's secret rides in `SEQ_RUN_TOKEN`, as for `seqd mcp`.
 pub const ENV_SOCKET: &str = "SEQUENCE_SOCKET";
 /// "1": the run's own steps show in this thread, each harness call among them, so the tools leave no activity row
-/// beside it (walk r4, 29: the same call drawn twice). A group member's run acts in its channel and keeps the row.
+/// beside it (the same call would be drawn twice). A group member's run acts in its channel and keeps the row.
 pub const ENV_STEPS_HERE: &str = "SEQUENCE_THREAD_STEPS_HERE";
 pub const ENV_RUN: &str = "SEQUENCE_RUN_ID";
 /// The kit cards a `thread_post` card can name: a question with options to pick, an approval, a Pilot's answer. The
@@ -777,7 +777,7 @@ mod tests {
         assert_eq!(kinds, ["handoff"]);
     }
 
-    /// Walk r4, 29: a run whose own steps show in this thread already draws each harness call ("Read the thread");
+    /// A run whose own steps show in this thread already draws each harness call ("Read the thread");
     /// a second activity row for the same call drew the action twice in one turn.
     #[test]
     fn a_run_whose_steps_show_here_leaves_no_second_activity_row() {
@@ -1141,7 +1141,7 @@ mod tests {
         );
     }
 
-    /// Nov 27 walk (13.png): a sub-thread opened by `thread_child` never has a blank model. It inherits the parent's
+    /// A sub-thread opened by `thread_child` never has a blank model. It inherits the parent's
     /// explicit model first, else the default model settings give this agent.
     #[test]
     fn a_thread_child_inherits_a_model_and_never_leaves_it_blank() {

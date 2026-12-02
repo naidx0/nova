@@ -374,7 +374,7 @@ async fn pilot_connectors() -> Overhead {
 /// measurements moved; the DM run does not list it and is unchanged.
 /// Changed contract (docs/genui-plan.md slice 7a): the thread tools list `goal_set` (+472 B), so plain_chat is
 /// measured again at 11,146 B.
-/// Changed contract (Nov 27 walk): a direct message keeps its thread's read-only tools again (main's behaviour,
+/// Changed contract: a direct message keeps its thread's read-only tools again (main's behaviour,
 /// restored), so pilot_dm_20's tools/list carries them; the delegate wording slimmed the other way (8,298 B measured with both).
 /// Changed contract (lane BR1, owner Nov 29): the one `browser` tool is eight `browser_*` tools under a 2,560-byte cap of
 /// their own (seq-mcp `the_eight_browser_tools_stay_under_their_byte_cap`), so the run with the browser on is measured

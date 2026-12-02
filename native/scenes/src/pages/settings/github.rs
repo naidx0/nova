@@ -397,7 +397,7 @@ pub(crate) fn app_open(p: &nova_data::seq_shell::github_app::Prompt, cx: &mut Ap
 }
 
 /// "Nova GitHub App": signed in, what it reaches with Install and Manage; signed out, the way to Profile, the one place
-/// the GitHub sign-in and its Sign out show (Max: "can we just simply sign in, have a profile").
+/// the GitHub sign-in and its Sign out show (sign in once, on a profile).
 fn app_section(scanned: bool, cx: &mut App) -> Div {
     let t = open_section("Nova GitHub App", None, cx);
     if !app_signed_in(scanned, cx) {
@@ -603,14 +603,14 @@ fn worktrees_section(cx: &mut App) -> Div {
         .child(
             row("sc-from-origin", "New worktrees start from origin")
                 .flush()
-                // Walk r6 (two sentences about remote branches); the coordinator's line.
+                // Was two sentences about remote branches; the coordinator's line.
                 .sub("Starts from the latest on GitHub.")
                 .right(toggle),
         )
         .child(
             row("sc-branch-prefix", "Branch prefix")
                 .flush()
-                // Walk r6 (601h: the line was cut at the default window); the coordinator's line.
+                // 601h: the line was cut at the default window; the coordinator's line.
                 .sub(format!("Branches start as {prefix}42."))
                 .right(nova_kit::controls::pill_host(&field, Some(nova_kit::units::SETTING_CONTROL_W), false, cx)),
         )
@@ -1054,7 +1054,7 @@ mod tests {
     }
 
     /// Contract change: the Nova GitHub App's sign-in, its code and Sign out moved to Profile, the one place it shows
-    /// (Max: "can we just simply sign in, have a profile, and connect everything through there"; Profile's
+    /// (sign in once, on a profile, and connect everything through there; Profile's
     /// `github_signs_in_on_profile_with_sign_out` walks its states). Signed out, this page leads there; signed in, it
     /// keeps Install and Manage and no Sign out of its own.
     #[gpui::test]

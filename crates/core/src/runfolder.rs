@@ -77,7 +77,7 @@ mod tests {
         )
     }
 
-    /// rev1165_gap (review of PR 1165), adopted: every folder whose Codex workspace-write run could write the approvals
+    /// rev1165_gap: every folder whose Codex workspace-write run could write the approvals
     /// socket, the short one in the data folder (`<data>/s`, PR 1165) or the one beside the store, is refused: the 11
     /// parents of the two sockets, `/` and the home folder among them.
     #[test]

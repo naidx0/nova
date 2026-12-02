@@ -151,8 +151,8 @@ impl Live {
         self.send_turn_as(tid, text, who, None)
     }
 
-    /// [`Self::send_fix_turn`] in `mode`, started or queued: a lead's wake turn runs in the mode its own turn ran in
-    /// (walk r4, Nov 29), whoever sends it. `None` is the fix turns' Ask, and a queued one the sender's mode.
+    /// [`Self::send_fix_turn`] in `mode`, started or queued: a lead's wake turn runs in the mode its own turn ran in,
+    /// whoever sends it. `None` is the fix turns' Ask, and a queued one the sender's mode.
     pub(crate) fn send_turn_as(
         &self,
         tid: i64,

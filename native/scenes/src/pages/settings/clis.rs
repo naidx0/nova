@@ -487,10 +487,10 @@ pub fn provider_line(c: &Cli, latest: Option<&str>) -> ProviderLine {
 }
 
 impl ProviderLine {
-    /// The tip on the alert glyph beside the version, only when it is under the floor Sequence supports. Review 10 (Nov
-    /// 20 2026, "we're not doing this double UI element ... could be like an alert"): the version column keeps the
+    /// The tip on the alert glyph beside the version, only when it is under the floor Sequence supports. No double UI
+    /// element, an alert instead: the version column keeps the
     /// version and the glyph says the rest on hover; it read "Below the supported X." in place of the version, beside
-    /// the update pill. Review 8: the pill's tooltip names the version it moves to, so nothing repeats "Latest X. Update with Y."
+    /// the update pill. The pill's tooltip names the version it moves to, so nothing repeats "Latest X. Update with Y."
     pub fn unsupported_tip(&self) -> Option<String> {
         use nova_data::seq_clis::VersionStatus;
         (self.update && self.floor == VersionStatus::BelowMinimum).then(|| format!("Below the supported {}", self.min.clone().unwrap_or_default()))
@@ -921,7 +921,7 @@ pub fn refresh_one(kind: &str, cx: &mut App) {
         }
     });
     cx.refresh_windows();
-    // The check runs the CLI; on the foreground it froze the window (Max, Nov 25: Continue after sign-in stalled).
+    // The check runs the CLI; on the foreground it froze the window (Continue after sign-in stalled).
     let task = cx.background_executor().spawn(async move {
         let row = api.provider_status_check_one(&kind0);
         let fresh = api.live.get().and_then(|live| {
@@ -1147,7 +1147,7 @@ pub fn kind_of(provider: nova_kit::catalog::Provider) -> &'static str {
     match provider {
         P::Anthropic => "claude",
         P::OpenAI => "codex",
-        // Review 12: Antigravity is Google's entry; Gemini CLI is listed nowhere.
+        // Antigravity is Google's entry; Gemini CLI is listed nowhere.
         P::Google => "antigravity",
         P::Xai => "grok",
         P::Cursor => "cursor",
@@ -1229,13 +1229,13 @@ mod tests {
     #[test]
     fn the_provider_line_offers_update_to_latest_only_where_it_is_behind_or_under_the_floor() {
         use nova_data::seq_clis::VersionStatus;
-        // Contract change (review 8, Nov 20 2026, fewer grey second lines): behind the latest, above the floor, the pill
+        // Contract change (fewer grey second lines): behind the latest, above the floor, the pill
         // alone ("Update", whose tooltip is "Update to 2.1.300" and which runs `claude update`); no line under the name.
         // It said "Latest 2.1.300. Update with claude update."
         let l = provider_line(&cli("claude", Some("2.1.200"), true), Some("2.1.300"));
         assert!(l.update && l.floor == VersionStatus::Ok);
         assert_eq!((l.latest.as_deref(), l.hint.as_deref(), l.unsupported_tip()), (Some("2.1.300"), Some("claude update"), None));
-        // Under the floor: the alert's tip says so, and only that. Contract change (review 10, Nov 20 2026): a tip on a
+        // Under the floor: the alert's tip says so, and only that. Contract change: a tip on a
         // glyph beside the version, so no full stop; it was the line "Below the supported 2.1.0." in the version's place.
         let l = provider_line(&cli("claude", Some("2.0.3"), true), None);
         assert_eq!(l.unsupported_tip().as_deref(), Some("Below the supported 2.1.0"));
@@ -1243,7 +1243,7 @@ mod tests {
         assert!(!provider_line(&cli("claude", Some("2.1.300"), true), Some("2.1.300")).update);
         assert!(!provider_line(&cli("claude", None, true), Some("2.1.300")).update);
         assert!(!provider_line(&cli("claude", Some("2.0.3"), false), Some("2.1.300")).update);
-        // Contract change (review 8, Nov 20 2026): Cursor's update was never offered, its hint keyed by the binary
+        // Contract change: Cursor's update was never offered, its hint keyed by the binary
         // (`cursor-agent`) while the page asks by the registry's id; Devin is the agent with no update command.
         assert!(provider_line(&cli("cursor", Some("1.0.0"), true), Some("9.0.0")).update, "Cursor updates by its id");
         assert!(!provider_line(&cli("devin", Some("1.0.0"), true), Some("9.0.0")).update);
@@ -1252,7 +1252,7 @@ mod tests {
         assert!(l.update && !l.unsupported_tip().unwrap_or_default().to_lowercase().contains("roll"));
     }
 
-    /// Review 8 ("update it" in one click): every agent program Sequence knows, read from the registry, has its own
+    /// Update in one click: every agent program Sequence knows, read from the registry, has its own
     /// update command by its id, except the ones that update themselves. A new agent fails here until it says which.
     #[test]
     fn every_known_agent_updates_by_its_id_or_updates_itself() {

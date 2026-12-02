@@ -597,7 +597,7 @@ impl Store {
         if let Some(p) = c.permission {
             t.approval = Some(p.mode());
         }
-        // Full access is full access (Max's walk, Nov 22): choosing it lifts any tool limit, such as the one a role
+        // Full access is full access: choosing it lifts any tool limit, such as the one a role
         // preset carried in. A limit set after it is the person's own and stays.
         if obj.contains_key("permission") && c.permission == Some(Permission::FullAutonomy) {
             t.tools = None;
@@ -1700,13 +1700,13 @@ mod tests {
         let s = Store::memory_db().unwrap();
         mate(&s, "ada", "Ada");
         let chat = s.create_thread("Launch", "claude", None).unwrap();
-        s.add_thread_person(chat, "max", "Max").unwrap();
-        s.add_thread_teammate(chat, "ada", "max").unwrap().unwrap();
+        s.add_thread_person(chat, "ana", "Ana").unwrap();
+        s.add_thread_teammate(chat, "ada", "ana").unwrap().unwrap();
         s.pilot_pause("ada", true).unwrap();
         // A run would fail to start: the program does not exist. A paused pilot is never started.
         let spec = |_: &Teammate, _: &str| crate::AgentSpec::new("no-such-agent-binary");
         // Models answer only when called on (owner, Nov 5 2026): the message names Ada, who is paused.
-        let replies = crate::groupchat::group_turn(&s, chat, "max", "@ada hello", spec)
+        let replies = crate::groupchat::group_turn(&s, chat, "ana", "@ada hello", spec)
             .await
             .unwrap();
         assert!(replies.is_empty());

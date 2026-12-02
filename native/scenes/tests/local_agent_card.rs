@@ -1,6 +1,6 @@
 //! #1238 review (PR 1255): the Local agent card on Settings > Agents at the narrowest window (720). Each row's title
 //! draws whole beside its field, and the words under the rows (a long refusal here) wrap beside Add, never under it.
-//! A throwaway back end on the repo's fake agent CLIs. Contract change (review 8): the card is Add agent's own page
+//! A throwaway back end on the repo's fake agent CLIs. Contract change: the card is Add agent's own page
 //! (agents/new), no longer a card at the foot of the Agents list.
 
 use gpui::{px, size, TestAppContext};

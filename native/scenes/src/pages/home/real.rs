@@ -275,8 +275,8 @@ pub fn daily_by_model(events: &[seq_usage::UsageEvent], tz: &jiff::tz::TimeZone)
     rows.into_iter().map(|((d, m), v)| (d, m, v)).collect()
 }
 
-/// By model for one range (T82): `events` on the range's calendar days in `tz`, the days its bars draw (walk r4 lane
-/// S, "a bit inaccurate": a rolling window of hours counted part of a day no bar shows, so the rows did not add up to
+/// By model for one range (T82): `events` on the range's calendar days in `tz`, the days its bars draw (a
+/// rolling window of hours counted part of a day no bar shows, so the rows did not add up to
 /// the bars).
 pub fn range_models(range: Range, today: jiff::civil::Date, tz: &jiff::tz::TimeZone, events: &[seq_usage::UsageEvent]) -> Vec<ModelUsage> {
     let first = range_days(range, today).first().copied().unwrap_or(today);
@@ -304,8 +304,8 @@ pub fn by_model(events: &[seq_usage::UsageEvent]) -> Vec<ModelUsage> {
         r.3 += e.cost_usd.unwrap_or(0.0);
         r.4 |= e.cost_usd.is_some();
     }
-    // The most tokens first: Usage shows no cost (walk r6, Max: "stuff like cost I don't care about... it's just not
-    // relevant for me nor for the users").
+    // The most tokens first: Usage shows no cost (cost is not relevant
+    // to the person).
     nova_data::sequence_core::sort::by(&mut rows, &|a, b| b.2.cmp(&a.2).then(b.3.total_cmp(&a.3)));
     // Every other model folds last, whatever it spent.
     if let Some(i) = rows.iter().position(|r| r.0.as_ref() == super::usage::OTHER) {
@@ -418,7 +418,7 @@ fn reload_plans(b: &Back, cx: &mut App) {
 
 /// The plan limits changed (`usage://limits`, a limits probe is done): read them again, in the background.
 pub fn plans_changed(cx: &mut App) {
-    // Before Home has opened there is no copy to refresh: Home reads the plans when it opens (Max, Dec 1 2026: the
+    // Before Home has opened there is no copy to refresh: Home reads the plans when it opens (the
     // usage corner's Use crashed 0.2.1 on Windows with "no state of type ...HomeState exists").
     if !cx.has_global::<HomeState>() {
         return;
@@ -735,14 +735,14 @@ mod tests {
         assert!((w.total_usd - 3.5).abs() < 1e-9);
         let m = series(Range::Month, today, &daily);
         assert_eq!(m.points.len(), 30);
-        // Contract change (walk r4 lane S: "7 days, 30 days, 90 days"; was twelve month bars).
+        // Contract change (7 days, 30 days, 90 days; was twelve month bars).
         let q = series(Range::Quarter, today, &daily);
         assert_eq!(q.points.len(), 90);
         assert_eq!(q.points[89], ("5".into(), 2.0), "today last");
         assert!((q.total_usd - 7.5).abs() < 1e-9, "the 34-day-old spend is inside 90 days");
     }
 
-    /// Walk r4 lane S ("a bit inaccurate"): By model counts the days the bars draw. A run late on the eighth day back
+    /// By model counts the days the bars draw. A run late on the eighth day back
     /// is under seven days of hours but on no bar of the week, so the week's rows leave it out and add up to its bars.
     #[test]
     fn by_model_counts_the_days_the_bars_draw() {
@@ -777,8 +777,8 @@ mod tests {
         assert!((spent - 2.0).abs() < 1e-9);
     }
 
-    /// Contract change (walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me nor
-    /// for the users"; was: an unpriced model reads "Price unknown" and the most spent comes first). By model lists the
+    /// Contract change (cost is not relevant to the person; was: an unpriced model reads "Price unknown" and the
+    /// most spent comes first). By model lists the
     /// most tokens first, and a model with no published price (Antigravity's Gemini models) keeps its row and its
     /// tokens.
     #[test]
@@ -810,7 +810,7 @@ mod tests {
         assert!(order[0].1 > order[1].1 && !rows[0].priced && rows[1].priced, "the unpriced model, with more tokens, first: {order:?}");
     }
 
-    /// Max, Nov 23 (05): the legend and By model listed raw ids beside model names ("claude-opus-5" by "Opus 5.5",
+    /// The legend and By model listed raw ids beside model names ("claude-opus-5" by "Opus 5.5",
     /// "<synthetic>", "codex-auto-review"). The ids from that shot, each as Usage names it: no raw id, no placeholder,
     /// a harness's own pass folded into Other and listed last; two ids of one model are one row.
     #[test]
@@ -862,9 +862,8 @@ mod tests {
             ev("claude-opus-5", "s5", 5.0),
         ]);
         let names: Vec<&str> = rows.iter().map(|m| m.model.as_ref()).collect();
-        // Contract change (walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me
-        // nor for the users"; was the most spent first, Opus then Haiku): the most tokens first, so Haiku's two runs
-        // lead.
+        // Contract change (cost is not relevant to the person; was the most spent first, Opus then Haiku): the most
+        // tokens first, so Haiku's two runs lead.
         assert_eq!(names, ["Haiku 4.5", "Opus 5", super::super::usage::OTHER], "one row per name, Other last, no placeholder");
         assert_eq!((rows[0].runs, rows[0].tokens), (2, 2 * rows[1].tokens), "the two Haiku ids are one row");
     }

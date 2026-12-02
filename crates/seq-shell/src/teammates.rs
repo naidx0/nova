@@ -744,7 +744,7 @@ mod tests {
         let g = memory_call(
             &s,
             &ja,
-            &add("Max wants release notes in plain words", "global"),
+            &add("Rae wants release notes in plain words", "global"),
         )
         .unwrap();
         assert_eq!(g["scope"], "global");
@@ -752,7 +752,7 @@ mod tests {
         let in_b = turn_brief(&s, Some(&j), chat_b, None, Some(pb), false).unwrap();
         assert!(in_b.starts_with("You are Juniper"), "{in_b}");
         assert!(
-            in_b.contains("[everywhere] Max wants release notes in plain words"),
+            in_b.contains("[everywhere] Rae wants release notes in plain words"),
             "{in_b}"
         );
         assert!(

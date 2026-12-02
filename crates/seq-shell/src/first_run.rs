@@ -1,4 +1,4 @@
-//! First run's back end (review 12 section 1, amendment 4: a Nova chat in the real app, one question at a time). The
+//! First run's back end (a Nova chat in the real app, one question at a time). The
 //! plans question shows what is on this computer, already picked ("Found on this computer"); the sign-in question runs
 //! the CLI's own login (`Api::accounts_connect`, ToS rule 4: nothing here reads or copies a token); the folder question
 //! shows the default workspace (`nova_data::default_folder_path`); the run is shown once (`first-run.json`), and
@@ -103,7 +103,7 @@ impl Api {
 mod tests {
     use super::*;
 
-    /// Review 12 section 1: what is found on this computer arrives picked, a hidden provider is never offered, the plan
+    /// What is found on this computer arrives picked, a hidden provider is never offered, the plan
     /// shows when an account knows it, and the run is shown once until "Run setup again".
     #[test]
     fn what_is_found_on_this_computer_arrives_picked_and_the_run_is_shown_once() {
@@ -132,7 +132,7 @@ mod tests {
             run.providers.iter().skip(2).all(|p| !p.found),
             "the rest are offered, not picked"
         );
-        // Walk r2 K10 and finding 9: the offered rest favours no provider; it reads in name order, not the registry's
+        // The offered rest favours no provider; it reads in name order, not the registry's
         // (which lists Claude Code first).
         let rest: Vec<String> = run
             .providers

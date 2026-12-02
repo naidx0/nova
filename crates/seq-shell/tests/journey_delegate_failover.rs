@@ -378,7 +378,7 @@ async fn a_leads_delegate_is_a_child_run_whose_result_returns_to_the_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Nov 27 walk ("start a coding thread under a Sonnet 5.5 subagent, call it tree drawing"): the fake lead's
+/// "Start a coding thread under a Sonnet 5.5 subagent, call it tree drawing": the fake lead's
 /// `delegate` carries title, provider, model and effort; the child really starts with them and its result returns.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_leads_delegate_starts_a_titled_child_on_the_asked_model_and_effort() {
@@ -474,7 +474,7 @@ async fn a_leads_delegate_starts_a_titled_child_on_the_asked_model_and_effort() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Max, Nov 25 walk: after "Opened a sub-thread" he could not see what the child was doing. A lead's view now hears
+/// After "Opened a sub-thread" the person must see what the child is doing. A lead's view hears
 /// `thread://child` as the delegated child works: its state and its last step, before the report that ends it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_leads_view_hears_what_its_delegate_is_doing_before_it_reports() {
@@ -1170,7 +1170,7 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The owner's surface: Lead runs on Antigravity (an ACP provider). The fake ACP session itself lists `delegate` and
+/// A real setup: Lead runs on Antigravity (an ACP provider). The fake ACP session itself lists `delegate` and
 /// `await`, starts the named Claude child on Sonnet 5.5/high, and receives its result.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_antigravity_pilot_dm_lists_delegate_and_starts_the_named_child() {
@@ -1442,7 +1442,7 @@ async fn a_pilot_dm_asks_once_with_the_child_title_and_model_in_ask_first() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r4 (Nov 29): a lead whose reply ends while a thread it started still runs is idle, not one open turn held for
+/// A lead whose reply ends while a thread it started still runs is idle, not one open turn held for
 /// the thread, so the person's next message runs at once; the thread's result comes back as a turn of its own once it
 /// settles.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1511,7 +1511,7 @@ async fn a_lead_whose_reply_ends_waits_idle_and_its_threads_result_comes_back_as
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r4 (Nov 29): the turn that brings a lead its threads' results runs in the mode its own turn ran in, so a
+/// The turn that brings a lead its threads' results runs in the mode its own turn ran in, so a
 /// Full access lead (a Pilot on full autonomy, or a chat the person ran in Full access) is never asked again there:
 /// the same "Full access inherited" contract as its typed turns.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1536,7 +1536,7 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
         .unwrap();
     let chat = lead(&api, &project);
     // The Pilot's DM is asked in the chat's Ask (full autonomy makes it Skip); the chat runs in Full access (Skip).
-    // Contract change (walk r6 RT brief, gap 1: "A non-coding run (a Pilot's own chat, a channel, a group, a side
+    // Contract change ("A non-coding run (a Pilot's own chat, a channel, a group, a side
     // thread) gets no file-writing or shell tools"): the DM's wake turn is still never asked, but its shell command is
     // refused there (it hands code work to a coding thread); the coding chat's is allowed as before.
     for (thread, mode, said) in [
@@ -1573,7 +1573,7 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r4 (Nov 29): a lead busy with the person's next turn when its threads settle gets their results queued; the
+/// A lead busy with the person's next turn when its threads settle gets their results queued; the
 /// queued turn still runs in the mode the lead's delegating turn ran in, not the mode the queue is sent with.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_queued_wake_turn_keeps_the_leads_mode() {

@@ -1,4 +1,4 @@
-//! The Browser panel's live picture (Max, Nov 29: the Pilot's side pane holds Pages and the live browser): a stream of
+//! The Browser panel's live picture (the Pilot's side pane holds Pages and the live browser): a stream of
 //! frames drawn as one image, replaced as each frame lands, and the person's clicks and keys sent back through a sink.
 //! The picture is a staged loop (`motion::stand_in`): the page lays out its box, the panel's whole body as a browser's
 //! page fills its window, and each frame redraws the picture alone, never the page. It asks its source for a frame only while it is drawn, once a frame; hidden (another panel,

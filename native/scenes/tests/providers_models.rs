@@ -1,6 +1,6 @@
-//! #1034 slice 3a, Max Nov 22: under an opened provider on Settings > Providers its models are listed right under it,
+//! #1034 slice 3a: under an opened provider on Settings > Providers its models are listed right under it,
 //! with their count on a "Models" row that folds them; a search pill narrows them, and each one's star and hide survive a restart (the
-//! local UI settings file, `models.starred` and `models.hidden`). Owner Nov 25: the "Shown in the model menu" dropdown is
+//! local UI settings file, `models.starred` and `models.hidden`). The "Shown in the model menu" dropdown is
 //! the one place a model is hidden, and its value reads as the shown models' names. Scene data only (no back end), as
 //! the page lists sample models only there. Its own test binary: it points the UI settings at a test folder for the
 //! whole process.
@@ -103,7 +103,7 @@ fn models_are_listed_under_an_opened_provider_then_search_star_and_hide_across_a
     settings::enable_for_this_test();
 
     let vcx = open(cx);
-    // Max, Nov 22: no "Models 3" row over them; the models are simply listed under the opened provider.
+    // No "Models 3" row over them; the models are simply listed under the opened provider.
     assert!(
         !drawn(vcx, "models-claude-head") && !drawn(vcx, "models-claude-count:3"),
         "no Models row with a count"
@@ -178,7 +178,7 @@ fn models_are_listed_under_an_opened_provider_then_search_star_and_hide_across_a
 fn a_search_that_matches_nothing_says_so_in_a_model_row(cx: &mut TestAppContext) {
     enable_isolated();
     let vcx = open(cx);
-    // Contract change (owner, walk Nov 29 17:13: "more room per row"): a row is 52, was 44; the empty search's row
+    // Contract change (more room per row): a row is 52, was 44; the empty search's row
     // keeps a model row's height, measured.
     let model = vcx
         .debug_bounds("model-row-claude-claude-opus-5-5")

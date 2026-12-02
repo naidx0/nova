@@ -1,4 +1,4 @@
-//! Plan limits asked for, not waited for (Max, Nov 22: "No limit data" on every account). Limits used to arrive only as
+//! Plan limits asked for, not waited for (every account once read "No limit data"). Limits used to arrive only as
 //! a side effect of a run inside Nova (Codex's `account/rateLimits/read` at session start, Claude's `rate_limit_event`
 //! or a statusline hook nobody installs), so a fresh install showed none. T3 Code asks each provider directly, as part
 //! of its provider snapshot (`packages/provider-core/src/server/snapshotProbe.ts`, `usageLimits.ts`,
@@ -194,7 +194,7 @@ pub fn providers_off(data: &std::path::Path) -> std::collections::BTreeSet<Strin
         .unwrap_or_default()
 }
 
-/// The usage set (Max, Nov 23): the accounts Nova holds whose provider is on. Usage probes, scans and lists these and
+/// The usage set: the accounts Nova holds whose provider is on. Usage probes, scans and lists these and
 /// nothing else: a CLI found on PATH with no account row is an Add offer in Settings, never a row of numbers.
 pub fn usage_accounts(data: &std::path::Path, accounts: Vec<Account>) -> Vec<Account> {
     let off = providers_off(data);
@@ -462,7 +462,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Direction change (Max, Nov 24): a saved CLI login is never adopted just because it exists. The person adds a
+    /// Direction change: a saved CLI login is never adopted just because it exists. The person adds a
     /// provider; only that added account is in the usage set and probed.
     #[test]
     fn a_signed_in_cli_is_probed_only_after_the_person_adds_it() {
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(u.probe_reason("acc_codex"), Some((ProbeReason::Ok, 10)));
     }
 
-    /// The usage set (Max, Nov 23: "find a CLI you wouldn't even have enabled and show false data"): the accounts Nova
+    /// The usage set (never a CLI the person did not enable, shown with false data): the accounts Nova
     /// holds whose provider is on. A CLI with no account row and a provider turned off in Settings are never probed,
     /// scanned or listed.
     #[test]
@@ -553,7 +553,7 @@ mod tests {
             .with_store(Box::new(seq_vault::MemStore::default()));
         let claude = accounts.add("claude", "Work", None, false).unwrap();
         accounts.add("codex", "Team", None, false).unwrap();
-        // Review 12: Gemini CLI is hidden (`providers::HIDDEN`), so its account is in no usage list; Antigravity is Google.
+        // Gemini CLI is hidden (`providers::HIDDEN`), so its account is in no usage list; Antigravity is Google.
         accounts.add("gemini", "Gemini", None, false).unwrap();
         let google = accounts.add("antigravity", "Google", None, false).unwrap();
         std::fs::write(

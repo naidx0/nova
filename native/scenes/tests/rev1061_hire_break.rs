@@ -57,7 +57,7 @@ fn on(agent: &str) -> Hire {
 #[gpui::test]
 fn onboarding_runs_twice_and_on_every_provider(cx: &mut TestAppContext) {
     let api = boot(cx, "rev1061-onboarding");
-    // Review 12: Google runs on Antigravity (its one entry); Gemini CLI is listed nowhere.
+    // Google runs on Antigravity (its one entry); Gemini CLI is listed nowhere.
     for p in ["claude", "claude", "codex", "antigravity", "grok", "cursor"] {
         first_pilot(&api, p)
             .unwrap_or_else(|e| panic!("onboarding on {p}: {e} ({:?})", names(&api)));
@@ -190,7 +190,7 @@ fn a_refused_hire_makes_no_pilot(cx: &mut TestAppContext) {
         "a refused effort left {:?}",
         names(&api)
     );
-    // Codex takes a real level: that hire is made. Contract change (review 12, Nov 24): this was Gemini CLI, which is
+    // Codex takes a real level: that hire is made. Contract change: this was Gemini CLI, which is
     // listed nowhere now, so no hire can run on it.
     let ok = Hire {
         effort: Some("high".into()),

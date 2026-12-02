@@ -138,7 +138,7 @@ fn run_shows_the_fake_clis_output_in_a_card_under_the_field(cx: &mut TestAppCont
 }
 
 /// The Agents tab with a third agent installed (the fake claude's program under another name), so a chain can hold two.
-/// Contract change (review 12, Nov 24): the third is OpenCode; Gemini CLI is listed nowhere, so it cannot join a loop.
+/// Contract change: the third is OpenCode; Gemini CLI is listed nowhere, so it cannot join a loop.
 fn open_three(cx: &mut TestAppContext, tag: &str) -> (std::sync::Arc<nova_data::Api>, gpui::VisualTestContext) {
     cx.executor().allow_parking();
     let mut found = nova_data::testing::fake_clis();
@@ -179,7 +179,7 @@ fn pick(vcx: &mut gpui::VisualTestContext, selector: &'static str, n: usize) {
     click(vcx, opt);
 }
 
-/// Review 8 (Nov 20 2026, "one cycle ... a loop, and you just add the things"): contract change from a chain per agent.
+/// Contract change from a chain per agent: one loop, and agents are simply added to it.
 /// Failover is one loop. Each agent in it falls over to the agents after it, round the loop, and the chains are saved
 /// together (`agent_failover_set` for every agent); an agent outside the loop has none. One agent alone is held on screen
 /// until a second closes the loop, and nothing is saved for it.
@@ -192,7 +192,7 @@ fn failover_is_one_loop_that_adds_removes_and_reorders_and_saves_each_change(cx:
     let follows = |api: &std::sync::Arc<nova_data::Api>| api.store.lock().unwrap().failover_enabled("/work/any-project").unwrap();
     assert!(vcx.debug_bounds("failover-on").is_some(), "the switch row is drawn");
     assert!(vcx.debug_bounds("failover-add").is_none() && vcx.debug_bounds("failover-loop").is_none(), "off: no loop");
-    // Review 10 ("just one loop ... remove all this extra little banter"): the switch row is its title alone.
+    // One loop and no extra words around it: the switch row is its title alone.
     assert!(vcx.debug_bounds("failover-on-detail").is_none(), "no line under the switch's title");
     assert!(!api.failover_default_get().unwrap() && !follows(&api), "off until turned on");
     click(&mut vcx, "failover-on");
@@ -211,7 +211,7 @@ fn failover_is_one_loop_that_adds_removes_and_reorders_and_saves_each_change(cx:
     let s = |v: [&str; 2]| v.map(String::from).to_vec();
     assert_eq!(chains(&api), [s(["codex", "opencode"]), s(["opencode", "claude"]), s(["claude", "codex"])], "each goes on round the loop");
     assert!(vcx.debug_bounds("failover-add").is_none(), "nobody left to add");
-    // Max's walk (Nov 22): a node's x and move-later sit inside it, at its end, not floating over its corner.
+    // A node's x and move-later sit inside it, at its end, not floating over its corner.
     for k in ["claude", "codex", "opencode"] {
         let node = vcx.debug_bounds(format!("failover-node-{k}").leak()).expect("node");
         let x = vcx.debug_bounds(format!("failover-remove-{k}").leak()).expect("its x");
@@ -231,7 +231,7 @@ fn failover_is_one_loop_that_adds_removes_and_reorders_and_saves_each_change(cx:
     assert!(vcx.debug_bounds("failover-add").is_none(), "and the loop goes");
 }
 
-/// Review 8: the loop reads left to right, an edge from each node to the next, and its line runs back under them from
+/// The loop reads left to right, an edge from each node to the next, and its line runs back under them from
 /// the last node's middle into the first's, where an arrow points up into it. Add sits after the loop, listing only the
 /// agents not in it.
 #[gpui::test]
@@ -261,7 +261,7 @@ fn the_loop_runs_back_from_the_last_node_into_the_first_and_adds_who_is_left(cx:
 }
 
 /// The loop's own rules: it is read from the first agent with a chain, kept to the installed agents once each; each
-/// agent in it goes on round it to every other one (no cap, Max's walk Nov 22); one alone, or one outside it, has none.
+/// agent in it goes on round it to every other one (no cap); one alone, or one outside it, has none.
 #[test]
 fn a_loop_gives_each_agent_the_agents_after_it_round_the_loop() {
     use nova_scenes::pages::settings::agent_page::{chains_for_ring, ring_of};
@@ -281,9 +281,8 @@ fn a_loop_gives_each_agent_the_agents_after_it_round_the_loop() {
 }
 
 /// T72: the CLI modes list is "Follow the chat" first, then the agent's levels; a pick saves the level's id with
-/// `agent_mode_set` and reads back, and the first option clears it. Contract change (Max, Nov 29 21:25: "when you're
-/// using that agent, it has to route properly to that agent's actual permission systems"): Claude Code's levels are
-/// its CLI's own, so its Plan follows Accept edits.
+/// `agent_mode_set` and reads back, and the first option clears it. Contract change (an agent's levels route to
+/// that agent's own permission system): Claude Code's levels are its CLI's own, so its Plan follows Accept edits.
 #[gpui::test]
 fn modes_list_the_agents_levels_with_following_the_chat_first_and_save_the_pick(cx: &mut TestAppContext) {
     let (api, mut vcx) = open(cx, "agent-modes");
@@ -392,8 +391,8 @@ fn a_managed_update_completion_clears_or_keeps_its_state(cx: &mut TestAppContext
 }
 
 /// Provider cards: a CLI behind the latest release (above its floor) gets the Update pill; a CLI not installed gets
-/// neither. Contract change (review 8, "one click: sign in, install or update"): the pill's tooltip names the update,
-/// so the row says no more than its version (review 9: in the shared column, on the name's line); a second line under
+/// neither. Contract change (one click: sign in, install or update): the pill's tooltip names the update,
+/// so the row says no more than its version (in the shared column, on the name's line); a second line under
 /// the name is gone.
 #[gpui::test]
 fn a_cli_behind_the_latest_shows_the_pill_and_no_detail_line(cx: &mut TestAppContext) {
@@ -402,7 +401,7 @@ fn a_cli_behind_the_latest_shows_the_pill_and_no_detail_line(cx: &mut TestAppCon
     let mut vcx = vcx.clone();
     vcx.run_until_parked();
     let has = |vcx: &mut gpui::VisualTestContext, s: &'static str| vcx.debug_bounds(s).is_some();
-    assert!(has(&mut vcx, "agent-update-2"), "grok 0.4.1 is behind 0.5.0, with no floor (review 12: it took Gemini CLI's row, which is listed nowhere)");
+    assert!(has(&mut vcx, "agent-update-2"), "grok 0.4.1 is behind 0.5.0, with no floor (it took Gemini CLI's row, which is listed nowhere)");
     let (row, title) = (vcx.debug_bounds("agent-2").expect("grok's row"), vcx.debug_bounds("agent-2-title").expect("its name"));
     let detail = vcx.debug_bounds("agent-2-detail").expect("its version");
     // Contract change: a one-line row is the kit's list-row height (56; it was 52, so "under 56" meant one line).
@@ -410,7 +409,7 @@ fn a_cli_behind_the_latest_shows_the_pill_and_no_detail_line(cx: &mut TestAppCon
     assert!(!has(&mut vcx, "agent-3-detail") && !has(&mut vcx, "agent-update-3"), "opencode is not installed");
 }
 
-/// Review 10 (Nov 20 2026, "we're not doing this double UI element ... could be like an alert"): a version under the
+/// No double element, an alert instead: a version under the
 /// floor stays in the version column with an alert glyph after it (its tip names the floor), before the update pill; a
 /// version only behind the latest gets no glyph. Contract change: the column read "Below the supported 2.1.0." there.
 #[gpui::test]
@@ -529,8 +528,8 @@ fn the_list_is_checked_again_once_when_the_install_ends(cx: &mut TestAppContext)
     assert!(vcx.update(|_, cx| e.read(cx).installing.is_empty()));
 }
 
-/// Review 9 (Nov 20 2026): "not everything in pill section cards ... if we do put them there, give them enough
-/// spacing"; the Plugins list reads clearer. Each agent row stands 52 tall with an 18 logo, and its version sits in
+/// Not everything goes in pill section cards, and what does gets enough spacing; the Plugins list reads clearer.
+/// Each agent row stands 52 tall with an 18 logo, and its version sits in
 /// the column every Settings list shares (where Plugins says what a plugin does). No scan-everything footer: provider
 /// checks are one provider at a time.
 #[gpui::test]
@@ -631,7 +630,7 @@ fn failover_names_are_whole_when_the_row_has_room_and_cut_inside_the_node_when_i
     assert!(cut >= 1, "the narrow control cuts a name");
 }
 
-/// Max asked for the rename: the `grok` coding app is Grok Build wherever coding apps are listed (Grok alone is xAI's
+/// The rename: the `grok` coding app is Grok Build wherever coding apps are listed (Grok alone is xAI's
 /// model and plan), named as the registry names it: the Failover loop and Settings > Coding apps (608v), first run
 /// (the detected list and the onboarding scenes' sample) and history import.
 #[gpui::test]
@@ -660,7 +659,7 @@ fn the_grok_coding_app_is_grok_build_on_every_surface_that_lists_coding_apps(cx:
     assert!(f32::from(shown.size.width) >= whole - 0.5, "the loop shows Grok Build whole: {} of {whole}", f32::from(shown.size.width));
 }
 
-/// Max's walk (Nov 30 18:42, "making sure you can drag and drop"): a Failover node dragged onto another takes its place
+/// Drag and drop: a Failover node dragged onto another takes its place
 /// in the loop, as a row dragged in the Automations list does, and the new order is what the store keeps (a restart
 /// reads it back from there).
 #[gpui::test]

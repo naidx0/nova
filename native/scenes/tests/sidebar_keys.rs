@@ -97,7 +97,7 @@ fn alt_shift_down_jumps_to_the_next_unread_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_composer_with_a_queued_message_keeps_alt_up(cx: &mut TestAppContext) {
     // Messages wait in site-launch: Alt+Up in its composer edits the last one.
-    // Contract change (Max, Nov 26 walk): a sample channel carries no goal, so the test brings the queue.
+    // Contract change: a sample channel carries no goal, so the test brings the queue.
     let (nova, vcx) = open(cx, Route::Channel("site-launch".into()));
     let view = vcx.update(|_, cx| nova_scenes::chat::thread("site-launch", cx));
     vcx.update(|_, cx| view.update(cx, |v, _| v.model.goal = Some(nova_scenes::chat::data::launch_goal())));
@@ -126,7 +126,7 @@ fn a_composer_with_a_queued_message_keeps_alt_up(cx: &mut TestAppContext) {
     assert_eq!(route(&nova, vcx), Route::Channel("site-launch".into()), "the row above");
 }
 
-/// Review of PR 1266: a focused multi-line field outside the thread composer keeps Alt+Up and Down (the macOS paragraph
+/// A focused multi-line field outside the thread composer keeps Alt+Up and Down (the macOS paragraph
 /// keys); the sidebar does not move.
 #[gpui::test]
 fn a_focused_field_outside_the_thread_composer_keeps_alt_arrows(cx: &mut TestAppContext) {
@@ -141,7 +141,7 @@ fn a_focused_field_outside_the_thread_composer_keeps_alt_arrows(cx: &mut TestApp
     }
 }
 
-/// Review of PR 1266: a page with no sidebar row (Settings) does nothing on Alt+Up or Down.
+/// A page with no sidebar row (Settings) does nothing on Alt+Up or Down.
 #[gpui::test]
 fn alt_arrows_do_nothing_from_a_page_without_a_row(cx: &mut TestAppContext) {
     let at = Route::SettingsPage("pilots".into());
@@ -153,8 +153,8 @@ fn alt_arrows_do_nothing_from_a_page_without_a_row(cx: &mut TestAppContext) {
     }
 }
 
-/// Contract change (owner, Nov 29: "Threads should be [above] people and people should be at the bottom"; from Nov 28
-/// walk r3 People sat above Threads): Alt+Down reaches the threads before the people (DMs and group chats), in the
+/// Contract change (Threads above People, People at the bottom; People sat above
+/// Threads): Alt+Down reaches the threads before the people (DMs and group chats), in the
 /// order they are drawn, People last.
 #[gpui::test]
 fn alt_down_reaches_threads_before_people(cx: &mut TestAppContext) {

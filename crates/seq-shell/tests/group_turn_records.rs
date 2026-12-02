@@ -1,4 +1,4 @@
-//! Walk round 2, D1 finding 7: after four finished turns the Usage page read Spend $0, Sessions 0, Tokens 0, Finished 0%.
+//! After four finished turns the Usage page read Spend $0, Sessions 0, Tokens 0, Finished 0%.
 //! A new thread in a workspace is a group chat, and its member turns (`group_chat_turn`, the Session engine) only
 //! streamed their events to the window: the thread never read as done and the turn's usage was never stored. A finished
 //! member turn ends its thread `done` and keeps the usage its provider reported, in the store (what Metrics windows
@@ -68,8 +68,8 @@ async fn a_finished_group_turn_ends_its_thread_done_and_keeps_its_usage() {
         .unwrap();
         s.put_teammate(&ada).unwrap();
         let t = s.create_thread("group", "claude", None).unwrap();
-        s.add_thread_person(t, "max", "Max").unwrap();
-        s.add_thread_teammate(t, "ada", "max").unwrap();
+        s.add_thread_person(t, "rae", "Rae").unwrap();
+        s.add_thread_teammate(t, "ada", "rae").unwrap();
         t
     };
     let emit: seq_shell::team::MemberEmit = Arc::new(|_, _| {});
@@ -79,7 +79,7 @@ async fn a_finished_group_turn_ends_its_thread_done_and_keeps_its_usage() {
         .group_chat_turn(
             chat,
             thread,
-            "max".into(),
+            "rae".into(),
             "@Ada hello".into(),
             vec![],
             emit,

@@ -378,8 +378,8 @@ fn until(nova: &Entity<Nova>, vcx: &mut VisualTestContext, what: &str, done: imp
     panic!("{what}: not seen in 30 s (route {route:?}, drawn {drawn:?}, window {size:?}, pane {pane:?})");
 }
 
-/// Max, 17:39 walk (P7, 21 and 17): a page a Pilot wrote, in a DM or a channel, opened in his outside browser. "I'd
-/// love to see it in a page side by side." A page file chip opens beside the conversation on both surfaces, the route
+/// A page a Pilot wrote, in a DM or a channel, opened in the outside browser; it belongs side by side with the
+/// conversation. A page file chip opens beside the conversation on both surfaces, the route
 /// kept; one in the channel's folder is kept as its page, one outside (a scratch folder) is copied into the artifact store as a snapshot.
 #[gpui::test]
 fn a_page_file_chip_opens_beside_a_pilot_dm_and_a_channel(cx: &mut TestAppContext) {
@@ -508,9 +508,9 @@ fn a_page_symlink_opens_only_when_its_target_is_a_page() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Owner's walk, Nov 28, 40: a coding thread with its code pane shut and a page open beside it drew the bar's own
+/// A coding thread with its code pane shut and a page open beside it drew the bar's own
 /// buttons (More, Details, the work panel's code glyph) under the page's head at the top right, the X over the code
-/// glyph ("you can see code ... in the background"). They stand left of the page's head, over the chat, as in a DM.
+/// glyph, code showing behind it. They stand left of the page's head, over the chat, as in a DM.
 #[gpui::test]
 fn a_shut_coding_threads_bar_buttons_stand_clear_of_a_page_beside_it(cx: &mut TestAppContext) {
     let api = boot("page-head-coding", cx);
@@ -545,7 +545,7 @@ fn a_shut_coding_threads_bar_buttons_stand_clear_of_a_page_beside_it(cx: &mut Te
         frame(&nova, vcx);
     }
     let head = vcx.debug_bounds("side-head-page").expect("the page's head in the bar");
-    // Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu): the + stands where the reopen stood.
+    // Contract change (the </> header button is dropped, Code is in the + menu): the + stands where the reopen stood.
     let reopen = vcx.debug_bounds("hdr-panels").expect("control: the code pane is shut, its + in the bar");
     for sel in ["hdr-panels", "hdr-pane", "hdr-thread-more"] {
         if let Some(b) = vcx.debug_bounds(sel) {
@@ -556,7 +556,7 @@ fn a_shut_coding_threads_bar_buttons_stand_clear_of_a_page_beside_it(cx: &mut Te
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Owner's walk, Nov 28, 31: "they can't make a page out of Pilots' DMs". A Pilot's `artifact {open: true}` in its DM
+/// A Pilot's DM can make a page too. A Pilot's `artifact {open: true}` in its DM
 /// (`thread://open`) moved the person to a coding layout of the DM's thread. The page opens beside the DM instead, the
 /// DM kept, as a page chip does there.
 #[gpui::test]
@@ -584,7 +584,7 @@ fn a_pilots_open_page_in_its_dm_opens_beside_the_dm(cx: &mut TestAppContext) {
     assert_eq!(p.key, "week");
 }
 
-/// Owner's walk, Nov 28, 39: "how would I even close the page it made after I open the preview side by side?" A page
+/// A page opened beside the Preview can still be closed. A page
 /// beside a coding thread, then its code pane open on the Preview: the page keeps a close the person can press, and
 /// nothing of the page's column lies over the Preview's own buttons (its reload, Open in browser and the pane's close).
 #[gpui::test]
@@ -607,7 +607,7 @@ fn a_page_beside_a_coding_thread_keeps_its_close_and_leaves_the_previews_buttons
     let start = Route::Thread(crate::real::thread_key(channel).into(), crate::real::thread_key(thread).into());
     let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(start, Chrome::Mac));
     vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
-    // A stored sub-thread opens whole, its code pane shut (main's walk r4 contract). Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu).
+    // A stored sub-thread opens whole, its code pane shut (main's contract). Contract change (the </> header button is dropped, Code is in the + menu).
     until(&nova, vcx, "control: the thread opens with its code pane shut", |vcx| vcx.debug_bounds("hdr-panels").is_some() && vcx.debug_bounds("pane-close").is_none());
     let view = view_of(thread, vcx);
     chip(&view, &format!("file/{}", scratch.join("overview.html").display()), vcx);
@@ -649,7 +649,7 @@ fn a_page_beside_a_coding_thread_keeps_its_close_and_leaves_the_previews_buttons
     vcx.update(|w, _| w.remove_window());
 }
 
-/// Owner's walk, Nov 28, 34: "it's often hard to be able to actually move the page". The web view is a native child
+/// The page beside the chat stays easy to move. The web view is a native child
 /// drawn above the app and takes every press over it, so the half of the pane's grab strip that lay over the page
 /// caught nothing. The whole strip stands clear of the page, on the chat's side of the hairline.
 #[gpui::test]
@@ -676,7 +676,7 @@ fn a_page_panes_grab_strip_stands_clear_of_its_web_view(cx: &mut TestAppContext)
     assert!(edge.right() <= web.left() + gpui::px(0.5), "the grab strip {edge:?} lies over the web view {web:?}");
 }
 
-/// Owner's walk, Nov 28, 37: "every time I click it just closes it". Beside the code pane the chat has room for one
+/// A click never closes the page for good. Beside the code pane the chat has room for one
 /// side pane, and a draw closed every older pane that did not fit for good: opening Details shut the page beside the
 /// thread, and the page never came back. A pane with no room gives way while it has none and is back once there is.
 #[gpui::test]
@@ -698,7 +698,7 @@ fn a_page_with_no_room_beside_the_code_pane_gives_way_without_closing(cx: &mut T
     let start = Route::Thread(crate::real::thread_key(channel).into(), crate::real::thread_key(thread).into());
     let (nova, vcx) = cx.add_window_view(move |_, _| Nova::new(start, Chrome::Mac));
     vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
-    // A stored sub-thread opens whole, its code pane shut (main's walk r4 contract): the + opens the pane. Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu).
+    // A stored sub-thread opens whole, its code pane shut (main's contract): the + opens the pane. Contract change (the </> header button is dropped, Code is in the + menu).
     until(&nova, vcx, "control: the thread opens with its code pane shut", |vcx| vcx.debug_bounds("hdr-panels").is_some() && vcx.debug_bounds("pane-close").is_none());
     let plus = vcx.debug_bounds("hdr-panels").unwrap();
     vcx.simulate_click(plus.center(), gpui::Modifiers::none());
@@ -718,7 +718,7 @@ fn a_page_with_no_room_beside_the_code_pane_gives_way_without_closing(cx: &mut T
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Owner's walk, Nov 28, 39: a Pilot's DM drawn beside its code pane (the coding layout reached by a thread key) with a
+/// A Pilot's DM drawn beside its code pane (the coding layout reached by a thread key) with a
 /// page open beside it lifted the page's head into the bar's row, outside the chat column, which clips it: the page had
 /// no close. Beside the code pane the head stays in the page's own column, on screen and pressable.
 #[gpui::test]

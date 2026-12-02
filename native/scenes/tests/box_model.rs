@@ -2,7 +2,7 @@
 //! scene hand-draws a model chip in a box of its own, except the boxes of threads where a worker runs code, which show
 //! the model they run on (BRAND 10's table: "under the composer").
 //!
-//! Contract change (walk r6, gap 5; DECISIONS "The chat box": "One box on every chat surface ... draw the kit's one
+//! Contract change (DECISIONS "The chat box": "One box on every chat surface ... draw the kit's one
 //! composer"): the drawn box and its parts literal, whose `model:` this file also read, are gone from the kit
 //! (`kit/tests/one_chat_box.rs`); every box is now the kit composer, so the scan counts those.
 
