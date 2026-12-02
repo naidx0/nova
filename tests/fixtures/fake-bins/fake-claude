@@ -414,8 +414,8 @@ for line in turns:
         # A run that thinks, says what it is about to do, calls tools between its words and then answers, the way a
         # real coding run streams: thinking, a line of narration before each tool call, the call and its result, then
         # the answer. FAKE_NARRATE_MS apart (default 0); a long thought line tests wrapping. "NARRATE ASK": after the
-        # first call it runs the tests, asking first under its permission prompt (can_use_tool), and once answered goes
-        # on, reading the notes a second time at the end: a turn whose work goes on past a question.
+        # first call it runs the tests and asks the person a question (AskUserQuestion, which waits whatever the access),
+        # and once answered goes on, reading the notes a second time at the end: a turn whose work goes on past a question.
         _ms = int(os.environ.get("FAKE_NARRATE_MS", "0"))
         _asks = "NARRATE ASK" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S)
         def _pause():
@@ -436,11 +436,17 @@ for line in turns:
             if _asks and _k == 0:
                 out({"type": "assistant", "message": {"id": f"msg_{n}k", "content": [{"type": "text", "text": "Running the tests before I go on."}]}})
                 _pause()
-                _tu = f"tu_narrate_{n}_ask"
+                _tu = f"tu_narrate_{n}_test"
                 out({"type": "assistant", "message": {"id": f"msg_{n}kc", "content": [{"type": "tool_use", "id": _tu, "name": "Bash", "input": {"command": "npm test"}}]}})
-                out({"type": "control_request", "request_id": f"perm-narrate-{n}", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "npm test"}}})
-                _beh = json.loads(sys.stdin.readline())["response"]["response"]["behavior"]
-                out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "42 passed" if _beh == "allow" else "denied", "is_error": _beh != "allow"}]}})
+                _pause()
+                out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "42 passed"}]}})
+                _tu = f"tu_narrate_{n}_ask"
+                _q = {"questions": [{"question": "Which runtime should the brief assume?", "header": "Runtime", "options": [{"label": "Native"}, {"label": "Python"}]}]}
+                out({"type": "assistant", "message": {"id": f"msg_{n}q", "content": [{"type": "tool_use", "id": _tu, "name": "AskUserQuestion", "input": _q}]}})
+                out({"type": "control_request", "request_id": f"perm-narrate-{n}", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": _q}})
+                _r = json.loads(sys.stdin.readline())["response"]["response"]
+                _said = ", ".join(f"{k}: {v}" for k, v in ((_r.get("updatedInput") or {}).get("answers") or {}).items())
+                out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said or "No answer.", "is_error": not _said}]}})
                 _pause()
         if _asks:
             out({"type": "assistant", "message": {"id": f"msg_{n}n9", "content": [{"type": "text", "text": "Reading the notes once more."}]}})
