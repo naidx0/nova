@@ -1,6 +1,5 @@
-//! The Windows app identity (owner, Nov 29 2026, from the Start menu: "Sequence Nova doesn't have a thing attached to it
-//! like an icon"). build.rs embeds `resources/windows/nova.ico` and the version info in sequence.exe on Windows targets
-//! and does nothing on others; this reads the same plan build.rs runs, and the committed .ico itself.
+//! The Windows app identity, so the app shows its icon in the Start menu instead of none. build.rs embeds
+//! `resources/windows/nova.ico` and the version info in sequence.exe on Windows targets and does nothing on others; this reads the same plan build.rs runs, and the committed .ico itself.
 
 #[path = "../build/windows_resource.rs"]
 mod windows_resource;

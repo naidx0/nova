@@ -330,14 +330,14 @@ pub fn boxed_field(field: &Entity<TextField>, w: f32, _error: bool, cx: &App) ->
     value_field(field, w, cx)
 }
 
-/// The describe pill's height: a touch bigger than the reference 46.5 (owner 00:54Z: "bigger and cleaner").
+/// The describe pill's height: a touch bigger than the reference 46.5, bigger and cleaner.
 pub const PILL_H: f32 = 52.0;
 
 /// The describe pill (301, 310): automation icon, an editable line, the command menu hint (Ctrl+K
 /// on Windows, the glyphs on macOS) as quiet 11 px text with no box, and send.
 pub fn describe_pill(field: &Entity<TextField>, on_send: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> Div {
     let t = cx.theme();
-    // Owner, Nov 28 2026 (Routines): "new routine ... text box doesn't match the UI". The box is the kit's input
+    // The new routine text box must match the rest of the UI (Routines). The box is the kit's input
     // edge (radius, hairline, no composer fill or shadow), the same one every other field in the app sits in.
     nova_kit::controls::input_edge(div().debug_selector(|| "auto-describe-box".into()).relative().flex_none().w_full(), PILL_H, false, cx)
         .child(div().flex_none().ml(u(16.)).child(icon("automation", 14., t.text3)))

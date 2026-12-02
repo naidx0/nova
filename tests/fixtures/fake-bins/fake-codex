@@ -388,7 +388,7 @@ for line in sys.stdin:
             cfg = (start.get("config") or {}).get("mcp_servers.seq")
             native_off = (start.get("config") or {}).get("features.multi_agent") is False
             if not cfg or not native_off:
-                # Codex's own sub-agent tool: ten tasks run out of sight, no thread of Sequence's (owner, wave 7).
+                # Codex's own sub-agent tool: ten tasks run out of sight, no thread of Sequence's (wave 7).
                 note("item/agentMessage/delta", {"delta": " ran ten short subagent tasks in batches"})
             else:
                 import fake_mcp

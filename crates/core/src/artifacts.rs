@@ -301,14 +301,14 @@ pub const SHOW_KINDS: [&str; 13] = [
     "checklist",
     "links",
     "sources",
-    // One number moving (owner, Nov 24 2026): a sparkline, the value, the value before, the change.
+    // One number moving: a sparkline, the value, the value before, the change.
     "trend",
-    // One measure across a few things (owner, Nov 24 2026): a labelled bar each, its value at the bar's end.
+    // One measure across a few things: a labelled bar each, its value at the bar's end.
     "compare",
-    // A small table as BRAND's list (owner, Nov 24 2026): up to 5 columns and 8 rows, a hairline between rows.
+    // A small table as BRAND's list: up to 5 columns and 8 rows, a hairline between rows.
     "rows",
     "page",
-    // A question card (walkthrough plan, owner Oct 24): "Start recording and showcase?" with Yes and No; the app starts
+    // A question card: "Start recording and showcase?" with Yes and No; the app starts
     // Record (or Ask) only on Yes, so an agent can offer a mic or screen session but never open one.
     "voice_start",
     // An interactive setting card or quote in the chat: renders live toggles/pickers bound to Settings.

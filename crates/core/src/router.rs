@@ -1,7 +1,7 @@
-//! Auto: which agent, model and effort answer a turn when the person picked Auto (owner, wave 5).
+//! Auto: which agent, model and effort answer a turn when the person picked Auto.
 //!
 //! Two modes. **Saves usage** (the recommended default) sends small jobs to a small model and steps up only for bigger
-//! ones, and never names an Opus or an Astra model (owner, wave 6); **Smart** treats everything as complex and picks the
+//! ones, and never names an Opus or an Astra model; **Smart** treats everything as complex and picks the
 //! strongest model that fits the job (Opus 5.5 high and extra, GPT-6 Astra for images and 3D). A turn is first sorted
 //! into a task class ([`classify`]: the agent's role, then words in the request), then the class's row of the table is
 //! read for the mode ([`route`]): the first candidate whose agent is connected answers. The person can change any cell
@@ -107,7 +107,7 @@ fn t(provider: &str, model: &str, effort: Option<&str>) -> Target {
 pub type Table = BTreeMap<AutoMode, BTreeMap<TaskClass, Vec<Target>>>;
 
 /// The shipped table. Claude's aliases (`haiku`, `sonnet`, `opus`) follow the CLI's newest model of each family, so the
-/// table does not go stale when a model ships. Saves usage names no Opus and no Astra model (owner, wave 6): small written
+/// table does not go stale when a model ships. Saves usage names no Opus and no Astra model: small written
 /// tasks Haiku, small inventive tasks Luna, design and review Sonnet, research Luna (fast search, token efficient), coding
 /// Sonnet or Luna; the bigger kinds of work step up to Sonnet high or GPT-6.1 Sol, never further.
 pub fn default_table() -> Table {
@@ -437,7 +437,7 @@ pub struct AgentSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<UiSettings>,
     /// Continue a thread in the vendor's own session when its agent, account and folder are unchanged and no warm
-    /// session is kept (owner decision D1: on unless `false`; an internal escape hatch, not a setting the app shows).
+    /// session is kept (on unless `false`; an internal escape hatch, not a setting the app shows).
     /// Absent in a `set`: the saved choice stays, like `ui`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_resume: Option<bool>,
@@ -477,7 +477,7 @@ fn rail_width_de<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, 
 }
 
 /// The default of [`AgentSettings::archive_idle_minutes`].
-/// Changed contract (wave 16, owner Oct 26: finished sub-agents stay about half a day, "after maybe 12 hours"): 720, was 20.
+/// Changed contract (wave 16: finished sub-agents stay about half a day, some 12 hours): 720, was 20.
 pub const DEFAULT_ARCHIVE_IDLE_MINUTES: u32 = 720;
 
 fn default_archive_idle() -> u32 {
@@ -710,7 +710,7 @@ mod tests {
 
     #[test]
     fn saves_usage_names_no_opus_and_no_astra_and_smart_keeps_them() {
-        // Owner, wave 6: "Saves usage must contain NO Opus and NO Astra models"; Smart keeps Opus 5.5 high and extra and
+        // Saves usage contains no Opus and no Astra model; Smart keeps Opus 5.5 high and extra and
         // GPT-6 Astra as designed.
         let table = default_table();
         let saves = &table[&AutoMode::Saves];
@@ -990,7 +990,7 @@ mod tests {
         assert_eq!(classify("draw a fox", None), TaskClass::Image);
     }
 
-    /// Owner decision D1: a thread past its warm session continues in the vendor's own session by default. The setting
+    /// A thread past its warm session continues in the vendor's own session by default. The setting
     /// stays as an escape hatch: only an explicit `false` turns it off, and a `set` without it keeps the saved choice.
     #[test]
     fn native_resume_is_on_unless_turned_off() {

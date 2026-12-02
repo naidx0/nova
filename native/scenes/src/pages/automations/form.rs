@@ -72,7 +72,7 @@ fn named(sel: &'static str, b: impl IntoElement) -> Div {
     div().debug_selector(move || sel.to_string()).child(b)
 }
 
-/// A day pill (owner, Nov 5: toggle on, then pick days): 32 wide, the form's one picked look.
+/// A day pill (toggle on, then pick days): 32 wide, the form's one picked look.
 fn day_chip(store: &Entity<Store>, i: usize, on: bool, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let s = store.clone();
     let f = move |_: &mut Window, cx: &mut App| s.update(cx, |s, cx| s.update_form(|f| f.schedule.days[i] = !f.schedule.days[i], cx));
@@ -108,7 +108,7 @@ fn schedule_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, 
     let s = store.clone();
     let tlist = all_times.clone();
     // The time reads as the reference sets it: the digits in mono, "AM" and "PM" in Inter (a whole mono line spaced
-    // "9:00 AM" like a code sample; owner, 19:57Z: the editor's font spacing).
+    // "9:00 AM" like a code sample, which spaced the editor's font badly).
     let at = Dropdown::new("auto-at", clock(&sched.time))
         .options(all_times.iter().map(|x| (Lead::None, clock(x).into())), pick_index(&all_times, &sched.time))
         .on_pick(move |i, _, cx| {

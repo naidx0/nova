@@ -1,7 +1,7 @@
 //! Keeping a shared project's branches honest. Each machine publishes the real state of its own checkout as a
 //! workspace status frame; agents are told to check it before they work ([`SYNC_RULE`]).
 //!
-//! Owner decision (Oct 22 2026): the app itself may run a read-only `git fetch` on a timer for shared projects
+//! Decision: the app itself may run a read-only `git fetch` on a timer for shared projects
 //! (default on, every 5 minutes, configurable: [`FetchTimer`]), so the status other members see is fresh. Nothing here
 //! pulls, merges, pushes, rebases, resets or switches branches: changing a working tree or a remote needs the person's
 //! consent in that turn. The timer only ever runs [`FETCH_ARGS`], and [`is_read_only_git`] says so in a test.

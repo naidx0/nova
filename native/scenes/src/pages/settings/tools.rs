@@ -80,10 +80,10 @@ fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, s
     div().debug_selector(move || format!("tile-{key}")).child(div().when(wait, |d| d.debug_selector(move || format!("tool-{i}-waiting"))).child(r))
 }
 
-/// What a common MCP server lets a Pilot do, and its own icon (owner, Nov 5: "Tools, Memory, Fetch, same icon, I'm
-/// not very clear what you can do with those"). Others say what any server gives.
-/// A built-in tool row leads with its painted tile (owner, Nov 15 night: the tool tiles, wherever tools are named).
-/// 28, so the glyph reads on its gradient (owner, Nov 20 review 6: "the icon on a background gradient"; at 20 the
+/// What a common MCP server lets a Pilot do, and its own icon (Tools, Memory and Fetch shared one icon and did not
+/// say what they allow). Others say what any server gives.
+/// A built-in tool row leads with its painted tile (the tool tiles, wherever tools are named).
+/// 28, so the glyph reads on its gradient (at 20 the
 /// glyph was 12 and barely showed).
 pub const BUILTIN_TILE: f32 = 28.0;
 /// The glyph on each built-in row's tile: Browser, then Computer. Computer's was "computer", a name with no icon, so
@@ -268,8 +268,8 @@ fn browser_word(now: &super::browser::Now) -> String {
     }
 }
 
-/// The Built-in card: the browser and the computer as tools, two rows of one shape (the coordinator, walk r6: "Make the
-/// Built in rows calm and identical in shape"): the tile, the name, its switch and a chevron, the Browser row also saying
+/// The Built-in card: the browser and the computer as tools, two rows of one calm, identical shape: the tile, the
+/// name, its switch and a chevron, the Browser row also saying
 /// which browser it uses. A click on the Browser row is the way into Tools > Browser, where that is chosen; Computer has no
 /// page, so its chevron's place stays empty and the switches line up. `computer` is the row's switch (the core's on the
 /// person's data, a local one in the sample), `on` whether it is on: then the permissions macOS still lacks follow it.
@@ -277,7 +277,7 @@ fn builtin_rows(computer: AnyElement, on: bool, cx: &mut App) -> Div {
     let now = super::browser::browser_now(cx);
     let lead = |glyph: &'static str| nova_kit::icons::tool_tile(glyph, BUILTIN_TILE);
     let title_x = super::ui::ROW_PAD + BUILTIN_TILE + 12.;
-    // The choice is on the row as words, not a line under it (owner, Nov 20 review 6: no line under a built-in row).
+    // The choice is on the row as words, not a line under it.
     let which = meta(browser_word(&now), cx).debug_selector(|| "builtin-browser-choice".into());
     let page = super::browser::PAGE;
     // The switch keeps its clicks to itself, so a flip never also opens the page.
@@ -345,7 +345,7 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
         grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, i + 1 == n, cx));
     }
     // With search words, a card none of them is in is left out.
-    // The connectors on offer are what there is to add (Max's rule, walk r6: no "No tools yet").
+    // The connectors on offer are what there is to add (minimal friction: no "No tools yet").
     let connectors = connectors_section(cx);
     let body = (!none).then_some(grid);
     let built_in = if search_matches(&q, &[BUILT_IN_WORDS]) { builtin_card(cx) } else { None };
@@ -545,7 +545,7 @@ fn renew_line(id: &'static str, why: &str, cx: &App) -> Div {
 }
 
 fn connect_clicked(k: &'static Known, window: &mut Window, cx: &mut App) {
-    // Max's walk, Dec 1: "already connected it, but ... add a token". GitHub connects on Nova's GitHub sign-in: signed
+    // A connected GitHub never asks for a token. GitHub connects on Nova's GitHub sign-in: signed
     // in, Connect installs it at once; signed out (or in the scenes), it opens that sign-in, never a token field.
     if k.id == nova_data::seq_shell::connectors::GITHUB {
         match ui(cx).real.as_ref().map(|r| r.api.tools_connect(k.id.to_string(), None)) {
@@ -555,7 +555,7 @@ fn connect_clicked(k: &'static Known, window: &mut Window, cx: &mut App) {
         return;
     }
     if k.auth == Auth::OAuth {
-        // Owner, walk Nov 29 16:22: "why can't we just sign in... make it easy, one-click setups". An HTTP server
+        // Sign-in is one click, never a pasted token. An HTTP server
         // signs in through its own sign-in (MCP authorization, the client registered for us): Connect installs it
         // and opens the browser at once. A Google entry waits on its row (#1051), never on a pasted token.
         let connector = match ui(cx).real.as_ref().map(|r| r.api.tools_connect(k.id.to_string(), None)) {
@@ -608,10 +608,10 @@ fn not_yet(id: &'static str, words: &'static str, cx: &App) -> Div {
 /// A server with no sign-in of its own takes a token.
 const TOKEN_NOT_YET: &str = "Make a token in the service and paste it here.";
 
-/// Owner, walk Nov 29 18:24 (shot 02: "client IDs and client secrets... connect it through their agents... one click
-/// connect... choose I want to connect with Claude or Codex or Antigravity"): Gmail, Drive and Calendar come through
-/// the person's agent (`seq_shell::through_agents`). What the agents said, which are on this computer, whether a read is
-/// under way, and whether the person went out to connect one (the rows read again when they come back).
+/// Gmail, Drive and Calendar come through the person's agent (`seq_shell::through_agents`): one click, no client ids
+/// or secrets, and a pick of agent (Claude, Codex or Antigravity) when there are several. What the agents said, which
+/// are on this computer, whether a read is under way, and whether the person went out to connect one (the rows read
+/// again when they come back).
 #[derive(Default)]
 struct Agents {
     seen: Option<Vec<(&'static str, &'static str)>>,
@@ -730,8 +730,8 @@ fn slot_rect(id: &str, cx: &mut App) -> Option<overlays::Rect> {
     slot.rect(cx)
 }
 
-/// Opens `agent`'s page for its connectors and keeps the pick, which leads service `id`'s fallback (owner:
-/// "a run uses whichever agent is running the Pilot, falling back to another that has it. Save the choice.").
+/// Opens `agent`'s page for its connectors and keeps the pick, which leads service `id`'s fallback (a
+/// run uses whichever agent is running the Pilot, falling back to another that has it; the choice is saved).
 fn connect_with(id: &'static str, agent: &'static str, window: &mut Window, cx: &mut App) {
     open_agent_page(agent, cx);
     if ui(cx).real.is_some() {
@@ -863,7 +863,7 @@ fn remove_connected(id: &'static str, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Owner, on Manage: "if you delete just Claude or Codex... that actually specifically means". Takes service `id` out
+/// On Manage, removing just Claude or Codex removes it there and nowhere else. Takes service `id` out
 /// of `agent` alone, through that agent's own CLI (`tools_through_remove`, off the UI thread), then the rows read
 /// again; a claude.ai connector, which only the person can take out of their account, opens its page. The scenes drop
 /// that one pair.
@@ -901,9 +901,9 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
     let own = nova.map(|r| r.state);
     let mut right = div().flex().items_center().gap(u(12.));
     if !vias.is_empty() {
-        // Owner: "Replace "via Claude" with "via" plus the provider's icon... at row-icon size, with the
-        // name as a tooltip... If it's connected via Claude and via Codex, show both icons." Coordinator, after4: "Drop
-        // the green dot where "via" is shown, because the via icons already say it's connected".
+        // "via" plus the provider's icon replaces "via Claude", at row-icon size, with the name as a tooltip; connected
+        // via Claude and via Codex shows both icons. No green dot where "via" is shown, because the via icons already
+        // say it's connected.
         let marks: Vec<_> = vias
             .iter()
             .map(|&agent| {
@@ -1347,8 +1347,8 @@ fn real_customise(tool: ToolRow, cx: &mut App) -> Div {
                 }))
                 .child(Button::primary("tool-done", "Done").on_click(go("tools"))),
         );
-    // Giving a tool lets a Pilot call it in its runs; its permissions still ask first (owner: "I don't know what I can
-    // give him").
+    // Giving a tool lets a Pilot call it in its runs; its permissions still ask first (the person
+    // sees what giving it allows).
     let gives = format!("A Pilot switched on can use {} in its runs: {}. Its permissions still ask before it pushes, merges, spends or emails.", tool.name, purpose(&tool.id).1.to_lowercase());
     let mut who = open_section("Who can use it", None, cx).child(div().px(u(14.)).py(u(10.)).border_b(nova_kit::units::hair(0.5)).border_color(t.hairline).child(meta(gives, cx)));
     let team = ui(cx).pilots();
@@ -1578,7 +1578,7 @@ fn plugins_with(tabbed: bool, window: &mut Window, cx: &mut App) -> Div {
             }
             return page.child(gap(super::ui::CARD_GAP, super::plugins::add_section(cx)));
         }
-        // Max's rule (walk r6, "minimal friction"): with none installed, the page is the way to add one.
+        // With none installed, the page is the way to add one (minimal friction).
         return head(cx).child(super::ui::lead(super::plugins::add_section(cx)));
     }
     let added = ui(cx).plugins.clone();
@@ -1602,9 +1602,9 @@ fn plugins_with(tabbed: bool, window: &mut Window, cx: &mut App) -> Div {
 #[cfg(test)]
 mod tests {
 
-    /// Contract change (owner, walk Nov 29: "making sure it's consistent is the biggest thing", and on Devices that its
-    /// pills be consistent; the coordinator's call for Tools: every row action the same small outlined pill as Remove and
-    /// Add MCP server). It was Review 4 (owner, Nov 19): every Connect plain, so a column of offers is not a wall of
+    /// Contract change (consistency first, Devices' pills included; the coordinator's call for Tools: every row action
+    /// the same small outlined pill as Remove and Add MCP server). Before, every Connect was plain, so a column of
+    /// offers was not a wall of
     /// pills. Read off this file, so a new Connect cannot slip in as plain text.
     #[test]
     fn every_connect_on_the_tools_page_is_the_pill_remove_is() {
@@ -1639,7 +1639,7 @@ mod tests {
 
     use super::purpose;
 
-    /// Tools, Memory and Fetch drew one stand-in icon with no word on what they allow (owner, Nov 5).
+    /// Tools, Memory and Fetch drew one stand-in icon with no word on what they allow.
     #[test]
     fn common_servers_draw_their_own_icon_and_say_what_they_allow() {
         let [tools, memory, fetch] = ["tools", "memory", "fetch"].map(purpose);
@@ -1698,10 +1698,10 @@ mod tests {
         assert!(cx.debug_bounds("connector-github-line").is_none(), "no sign-in, no line");
     }
 
-    /// Review 37 (2): Slack waiting for its sign-in keeps the paste-a-token route under its row (the field, Get a token,
+    /// Slack waiting for its sign-in keeps the paste-a-token route under its row (the field, Get a token,
     /// Save token) beside its Sign in, and its tile above reads the row's state, not "Not connected".
-    /// Contract change (owner, walk Nov 29 16:22: "paste token... why can't we just sign in... I don't want to go
-    /// searching for codes"): the paste route stays, folded under Advanced; Sign in is the row's way in.
+    /// Contract change (sign in, never go searching for codes): the paste route stays, folded under Advanced; Sign in
+    /// is the row's way in.
     #[gpui::test]
     fn a_waiting_http_connector_keeps_its_paste_route_and_one_state(cx: &mut gpui::TestAppContext) {
         use nova_shell::Route;
@@ -1721,7 +1721,7 @@ mod tests {
         assert!(cx.debug_bounds("connector-github-token").is_none(), "a connected row has no paste field");
     }
 
-    /// Review 37 (2): a sign-in the server refused leaves the paste-a-token route under the row's line.
+    /// A sign-in the server refused leaves the paste-a-token route under the row's line.
     #[gpui::test]
     fn a_refused_sign_in_leaves_the_paste_route(cx: &mut gpui::TestAppContext) {
         use nova_data::seq_shell::providers::Connect;
@@ -1731,7 +1731,7 @@ mod tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
         cx.run_until_parked();
         let line = cx.debug_bounds("connector-slack-line").expect("the refusal");
-        // Contract change (owner, walk Nov 29 16:22: "make it easy, one-click setups"): the paste route is under
+        // Contract change (one-click setups): the paste route is under
         // Advanced, which sits under the refusal.
         let adv = cx.debug_bounds("connector-slack-advanced").expect("Advanced under the refusal");
         assert!(adv.origin.y >= line.origin.y + line.size.height, "under the refusal");
@@ -1742,8 +1742,7 @@ mod tests {
         assert!(cx.debug_bounds("connector-slack-sign-in").is_some(), "Sign in again");
     }
 
-    /// Contract change (owner, walk Nov 29 18:24, shot 02: "client IDs and client secrets... the agents are driving
-    /// all of the connections... connect it through their agents"; it replaces #1051's Google client form). Gmail,
+    /// Contract change (the person's agents drive every connection; it replaces #1051's Google client form). Gmail,
     /// Drive and Calendar come through the person's agent: a connected one says which; the others offer Connect. No
     /// client id or secret field anywhere, Advanced included.
     /// Contract change (coordinator, after4: "Drop the green dot where "via" is shown, because the via icons already
@@ -1770,9 +1769,9 @@ mod tests {
         assert!(!banned(src.split("#[cfg(test)]").next().unwrap_or(src)), "no client id or secret field in Tools");
     }
 
-    /// Owner: "Replace "via Claude" with "via" plus the provider's icon... at
-    /// row-icon size, with the name as a tooltip... If it's connected via Claude and via Codex, show both icons... the
-    /// row shows the icons, and Connect's picker adds another agent." Gmail through Claude and Codex draws both marks
+    /// "via" plus the provider's icon replaces "via Claude", at
+    /// row-icon size, with the name as a tooltip; connected via Claude and via Codex shows both icons; the
+    /// row shows the icons, and Connect's picker adds another agent. Gmail through Claude and Codex draws both marks
     /// in that order at the row's icon size, each naming its agent on hover only.
     /// Contract change (coordinator, after4: "Give every connected row the same "Manage" pill, opening a small menu with
     /// "Add through another agent" (the fallback) and "Remove""): another agent is added through Manage, not a
@@ -1870,9 +1869,8 @@ mod tests {
 
     /// The same: Remove on a service that comes through agents takes it out of one agent; through two, a picker of
     /// them, each with its own mark, and the one picked goes while the other stays.
-    /// Contract change (owner, on Manage: "if you delete just Claude or Codex or whatever that actually specifically
-    /// means"): Remove opened the agent's connectors page for the person to remove it there; now that agent's own CLI
-    /// takes its entry out (`tools_through_remove`), and only a claude.ai connector still opens its page.
+    /// Contract change (on Manage, removing just Claude or Codex removes it there and nowhere else): Remove opened the
+    /// agent's connectors page for the person to remove it there; now that agent's own CLI takes its entry out (`tools_through_remove`), and only a claude.ai connector still opens its page.
     #[gpui::test]
     fn remove_takes_a_service_out_of_that_agent_alone(cx: &mut gpui::TestAppContext) {
         super::stage_agents(vec![("gmail", "claude"), ("gmail", "codex"), ("calendar", "claude")], vec!["claude", "codex"]);
@@ -1912,7 +1910,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Owner, walk Nov 29 18:24: "one click connect". With one agent on this computer, Connect opens its connectors page
+    /// One click connects. With one agent on this computer, Connect opens its connectors page
     /// in the browser; when the person comes back to the window, the rows ask the agents again.
     #[gpui::test]
     fn connect_opens_the_one_agents_page_and_reads_again_on_return(cx: &mut gpui::TestAppContext) {
@@ -1933,7 +1931,7 @@ mod tests {
         assert!(super::AGENT_READS.with(|c| c.get()) > asked, "back in the window, the rows read again");
     }
 
-    /// Owner, walk Nov 29 18:24: "choose I want to connect with Claude or Codex or Antigravity". With several agents
+    /// A pick of agent (Claude, Codex or Antigravity). With several agents
     /// on this computer, Connect opens a picker of those only; a pick opens that agent's page.
     #[gpui::test]
     fn connect_picks_among_the_agents_on_this_computer(cx: &mut gpui::TestAppContext) {
@@ -1950,7 +1948,7 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://antigravity.google/docs/mcp"), "Antigravity's page");
     }
 
-    /// Owner, walk Nov 29 16:22: "paste token... why can't we just sign in... make it easy, one-click setups". Connect on
+    /// Sign in, never a pasted token, in one click. Connect on
     /// a service whose server signs in (Linear, Slack) starts that sign-in at once: the browser line, no token field. A
     /// service with no sign-in of its own (Notion) says so plainly over its token field.
     #[gpui::test]
@@ -1969,7 +1967,7 @@ mod tests {
         assert!(cx.debug_bounds("connector-notion-not-yet").is_some(), "and says plainly there is no one-click sign-in yet");
     }
 
-    /// Max's walk, Dec 1 (lane TOOLS 1): "already connected it, but ... add a token". GitHub signs in with Nova's GitHub
+    /// A connected GitHub never asks for a token. GitHub signs in with Nova's GitHub
     /// App: Connect on a GitHub row that is not connected opens that sign-in (Settings > Profile), never a token field,
     /// and the row says it signs in.
     #[gpui::test]
@@ -1987,7 +1985,7 @@ mod tests {
         assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::Route::SettingsPage("account".into()), "Profile, where Nova signs in to GitHub");
     }
 
-    /// Review of #13: Connect on a signed-out GitHub lands on Profile with GitHub's Sign in drawn, and the Settings list
+    /// Connect on a signed-out GitHub lands on Profile with GitHub's Sign in drawn, and the Settings list
     /// marks Profile, not Tools.
     #[gpui::test]
     fn connect_lands_on_profile_with_sign_in_and_profile_marked(cx: &mut gpui::TestAppContext) {
@@ -2023,7 +2021,7 @@ mod tests {
     fn each_service_is_drawn_once(cx: &mut gpui::TestAppContext) {
         let cx = tools_window(cx);
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        // Owner, walk Nov 29 18:24: Calendar comes through the person's agent too, so it is a Connectors row, not a tile.
+        // Calendar comes through the person's agent too, so it is a Connectors row, not a tile.
         let ids = nova_data::seq_shell::connectors::CATALOG.iter().map(|k| k.id).chain(["calendar"]);
         for id in ids {
             assert!(cx.debug_bounds(leak(format!("connector-{id}"))).is_some(), "{id}: its row");
@@ -2044,9 +2042,9 @@ mod tests {
         let right = |b: gpui::Bounds<gpui::Pixels>| f32::from(b.origin.x + b.size.width);
         cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
         cx.run_until_parked();
-        // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"; a wider rail and
+        // Contract change (Settings grew so it shows; a wider rail and
         // taller rows): the first connector and the first connected tile stay above the fold; the last (X) is drawn
-        // and the page scrolls to it. Owner, walk Nov 29 18:24: Calendar is a Connectors row now (through the person's
+        // and the page scrolls to it. Calendar is a Connectors row now (through the person's
         // agent), the connected service checked here.
         for sel in ["connector-github", "connector-calendar"] {
             let b = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn"));

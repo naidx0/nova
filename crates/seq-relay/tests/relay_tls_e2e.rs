@@ -266,7 +266,7 @@ fn two_machines_chat_over_tls_and_the_network_sees_only_tls_records() {
         MemberOp::Invite {
             code_hash: invite_hash("join-over-tls"),
             expires_at: now() + 3_600_000,
-            // An invite waits for a yes unless it is auto-accept (owner decision Oct 23 2026); this test is about
+            // An invite waits for a yes unless it is auto-accept; this test is about
             // what happens after the join, so its invite is auto-accept.
             auto_accept: true,
         },
@@ -453,7 +453,7 @@ fn with_sealing_the_relay_sees_routing_ids_and_ciphertext_only() {
         MemberOp::Invite {
             code_hash: invite_hash("sealed-invite-code"),
             expires_at: now() + 3_600_000,
-            // An invite waits for a yes unless it is auto-accept (owner decision Oct 23 2026); this test is about
+            // An invite waits for a yes unless it is auto-accept; this test is about
             // what happens after the join, so its invite is auto-accept.
             auto_accept: true,
         },

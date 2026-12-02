@@ -465,7 +465,7 @@ pub fn retire_nova(api: &nova_data::Api) -> bool {
 /// the guide's id and the thread.
 pub fn open(api: &nova_data::Api, providers: Vec<Found>) -> Result<(String, i64), String> {
     use nova_data::sequence_core::teammates::Draft;
-    // The guide runs on a provider the person added (walk r3); nothing added yet: Claude, as before.
+    // The guide runs on a provider the person added; nothing added yet: Claude, as before.
     let added: Vec<String> = api.accounts_list().unwrap_or_default().into_iter().filter(|p| !p.accounts.is_empty()).map(|p| p.provider).collect();
     let start = crate::chat::real::new_thread_model(api).map_or_else(|| "claude".to_string(), |(a, _)| a);
     let mate = match api.teammates_list(None).map_err(|e| e.to_string())?.into_iter().find(|t| t.name == NOVA && t.device.is_none()) {
@@ -741,9 +741,9 @@ mod tests {
 
     /// Contract change: the Pilot is asked one thing at a time, so the run is eight steps in this order (a provider,
     /// your name, the Pilot's name, its look and colour, its model and access, its folder, what it can use on this
-    /// computer, a last look), each reached by its one action, counted "Step n of 8". Max (Nov 30): "make sure that
-    /// onboarding lets people set that up as well while they start in case they want to use those tools on people's
-    /// computers", so the computer step comes where the run asks what the Pilot may use. Every action says Continue but
+    /// computer, a last look), each reached by its one action, counted "Step n of 8". Onboarding lets people set up
+    /// the tools they may want to use on their computer while they start, so the computer step comes where the run
+    /// asks what the Pilot may use. Every action says Continue but
     /// the last, which says Get to work and ends the run.
     #[test]
     fn the_steps_come_in_order_and_the_last_action_ends_the_run() {
@@ -1233,8 +1233,8 @@ mod tests {
         vcx.debug_bounds(leak(sel)).is_some()
     }
 
-    /// Max (Nov 30): "make sure that onboarding lets people set that up as well while they start in case they want to
-    /// use those tools on people's computers". After the folder, the run offers what the Pilot can use: a row for each macOS
+    /// Onboarding lets people set up the tools they may want to use on their computer while they start. After the
+    /// folder, the run offers what the Pilot can use: a row for each macOS
     /// permission computer use lacks, its Open going to that list in System Settings, and the person's own Chrome with
     /// Connect. A computer with no Chrome or Edge leaves that row out (no line saying what is missing).
     #[gpui::test]
@@ -1302,8 +1302,8 @@ mod tests {
         crate::pages::settings::tools::stage_grants(None);
     }
 
-    /// Max (Nov 30): "for other people we obviously need to have that one click ready thing, so they click run and for
-    /// example this command executes in the background, so you can get past that without me". Chrome needs the person
+    /// Setting up Chrome is one press: the person clicks once and the command runs in the background, with no one
+    /// else's help needed. Chrome needs the person
     /// to turn remote debugging on and click Allow; the step says so in the fewest words. Connect is the one press: while
     /// the attach waits the row spins and says what Chrome needs, and once they allow it is done. (The attach itself,
     /// heard the moment Chrome writes its port file, is held by seq-shell's
@@ -1338,10 +1338,10 @@ mod tests {
         browser::stage_now(None);
     }
 
-    /// Max (Dec 1, Nova 0.2.1): "it only let me configure a claude model for my first assistant when setting it up on
-    /// onboarding". The model step's menu offered only the providers Nova already held a signed-in account for, so Codex,
-    /// left at Sign in on the first step (its CLI's own login is adopted only on that press), was not there. Max: "i dont
-    /// mind not having them authed right away we want them to choose if they want to use those tools". So the menu
+    /// The first run only let a person pick a Claude model for their first assistant: the model step's menu offered
+    /// only the providers Nova already held a signed-in account for, so Codex, left at Sign in on the first step (its
+    /// CLI's own login is adopted only on that press), was not there. A provider need not be signed in yet for the
+    /// person to choose its tools. So the menu
     /// offers every provider the run offers, signed in or not; a model from one not signed in is kept, and that
     /// provider's own sign-in row comes up on this step, so the person signs in there and carries on.
     #[gpui::test]
@@ -1375,7 +1375,7 @@ mod tests {
         assert!(drawn(vcx, "first-sign-in-codex".into()), "Codex's own sign-in comes up on the model step");
     }
 
-    /// Max (Dec 1, Nova 0.2.1): "for the chrome setup on onboarding it does[n't] work or let you copy that link". The
+    /// The Chrome row in the first run gave no link to copy, so its setup could not be done. The
     /// row said "Turn on remote debugging in Chrome" and never showed where. Now, while their Chrome's switch is off,
     /// the row shows the address itself as text they can select, with Copy, which puts it on the clipboard and says
     /// Copied; it stays while the attach waits. A Chrome that already listens needs no address (control).
@@ -1408,12 +1408,12 @@ mod tests {
         browser::stage_now(None);
     }
 
-    /// Max: "Add a GitHub account, log into the GitHub account on your phone or your Mac or your other device, and
-    /// you're in." The computer step offers GitHub first: Sign in is one press, the code then shows with Copy code and
+    /// Adding a GitHub account and signing in to it on a phone, a Mac or another device is all it takes to link them.
+    /// The computer step offers GitHub first: Sign in is one press, the code then shows with Copy code and
     /// open GitHub as one press (the code copied, GitHub's page open), and once GitHub says yes this computer links to
-    /// the person's others there. Linking needs the peer node, so signing in here turns peer chats on. Max on the line
-    /// that explained it ("Links your computers signed in to it. Turns on peer chats."): "get rid of that, I don't want
-    /// to see that stuff again". Signed out, the row is the logo, GitHub and Sign in, with no line under it.
+    /// the person's others there. Linking needs the peer node, so signing in here turns peer chats on. The line
+    /// that explained it ("Links your computers signed in to it. Turns on peer chats.") is gone as noise. Signed out,
+    /// the row is the logo, GitHub and Sign in, with no line under it.
     #[gpui::test]
     fn the_computer_step_signs_in_with_github_and_links_this_computer(cx: &mut gpui::TestAppContext) {
         use crate::pages::settings::github;
@@ -1436,9 +1436,9 @@ mod tests {
         node.shutdown();
     }
 
-    /// Max: Cursor "is called... grok build" now; offer "the most common: Antigravity, Codex, Claude Code" plus an
-    /// "other" option. The step's rows are those three in that order, then Other. Max: "Why are we offering cursor? Cursor
-    /// is called... grok build": Cursor's own agent is never offered, Other open or not.
+    /// Cursor's agent is called Grok Build now; the step offers the most common (Antigravity, Codex, Claude Code) plus
+    /// an Other option. The step's rows are those three in that order, then Other. Since Cursor's agent is Grok Build,
+    /// Cursor's own agent is never offered, Other open or not.
     #[gpui::test]
     fn the_sign_in_step_offers_three_apps_then_other(cx: &mut gpui::TestAppContext) {
         let (_api, vcx) = walk(cx, "first-run-other");
@@ -1457,8 +1457,8 @@ mod tests {
         assert!(vcx.debug_bounds("first-other-grok").is_none(), "Other closes again");
     }
 
-    /// Max, 16:50: "why cant we use something like devin when yo click other ... allow for around 3-5 things to drop
-    /// down under the other button". Other lists the coding apps Settings > Coding apps knows (ACP agents such as Devin
+    /// Other drops down three to five more apps, such as Devin, under its button.
+    /// Other lists the coding apps Settings > Coding apps knows (ACP agents such as Devin
     /// and Pi too), the ones on this computer first, then a fixed order (Grok Build, Devin, Pi, OpenCode, Kiro, fx), at
     /// most five (three today, so Continue stays on a 900 px window), and "More in Settings" when there are more. Each row ends in the control Settings gives that app.
     #[gpui::test]
@@ -1665,7 +1665,7 @@ mod tests {
         assert!(field.bottom() < foot.top(), "the step ends above its foot");
     }
 
-    /// Walk r6 audit, gap 1: each step centred its panel on the window, so the dots and the question jumped up to 95 px
+    /// Each step centred its panel on the window, so the dots and the question jumped up to 95 px
     /// every time Continue was pressed. The panel's top is pinned: the dots stand at one y on every step (the sign-in
     /// step with a login waiting for its code too), and a taller step grows downward, clear of the window's foot.
     #[gpui::test]
@@ -1697,7 +1697,7 @@ mod tests {
         assert!(seen.iter().all(|s| (s.1 - first).abs() <= 0.5), "the dots stand at one height on every step: {seen:?}");
     }
 
-    /// Walk r6 audit, gap 3. Contract change (DECISIONS, onboarding: "Back is the top bar's word button at the top left,
+    /// Contract change (DECISIONS, onboarding: "Back is the top bar's word button at the top left,
     /// the size of Skip setup, never a pill under the choices"; Buttons: "No small text link beside a button"): Back was a
     /// small text link under Continue. On every step after the first it is the top bar's word on the left, across from
     /// Skip setup at its size and on its line, and nothing sits under the action; the first step has none.
@@ -1725,7 +1725,7 @@ mod tests {
         }
     }
 
-    /// Walk r6 audit, gap 4: dark set the provider rows on a group card and light on hairlines alone. The same card in
+    /// Dark set the provider rows on a group card and light on hairlines alone. The same card in
     /// both: the providers on the sign-in step, and the last look's rows, each on a ground a touch off the glass, in
     /// light and in dark.
     #[gpui::test]
@@ -1811,7 +1811,7 @@ mod tests {
         }
     }
 
-    /// Walk r6 audit, gap 2: "Max 20x | dev@example.com" and "Opus 5.5 | Full access" drew the separator as text, where
+    /// "Max 20x | dev@example.com" and "Opus 5.5 | Full access" drew the separator as text, where
     /// `typeface::SEP` is never drawn and its parts stand a gap apart. No line the first run lays out holds it: on any
     /// step walked from the first to the last, nor on a sign-in row whose account names its plan and its email. Controls:
     /// the parts themselves are laid out.
@@ -1977,7 +1977,7 @@ mod tests {
     }
 
     /// The back end's own lists: Claude Code and Codex each offer all three, read from `agent_modes`. Contract change
-    /// (Max: "when you're using that agent, it has to route properly to that agent's actual permission systems"): an
+    /// (an agent's access must route to that agent's own permission system): an
     /// agent's levels are its CLI's own, and Codex's CLI has no Accept edits (its third is Read only, which the first run
     /// does not name), so Codex offers the two of the three it has. Each agent's expectation comes from its levels.
     #[gpui::test]
@@ -2027,7 +2027,7 @@ mod tests {
     }
     const COLOURS_W: f32 = 520.;
 
-    /// Centred, as Max asked: the colours drawn centred sit on the middle of their width; the same colours packed from
+    /// Centred: the colours drawn centred sit on the middle of their width; the same colours packed from
     /// the left, as New Pilot draws them, are told apart.
     #[gpui::test]
     fn the_colours_centred_sit_on_the_middle(cx: &mut gpui::TestAppContext) {
@@ -2051,7 +2051,7 @@ mod tests {
         }
     }
 
-    /// Centre everything (Max): on the Pilot, look and model steps the question, the Pilot's face, every row of looks
+    /// Centre everything: on the Pilot, look and model steps the question, the Pilot's face, every row of looks
     /// and colours, the model select and the access with its line stand on the panel's middle.
     #[gpui::test]
     fn the_pilot_steps_stand_on_the_panels_middle(cx: &mut gpui::TestAppContext) {
@@ -2103,8 +2103,8 @@ mod tests {
         nova_kit::motion::set_rest(false);
     }
 
-    /// Max on r5: "On light mode, I don't know why there's like this little white backdrop on it. That doesn't make any
-    /// sense." The Pilot's face stands bare on the glass on its name and look steps, in light and in dark.
+    /// In light mode the Pilot's face sat on a small white backdrop that had no reason to be there. The Pilot's face
+    /// stands bare on the glass on its name and look steps, in light and in dark.
     #[gpui::test]
     fn the_pilots_face_stands_bare_on_the_glass(cx: &mut gpui::TestAppContext) {
         let (api, vcx) = walk(cx, "first-run-bare-face");
@@ -2151,7 +2151,7 @@ mod tests {
         vcx.update(|_, cx| provider_modes("claude", cx).into_iter().map(|m| m.0).collect())
     }
 
-    /// Walk r2 finding 1: with nothing held of the back end, the gates a frame asks locked the store and then read the
+    /// With nothing held of the back end, the gates a frame asks locked the store and then read the
     /// workspaces under the same lock: the window hung for good. They answer from the run's own rows.
     #[gpui::test]
     fn the_gates_a_frame_asks_never_wait_on_the_store_they_hold(cx: &mut gpui::TestAppContext) {

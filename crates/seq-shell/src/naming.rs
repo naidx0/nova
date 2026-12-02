@@ -1,4 +1,4 @@
-//! Naming a chat after its first turn with a cheap model (owner, wave 6). One short provider session on the agent's own
+//! Naming a chat after its first turn with a cheap model (wave 6). One short provider session on the agent's own
 //! CLI and account (the first account of that provider, never a rotation), in an empty folder so no project rules or files
 //! are read, asked the prompt of `sequence_core::naming`; its answer is cleaned into a title or dropped. Nothing here reads a
 //! credential: the CLI signs itself in.

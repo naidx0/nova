@@ -1727,7 +1727,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no finished step {tool}"))
     }
 
-    /// Owner decision of Oct 29 2026: the run's scratch folder is inside bounds for Auto, and the trace says where each
+    /// Decision: the run's scratch folder is inside bounds for Auto, and the trace says where each
     /// step worked. A tool call that names a path under the scratch folder (a file field or a command) makes both its
     /// running and its finished step carry `place: {area: scratch, path}`; a step in the project, one that only shares
     /// the folder's prefix, and any step of a run with no scratch folder carry none.

@@ -349,7 +349,7 @@ pub fn on_computer(channel: &gpui::SharedString, computer: Option<&gpui::SharedS
     }
 }
 
-/// A sample coding thread's title: its mark, its words, then the channel it runs under as "#name" (owner, Nov 28 22:23).
+/// A sample coding thread's title: its mark, its words, then the channel it runs under as "#name".
 fn sample_title(channel: &str, thread: &str, own: Option<&'static str>, within: Option<f32>) -> HeaderTitle {
     HeaderTitle::Session { icon: own.unwrap_or("laptop"), name: title_of(thread).into(), sub: Some(nova_kit::typeface::channel_name(channel).into()), within, tile: crate::fixtures::sample_tile(thread).filter(|_| own.is_none()) }
 }
@@ -400,8 +400,8 @@ pub fn coding(channel: &str, thread: &str, st: &Entity<PaneState>, ws: &dyn Work
     // A coding session's title is Reason's (Reason 03): its mark and plain words on the bar's left,
     // inside the chat column beside an open pane.
     let within = open.then(|| chat_w(window, cx));
-    // The icon the person gave the thread, else its project's tile (plan section 14), else where it runs (owner, Nov 30
-    // 16:26: "the environment it's running on always").
+    // The icon the person gave the thread, else its project's tile (plan section 14), else where it runs
+    // (the environment it runs on, always).
     let given = |key: &str, cx: &App| crate::pages::foundations::sidebar_menu::icon_of(key, cx);
     let (own, sample_own) = (real.as_ref().and_then(|(_, _, id, _)| given(&crate::real::thread_key(*id), cx)), given(thread, cx));
     let title = match &real {
@@ -708,9 +708,8 @@ fn tabs(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx: &mu
     // It leaves only to keep the others' words, or where even the icons would not fit.
     let without = &items[..items.len() - 1];
     let leaves = !fits(&items, false, true, window) && (fits(without, true, true, window) || !fits(&items, false, false, window));
-    // Owner, walking 568845f16 (Nov 28): "it doesn't have to show every single tab ... whatever's open or in use, it
-    // shows". The browser stands in the row only while it is open or a Pilot is browsing (or the sample's remote
-    // desktop runs); otherwise it waits under More.
+    // Not every tab shows, only what is open or in use. The browser stands in the row only while it is open or a
+    // Pilot is browsing (or the sample's remote desktop runs); otherwise it waits under More.
     let in_use = tab == Tab::Remote || browsing || (sample && desktop);
     if !in_use || (tab != Tab::Remote && !browsing && leaves) {
         if let Some((w, text, _)) = items.pop() {

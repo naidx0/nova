@@ -472,8 +472,8 @@ pub fn open_tab(tab: Tab, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The header switch's views: Home's three, then Memory (the owner: "we have Home docs usage one of those should be
-/// memory"), which is a page of its own ([`nova_shell::sidebar::memory`]) that draws the same switch.
+/// The header switch's views: Home's three, then Memory (beside Home, Docs and Usage, one view is
+/// Memory), which is a page of its own ([`nova_shell::sidebar::memory`]) that draws the same switch.
 pub const VIEWS: [&str; 4] = ["Home", "Docs", "Usage", "Memory"];
 /// Memory's place in [`VIEWS`].
 pub const MEMORY_VIEW: usize = 3;

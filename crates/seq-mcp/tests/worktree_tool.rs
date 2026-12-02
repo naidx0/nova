@@ -1,4 +1,4 @@
-//! The `worktree` tool (polish 3.1, owner decision D2): a lead reviews and lands a writing sub-agent's work, done in its
+//! The `worktree` tool (polish 3.1, decision D2): a lead reviews and lands a writing sub-agent's work, done in its
 //! own git worktree. Listed only for a lead whose project is a git repository; the model can never force a discard.
 use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::{ClientHandler, ServiceExt};

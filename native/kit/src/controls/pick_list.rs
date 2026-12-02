@@ -1,4 +1,4 @@
-//! The one pick list (owner walkthrough, Nov 15 2026: Commands, Skills, Tools and the `/` menu looked different and
+//! The one pick list (Commands, Skills, Tools and the `/` menu looked different and
 //! the long ones did not scroll): a bounded-height scroll container of single-line rows (glyph, name, a quiet
 //! ellipsized description, a key hint on the lit row), grouped under small section labels with hairlines between
 //! rows. The wheel scrolls it; the keyboard moves the highlight and [`PickState::reveal`] scrolls the lit row into
@@ -54,7 +54,7 @@ impl PickRow {
         self.lead = Some(glyph);
         self
     }
-    /// The lead glyph on its painted tool tile (owner, Nov 17: tools show the coloured tile wherever they are added).
+    /// The lead glyph on its painted tool tile (tools show the coloured tile wherever they are added).
     pub fn tiled(mut self) -> Self {
         self.tile = true;
         self

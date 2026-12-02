@@ -96,7 +96,7 @@ fn the_roster_is_twelve_distinct_designed_looks() {
     }
 }
 
-/// #1041 (owner, walkthrough image 3: "It should always be bare"): no pilot is enclosed. A new
+/// #1041 (a pilot is always bare): no pilot is enclosed. A new
 /// pilot of any seed, every preset and every coding agent is the bare mark: it describes as one,
 /// and it saves no container. Control: the legacy container names are what a plate would write.
 #[test]
@@ -129,7 +129,7 @@ fn old_saved_shape_values_load_and_are_ignored() {
     }
 }
 
-/// #1041 (owner: "there's no different designs for the agents, it's just colours"): two pilots on
+/// #1041 (agents must not differ only by colour): two pilots on
 /// two designs are two marks at a squint, bare and colour-blind. Every pair of roster looks reads
 /// apart at 24 and 26 px. Control: one look against itself is one mark.
 #[test]
@@ -357,7 +357,7 @@ fn working_retracts_one_bar_at_a_time_in_order() {
     assert!((retract(0.35) - 0.5).abs() < 1e-6 && (retract(0.0) - 1.0).abs() < 1e-6);
 }
 
-/// #388 (docs/design/pilot-modes.md): the modes the owner wants back, on the #347 face. Every
+/// #388 (docs/design/pilot-modes.md): the modes brought back, on the #347 face. Every
 /// moving mode transforms the mark itself (bars, not a squint), idle and done hold still poses,
 /// the wire status names a mode and anything unknown fails closed to idle.
 #[test]
@@ -528,7 +528,7 @@ fn squint(a: &Pose, b: &Pose, face: usize) -> f32 {
     turn.max(slice).max(eye)
 }
 
-/// #505 (owner review of the #434 gallery shots, Nov 9): a state's still pose must carry its own
+/// #505 (from the #434 gallery): a state's still pose must carry its own
 /// geometry — drift, swing, scan, stroke, retraction, part, sag, tuck — never the shared rest
 /// pose. Two states that look alike at 100 percent zoom fail. The state set is `State::ALL`
 /// derived, never a hand list.
@@ -605,7 +605,7 @@ fn light_eyes_are_a_soft_tint_and_dark_eyes_the_surface() {
     }
 }
 
-/// Owner, Nov 16 night: "if you choose a white Pilot you shouldn't get a black one": the default ink keeps one colour
+/// Choosing a white Pilot never gives a black one: the default ink keeps one colour
 /// in both themes (it used to flip near-black on light, near-white on dark), and every swatch keeps its lightness band
 /// (no swatch's two inks sit more than 3.5:1 apart).
 #[test]
@@ -635,8 +635,8 @@ fn palette_contrast() {
     assert_eq!(names.len(), super::palette::ALL);
 }
 
-/// Owner, Nov 6 02:03Z: "more vibrant colours" for a Pilot: the saturated row sits after the base one and a stored
-/// index keeps its row. Since the base row itself turned vivid (owner, Nov 6 03:50Z: "our colours seem dead"), the row is
+/// More vibrant colours for a Pilot: the saturated row sits after the base one and a stored
+/// index keeps its row. Since the base row itself turned vivid (the old colours looked dead), the row is
 /// held to an absolute bar, not to the base row: every swatch's fill and light ink at HSL saturation 0.6 or more (the muted row sat near 0.4).
 #[test]
 fn the_vivid_row_is_saturated_and_its_indices_keep_their_row() {
@@ -652,7 +652,7 @@ fn the_vivid_row_is_saturated_and_its_indices_keep_their_row() {
     assert_eq!(super::spec::MarkSpec::new(super::spec::Family::Lines, 3, 0.0, 1).colour(super::palette::VIVID_AT + 2).swatch(), super::palette::VIVID[2]);
 }
 
-/// Owner, Nov 6: "our colours seem a little dead, monotone". Every non-ink swatch is saturated in oklch (chroma at least
+/// The old colours looked a little dead and monotone. Every non-ink swatch is saturated in oklch (chroma at least
 /// 0.10 in light, as much as sRGB allows for amber, green, teal and cyan) and the set's mean chroma is well above the
 /// old muted set's (0.075 on light), while the 3:1 contrast test above still holds.
 #[test]
@@ -741,7 +741,7 @@ fn presets_share_the_face_in_their_own_colour() {
     assert_eq!(ids, ["atlas", "iris", "researcher", "scout"].into_iter().collect());
 }
 
-/// Owner, Nov 5 2026: eyes bright and clear on every fill. On a dark fill the eyes stay light, whatever the surface
+/// Eyes bright and clear on every fill. On a dark fill the eyes stay light, whatever the surface
 /// (a hovered row, a card, a dark page); on a light fill they are the surface, as a cut-out shows it. Every swatch, both
 /// inks, on every surface it sits on: the eyes stand clear of the fill.
 #[test]
@@ -764,7 +764,7 @@ fn eyes_stay_light_on_a_dark_fill_and_clear_on_every_fill() {
             }
         }
     }
-    // the ink default is one mid grey in both themes now (owner, Nov 16 night); its dark avatar fill stands in for "a dark fill"
+    // the ink default is one mid grey in both themes now; its dark avatar fill stands in for "a dark fill"
     let graphite = hsla(PALETTE[super::palette::GRAPHITE].fill);
     for surface in [0x131315, 0xececee, 0xffffff] {
         assert_eq!(hex(eye_tint(graphite, hsla(surface))), 0xffffff, "a dark fill keeps light eyes on {surface:06x}");
@@ -786,9 +786,9 @@ fn scouts_eye_tint_does_not_flip_on_a_small_change() {
     }
 }
 
-/// Owner, Nov 6 00:54Z: every Pilot mark the same size, never a tiny mark with minuscule lines.
+/// Every Pilot mark the same size, never a tiny mark with minuscule lines.
 /// #461: the roster's shorter sticks legitimately reach less; `fill_scale` draws them out, so the
-/// drawn size is still `MIN_REACH` for every spec — the rule the owner set.
+/// drawn size is still `MIN_REACH` for every spec — the rule above.
 #[test]
 fn every_pilot_mark_is_drawn_out_to_the_same_reach() {
     use super::paint::{fill_scale, reach, MIN_REACH};
@@ -803,7 +803,7 @@ fn every_pilot_mark_is_drawn_out_to_the_same_reach() {
     assert!(fill_scale(&rig) > 1.5, "a short rig is drawn out");
 }
 
-/// B7 (owner, Nov 6: "eyes off center ... it would be cool if they veer off and look around"): the approved pair
+/// B7 (eyes off centre that veer off and look around): the approved pair
 /// already rests off centre; each mark's gaze visits three or four points, each inside the mark.
 #[test]
 fn eyes_rest_off_centre_and_look_around_inside_the_mark() {
@@ -1237,7 +1237,7 @@ fn neighbour_gaps(pose: &Pose, k: f32) -> Vec<f32> {
     pose.bars.windows(2).map(|w| w[0].gap(&w[1]) * k).collect()
 }
 
-/// Owner: the marks "look buggy" in the sidebar and the states rows: at 20 px the master's 12 unit gap is about 1 px
+/// The marks looked buggy in the sidebar and the states rows: at 20 px the master's 12 unit gap is about 1 px
 /// and the slices merge. At every size and in every state and frame neighbouring slices stay 1.5 px apart at 1x.
 #[test]
 fn slices_never_touch_at_any_size_or_frame() {
@@ -1382,7 +1382,7 @@ fn quad_thins_evenly_at_14_px() {
     }
 }
 
-/// Owner, Nov 17: Pilot motion is the person's switch. Off holds every mark still (as Reduce motion does); on hands
+/// Pilot motion is the person's switch. Off holds every mark still (as Reduce motion does); on hands
 /// the choice back to the OS setting.
 #[gpui::test]
 fn pilot_motion_off_holds_marks_still(cx: &mut gpui::TestAppContext) {

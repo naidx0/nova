@@ -63,7 +63,7 @@ fn opens_a_card_and_keeps_the_route(cx: &mut TestAppContext, start: Route, butto
 
 #[gpui::test]
 fn settings_new_pilot_opens_the_card(cx: &mut TestAppContext) {
-    // Contract changed Nov 19 (owner: "pilots routed to our old pilot system"): New Pilot opens the focus card.
+    // Contract changed (New Pilot used to route to the old pilot flow): New Pilot opens the focus card.
     // Contract change: New Pilot is one form card with Cancel and Create Pilot at its foot, so Cancel is its close.
     opens_a_card_and_keeps_the_route(cx, Route::SettingsPage("pilots".into()), "new-pilot", "describe-card", "describe-cancel");
 }

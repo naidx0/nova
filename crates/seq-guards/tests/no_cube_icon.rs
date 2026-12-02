@@ -1,4 +1,4 @@
-//! T346 (owner, Nov 8 2026): the default cube glyph is gone. `icons/cube.svg` no longer exists and
+//! T346: the default cube glyph is gone. `icons/cube.svg` no longer exists and
 //! no surface may name `"cube"` as a fall-back or deliberate icon: a plain thread draws no model
 //! glyph and an unknown provider draws its monogram or nothing. The 001 grid box survives only as
 //! the deliberate `sandbox` glyph.

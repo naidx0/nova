@@ -21,7 +21,7 @@ use nova_kit::units::{hair, sp_3};
 use super::data::{Source, Val, MAIN};
 use super::state::{reset_value, set_value, ui, update};
 
-/// The content column fills the page body (owner, 19:57Z, asked twice: "full size, not a small side frame"), inset
+/// The content column fills the page body (full size, not a small side frame), inset
 /// [`PAGE_INSET`] each side, up to [`COLUMN_MAX`]; a page that does not reflow yet keeps the reference's 760 as its
 /// least width and scrolls sideways below it (#613).
 pub const COLUMN: f32 = 760.0;
@@ -37,7 +37,7 @@ pub fn page_inset() -> f32 {
 }
 /// The widest the column grows; past it the column is centred in the body, so rows stay readable (grok-ref 7a).
 /// The book asks for 736 (BRAND 18); the table and master-detail pages (Devices, Workspaces, Providers) still need
-/// a wider cap to hold their columns; 960 since the owner asked for settings "a little bit bigger" (it was 880).
+/// a wider cap to hold their columns; 960 so settings read a little bigger (it was 880).
 pub const COLUMN_MAX: f32 = 960.0;
 /// BRAND 18: a page of plain rows (a name and a line on the left, one control on the right); 800 at most so settings
 /// read a little bigger (it was 736).
@@ -47,7 +47,7 @@ pub const SECTION_GAP: f32 = 32.0;
 /// A section's head sits outside its card, this far above it.
 pub const SECTION_HEAD_GAP: f32 = 8.0;
 /// A row's text and controls sit this far in from the card's edges.
-/// Each section is one hairline group (owner, Nov 19), so text sits in from its edge.
+/// Each section is one hairline group, so text sits in from its edge.
 pub const ROW_PAD: f32 = 16.0;
 /// The detail column on a list's rows ([`Row::detail_at`]): where Access's emails start, so every Settings list's
 /// second column lines up.
@@ -58,14 +58,14 @@ pub const RULE_INSET: f32 = 0.0;
 /// block from there down to the first section (tabs, a filter bar): one step on every page (#956; it was 24, 22, 20,
 /// 18 or 14 by page). 24 is the grid step between [`SECTION_HEAD_GAP`] and [`SECTION_GAP`].
 pub const TITLE_GAP: f32 = 24.0;
-/// A section's head (owner, Nov 17, copying reason-ref/09-settings: "Profile", "Appearance"): the quiet 13/420 label in
+/// A section's head (copying reason-ref/09-settings: "Profile", "Appearance"): the quiet 13/420 label in
 /// text3 over its card, no glyph; the card's rows carry the weight.
 pub const SECTION_TITLE: Role = Role::SECTION;
 
-/// The section card's outline: the `border_card` hairline in both themes. Contract change (ui-w24, owner): the dark
+/// The section card's outline: the `border_card` hairline in both themes. Contract change (ui-w24): the dark
 /// card has no fill, so with no border it vanished into the ground; it keeps a visible, quiet hairline.
 pub fn section_border(t: &nova_kit::Theme) -> Hsla {
-    // Owner, Nov 19 ("section off settings a little bit better", reason-ref/09-settings): each section's rows sit in
+    // Settings are sectioned off more clearly (reason-ref/09-settings): each section's rows sit in
     // one quiet hairline group again. BRAND 18's plain rows stay inside it: one hairline between rows, no fill.
     t.border_card
 }
@@ -90,7 +90,7 @@ pub fn glyph(name: &'static str, stand_in: &'static str) -> &'static str {
 pub const APPLE_SCALE: f32 = ((18.333 - 1.667 + 1.25) / 20.0 * 16.0) / 13.35;
 
 /// A provider or brand with no mark draws its monogram in a neutral disc, never a default glyph
-/// (T346, owner: "unknown provider means monogram or nothing").
+/// (T346: an unknown provider means a monogram or nothing).
 fn monogram(name: &str, size: f32) -> AnyElement {
     nova_kit::controls::avatar(nova_kit::marks::initials(name), size, nova_kit::theme::avatar::UNKNOWN).into_any_element()
 }
@@ -111,7 +111,7 @@ pub fn brand(name: &str, size: f32, cx: &App) -> AnyElement {
     }
     if let Some(p) = path(&format!("brand-{name}")) {
         // The Apple glyph's ink is 13.35 tall in its 16 box, the phone's about 14.3: drawn at that height it sits beside
-        // Windows and the phone at their size (owner 22:51Z: "the Mac icon scaled like the Windows and iPhone icons").
+        // Windows and the phone at their size (the Mac icon scaled like the Windows and iPhone icons).
         let ink = if name == "apple" { APPLE_SCALE } else { 1.0 };
         let glyph = gpui::svg().path(p).flex_none().size(u(size * ink)).text_color(t.text1);
         let glyph = match maker_fill(name, t) {
@@ -220,7 +220,7 @@ pub fn bare_column() -> Div {
     div().debug_selector(|| "settings-column".into()).w_full().flex().flex_col()
 }
 
-/// Between cards: [`SECTION_GAP`], so groups breathe (owner, Nov 5: "lots of spacing between things").
+/// Between cards: [`SECTION_GAP`], so groups breathe (lots of spacing between things).
 pub const CARD_GAP: f32 = SECTION_GAP;
 
 /// A list row with a mark or face lead: the Pilots list. The kit's list row: its height, a 24 px face in its lead
@@ -585,8 +585,8 @@ impl Row {
         self
     }
     /// The detail on the title's line, in a column at `x` from the card's left edge ([`DETAIL_X`] on most lists),
-    /// instead of a grey second line under it: a list of things reads as a table (owner, reviews 6 and 7: "fewer grey
-    /// second lines", "a list can be a table view"). The row stays one line high, the title ends 12 before the column,
+    /// instead of a grey second line under it: a list of things reads as a table (fewer grey
+    /// second lines; a list can be a table view). The row stays one line high, the title ends 12 before the column,
     /// and the detail keeps the second line's style and handle and ends in an ellipsis before the controls.
     pub fn detail_at(mut self, x: f32, s: impl Into<SharedString>) -> Self {
         self.sub = Some(s.into());
@@ -950,7 +950,7 @@ impl Choice {
         self.checks = Some((checked, Rc::new(f)));
         self
     }
-    /// A star at the end of each [`Choice::checks`] row (owner Nov 25: star a favourite in the list or the dropdown);
+    /// A star at the end of each [`Choice::checks`] row (star a favourite in the list or the dropdown);
     /// `f(i)` flips row `i`'s star and the menu stays open.
     pub fn stars(mut self, starred: Vec<bool>, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.stars = Some((starred, Rc::new(f)));
@@ -1332,7 +1332,7 @@ mod tests {
         }
     }
 
-    /// Reviews 6 and 7 (owner, Nov 20 2026: "fewer grey second lines", "a list can be a table view"): a row whose
+    /// Fewer grey second lines, and a list can be a table view: a row whose
     /// detail sits at a column stands one line high, the detail starts at the column on the title's line, and a long
     /// one ends before the row's controls.
     #[gpui::test]

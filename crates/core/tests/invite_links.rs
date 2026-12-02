@@ -1,4 +1,4 @@
-//! Wave 16 (owner Oct 26): a workspace invite can be a link anyone can use a limited number of times
+//! Wave 16: a workspace invite can be a link anyone can use a limited number of times
 //! (https://trysequence.app/join#<code>), and a person can join by typing the code. A member of the workspace reaches its projects.
 use sequence_core::members::{Loopback, Role};
 use sequence_core::workspaces::LinkKind;

@@ -1,7 +1,7 @@
 //! R5: a Pilot's Details pane (reason-ref 05), toggled from the DM header and drawn beside the conversation. Its face
 //! and its name, then one block of what it runs on (model, autonomy, computer), its sub-agents, and its routines with
-//! New routine. Owner, Nov 20 2026 ("don't be scared to open the details of the Pilots bigger ... more spacing between
-//! the buttons and words, clearer view ... removing the clutter"): the pane is wider and airier, the block of settings
+//! New routine. The details open bigger, with more spacing between the buttons and words, a clearer view and less
+//! clutter: the pane is wider and airier, the block of settings
 //! reads as label and value, and the head's "Details" line and the Computer block are gone.
 
 use gpui::prelude::FluentBuilder;
@@ -21,7 +21,7 @@ pub const AUTONOMY_MENU: &str = "dm-autonomy-menu";
 use super::view::ThreadView;
 use crate::pages::automations::data::{Automation, RunStatus, Runner};
 
-/// The pane's width beside the conversation: 380 (300 until Nov 20 2026, when the owner asked for it bigger).
+/// The pane's width beside the conversation: 380 (300 until Nov 20 2026, when it grew).
 pub const PANE_W: f32 = 380.0;
 /// The pane head's face, centred over the name: 56 (44 until Nov 20 2026).
 pub const MARK: f32 = 56.0;
@@ -32,7 +32,7 @@ pub const ROW_H: f32 = 48.0;
 pub const NAME_H: f32 = 40.0;
 /// The name's field while it is renamed in place: as wide as the pane's block leaves a long name room.
 pub const NAME_FIELD_W: f32 = 280.0;
-/// A two-line row (a sub-agent, a routine): 60 high (56 until Nov 20 2026; owner, Nov 17: "the spacing is very narrow").
+/// A two-line row (a sub-agent, a routine): 60 high (56 until Nov 20 2026, whose spacing was too narrow).
 pub const LOOP_H: f32 = TWO_LINE_ROW_H + 12.0;
 const RUN_DOTS: usize = 5;
 /// Details shows three routines at a time, and the rest expand: the routines
@@ -40,7 +40,7 @@ const RUN_DOTS: usize = 5;
 pub const LOOPS_SHOWN: usize = 3;
 /// The face that leads a sub-agent row: 24 (20 until Nov 20 2026).
 pub const SESSION_FACE: f32 = 24.0;
-/// Owner, Nov 20 2026 ("more spacing between the buttons and words"): a row's content stands 16 in from its block's
+/// More spacing between the buttons and words: a row's content stands 16 in from its block's
 /// edges (12 before) with 12 between its face, its words and its control (8 before); the blocks stand 24 apart (16
 /// before), each 8 under its title (6 before), in a pane inset 20 each side (16 before).
 pub const ROW_PAD: f32 = sp_8;
@@ -73,7 +73,7 @@ pub struct Loop {
     pub id: SharedString,
     pub name: SharedString,
     /// When it runs, as the automations list says it ("Every 30 minutes", "Weekdays 8:00 AM"): the row reads like
-    /// an automation in T3 Code's panel (owner, Nov 17), not a bare switch.
+    /// an automation in T3 Code's panel, not a bare switch.
     pub every: SharedString,
     pub enabled: bool,
     /// Its latest runs, oldest first, at most [`RUN_DOTS`].
@@ -197,7 +197,7 @@ pub(super) fn section(title: &'static str, body: impl IntoElement, cx: &App) -> 
     div().flex().flex_col().gap(u(TITLE_GAP)).child(label(title, Role::PANEL_HEAD, nova_kit::typeface::head_ink(t)).debug_selector(move || sel).px(u(ROW_PAD))).child(body)
 }
 
-/// A row of the settings block: what it is on the left, its value on the right (owner, Nov 20 2026: "clearer view").
+/// A row of the settings block: what it is on the left, its value on the right, for a clearer view.
 fn setting(name: &'static str, value: impl IntoElement, cx: &App) -> [AnyElement; 2] {
     let t = cx.theme();
     [label(name, Role::SECONDARY, t.text1).flex_none().into_any_element(), div().flex_1().min_w_0().flex().items_center().justify_end().gap(u(sp_4)).child(value).into_any_element()]
@@ -269,7 +269,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
     let (start_slot, start_problem) = (slot.clone(), problem.clone());
     let name_pill = name_title("details-name", name.clone(), editing, move |window, cx| super::dm::start_rename(&renamer, start_slot.clone(), start_problem.clone(), window, cx), &t);
     let said = problem.read(cx).clone().filter(|_| slot.read(cx).is_some()).map(|e| label(e, Role::SECONDARY, t.bad).debug_selector(|| "details-name-problem".into()).max_w(u(NAME_FIELD_W)).text_center().whitespace_normal());
-    // Owner, Nov 20 2026 (less clutter): the face and the name, nothing under them; a quiet "Details" line said what
+    // Less clutter: the face and the name, nothing under them; a quiet "Details" line said what
     // the pane is.
     // Under the face and name, its two tabs (after Grok's Activity and Library): Details, then the Library.
     let tv = view.clone();
@@ -349,7 +349,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
         })
         .children(setting("Autonomy", div().flex().items_center().gap(u(sp_4)).child(label(autonomy, Role::SECONDARY, t.text2).whitespace_nowrap()).child(nova_kit::icons::icon("chevron-right", 12., t.text3)), cx))
         .child(autonomy_slot.probe());
-    // Owner, Nov 20 2026 (less clutter): the computer is the block's third row, not a block of its own, and says only
+    // Less clutter: the computer is the block's third row, not a block of its own, and says only
     // where; its sub-agents say what they are doing.
     // Fable decision, Nov 23: the row is live, the thread's real pin, and opens the same menu as the strip's computer.
     let place = v.place_for(view.downgrade());
@@ -481,12 +481,12 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
         });
         let shown = loops.len() - hidden;
         group(cx).children(wake).children(loops.into_iter().take(shown).enumerate().map(|(i, l)| {
-            // Owner, Nov 17 ("this dot colour system that I'm seeing everywhere"): no run-history dots; the last run
+            // No coloured dot system everywhere: no run-history dots; the last run
             // says itself in words, red only when it failed.
             let failed = l.enabled && l.runs.last() == Some(&RunStatus::Failed);
             let ink = if l.enabled { t.text1 } else { t.text3 };
             let (v2, id, on) = (view.clone(), l.id.clone(), l.enabled);
-            // T3 Code's automation row (owner, Nov 17): what runs and how often, its run history, then play or pause;
+            // T3 Code's automation row: what runs and how often, its run history, then play or pause;
             // the row itself opens the loop to edit it — no second pencil control (audit r9).
             let open_id = l.id.clone();
             let every = label(l.every.clone(), Role::CAPTION, t.text2).pb(u(sp_1)).debug_selector({
@@ -509,7 +509,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
                 .on_click(move |_, window, cx| crate::pages::automations::go(&format!("detail/{open_id}"), window, cx))
                 .child(
                     title_detail(
-                        // The descender room keeps "g" and "y" whole inside the clipped line (owner, Nov 17).
+                        // The descender room keeps "g" and "y" whole inside the clipped line.
                         label(l.name.clone(), Role::SECONDARY, ink).pb(u(sp_1)).whitespace_nowrap().text_ellipsis().overflow_hidden(),
                         Some(
                             div()
@@ -520,7 +520,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
                                 .overflow_hidden()
                                 .child(every.flex_none())
                                 .child({
-                                    // Owner (Nov 18): the state glyph stays — the check carries the meaning
+                                    // The state glyph stays — the check carries the meaning
                                     // words carried alone for one round.
                                     let (glyph, rest) = last_run(&l.last);
                                     // BRAND 8: the glyph says how it went; no colour.
@@ -593,7 +593,7 @@ pub(crate) fn checked_room_name(_view: &Entity<ThreadView>, typed: &str, _cx: &A
     room_name(typed)
 }
 
-/// Owner, Nov 28 22:23: "#name" reads the same when typed, so a "#" a person types before it is not kept.
+/// "#name" reads the same when typed, so a "#" a person types before it is not kept.
 pub(crate) fn room_name(typed: &str) -> Result<String, String> {
     let name = nova_kit::typeface::channel_input(typed).split_whitespace().collect::<Vec<_>>().join(" ");
     (!name.is_empty()).then_some(name).ok_or_else(|| "Give it a name.".to_string())
@@ -1117,7 +1117,7 @@ fn arm_tick(v: &ThreadView, view: &Entity<ThreadView>, secs: u64, cx: &mut App) 
 
 #[cfg(test)]
 mod tests {
-    /// Owner, Nov 28 22:23: a typed "# launch" keeps the name "launch", which reads "#launch".
+    /// A typed "# launch" keeps the name "launch", which reads "#launch".
     #[test]
     fn a_typed_hash_is_not_kept_in_a_channels_name() {
         assert_eq!(super::room_name("# site  launch").as_deref(), Ok("site launch"));
@@ -1244,9 +1244,8 @@ mod tests {
     }
 
     /// A Pilot's Details lead to what it remembers: the Memory row under its model and autonomy opens Memory. Contract
-    /// change (owner: "I want people to manage it I think for home, you know we have Home docs usage one of those should
-    /// be memory"): Memory left Settings for Home's switch, so the row opens it in place of the conversation; it opened
-    /// the Settings sheet over it.
+    /// change (people manage memory from Home, beside Docs and Usage): Memory left Settings for Home's switch, so the
+    /// row opens it in place of the conversation; it opened the Settings sheet over it.
     #[gpui::test]
     fn a_pilots_details_open_its_memory(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1279,8 +1278,8 @@ mod tests {
         assert_eq!(nova.read_with(vcx, |n, _| n.route.clone()), nova_shell::sidebar::memory(), "Memory is the route");
     }
 
-    /// Good Company's Details pane: grey blocks with 16 corners and no card edge. Contract change (owner, Nov 20 2026,
-    /// "don't be scared to open the details of the Pilots bigger ... more spacing"): 380 wide, rows 48, a two-line row
+    /// Good Company's Details pane: grey blocks with 16 corners and no card edge. Contract change (the
+    /// details open bigger, with more spacing): 380 wide, rows 48, a two-line row
     /// 60, the face 56; it was 300, 44, 56 and 44. The brand's own numbers say the same.
     #[test]
     fn the_pane_keeps_the_brand_measures() {

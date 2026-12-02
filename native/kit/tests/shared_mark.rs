@@ -246,7 +246,7 @@ fn the_committed_pilot_files_share_one_face() {
     };
     for p in nova_kit::marks::presets() {
         let rig = p.spec.rig();
-        // Changed contract (686, owner Nov 11: Scout, Shipper and Reviewer rest at their own lean on the site as in the app):
+        // Changed contract (686: Scout, Shipper and Reviewer rest at their own lean on the site as in the app):
         // the expected drawing is the preset's idle still, its bars and eyes turned by its rest, as mark_file writes it.
         let idle = nova_kit::marks::states::pose_base(&rig, nova_kit::marks::State::Idle, 0.0, true);
         let mut want: Vec<String> = idle

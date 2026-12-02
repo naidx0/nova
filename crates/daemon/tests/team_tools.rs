@@ -1,4 +1,4 @@
-//! Owner, wave 7: a Codex lead asked for ten GPT-6 Luna subagents "ran ten short subagent tasks in batches" and the user
+//! Wave 7: a Codex lead asked for ten GPT-6 Luna subagents "ran ten short subagent tasks in batches" and the user
 //! could not see them. The fake Codex lead here starts the real `seqd mcp` the way the app configures a Codex run
 //! (`thread/start` `config`, built by `seq_providers::codex::thread_start_params`), asks for ten Luna sub-agents, lists,
 //! reads and messages them again. With the harness and Codex's own sub-agents switched off it uses `delegate`: ten

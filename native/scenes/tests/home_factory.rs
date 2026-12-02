@@ -35,7 +35,7 @@ fn a_board_card_opens_its_ticket_and_the_breadcrumb_goes_back(cx: &mut TestAppCo
     click(cx, "ticket-card-102");
     assert_eq!(factory(cx).view, View::Ticket(SIGNUP_FORM));
     assert!(cx.debug_bounds("ticket-card-102").is_none(), "the board is gone");
-    // The ticket is its conversation (owner, Nov 5): the run shows in the talk, its changes and checks beside it.
+    // The ticket is its conversation: the run shows in the talk, its changes and checks beside it.
     assert!(cx.debug_bounds("ticket-run").is_some(), "the run is in the talk, no toggle");
     assert!(cx.debug_bounds("ticket-changes").is_some() && cx.debug_bounds("ticket-checks").is_some());
     click(cx, "crumb-factory");
@@ -46,7 +46,7 @@ fn a_board_card_opens_its_ticket_and_the_breadcrumb_goes_back(cx: &mut TestAppCo
 #[gpui::test]
 fn later_start_moves_a_ticket_onto_the_board(cx: &mut TestAppContext) {
     let (_, cx) = open(cx, Route::Factory);
-    // Later is the strip under the board (owner, Nov 5): a click opens it.
+    // Later is the strip under the board: a click opens it.
     assert!(cx.debug_bounds("later-start-108").is_none(), "collapsed at first");
     click(cx, "factory-later-strip");
     assert!(factory(cx).later_open);
@@ -56,7 +56,7 @@ fn later_start_moves_a_ticket_onto_the_board(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("later-start-108").is_none(), "it left the Later list");
 }
 
-/// 1048 (owner walk-through Nov 12): Home is the start page, a centred composer with suggestions. Contract change
+/// 1048: Home is the start page, a centred composer with suggestions. Contract change
 /// (docs/sidebar-clean-plan.md slice 1): while something waits, Needs you's card sits under the start box; the controls
 /// stay on the Needs you page.
 #[gpui::test]
@@ -174,7 +174,7 @@ fn a_select_opens_its_menu_and_picks(cx: &mut TestAppContext) {
     assert!(!open(cx));
 }
 
-/// The ticket's changes sit beside its talk (owner, Nov 5: talk inside the work instead of sending people away): the file a
+/// The ticket's changes sit beside its talk (talk inside the work instead of sending people away): the file a
 /// run step edited is listed there, and nothing on the page leaves the Factory for a bare thread.
 #[gpui::test]
 fn a_tickets_changes_sit_beside_its_talk_and_it_never_leaves_the_factory(cx: &mut TestAppContext) {

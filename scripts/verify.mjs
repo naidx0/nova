@@ -1866,7 +1866,7 @@ export function scrubGitEnv(env) {
 }
 
 /**
- * The machine's gate queue (owner, Nov 20 2026: gates run one at a time, each with every core, not four at once thrashing ten). A gate
+ * The machine's gate queue (gates run one at a time, each with every core, not four at once thrashing ten). A gate
  * takes a heavy slot (a folder slotN under ~/dev/.heavy, the one lanes, batches and scripts/batch.mjs share) before its first check and
  * frees it at exit; at most VERIFY_SLOTS (default 1) slots are held at once, counting every holder's. Waiters line up oldest first in
  * <heavy>/queue. A slot or queue entry whose process is gone is reclaimed. A caller that already holds a slot (a batch child, a gate

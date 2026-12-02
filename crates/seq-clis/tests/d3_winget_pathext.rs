@@ -1,4 +1,4 @@
-//! Owner decision D3: winget rolls back with `install --version --force`, and `.cmd` / `.bat` shims resolve through
+//! Decision D3: winget rolls back with `install --version --force`, and `.cmd` / `.bat` shims resolve through
 //! PATHEXT. Pure command construction with fakes (no winget, no real PATH): runs on every platform.
 use seq_clis::*;
 use std::collections::HashSet;

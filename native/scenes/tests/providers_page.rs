@@ -113,7 +113,7 @@ fn accounts_carry_their_own_mark_and_model_rows_are_a_name_and_a_star(cx: &mut T
     assert!(!drawn(vcx, "acct-mark-acc_claude_work:person") && !drawn(vcx, "acct-mark-acc_claude_key:key"), "no person or key mark");
     assert!(drawn(vcx, "acct-crown-acc_claude_work") && !drawn(vcx, "acct-crown-acc_claude_key"), "the default wears the crown, the other does not");
     assert!(!drawn(vcx, "models-claude-head"), "no Models row over the list");
-    // Owner Nov 25: the row switch is gone (the Shown dropdown hides a model); the star ends the row.
+    // The row switch is gone (the Shown dropdown hides a model); the star ends the row.
     assert!(!drawn(vcx, "model-hide-claude-opus-5-5:false") && !drawn(vcx, "model-hide-claude-opus-5-5:true"), "no switch on a model row");
     let row = vcx.debug_bounds("model-row-claude-claude-sonnet-5-5").expect("the model row");
     let star = vcx.debug_bounds("model-star-claude-sonnet-5-5:false").expect("the row's star");

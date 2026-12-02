@@ -1,4 +1,4 @@
-//! Owner decisions of Oct 23 2026 on getting into a chat, each rule with a case that trips it and one that passes:
+//! The rules on getting into a chat, each rule with a case that trips it and one that passes:
 //! (b) a friend or teammate invited by someone who may is in the moment they accept, with no second screening;
 //! (c) anyone else comes in with an invitation (a link's secret here, a code in `friend_codes.rs`), auto-accept only
 //!     if its maker said so, otherwise one approval;

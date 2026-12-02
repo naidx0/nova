@@ -1,4 +1,4 @@
-//! Direct messages with a teammate (UI wave 2 slice 10, owner Oct 29): clicking a teammate opens a message thread with it,
+//! Direct messages with a teammate (UI wave 2 slice 10): clicking a teammate opens a message thread with it,
 //! with no New chat dialog. An AI teammate's DM is one store thread per teammate (`app_kv` `teammate.<id>.dm`, and
 //! `dm.thread.<n>` back to the teammate), kept out of the chat list (`list_threads`). Every turn in it is that teammate's
 //! own direct turn (`run_agent` with `teammate`, the wave 43 path), judged in Ask, and its harness server lists one tool,

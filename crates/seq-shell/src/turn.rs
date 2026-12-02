@@ -1157,7 +1157,7 @@ pub async fn start_turn_inner(
             lv.children.restart(thread_id);
             // Counted from before the CLI starts until the turn ends: `clis_update` and `clis_resolve` wait for it.
             let active = live::ACTIVE.begin(&agent);
-            // The thread's warm session when nothing that shaped it changed (owner decision D1), else a native resume,
+            // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
             // Registered before the CLI opens, so a Stop reaches a turn still queued for the machine-wide slot.
             let (ktx, mut krx) = oneshot::channel();

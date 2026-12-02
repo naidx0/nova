@@ -1,4 +1,4 @@
-//! The person's name bottom-left, edited in place (owner 22:51Z: "can't click his name bottom-left to edit it"). Its
+//! The person's name bottom-left, edited in place (a click on it edits it). Its
 //! own test binary: the kit's person is process-wide.
 
 use gpui::{Modifiers, TestAppContext};

@@ -179,7 +179,7 @@ mod tests {
         }
     }
 
-    /// The owner, Nov 5: "still slider problems when you click on and off toggles". A switch keyed once follows the
+    /// Clicking toggles on and off used to leave the slider wrong. A switch keyed once follows the
     /// value it is given when the data moves under it, instead of keeping the state it was first drawn with.
     #[gpui::test]
     fn a_switch_follows_its_value_when_the_data_moves(cx: &mut TestAppContext) {
@@ -200,7 +200,7 @@ mod tests {
         assert!(on > off, "the knob moved to on: {off:?} -> {on:?}");
     }
 
-    /// #345 (owner, Nov 8): the switch is fully rounded — track and thumb take half the short side in
+    /// #345: the switch is fully rounded — track and thumb take half the short side in
     /// off, on, hover, pressed and disabled. Locked against a fixed-corner regression.
     #[test]
     fn the_switch_track_and_thumb_are_pills() {

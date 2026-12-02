@@ -485,7 +485,7 @@ fn the_reasoning_column_lists_the_highlighted_models_own_levels(cx: &mut TestApp
     assert!(!drawn(cx, "model-menu-flyout"), "nothing hangs out of the menu");
 }
 
-/// The owner: the levels follow the model the pointer is on, and a level pressed picks that model at it and closes the
+/// The levels follow the model the pointer is on, and a level pressed picks that model at it and closes the
 /// menu. Contract change (was a flyout): the column is the menu's own; a path from a row to the column that crosses
 /// another row keeps the column on the first (the pointer heads for the column), and the crossed row takes it once the
 /// pointer rests there.
@@ -845,7 +845,7 @@ fn a_narrow_window_folds_reasoning_into_a_slider(cx: &mut TestAppContext) {
 }
 
 /// A provider switched off in Settings has no group in the list, and its models never match a search. Contract change
-/// (owner, Nov 28 23:21, the picker redo): a search lists providers as group headers, not rows of a rail.
+/// (the picker redo): a search lists providers as group headers, not rows of a rail.
 #[gpui::test]
 fn a_switched_off_provider_is_not_offered(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());

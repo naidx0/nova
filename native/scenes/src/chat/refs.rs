@@ -1,4 +1,4 @@
-//! Inline references (owner, Nov 5 2026: attaching a tool, a skill or a file links into the message the old app's way,
+//! Inline references (attaching a tool, a skill or a file links into the message the old app's way,
 //! never a bubble on top of the composer). The draft holds the old app's tokens where the cursor was (`[[Research]]`, a
 //! tool; `[[/web-research]]`, a skill; `[[+plan.pdf]]`, a file); the send keeps them as `[[icon:Name]]` (the old app's
 //! shown form, `refs.ts toWire`), and the message draws each as a small inline chip in the text that opens the thing:
@@ -869,8 +869,8 @@ pub fn mention_ink(t: &nova_kit::Theme) -> gpui::Hsla {
     t.primary
 }
 
-/// A one-line label whose `[[icon:Name]]` references draw as small inline chips, never as their tokens (owner, Nov 5
-/// 2026: the goal line, a step, a queued message): its words in `role` and `color`, each chip its glyph and name.
+/// A one-line label whose `[[icon:Name]]` references draw as small inline chips, never as their tokens (the goal
+/// line, a step, a queued message): its words in `role` and `color`, each chip its glyph and name.
 /// Drawn inert: the row it sits in does the rest. Text without references is a plain label.
 pub fn inline_label(text: &str, role: Role, color: gpui::Hsla, cx: &App) -> AnyElement {
     let pieces = line_pieces(text);
@@ -900,7 +900,7 @@ pub fn inline_label(text: &str, role: Role, color: gpui::Hsla, cx: &App) -> AnyE
     row.into_any_element()
 }
 
-/// A reference chip's glyph: a tool or skill wears its painted tile (owner, Nov 15 night: creative tool icons); a
+/// A reference chip's glyph: a tool or skill wears its painted tile (creative tool icons); a
 /// file or anything else keeps its plain glyph in `ink`. One function for every chip, so a tool reads the same width
 /// in a message, on a goal step and on a queued line.
 pub fn ref_glyph(icon_name: &str, name: &str, ink: gpui::Hsla) -> AnyElement {
@@ -914,7 +914,7 @@ pub fn ref_glyph(icon_name: &str, name: &str, ink: gpui::Hsla) -> AnyElement {
 pub const CHIP_TILE: f32 = 14.0;
 
 /// One chip for every reference, a tool's, a skill's or a file's, in a message, on the goal line, a step or a queued
-/// line (owner, 23:30Z: the tool chip and the file clip looked different): one text line thin, the draft's chip numbers
+/// line (the tool chip and the file clip looked different): one text line thin, the draft's chip numbers
 /// (the kit text area's atoms: 8 in, 5 between, a 12 glyph, a full pill, a hairline).
 pub const CHIP_TEXT: f32 = 14.0;
 pub const CHIP_ICON: f32 = 12.0;
@@ -1094,7 +1094,7 @@ mod tests {
         assert!(paragraphs(&[t("\n\n")]).is_empty(), "blank lines alone make no paragraph");
     }
 
-    /// T13 (owner walkthrough, Nov 6: "I like the tags in chat; add some colour"): a skill, a command and a slash entry
+    /// T13 (the tags in chat get some colour): a skill, a command and a slash entry
     /// each draw a different theme token, a file stays grey, in both themes.
     #[test]
     fn skill_command_and_slash_chips_use_three_different_tokens() {
@@ -1128,7 +1128,7 @@ mod tests {
         assert_eq!(super::super::tools::command_text(clear), "/clear", "a built-in stays the words the app acts on");
     }
 
-    /// Owner, Nov 5 2026: a tool, a skill or a file links inline in the message the old app's way. The draft tokens
+    /// A tool, a skill or a file links inline in the message the old app's way. The draft tokens
     /// become the kept `[[icon:Name]]` form, each opens its own place, and the send's "Attached file" lines stay out of
     /// the drawn text.
     #[test]

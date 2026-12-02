@@ -1,5 +1,5 @@
 //! Native continuation (plan slice 7): a thread's last finished vendor session, kept so the next turn can resume it
-//! instead of replaying packed history, when no warm session of the thread is kept (owner decision D1). On unless
+//! instead of replaying packed history, when no warm session of the thread is kept. On unless
 //! `AgentSettings::native_resume` is `false`.
 //!
 //! The record is the provider, account, canonical folder, opaque configuration fingerprint and session id, written

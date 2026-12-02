@@ -99,12 +99,12 @@ fn expected(actor: Role, action: Action) -> Result<(), Denied> {
     let f = Err(Denied::Forbidden);
     let p = Err(Denied::OwnerIsPermanent);
     match (action, actor) {
-        // SetAccess and SetDefaults are new (owner decision 6: who sees history); owner and admins only.
+        // SetAccess and SetDefaults are new (who sees history); owner and admins only.
         (Invite | Admit | Rename | SetAccess | SetDefaults, Owner | Admin) => Ok(()),
         (Invite | Admit | Rename | SetAccess | SetDefaults, Member) => f,
         (AddOwnAgent | RemoveOwnAgent, _) => Ok(()),
         (RemovePerson(Owner), _) => p,
-        // Owner decision Oct 22 2026: an admin may remove another admin (this cell was owner-only before).
+        // An admin may remove another admin (this cell was owner-only before).
         (RemovePerson(Admin), Owner | Admin) => Ok(()),
         (RemovePerson(Admin), Member) => f,
         (RemovePerson(Member), Owner | Admin) => Ok(()),
@@ -118,7 +118,7 @@ fn expected(actor: Role, action: Action) -> Result<(), Denied> {
         (SetRole(_), _) => f,
         (Transfer | Delete, Owner) => Ok(()),
         (Transfer | Delete, _) => f,
-        // Owner decision Oct 23 2026 (wave 18), a new action: a person's permission mode is the chat owner's alone.
+        // Wave 18, a new action: a person's permission mode is the chat owner's alone.
         (SetMode, Owner) => Ok(()),
         (SetMode, _) => f,
     }
@@ -129,7 +129,7 @@ fn the_matrix_matches_the_rules_cell_by_cell() {
     let actions = Action::all();
     let unique: HashSet<_> = actions.iter().collect();
     assert_eq!(unique.len(), actions.len(), "each action is listed once");
-    // 18 since wave 18 (owner decision Oct 23 2026): `SetMode` joined the 17 actions before it.
+    // 18 since wave 18: `SetMode` joined the 17 actions before it.
     assert_eq!(actions.len(), 18);
     let mut cells = 0;
     for actor in Role::ALL {
@@ -277,7 +277,7 @@ fn owner_and_admins_remove_members_and_members_do_not() {
     );
 }
 
-/// Owner decision Oct 22 2026: an admin may remove another admin. This test said "only the owner removes an admin"
+/// An admin may remove another admin. This test said "only the owner removes an admin"
 /// and asserted `Forbidden` for an admin; the contract changed, so the admin case is now the positive control and a
 /// plain member is the negative one.
 #[test]

@@ -656,7 +656,7 @@ pub enum PreviewLine {
 }
 
 /// The first `n` lines of the doc a chip opens (`file/<rel>`), read from the thread's folder (the sample's on
-/// sample data), for the hover preview (owner, Nov 17: hover shows the real doc, not a skeleton). Empty when the
+/// sample data), for the hover preview (hover shows the real doc, not a skeleton). Empty when the
 /// chip opens no file, the file is missing or it is not text.
 pub fn doc_preview(open: &str, folder: Option<std::path::PathBuf>, n: usize) -> Vec<PreviewLine> {
     use parse::{Block, Inline};
@@ -923,7 +923,7 @@ mod tests {
         );
     }
 
-    /// Owner, walking 568845f16 (Nov 28): "whatever's open or in use, it shows". At the full window the browser is not
+    /// Whatever is open or in use shows. At the full window the browser is not
     /// in the row while nothing uses it, More holds it; opened, it stands in the row with its icon and word.
     #[gpui::test]
     fn the_browser_tab_shows_only_while_it_is_open_or_in_use(cx: &mut gpui::TestAppContext) {

@@ -3,7 +3,7 @@
 //! the real store's change events arrive from its runtime's threads, which the lib test's scheduler refuses
 //! (`cx.executor().allow_parking()` lets them through, tests/settings_real.rs has the pattern).
 //!
-//! Contract change (owner, Nov 29: chat-style setup is dropped): New Pilot is the first run's "Make it yours" form, so
+//! Contract change (chat-style setup is dropped): New Pilot is the first run's "Make it yours" form, so
 //! there is no job sentence to type; the long-sentence cap went with the talk's sentence box.
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -160,7 +160,7 @@ fn create_runs_the_pilot_on_the_model_picked_on_the_last_step(cx: &mut TestAppCo
     assert_eq!((made.agent.as_str(), made.model.as_deref()), ("codex", Some("gpt-twin")));
 }
 
-/// The owner ("choose your agent first"): the model menu lists one agent's models at a time, so an
+/// Choose your agent first: the model menu lists one agent's models at a time, so an
 /// `<Agent>:<name>` row of another agent is reached by pressing that agent's tab first.
 fn agent_first(cx: &mut VisualTestContext, sel: &str) {
     let Some((agent, _)) = sel.strip_prefix("model-menu-row-").and_then(|r| r.split_once(':')) else { return };

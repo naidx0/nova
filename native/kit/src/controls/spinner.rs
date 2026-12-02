@@ -72,8 +72,8 @@ fn blinking(size: f32, tile: Hsla) -> AnyElement {
     eyes(size, tile, open).child(ask).into_any_element()
 }
 
-/// The loading ring, `size` CSS px: the `spinner` arc in `color`, one turn every [`motion::SPIN`] (owner, Nov 29, 13:
-/// "I'd love a loading animation if it's showing checking, like a spinning circle"). For a wait on a step the person
+/// The loading ring, `size` CSS px: the `spinner` arc in `color`, one turn every [`motion::SPIN`] (a loading
+/// animation while it says checking, a spinning circle). For a wait on a step the person
 /// started (checking, importing); a Pilot at work keeps the eyes ([`spinner`]). Still under reduced motion, and it asks
 /// for frames only while it is on screen.
 pub fn ring(size: f32, color: Hsla, window: &mut Window, cx: &App) -> AnyElement {
@@ -109,8 +109,8 @@ pub const BAR_H: f32 = 4.0;
 /// The track's opacity of the ink.
 const BAR_TRACK: f32 = 0.12;
 
-/// A loading bar across its container in `color` (owner, Nov 29, 28: "I'd love a loading bar or a spinner because it
-/// says importing"). `Some(v)` fills `v` (0 to 1) of the track; `None` sweeps a [`BAR_SPAN`] segment across it every
+/// A loading bar across its container in `color` (a loading bar or a spinner while it says
+/// importing). `Some(v)` fills `v` (0 to 1) of the track; `None` sweeps a [`BAR_SPAN`] segment across it every
 /// [`motion::SWEEP`]. Under reduced motion an unknown wait is a still segment in the middle.
 pub fn bar(value: Option<f32>, color: Hsla, cx: &App) -> AnyElement {
     let track = div().debug_selector(|| "loading-bar".into()).relative().w_full().h(u(BAR_H)).rounded(u(BAR_H / 2.0)).bg(color.opacity(BAR_TRACK)).overflow_hidden();

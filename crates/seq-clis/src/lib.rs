@@ -2249,7 +2249,7 @@ fn npm_prefix(real: &Path) -> Option<PathBuf> {
     s.find("/lib/node_modules/").map(|i| PathBuf::from(&s[..i]))
 }
 
-/// Go back to `prev` after a failed update (owner decision D3). winget refuses to `upgrade` to an older version, so a
+/// Go back to `prev` after a failed update (decision D3). winget refuses to `upgrade` to an older version, so a
 /// winget rollback is `winget install --id <id> --exact --version <prev> --force --silent`; every other method rolls
 /// back with its own update command at the older version ([`plan`]).
 pub fn rollback_plan(i: &CliInstall, prev: &str, env: Vec<(String, String)>) -> UpdatePlan {

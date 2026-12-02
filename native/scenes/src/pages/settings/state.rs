@@ -38,7 +38,7 @@ pub struct Ui {
     pub accent: usize,
     pub rule: usize,
     pub sandbox: usize,
-    /// Whether the chosen computer's settings are open under its row (owner, Nov 19: closed until asked for).
+    /// Whether the chosen computer's settings are open under its row (closed until asked for).
     pub sandbox_open: bool,
     /// Devices shows the Map (else the List). Session only: a new window opens on the List.
     pub devices_map: bool,
@@ -114,7 +114,7 @@ pub struct Ui {
     pub invites: Vec<SharedString>,
 }
 
-/// New pilot, one choice per step (owner, Nov 5: "dropdowns first, one thing at a time"): its name, its look, then
+/// New pilot, one choice per step (dropdowns first, one thing at a time): its name, its look, then
 /// what it runs on (provider, then that provider's model, then effort).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hire {

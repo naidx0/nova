@@ -614,7 +614,7 @@ fn an_empty_thread_shows_a_one_line_title_and_nothing_under_it(cx: &mut TestAppC
     assert!(cx.debug_bounds("thread-empty-note").is_none(), "no description block under the title");
 }
 
-/// T52 (owner: "where do I see the artifacts in this chat, the media it created, the history"): the Files tab lists the
+/// T52 (the chat's artifacts, the media it created and its history need one place): the Files tab lists the
 /// thread's outputs newest first with who made them, and an Earlier threads fold with the project's other threads'.
 #[gpui::test]
 fn the_files_tab_lists_the_threads_outputs_and_earlier_threads(cx: &mut TestAppContext) {
@@ -674,7 +674,7 @@ fn files_tab<'a>(cx: &'a mut TestAppContext, tag: &str, setup: impl FnOnce(&Path
     (host, cx, st)
 }
 
-/// B11 (owner: "Files should show files in that specific project ... select what you want to preview"): the Files tab
+/// B11 (Files shows that project's files, and a pick previews one): the Files tab
 /// lists the thread's project folder as a tree, folders closed, newest change first; a markdown file previews rendered,
 /// and a file nothing can show gives its name, size and an Open pill.
 #[gpui::test]

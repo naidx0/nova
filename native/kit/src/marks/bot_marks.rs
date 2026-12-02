@@ -1,4 +1,4 @@
-//! The nine Pilot bot marks (the owner dropped the visor pill on Nov 13 2026) of `lanes/design/bots/` index.html, rest pose; open-bot-avatar grammar (MIT, Dominik Scholz; notice `assets/marks/bodies/LICENSE`).
+//! The nine Pilot bot marks (with no visor pill) of the approved bot designs, rest pose; open-bot-avatar grammar (MIT, Dominik Scholz; notice `assets/marks/bodies/LICENSE`).
 //! `bot()` takes the [`BotPose`] the rig produces (see `bot_motion.rs`): the pose moves the visor,
 //! wigs, squints and blinks each design's feature, and lifts, rolls and squashes the whole mark
 //! about its `base` pivot — the same transform list index.html wraps the mark in.
@@ -762,7 +762,7 @@ pub(crate) fn bot_px(design: BotDesign, size: f32, dark: bool, swatch: Swatch) -
 }
 
 /// A bot design as a body the state engine poses ([`super::body::frame`]): its ink outline in the 0..100 box at rest
-/// and its eye pair's centre and spacing. Owner, Nov 29 2026 17:13 (the look picker's set: "the best pilots we had"):
+/// and its eye pair's centre and spacing. For the look picker's set (the best pilots we had):
 /// every state the house draws (the thinking dots, the alarm, waiting, done, asleep, handing off, the ribbons) draws on
 /// the bot designs too. At `size` px the design keeps its own box and the strokes the picker draws at that size
 /// ([`super::body::Body::own_box`]). Built once per design and size.

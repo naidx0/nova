@@ -1,5 +1,5 @@
-// Batched big checks (ticket 21, part C of ticket 16). Owner: "if we have multiple things that need big checks we can bunch
-// those together for more large checks but not all at one time so its clearer and easier to see and work with".
+// Batched big checks (ticket 21, part C of ticket 16). Several things that need big checks are bunched together into
+// larger checks, but not all at one time, so the results are clearer and easier to see and work with.
 //
 // Lanes run their small checks (`touched --defer-big`) and queue the big ones (the two cargo test workspaces; ui e2e, layout audit, kit scenes); the
 // orchestrator runs the queue as ONE labelled batch at a set point: `touched --base X --checks big` in each entry's worktree,

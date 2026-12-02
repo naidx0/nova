@@ -1,4 +1,4 @@
-//! 503-507 Ticket: a conversation you talk in (owner, Nov 5), like a coding thread beside its changes. Breadcrumb
+//! 503-507 Ticket: a conversation you talk in, like a coding thread beside its changes. Breadcrumb
 //! "Factory / <title>", the status word and the one worker on the right. The talk: the person's words, the spec, then
 //! everyone's messages and the worker's run one line a step, with the follow-up composer under it (people and the worker
 //! talk there). Beside it: Merge or what it needs, its changes, Done when, and a failed check's output. Nothing here
@@ -62,7 +62,7 @@ fn model_icon(model: &str) -> &'static str {
     super::data::provider_of(model).map(|p| p.icon()).or_else(|| nova_kit::catalog::model_icon(model)).unwrap_or("")
 }
 
-/// The ticket's conversation column, like a coding thread beside its changes (owner pick).
+/// The ticket's conversation column, like a coding thread beside its changes.
 const TALK: f32 = 640.0;
 /// The narrowest talk that keeps the side panel beside it, and the talk's side gutters.
 const TALK_MIN: f32 = 420.0;
@@ -100,7 +100,7 @@ fn message(who: &Who, at: &str, text: SharedString, tag: Option<&str>, tk: &Tick
         .child(div().flex().flex_col().gap(u(nova_kit::controls::card::DETAIL_GAP)).child(head).child(para(text, Role::MESSAGE, t.text1, 22.)))
 }
 
-/// The worker's run inside the stream, one line a step (collapsed tool calls, owner 17:48Z).
+/// The worker's run inside the stream, one line a step (collapsed tool calls).
 fn run_steps(tk: &Ticket, window: &mut Window, cx: &mut App) -> Option<Div> {
     let run = tk.run.as_ref()?;
     let t = cx.theme().clone();
@@ -163,7 +163,7 @@ fn done_when(tk: &Ticket, window: &mut Window, cx: &mut App) -> Div {
             c = c.child(base.child(at_right(14.).child(label(word(ch.state), Role::META, t.text3))));
             continue;
         }
-        // A failed check rests calm; the X slots out beside its word on hover (owner, 19:57Z), never at rest.
+        // A failed check rests calm; the X slots out beside its word on hover, never at rest.
         let id = ElementId::Name(format!("check-row-{i}").into());
         let hs = hover_state(id.clone(), window, cx);
         let x = div().debug_selector(move || format!("check-x-{i}")).child(nova_kit::icons::tick(false, 12., &t));
@@ -248,7 +248,7 @@ fn action_card(tk: &Ticket, cx: &mut App) -> Option<Div> {
         ("Needs you".into(), need.reason.clone(), button)
     };
     let has_button = button.is_some();
-    // The kit's card language (owner 02:03Z: bring back the reference approval card): the title after its glyph, the
+    // The kit's card language (the reference approval card, brought back): the title after its glyph, the
     // reason under it at the title's inset, then the one primary pill.
     let kc = nova_kit::controls::card::PAD;
     let glyph_at = kc + nova_kit::controls::card::GLYPH + 10.;
@@ -309,7 +309,7 @@ fn follow_up(tk: &Ticket, window: &mut Window, cx: &mut App) -> AnyElement {
         let _sub = cx.subscribe_in(&composer, window, move |_, c, ev: &ComposerEvent, window, cx| match ev {
             ComposerEvent::Send { text, .. } => send(id, text.clone(), c.downgrade(), cx),
             ComposerEvent::Stop => stop(id, cx),
-            // Set a goal (the + menu) opens the goal editor on the ticket's conversation (owner: it did nothing).
+            // Set a goal (the + menu) opens the goal editor on the ticket's conversation (it did nothing).
             ComposerEvent::SetGoal(text) => set_goal(id, text.clone(), window, cx),
             _ => {}
         });
@@ -512,7 +512,7 @@ mod tests {
         assert!((f32::from(merge.size.width) - f32::from(row)).abs() <= 1.5, "Merge fills the row: {merge:?} in {card:?}");
     }
 
-    /// T19 (owner: "Done when needs to have the right goal icon"): the Done when head draws the kit's goal glyph, 16 px.
+    /// T19 (Done when needs the right goal icon): the Done when head draws the kit's goal glyph, 16 px.
     #[gpui::test]
     fn done_when_draws_the_goal_icon_at_16(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -525,7 +525,7 @@ mod tests {
         assert!((f32::from(b.size.width) - 16.).abs() < 0.5 && (f32::from(b.size.height) - 16.).abs() < 0.5, "{b:?}");
     }
 
-    /// T31 (owner: "it says sent from bank ... it should be attached to a human"): the ticket's header names who asked
+    /// T31 (a ticket is attached to the person who asked, not an unnamed sender): the ticket's header names who asked
     /// and the Pilot that planned it, and its board card says who asked.
     #[gpui::test]
     fn the_ticket_header_and_card_name_who_asked_and_who_planned(cx: &mut gpui::TestAppContext) {

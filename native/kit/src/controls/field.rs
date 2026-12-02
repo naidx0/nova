@@ -9,8 +9,8 @@ use crate::typeface::{label, Role};
 use crate::units::{radius, u};
 
 /// A select's edge, open or shut: its hairline in the control's border colour, and, open, the quiet hover fill (the
-/// kit's pressed-in look). Owner, Nov 28 2026 (Settings' font select): the 1.5 px strong outline an open select drew
-/// was "too heavy"; keyboard focus keeps its own ring (`focus::KeyRing`).
+/// kit's pressed-in look). On Settings' font select the 1.5 px strong outline an open select drew read too heavy;
+/// keyboard focus keeps its own ring (`focus::KeyRing`).
 pub fn select_edge(open: bool, t: &crate::theme::Theme) -> (gpui::Pixels, gpui::Hsla, Option<gpui::Hsla>) {
     (crate::units::hair(0.5), t.border_control, open.then_some(t.hover))
 }
@@ -89,7 +89,7 @@ pub fn field_well(t: &crate::theme::Theme) -> Div {
 
 #[cfg(test)]
 mod select_tests {
-    /// Owner, Nov 28 2026 (Settings' font select, shot 05): an open select drew a 1.5 px strong outline, "too heavy".
+    /// Settings' font select: an open select drew a 1.5 px strong outline, too heavy.
     /// Open, it keeps its hairline and holds the quiet hover fill.
     #[gpui::test]
     fn an_open_select_keeps_its_hairline(cx: &mut gpui::TestAppContext) {

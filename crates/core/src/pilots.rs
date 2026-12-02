@@ -15,7 +15,7 @@ pub const MARK_FAMILIES: [&str; 8] = [
 /// The words a Pilot may name in its own `ask_before`.
 pub const ASK_BEFORE: [&str; 5] = ["email", "merge", "spend", "delete", "publish"];
 /// The guardrails (Home, Control): the few actions that still ask on Act on its own once the person turns them on. All
-/// off by default (B15, owner: Pilots are not limited by anything).
+/// off by default (B15: Pilots are not limited by anything).
 pub const GUARDRAIL_WORDS: [&str; 5] = ["email", "spend", "delete", "publish", "install"];
 /// What every Pilot asks before in every mode, beside its own [`ASK_BEFORE`] words: nothing (B15; the person turns the
 /// guardrails on).
@@ -1301,7 +1301,7 @@ mod tests {
         assert!(export(&odd).unwrap_err().contains("name"));
     }
 
-    /// Full autonomy (the DM Pilot panel, owner picks Nov 5 2026) approves on its own; only the Pilot's own
+    /// Full autonomy (the DM Pilot panel) approves on its own; only the Pilot's own
     /// ask-before words still ask.
     #[test]
     fn full_autonomy_skips_approvals_but_still_asks_before_its_own_words() {
@@ -1401,7 +1401,7 @@ mod tests {
         assert_eq!(s.pilot_pause("ghost", true).unwrap_err().code, "not_found");
     }
 
-    /// B15 (owner: Pilots have the most autonomy): a new Pilot and the Defaults card start at full autonomy (Act on
+    /// B15 (Pilots have the most autonomy): a new Pilot and the Defaults card start at full autonomy (Act on
     /// its own), and a Pilot stored with Ask first stays Ask first.
     #[test]
     fn a_new_pilot_acts_on_its_own_and_an_existing_ask_first_pilot_stays() {
@@ -1578,7 +1578,7 @@ mod tests {
         assert_eq!(hub.request("n", "Write", write).await, Decision::Deny);
     }
 
-    /// T55 (owner: "full autonomy ... and it still asks me questions"): a Full autonomy Pilot's run in the chat's Ask
+    /// T55 (a Full autonomy Pilot still asked questions): a Full autonomy Pilot's run in the chat's Ask
     /// mode answers a would-be card Approve on its own and logs one quiet activity row; Ask first still shows the card;
     /// push still asks under Full.
     #[tokio::test]
@@ -1705,7 +1705,7 @@ mod tests {
         s.pilot_pause("ada", true).unwrap();
         // A run would fail to start: the program does not exist. A paused pilot is never started.
         let spec = |_: &Teammate, _: &str| crate::AgentSpec::new("no-such-agent-binary");
-        // Models answer only when called on (owner, Nov 5 2026): the message names Ada, who is paused.
+        // Models answer only when called on: the message names Ada, who is paused.
         let replies = crate::groupchat::group_turn(&s, chat, "ana", "@ada hello", spec)
             .await
             .unwrap();

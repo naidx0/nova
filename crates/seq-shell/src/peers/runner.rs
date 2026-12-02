@@ -1,5 +1,5 @@
 //! How a peer prompt runs on this machine: the agent of the chat that was mentioned, in this machine's folder for
-//! the chat, with the settings of the person whose machine runs it (owner decision 2), never the sender's. Mode,
+//! the chat, with the settings of the person whose machine runs it, never the sender's. Mode,
 //! model and effort come from the chat's settings for that agent; a model left to the app is Auto's pick for the
 //! request (the person's own router table, `agent-settings.json`), limited to that agent. The usage is this
 //! machine's, so it bills this person's plan (`billing_owner`: compute never moves).

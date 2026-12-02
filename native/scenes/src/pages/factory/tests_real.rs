@@ -61,7 +61,7 @@ fn the_board_is_the_stores_and_moves_go_through_it(cx: &mut TestAppContext) {
     assert_eq!(columns(&s.tickets).iter().map(|(_, v)| v.len()).sum::<usize>(), 3);
     let t = s.ticket(building).unwrap();
     assert_eq!((t.title.as_ref(), t.prompt.as_ref(), t.spec.as_ref()), ("Signup form", "Please.", "Do it."));
-    // One worker (owner, Nov 5): Pilot Ada, whose model (Composer 2) is in her profile, not on the ticket.
+    // One worker: Pilot Ada, whose model (Composer 2) is in her profile, not on the ticket.
     assert_eq!(t.worker.words(), "Pilot Ada");
     assert_eq!(t.worker.model(), None);
     let plain = b.call("ticket_create", json!({ "title": "Plain", "worker": { "kind": "model", "agent": "cursor", "model": "composer-2" } })).unwrap()["id"].as_i64().unwrap();
@@ -267,8 +267,8 @@ fn long_columns_fold_and_every_waiting_ticket_is_one_click_away(cx: &mut TestApp
     assert!(matches!(view, View::Ticket(id) if waiting.contains(&id)), "a pick opens that ticket: {view:?} {open:?} {pick:?} board {:?} all {:?}", cx.debug_bounds("factory-board"), cx.debug_bounds("factory-waiting-all"));
 }
 
-/// The owner's tickets carry no Pilot, agent, model or run of the app's own: the ticket still shows a worker (its role,
-/// else Unassigned) and its work from its history, and its branch and commits as its changes.
+/// Tickets in a real store carry no Pilot, agent, model or run of the app's own: the ticket still shows a worker
+/// (its role, else Unassigned) and its work from its history, and its branch and commits as its changes.
 #[gpui::test]
 fn a_leads_ticket_shows_its_worker_and_its_work(cx: &mut TestAppContext) {
     let b = boot("factory-lead", cx);
@@ -320,7 +320,7 @@ fn a_role_starting_outside_ascii_names_its_worker() {
     assert_eq!(real::worker_name("", "", "🚀-launcher").as_ref(), "🚀 launcher");
 }
 
-/// Set a goal on a ticket (owner: it did nothing) opens the goal editor on the ticket's conversation.
+/// Set a goal on a ticket (it did nothing) opens the goal editor on the ticket's conversation.
 #[gpui::test]
 fn set_a_goal_on_a_ticket_opens_the_goal_editor(cx: &mut TestAppContext) {
     let b = boot("factory-goal", cx);
@@ -336,7 +336,7 @@ fn set_a_goal_on_a_ticket_opens_the_goal_editor(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::foundations::goal::ID, cx)), "the goal editor opens");
 }
 
-/// T28 (owner: "builder finished ... shouldn't say loading"): a run that has ended shows every step done, even a step
+/// T28 (a finished builder never says loading): a run that has ended shows every step done, even a step
 /// the store still has as "running"; only a live run's open step stays in progress.
 #[test]
 fn a_finished_builders_steps_are_all_done() {

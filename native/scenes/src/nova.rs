@@ -2255,7 +2255,7 @@ mod tests {
             }
         });
         for (selector, route, row) in rows {
-            // Owner, Nov 27 (Search is a row under New): Search opens a palette, so it lights no row either.
+            // Search is a row under New: Search opens a palette, so it lights no row either.
             if route == Route::Settings || matches!(route, Route::Search(_)) {
                 assert!(row.is_none(), "{route:?} selects no row");
                 continue;
@@ -2314,7 +2314,7 @@ mod tests {
         });
     }
 
-    /// Owner, Nov 28 2026 ("it holds that same sidebar element and changes size as it hits it finally"): from a one-line
+    /// The highlight holds the same sidebar element and changes size only as it lands: from a one-line
     /// row to a two-line thread row the highlight keeps the old row's height for the first part of the move, travels on
     /// its centre, and resolves to the new height as it lands.
     #[test]
@@ -2342,7 +2342,7 @@ mod tests {
         frame(cx);
     }
 
-    /// Owner, 01:26Z (big one): the search glyph did not overlay cleanly when the sidebar scrolled, its rows passing
+    /// The search glyph did not overlay cleanly when the sidebar scrolled, its rows passing
     /// under the glyph on no fill. The head (switcher, search) stays put on the sidebar's fill, the rows go under it, and
     /// its edge is a soft fade only once something is under it.
     #[gpui::test]
@@ -2476,7 +2476,7 @@ mod tests {
             cx.update(|_, cx| nova_kit::theme::set_text_size(nova_kit::typeface::TextSize::Default, cx));
         }
     }
-    /// Owner ("a bunch of random jitter stuff bottom left"): a People row cut by
+    /// No jitter bottom left: a People row cut by
     /// the "2 working" footer showed its top through the fade over the footer, a face's rim and the tops of its words.
     /// At the footer a row shows whole or not at all: whatever the list draws there, at each text size and wherever it
     /// is scrolled, is never cut part way by the footer, and nothing translucent lies over a row that shows.
@@ -2552,7 +2552,7 @@ mod tests {
             cx.update(|_, cx| nova_kit::theme::set_text_size(nova_kit::typeface::TextSize::Default, cx));
         }
     }
-    /// Owner, 01:26Z: too many open threads in a project crowd the view. Contract change (Good Company BRAND 10): past
+    /// Too many open threads in a project crowd the view. Contract change (Good Company BRAND 10): past
     /// five the rest fold under "See all", which
     /// opens them (and "Show less" folds them again); the open thread always shows; the glide's rows follow the fold.
     #[gpui::test]

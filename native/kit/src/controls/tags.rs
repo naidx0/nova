@@ -78,7 +78,7 @@ impl RenderOnce for Chip {
             .gap(u(6.))
             .flex()
             .items_center()
-            // Chips are pills, like the buttons (owner, Nov 5).
+            // Chips are pills, like the buttons.
             .rounded_full()
             .bg(pressed(mix(t.bg, t.hover, h), t.hover, p))
             .border(u(bw))
@@ -238,7 +238,7 @@ impl RenderOnce for Avatar {
 }
 
 /// COMPONENTS C "File type badge": a 1 px outline and a caps label 9.5/600 in the type colour,
-/// about 26 x 16, radius 3. The reference draws PDF red and PNG blue; the owner keeps red for
+/// about 26 x 16, radius 3. The reference draws PDF red and PNG blue; the app keeps red for
 /// errors and blue for primary actions, so PDF takes the warm Reviewer tone, PNG the Shipper purple and
 /// CSV the ok green; anything else is text-2.
 pub fn file_badge(kind: impl Into<SharedString>, cx: &App) -> Div {
@@ -320,7 +320,7 @@ pub fn kbd(key: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// Text with the running shimmer: a lighter band sweeps across `base` text while `running`
-/// (owner-delegated choice, `motion::SHIMMER`), and stops the moment it is not. With reduced
+/// (`motion::SHIMMER`), and stops the moment it is not. With reduced
 /// motion the text stays `base`. Inside a cached view's stage the caller gets the text drawn
 /// invisible and the shimmer draws over it on the stage (`motion::stand_in`).
 pub fn shimmer_text(text: impl Into<SharedString>, role: Role, base: Hsla, bright: Hsla, running: bool, window: &mut Window, cx: &App) -> Div {

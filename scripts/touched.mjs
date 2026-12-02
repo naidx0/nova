@@ -99,7 +99,7 @@ export function pathRefs(text) {
 
 /** The scenes area a native file belongs to, as the test path prefix its unit tests carry, or null for shared native code (kit,
  *  shell, data, the scenes crate's own top-level files, pages/mod.rs, tokens and foundations, any Cargo file), which every native test covers.
- *  Owner, Nov 20 2026: a push runs the checks its change can reach; the whole native suite is for shared code and the batch. */
+ *  A push runs the checks its change can reach; the whole native suite is for shared code and the batch. */
 export function nativeArea(f) {
   const m = f.match(/^native\/scenes\/src\/(?:(pages)\/([a-z_]+)(?:\/|\.rs$)|(chat)\/)/);
   if (!m) return null;

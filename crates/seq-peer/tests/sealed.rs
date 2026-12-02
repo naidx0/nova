@@ -103,7 +103,7 @@ fn chat(sealed: bool) -> Outcome {
             MemberOp::Invite {
                 code_hash: invite_hash(code),
                 expires_at: T0 + 3_600_000,
-                // An invite waits for a yes unless it is auto-accept (owner decision Oct 23 2026); this test is about
+                // An invite waits for a yes unless it is auto-accept; this test is about
                 // what happens after the join, so its invite is auto-accept.
                 auto_accept: true,
             },
@@ -169,7 +169,7 @@ fn chat(sealed: bool) -> Outcome {
     step(&mut host, &mut ana, &mut bo, &mut hsink, &mut now, 60);
     ana.send_thread("lunch at the noodle bar?", &["bo".to_string()], now)
         .unwrap();
-    // Ana and Bo are friends, so her app lets this chat see what she is doing (owner decision Oct 23 2026: activity
+    // Ana and Bo are friends, so her app lets this chat see what she is doing (activity
     // is for friends and teammates only); the point here is that it then travels sealed.
     ana.set_share_activity(true);
     ana.send_presence(
@@ -300,7 +300,7 @@ fn a_sealed_chat_survives_a_lossy_link() {
         MemberOp::Invite {
             code_hash: invite_hash("c"),
             expires_at: T0 + 3_600_000,
-            // An invite waits for a yes unless it is auto-accept (owner decision Oct 23 2026); this test is about
+            // An invite waits for a yes unless it is auto-accept; this test is about
             // what happens after the join, so its invite is auto-accept.
             auto_accept: true,
         },

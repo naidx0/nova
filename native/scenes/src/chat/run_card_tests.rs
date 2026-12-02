@@ -195,7 +195,7 @@ fn the_usage_reads_the_threads_model_with_every_label_whole(cx: &mut TestAppCont
     assert!(at(vcx, "obs-window-weekly-fable").is_none(), "an Opus thread shows no Fable window");
     // One type size for rows: the meters' words at the rows' size, no longer the smaller META.
     // Contract change: Context left Usage for its own
-    // section, whose head says the word; its row has none (walkr6_cx_tests).
+    // section, whose head says the word; its row has none (context_panel_tests).
     for (sel, words) in [("obs-window-session-words", "Session"), ("obs-window-weekly-words", "Weekly")] {
         let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
         let whole = vcx.update(|win, _| nova_kit::typeface::text_width(words, nova_kit::Role::SECONDARY, win));

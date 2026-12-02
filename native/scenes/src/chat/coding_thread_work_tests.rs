@@ -1,5 +1,5 @@
 //! No work in channels, and a coding thread that reads right. The room side (a report has no "Worked for"
-//! line; its name and face open the Pilot's own chat at the run) is walkr6_gc_tests.rs. Here: the Pilot's own chat and
+//! line; its name and face open the Pilot's own chat at the run) is channel_reports_tests.rs. Here: the Pilot's own chat and
 //! a coding thread keep their "Worked for" rows; a coding thread's run fills the panel's Context row from its usage
 //! event; and the coding thread's transcript, as the fake coder's real run leaves it, is one "Worked for" row with its
 //! "Edited README.md +1 -1" step, then the plain answer, with the end state a kit message gap under it.

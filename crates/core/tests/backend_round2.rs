@@ -151,7 +151,7 @@ async fn two_teammates_and_a_person_reply_in_one_thread() {
             .arg(p)
             .env("FAKE_AGENT_DELAY", "0")
     };
-    // Models answer only when called on (owner, Nov 5 2026): each message names both teammates.
+    // Models answer only when called on: each message names both teammates.
     let r1 = group_turn(&s, t, "ana", "@Ada @Bo plan the launch", spec)
         .await
         .unwrap();
@@ -229,7 +229,7 @@ async fn a_group_the_app_made_runs_its_pilots_in_turn_and_streams_each_reply() {
         "g1",
         t,
         "me",
-        // Models answer only when called on (owner, Nov 5 2026): the message names both Pilots.
+        // Models answer only when called on: the message names both Pilots.
         "@Ada and @Bo, plan the launch",
         &[],
         spec,
@@ -288,7 +288,7 @@ async fn a_group_the_app_made_runs_its_pilots_in_turn_and_streams_each_reply() {
     .is_err());
 }
 
-/// The Slack model (owner, Nov 5 2026): a message in a chat is posted for everyone to read, and an agent answers only
+/// The Slack model: a message in a chat is posted for everyone to read, and an agent answers only
 /// when it is called on: an @mention, a pick (a reply to its message, Work on this), or a direct chat with it alone.
 #[tokio::test]
 async fn a_chat_message_runs_only_the_agents_it_calls_on() {
@@ -371,7 +371,7 @@ async fn a_chat_message_runs_only_the_agents_it_calls_on() {
         "every line is posted"
     );
     assert_eq!(said.iter().filter(|m| m.role != "user").count(), 4);
-    // Just the person and the Pilot (owner, Nov 7 2026): every line is for them, no mention needed.
+    // Just the person and the Pilot: every line is for them, no mention needed.
     let d = s.create_thread("Ada", "claude", None).unwrap();
     s.create_chat("d1", "Ada").unwrap();
     s.add_chat_member("d1", &ChatMember::person("me", "Ana"))
@@ -399,7 +399,7 @@ async fn a_chat_message_runs_only_the_agents_it_calls_on() {
     );
 }
 
-/// Models see and remember (owner, Nov 5 2026): every line said in a chat its agents are in is the chat's note, so a
+/// Models see and remember: every line said in a chat its agents are in is the chat's note, so a
 /// Pilot called on later recalls it ("From your brain", the turn's recall recorded) whether or not it answered then;
 /// past the recent lines it reads the thread's rolling summary; and what it was asked becomes the thread's goal, one
 /// step for each agent called on, done when it replied.
@@ -414,8 +414,8 @@ async fn a_called_on_pilot_recalls_the_chat_and_confirms_the_ask_as_a_goal() {
     let by = || AgentOrigin::AddedBy { by: "me".into() };
     s.add_chat_member("g3", &ChatMember::person("me", "Ana"))
         .unwrap();
-    // A second person keeps the room rules: talk is read, not answered (alone, every line is Ada's —
-    // owner, Nov 7 2026 — and then there is nothing unread for her to recall).
+    // A second person keeps the room rules: talk is read, not answered (alone, every line is Ada's,
+    // and then there is nothing unread for her to recall).
     s.add_chat_member("g3", &ChatMember::person("kim", "Kim"))
         .unwrap();
     s.add_chat_member("g3", &ChatMember::agent("tm:ada", "Ada", "tm:ada", by()))
@@ -468,7 +468,7 @@ async fn a_called_on_pilot_recalls_the_chat_and_confirms_the_ask_as_a_goal() {
             .any(|m| m.item.body.contains("zebra tier stays")),
         "the turn's recall is recorded for the brain card"
     );
-    // Contract change (T59, owner Nov 6: "it shouldn't auto always make a plan"): a plain mention runs once and sets no
+    // Contract change (T59: a mention does not always make a plan): a plain mention runs once and sets no
     // goal; asking for a plan makes it, one step for each agent called on.
     assert!(
         s.goal_get(t).unwrap().is_none(),
@@ -524,8 +524,8 @@ fn collabs(tag: &str) -> (Store, i64, String) {
 async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
     let lines: Vec<&str> = STUB.lines().collect();
     let (s, t, chat) = collabs("golden");
-    // A second person keeps the room rules — alone with the Pilots every line is theirs (owner,
-    // Nov 7 2026) — so this line is still read, not answered.
+    // A second person keeps the room rules — alone with the Pilots every line is theirs — so this line is
+    // still read, not answered.
     s.add_thread_person(t, "kim", "Kim").unwrap();
     let threads = s.threads().unwrap().len();
     let spec = |m: &Teammate, prompt: &str| {
@@ -592,9 +592,9 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
         r[1].prompt.contains("UX King asked you"),
         "the worker answers the reporter"
     );
-    // Contract change (owner, Nov 5 2026, the 104r review: the handoff's thread opens beside the channel, the person can
-    // post into it): the work still stays in the channel (the rows below are unchanged), and the models' exchange is also
-    // kept as one `handoff` child of the channel, never in place of it.
+    // Contract change (the handoff's thread opens beside the channel, the person can post into it): the work still
+    // stays in the channel (the rows below are unchanged), and the models' exchange is also kept as one `handoff`
+    // child of the channel, never in place of it.
     let all = s.threads().unwrap();
     assert_eq!(all.len(), threads + 1, "one thread for the one handoff");
     let child = all

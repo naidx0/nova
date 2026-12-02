@@ -1,4 +1,4 @@
-//! UI wave 2 slice 10 (owner, Oct 29): a direct message to an AI teammate runs its agent with one small, read-only harness
+//! UI wave 2 slice 10: a direct message to an AI teammate runs its agent with one small, read-only harness
 //! tool, `workspace`, that answers about the workspace (search chats and files, the control plane, usage, and the chats the
 //! teammate is in). A DM run lists nothing else, every other harness tool is refused in code there, and no other run lists
 //! `workspace`.
@@ -300,7 +300,7 @@ async fn a_dm_delegates_through_the_one_work_start_path() {
     assert_eq!(*seen.lock().unwrap(), ["delegate:tree drawing:Sonnet 5.5"]);
 }
 
-/// Changed contract (owner report, Nov 3 2026: "the teammate memory tool isn't available here"): a DM answers its own memory.
+/// Changed contract (the teammate memory tool was not available in a DM): a DM answers its own memory.
 #[tokio::test]
 async fn a_dm_keeps_its_teammates_own_memory() {
     let (h, seen) = Host::new(everything(true));

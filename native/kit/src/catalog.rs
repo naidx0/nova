@@ -181,7 +181,7 @@ pub fn favourites() -> impl Iterator<Item = &'static Model> {
 
 /// The provider a model belongs to by any name the app meets: the catalogue's ("Sonnet 5.5"), a registry or usage id
 /// ("claude-opus-5-5", "gpt-6.1-sol", "gemini-3-pro", "grok-4", "composer-2") or a picker label ("GPT-6 Luna",
-/// "Cursor Auto"). Owner, Nov 5: "models need to be matched to providers".
+/// "Cursor Auto"). Models are matched to providers.
 pub fn provider_of(name: &str) -> Option<Provider> {
     if let Some(m) = model(name) {
         return Some(m.provider);
@@ -212,8 +212,8 @@ fn is_hermes(name: &str) -> bool {
 }
 
 /// The icon a model's chip, row or picker shows: its provider's logo. `None` when the provider is
-/// unknown: a surface draws the provider monogram or nothing, never a default glyph (T346, owner:
-/// "no model means no model glyph").
+/// unknown: a surface draws the provider monogram or nothing, never a default glyph (T346: no
+/// model means no model glyph).
 pub fn model_icon(name: &str) -> Option<&'static str> {
     if is_hermes(name) {
         return Some("brand-hermes");
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(Provider::parse("kiro-cli"), Some(Provider::Kiro), "by its binary's name too");
         assert_eq!(Provider::parse("agy"), Some(Provider::Antigravity), "Antigravity by its binary's name too");
         assert_eq!(Provider::parse("pi"), Some(Provider::Pi));
-        // Contract change (owner, Nov 5): providers draw the vendors' real logos in colour.
+        // Contract change: providers draw the vendors' real logos in colour.
         assert_eq!(model_icon("Sonnet 5.5"), Some("logo-claude"));
         assert_ne!(Provider::Anthropic.tint(&Theme::light()), Theme::light().text1, "Claude is coral, not grey");
         assert_eq!(model_icon("no such model"), None);
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(EFFORTS[1], "Medium");
     }
 
-    /// The owner's Usage by model (Nov 5, image-10) drew a default box for every row: ids, not catalogue names.
+    /// Usage by model once drew a default box for every row: ids, not catalogue names.
     #[test]
     fn model_ids_draw_their_providers_logo() {
         for (id, icon) in [

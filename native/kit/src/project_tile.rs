@@ -1,6 +1,5 @@
-//! A project's tile (plan section 14, P2; owner, Nov 20 2026: "relate the icon ... with a color as well like T3 Code
-//! does"): a rounded square of the project's colour carrying its glyph, or two letters of its name, in the ink that reads
-//! on it. A coding thread wears it in the sidebar and in the top bar's pill where the laptop stood.
+//! A project's tile (plan section 14, P2; the icon pairs with a colour, as T3 Code does): a rounded square of the
+//! project's colour carrying its glyph, or two letters of its name, in the ink that reads on it. A coding thread wears it in the sidebar and in the top bar's pill where the laptop stood.
 //!
 //! The kit takes the look as drawn values; the app turns a stored look (`sequence_core::project_look`) into them, so the
 //! kit stays free of the store.

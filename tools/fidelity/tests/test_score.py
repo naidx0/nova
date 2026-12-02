@@ -94,7 +94,7 @@ def test_size_mismatch_fails_the_scene_with_a_reason(px102, ref102, s102, frame1
         score.score_pair(save(tmp_path, "short", px102[:1700]), ref102, s102["regions"], None, frame102)
 
 
-# ---- the real app fills the OS window: no backdrop, no traffic lights, no window buttons (owner, Nov 5 2026)
+# ---- the real app fills the OS window: no backdrop, no traffic lights, no window buttons
 
 
 def chrome_free(px, sidebar_grey):

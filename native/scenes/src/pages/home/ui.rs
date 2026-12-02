@@ -22,7 +22,7 @@ const ROW_BORDER_H: f32 = 1.0;
 const HOME_ROW_H: f32 = 46.;
 const HOME_ROW_PAD_X: f32 = 14.;
 
-/// Home's spacing scale (owner, Nov 6: "very fine squares ... a lot more spacing"): a card's side padding, the gap between
+/// Home's spacing scale (fine squares need a lot more spacing): a card's side padding, the gap between
 /// cards, and the gap between a row's parts.
 /// 24, BRAND 6's step between groups (spacing pass, Nov 23: it was 20, off the scale).
 pub const PAD: f32 = 24.0;
@@ -240,7 +240,7 @@ pub fn status_icon(s: Tick, size: f32, window: &mut Window, cx: &App) -> AnyElem
     let boxed = |e: AnyElement| div().flex_none().size(u(size)).flex().items_center().justify_center().child(e).into_any_element();
     match s {
         Tick::Passed => boxed(nova_kit::icons::tick(true, size, t).into_any_element()),
-        // A failed check rests as a calm ring in the failed colour; its X shows only on hover (owner, 19:57Z).
+        // A failed check rests as a calm ring in the failed colour; its X shows only on hover.
         Tick::Failed => boxed(failed_ring(size, t)),
         Tick::Running => {
             let c = t.text3;
@@ -488,11 +488,11 @@ pub fn target(size: f32, color: Hsla) -> AnyElement {
     icon(GOAL_ICON, size, color).into_any_element()
 }
 
-/// The icon a goal's rows and heads draw (owner, Nov 6: "Done when needs the right goal icon"): the kit's goal glyph
+/// The icon a goal's rows and heads draw (Done when needs the right goal icon): the kit's goal glyph
 /// the Home cards use, never the circle-dot stand-in.
 pub const GOAL_ICON: &str = "goal";
 
-/// Rows a list shows before its quiet "View N more" row (owner, Nov 6: "one two three four five tickets at a time").
+/// Rows a list shows before its quiet "View N more" row (five tickets at a time).
 pub const LIST_CAP: usize = 5;
 
 /// The quiet row under a capped list: "Show 3 more", or "Show fewer" once it is open. One click toggles.
@@ -513,7 +513,7 @@ mod tests {
         assert_ne!(super::VALUE, nova_kit::typeface::Role::PAGE_TITLE, "not the page title");
     }
 
-    /// T27 (owner, image-5: the thread title ran across the header and over its controls): a 120-character title is one
+    /// T27 (the thread title ran across the header and over its controls): a 120-character title is one
     /// line, ends before the right slot and fits inside the header's height.
     #[gpui::test]
     fn a_long_title_stays_one_line_inside_the_header(cx: &mut TestAppContext) {

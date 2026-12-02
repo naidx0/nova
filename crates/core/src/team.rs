@@ -1,5 +1,5 @@
 //! A lead's team: the side threads it started with `delegate`, as the lead itself can list, read and message them
-//! (owner, wave 7: "asked whether it could talk to an old sub-thread, the lead said it could not reopen or message it").
+//! (asked whether it could talk to an old sub-thread, a lead used to say it could not reopen or message it).
 //! The store is the record, so a thread of an earlier session is as reachable as one started a minute ago. Pure over
 //! [`Store`]: the app's harness and the in-process one share it.
 use crate::store::ThreadStatus;
@@ -1304,7 +1304,7 @@ mod tests {
         assert_eq!(sweep_idle(&s, at2 + 20 * min, 20).unwrap(), [t2]);
     }
 
-    /// Wave 61 (owner: choosing Luna ends up on Sol): a reply typed in a side thread that a lead started on Luna sends the
+    /// Wave 61 (choosing Luna ended up on Sol): a reply typed in a side thread that a lead started on Luna sends the
     /// agent's default model from the thread composer; the thread keeps the model it was started on.
     #[test]
     fn a_reply_in_a_side_thread_keeps_the_model_it_was_started_on() {

@@ -1,4 +1,4 @@
-//! A denied action, said plainly (T54, owner: "what permissions are you lagging on ... where do I configure that"). A
+//! A denied action, said plainly, so the person sees what was refused and where to allow it (T54). A
 //! CLI that refused a call by its own settings (Claude Code's `permission_denials` on its result line) becomes one card
 //! in the thread: what was denied, why in one line, and the Settings page that allows it (Privacy for a write or a
 //! command, Sandboxes for a file outside the folders it may read), with that entry preselected. Never the CLI's raw text.

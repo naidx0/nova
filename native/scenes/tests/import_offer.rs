@@ -1,4 +1,4 @@
-//! 770 (owner: "import all session history; one-click setups; get in, get out"): the first New thread offers Settings >
+//! 770 (import all session history; one-click setups; get in, get out): the first New thread offers Settings >
 //! Import's Import everything when Import finds another agent's own files on this computer, in the notice row the
 //! no-provider notice uses (101n). The import runs for real against a throwaway home: this test binary points HOME
 //! there, since the core's import reads the process's home (`user_home`), never the person's own. The local UI settings
@@ -191,7 +191,7 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     assert!(near(row.left(), mid - half + nova_scenes::chat::items::TRAY_INSET) && near(row.right(), mid + half - nova_scenes::chat::items::TRAY_INSET), "the notice's span at {WINDOW_W} wide: {row:?}");
     assert!(said.right() <= all.left() && all.right() <= row.right(), "found on the left, the button on the right: {said:?} {all:?} {row:?}");
     // Contract change: the notice is a shelf the chat box sits on, as the goal tray is.
-    // Contract change (owner: "you can tell transparency problems initially"): the box is
+    // Contract change (a transparency problem showed at first): the box is
     // translucent, so the shelf's foot under it showed through. The shelf ends on the box's top edge; nothing of it lies
     // under the box. It was covered by the tray's overlap.
     assert!(row.top() < composer.top() && near(row.bottom(), f32::from(composer.top())), "the shelf stands on the box, none of it under: {row:?} {composer:?}");

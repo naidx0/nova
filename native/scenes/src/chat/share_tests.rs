@@ -271,7 +271,7 @@ fn history_admin_transfer_and_remove_change_the_roster(cx: &mut TestAppContext) 
         entries.into_iter().filter_map(|e| if let nova_kit::overlays::MenuEntry::Item(i) = e { Some(i.id.to_string()) } else { None }).collect::<Vec<_>>()
     };
     let m = bo(&two).unwrap();
-    assert!(m.history, "history is on by default (owner decision 6)");
+    assert!(m.history, "history is on by default (decision 6)");
     assert_eq!(ids(share::person_entries(thread, &m, false, true)), vec!["person-remove"], "an admin only removes");
     assert!(share::person_entries(thread, &m, false, false).is_empty(), "a member changes nothing");
     nova_data::peers::set_history(&two.app, &chat, &m.id, false).unwrap();

@@ -1,5 +1,5 @@
-//! Settings rows: a grey second line only where it says what the title cannot (owner, Nov 19 and Nov 20: "the grey
-//! second lines are too much"; "no line under a row that says what its title already says").
+//! Settings rows: a grey second line only where it says what the title cannot (too many grey
+//! second lines; no line under a row that says what its title already says).
 
 use gpui::TestAppContext;
 use nova_scenes::Nova;

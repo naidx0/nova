@@ -37,7 +37,7 @@ pub fn blinkable(px: f32) -> bool {
     px >= BLINK_MIN_PX
 }
 
-/// The eye tint rule (owner, Nov 5 2026: eyes bright and clear on every fill): the eyes are white or the surface behind
+/// The eye tint rule (eyes bright and clear on every fill): the eyes are white or the surface behind
 /// the mark (as a cut-out shows it), whichever stands clearer of the ink. A dark fill keeps white eyes on any surface (a
 /// hovered row, a card, a dark page); a light fill on a dark page shows the surface. Comparing the two contrasts keeps
 /// an ink near the middle (Scout's sage, luminance 0.179) from flipping on a small change of colour.
@@ -77,8 +77,8 @@ pub fn paint_pose(pose: &Pose, bounds: Bounds<Pixels>, ink: Hsla, eye: Option<Hs
     paint_pose_at(pose, bounds, ink, eye, 1.0, window)
 }
 
-/// Every Pilot mark fills its box alike (owner, Nov 6 00:54Z: "every Pilot mark the same size, never a tiny mark
-/// with minuscule lines"): a rig whose rest ink reaches less than this far from the centre of the 48 unit box is
+/// Every Pilot mark fills its box alike (every Pilot mark the same size, never a tiny mark
+/// with minuscule lines): a rig whose rest ink reaches less than this far from the centre of the 48 unit box is
 /// drawn larger, its bars thicker with it.
 pub const MIN_REACH: f32 = 22.0;
 
@@ -504,7 +504,7 @@ pub fn person(avatar: &Avatar, size: f32) -> Div {
         .child(avatar.initials.clone())
 }
 
-/// The person's mark wherever the person draws (the sidebar's foot, a message, the header cluster; owner, 01:26Z: one
+/// The person's mark wherever the person draws (the sidebar's foot, a message, the header cluster; one
 /// consistent mark): [`person`]'s disc in `fill`, the initials at the kit's share of the disc, optically centred. The
 /// disc carries `tag` and its initials `{tag}-initials` as debug selectors, so tests can measure the glyph box. On a
 /// fill marked yours (`super::own`) it draws your picture, `{tag}-photo`, cropped to the same disc, or your initials on
@@ -701,7 +701,7 @@ fn paint_bot(g: &BotGeom, bounds: Bounds<Pixels>, window: &mut Window) {
 /// A workspace tile with its mark or letter (an `Image` tile is the caller's image, clipped by the
 /// returned rounded box: add it as the child).
 pub fn workspace(logo: &Logo, size: f32) -> Div {
-    // A flat fill: GPUI dithers gradients, which reads as grain on a 26 px tile (owner rule).
+    // A flat fill: GPUI dithers gradients, which reads as grain on a 26 px tile.
     let fill = logo.fill().fill;
     let tile = div()
         .flex_none()

@@ -920,7 +920,7 @@ fn step(a: &BotPose, b: &BotPose) -> f64 {
         .fold(0.0f64, |m, d| m.max(d.abs()))
 }
 
-/// A2 (owner, Nov 16): an idle mark is alive, not only blinking at rest — it holds a look (a side
+/// A2: an idle mark is alive, not only blinking at rest — it holds a look (a side
 /// glance, the centre, the odd long look at the sky), eases to the next, and still asks for frames
 /// only while a move runs and one wake for it. The earlier contract ("never leaves rest") is
 /// superseded by the ticket; the frames-and-wake discipline is not.
@@ -1055,7 +1055,7 @@ fn the_three_working_moods_have_eyes_that_cannot_be_mistaken() {
     }
 }
 
-/// Owner, Nov 16: an idle Pilot looks up at the sky now and then, not only at you. Every seed does it within a minute
+/// An idle Pilot looks up at the sky now and then, not only at you. Every seed does it within a minute
 /// (the app's mood layer; the reference port stays as the JS has it); the look eases in, holds and eases out.
 #[test]
 fn an_idle_pilot_looks_up_at_the_sky_now_and_then() {

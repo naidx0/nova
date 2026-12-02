@@ -81,7 +81,7 @@ fn control_card(s: &HomeState, width: f32, window: &mut Window, cx: &mut App) ->
         .child(setting("Permissions", select_menu(menu(s, "permissions"), window, cx), false, &t))
         .child(setting("Guardrails", div().flex().items_center().gap(u(sp_4)).child(chips).child(div().debug_selector(|| "guardrails-edit".into()).child(edit)), false, &t));
     // Edit drops the three toggles down with the kit's motion (the tray's 200 ms, soft curve) and Done folds them away;
-    // reduced motion shows and hides them at once (owner: expansions were not smooth).
+    // reduced motion shows and hides them at once (expansions were not smooth).
     let k = guardrails_open(editing, window, cx);
     if k > 0.001 {
         let mut rows = div().flex().flex_col();
@@ -294,7 +294,7 @@ mod tests {
     use nova_kit::motion::set_virtual_now;
     use nova_shell::Chrome;
 
-    /// T29 (owner: "control is just a blank page ... waiting on you and control can come together"): Control is one page
+    /// T29 (Control was a blank page; Waiting on you and Control come together): Control is one page
     /// with Needs you (its rows carry their pills), Running (each live run with Stop) and the Controls, two
     /// columns above 1200 px wide.
     #[gpui::test]
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(running(cx), 10, "the click shows all ten");
     }
 
-    /// Edit on the guardrails drops the toggles down over the tray's 200 ms (owner: expansions were not smooth): the rows
+    /// Edit on the guardrails drops the toggles down over the tray's 200 ms (expansions were not smooth): the rows
     /// start folded, are part way at 100 ms and full at 300 ms.
     #[gpui::test]
     fn the_guardrail_toggles_drop_down_with_the_kits_motion(cx: &mut TestAppContext) {

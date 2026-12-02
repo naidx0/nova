@@ -580,7 +580,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Round 2 (the owner's real store): a v40 store whose one workspace is nobody else's adopts it as Personal (same
+    /// Round 2 (a real store's shape): a v40 store whose one workspace is nobody else's adopts it as Personal (same
     /// id, links and threads; no second "Personal"); at most one row is Personal; the adopted one re-keys once.
     #[test]
     fn a_sole_unshared_workspace_is_adopted_as_personal_and_rekeys_once() {

@@ -1,5 +1,5 @@
-//! The card language (owner, Nov 6 02:03Z: "keep that card language consistent across every card that pops up:
-//! approvals, questions, Settings sheets, the New Pilot flow"), measured on his favourite reference
+//! The card language, consistent across every card that pops up (approvals, questions, Settings sheets, the New
+//! Pilot flow), measured on the chosen reference
 //! (grokbot/04-owner-picks/channel-question-card-benchmark-against-open-menu.png, a 2x shot of a 1440 window): a thin
 //! card at 12 px corners on a 0.5 px hairline, a 15/500 title after a leading 16 px glyph, option rows 36 tall with a
 //! radio or check, the label and a quiet right-hand hint, then a footer with one primary pill and one quiet pill of the
@@ -46,14 +46,14 @@ pub const DECISION_QUIET_WEIGHT: f32 = 40.0;
 pub const FOOT_TOP: f32 = 12.0;
 pub const FOOT_BOTTOM: f32 = 16.0;
 
-/// Two-line cards (owner, Nov 9: in Add provider the name and its link sat too close, "not enough
-/// spacing between those two things", and "cards can be a little bigger"): a card that stacks a
+/// Two-line cards (in Add provider the name and its link sat too close, with not enough spacing
+/// between the two, and cards can be a little bigger): a card that stacks a
 /// title line over a detail line puts [`DETAIL_GAP`] between them — 8, one 4 px grid step over the
 /// old 4 — and a two-line row stands one grid step taller than its one-line sibling ([`TWO_LINE_ROW_H`]
 /// over the 44 row). The row height carries the inset; there is no separate padding constant.
 /// [`title_detail`] is the block every two-line card draws through. Nov 23 2026: the lines now sit on BRAND 5's line
 /// boxes (14 on 18, 12 on 16), which add 2 under the title and 2 over the detail, so the gap is 4 and the words stand
-/// exactly as far apart as the owner's 8 put them.
+/// exactly as far apart as the old 8 put them.
 pub const DETAIL_GAP: f32 = 4.0;
 pub const TWO_LINE_ROW_H: f32 = 48.0;
 
@@ -220,7 +220,7 @@ pub fn decision_footer(id: &str, cells: impl IntoIterator<Item = (String, Button
     div().flex_none().pt(u(FOOT_TOP)).pb(u(FOOT_BOTTOM)).px(u(PAD)).child(decision_row_named(id, cells))
 }
 
-/// A page-level error (T86, owner: "the error is super ugly"): the card's frame, the alert glyph and a title, one plain
+/// A page-level error (T86: the old error looked ugly): the card's frame, the alert glyph and a title, one plain
 /// line under it, and one pill (Retry or Open logs). Callers pass sentences, never a raw error or a debug string; the
 /// selectors are `{id}-card`, `{id}-line` and `{id}-action`.
 pub fn error(
@@ -408,7 +408,7 @@ mod tests {
         let (row, a, d) = (b(cx, "two"), b(cx, "two-0"), b(cx, "two-1"));
         assert_eq!(row.size.width, px(480.), "control: the row spans its column");
         assert_eq!(a.size.width + px(PILL_GAP) + d.size.width, row.size.width, "the two fill the row: {a:?} {d:?}");
-        // Nov 26 owner call: a decision row with one primary is weighted 60:40 primary-to-quiet.
+        // A decision row with one primary is weighted 60:40 primary-to-quiet.
         let (aw, dw) = (f32::from(a.size.width), f32::from(d.size.width));
         assert!((aw / (aw + dw) - 0.60).abs() <= 0.02, "the primary takes 60% of the buttons: {a:?} {d:?}");
         assert_eq!(a.size.height, px(PILL_H), "32 tall");
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(super::quiet("q", "Reply").corner_radius(), PILL_H / 2.0, "the quiet action has the same shape");
     }
 
-    /// The two-line card rule (owner, Nov 9: "not enough spacing between those two things"): a card
+    /// The two-line card rule (there was not enough spacing between the two lines): a card
     /// that stacks a title line over a detail line puts DETAIL_GAP between them, its rows stand
     /// TWO_LINE_ROW_H — each one 4 px grid step over the old numbers.
     #[gpui::test]
@@ -479,7 +479,7 @@ mod tests {
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"));
         assert_eq!(b(cx, "two-detail").top() - b(cx, "two-title").bottom(), px(DETAIL_GAP), "the detail on the fixed gap");
         // Contract change (Nov 23 2026): the lines sit on BRAND 5's line boxes, 2 more under the title and 2 more over
-        // the detail, so the gap is 4 and the words keep the owner's 8 apart; the row stays 48.
+        // the detail, so the gap is 4 and the words keep the old 8 apart; the row stays 48.
         assert_eq!((DETAIL_GAP, TWO_LINE_ROW_H), (4., 48.), "the 4 gap over the line boxes and the 48 row");
     }
 }

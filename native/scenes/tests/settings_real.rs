@@ -65,7 +65,7 @@ fn save(cx: &mut TestAppContext, ws: &str, key: &str, v: &str) {
     assert_eq!(refused, None, "{key} = {v}");
 }
 
-/// B4 (owner, Nov 5, image-10: a default box on every Usage row): every model the registry offers, by its id or the
+/// B4 (a default box showed on every Usage row): every model the registry offers, by its id or the
 /// label the pickers show, draws its provider's logo; `None` only for a provider nobody knows.
 #[test]
 fn every_model_in_the_registry_draws_its_providers_logo() {
@@ -177,7 +177,7 @@ fn pilots_come_from_the_store_and_follow_its_events(cx: &mut TestAppContext) {
     assert_eq!(t.pilot.mark.unwrap().family, mark.family.name());
 }
 
-/// New pilot on the person's data (owner, Nov 5: "I can't use a Codex model", "he doesn't let me add his name"): the
+/// New pilot on the person's data (a Codex model could not be picked and the typed name was not taken): the
 /// flow offers every provider the DM's Runs on picker offers, each with that provider's models; the Pilot takes the
 /// typed name, the provider, model and effort; its page then moves it to another provider, whose models it offers.
 #[gpui::test]
@@ -228,7 +228,7 @@ fn new_pilot_takes_a_name_and_any_provider_the_dm_picker_offers(cx: &mut TestApp
     assert_eq!(mate(&api).model, None, "the named default is the default");
     assert_eq!(real::provider_word("codex").as_ref(), codex.name);
 
-    // New Pilot draws on the person's data. Contract change (owner, Nov 29: chat-style setup is dropped): it is one
+    // New Pilot draws on the person's data. Contract change (chat-style setup is dropped): it is one
     // form, not steps staged by number.
     nova_scenes::pages::settings::describe::stage();
     let (_nova, vcx) = cx.add_window_view(|_, _| nova_scenes::Nova::new(nova_shell::Route::SettingsPage("pilots/new".into()), nova_shell::Chrome::Win));
@@ -611,9 +611,8 @@ fn the_palette_searches_the_persons_threads_pilots_settings_and_messages(cx: &mu
     assert!(msg.text.contains("signup form"), "{}", msg.text);
     assert_eq!(msg.act, Act::Go(Route::Channel(format!("t{t}").into())));
     // Settings pages and pilots by name.
-    // Contract change (owner: "I want people to manage it I think for home, you know we have Home docs usage one of
-    // those should be memory"): Memory is a view of Home, found by name among the pages, and it opens there; it was a
-    // Settings page beside Pilots.
+    // Contract change (people manage memory from Home, beside Docs and Usage): Memory is a view of Home, found by
+    // name among the pages, and it opens there; it was a Settings page beside Pilots.
     let found = texts(&Palette::new(Mode::Search, "memo", false));
     assert!(found.contains(&"Pages: Memory".to_string()) && !found.contains(&"Settings: Memory".to_string()), "{found:?}");
     let memory = Palette::new(Mode::Search, "memo", false).rows().into_iter().find(|r| r.text.as_ref() == "Memory").unwrap();
@@ -669,7 +668,7 @@ fn usage_reads_the_usage_store_and_says_so_when_there_is_none(cx: &mut TestAppCo
     assert_eq!(cx.update(|cx| state::ui(cx).usage.clone()), Some(None), "read once until something changes");
 }
 
-/// T73 (owner: "plus file doesn't work, open with editors doesn't work"): on Rules, "+ File" writes the rules file the
+/// T73 (+ File and Open in editor did nothing): on Rules, "+ File" writes the rules file the
 /// person's project lacks and lists it; Open in editor hands that file's path to the system's editor.
 #[gpui::test]
 fn rules_add_a_file_and_open_it_in_the_editor(cx: &mut TestAppContext) {
@@ -699,7 +698,7 @@ fn rules_add_a_file_and_open_it_in_the_editor(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| cx.global::<real::Opened>().0.clone()), [dir.join("AGENTS.md")], "the editor gets the file's path");
 }
 
-/// T79 (owner: "doesn't tell you where it's importing from ... what's loading"): Import lists the files it reads, each
+/// T79 (Import said neither where it read from nor what was loading): Import lists the files it reads, each
 /// found or not, and shows a "Reading Claude Code: 1 of 4" line while it runs. The import itself is not run here: the
 /// core reads the person's real home (`user_home`), never a test's.
 #[gpui::test]
@@ -723,7 +722,7 @@ fn import_lists_its_sources_and_shows_its_progress(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| state::ui(cx).import_line.clone()).as_deref(), Some("Reading Claude Code: 1 of 4"));
 }
 
-/// 836 (owner: "import all session history"): Import counts each agent's past sessions on this computer, read from
+/// 836 (import all session history): Import counts each agent's past sessions on this computer, read from
 /// Claude Code's and Codex's transcript folders in the throwaway home (fake fixtures, never the person's). The History
 /// card says so ("2 sessions"); the first New thread's offer is still by each agent's setup, not by sessions alone.
 /// No file is opened to count, and the count runs off the UI thread.
@@ -784,7 +783,7 @@ fn plugins_say_there_is_no_catalog_and_how_to_add_one(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("plugin-add").is_some(), "the way to add one");
 }
 
-/// 1037 (owner: "provider training my data, why is that even something we're handling?"): Privacy has no training
+/// 1037 (provider training is not the app's to handle): Privacy has no training
 /// switch, says in visible words how sync works, and a store saved before (its privacy document still carrying
 /// `provider_training` and `sync_chats`) loads without error, the old keys ignored by the page and, since 1107, dropped
 /// by the core.
@@ -846,7 +845,7 @@ fn a_pilots_custom_spend_limit_opens_an_amount_and_saves(cx: &mut TestAppContext
     let presets = cx.update(|cx| state::ui(cx).real.as_ref().unwrap().lists.presets.clone());
     let id = real::hire_from(&api, presets.iter().find(|p| p.id == "scout"), &nova_kit::marks::MarkSpec::from_seed(3)).unwrap();
     cx.update(|cx| cx.global_mut::<Ui>().reload());
-    // The Pilot page shows one part at a time (owner, Nov 19): the spend limit is under "How it runs".
+    // The Pilot page shows one part at a time: the spend limit is under "How it runs".
     cx.update(|cx| nova_scenes::pages::settings::pilots::show_detail_tab(1, cx));
     let (_nova, vcx) = cx.add_window_view(|_, _| nova_scenes::Nova::new(nova_shell::Route::SettingsPage("pilots/scout".into()), nova_shell::Chrome::Mac));
     vcx.run_until_parked();

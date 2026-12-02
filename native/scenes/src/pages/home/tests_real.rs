@@ -578,9 +578,9 @@ fn the_settings_sandboxes_page_reads_the_stores_sandboxes(cx: &mut TestAppContex
     );
 }
 
-/// The owner's rows (B3): pasted bodies (markdown headings, PowerShell lines) as titles. Each row draws one line that
-/// stops short of its buttons or answer, never the body over the next rows; a click on the row opens its detail with
-/// the whole text.
+/// Rows from a real store (B3): pasted bodies (markdown headings, PowerShell lines) as titles. Each row draws one
+/// line that stops short of its buttons or answer, never the body over the next rows; a click on the row opens its
+/// detail with the whole text.
 const PASTED: &str = "## Branches pushed to origin (unmerged, gates not run)\n- Full list: `docs/factory/tickets-export.txt` (173 tickets: 122 done, 35 queued, 11 checking, 2 building, 2 failed, 1 review) and a long tail of words that runs past the card\n\n## State notes\n- main holds 133, 151, 165";
 const COMMAND: &str = concat!(
     r#"PowerShell: $bin="C:\Users\pcuser\Projects\sequence\workspaces\t143-bringsetup\target\debug\seqd.exe"; & $bin ticket list --data C:\dev\next 2>&1 | Select-Object -Last 2"#,
@@ -926,7 +926,7 @@ fn typing_in_the_docs_search_narrows_the_table(cx: &mut TestAppContext) {
     assert_eq!(rows(vcx), 2, "by the project a note is in");
 }
 
-/// A doc opens as itself first (owner: the asset, then its chat): a click shows its text in a preview, whose Open chat
+/// A doc opens as itself first (the asset, then its chat): a click shows its text in a preview, whose Open chat
 /// goes to the chat it was written in.
 #[gpui::test]
 fn a_doc_opens_its_preview_then_its_chat(cx: &mut TestAppContext) {
@@ -1092,7 +1092,7 @@ fn a_doc_in_a_gone_pilots_dm_opens_its_thread(cx: &mut TestAppContext) {
     }
 }
 
-/// T26 (owner: "these are visual artifacts, but they're showing not like that"): a Factory board published as a page
+/// T26 (visual artifacts showed as text): a Factory board published as a page
 /// carries the page icon in Docs and opens rendered in the thread's preview, never as its text in the doc sheet.
 #[gpui::test]
 fn a_page_artifact_opens_rendered_in_the_preview(cx: &mut TestAppContext) {

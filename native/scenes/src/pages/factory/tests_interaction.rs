@@ -102,7 +102,7 @@ fn queued_titles(cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|_, cx| super::data::columns(&cx.global::<FactoryState>().tickets)[0].1.iter().map(|t| t.title.to_string()).collect())
 }
 
-/// T18 (owner: "setting a goal should be in the prompt box ... shouldn't pop up some next card"): a goal typed into the
+/// T18 (a goal is set in the prompt box, not in a card that pops up): a goal typed into the
 /// board's prompt box and sent with Enter is a Queued card with that title, and no overlay opens.
 #[gpui::test]
 fn a_goal_typed_in_the_boards_prompt_box_files_a_queued_card_and_opens_no_popup(cx: &mut TestAppContext) {
@@ -122,7 +122,7 @@ fn a_goal_typed_in_the_boards_prompt_box_files_a_queued_card_and_opens_no_popup(
     assert_eq!(open_id(cx), None, "no pop-up card");
 }
 
-/// T32 (owner: "right-click tickets, open, move, close, delete"): Close abandons the ticket and Delete asks first, then
+/// T32 (right-click a ticket to open, move, close or delete it): Close abandons the ticket and Delete asks first, then
 /// removes it; Cancel keeps it.
 #[gpui::test]
 fn a_cards_menu_closes_and_deletes_its_ticket(cx: &mut TestAppContext) {
@@ -188,7 +188,7 @@ fn on_the_persons_board_close_and_delete_go_through_the_store(cx: &mut TestAppCo
     assert!(cx.update(|_, cx| cx.global::<FactoryState>().ticket(b).is_none()), "and the board follows");
 }
 
-/// B9 (owner: "ask the prompt box about the page and the tickets"): a question typed in the prompt box goes to the
+/// B9 (the prompt box answers questions about the page and the tickets): a question typed in the prompt box goes to the
 /// Pilot with the board's snapshot and shows its answer in a card above the box, and files no goal; a goal still files.
 #[gpui::test]
 fn a_question_in_the_prompt_box_shows_the_answer_card_and_files_no_goal(cx: &mut TestAppContext) {
@@ -249,7 +249,7 @@ fn order_of(col: Column, cx: &mut VisualTestContext) -> Vec<i64> {
     cx.update(|_, cx| super::data::columns(&cx.global::<FactoryState>().tickets).into_iter().find(|(c, _)| *c == col).map(|(_, v)| v.iter().map(|t| t.id).collect()).unwrap_or_default())
 }
 
-/// Plan section 13, M4 (owner, Nov 20 2026: "everything in general should also be draggable, moveable"): a card held
+/// Plan section 13, M4 (everything in general is draggable and moveable): a card held
 /// over another in its column draws a line along the side it will land (the top of a card above it), and dropped there
 /// takes that card's place; dropped back on itself nothing moves.
 #[gpui::test]

@@ -115,7 +115,7 @@ fn the_palette_opens_filters_navigates_and_closes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_workspace_header_opens_the_switcher_and_switches(cx: &mut TestAppContext) {
     let (view, cx) = app(cx);
-    // Contract change (owner, Nov 5): the switcher moved into the title row (kit platform helper).
+    // Contract change: the switcher moved into the title row (kit platform helper).
     let row = nova_kit::platform::title_row_on(false);
     cx.simulate_click(point(px(row.x + 40.), px(row.centre_y)), Modifiers::none());
     cx.run_until_parked();
@@ -130,7 +130,7 @@ fn the_workspace_header_opens_the_switcher_and_switches(cx: &mut TestAppContext)
 #[gpui::test]
 fn the_search_row_opens_search_and_the_palette_reaches_the_rest(cx: &mut TestAppContext) {
     let (view, cx) = app(cx);
-    // Contract change (owner, Nov 27: Reason's sidebar): search is the nav's second row, not a glyph in the head.
+    // Contract change (Reason's sidebar): search is the nav's second row, not a glyph in the head.
     let row = cx.debug_bounds("nav-slot-1").expect("the Search row");
     cx.simulate_click(row.center(), Modifiers::none());
     cx.run_until_parked();

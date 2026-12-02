@@ -190,8 +190,8 @@ pub fn sidebar() -> SidebarModel {
     with_recent(m)
 }
 
-/// The Home icon candidates (owner, Nov 29 20:25: "the house icon looks the same old as anything else... doesn't look
-/// very intuitive"): the next sidebar built lists one Home row per glyph, each named at its end.
+/// The Home icon candidates (the house icon looked like any other and not very intuitive): the next sidebar built
+/// lists one Home row per glyph, each named at its end.
 pub fn stage_home_glyphs(glyphs: &'static [&'static str]) {
     HOME_GLYPHS.with(|g| g.set(Some(glyphs)));
 }
@@ -215,7 +215,7 @@ pub fn sample_sidebar() -> SidebarModel {
         },
         nav: vec![
             NavItem { icon: "plus", label: "New".into(), meta: Some(shortcut("cmd-n")), route: Route::NewThread },
-            // Owner, Nov 27 (Reason's sidebar): Search is a row under New; it opens search, as Cmd+Shift+K does.
+            // As in Reason's sidebar, Search is a row under New; it opens search, as Cmd+Shift+K does.
             NavItem { icon: "search", label: "Search".into(), meta: Some(shortcut("cmd-shift-k")), route: Route::Search(gpui::SharedString::default()) },
             // 636 contract: the count is the scene's own Needs you list's (none can disagree); none when it is empty. Home
             // holds Needs you (docs/sidebar-clean-plan.md slice 1), so the count lights Home's row.
@@ -319,7 +319,7 @@ pub fn sample_sidebar() -> SidebarModel {
     }
 }
 
-/// The archive box's sample (owner, Nov 30 01:05: "She should definitely provide more information there"): finished
+/// The archive box's sample (it gives more information about each thread): finished
 /// threads, the one settled last first, each with who ran it, where, how it ended and how many minutes ago it settled.
 /// A settle scene adds the first few to the sample's Threads (`sidebar_menu::stage_archive`).
 pub fn sample_settled() -> Vec<(Channel, nova_shell::sidebar::Settled, i64)> {
@@ -431,7 +431,7 @@ mod tests {
         rows
     }
 
-    /// Owner, Nov 6: the Factory is Mission Control wherever a person reads its name. The rail's rows (sample and store)
+    /// The Factory is Mission Control wherever a person reads its name. The rail's rows (sample and store)
     /// and every string literal in the scenes are derived, so a new "Factory" on screen fails here.
     #[test]
     fn no_visible_text_calls_the_page_factory() {
@@ -454,11 +454,11 @@ mod tests {
         assert!(hits.is_empty(), "visible text still says {word}:\n{}", hits.join("\n"));
         let labels: Vec<String> = rail_rows("rail-labels").into_iter().map(|r| r.0).collect();
         // Contract change (docs/sidebar-clean-plan.md slice 3): the rails are New and Home; Mission Control has no row.
-        // Contract change (owner, Nov 27: Reason's sidebar): Search is a row under New on both rails.
+        // Contract change (Reason's sidebar): Search is a row under New on both rails.
         assert_eq!(labels, ["New", "Search", "Home", "New", "Search", "Home"], "both rails, sample and store, are New, Search and Home: {labels:?}");
     }
 
-    /// Owner, Nov 6: the rail's icons are one thin-line set. Every glyph the rail draws (its nav rows, the search button,
+    /// The rail's icons are one thin-line set. Every glyph the rail draws (its nav rows, the search button,
     /// the settings cog) is a 16 box line icon at stroke 1.5 with round caps and joins and nothing filled, and each row
     /// draws its own glyph.
     #[test]
@@ -470,7 +470,7 @@ mod tests {
         names.dedup();
         // Contract change (docs/sidebar-clean-plan.md slice 3): the nav is New and Home, each with its own glyph.
         assert!(names.contains(&"plus") && names.contains(&nova_shell::sidebar::HOME_ICON), "New and Home draw their own glyphs: {names:?}");
-        // Owner, Nov 16 (Reason's finer lines): the whole rail draws the hairline 1.25 Mission Control set, strokes
+        // Following Reason's finer lines, the whole rail draws the hairline 1.25 Mission Control set, strokes
         // only. A5 re-gridded the masters to 20 — `path_at(16)` returns the same master, so the box check is 20 now.
         let head = |w: &str| format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"{w}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">");
         let mut bodies = Vec::new();

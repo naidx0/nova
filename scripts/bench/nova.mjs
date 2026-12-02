@@ -33,7 +33,7 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
  * 0.01% idle CPU or a 1.2 ms round trip from failing on one tick of noise. */
 export const TOLERANCE = { ms: [0.3, 2], bytes: [0.05, 0], tokens: [0.05, 0], mb: [0.15, 2], pct: [0.1, 1], kbps: [0.3, 0], per_s: [0.3, 2], calls: [0, 0] };
 
-/** Absolute ceilings (owner, Nov 28: "background idle and ram effects are super minimal"), judged whatever the baseline
+/** Absolute ceilings (background idle and RAM effects stay minimal), judged whatever the baseline
  * says when `--budgets` is passed. Idle is the app tree at rest on an onboarded profile with fake CLIs, 60 s per state
  * (lean-mac.sh states). Wakeups are the tree's context switches a second: top's idle-wakeup counter read 0 for the app at
  * rest (Nov 28, macOS arm64, 5.0 to 5.8 switches a second shown and hidden, 0.03% CPU), so it cannot fail. The threads

@@ -28,7 +28,7 @@ pub fn scale() -> f32 {
 }
 
 /// A fine line (a 0.5 px border, a hairline): `css` through the zoom, never thinner than one device pixel, so it renders
-/// on a 1x or 1.5x window the way the 2x reference draws it (owner, 19:57Z: fine lines in dark mode must render; at
+/// on a 1x or 1.5x window the way the 2x reference draws it (fine lines in dark mode must render; at
 /// 0.5 device px a dark border is drawn at half strength and vanishes).
 pub fn hair(css: f32) -> Pixels {
     px((css * zoom()).max(1.0 / scale()))
@@ -235,7 +235,7 @@ pub const TURN_GAP: f32 = 16.0;
 pub const SETTING_CONTROL_W: f32 = 240.0;
 
 /// Navigation rows (the sidebar's nav and the Settings nav): one icon-to-label gap, so a narrow glyph and a wide
-/// one read the same distance from their words (owner, 19:57Z: Tools and Memory read bunched).
+/// one read the same distance from their words (Tools and Memory read bunched).
 pub mod nav {
     /// From an icon's right edge to its label's left edge.
     pub const ICON_GAP: f32 = 10.0;
@@ -250,7 +250,7 @@ pub mod nav {
 mod tests {
     use super::{hair, set_scale, set_zoom};
 
-    /// Owner, Nov 27 2026: "take their pixel for pixel thread ... match it thing for thing". Reason's user bubble in a
+    /// The thread matches Reason's pixel for pixel. Reason's user bubble in a
     /// session (demo.reasonmachines.com, computed styles, a 1404 x 864 window) rounds 18 with 8 by 14 padding.
     #[test]
     fn the_bubble_is_reasons() {

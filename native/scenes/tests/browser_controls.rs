@@ -95,8 +95,8 @@ fn home(tag: &str) -> nova_data::testing::TestDir {
 }
 
 /// The Browser choice is written through `browser_choice_set` and read back through `browser_choice_get`, so a reload
-/// of the page's data keeps it. Contract change (the owner: "No 'Ask each time'"; "I prefer to just use their
-/// browser"): the choice is the person's own browser or Nova's. A test never sees the person's own browser, so a kept
+/// of the page's data keeps it. Contract change (there is no "Ask each time", and agents use the
+/// person's browser): the choice is the person's own browser or Nova's. A test never sees the person's own browser, so a kept
 /// `yours` draws as Nova's browser, and the select's pick of Nova's is written over it and survives a reload.
 #[gpui::test]
 fn the_browser_choice_is_kept_across_a_reload(cx: &mut TestAppContext) {
@@ -123,8 +123,8 @@ fn the_browser_choice_is_kept_across_a_reload(cx: &mut TestAppContext) {
 /// Forget, and the old Built in button.
 const IMPORT: [&str; 7] = ["browser-signins", "browser-signins-bring", "browser-sites-sheet", "browser-sites-import", "browser-sites-forget", "browser-site-0", "builtin-signins-bring"];
 
-/// Contract change (the owner: "map whatever browser they use to our system with their logins, so we don't have to hold
-/// any of their secrets"; the coordinator: "Remove the 'Bring sign-ins from Chrome' cookie import entirely"): nothing
+/// Contract change (agents use whatever browser the person uses, with their sign-ins, so Nova holds none of their
+/// secrets, and the "Bring sign-ins from Chrome" cookie import is removed entirely): nothing
 /// brings sign-ins from Chrome any more. Settings > Browser on Nova's browser (where the Sign-ins row stood), Tools >
 /// Built in, and the browser panel before and while the Pilot browses draw none of its controls, and Nova's saved
 /// browser holds no cookie file.

@@ -115,7 +115,7 @@ fn an_entry_into_settings_opens_the_page_used_last_or_the_first(cx: &mut TestApp
 #[gpui::test]
 fn new_workspace_makes_a_workspace_with_its_folder_and_opens_it(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Route::Home);
-    // The switcher sits in the title row (owner, Nov 5); the kit helper says where on this chrome.
+    // The switcher sits in the title row; the kit helper says where on this chrome.
     let row = nova_kit::platform::title_row_on(true);
     cx.simulate_click(point(px(row.x + 40.), px(row.centre_y)), Modifiers::none());
     cx.run_until_parked();
@@ -161,7 +161,7 @@ fn settings_new_workspace_opens_the_sheet_from_workspaces_not_account(cx: &mut T
         cx.notify();
     });
     cx.run_until_parked();
-    // Contract change (#772, owner: "less is more"): Account no longer repeats the workspace tiles or their New
+    // Contract change (#772, less is more): Account no longer repeats the workspace tiles or their New
     // workspace tile; New workspace lives on Workspaces (above) and in the sidebar's workspace menu.
     assert!(cx.debug_bounds("ws-card-new").is_none(), "Account draws no New workspace tile");
     assert_eq!(view.read_with(cx, |v, _| v.route.clone()), Route::SettingsPage("account".into()));
@@ -212,7 +212,7 @@ fn every_more_button_has_something_to_open() {
     // Test files plant examples; the settings `more` helper builds the button and its callers attach the click.
     found.retain(|f| !f.contains("test"));
     found.retain(|f| !f.starts_with("pages/settings/ui.rs"));
-    // The DM's more button went with the owner's header review and the chat header's opens the channel menu
+    // The DM's more button went with the header redesign and the chat header's opens the channel menu
     // (Turn into tickets, Nov 5 2026): every more button opens something.
     assert!(found.is_empty(), "more buttons with nothing to open: {found:?}");
 }
@@ -276,7 +276,7 @@ fn on_new_thread_set_a_goal_makes_the_thread_saves_the_goal_and_opens_it(cx: &mu
     assert_eq!(api.goal_get(id).unwrap().unwrap().title, "Launch the site this week");
 }
 
-/// T5 (owner: "where do you add a project ... how do we pull them back"): Settings > Workspaces lists the workspace's
+/// T5 (where a project is added, and how a removed one comes back): Settings > Workspaces lists the workspace's
 /// folders with Add project and Remove; a removed one waits under Removed with Add back, and the sidebar follows the
 /// list. Contract change (BRAND 10, Nov 19): a project is not a sidebar section any more; what follows the list is the
 /// project's threads, each a row of Threads that says its project.
@@ -324,7 +324,7 @@ fn workspace_projects_add_remove_and_add_back_drive_the_sidebar(cx: &mut TestApp
     assert!(titles(&api).contains(&"alpha-app".to_string()), "and its thread returns");
 }
 
-/// T43 (owner: "Invite doesn't work at all"): Invite makes a join link through the core and copies it; the link waits
+/// T43 (Invite did nothing): Invite makes a join link through the core and copies it; the link waits
 /// in Members as Invited, and once someone joins with it the core counts them in and the row goes.
 #[gpui::test]
 fn invite_copies_a_core_link_that_waits_as_invited_until_used(cx: &mut TestAppContext) {
@@ -376,7 +376,7 @@ fn cancel_closes_a_waiting_invite_link_for_good(cx: &mut TestAppContext) {
     assert!(!api.workspace_teammates(ws.id, "me".into()).unwrap().iter().any(|m| m.member_id == "pat"));
 }
 
-/// T42 (owner: "the creation format doesn't look clean, it should feel like a macOS product"): New workspace is one
+/// T42 (creating one looks clean and feels like a macOS product): New workspace is one
 /// kit card (header, body, pill footer) where one Choose folder takes several folders, and Create links them all.
 #[gpui::test]
 fn new_workspace_is_one_card_and_creates_with_several_folders(cx: &mut TestAppContext) {
@@ -422,7 +422,7 @@ fn on_the_persons_data_new_workspace_writes_the_store_and_stays_open_after_a_reb
     cx.run_until_parked();
     let dir = std::env::temp_dir().join(format!("workspace-new-folder-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // The switcher sits in the title row (owner, Nov 5); the kit helper says where on this chrome.
+    // The switcher sits in the title row; the kit helper says where on this chrome.
     let row = nova_kit::platform::title_row_on(true);
     cx.simulate_click(point(px(row.x + 40.), px(row.centre_y)), Modifiers::none());
     cx.run_until_parked();

@@ -1,4 +1,4 @@
-//! Reactions on messages (owner, Nov 5 2026: Slack-like). Hovering a message slots out a quiet "add reaction" button at
+//! Reactions on messages, Slack-like. Hovering a message slots out a quiet "add reaction" button at
 //! its top right (the kit's hover fade, sliding in from the edge); it opens a small picker with the person's recent
 //! emoji, then the three statuses Pilots set. Reactions draw under the message as their emoji and count alone, the
 //! person's own count in the mention ink; a click toggles. On real data each toggle is a `reaction` event on the thread (core
@@ -104,7 +104,7 @@ impl Reacts for ThreadView {
         self.model.items.get(ix).and_then(super::data::Quote::words).filter(|t| !t.trim().is_empty())
     }
     /// A reply thread is itself never threaded again (Slack: one level), and a personal DM has no side threads: it is
-    /// already one conversation with one Pilot or person (walk 1430, 04).
+    /// already one conversation with one Pilot or person.
     fn threads(&self) -> bool {
         self.model.kind != super::data::Kind::Dm
             && self.model
@@ -199,16 +199,15 @@ pub fn ink_offset(m: nova_kit::Mark, size: f32) -> (f32, f32) {
     (0., 0.)
 }
 
-/// A reaction's emoji and its count's words (walk r4, owner Nov 28, 46: the count was 12 / 400 in second ink beside a
-/// 13 emoji). No frame around them (walk r5, owner Nov 29, 01.png: "It should be just be the icon"): no inset, and the
-/// reactions stand apart by their gap.
+/// A reaction's emoji and its count's words (the count was 12 / 400 in second ink beside a 13 emoji). No
+/// frame around them, just the icon: no inset, and the reactions stand apart by their gap.
 pub const PILL_EMOJI: f32 = 15.;
 pub const PILL_COUNT: Role = Role::CONTROL;
 pub const PILL_PAD: f32 = 0.;
 pub const PILL_GAP: f32 = 4.;
 const ROW_GAP: f32 = 14.;
 
-/// A reaction's fill, edge and count ink at hover `h`: never a fill or a ring (owner, Nov 29, 01.png). Anyone's count
+/// A reaction's fill, edge and count ink at hover `h`: never a fill or a ring, just the icon. Anyone's count
 /// is quiet and comes up to the first ink on hover; the person's own count is the mention ink (BRAND 2), so it reads
 /// as theirs without a box.
 pub fn pill_tone(mine: bool, h: f32, t: &nova_kit::Theme) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
@@ -306,14 +305,14 @@ pub fn pills<V: Reacts>(
 }
 
 /// A message's hover action, this many px tall and wide: the kit's row action (UI-RULES 4), a quiet glyph with no box
-/// (Max's walk, Nov 27 17:39, 02, 03 and 18: "five square bordered buttons"; Reason and Grok draw bare icons).
+/// (five square bordered buttons read as heavy; Reason and Grok draw bare icons).
 pub const ACTION_H: f32 = 28.0;
 const ACTION_W: f32 = 28.0;
 /// The glyph inside it, the kit's step glyph (never a smaller one made on the spot).
 const ACTION_GLYPH: f32 = 16.0;
 /// A lean answer's foot strip for them: the actions and the air between them and the chips over them.
 pub const ACTION_STRIP: f32 = ACTION_H + 8.0;
-/// The gap between a message's hover actions (owner, Nov 6 2026: the buttons sat too close), on the 8 px grid.
+/// The gap between a message's hover actions (the buttons sat too close), on the 8 px grid.
 pub const ACTION_GAP: f32 = 8.0;
 /// The copy button's tooltip, and what it says once the words are on the clipboard.
 pub const COPY_LABEL: &str = "Copy message";
@@ -322,7 +321,7 @@ pub const COPIED_LABEL: &str = "Copied";
 /// The "add reaction" button that slots out at a hovered message's top right (`h`: the message's hover, 0 to 1), and
 /// the picker under it when it is open. `left`: it hangs from its anchor's left edge and slides in from there (a DM
 /// Pilot's bubble, the button just right of it); otherwise from the right edge. `reply`: a Reply button sits beside it
-/// (a channel's post: owner 23:30Z, reply in the chat box). `react`: the add button and its picker are offered (not in a
+/// (a channel's post: reply in the chat box). `react`: the add button and its picker are offered (not in a
 /// DM with one Pilot, 686). `picker`: the recent emoji and the picker's opacity (below 1 while it fades out).
 #[allow(clippy::too_many_arguments)]
 pub fn affordance<V: Reacts>(
@@ -701,7 +700,7 @@ mod tests {
     use super::*;
     use crate::chat::data::toggle_reaction;
 
-    /// Changed contract (686, owner Nov 11: the picker's emoji are the three statuses Pilots set): the recent ones led
+    /// Changed contract (686: the picker's emoji are the three statuses Pilots set): the recent ones led
     /// the common six; now they lead seen, working and done, less any already among them.
     #[test]
     fn the_picker_leads_with_recent_emoji_then_the_three_statuses() {
@@ -791,8 +790,8 @@ mod tests {
         }
     }
 
-    /// Contract change (walk r5, owner Nov 29, 01.png: "what are these circles around like the reactions? It should be
-    /// just be the icon."; was walk r4's bordered pill, "reactions need to be more defined and direct"): a reaction is its
+    /// Contract change (circles around the reactions read as noise; it was a bordered pill, made to look more defined
+    /// and direct): a reaction is its
     /// emoji and count alone, no fill and no edge, at rest or hovered. The person's own still reads as theirs by its count
     /// in the mention ink (BRAND 2: links and mentions); anyone's count is quiet and deepens on hover. Done stays the ok
     /// tone, and a status disc's cut-out is the page it stands on.

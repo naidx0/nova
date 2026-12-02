@@ -21,11 +21,11 @@ use super::{update, HomeState, COLUMN, TOP};
 const WAIT_DETAIL_MAX_H: f32 = 360.;
 
 /// The Needs you card: `rows` of `row_h` (401: 56, 404: 64), the header count is `total`. With a `cap` the card
-/// shows that many rows and a quiet "View N more" row that opens the rest in place (owner, Nov 6). Drawn only while
+/// shows that many rows and a quiet "View N more" row that opens the rest in place. Drawn only while
 /// something waits: an empty section is not drawn (minimal text, no "Nothing needs you").
 pub fn waiting_card(rows: &[WaitItem], total: usize, row_h: f32, cap: Option<usize>, width: f32, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
-    // The count is a quiet pill beside the title's end, not a bare number (owner).
+    // The count is a quiet pill beside the title's end, not a bare number.
     let count = (total > 0).then(|| div().flex().items_center().gap(u(sp_5)).child(div().debug_selector(|| "home-waiting-count".into()).child(nova_kit::controls::pill_tag(total.to_string(), None, cx))).into_any_element());
     let more = window.use_keyed_state("home-waiting-more", cx, |_, _| false);
     let open = *more.read(cx);
@@ -37,7 +37,7 @@ pub fn waiting_card(rows: &[WaitItem], total: usize, row_h: f32, cap: Option<usi
     let mut c = home_card(cx).child(home_head("Needs you", Some(NEEDS_GLYPH), count, cx));
     let n = rows.len();
     let tail = hidden > 0;
-    // Approve and reject (owner, 19:57Z): the Decision pills (#890: the main one blue, the others quiet, one height); a reject is the X that slots
+    // Approve and reject: the Decision pills (#890: the main one blue, the others quiet, one height); a reject is the X that slots
     // out to the left of the row's actions on hover, never an x shown at rest. The actions always end at the card's pad
     // (ticket 529): the X reserves nothing at rest.
     for (i, w) in rows.iter().enumerate() {
@@ -367,7 +367,7 @@ pub fn detail(w: WaitItem, window: &mut Window, cx: &mut App) {
 }
 
 /// Who asks, as a row draws it: a ticket that waits in the Factory with no Pilot or known model behind it shows the
-/// Factory's own mark (owner: use our Factory icon for what waits in the Factory), never a default glyph.
+/// Factory's own mark (our Factory icon for what waits in the Factory), never a default glyph.
 pub fn wait_glyph(w: &WaitItem, size: f32, t: &nova_kit::Theme) -> AnyElement {
     let anonymous = match &w.pilot {
         super::ui::Who::Agent(m) => crate::pages::factory::data::provider_of(m).is_none(),
@@ -843,7 +843,7 @@ fn deck_status(kind: &super::data::WaitKind, t: &nova_kit::Theme) -> (&'static s
 
 pub fn body(s: &HomeState, window: &mut Window, cx: &mut App) -> AnyElement {
     let width = fit(COLUMN);
-    // Owner, Nov 6: five at a time, the rest behind a quiet "View N more" that opens them in place.
+    // Five at a time, the rest behind a quiet "View N more" that opens them in place.
     let mut parts = Vec::new();
     if !s.waiting.is_empty() {
         parts.push(waiting_card(&s.waiting, s.waiting.len(), ROW_H, Some(super::ui::LIST_CAP), width, window, cx).into_any_element());
@@ -862,7 +862,7 @@ mod tests {
 
     use super::super::HomeState;
 
-    /// Owner, Nov 6 ("limit it to five tickets at a time"): the overview's Waiting list shows five rows and a quiet
+    /// Five tickets at a time: the overview's Waiting list shows five rows and a quiet
     /// "View 3 more" that opens the rest in place.
     #[gpui::test]
     fn the_waiting_list_shows_five_rows_and_view_more_opens_the_rest(cx: &mut TestAppContext) {
@@ -917,7 +917,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// #890 (owner: approvals "a little pushed off"): at 1404 and 720 px, Needs you and Asked earlier rows share one left
+    /// #890 (approvals sat a little pushed off): at 1404 and 720 px, Needs you and Asked earlier rows share one left
     /// edge, width, height and title x; every action is a 36 px Decision pill that hugs its label (or the Open link),
     /// centred on its row; the last action and an earlier answer end on one right edge.
     #[gpui::test]
@@ -1038,7 +1038,7 @@ mod tests {
         assert!(row.contains(&gpui::point(gpui::px(x), gpui::px(y))), "({x}, {y}) inside the post row: {row:?}");
     }
 
-    /// Approve and reject (owner, 19:57Z): the primary shows at rest and the reject is the X its row's hover reveals
+    /// Approve and reject: the primary shows at rest and the reject is the X its row's hover reveals
     /// beside the row, which still declines.
     #[gpui::test]
     fn a_reject_is_the_x_a_rows_hover_reveals(cx: &mut TestAppContext) {

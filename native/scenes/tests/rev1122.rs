@@ -320,7 +320,7 @@ fn r1122_chip_menu_on_codex_twin_thread_real_clicks(cx: &mut TestAppContext) {
     open_chip(cx, &view);
     // Contract change (the picker redo, Nov 28: no rail): Claude's first model is a row of Claude's group.
     let sonnet = model_menu::model_label("sonnet").expect("Claude's Sonnet");
-    // The owner ("choose your agent first"): the menu opens on Codex's models; Claude's row is reached by its tab.
+    // Choose the agent first: the menu opens on Codex's models; Claude's row is reached by its tab.
     click(cx, &format!("model-menu-row-{}:{sonnet}", label_of("claude")));
     assert_eq!(
         next(&api, id),
@@ -605,7 +605,7 @@ fn r1122_dm_settings_sonnet_to_codex_reopens_on_codex(cx: &mut TestAppContext) {
     );
 }
 
-/// The owner ("choose your agent first"): the model menu lists one agent's models at a time, so an
+/// Choose the agent first: the model menu lists one agent's models at a time, so an
 /// `<Agent>:<name>` row of another agent is reached by pressing that agent's tab first.
 fn agent_first(cx: &mut VisualTestContext, sel: &str) {
     let Some((agent, _)) = sel.strip_prefix("model-menu-row-").and_then(|r| r.split_once(':')) else { return };

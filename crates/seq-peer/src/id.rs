@@ -159,7 +159,7 @@ pub trait KeyVault {
     fn store(&self, label: &str, seed: &[u8; 32]) -> Result<(), String>;
 }
 
-/// The vault label of this machine's one key (owner decision 7, Oct 22 2026): one stable key per machine for every
+/// The vault label of this machine's one key: one stable key per machine for every
 /// chat and team. A machine is authorized once (a team enrollment, or an invite into a chat of links); after that a
 /// chat lets it in by a roster entry naming this key, never by a new key or a new sign-in.
 pub const MACHINE_KEY_LABEL: &str = "machine";

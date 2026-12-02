@@ -1152,7 +1152,7 @@ mod tests {
         p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
     }
 
-    /// A step that touched the run's scratch folder says so (owner decision of Oct 29 2026): `place` is
+    /// A step that touched the run's scratch folder says so: `place` is
     /// `{"area":"scratch","path":...}` on the wire, and absent for any other step, so a trace shows where an output came from.
     #[test]
     fn a_call_that_touched_the_scratch_folder_names_the_path_and_others_name_none() {

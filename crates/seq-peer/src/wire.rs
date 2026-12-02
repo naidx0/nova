@@ -629,7 +629,7 @@ impl ReceiptState {
     }
 }
 
-/// What a chat message is for (owner decision Oct 22 2026). Signed by its author, so every machine reads the same.
+/// What a chat message is for. Signed by its author, so every machine reads the same.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageKind {
@@ -642,7 +642,7 @@ pub enum MessageKind {
     /// A side thread inside this chat with a few people (the popup from clicking a person). Only they see it; no
     /// agent does. It passes through the host, where the chat runs.
     Thread { with: Vec<String> },
-    /// A note on the thread under a tool call that waits for its decider (owner decision Oct 23 2026, wave 18): the
+    /// A note on the thread under a tool call that waits for its decider: the
     /// person who asked says why it is needed, the owner and the others answer, before the decider decides. Bound to
     /// the approval `id` of run `run` (the run as the host streams it), at most [`MAX_APPROVAL_NOTE_BYTES`], from a
     /// person only. It never reaches an agent and never answers the approval: only the decider's own click does.

@@ -108,7 +108,7 @@ fn msg_ends(msg: &Msg) -> bool {
     }
 }
 
-/// A streamed reply shows at an even pace (Max, Nov 25 walk: "streaming is so choppy"; DECISIONS: streaming must be
+/// A streamed reply shows at an even pace (choppy streaming reads as broken; DECISIONS: streaming must be
 /// smooth). Providers send text in bursts: a pause, then a dozen words at once. Applied as they come, the words jump. The
 /// pacer holds what arrived and lets one slice of text out per tick, a slice sized to the backlog (a small one drips, a
 /// large one catches up in a few ticks), so the reply grows a little every frame whatever the arrival cadence. Order is
@@ -267,7 +267,7 @@ pub fn mode(cx: &App) -> Mode {
 }
 
 /// The mode a coding thread's or New's turns start from, which their picker shows, where the person chose none for its
-/// agent (Max: "I put my pilot on full access by default"): the one chosen for every chat, else Full access.
+/// agent (a person may put their Pilot on full access by default): the one chosen for every chat, else Full access.
 pub fn box_mode(cx: &App) -> Mode {
     chosen_mode(cx).unwrap_or(Mode::Skip)
 }
@@ -476,7 +476,7 @@ impl ThreadView {
                 let chat = s.ensure_thread_chat(id).ok()?;
                 let _ = s.add_chat_member(&chat, &ChatMember::person("me", &nova_kit::platform::me().name));
                 let pending = std::mem::take(&mut self.pending);
-                // Max, Nov 22 walk (07.png): New starts an agent thread, as a T3 Code chat does. With no agent added by
+                // New starts an agent thread, as a T3 Code chat does. With no agent added by
                 // hand, the model in the chat box joins on it, so the first line has someone to answer it. A channel
                 // starts with its people only.
                 let agentless = !pending.iter().any(|c| c.member.kind == MemberKind::Agent);
@@ -567,8 +567,8 @@ impl ThreadView {
 
     /// New, about to start a chat or a coding thread, with no provider added: there is no agent to start it on.
     /// New with no thread yet starts on a provider the person added: after one is added or removed, it reads that again
-    /// (its box named "Connect a provider" until a relaunch, walk r3). A start on a provider still added is kept.
-    /// The setup guide's chat once the guide is let go is a real chat (owner, Nov 28): it starts its next turn the same way.
+    /// (its box named "Connect a provider" until a relaunch). A start on a provider still added is kept.
+    /// The setup guide's chat once the guide is let go is a real chat: it starts its next turn the same way.
     pub(crate) fn reread_start_model(&mut self, cx: &mut Context<Self>) {
         let new_open = self.model.kind == super::data::Kind::NewThread && self.real_thread().is_none();
         if !new_open && !self.retired_guide {
@@ -609,7 +609,7 @@ impl ThreadView {
             && !self.pending.iter().any(|c| c.member.kind == MemberKind::Agent)
     }
 
-    /// Walk r2 K4: a thread made by New gets its folder with its first turn (the default one). With a folder it is the
+    /// A thread made by New gets its folder with its first turn (the default one). With a folder it is the
     /// coding thread a reopened view reads (`ThreadView::new`), so the box names its model from that turn on, not only
     /// after a relaunch.
     pub(super) fn adopt_folder(&mut self, cx: &mut Context<Self>) {
@@ -657,7 +657,7 @@ impl ThreadView {
         // 312: nothing on this computer can answer (onboarding's Skip lands here). The draft stays
         // and the send names the way on, never a stored message behind a turn that cannot start.
         // 1031: a thread of people only needs no program; a line that names someone may call an agent in, so it asks.
-        // Walk r2 K10: New with no provider added has no agent, and a program that happens to be on this computer never
+        // New with no provider added has no agent, and a program that happens to be on this computer never
         // stands in for one.
         if self.no_provider_added() || crate::pages::settings::clis::any_ready(cx) == Some(false) && !(self.people_only(&api) && !has_mention(&text)) {
             self.composer.update(cx, |c, cx| c.set_text(&text, cx));
@@ -674,7 +674,7 @@ impl ThreadView {
         let existing = self.real_thread();
         let Some(id) = existing.or_else(|| self.create_thread(&api, &text, cx)) else { return };
         if existing.is_some() && self.name_after.is_none() {
-            // A channel keeps the name it was given (walk r5): only a chat or a coding thread names itself again.
+            // A channel keeps the name it was given: only a chat or a coding thread names itself again.
             let title = api.store.lock().ok().and_then(|s| s.thread(id).ok().flatten()).filter(|t| t.kind != "project").map(|t| t.title);
             // Named from the real ask now, on the cheap namer, not when its turn ends; the run can take
             // minutes and the thread read "hi" all the while.
@@ -694,7 +694,7 @@ impl ThreadView {
             self.run_handoff(api, id, text, cx);
             return;
         }
-        // A thread pinned to another computer runs every turn there through `run_agent`'s route (walk r6),
+        // A thread pinned to another computer runs every turn there through `run_agent`'s route,
         // never the chat's local run here.
         let here = matches!(api.run_route(id), nova_data::seq_shell::peers::devices::RunRoute::Local);
         let group = if here { self.group_turn(&api, id, &text, &[], quote.as_ref().and_then(|q| q.id)) } else { None };
@@ -716,7 +716,7 @@ impl ThreadView {
         b.live = true;
         self.live = Some(b);
         self.sent_arrival(sent, cx.reduce_motion());
-        // A model answers: when the app's tools program is missing, the turn says so once (B6, owner Nov 5 2026). The
+        // A model answers: when the app's tools program is missing, the turn says so once (B6). The
         // line is about this computer's app, so only a turn that runs here says it (a turn sent to Studio did).
         let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
         if let Some(line) = super::real::tools_missing_on(&api).filter(|l| calls && !self.model.items.contains(&Item::System(l.clone()))) {
@@ -767,7 +767,7 @@ impl ThreadView {
         self.hold_or_run(card, api, id, g, prompt, text, cx)
     }
 
-    /// Owner call, Nov 26: the model ask belongs to channels and group chats; a coding thread and a Pilot chat never
+    /// The model ask belongs to channels and group chats; a coding thread and a Pilot chat never
     /// show it.
     fn asks_model(&self) -> bool {
         !self.coding && !self.pilot_dm()
@@ -1009,7 +1009,7 @@ impl ThreadView {
         let (Some(api), Some(id)) = (Self::api(cx), self.real_thread()) else { return };
         let agents = self.model.members.as_ref().map(|m| m.agents.clone()).unwrap_or_default();
         let Some(first) = agents.first().cloned() else {
-            // Max, Nov 22 walk: /model in a thread with no agent picks one, and it joins on that model.
+            // /model in a thread with no agent picks one, and it joins on that model.
             return self.bring_agent(arg, cx);
         };
         match agents.iter().find_map(|a| named_model(&a.agent, arg).map(|m| (a, m))) {
@@ -1042,7 +1042,7 @@ impl ThreadView {
 
     /// Thread `id`'s chat, when it has one (a thread from before chats is a direct thread with its own agent), with the
     /// agents `text` calls on (`to`: the ones the person picked). A Pilot or agent the text @mentions that is not in
-    /// the chat yet joins it first (owner, Nov 5 2026: "@wren" brings Wren in), and the header shows it.
+    /// the chat yet joins it first ("@wren" brings Wren in), and the header shows it.
     fn group_turn(&mut self, api: &Api, id: i64, text: &str, to: &[String], replying_to: Option<i64>) -> Option<GroupTurn> {
         let g = super::real::group_for_thread(api, id)?;
         let people = || g.members.iter().filter(|m| m.kind == MemberKind::Person);
@@ -1281,7 +1281,7 @@ impl ThreadView {
             if let Err(e) = api.run_agent(id, prompt, agent.clone(), mode, model.clone(), effort.clone(), project.clone(), None, None, teammate.clone(), emit).await {
                 let _ = tx.try_send(Msg::Failed(e));
             }
-            // Gap 5 (review 6): this chat sends its queue when the turn ends (`end_turn`), a failed one's too; if it is
+            // Gap 5: this chat sends its queue when the turn ends (`end_turn`), a failed one's too; if it is
             // closed first, the back end sends it once the turn has ended, so a queued message never waits for its
             // window.
             let _ = api.queue_send_unattended(id, agent, mode, model, effort, project, teammate, move || open.strong_count() > 0).await;
@@ -1413,7 +1413,7 @@ impl ThreadView {
     }
 
     fn on_turn(&mut self, msg: Msg, cx: &mut Context<Self>) {
-        // Review 8: the turn went on with another agent; the chat box says which (the core's own line).
+        // The turn went on with another agent; the chat box says which (the core's own line).
         if let Msg::Ev(v) = &msg {
             if v["type"] == "failover" {
                 self.failover_note = Some(super::failover_line(v));
@@ -1474,7 +1474,7 @@ impl ThreadView {
             if let (Some(mode), Some(c)) = (mode, self.model.pilot.as_mut()) {
                 c.1 = mode;
             }
-            // Max, Nov 27 12:55 walk (07.png, 16.png): it repeated the step the Worked row holds, raw command and all.
+            // The label once repeated the step the Worked row holds, raw command and all.
             let label: SharedString = match msg {
                 _ if room => working(mark),
                 Msg::Ev(v) if v["type"] == "step" => "Working".into(),
@@ -1500,7 +1500,7 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// T10 (Max, Nov 27 17:54, 03 and 04: "Hi! You're in the Personal workspace, in the Shipper c"): the run settled
+    /// T10 (a reply stopped at "Hi! You're in the Personal workspace, in the Shipper c"): the run settled
     /// while its paced text was still coming out, and ending the turn there dropped the rest. The rest shows at once.
     pub(crate) fn settle_stream(&mut self, cx: &mut Context<Self>) {
         let Some(flow) = self.paced.take() else { return };
@@ -2017,7 +2017,7 @@ impl ThreadView {
     }
 
     /// Back-end events for this thread: its goal or queue changed, or its run settled.
-    /// F7 (Max's walk, Nov 27 17:39, 22.png: no thinking inside the sub-thread): a run this view did not start (a
+    /// F7 (no thinking showed inside the sub-thread): a run this view did not start (a
     /// sub-thread's agent, `seq-shell` live) streams on the bus. The view draws it on the live track its own turns use,
     /// and the stored thread once it ends. Events that show nothing start nothing.
     fn follow(&mut self, v: &Value, cx: &mut Context<Self>) {
@@ -2140,7 +2140,7 @@ fn missing_model(api: &Api, g: &GroupTurn, text: &str, data: &std::path::Path) -
         if s.member_model(&g.chat, member).is_some() {
             continue;
         }
-        // 363 (owner, Nov 8): a real provider called with no model gets the card (which model and
+        // 363: a real provider called with no model gets the card (which model and
         // effort, then Start) — never a silent default. A model the message names, or one Settings
         // defaults, still applies without asking.
         match pick_model(named_model(agent, text), &app, &settings, agent) {
@@ -2163,7 +2163,7 @@ fn missing_model(api: &Api, g: &GroupTurn, text: &str, data: &std::path::Path) -
             let _ = s.set_member_model(&g.chat, member, &m);
             continue;
         }
-        // Max, walk 1739 K6: "a Pilot already knows what it runs on": no card, its agent's default (the first listed).
+        // A Pilot already knows what it runs on: no card, its agent's default (the first listed).
         match pilot_card(member, name, agent, None, None) {
             PilotAsk::Card(c) => {
                 let (Some(model), effort) = (c.models.get(c.model), c.efforts.get(c.effort)) else { return Some(c) };
@@ -2298,9 +2298,9 @@ mod tests {
         });
     }
 
-    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a
+    /// Rewritten (there is no plan mode, so a Plan control had no reason to be there): a
     /// coding thread's box has no Plan control, on or off, and its words reach the tail. Was
-    /// a_coding_threads_plan_switch_keeps_plan_on_that_thread (walk r6 RT, gap 5). Control: the box and its tail are drawn.
+    /// a_coding_threads_plan_switch_keeps_plan_on_that_thread (gap 5). Control: the box and its tail are drawn.
     #[gpui::test]
     fn a_coding_threads_box_has_no_plan_control(cx: &mut TestAppContext) {
         init(cx);
@@ -2540,7 +2540,7 @@ mod tests {
         assert!(again.items.len() >= 2);
     }
 
-    /// Reply (owner, 23:30Z: reply in the chat box): a post's Reply quotes it above the composer; the send runs the turn,
+    /// Reply (reply in the chat box): a post's Reply quotes it above the composer; the send runs the turn,
     /// the line draws with the quoted line over it, and the store keeps the reference, so a reopened thread reads the
     /// same quote.
     #[gpui::test]
@@ -2594,7 +2594,7 @@ mod tests {
         assert!(cx.debug_bounds(sel(format!("quote-{at}"))).is_some(), "the reply draws its quoted line");
     }
 
-    /// Reactions on the person's data (owner, Nov 5 2026): a click stores a `reaction` event on the message, a reopened
+    /// Reactions on the person's data: a click stores a `reaction` event on the message, a reopened
     /// thread draws it as the person's own pill, a second click takes it back, and the thread never counts as unread.
     #[gpui::test]
     fn a_reaction_is_stored_on_the_message_and_reads_back_as_the_persons_own(cx: &mut TestAppContext) {
@@ -2622,8 +2622,8 @@ mod tests {
         assert!(mine(&again.items).is_empty(), "a second click took it back");
     }
 
-    /// Max's walk, Nov 27 17:39 (17.png): "Not verified. The Pilot edited files 1 times and never ran the project's tests
-    /// or build." "I don't ever want to see something like that again." A turn that edits without a check (the fake CLI's
+    /// A "Not verified. The Pilot edited files 1 times and never ran the project's tests
+    /// or build." row is never shown. A turn that edits without a check (the fake CLI's
     /// TOOL line; the gate still sends it back once) ends with no verdict row, live or when the thread opens again.
     #[gpui::test]
     fn a_turn_that_edits_without_a_check_shows_no_verdict_row(cx: &mut TestAppContext) {
@@ -2666,7 +2666,7 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -2714,7 +2714,7 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -2764,7 +2764,7 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -2795,7 +2795,7 @@ mod tests {
         assert_eq!(shown, stored);
     }
 
-    /// Walk 1255: the page decides a channel call from the message being sent, never from the thread's last stored
+    /// The page decides a channel call from the message being sent, never from the thread's last stored
     /// reply. Plain channel talk runs nobody; this message's own quote, mention or owned reply thread calls Lead.
     #[gpui::test]
     fn a_channel_send_calls_only_who_that_message_calls(cx: &mut TestAppContext) {
@@ -2883,15 +2883,15 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", by())).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:bo", "Bo", "tm:bo", by())).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:bo", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
         let composer = view.read_with(cx, |v, _| v.composer.clone());
-        // Models answer only when called on (owner, Nov 5 2026): the message names both Pilots.
+        // Models answer only when called on: the message names both Pilots.
         composer.update(cx, |c, cx| {
             c.set_text("@Ada @Bo Plan the launch", cx);
             c.send(cx);
@@ -2924,9 +2924,9 @@ mod tests {
         assert_eq!(said(&again.items), replies);
     }
 
-    /// The Slack model (owner, Nov 5 2026): a new thread has no model; its first message makes the thread and its chat
+    /// The Slack model: a new thread has no model; its first message makes the thread and its chat
     /// and is posted for everyone to read, and nothing runs. While a second person is in the room, a Pilot answers
-    /// only when it is called on — alone with the Pilots every line is for them (owner, Nov 7 2026).
+    /// only when it is called on — alone with the Pilots every line is for them.
     #[gpui::test]
     fn a_message_is_posted_and_only_a_called_on_pilot_answers(cx: &mut TestAppContext) {
         use nova_data::sequence_core::teammates::Teammate;
@@ -2937,7 +2937,7 @@ mod tests {
         let t: Teammate = serde_json::from_value(serde_json::json!({ "id": "ada", "name": "Ada", "agent": "claude" })).unwrap();
         api.store.lock().unwrap().put_teammate(&t).unwrap();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
-        // Max, Nov 22 walk: New starts an agent thread on a model; the Slack model is a channel's, people only.
+        // New starts an agent thread on a model; the Slack model is a channel's, people only.
         view.read_with(cx, |v, cx| assert!(!v.composer.read(cx).config.model.is_empty(), "New starts on a model"));
         view.update(cx, |v, cx| v.set_new_kind(super::super::add::NewKind::Channel, cx));
         view.read_with(cx, |v, cx| {
@@ -2967,7 +2967,7 @@ mod tests {
         assert_eq!(api.chat_members(chat.clone()).unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["me"]);
         // Ada joins: one quiet line, and still no run while a second person is in the room.
         super::join(&api.store.lock().unwrap(), &chat, id, &ChatMember::agent("mate:ada", "Ada", "claude", AgentOrigin::AddedBy { by: "me".into() }));
-        // Owner call, Nov 26: a first call asks the model card; Ada was asked here before, the choice remembered.
+        // A first call asks the model card; Ada was asked here before, the choice remembered.
         api.store.lock().unwrap().set_member_model(&chat, "mate:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         api.store.lock().unwrap().add_chat_member(&chat, &ChatMember::person("kim", "Kim")).unwrap();
         send("Ada can read along now", cx);
@@ -2986,14 +2986,14 @@ mod tests {
                 Item::Message { who: data::Who::Pilot(_), brain, .. } => brain.clone(),
                 _ => None,
             });
-            // Contract change (T51, owner Nov 6: "from your brain card every single time"): the thread's own lines are the
+            // Contract change (T51: the brain card showed every time): the thread's own lines are the
             // transcript, not memory; a turn that read no note shows no card.
             assert!(brain.is_none(), "no memory read, no card: {:?}", v.model.items);
             assert!(!v.model.items.iter().any(|i| matches!(i, Item::Message { brain: Some(_), .. })), "no card anywhere");
         });
-        // Contract change (T59, owner Nov 6: "it shouldn't auto always make a plan"): a plain mention makes no plan.
+        // Contract change (T59: a turn should not always make a plan): a plain mention makes no plan.
         assert!(api.goal_get(id).unwrap().is_none(), "a plain mention makes no plan");
-        // Nov 7 2026 (owner: "@all calls all the agents"): the page resolves channel calls the way
+        // "@all" calls all the agents: the page resolves channel calls the way
         // `chat_turn_with` does — "@all" runs every Pilot instead of posting for nobody.
         post("@all one more pass?", cx);
         view.read_with(cx, |v, cx| assert!(v.composer.read(cx).running(), "@all runs the Pilots: {:?}", v.model.items));
@@ -3004,14 +3004,14 @@ mod tests {
             "Ada answered the mention and the channel call"
         );
         let again = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
-        // No joined row between posts (owner, Nov 5 2026): Ada's first post says she joined, once.
+        // No joined row between posts: Ada's first post says she joined, once.
         let joined: Vec<bool> = again.items.iter().filter_map(|i| match i {
             Item::Message { who: data::Who::Pilot(_), joined, .. } => Some(*joined),
             _ => None,
         }).collect();
         assert_eq!(joined, [true, false], "Ada's first post carries her join, once: {:?}", again.items);
         assert!(matches!(again.items[1], Item::Message { who: data::Who::Person { .. }, .. }), "the next row is the person's: {:?}", again.items);
-        // Owner call, Nov 26: the channel remembers Ada's model now, so the data can carry it; what the composer
+        // The channel remembers Ada's model now, so the data can carry it; what the composer
         // draws is the contract, and a channel's box draws no model.
         let (_reloaded, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
         vcx.run_until_parked();
@@ -3019,7 +3019,7 @@ mod tests {
         assert_eq!(words, (false, false), "a channel's composer draws no model");
     }
 
-    /// The owner's walkthrough (Nov 5 2026, image-7): in a channel with only him, "@" offers every Pilot and every
+    /// In a channel with only the person, "@" offers every Pilot and every
     /// agent (Pilots by their marks, agents by their logos); "@wreb" names no one and nothing runs; picking Wren puts a
     /// real mention in, and sending it brings her into the thread (the header shows her) and she answers through her
     /// own provider (Codex, on her profile's model) in the channel; her name reads back as one mention in her colour.
@@ -3067,7 +3067,7 @@ mod tests {
         });
         let chat = nova_data::sequence_core::groupchat::chat_id_of(id);
         assert_eq!(api.chat_members(chat.clone()).unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["me"]);
-        // Owner call, Nov 26: a first call asks the model card; Wren was asked here before, the choice remembered.
+        // A first call asks the model card; Wren was asked here before, the choice remembered.
         api.store.lock().unwrap().set_member_model(&chat, "mate:wren", &MemberModel { model: "gpt-6-luna".into(), effort: Some("high".into()) }).unwrap();
         // Picking Wren from the "@" list puts her name in.
         composer.update(cx, |c, cx| c.set_text("@wr", cx));
@@ -3124,7 +3124,7 @@ mod tests {
             c.send(cx);
         });
         cx.run_until_parked();
-        // Owner call, Nov 26: the first call asks which model she starts with; Start answers it.
+        // The first call asks which model she starts with; Start answers it.
         if let Some(ix) = view.read_with(cx, |v, _| v.model.items.iter().position(|i| matches!(i, Item::ModelPick(_)))) {
             view.update(cx, |v, cx| v.start_card(ix, cx));
         }
@@ -3194,7 +3194,7 @@ mod tests {
         assert!(toasts(vcx).iter().any(|t| t.as_ref() == super::super::NO_PROVIDER), "a thread with a Pilot still names it");
     }
 
-    /// Walk r2 K10: a program is on this computer and signed in, but no provider was added. A message sent from New
+    /// A program is on this computer and signed in, but no provider was added. A message sent from New
     /// starts nothing on it: no thread is made, the words stay in the box and the toast names the way on.
     #[gpui::test]
     fn a_send_with_no_provider_added_starts_nothing(cx: &mut TestAppContext) {
@@ -3226,7 +3226,7 @@ mod tests {
         assert_eq!(tail, nova_kit::controls::composer::Tail::Model { name: super::super::CONNECT_PROVIDER.into(), level: None }, "the box says the way on");
     }
 
-    /// Walk r3: with New open and nothing added, adding a provider names a model in its box at once; it said "Connect a
+    /// With New open and nothing added, adding a provider names a model in its box at once; it said "Connect a
     /// provider" until a relaunch. Removing it again brings the way on back.
     #[gpui::test]
     fn adding_a_provider_with_new_open_names_a_model_without_a_relaunch(cx: &mut TestAppContext) {
@@ -3258,7 +3258,7 @@ mod tests {
         assert_eq!(tail(vcx), connect, "removed again, the way on is back");
     }
 
-    /// Walk r2 K4: a thread made by New showed no model words until a relaunch. Its first turn gives it the default
+    /// A thread made by New showed no model words until a relaunch. Its first turn gives it the default
     /// folder, which a reopened thread reads as a coding thread with its model in the box; the live view says the same.
     #[gpui::test]
     fn a_thread_made_by_new_shows_its_model_from_the_first_send(cx: &mut TestAppContext) {
@@ -3334,7 +3334,7 @@ mod tests {
             s.put_teammate(&t).unwrap();
             s.add_thread_person(id, "me", "Jordan Lee").unwrap();
             s.add_thread_teammate(id, "ada", "me").unwrap();
-            // Owner call, Nov 26: a first call asks the model card; Ada was asked here before, the choice remembered.
+            // A first call asks the model card; Ada was asked here before, the choice remembered.
             let chat = s.ensure_thread_chat(id).unwrap();
             s.set_member_model(&chat, "mate:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         }
@@ -3381,8 +3381,8 @@ mod tests {
         (api, id)
     }
 
-    /// Contract change (T59 and T60, owner Nov 6, revised by 363, owner Nov 8: "calling @codex or
-    /// @claude opens an approval-style card to choose model and effort"): a plain call on an agent
+    /// Contract change (T59 and T60, revised by 363: calling @codex or
+    /// @claude opens an approval-style card to choose model and effort): a plain call on an agent
     /// with no model posts the card and holds the turn; the card's Start keeps the pick (its own
     /// first row is the provider's default) and the held turn runs once: one reply, no plan.
     /// Asking for a plan makes the plan.
@@ -3413,7 +3413,7 @@ mod tests {
         assert_eq!(said, [Some("me".to_string()), Some("claude".into())], "one agent reply");
         assert!(api.goal_get(id).unwrap().is_none(), "no plan card for a plain mention");
         view.read_with(cx, |v, _| {
-            // Ticket 363 (owner, Nov 8): the reply header names the agent only; the model it ran on
+            // Ticket 363: the reply header names the agent only; the model it ran on
             // lives on the member's header chip (picked.label) and in the model menu.
             let ix = v.model.items.iter().rposition(|i| matches!(i, Item::Message { who: data::Who::Pilot(_), .. })).expect("the reply");
             let Item::Message { who, .. } = &v.model.items[ix] else { unreachable!() };
@@ -3427,7 +3427,7 @@ mod tests {
         assert_eq!((g.title.as_str(), g.steps.len()), ("Plan the launch", 1));
     }
 
-    /// Max, Nov 26 2026 (the card lingered after Start): the click removes the card and takes the held turn at once;
+    /// The card lingered after Start, so the click removes the card and takes the held turn at once;
     /// the pick is written and the turn started after, off the UI thread. A pick that names no model starts nothing
     /// and keeps both the card and the turn it holds (the control).
     #[gpui::test]
@@ -3489,7 +3489,7 @@ mod tests {
         (api, id, mate.id)
     }
 
-    /// Max, Nov 27 walk: a Pilot whose profile already has a model starts on it when mentioned in a channel; the
+    /// A Pilot whose profile already has a model starts on it when mentioned in a channel; the
     /// model-ask card is only for a bare provider or a Pilot with no model chosen.
     #[gpui::test]
     fn a_pilot_with_a_model_starts_without_the_model_card(cx: &mut TestAppContext) {
@@ -3513,8 +3513,8 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.model.items.iter().any(|i| matches!(i, Item::Message { who: data::Who::Pilot(_), .. } | Item::PilotLine { .. }))), "the turn ran at once");
     }
 
-    /// Contract change, Max (walk 1739 K6, 18.png): "a Pilot already knows what it runs on. I don't want to see a
-    /// model picker when you summon a Pilot." A Pilot with no model of its own starts at once on its agent's default,
+    /// Contract change: a Pilot already knows what it runs on, so summoning one shows no
+    /// model picker. A Pilot with no model of its own starts at once on its agent's default,
     /// the first model its provider lists, and keeps it for this channel. Replaces the Nov 26 ask-once test.
     #[gpui::test]
     fn a_pilot_with_no_model_starts_on_its_agents_default_without_a_card(cx: &mut TestAppContext) {
@@ -3537,9 +3537,9 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.model.items.iter().any(|i| matches!(i, Item::Message { who: data::Who::Pilot(_), .. } | Item::PilotLine { .. }))), "the turn ran at once");
     }
 
-    /// Max, Nov 26 walk (05.png): Start by hand. A real press on the card's Start takes the card off inside that press,
-    /// before the pick is kept or the agent has answered, and the held turn then runs to its answer. Rewritten for
-    /// walk 1739 K6: a Pilot no longer asks, so the card is a plain agent's.
+    /// Start by hand. A real press on the card's Start takes the card off inside that press,
+    /// before the pick is kept or the agent has answered, and the held turn then runs to its answer. Rewritten when
+    /// a Pilot stopped asking, so the card is a plain agent's.
     #[gpui::test]
     fn a_press_on_start_takes_the_card_off_at_once_and_the_turn_runs(cx: &mut TestAppContext) {
         let (api, id) = plain_agent_thread("chat-start-press", cx);
@@ -3572,7 +3572,7 @@ mod tests {
         assert!(view.read_with(cx, |v, _| !carded(v)), "and the card stays gone");
     }
 
-    /// Contract change, Max Nov 27 walk: a Pilot's own model is never asked again, so the card opens on the
+    /// Contract change: a Pilot's own model is never asked again, so the card opens on the
     /// provider's first model and only when a Pilot with no model has a choice. One model starts it at once.
     #[test]
     fn the_pilot_card_opens_on_the_providers_first_model() {
@@ -3589,7 +3589,7 @@ mod tests {
     }
 
     /// Switching models on the ask card keeps the chosen effort id when the new model supports it, and the card lists
-    /// the provider's models in registry order. Rewritten for walk 1739 K6: a Pilot no longer asks, so the card is a
+    /// the provider's models in registry order. Rewritten when a Pilot stopped asking, so the card is a
     /// plain agent's.
     #[gpui::test]
     fn switching_model_on_card_preserves_effort_and_keeps_registry_order(cx: &mut TestAppContext) {
@@ -3643,7 +3643,7 @@ mod tests {
     }
 
     /// Esc cancels the held model-ask card without saving or running; Enter starts with the preselected model.
-    /// Rewritten for walk 1739 K6: a Pilot no longer asks, so the card is a plain agent's.
+    /// Rewritten when a Pilot stopped asking, so the card is a plain agent's.
     #[gpui::test]
     fn channel_model_card_escape_cancels_and_enter_starts(cx: &mut TestAppContext) {
         let (api, id) = plain_agent_thread("chat-card-keys", cx);
@@ -3730,7 +3730,7 @@ mod tests {
         assert_eq!((m.model.as_str(), m.effort.as_deref()), ("sonnet", Some("high")));
     }
 
-    /// Review 12 §4 (replaces Nov 23's "in its chat box"): no box holds a model; a chat thread has no line under its
+    /// Replaces the earlier "in its chat box": no box holds a model; a chat thread has no line under its
     /// box, so its model is not drawn there either.
     #[gpui::test]
     fn a_chat_threads_box_holds_no_model(cx: &mut TestAppContext) {
@@ -3749,7 +3749,7 @@ mod tests {
         assert!(cx.debug_bounds("origin-line").is_none(), "no line under a chat thread's box");
     }
 
-    /// Contract change (Max's review 15, Nov 24 2026; was T58's 24 px "joined the thread" meta row): a join draws no line
+    /// Contract change (was T58's 24 px "joined the thread" meta row): a join draws no line
     /// of its own, since the name row already says who speaks; the joining speaker's group keeps the gap between groups.
     #[gpui::test]
     fn a_join_draws_no_line_of_its_own_and_groups_keep_their_gap(cx: &mut TestAppContext) {
@@ -3807,13 +3807,13 @@ mod tests {
             v.stop_goal(cx);
         });
         assert_eq!(api.queue_list(id).unwrap().len(), 1);
-        // Contract change (Nov 19 review 5): the message still waiting used to vanish with the goal's bar, though the
+        // Contract change: the message still waiting used to vanish with the goal's bar, though the
         // store kept it and would send it. Now the bar goes and the queue stays in sight by itself.
         view.read_with(cx, |v, _| {
             let g = v.model.goal.as_ref().expect("the message that still waits keeps the tray");
             assert!(g.bare(), "a stopped goal leaves the tray: no title and no steps, {g:?}");
             assert_eq!(g.queue, vec![SharedString::from("Ask for final copy")]);
-            // SURFACES (Max, Nov 23 night): a coding thread draws it as a ghost, not a tray of its own.
+            // SURFACES: a coding thread draws it as a ghost, not a tray of its own.
             assert!(v.bare_tray(g) && v.ghosts() && v.shown_goal().is_none(), "drawn as a ghost alone");
         });
         view.update(cx, |v, cx| v.remove_queued(0, cx));
@@ -3825,7 +3825,7 @@ mod tests {
         crate::real::sidebar(api).direct.into_iter().find(|d| d.key.as_ref() == id).map(|d| (d.status.to_string(), d.working))
     }
 
-    /// B6 (owner's walkthrough, Nov 5 2026: "it just keeps saying idle"): a Pilot answering in a channel reads Working
+    /// B6 (it kept saying Idle): a Pilot answering in a channel reads Working
     /// in the sidebar for as long as its run goes, and Idle once the turn is over. Red before: a channel turn runs no
     /// thread of the Pilot's own, so the status never left Idle.
     #[gpui::test]
@@ -3840,7 +3840,7 @@ mod tests {
             let s = api.store.lock().unwrap();
             s.put_teammate(&wren).unwrap();
             let id = s.create_thread("hi", "claude", None).unwrap();
-            s.add_thread_person(id, "me", "Max").unwrap();
+            s.add_thread_person(id, "me", "Ana Ruiz").unwrap();
             s.add_thread_teammate(id, "wren", "me").unwrap();
             id
         };
@@ -3856,7 +3856,7 @@ mod tests {
         assert_eq!(sidebar_row(&api, "wren"), Some(("Idle".into(), false)), "Idle once the turn is over");
     }
 
-    /// Walk r2 item 2, the real app's path: a thread made by New runs its agent as a group-chat member, and a signed-out
+    /// A lost sign-in on the real app's path: a thread made by New runs its agent as a group-chat member, and a signed-out
     /// Codex there handed the card the provider's raw 401 (a URL, header names, a request id) as its first line. The
     /// member's error is worded as every other turn's is, so the card can say the plain sentence and offer Sign in.
     #[gpui::test]
@@ -3873,7 +3873,7 @@ mod tests {
             let s = api.store.lock().unwrap();
             s.put_teammate(&wren).unwrap();
             let id = s.create_thread("hi", "codex", None).unwrap();
-            s.add_thread_person(id, "me", "Max").unwrap();
+            s.add_thread_person(id, "me", "Ana Ruiz").unwrap();
             s.add_thread_teammate(id, "wren", "me").unwrap();
             id
         };
@@ -3913,8 +3913,8 @@ mod tests {
         assert_eq!(sidebar_row(&api, "wren"), Some(("Idle".into(), false)));
     }
 
-    /// B6's "can't set up this session" (owner's DM, Nov 5 2026: "I don't see the Sequence workspace tools in this
-    /// session's tool list"): his build had no seqd.exe beside the app, so no agent got Sequence's tools. A turn says so
+    /// B6 (a session's tool list lacked the Sequence workspace tools): a build with no seqd.exe beside the app gave no
+    /// agent Sequence's tools. A turn says so
     /// in one plain line, once; with the program there, nothing is said.
     #[gpui::test]
     fn a_turn_says_in_one_line_when_sequences_tools_program_is_missing(cx: &mut TestAppContext) {
@@ -4064,7 +4064,7 @@ mod tests {
         assert_eq!(composer.read_with(cx, |c, cx| c.text(cx)), long, "the words stay");
     }
 
-    /// Gap 5 (review 6, Nov 20 2026): a message queued in a chat that is then closed is still sent. The back end takes
+    /// Gap 5: a message queued in a chat that is then closed is still sent. The back end takes
     /// the queue once the running turn ends and the thread is idle; the answer is stored for when the chat opens again.
     #[gpui::test]
     fn a_queued_message_is_sent_after_its_chat_is_closed(cx: &mut TestAppContext) {
@@ -4131,7 +4131,7 @@ mod tests {
         assert!(wait_sent(cx, &api, id, "then the docs"), "the queued message was dropped: queue {:?}, last reply {:?}", api.queue_list(id).map(|q| q.len()), api.store.lock().unwrap().last_reply(id));
     }
 
-    /// Review 8 (Nov 20 2026, "a notice in the chat box"): when a turn fails over, the core's line shows over the chat
+    /// A notice in the chat box: when a turn fails over, the core's line shows over the chat
     /// box; its X puts it away, another failover brings it back, and the next turn takes it down. Without a note the
     /// line is made from the two agents.
     #[gpui::test]
@@ -4302,7 +4302,7 @@ mod tests {
         assert!(stored_answer(cx, id, "use the v2 API instead"), "{:?}", stored(cx, id));
     }
 
-    /// Review 13 §1: Steer shows on the queued ghost at rest and one click, with no hover first, sends it into the
+    /// Steer shows on the queued ghost at rest and one click, with no hover first, sends it into the
     /// running turn.
     #[gpui::test]
     fn one_click_on_the_ghosts_steer_at_rest_steers(cx: &mut TestAppContext) {
@@ -4318,7 +4318,7 @@ mod tests {
         view.read_with(cx, |v, _| assert_eq!(mine(v)[1], "then the docs", "the steered message went: {:?}", texts(v)));
     }
 
-    /// Nov 19 review 5: a message sent while a turn runs waited in the store with nothing on screen unless the thread
+    /// A message sent while a turn runs waited in the store with nothing on screen unless the thread
     /// had a goal (the queue drew only inside the goal's tray). It shows over the chat box by itself, with its one
     /// pill, and no goal bar is invented for it.
     #[gpui::test]
@@ -4327,13 +4327,13 @@ mod tests {
         view.read_with(cx, |v, _| {
             let g = v.model.goal.as_ref().expect("the message that waits is kept");
             assert!(g.bare() && g.queue == vec![SharedString::from("then the docs")], "the queue alone: {g:?}");
-            // SURFACES (Max, Nov 23 night): a coding thread draws it as a ghost, so there is no tray for it.
+            // SURFACES: a coding thread draws it as a ghost, so there is no tray for it.
             assert!(v.shown_goal().is_none(), "no tray: the ghost shows it");
         });
         for _ in 0..3 {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
-        // Contract change (Max, Nov 23 night, T3 Code): the message that waits is a ghost bubble at the thread's foot,
+        // Contract change (as T3 Code draws it): the message that waits is a ghost bubble at the thread's foot,
         // over the chat box, with its Steer now; the Queued chip is gone.
         let ghost = cx.debug_bounds("ghost-0").expect("the queued message is on screen as a ghost");
         let boxed = cx.debug_bounds("composer-column").expect("the chat box's column");

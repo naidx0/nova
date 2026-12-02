@@ -78,7 +78,7 @@ fn nothing_stands_under_the_box_on_any_surface(cx: &mut TestAppContext) {
     // New keeps its place picks, under the box.
     let cx = open(cx, Route::NewThread);
     let boxed = at(cx, "composer-new-box".into());
-    // Contract change (owner's third walk, Nov 28): the computer and project picks sit under the box (were on the hero
+    // Contract change: the computer and project picks sit under the box (were on the hero
     // row over it).
     let picks = at(cx, "start-line".into());
     assert!(picks.top() >= boxed.bottom(), "New's picks sit under the box: {picks:?} under {boxed:?}");
@@ -537,11 +537,10 @@ fn the_header_doors_to_details_and_the_work_panel_look_different(cx: &mut TestAp
     assert!(seen(cx, "hdr-pane".into()).is_some() && seen(cx, "hdr-panels".into()).is_some(), "both doors show with the pane shut");
 }
 
-/// The owner ("I said I want to migrate to the Reason Machines one where it's double lined... for
-/// every type of messaging format... except for pilots and DMs"; on the Pilot box: "the circle should get bigger"):
-/// each conversation kind maps to its box. A coding thread and a channel stand as the two layers at rest; a Pilot's DM,
-/// a person's DM and a group chat keep the one row. Every box's send is the one bigger circle. The surfaces come from
-/// the sample sidebar, the coding thread from its scene.
+/// Every kind of conversation moves to Reason Machines' double-lined box except Pilots and DMs, and the Pilot box's
+/// circle is bigger: each conversation kind maps to its box. A coding thread and a channel stand as the two layers at
+/// rest; a Pilot's DM, a person's DM and a group chat keep the one row. Every box's send is the one bigger circle. The
+/// surfaces come from the sample sidebar, the coding thread from its scene.
 #[gpui::test]
 fn each_conversation_kind_maps_to_its_box(cx: &mut TestAppContext) {
     use nova_kit::controls::composer::{ONE_LINE_H, PILL_H, SEND_D};

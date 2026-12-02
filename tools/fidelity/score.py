@@ -5,7 +5,7 @@ Usage: python score.py <candidate_dir> [--out DIR] [--scenes 102,102-dark] [--sl
 
 A candidate dir holds <scene>.png files named by the ids in scenes.json (102.png, 102-win-dark.png),
 either full frames like the references or window-interior renders (the app fills the OS window and draws
-no fake frame, owner Nov 5 2026). Only the window interior is scored; the OS-drawn parts in `mask`
+no fake frame). Only the window interior is scored; the OS-drawn parts in `mask`
 (corners, traffic lights, window buttons) never count. Coordinates in the output are interior px.
 Writes <out>/scores.jsonl (one line per scene), <out>/run.json and <out>/heatmaps/<scene>.png for
 every scene with any differing pixel (an identical render has none).

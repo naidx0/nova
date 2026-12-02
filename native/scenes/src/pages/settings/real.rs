@@ -208,7 +208,7 @@ pub async fn import_found(api: std::sync::Arc<Api>, progress: impl Fn(String) + 
     Ok((tools, skills, failed))
 }
 
-/// Import everything's other half (836, owner: "import all session history"): each agent's past sessions under
+/// Import everything's other half (836, import all session history): each agent's past sessions under
 /// `home` (or the folder its environment variable names) into the store, each a read-only thread with its own date,
 /// never twice. Thousands of transcripts may be read, so each agent's run is off the async threads. Returns what came
 /// in and what could not be read; only the store failing is an error.
@@ -299,12 +299,12 @@ pub fn import_result(tools: usize, skills: usize, failed: &[String]) -> String {
     format!("{came}{n} could not be read: {names}")
 }
 
-/// The progress line while Import runs (T79, owner: "doesn't tell you what's loading").
+/// The progress line while Import runs (T79: it says what is loading).
 pub fn reading(what: &str, i: usize, n: usize) -> String {
     format!("Reading {what}: {i} of {n}")
 }
 
-/// One place Import reads (T79, owner: "doesn't tell you where it's importing from"): the agent, the file it looks in
+/// One place Import reads (T79: it says where it imports from): the agent, the file it looks in
 /// under `home`, and whether that file is there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportSource {

@@ -202,8 +202,8 @@ fn a_sidebar_rows_hover_draws_no_tooltip_over_the_list(cx: &mut TestAppContext) 
 }
 
 /// Lane C's shots (Nov 28, 102): the last Threads row was cut in half by the "2 working" footer, so the list met it
-/// through a fade, which was then made short and low (owner: "I'd love to hug the bottom left a little
-/// more"). Contract change (owner: "a bunch of random jitter stuff bottom left": the
+/// through a fade, which was then made short and low to hug the bottom left a little
+/// more. Contract change (the bottom left jittered: the
 /// fade let a cut row's top show through): the list ends on a whole row, with no fade, as low as a whole row allows:
 /// what shows of it ends above the footer's top, less than a row over it.
 #[gpui::test]

@@ -15,7 +15,7 @@ use nova_shell::Route;
 use super::{modal, settings};
 
 /// The sheet's title, which a pointer to one of its pages names ("Customise > Skills"). British spelling, as the
-/// owner writes (DECISIONS: "colour").
+/// project writes (DECISIONS: "colour").
 pub const TITLE: &str = "Customise";
 
 /// The sheet's width (Reason's 800): the pages' own insets live inside it.

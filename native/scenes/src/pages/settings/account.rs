@@ -41,7 +41,7 @@ pub fn history_card(cx: &mut App) -> Option<Div> {
     let imported = ui(cx).imported.clone();
     let mut card = open_section("History and import", None, cx);
     if ui(cx).real.is_some() || ui(cx).sessions.is_some() {
-        // Max's rule (walk r6, "minimal friction"): while it looks, it says so; with nothing found, no card at all.
+        // While it looks, it says so; with nothing found, no card at all (minimal friction).
         let Some(found) = session_counts(cx).filter(|f| !f.is_empty()) else {
             return ui(cx).counting.then(|| card.child(row("history-counting", "Looking for past sessions").flush().title_color(t.text3).last(true)));
         };
@@ -76,7 +76,7 @@ pub fn history_card(cx: &mut App) -> Option<Div> {
     Some(card)
 }
 
-/// 602 Profile (#772, 1037; owner: "since we're not really logging into things, it should be more of a profile"): the
+/// 602 Profile (#772, 1037; nobody logs in to anything here, so it is a profile, not an account): the
 /// person's name and picture, nothing else. Providers and keys live on Providers, Export on Privacy, the data folder on
 /// Advanced, Start at login and the default sandbox on General.
 pub fn account(arg: &str, window: &mut Window, cx: &mut App) -> Div {
@@ -85,12 +85,12 @@ pub fn account(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         cx.global_mut::<Gh>().staged = true;
         super::github::set_sample_signed_in(true, cx);
     }
-    // Owner, walk Nov 29 17:13: "Profile doesn't really make sense." As T3 Code's Account page (1713 06): who you are
+    // Profile was hard to make sense of. As T3 Code's Account page: who you are
     // with a large face, then what is linked to you, then the computers on the account, then the team sign-in.
     let me = data::members().into_iter().next().expect("the person is always the first member");
     let email = acct(cx).0.filter(|s| s.signed_in).and_then(|s| s.person).map(|p| p.email).unwrap_or_default();
-    // The name's row (Max, Nov 23: no grey line under the name): the large face, then the name as a field where the
-    // row's title stands (`me_row`'s field, "change my name to Max, didn't save"). The email is a row of its own, as
+    // The name's row (no grey line under the name): the large face, then the name as a field where the row's title
+    // stands (`me_row`'s field; a rename typed there once did not save). The email is a row of its own, as
     // T3's Email addresses.
     let field = div().ml(u(-8.)).w(u(NAME_W)).debug_selector(|| "account-me-field".into()).child(name_field("account-me", window, cx));
     let who = row("account-me", "").flush().lead(avatar(me.initials, PROFILE_FACE, me.fill), 0., PROFILE_FACE + 16.).role(Role::BODY).height(PROFILE_FACE + 32.).after(field);
@@ -128,8 +128,8 @@ fn connected_accounts(cx: &mut App) -> Div {
     s.child(div().debug_selector(|| "profile-connect".into()).child(add))
 }
 
-// --- GitHub on Profile: the one place the GitHub sign-in shows (Max: "can we just simply sign in, have a
-// profile, and connect everything through there like friend and enviroments easily?"). Its device flow is Source
+// --- GitHub on Profile: the one place the GitHub sign-in shows (sign in once, have a profile, and connect
+// everything through there, friends and environments included). Its device flow is Source
 // control's (`github::app_start`); signed in, this computer links to the person's others (`github_link`) and their
 // friends can find them by their GitHub name (`github_friend`).
 
@@ -151,7 +151,7 @@ impl gpui::Global for Gh {}
 /// Where the local settings keep the login whose name and picture were settled.
 const GH_SETTLED: &str = "github_profile_settled";
 
-/// The switch's words, as Max's call names it.
+/// The switch's words.
 pub const FINDABLE: &str = "Friends can find me by my GitHub name";
 
 /// The scenes' person on GitHub.
@@ -238,7 +238,7 @@ fn github_rows(cx: &mut App) -> Div {
         let code = row("profile-github-code-row", p.user_code.clone()).flush().lead(div(), 0., 44.).role(Role::MONO).sub(format!("Enter it at {at}. It expires in {} minutes.", mins.max(1))).right(open);
         return rows.child(github.right(quiet("profile-github-cancel", "Cancel", super::github::app_cancel))).child(div().debug_selector(|| "profile-github-code".into()).child(code));
     }
-    // While the first read is out the row says so, never a blank end (lane TOOLS, review of #13).
+    // While the first read is out the row says so, never a blank end.
     let Some(false) = signed_in else {
         let checking = signed_in.is_none().then(|| div().debug_selector(|| "profile-github-checking".into()).child(meta("Checking", cx)));
         return rows.child(match checking {
@@ -374,7 +374,7 @@ fn linked_devices(cx: &mut App) -> Div {
 const NAME_W: f32 = 320.;
 
 /// The person's row on Profile and Overview: their avatar, then their name as a field where the row's title stands
-/// ("change my name to Max, didn't save"; the row was plain text). Enter or focus leaving
+/// (a rename typed there once did not save; the row was plain text). Enter or focus leaving
 /// saves it through the sidebar's own rename; Escape puts the name back.
 pub fn me_row(id: &'static str, window: &mut Window, cx: &mut App) -> super::ui::Row {
     let me = data::members().into_iter().next().expect("the person is always the first member");
@@ -666,7 +666,7 @@ fn sequence_card(cx: &mut App) -> Div {
             }
         }
         _ => {
-            // Signed out (Max's walk, Nov 22: "like a GitHub, really easy"): one Sign in button; then one step at a
+            // Signed out (as easy as a GitHub sign-in): one Sign in button; then one step at a
             // time: the server only when none is set (or Change), the email, the code once it is sent.
             let url = st.as_ref().and_then(|s| s.url.clone()).unwrap_or_default();
             let (started, edit_server) = {
@@ -694,7 +694,7 @@ fn sequence_card(cx: &mut App) -> Div {
                 });
                 let cancel = div().debug_selector(|| "acct-cancel".into()).flex_none().child(cancel);
                 if server_open {
-                    // Owner, shot 16 ("I don't know what I'm signing into here"): the step says what the server is and
+                    // So the person knows what they sign in to, the step says what the server is and
                     // what signing in does, then the address gets the row's width with Continue and Cancel beside it.
                     let f = acct_field(0, "https://id.example.com", (!url.is_empty()).then_some(url.as_str()), cx);
                     let set = Button::setting("acct-server-set", "Continue", nova_kit::controls::ButtonKind::Secondary).on_click({
@@ -810,7 +810,7 @@ pub fn import_words(tools: usize, skills: usize) -> String {
     }
 }
 
-/// Import everything (owner 22:51Z: "Import one click"): on the person's data the tools found in Claude Code's, Codex's
+/// Import everything in one click: on the person's data the tools found in Claude Code's, Codex's
 /// and Cursor's own config files and the skills other agents keep in the home folder, through the core's import; in
 /// the sample every history not imported yet. One line says what came in.
 pub fn import_all(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
@@ -838,7 +838,7 @@ pub fn import_all(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
             Ok(setup) => super::real::import_sessions(api.clone(), home.clone(), say.clone()).await.map(|s| (setup, s)),
             Err(e) => Err(e),
         };
-        // Owner, shot 28 ("Where is memory?"): then each agent's memory notes and rules, into Memory.
+        // Memory comes in too: then each agent's memory notes and rules, into Memory.
         let mut memory = 0;
         if found.is_ok() {
             for name in ["Claude Code", "Codex"].into_iter().filter(|n| super::setup::has_memory(&home, n)) {
@@ -890,7 +890,7 @@ pub fn came_said(what: &str, n: usize) -> String {
         "Skills" => ("skill", "skills"),
         _ => ("tool", "tools"),
     };
-    // Max, shot 28 ("Where is memory?"): each kind names where it lives. Skills is a tab of the Customise sheet; Memory
+    // Each kind names where it lives, so memory is easy to find. Skills is a tab of the Customise sheet; Memory
     // is a view of Home, named as Tools is.
     let at = if what == "Skills" { format!("{} > {what}", crate::pages::customize::TITLE) } else { what.to_string() };
     format!("{n} {} in {at}", if n == 1 { one } else { many })
@@ -1015,7 +1015,7 @@ pub const DROP_TILE: f32 = 32.0;
 pub fn import(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     let mut cards = import_cards_in(arg, None, false, window, cx).into_iter();
     let first = cards.next().unwrap_or_else(div);
-    // Coordinator on the after shots (walk r6): Import everything stands in the page's head, with no label of its own.
+    // Import everything stands in the page's head, with no label of its own.
     let all = import_all_button(arg, cx).into_any_element();
     // A repository from the GitHub sign-in comes in here too, beside the agents' setups: one way in for every import.
     let github = gap(super::ui::CARD_GAP, super::github_import::card(window, cx));
@@ -1051,7 +1051,7 @@ fn import_cards_in(arg: &str, more: Option<AnyElement>, headed: bool, window: &m
     let t = cx.theme().clone();
     let sources = import_sources_now(arg, cx);
     let line = ui(cx).import_line.clone();
-    // Max's rule (walk r6: "minimal friction"): once it worked, the rows below say what came in; no line says it too.
+    // Once it worked, the rows below say what came in; no line says it too (minimal friction).
     let line = line.filter(|_| ui(cx).import_run != super::state::ImportRun::Done || ui(cx).import_came.is_empty());
     let empty = more.is_none() && sources.is_empty() && line.is_none() && ui(cx).import_came.is_empty() && ui(cx).import_report.is_empty();
     let head = |cx: &mut App| super::ui::section_head("Bring in your setup", Some(import_all_button(arg, cx).into_any_element()), cx).mb(u(super::ui::SECTION_HEAD_GAP));
@@ -1079,7 +1079,7 @@ fn import_cards_in(arg: &str, more: Option<AnyElement>, headed: bool, window: &m
         let said = if ui(cx).import_run == super::state::ImportRun::Running { super::ui::busy("import-line", l, window, cx) } else { meta(l, cx) };
         one = one.child(div().debug_selector(|| "import-line".into()).h(u(IMPORT_LINE_H)).px(u(super::ui::ROW_PAD)).flex().items_center().child(said));
     }
-    // Owner, shot 28 ("Where are those sections? Where is memory?"): each kind that came in, and where it lives.
+    // Where each section and the memory went: each kind that came in, and where it lives.
     for (what, n, slug) in ui(cx).import_came.clone() {
         let key = what.to_ascii_lowercase();
         let (sel, osel) = (format!("import-came-{key}"), format!("import-came-{key}-open"));
@@ -1194,7 +1194,7 @@ fn copy(text: &str, done: &str, cx: &mut App) {
     nova_kit::overlays::toast(nova_kit::overlays::Toast::done(done.to_string()), cx);
 }
 
-/// T43 (owner: "Invite doesn't work at all"): Invite makes a one-person join link through the core
+/// T43 (Invite did nothing): Invite makes a one-person join link through the core
 /// (`workspace_link_create`), copies it, and the link waits in Members as Invited until someone joins with it.
 fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
     let Some(r) = ui(cx).real.as_ref() else {
@@ -1230,7 +1230,7 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
     let count = all.len();
     let filters = Segmented::filter("members-filter", ["All", "Admins", "Invited"], filter)
         .on_change(|i, w, cx| update(w, cx, |s| s.members = i));
-    // The page's title says Members and carries Invite (603). Owner, shot 31 ("a little bit iffy"): the people are the
+    // The page's title says Members and carries Invite (603). The people are the
     // same group card as Devices under it, and its first line says the count once, where the faces start.
     let mut members = open_section("People", None, cx)
         .child(
@@ -1290,7 +1290,7 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
                 .last(first + i + 1 == n),
         );
     }
-    // Max's rule (walk r6, "minimal friction"): an empty filter is empty; only a search that found nobody says so.
+    // An empty filter is empty; only a search that found nobody says so (minimal friction).
     if n == 0 && !q.is_empty() {
         members = members.child(div().debug_selector(|| "members-none".into()).child(row("members-none", "No members match").flush().title_color(t.text3).last(true)));
     }
@@ -1303,8 +1303,8 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
 
 /// The signed-out row's second line: what signing in adds, with no hedge in front (orchestrator, Nov 23: cut "Optional.").
 pub const SIGN_IN_NOTE: &str = "Sign in to add your other computers without pairing codes";
-/// The server step's line: what the server is and what signing in to it does (owner, shot 16: "I don't know what I'm
-/// signing into here").
+/// The server step's line: what the server is and what signing in to it does, so the person
+/// knows what they sign in to.
 pub const SERVER_NOTE: &str = "The address your team's admin gave you. Signing in there links your computers by email, with no pairing codes.";
 
 #[cfg(test)]
@@ -1318,7 +1318,7 @@ mod tests {
         assert!(SIGN_IN_NOTE.starts_with("Sign in to"), "{SIGN_IN_NOTE}");
     }
 
-    /// Walk Dec 1 (05, 06.png): Members > Invite on a person's data with Personal alone toasted the core's refusal as
+    /// Members > Invite on a person's data with Personal alone toasted the core's refusal as
     /// JSON (`{"code":"not_allowed","detail":"Personal cannot be shared"}`): Invite took the first workspace, which is
     /// Personal, and Personal is never shared. Now Invite says why in a sentence and offers the way that works, Add
     /// friend; the core is not asked, so no link is made.
@@ -1360,7 +1360,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Signed out: one Sign in button and nothing else (Max: "like a GitHub, really easy"); pressed with no server
+    /// Signed out: one Sign in button and nothing else (as easy as a GitHub sign-in); pressed with no server
     /// set, the server step comes first and the email waits for it; Cancel goes back to the one button.
     #[gpui::test]
     fn signed_out_is_one_button_then_one_step_at_a_time(cx: &mut gpui::TestAppContext) {
@@ -1379,7 +1379,7 @@ mod tests {
         assert!(cx.debug_bounds("acct-out").is_some());
     }
 
-    /// Owner, walk Nov 29 16:22, shot 16: "the screen's broken, I don't know what I'm signing into here." The server
+    /// The server step did not say what the person was signing into, so the screen read as broken. The server
     /// step says what the account is and why, its field takes the row's width (the address showed cut), and Cancel
     /// sits beside Continue inside the card instead of alone past its edge.
     #[gpui::test]
@@ -1396,8 +1396,8 @@ mod tests {
         assert_eq!(field.left(), b(cx, "acct-server-title").left(), "the field starts at the words' edge");
     }
 
-    /// Owner, walk Nov 29 16:22, shot 28: "I'd love a loading bar or a spinner because it says importing... import two
-    /// sections. Where are those sections? Where is memory?" While Import runs its line has the working mark; once it
+    /// Import said only "importing": no working mark, and nothing said what came in or where it lives (memory
+    /// included). While Import runs its line has the working mark; once it
     /// ends, each kind that came in is a row with its count and a link to where it lives.
     #[gpui::test]
     fn import_shows_it_works_then_where_each_thing_went(cx: &mut gpui::TestAppContext) {
@@ -1426,17 +1426,15 @@ mod tests {
         assert!(f32::from(open.bottom()) <= 1400., "the link is on screen: {open:?}");
         cx.simulate_click(open.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        // Contract change (owner: "I want people to manage it I think for home, you know we have Home docs usage one of
-        // those should be memory"): Memory is a view of Home's switch, so the link opens it there (it was a Settings
-        // page beside Pilots).
+        // Contract change (people manage memory from Home, beside Docs and Usage): Memory is a view of Home's switch,
+        // so the link opens it there (it was a Settings page beside Pilots).
         assert!(cx.debug_bounds("customize-sheet").is_none(), "not the Customize sheet");
         assert!(cx.debug_bounds("memory-part").is_some(), "it opens Memory: {open:?}");
         assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::sidebar::memory(), "Memory");
     }
 
-    /// Coordinator on the WIP shots (walk Nov 29 17:13, Max: "where are those sections? where is memory?"): Import
-    /// lights its own rail row, not General's; with nothing found and nothing running, "Bring in your setup" draws no
-    /// empty card under its head; while it runs, the card holds the step.
+    /// Import lights its own rail row, not General's; with nothing found and nothing running, "Bring in your setup"
+    /// draws no empty card under its head; while it runs, the card holds the step.
     #[gpui::test]
     fn import_lights_its_rail_row_and_draws_no_empty_card(cx: &mut gpui::TestAppContext) {
         use super::super::state::{ImportRun, Ui};
@@ -1447,8 +1445,8 @@ mod tests {
         let import = cx.debug_bounds("settings-nav-import-label").expect("Import on the rail");
         assert!(lit.contains(&import.center()), "Import is lit: {lit:?} {import:?}");
         assert!(cx.debug_bounds("import-card").is_none(), "no empty card while nothing is found or running");
-        // Contract change (coordinator on the after shots, walk r6: '"Bring in your setup" sitting alone with a button
-        // and empty space underneath reads odd. Put Import everything in the page header and drop that label').
+        // Contract change: "Bring in your setup" alone with a button and empty space under it read odd, so Import
+        // everything sits in the page header and that label is gone.
         let head = cx.debug_bounds("settings-title-row").expect("the page's title row");
         let all = cx.debug_bounds("import-all").expect("Import everything");
         assert!(head.contains(&all.center()), "Import everything stands in the page's head: {all:?} in {head:?}");
@@ -1462,9 +1460,9 @@ mod tests {
         assert!(cx.debug_bounds("import-card").is_some() && cx.debug_bounds("import-line-busy").is_some(), "while it runs, the card holds the step");
     }
 
-    /// The scenes' three Import moments (coordinator, walk r6: "Shoot three states"): mid-import with the working mark
+    /// The scenes' three Import moments: mid-import with the working mark
     /// and the count, done with each kind that came in and a way to it, and the button quiet while it runs. With the
-    /// rows saying what came in, the summary line above them would say it twice (Max's rule: "minimal friction").
+    /// rows saying what came in, the summary line above them would say it twice (minimal friction).
     #[gpui::test]
     fn the_import_page_stages_running_and_done(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1489,16 +1487,16 @@ mod tests {
     fn what_came_in_says_how_many_and_where() {
         assert_eq!(super::super::real::session_step("Claude Code", 120, 214), "Importing Claude Code, 120 of 214 sessions");
         assert_eq!(came_said("Threads", 214), "214 sessions in Threads");
-        // Max, shot 28: "Where is memory?" Each kind says where it lives. Contract change (walk r6): Memory left the
+        // Each kind says where it lives. Contract change: Memory left the
         // Customise sheet (its Open link lands on Memory, see the test above), so the row no longer sends the person to
-        // the sheet for it; and the sheet is spelt the British way, as the owner writes.
+        // the sheet for it; and the sheet is spelt the British way, as the app's copy is.
         assert_eq!(came_said("Memory", 12), "12 memory notes in Memory");
         assert_eq!(came_said("Memory", 1), "1 memory note in Memory");
         assert_eq!(came_said("Skills", 3), "3 skills in Customise > Skills");
         assert_eq!(came_said("Tools", 2), "2 tools in Tools");
     }
 
-    /// Owner, walk Nov 29 17:13: "Profile doesn't really make sense." As T3 Code's Account page (1713 06): who you are
+    /// Profile was hard to make sense of. As T3 Code's Account page: who you are
     /// with a large face, your connected accounts (GitHub and the providers) with Connect account, the computers on
     /// this account as one row to Devices, then the team account's sign-in.
     #[gpui::test]
@@ -1511,8 +1509,8 @@ mod tests {
         assert!(f32::from(face.size.width) >= 48., "a large face: {face:?}");
         assert!(cx.debug_bounds("section-head-Connected accounts").is_some(), "Connected accounts");
         assert!(cx.debug_bounds("profile-acct-github").is_some(), "GitHub");
-        // Contract change: GitHub here is this computer's one GitHub sign-in, no longer Tools' connector as a dot (Max:
-        // "can we just simply sign in, have a profile, and connect everything through there"). The sample is signed out.
+        // Contract change: GitHub here is this computer's one GitHub sign-in, no longer Tools' connector as a dot (sign
+        // in once, have a profile, and connect everything through there). The sample is signed out.
         assert!(cx.debug_bounds("profile-github-sign-in").is_some(), "signed out: Sign in");
         assert!(cx.debug_bounds("profile-acct-0").is_some(), "a provider account");
         assert!(cx.debug_bounds("profile-connect").is_some(), "Connect account");
@@ -1585,7 +1583,7 @@ mod tests {
         assert!(cx.debug_bounds("profile-github-sign-in").is_some() && cx.debug_bounds("profile-github-findable").is_none(), "signed out again");
     }
 
-    /// Review of #13: an account named after its provider reads as the product ("Claude", never "claude"); a name the
+    /// An account named after its provider reads as the product ("Claude", never "claude"); a name the
     /// person gave stays theirs.
     #[test]
     fn an_account_reads_as_its_product() {

@@ -1,6 +1,5 @@
-//! Drag and move, M1 (owner, Nov 20 2026: "everything in general should also be draggable, moveable ... make sure we
-//! can communicate that clearly"): a divider's strip shows a line in the signal colour while it is pointed at and while
-//! a drag holds it, and none at rest.
+//! Drag and move, M1 (what can be dragged or moved says so clearly): a divider's strip shows a line in the signal
+//! colour while it is pointed at and while a drag holds it, and none at rest.
 
 use std::cell::Cell;
 use std::rc::Rc;

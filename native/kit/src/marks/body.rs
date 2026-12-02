@@ -33,8 +33,8 @@ pub const SLOTS: bool = false;
 /// Whether a body of the cast draws as the house tile ([`super::house`]). Off (square Pilots were dropped for the
 /// originals): every Pilot wears its own shape.
 pub const TILE: bool = false;
-/// Whether a house Pilot that picked nothing wears its cast body ([`brand`]). Off (owner, Nov 29 2026 17:13, the
-/// onboarding look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood: "the best pilots we had"): it
+/// Whether a house Pilot that picked nothing wears its cast body ([`brand`]). Off (the
+/// onboarding look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood are the best Pilots): it
 /// draws its own shape.
 pub const DRESS: bool = false;
 pub const GAP: f32 = 1.5;
@@ -600,7 +600,7 @@ pub fn hue(ink: u32, surface: u32, seed: u64, id: &str) -> u32 {
     if ch.iter().max().unwrap() - ch.iter().min().unwrap() > 24 {
         return ink;
     }
-    // Owner, Nov 29 2026: "something more consistent": a cast Pilot's own colour, one for each ground (house::FACES).
+    // For consistency, a cast Pilot's own colour, one for each ground (house::FACES).
     if let Some(f) = super::house::face(id) {
         return if dark { f.dark } else { f.light };
     }
@@ -684,7 +684,7 @@ impl View {
     }
 }
 
-/// Builds the volume (use [`volume`], which caches it). Owner, Nov 29 2026 13:59 ("a lot of the edges look rough"):
+/// Builds the volume (use [`volume`], which caches it). So the edges never look rough,
 /// a body is drawn flat, one outline in one colour, no extruded sides, hinted onto the pixel grid at `size` ([`hint`]).
 pub fn build(body: &Body, size: f32) -> Volume {
     if let Some(face) = super::house::face(&body.id).filter(|_| TILE) {
@@ -952,9 +952,9 @@ pub fn volume(body: &Body, size: f32) -> std::sync::Arc<Volume> {
     map.entry(h.finish()).or_insert_with(|| std::sync::Arc::new(build(body, size))).clone()
 }
 
-/// The volume held in a list row, where a Pilot's mark shares one icon column with the people's avatars (owner, relayed
-/// Nov 29: "Every Pilot mark and every person avatar is centred on the same x in the same square footprint... Scout's z
-/// badge shouldn't move its centre"): as [`frame`], but the body keeps its rest square in every state; the ribbons
+/// The volume held in a list row, where a Pilot's mark shares one icon column with the people's avatars (every
+/// Pilot mark and every person avatar is centred on the same x in the same square footprint, and Scout's z badge does
+/// not move its centre): as [`frame`], but the body keeps its rest square in every state; the ribbons
 /// alone draw back to the motion box, and a note is worn as a badge off the top right corner.
 pub fn frame_held(v: &Volume, view: &View) -> Still {
     frame_in(v, view, true)
@@ -1001,7 +1001,7 @@ fn frame_in(v: &Volume, view: &View, held: bool) -> Still {
         (anchor.0 + (x - anchor.0) * room, anchor.1 + (y - anchor.1) * room)
     };
     let shrink = |(x, y): P| fit((pivot.0 + (x - pivot.0) * k, pivot.1 + (y - pivot.1) * k));
-    // Flat (owner, Nov 29 2026: "a lot of the edges look rough"): the outline holds still in its own colour; the
+    // Flat (the extruded edges looked rough): the outline holds still in its own colour; the
     // volume's turn moves only the eyes, toward where it turned, so a look around, a swing or a celebration still reads.
     let to = |(x, y): P| (x * v.fit.0 + v.fit.1, y * v.fit.0 + v.fit.2);
     let layers = if k > 0.0 {

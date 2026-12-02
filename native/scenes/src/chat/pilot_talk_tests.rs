@@ -194,7 +194,7 @@ fn a_face_opens_the_pairs_talk_read_only_and_close_works(cx: &mut TestAppContext
     assert_eq!(said, [("Planner".to_string(), "Send me everything that is still open.".to_string()), ("Ada".to_string(), "Ada here. Three things are open.".to_string())]);
     // Contract change (bubbles, as Grok's chat draws them): the
     // talk is a direct thread's bubbles, each Pilot named over its own; the Markdown inside them is
-    // walkr6_gb2_tests::a_bubbles_markdown_is_drawn.
+    // message_files_tests::a_bubbles_markdown_is_drawn.
     assert!(vcx.update(|_, cx| watch.talk.read(cx).host().read(cx).model.kind.direct()), "the talk is bubbles");
     assert!(nova_kit::icons::path("arrow-left-right").is_some(), "the two-way arrow between the names is a kit glyph");
     let pane = vcx.debug_bounds("watch-pane").expect("drawn in the thread pane");

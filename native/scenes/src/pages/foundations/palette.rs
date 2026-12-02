@@ -104,7 +104,7 @@ fn row(group: &'static str, lead: Lead, text: impl Into<SharedString>, meta: Opt
     Row { group, lead, text: text.into(), meta, act }
 }
 
-/// How many places Search opens on (owner: "top 5 most recent things you've worked on").
+/// How many places Search opens on (the 5 most recent things the person worked on).
 pub const RECENT: usize = 5;
 
 /// A thread's lead in Search, as its sidebar row draws it: a channel's hash, else the icon of where it runs.
@@ -157,8 +157,8 @@ impl Index {
             .iter()
             .map(|(id, name, mark)| row("Chats", Lead::Mark(mark.clone()), name.clone(), Some("DM".into()), Act::Go(Route::Dm(id.clone().into()))))
             .collect();
-        // Owner ("it should pop up with most recent work, top 5 most recent things you've worked on... most recent DMs,
-        // most recent threads, either archived or settled, doesn't matter"): one list by last activity.
+        // Search opens on the most recent work, the 5 most recent things worked on (DMs and threads alike, settled or
+        // archived too): one list by last activity.
         let recent = {
             // Each Pilot's DM thread with its last activity, read as the sidebar reads them (the thread list leaves DMs out).
             let dms: Vec<(i64, i64, usize)> = {
@@ -323,7 +323,7 @@ impl Palette {
             out.extend(static_group("Pages"));
         }
         if self.mode == Mode::Search && q.is_empty() {
-            // Owner ("I just want to see something pop up initially instead of searching"): the five places with the
+            // Something shows before the person searches: the five places with the
             // newest activity, threads and DMs in one list; the Pilots Recent does not hold; the actions.
             out.extend(ix.recent.iter().cloned());
             out.extend(ix.pilots.iter().filter(|p| !ix.recent.iter().any(|r| r.act == p.act)).take(PER_GROUP).map(|r| Row { group: "Pilots", meta: None, ..r.clone() }));
@@ -514,8 +514,8 @@ impl Render for PaletteView {
             .child(dialog::close("palette-close"));
         let mut col = div().w_full().flex().flex_col().pb(u(PALETTE_PAD_B)).child(input);
         let mut group = "";
-        // Owner (Search "looks very spread apart"; the @ menu "should just mimic that very
-        // well"): the @ list's rows and heads, the kit's menu row at the pick list's row and its section label.
+        // Search looked spread apart, and the @ menu mimics it: the @ list's rows and heads, the kit's menu row at
+        // the pick list's row and its section label.
         for (i, r) in rows.iter().enumerate() {
             if r.group != group {
                 group = r.group;
@@ -568,8 +568,8 @@ mod tests {
         p.rows().iter().map(|r| format!("{}: {}", r.group, r.text)).collect()
     }
 
-    /// Owner (Search "looks very spread apart"; the @ menu "it's kind of like the search
-    /// system... it should just mimic that very well"): Search draws the @ list's rows and section heads, one row
+    /// Search looked spread apart, and the @ menu is like the search system and mimics
+    /// it: Search draws the @ list's rows and section heads, one row
     /// height for both, each head sitting right on its first row.
     #[gpui::test]
     fn search_draws_the_at_lists_rows_and_heads(cx: &mut TestAppContext) {
@@ -596,9 +596,8 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 30, asked whether the section heads should be raised: "follow reason machines and go from there (i
-    /// think sizing might also play factors here apart from just color)". Reason's Search heads its groups ("Sessions",
-    /// "Reasons", 11-dark-search) at its sidebar's section name, 13 / 420 on 18: every group Search lists, read from
+    /// The section heads follow Reason Machines, in size as well as colour. Reason's Search heads its groups
+    /// ("Sessions", "Reasons", 11-dark-search) at its sidebar's section name, 13 / 420 on 18: every group Search lists, read from
     /// the list itself, draws its head on the 13's line. Control: a 12-px head fails the check.
     #[gpui::test]
     fn search_heads_are_reasons_section_name(cx: &mut TestAppContext) {
@@ -654,7 +653,7 @@ mod tests {
                 "Actions: New ticket",
                 "Chats: site-launch",
                 "Chats: Lead",
-                // Contract change, owner: "I feel like it shouldn't be called Models". The pinned page is Providers.
+                // Contract change: the page is not called Models. The pinned page is Providers.
                 "Settings: Computers",
                 "Settings: Providers"
             ]
@@ -716,8 +715,8 @@ mod tests {
         );
     }
 
-    /// Contract change (owner: "I just want to see something pop up initially instead of
-    /// searching"): search opens on the recent threads, the Pilots and the actions, before a key is typed. It was empty.
+    /// Contract change (something shows before the person
+    /// searches): search opens on the recent threads, the Pilots and the actions, before a key is typed. It was empty.
     #[test]
     fn search_shows_recents_pilots_and_actions_before_typing() {
         let rows = texts(&Palette::new(Mode::Search, "", true));
@@ -728,7 +727,7 @@ mod tests {
             g
         });
         assert_eq!(groups, ["Recent", "Pilots", "Actions"], "{rows:?}");
-        // Owner ("most recent DMs, most recent threads"): Recent mixes threads and DMs, five of them, and
+        // The most recent DMs and threads: Recent mixes threads and DMs, five of them, and
         // the Pilots under it are the ones Recent does not already hold.
         let recent: Vec<&str> = rows.iter().filter_map(|r| r.strip_prefix("Recent: ")).collect();
         assert_eq!(recent.len(), 5, "{rows:?}");
@@ -738,9 +737,9 @@ mod tests {
         assert!(!rows.iter().any(|r| r.starts_with("Messages") || r.starts_with("Docs")), "hits wait for a query: {rows:?}");
     }
 
-    /// Contract change (owner: "it should pop up with most recent work, top 5 most recent things you've
-    /// worked on... most recent DMs, most recent threads, either archived or settled, doesn't matter"; it led with the
-    /// places opened last): on the person's data Search opens on the five places with the newest activity, threads
+    /// Contract change (Search opens on the most recent work, the 5 most recent things worked on, DMs and threads
+    /// alike, archived or settled too; it led with the places opened last): on the person's data Search opens on the
+    /// five places with the newest activity, threads
     /// (a settled one too) and Pilot DMs in one list; a sixth, older one waits for typing, even when it was opened last.
     #[test]
     fn search_opens_on_the_five_latest_threads_and_dms_settled_or_not() {

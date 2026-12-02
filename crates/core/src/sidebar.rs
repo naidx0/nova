@@ -1,4 +1,4 @@
-//! The sidebar as the person arranged it (owner, Nov 5 2026: "the sidebar is yours"): per person per workspace, the
+//! The sidebar as the person arranged it (the sidebar is the person's own): per person per workspace, the
 //! sections' order (the Direct list is one of them, `DIRECT`), each section's rows top to bottom (a row moved to another
 //! section is listed there), the pinned rows and the hidden sections. One JSON document in `app_kv` at
 //! `sidebar.layout.<workspace or main>.<person>` (no schema change); a write reports `Settings { workspace }`, so every

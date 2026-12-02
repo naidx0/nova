@@ -1,4 +1,4 @@
-//! 1048 Home's start view (owner walk-through Nov 12: Home and Mission Control, one job each; Grok's empty home in
+//! 1048 Home's start view (Home and Mission Control, one job each; Grok's empty home in
 //! GROK-REFS): one centred question, the new thread's composer, then quiet suggestion pills (A6, Nov 16: horizontal,
 //! icon + label, 28 tall, wrap). A suggestion fills the composer; the composer sends as a new thread does. Needs you,
 //! the boards and running work are Mission Control's.
@@ -111,7 +111,7 @@ mod tests {
         for gone in ["new-kind", "new-add"] {
             assert!(cx.debug_bounds(gone).is_none(), "{gone} is no longer over the chat box");
         }
-        // Contract change (owner's third walk, Nov 28): who answers stands over the box and the place picks under it
+        // Contract change: who answers stands over the box and the place picks under it
         // (were both on the hero row; before that, Nov 27, nothing under the box).
         let question = b(cx, "start-question");
         let line = b(cx, "start-line");
@@ -137,7 +137,7 @@ mod tests {
         assert_eq!(shape(cx, "new-start", "new-composer"), on_home, "New draws Home's start block");
     }
 
-    /// docs/sidebar-clean-plan.md slice 1 (owner, Nov 20 2026: "dropping it just to the home"): Home holds Needs you.
+    /// docs/sidebar-clean-plan.md slice 1 (it moves to Home alone): Home holds Needs you.
     /// While something waits its card sits under the start box and the Home row wears the one light; with nothing
     /// waiting Home is the start page alone and the row is dark.
     #[gpui::test]

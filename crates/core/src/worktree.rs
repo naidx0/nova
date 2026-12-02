@@ -1,4 +1,4 @@
-//! Worktrees for writing agents (owner decision D2, docs/POLISH-PLAN.md 3.1). A writing side thread works in its own git
+//! Worktrees for writing agents (docs/POLISH-PLAN.md 3.1). A writing side thread works in its own git
 //! worktree, outside the repository, in the Sequence data folder: `<data>/worktrees/<repo name>-<hash>/<thread>`, on the
 //! branch `seq/<thread>`. The hash of the repository's path keeps the folder short on Windows (`MAX_PATH`) and apart from
 //! another repository of the same name. Creation is `git worktree add`: only tracked files are checked out, so nothing
@@ -1300,7 +1300,7 @@ pub struct Finished {
     pub left: Option<String>,
 }
 
-/// Wrap up a worktree whose work was merged or whose thread ended (owner decision of Oct 29 2026): remove it and its
+/// Wrap up a worktree whose work was merged or whose thread ended: remove it and its
 /// branch when it is clean and its branch is merged ([`remove`]), so merged and finished worktrees do not pile up on disk.
 /// Anything else stays exactly as it is, never forced, and `left` says why, for the person and the lead to see.
 pub fn finish(wt: &Worktree) -> Finished {

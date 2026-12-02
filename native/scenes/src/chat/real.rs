@@ -2530,7 +2530,7 @@ pub fn device_mentions(list: &nova_data::seq_shell::peers::devices::DeviceList) 
     super::run_on::choices(list)
         .into_iter()
         .filter(|c| !c.this)
-        // Owner ("Online just be a green status thing"): online is the row's green dot, no word.
+        // Online is just a green status: the row's green dot, no word.
         .map(|c| Mention { name: c.name, hint: "Device".into(), face: Face::Device { online: c.online }, provider: "".into(), owner: "".into(), detail: if c.online { "" } else { "Offline" }.into(), insert: None })
         .collect()
 }
@@ -2616,7 +2616,7 @@ pub fn continuing_label(n: u32) -> String {
 mod tests {
     use nova_data::sequence_core::receipt::{Receipt, ScopeCounts};
 
-    /// Owner ("When I type @ I should be able to link the devices."): "@" lists the person's linked
+    /// Typing "@" links the devices: it lists the person's linked
     /// computers under Devices, each with whether it is on; never this one, never one still waiting for its yes.
     #[test]
     fn at_lists_the_linked_devices() {
@@ -2629,8 +2629,8 @@ mod tests {
             waiting: vec![], confirm: vec![], ended: vec![],
         };
         let got: Vec<(String, String, String)> = super::device_mentions(&list).into_iter().map(|m| (m.name.to_string(), m.hint.to_string(), m.detail.to_string())).collect();
-        // Owner ("Online just be a green status thing... a little status blob with the same [style
-        // as the] blue ones we have"): an online computer has no word after its name; an offline one says so.
+        // Online is just a green status, a little status blob styled like the blue ones: an online computer has no
+        // word after its name; an offline one says so.
         assert_eq!(got, [("Studio".into(), "Device".into(), "".into()), ("Home PC".into(), "Device".into(), "Offline".into())]);
         let faces: Vec<_> = super::device_mentions(&list).into_iter().map(|m| m.face).collect();
         use nova_kit::controls::composer::Face;
@@ -4044,9 +4044,9 @@ mod tests {
         }
     }
 
-    /// Owner check-in (Nov 5 2026, 23:30Z: "it's just a thread"): on a store shaped like his (a thread from before chats
-    /// that ran Claude Code, a channel with only him, a group chat with Codex and Claude Code), no thread draws a model or
-    /// provider in its composer; an agent's model is on its chip in the header, the old thread's agent included.
+    /// A thread is just a thread: on a store shaped like a real one (a thread from before chats that ran Claude Code,
+    /// a channel with only its person, a group chat with Codex and Claude Code), no thread draws a model or provider in
+    /// its composer; an agent's model is on its chip in the header, the old thread's agent included.
     #[gpui::test]
     fn a_thread_shows_its_one_model_in_the_box_and_each_agents_on_its_header_chip(cx: &mut gpui::TestAppContext) {
         use nova_data::sequence_core::group::{AgentOrigin, ChatMember};
@@ -4108,7 +4108,7 @@ mod tests {
         assert_eq!(crate::real::mark_of(&t).name(), "Wren", "the author of its messages reads the record too");
     }
 
-    /// Owner, Nov 5 2026 (throwaway store, fake CLI): on the person's data a handoff row carries its stored thread and
+    /// Throwaway store, fake CLI: on the person's data a handoff row carries its stored thread and
     /// draws the thread-open glyph, which leads beside the channel to that thread; the thread shows the brief and the
     /// peer's answer under each Pilot, and its composer shows no model. Contract change (still-open S7b: the side thread
     /// takes the person's prompt; a post there used to run nothing and wait for the peer's next channel turn): the

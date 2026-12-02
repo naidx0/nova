@@ -53,7 +53,7 @@ pub struct Reply {
     /// The reporting Pilot's one report to the people, posted after the peers it handed work to finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub report: bool,
-    /// What kind of reply it is: `text` (a post), `reaction` (owner, 23:30Z: an agent may react instead of
+    /// What kind of reply it is: `text` (a post), `reaction` (an agent may react instead of
     /// answering): `body` is the emoji and `message_id` the person's line it went on, and no post was stored;
     /// `error` or `paused` (its run failed or hit a limit): `message_id` is its own stored card row.
     #[serde(default = "text_kind")]
@@ -67,12 +67,12 @@ fn text_kind() -> String {
 /// How a Pilot reacts instead of answering: its whole reply is this marker around one emoji (`[[react:👍]]`).
 pub const REACT_OPEN: &str = "[[react:";
 
-/// What a Pilot's prompt says about reacting (owner, 23:30Z: agents may react instead of answering; owner,
-/// ticket 463: a reaction can be a status).
+/// What a Pilot's prompt says about reacting (agents may react instead of answering, and a reaction can
+/// be a status).
 pub const REACT_HOW: &str = "When an emoji says all you would (a thanks, an ok, a done), you may react instead of answering: reply with only [[react:EMOJI]] with one emoji in place of EMOJI (a thumbs up, say), and it goes on the person's message as your reaction. A status goes the same way on the line you answer: [[react:seen]] when you take it, [[react:working]] while you are on it, [[react:done]] when it is finished. Your newest status replaces the last.";
 
-/// The names a Pilot gives a status reaction and the emoji each lands as (owner, ticket 463: seen, working
-/// on it, done). A status is one per agent per line: a newer one takes the last one's place.
+/// The names a Pilot gives a status reaction and the emoji each lands as (seen, working on it,
+/// done). A status is one per agent per line: a newer one takes the last one's place.
 pub const STATUS_REACTIONS: [(&str, &str); 3] = [("seen", "👀"), ("working", "🔨"), ("done", "✅")];
 
 /// Whether `emoji` is one an agent's status writes ([`STATUS_REACTIONS`]).
@@ -80,7 +80,7 @@ fn status_emoji(emoji: &str) -> bool {
     STATUS_REACTIONS.iter().any(|(_, e)| *e == emoji)
 }
 
-/// The shape of a Pilot's final answer (owner, 01:26Z: share a Pilot's output as clear, verifiable output; the shape
+/// The shape of a Pilot's final answer (share a Pilot's output as clear, verifiable output; the shape
 /// people rate highest, Grok Bot's: a verdict, the evidence, the next step). The chat draws an answer in this shape as
 /// one card ([`answer_of`]); a plain question still gets a plain answer.
 pub const ANSWER_HOW: &str = "When you finish a piece of work, end with your answer in this shape: the first line is a one-line verdict (what is true or done now, no preamble). Then one line starting with \"Did:\" that says what you did. Then each output anyone can check on its own line starting with \"- \": a link, a file path, or a command you ran in backticks. Last, when there is one, a line starting with \"Next:\" with the one next step. A plain question gets a plain answer.";
@@ -594,7 +594,7 @@ pub fn plain_refs(text: &str) -> String {
         .collect()
 }
 
-/// The emoji people put on messages (owner, Nov 5 2026: Slack-like reactions): each is a `reaction` event on the thread
+/// The emoji people put on messages (Slack-like reactions): each is a `reaction` event on the thread
 /// (who, which message, which emoji, on or off), stored and synced like any message. The last event per person, message
 /// and emoji decides; the thread's order and its unread count never move for one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -772,7 +772,7 @@ impl Store {
     }
 }
 
-/// Replies (owner, 23:30Z: reply in the chat box): a line the person posts can quote an earlier message. The reference
+/// Replies (reply in the chat box): a line the person posts can quote an earlier message. The reference
 /// is a `reply` event (`{"type":"reply","reply_to":<message id>}`) stored just before the line it belongs to, because
 /// the line itself is stored by the turn that runs it; the messages table keeps its schema. [`Store::thread_replies`]
 /// pairs each with the next line the person posted.
@@ -829,7 +829,7 @@ pub struct Product {
     pub created_at: i64,
 }
 
-/// A handoff's own thread (owner, Nov 5 2026: the models' exchange opens beside the channel, short, and the person can
+/// A handoff's own thread (the models' exchange opens beside the channel, short, and the person can
 /// post into it): a `handoff` child of the channel holding the brief, the peer's answers and the person's posts. The
 /// channel's handoff row names it (`thread`); the work and the report stay in the channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1072,7 +1072,7 @@ pub fn mentions(text: &str, name: &str) -> bool {
 
 /// Who a person's message in a chat calls on, by member id, in join order: the agents it @mentions (by name, first
 /// name or id) and the ones the person picked (`to`: a reply to one's message, or Work on this). Nobody else answers: a
-/// model never speaks on its own in a chat (owner, Nov 5 2026); only a direct thread with a Pilot answers every
+/// model never speaks on its own in a chat; only a direct thread with a Pilot answers every
 /// message, and that is not a chat.
 pub fn callees(agents: &[(ChatMember, Teammate)], text: &str, to: &[String]) -> Vec<String> {
     // `@owner:name` calls the one person's Pilot when two people's Pilots share a name (P1).
@@ -1246,7 +1246,7 @@ impl Store {
         r.collect()
     }
 
-    /// Who `text` @mentions that can join chat `chat_id` and is not in it yet (owner, Nov 5 2026: "@wren" in a channel
+    /// Who `text` @mentions that can join chat `chat_id` and is not in it yet (@wren in a channel
     /// brings Wren in): the person's own Pilots on this computer (by name, first name or id), then the agent programs
     /// the app knows (Claude Code, Codex: by name, first name or kind), each as the member it joins as, added by `by`.
     /// A message that names no one, or only members, brings no one.
@@ -1318,7 +1318,7 @@ impl Store {
     }
 }
 
-/// A plain agent's model in one chat and the effort it thinks at (owner, Nov 5 2026: on its chip in the thread header,
+/// A plain agent's model in one chat and the effort it thinks at (on its chip in the thread header,
 /// never in a plain channel's composer). A Pilot's model is in its profile instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct MemberModel {
@@ -1372,7 +1372,7 @@ impl Store {
 }
 
 /// Past this much chat text older than the recent lines and not yet summarised, a cheap model rolls the thread's summary
-/// forward (owner, Nov 5 2026: long threads keep a rolling summary, light compaction; an added agent reads it).
+/// forward (long threads keep a rolling summary, light compaction; an added agent reads it).
 pub const SUMMARY_BYTES: usize = 24_000;
 
 /// A thread's rolling summary: the text, and the newest message it covers.
@@ -1742,7 +1742,7 @@ impl Store {
         Ok(out)
     }
 
-    /// The ask turned into the thread's goal (owner, Nov 5 2026: an agent confirms what it was asked as one short plan in
+    /// The ask turned into the thread's goal (an agent confirms what it was asked as one short plan in
     /// the goal tray): a step for each agent called on, added to the open goal or starting one named for the ask.
     fn plan_ask(&self, thread_id: i64, text: &str, called: &[(ChatMember, Teammate)]) {
         let ask = ask_line(text);
@@ -2356,7 +2356,7 @@ where
             Ok(Step::Stored(0))
         })?;
     }
-    // T59 (owner, Nov 6: "it shouldn't auto always make a plan"): a plain mention runs once; only an asked plan plans.
+    // T59 (a mention should not always make a plan): a plain mention runs once; only an asked plan plans.
     if wants_plan(text) {
         with(&|s| {
             s.plan_ask(thread_id, text, &called);
@@ -3286,7 +3286,7 @@ mod tests {
         }
     }
 
-    /// An agent added to a long chat reads the rolling summary, then the recent lines (owner, Nov 5 2026).
+    /// An agent added to a long chat reads the rolling summary, then the recent lines.
     #[test]
     fn an_added_agent_reads_the_rolling_summary_before_the_recent_lines() {
         let s = store("rolling");
@@ -3373,9 +3373,9 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// Reactions (owner, Nov 5 2026, Slack-like): a toggle is an event on the thread, counts are per emoji with the
+    /// Reactions (Slack-like): a toggle is an event on the thread, counts are per emoji with the
     /// reader's own marked, a second click takes it back, and the sidebar's unread rule and thread order ignore them.
-    /// Reply (owner, 23:30Z): the person's line that quotes a message keeps a reference to it; only the next line the
+    /// Reply: the person's line that quotes a message keeps a reference to it; only the next line the
     /// person posts is the reply, the Pilot's answer in between is not, and the reference neither moves the thread
     /// nor counts as unread.
     #[test]
@@ -3474,7 +3474,7 @@ Signup form shipped; copy review open."
         assert_eq!(s.recent_reactions("me", 5).unwrap(), ["👀"]);
     }
 
-    /// Owner, ticket 463: a Pilot's reaction can be a status. The marker names it (`[[react:seen]]`, `working`,
+    /// A Pilot's reaction can be a status. The marker names it (`[[react:seen]]`, `working`,
     /// `done`), it lands as the status emoji on the line, and a newer status takes the last one's place — the line
     /// shows where the Pilot is, never a pile of status pills.
     #[test]
@@ -3528,7 +3528,7 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// The composer's inline references (owner, Nov 5 2026: a tool, skill or file links inside the message, the old
+    /// The composer's inline references (a tool, skill or file links inside the message, the old
     /// app's way): parsed in order, and read by an agent as plain words.
     #[test]
     fn inline_references_parse_in_order_and_read_plainly() {
@@ -3680,7 +3680,7 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// Owner, Nov 5 2026: a handoff keeps the models' exchange as its own thread under the channel (the brief, then the
+    /// A handoff keeps the models' exchange as its own thread under the channel (the brief, then the
     /// peer's answer, each under its Pilot), linked from the handoff row; the channel reads as before. The person's
     /// post there reaches the peer on its next turn, once, and the peer's answer lands back in the thread.
     #[tokio::test]
@@ -3819,7 +3819,7 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// Owner, 01:26Z: a Pilot's output as clear, verifiable output. The prompt carries the answer shape (ASCII, as
+    /// A Pilot's output as clear, verifiable output. The prompt carries the answer shape (ASCII, as
     /// REACT_HOW), the fake Codex answers in it, and the reply reads back as a verdict, what it did, the outputs to check
     /// (a link, a file, a command) and the next step. Any other reply is not an answer card.
     #[tokio::test]
@@ -3986,7 +3986,7 @@ Signup form shipped; copy review open."
         assert_eq!(out, long);
     }
 
-    /// Owner 23:30Z: a Pilot may react instead of answering. Its prompt says how; a reply that is only the marker
+    /// A Pilot may react instead of answering. Its prompt says how; a reply that is only the marker
     /// (the fake Codex answers "just react" with it) goes on the person's line as the Pilot's reaction, kind
     /// `reaction`, and no post is stored. A marker inside a longer answer is a post.
     #[tokio::test]
@@ -4157,7 +4157,7 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// T53 (owner: "@all calls all the agents, @here just the current one"): @here runs only the Pilot with a turn in
+    /// T53 (@all calls all the agents, @here just the current one): @here runs only the Pilot with a turn in
     /// the thread in the last day; @all runs every Pilot member once.
     #[tokio::test]
     async fn at_all_calls_every_pilot_and_at_here_only_the_active_one() {
@@ -4225,7 +4225,7 @@ Signup form shipped; copy review open."
         );
     }
 
-    /// Just the person and the Pilots (owner, Nov 7 2026): every plain line is for them all — no
+    /// Just the person and the Pilots: every plain line is for them all — no
     /// @mention needed, the chat runs like a thread. A mention scoped to nobody stays nobody's
     /// ("@here" with no one active), and with a second person in it a plain line is people talking.
     #[tokio::test]
@@ -4381,7 +4381,7 @@ Signup form shipped; copy review open."
         assert_eq!(rows_of("mate:bo").len(), 1, "Bo's reply only");
     }
 
-    /// T31 (owner: "it says sent from bank; it should be attached to the human who called the agent"): the asker is the
+    /// T31 (a line said sent from bank; it belongs to the human who called the agent): the asker is the
     /// last person who wrote in the thread, by their chat name; a thread with no chat says `me`.
     #[test]
     fn the_asker_is_the_last_person_who_wrote_in_the_thread() {
@@ -4403,8 +4403,8 @@ Signup form shipped; copy review open."
         assert_eq!(s.asker_of(t).unwrap().as_deref(), Some("Priya Shah"));
     }
 
-    /// Codex on Windows is npm's `codex.cmd`: a Pilot's prompt of several lines cannot be a batch file's argument (the
-    /// owner's "@wren" failed to start: "batch file arguments are invalid"), so `codex exec` reads it on stdin; one line
+    /// Codex on Windows is npm's `codex.cmd`: a Pilot's prompt of several lines cannot be a batch file's argument (an
+    /// "@wren" failed to start: "batch file arguments are invalid"), so `codex exec` reads it on stdin; one line
     /// stays an argument, and a real program takes it as one.
     #[test]
     fn a_codex_pilots_prompt_of_several_lines_goes_on_stdin_through_codex_cmd() {
@@ -4450,7 +4450,7 @@ Signup form shipped; copy review open."
         Store::open(dir.join("sequence.db")).unwrap()
     }
 
-    /// Owner, Nov 5 2026: "use Opus 5.5 medium" in the message picks the plain agent's model, so no card asks.
+    /// "use Opus 5.5 medium" in the message picks the plain agent's model, so no card asks.
     #[test]
     fn a_message_names_a_model_and_its_effort() {
         let m = named_model("claude", "@Claude use Opus 5.5 medium to draft the tiers").unwrap();

@@ -19,11 +19,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Most mentions one message can turn into prompts.
 pub const MAX_PROMPTS_PER_MESSAGE: usize = 4;
 
-/// The permission mode, model and effort a prompted agent runs with (owner decision Oct 22 2026): always what the
-/// person whose machine runs the agent set for it in this chat (the chat owner for the host's agents). Never read
-/// from the wire: a member's frame that tries to set them is refused (`Refusal::HostSettings`), and stray fields are
-/// ignored. For someone else's prompt the mode is [`peer_mode`]: the mode the chat owner set for that person (owner
-/// decision Oct 23 2026, wave 18).
+/// The permission mode, model and effort a prompted agent runs with: always what the person whose machine runs the
+/// agent set for it in this chat (the chat owner for the host's agents). Never read from the wire: a member's frame
+/// that tries to set them is refused (`Refusal::HostSettings`), and stray fields are ignored. For someone else's
+/// prompt the mode is [`peer_mode`]: the mode the chat owner set for that person (wave 18).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSettings {
     /// The chat's approval mode for this agent. Before the owner sets one: `ask`, the strictest (fails closed).
@@ -47,7 +46,7 @@ impl Default for RunSettings {
 }
 
 /// The permission mode a prompt by `author` (a person of the chat, or the person whose agent wrote it) runs with on
-/// `runner`'s machine, for an agent whose own mode there is `agent_mode` (owner decision Oct 23 2026, wave 18):
+/// `runner`'s machine, for an agent whose own mode there is `agent_mode` (wave 18):
 /// - on the chat owner's machine: the mode the owner set for that person ([`Roster::mode_of`]: `ask` when none), never
 ///   the person's own choice and never another person's;
 /// - the chat owner prompting another person's agent: that machine's own mode for its agent (the owner sets nobody's

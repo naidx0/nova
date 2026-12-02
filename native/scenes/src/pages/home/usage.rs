@@ -462,7 +462,7 @@ mod tests {
         assert!(sample_parts(&[], &[]).is_empty());
     }
 
-    /// T82 (owner: "I'm clicking week ... the by model under doesn't change"): each range carries its own By model rows,
+    /// T82 (picking Week left the By model rows under it unchanged): each range carries its own By model rows,
     /// and the table follows the range on screen.
     #[test]
     fn by_model_follows_the_selected_range() {

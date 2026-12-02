@@ -1,5 +1,5 @@
-//! A project's look (owner, Nov 20 2026, plan section 14: "letting people choose when adding a project folder or
-//! github repo, with a color as well like T3 Code does"): a glyph or two letters of its name, on a colour. A coding
+//! A project's look (plan section 14: people choose it when adding a project folder or GitHub repo, with a colour,
+//! as T3 Code does): a glyph or two letters of its name, on a colour. A coding
 //! thread wears it wherever the laptop stood; a chat with no project keeps the laptop.
 //!
 //! The store keeps only what the person picked (`projects.icon`, `projects.color`, both NULL until then). With

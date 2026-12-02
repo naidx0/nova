@@ -1,4 +1,4 @@
-//! Keeping a shared project's branch honest (owner decision 8): the app reads its own checkout's status and runs the
+//! Keeping a shared project's branch honest: the app reads its own checkout's status and runs the
 //! read-only fetch timer, and nothing else. Every git call goes through [`Git::run`], which refuses anything
 //! `seq_peer::workspace::is_read_only_git` does not allow (so a pull, push, merge, reset or switch can never start
 //! from here), with no console window and no prompt for credentials.

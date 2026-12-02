@@ -69,7 +69,7 @@ fn a_row_hover_is_full_on_arrival_and_fades_out_over_hover(cx: &mut TestAppConte
     set_virtual_now(None);
 }
 
-/// Round 2, lane M (owner, Nov 27 2026: "it snaps so fast you don't feel like you interact with it"): a clickable list
+/// Round 2, lane M (a press that snapped too fast did not feel like an interaction): a clickable list
 /// row shows its press on the frame the button goes down, before the click lands, and eases it out over `ease::PRESS`
 /// once the button comes up. The click itself is not delayed.
 #[gpui::test]

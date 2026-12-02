@@ -87,7 +87,7 @@ impl ButtonRole {
     }
 }
 
-/// #889 (owner, Nov 12): a button's job picks its fill (docs/redesign/BUTTONS.md has the table).
+/// #889: a button's job picks its fill (docs/redesign/BUTTONS.md has the table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hierarchy {
     /// A decision on a request (Approve, Decline, Review, Allow, Deny): the small pill in a list row and in a card
@@ -99,7 +99,7 @@ pub enum Hierarchy {
     PrimaryLarge,
 }
 
-/// Pills sized by place, not by importance (owner, Nov 12: "less is more"; grok-ref.md section 4). Importance is the
+/// Pills sized by place, not by importance (less is more; grok-ref.md section 4). Importance is the
 /// fill, never the size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillSize {
@@ -248,7 +248,7 @@ impl Button {
     /// primary; the rest and every decision inside a list row keep the outline (UI-RULES 3/4: a row holds no fill).
     /// `main` keeps its place (rightmost) and its long width at 32.
     pub fn decision(id: impl Into<ElementId>, text: impl Into<SharedString>, main: bool) -> Self {
-        // Owner, Nov 17 (round 0 raters, all three; xai-ref/01-bot-thread-approval.jpg "Send it"): the main decision is
+        // As in xai-ref/01-bot-thread-approval.jpg ("Send it"), the main decision is
         // the ink pill, as the composer's send is, not the accent blue; dimmed it stays a readable grey.
         let kind = if main { ButtonKind::Primary } else { ButtonKind::Quiet };
         // BRAND 10: Approve and Decline are full-length pills, 32 by 140 at least, both of them.
@@ -353,7 +353,7 @@ impl Button {
     pub fn height(&self) -> f32 {
         self.role().height()
     }
-    /// A pill at the toolbar size too, whatever the kind (onboarding's buttons, owner #345): the frequent role unless a
+    /// A pill at the toolbar size too, whatever the kind (onboarding's buttons, #345): the frequent role unless a
     /// pill role is already set.
     pub fn pill(self) -> Self {
         if self.role().is_pill() {
@@ -731,7 +731,7 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 6 02:03Z: the "hit the limit" control is too big, and a pill beside a square is inconsistent. The pair is
+    /// The "hit the limit" control was too big, and a pill beside a square was inconsistent. The pair is
     /// one height (the card's pill, not 44) and one shape: round ends like the send circle's (radius half the height).
     struct CardFoot;
 
@@ -747,7 +747,7 @@ mod tests {
         }
     }
 
-    /// T63 (owner, Nov 6: "the buttons are longer, the ones you should be clicking are longer"): a card's primary pill
+    /// T63 (the button you should be clicking is the longer one): a card's primary pill
     /// (approval, question, New Pilot) is the long variant, at least 160 wide; the quiet pill stays compact.
     #[gpui::test]
     fn a_cards_primary_is_long_and_its_quiet_stays_compact(cx: &mut TestAppContext) {
@@ -827,7 +827,7 @@ mod tests {
         // Contract change (BRAND 10 and 16): Approve and Decline are full-length 40 pills, 120 wide at least.
         assert_eq!((d.hierarchy(), d.height(), d.corner_radius()), (Some(Hierarchy::Decision), 32.0, 16.0), "a decision is the 32 pill");
         assert!(d.long && Button::decision("d", "Decline", false).long, "both decisions are full length");
-        // Contract change (owner, Nov 17; xai-ref/01-bot-thread-approval.jpg "Send it"): the main decision is the ink pill.
+        // Contract change (xai-ref/01-bot-thread-approval.jpg "Send it"): the main decision is the ink pill.
         assert!(d.is_filled() && d.kind == ButtonKind::Primary, "the card's main decision is the ink primary");
         let t = crate::theme::Theme::light();
         assert_eq!((d.chrome(&t, 0.).0, d.ink(&t)), (t.text1, t.bg), "ink fill, page-coloured label, as the composer's send");

@@ -1,7 +1,7 @@
 //! Reviewer tests for PR #1253 (#1051), written from the review lenses before reading the builder's tests, adopted in
 //! the PR. A child module of `seq_shell::connectors` so it reaches `catalog` and `connect` as Tools does.
 //!
-//! Contract change, owner: "client IDs and client secrets... connect it through their agents". Nova's
+//! Contract change: no client IDs or client secrets; people connect a service through their agents. Nova's
 //! own Sign in with Google is gone with its client, and its lenses (the client secret, the sign-in lifecycle, the scope)
 //! with it. The migration of old pasted-token rows stays.
 //!

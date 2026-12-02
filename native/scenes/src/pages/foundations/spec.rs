@@ -2,7 +2,7 @@
 //! dashed 430 x 220 tiles, each the empty state of the surface it names. The tile labels are the
 //! one place explainer copy is allowed (SCREENS 005). Home's empty Docs and Needs you draw nothing
 //! (minimal text: no line that only says a list is empty), so their tiles are empty too. The "COMPONENT SPEC" kicker is text-3, not
-//! the reference's blue (owner rule: blue only for primary actions).
+//! the reference's blue (rule: blue only for primary actions).
 
 use gpui::{div, App, ParentElement, Styled};
 use nova_kit::controls::{empty_state, Button};

@@ -262,8 +262,8 @@ pub struct RunsOn {
 }
 
 impl RunsOn {
-    /// What the header draws after the agent's logo (owner, Nov 6 2026: "just the icon and then the model name, not
-    /// both"): the picked model, or with none the agent's default (its first listed) model; never the agent's name.
+    /// What the header draws after the agent's logo (just the icon and then the model name, not
+    /// both): the picked model, or with none the agent's default (its first listed) model; never the agent's name.
     pub fn shown(&self) -> SharedString {
         if !self.default {
             return self.model.clone();
@@ -524,7 +524,7 @@ pub fn top_bar(pill: AnyElement, right: Option<AnyElement>, cx: &App) -> AnyElem
         .into_any_element()
 }
 
-/// Owner, Nov 28 22:23 (shot 07): a channel's or a thread's title sits on the bar's left and stays discreet, as a coding
+/// A channel's or a thread's title sits on the bar's left and stays discreet, as a coding
 /// session's does: its kind glyph (none on a channel, whose "#" leads the name), the name at the session title's 14 / 400,
 /// then quiet second words. Pressing it opens Details. A Pilot's keeps the centred pill.
 pub fn room_title(id: &'static str, lead: Option<&'static str>, name: SharedString, sub: Option<SharedString>, on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -986,7 +986,7 @@ mod tests {
                     "{room} at {w}: the pill runs under the controls: {pill:?} vs {right:?}"
                 );
                 assert!(f32::from(pill.left()) >= f32::from(bar.left()) - 0.5, "{room} at {w}: the pill stays in the bar: {pill:?} vs {bar:?}");
-                // Contract change (owner, Nov 28 22:23, shot 07): a channel's title sits on the bar's left, discreet; a
+                // Contract change: a channel's title sits on the bar's left, discreet; a
                 // group chat keeps the centred pill until that surface is walked.
                 if room == "channel" {
                     let name = vcx.debug_bounds("room-title-name").unwrap_or_else(|| panic!("{room} at {w}: the name draws"));
@@ -999,7 +999,7 @@ mod tests {
         }
     }
 
-    /// The Pilot's settings (owner picks, Grok Bot's DM): Full access and the Always-ask-before words land on the Pilot
+    /// The Pilot's settings (the picked references, Grok Bot's DM): Full access and the Always-ask-before words land on the Pilot
     /// and read back; its tools and notes count read as "Gmail, Notion, X" and "1,284".
     #[test]
     fn the_pilot_panel_saves_autonomy_and_ask_before() {
@@ -1038,7 +1038,7 @@ mod tests {
         assert_eq!(api.thread_unread(Some(&[dm])).unwrap()[0].unread, 0, "reading it marks it seen");
     }
 
-    /// B2 (owner walkthrough, Nov 5 2026, image-6): a sent message's `[[kind:Name]]` draws as its inline chip on the
+    /// B2: a sent message's `[[kind:Name]]` draws as its inline chip on the
     /// person's data, never as brackets: the person's bubble read from the store, the Pilot's answer that names it,
     /// and the goal line the ask became.
     /// Audit ui-r1 #35 (Nov 24): a DM's "Worked for" steps start closed, even in a DM with a folder (a Pilot DM is
@@ -1107,7 +1107,7 @@ mod tests {
     /// Reactions on DM bubbles (part 7 did channel posts only): the person's bubble and the Pilot's bubble each know
     /// their stored message, and a reaction on the Pilot's reads back from the store as the person's own when the DM
     /// opens again.
-    /// Changed contract (686, owner Nov 11: a DM with one Pilot takes no reactions): that reaction drew as a pill and the
+    /// Changed contract (686: a DM with one Pilot takes no reactions): that reaction drew as a pill and the
     /// hovered bubble slotted its add-reaction button out beside it; drawn now, neither shows, and Reply still does.
     #[gpui::test]
     fn a_dm_bubble_takes_a_reaction_and_reads_it_back(cx: &mut gpui::TestAppContext) {
@@ -1316,7 +1316,7 @@ mod tests {
         assert!(vcx.debug_bounds("access-strip").is_none(), "a Pilot on Full access never asks");
     }
 
-    /// Owner, Nov 16: the Pilot's title menu renames it in place and opens its look and settings; a rename shows at
+    /// The Pilot's title menu renames it in place and opens its look and settings; a rename shows at
     /// once and reaches the stored profile, keeping the model it runs on.
     #[gpui::test]
     fn the_title_renames_the_pilot_in_place_and_keeps_its_profile(cx: &mut gpui::TestAppContext) {
@@ -1344,7 +1344,7 @@ mod tests {
         assert_eq!((stored.name.as_str(), stored.agent.as_str(), stored.model.clone()), ("Scout Prime", "claude", mate.model.clone()), "renamed, nothing else changed");
     }
 
-    /// Contract change (Good Company BRAND.md 5, 10 and 16, Nov 19 2026; was the owner's Nov 16 "Runs on" and Settings
+    /// Contract change (Good Company BRAND.md 5, 10 and 16, Nov 19 2026; was a "Runs on" and Settings
     /// row at the buttons' role): the top bar holds only the room's name, in a 36 high pill with a face 20.
     /// Contract change (Nov 26): the name is BRAND.md 5's screen title, 17 / 500; this pinned 600, heavier than the
     /// table and than DECISIONS' "nothing loud or bold in controls".
@@ -1357,9 +1357,8 @@ mod tests {
         assert_eq!((PILL_H, PILL_LEAD), (36.0, 20.0), "a 36 pill, a face 20");
     }
 
-    /// The owner: "I put my pilot on full access by default. Then I click here and it's on
-    /// auto." A new chat with a Pilot starts on the Pilot's own access: the Autonomy row and its menu say Full access
-    /// before any settings were opened (the view started on the sample's Auto until then).
+    /// A Pilot set to full access by default must not show Auto when its chat is opened. A new chat with a Pilot
+    /// starts on the Pilot's own access: the Autonomy row and its menu say Full access before any settings were opened (the view started on the sample's Auto until then).
     #[gpui::test]
     fn a_new_chat_starts_on_the_pilots_default_access(cx: &mut gpui::TestAppContext) {
         use super::super::data;
@@ -1382,8 +1381,8 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.prefs.permission), 0);
     }
 
-    /// The owner: "It doesn't make sense to change or configure the agent's model and effort
-    /// in the chat box if you already have it set up for them by default." A Pilot chat's box is the plus, the words and
+    /// The agent's model and effort are not changed in the chat box when the Pilot already has them set up by
+    /// default. A Pilot chat's box is the plus, the words and
     /// send: no model tail. The Pilot's model stays in Details, whose Model row still opens the one picker.
     #[gpui::test]
     fn a_pilot_chats_box_carries_no_model_picker(cx: &mut gpui::TestAppContext) {

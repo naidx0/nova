@@ -171,7 +171,7 @@ const LIST_W: f32 = 280.0;
 /// The Tools and Skills rows of the "+" menu (the old app's `plusItems`: each only where it has something to list).
 pub fn menu_items(composer: WeakEntity<Composer>, skills: &[SharedString], cx: &mut App) -> Vec<MenuItem> {
     let mut out = Vec::new();
-    // Each goes in as the old app's inline token, drawn in the sent message as a chip (owner, Nov 5 2026).
+    // Each goes in as the old app's inline token, drawn in the sent message as a chip.
     let tools = TOOLS.iter().map(|t| (format!("tool-{}", t.id), t.icon, SharedString::from(t.name), SharedString::from(t.hint), None, super::refs::tool_token(t.name))).collect();
     out.push(list_item("tools", nova_kit::icons::TOOLS_ICON, "Tools", tools, true, composer.clone(), cx));
     if !skills.is_empty() {
@@ -276,7 +276,7 @@ fn scan_commands(home: &std::path::Path) -> Vec<(SharedString, SharedString)> {
     out
 }
 
-/// The `/` list (T14, owner walkthrough Nov 6: copy skills, commands and slash and use them): the
+/// The `/` list (T14: copy skills, commands and slash and use them): the
 /// person's skills, then the workspace's commands, then the built-in slash entries, each row with its kind.
 pub fn slash_list(skills: &[SharedString], commands: &[(SharedString, SharedString)], builtin: Vec<nova_kit::controls::composer::Command>) -> Vec<nova_kit::controls::composer::Command> {
     use nova_kit::controls::composer::{Command, CommandKind};

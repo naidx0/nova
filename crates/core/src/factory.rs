@@ -19,7 +19,7 @@ const MIN: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MIN;
 
 /// A ticket in planning, building, checking, gates or review for longer than this needs the person, whatever its checks say
-/// (owner, Oct 30 2026: "1:15", read as 1 h 15 min; it was 2 h). Queued work is waiting for a free builder, not stuck. The
+/// (1 h 15 min; it was 2 h). Queued work is waiting for a free builder, not stuck. The
 /// Tauri command passes this; tests pass their own.
 pub const STUCK_AFTER_MS: i64 = 75 * MIN;
 
@@ -320,7 +320,7 @@ pub fn stage_word(s: Status) -> &'static str {
     }
 }
 
-/// Whole minutes: "45 min" under an hour, else "2 h" or "1 h 20 min" (owner, Oct 30 2026: "in Building 1 h 20 min"; it was
+/// Whole minutes: "45 min" under an hour, else "2 h" or "1 h 20 min" (as in "In building 1 h 20 min"; it was
 /// "3.3 h" over two hours).
 pub fn duration(ms: i64) -> String {
     let m = (ms.max(0) + MIN / 2) / MIN;

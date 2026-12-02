@@ -262,7 +262,7 @@ fn a_members_prompt_runs_with_the_owners_mode_model_and_effort_and_cannot_choose
     );
     assert_eq!(w.host.head(), head);
     assert!(w.hsink.0.is_empty());
-    // Owner decision Oct 23 2026 (wave 18) changed where the mode comes from: a person's prompt runs with the mode the
+    // The wave 18 decision changed where the mode comes from: a person's prompt runs with the mode the
     // owner set for that person (`Access::mode`, `ask` when none), the model and effort still the owner's for the agent.
     // This test said the mode was the agent's; the owner now sets Ana's to the agent's mode, so the run is the same and
     // what it proves (the member chooses none of the three) is unchanged. `peer_modes.rs` tests the per-person modes.
@@ -652,7 +652,7 @@ fn who_pays_is_the_machine_that_runs_the_agent_on_every_copy_of_the_roster() {
             assert_eq!(c.person(), Some(payer), "{a}");
         }
     }
-    // Owner decision Oct 23 2026 (wave 18): Ana's prompt on Bo's machine runs with the stricter of the mode the chat
+    // Decision (wave 18): Ana's prompt on Bo's machine runs with the stricter of the mode the chat
     // owner set for her and Bo's own mode for his agent. This test asserted Bo's settings alone; Alex now gives Ana Skip,
     // so the stricter of the two is Bo's own Skip and the run is what it was (`peer_modes.rs` tests the capping).
     w.host

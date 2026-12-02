@@ -1,5 +1,5 @@
-//! Plan section 13, M3 (owner, Nov 20 2026: "everything in general should also be draggable, moveable ... make sure we
-//! can communicate that clearly"): the grip a row that reorders shows under the pointer, the queue's six dots, so a drag
+//! Plan section 13, M3 (everything in general should also be draggable and movable, and say so
+//! clearly): the grip a row that reorders shows under the pointer, the queue's six dots, so a drag
 //! reads before it starts. Every list that reorders (the queue, the sidebar's rows, routines, the board's cards) draws
 //! this one grip; the dragged row lifts and a line shows where it lands, as each list already did.
 

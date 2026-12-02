@@ -369,7 +369,7 @@ mod tests {
         assert!(!err.contains(&*home.to_string_lossy()), "no raw path in the line");
     }
 
-    /// T44 (owner: "a premade screen ... make it a legitimate screen people can talk to"), throwaway store, fake CLI:
+    /// T44 (not a premade screen but a real one people can talk to), throwaway store, fake CLI:
     /// opening setup makes the Setup Pilot's thread, its first turn shows the agents card with the found sources as
     /// pills; picking one records the choice, runs a real turn, brings that agent's setup (the summary card) and asks the
     /// next step.
@@ -431,7 +431,7 @@ mod tests {
         });
     }
 
-    /// T86 (owner image-6: "the error is super ugly"): a page error is the kit's card (title, one line, Retry), and a
+    /// T86 (the old error looked bad): a page error is the kit's card (title, one line, Retry), and a
     /// chip whose file is gone says so in one line, the path only in the hover detail.
     #[gpui::test]
     fn a_page_error_is_the_kits_card_and_a_missing_file_is_one_plain_line(cx: &mut gpui::TestAppContext) {

@@ -1,9 +1,9 @@
 //! Vendor logos: the agents and connectors we connect to, each in its own shape and all filled with our gradient, the
-//! one the landing page fills them with (owner, Nov 20 2026, reviews 6 and 7: "map the logos to our theme tokens",
-//! "styled like our landing page", then "where they have the gradient, not just still colour"). The page masks its
+//! one the landing page fills them with (the logos map to our theme tokens, styled like the landing page, with its
+//! gradient rather than a still colour). The page masks its
 //! `--logo-fill` with the mark (`site/src/app/app.css`, `.nv-brand`): sky to deep sky on light, sky to peach on dark,
 //! at 150 degrees. [`fill`] is that gradient and [`crate::icons::icon`] paints every `logo-` file with it. Until then
-//! each logo drew in its brand's colour (owner, Nov 5: "not monotone"), which put orange, red and purple on screens
+//! each logo drew in its brand's colour (so they were not monotone), which put orange, red and purple on screens
 //! that are otherwise ink and one blue. The files are the old app's (`app/ui/src/logos.ts`, Simple Icons paths) in
 //! `assets/icons/logo-<key>.svg`. docs/redesign/ICONS.md 6.
 
@@ -25,9 +25,9 @@ pub const TINT_LIGHT: u32 = 0x4393de;
 /// One colour for a logo on dark, where a gradient cannot draw: the sky.
 pub const TINT_DARK: u32 = SKY;
 
-/// Every logo key. Devin's is the three hexagons of devin.ai's own favicon (owner, Nov 20: "this is the Devin logo"). OpenCode's is the Simple
+/// Every logo key. Devin's is the three hexagons of devin.ai's own favicon, the real Devin logo. OpenCode's is the Simple
 /// Icons mark the site ships. OpenRouter's and Ollama's are from the brands' own files (source in each svg); LM Studio
-/// publishes no SVG, so it has no logo. Docker's is the Simple Icons mark (owner, Nov 19: the real logo).
+/// publishes no SVG, so it has no logo. Docker's is the Simple Icons mark (the real logo).
 pub const LOGOS: &[&str] = &[
     "claude",
     "codex",
@@ -170,8 +170,8 @@ mod tests {
             assert_eq!(key(k), Some(*k));
             assert!(crate::assets::exists(&file(k)), "{k} is not embedded");
         }
-        // Contract change (owner, Nov 20 2026, reviews 6 and 7: "map the logos to our theme tokens ... styled like
-        // our landing page"; it was "not monotone", each brand in its own colour): no logo draws in its brand's
+        // Contract change (the logos map to our theme tokens, styled like our landing page; they were not monotone,
+        // each brand in its own colour): no logo draws in its brand's
         // colour or in the text's ink. Each is filled with the page's gradient (the tests below); where only one
         // colour can draw, it is the theme's sky: the signal on dark, halfway to light's deep sky on light.
         let (l, d) = (Theme::light(), Theme::dark());
@@ -218,9 +218,8 @@ mod tests {
         assert_eq!(alpha(4, 32), 0, "the left edge between the two left hexagons is open");
     }
 
-    /// Owner, Nov 20 2026: "make sure the logo slice is like we did on our site, where they have the gradient, not
-    /// just still colour". The fill is the landing page's own `--logo-fill`, read from the site's stylesheets, so the
-    /// two cannot drift.
+    /// The logos look as on our site, with the gradient, not a still colour. The fill is the landing page's own
+    /// `--logo-fill`, read from the site's stylesheets, so the two cannot drift.
     #[test]
     fn the_logo_fill_is_the_landing_pages() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/src");

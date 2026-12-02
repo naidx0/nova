@@ -279,7 +279,7 @@ pub struct Invited {
     pub expires_at: i64,
 }
 
-/// A team admin's or technical staff's request to be let into the chat (owner decision Oct 23 2026).
+/// A team admin's or technical staff's request to be let into the chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessRequest {
     pub request: u64,
@@ -1064,7 +1064,7 @@ impl HostSession {
         Ok((Some(h), changes))
     }
 
-    /// Nobody adds themselves to a chat (owner decision Oct 23 2026): not by a team `Add` of their own id, not by
+    /// Nobody adds themselves to a chat: not by a team `Add` of their own id, not by
     /// inviting or admitting their own key. They ask the owner instead (`RequestAccess`).
     fn adds_self(&self, key: &KeyId, op: &MemberOp) -> bool {
         match op {
@@ -1117,8 +1117,8 @@ impl HostSession {
             return Err(Denied::ChatDeleted);
         }
         let actor = self.roster.person_by_key(&key).cloned();
-        // An invitation that names the person's permission mode is the chat owner's alone (owner decision Oct 23 2026,
-        // wave 18); one without a mode, whoever may bring people in.
+        // An invitation that names the person's permission mode is the chat owner's alone (wave 18); one without a
+        // mode, whoever may bring people in.
         let needs = if self.roster.sets_mode(op) {
             Action::SetMode
         } else {
@@ -2427,7 +2427,7 @@ impl HostSession {
             host_seq: None,
         };
         // A friend or teammate invited by someone who may: the moment they accept (this Hello), they are in, with no
-        // second screening (owner decision Oct 23 2026).
+        // second screening.
         if let Some(i) = self.invited.iter().position(|v| v.key == key) {
             let inv = self.invited.remove(i);
             if inv.expires_at > now && self.may_still_invite(&inv.by) {
@@ -2464,7 +2464,7 @@ impl HostSession {
             }
             let name = &crate::social::clean_line(name, &key.short(), 80);
             // The invite is spent on this key now. Without auto-accept (the default), or for a machine that was
-            // removed from this chat, it waits for the owner's or an admin's yes (owner decision Oct 23 2026).
+            // removed from this chat, it waits for the owner's or an admin's yes.
             match self.roster.reserve_invite(&key, &code, now) {
                 Ok(true) if !self.roster.removed.contains(&key) => {}
                 Ok(_) => {
@@ -3486,7 +3486,7 @@ impl HostSession {
             .position(|h| h.id == held)
             .ok_or("no such held prompt")?;
         // It runs with the mode the owner has set for its author now (a change since it was held applies), and not at
-        // all for someone who is no longer in the chat (owner decision Oct 23 2026, wave 18).
+        // all for someone who is no longer in the chat (wave 18).
         let mut prompt = self.held[i].prompt.clone();
         if !prompt.own {
             let Some(author) = self.roster.person_by_key(&prompt.from_key).cloned() else {
@@ -3971,7 +3971,7 @@ impl HostSession {
         }
     }
 
-    /// The owner's own checkout of the chat's project (owner decision 8): members see it like a member's. Checked
+    /// The owner's own checkout of the chat's project: members see it like a member's. Checked
     /// first ([`crate::workspace::validate`]): a path, a credential in the remote or a status for someone else is
     /// refused, never sent.
     pub fn local_workspace(

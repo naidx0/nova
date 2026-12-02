@@ -1,7 +1,7 @@
 //! Popover menu pieces (COMPONENTS D "Popover menu"): section label, rows with an icon, a label
 //! and a right hint, dividers. Rows are 32 tall with the hover fill inset 6.
 //!
-//! One menu style for the app (owner, Nov 6 02:03Z, the "Open beside / Open here / Open in ..." menu of his favourite
+//! One menu style for the app (the "Open beside / Open here / Open in ..." menu of the chosen
 //! reference): a 16 px glyph, a 14 label, a quiet shortcut hint at the right, hairline dividers, the highlighted row at
 //! 8 px corners. The constants below are shared with the overlay menus (`overlays::menu`).
 

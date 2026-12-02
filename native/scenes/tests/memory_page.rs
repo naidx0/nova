@@ -1,12 +1,12 @@
-//! Memory, the fourth view of Home's switch (the owner: "we have Home docs usage one of those should be memory"),
+//! Memory, the fourth view of Home's switch (beside Home, Docs and Usage),
 //! driven through GPUI's test app against a throwaway back end (`boot_temp`) with a team workspace and its people:
 //! Home's switch opens it and goes back; its two sides split the notes and the workspace's says who reads it and who
 //! adds to it, from its people; a note says who added it; Forget has Undo; Move to the workspace asks first, naming
-//! who will see it, and has Undo; back to Personal it goes straight. Round 2 (the owner: "make sure we're actually
-//! saving on the right trick or it's not just making the page look pretty"): a Pilot's Read and Write switches are kept
+//! who will see it, and has Undo; back to Personal it goes straight. Round 2 (the settings are really
+//! saved and used, not just drawn): a Pilot's Read and Write switches are kept
 //! in the store and hold its turns and writes; a hovered or focused note offers pin, move and forget on its row; the
 //! notes read as a graph; and the app opened again on the same folders shows every change it kept. Never the person's
-//! own folders, never a real agent CLI. Walk r6 (Max: one page, Overview, Notes, Graph, Requests, and access set once):
+//! own folders, never a real agent CLI. Then one page (Overview, Notes, Graph, Requests, and access set once):
 //! the notes are the Notes part, the graph its own part, and the switches stand in the access sheet the Overview's
 //! Access line opens.
 
@@ -160,7 +160,7 @@ fn homes_switch_has_memory_as_its_fourth_view(cx: &mut TestAppContext) {
     click(&mut vcx, "home-view-seg3");
     draw(&mut vcx);
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), nova_shell::sidebar::memory(), "Memory opens");
-    // Contract change (walk r6, Max: one page in four parts): Memory opens on its Overview, under its own switch.
+    // Contract change (one page in four parts): Memory opens on its Overview, under its own switch.
     assert!(drawn(&mut vcx, "memory-part".into()) && drawn(&mut vcx, "memory-stats".into()), "its parts, on the Overview");
     assert!(drawn(&mut vcx, "home-view-seg3".into()), "under the same switch");
     click(&mut vcx, "home-view-seg1");
@@ -197,7 +197,7 @@ fn the_sides_split_the_notes_and_the_workspace_says_who_reads_and_adds(cx: &mut 
     click(&mut vcx, "memory-side-workspace");
     draw(&mut vcx);
     assert!(drawn(&mut vcx, format!("memory-row-{theirs}")) && !drawn(&mut vcx, format!("memory-row-{mine}")), "the workspace's notes");
-    // Contract change (walk r6, access set once): who reads it is in the access sheet, the workspace's side named.
+    // Contract change (access set once): who reads it is in the access sheet, the workspace's side named.
     access_sheet(&mut vcx);
     for who in ["me", "priya", "sam"] {
         assert!(drawn(&mut vcx, format!("memory-ws-person-{who}")), "{who} is listed among who reads Northwind");
@@ -301,8 +301,8 @@ fn access(api: &Api, ws: Option<&str>, pilot: &str) -> Access {
 }
 
 /// Each Pilot's access on each side is what the store keeps, and the core holds the Pilot's turns and writes to it;
-/// Auto, both on, is said in plain words. Contract change (Max, Nov 30 19:28: "this I feel like it should be easier
-/// to handle"): one choice per Pilot (Reads and adds, Reads only, Off) where there were Read and Write switches.
+/// Auto, both on, is said in plain words. Contract change (two switches per Pilot were hard to
+/// handle): one choice per Pilot (Reads and adds, Reads only, Off) where there were Read and Write switches.
 #[gpui::test]
 fn a_pilots_read_and_write_switches_are_kept_and_hold_its_turns(cx: &mut TestAppContext) {
     let api = boot(cx, "memory-page-access");
@@ -315,7 +315,7 @@ fn a_pilots_read_and_write_switches_are_kept_and_hold_its_turns(cx: &mut TestApp
     let both = given(&api, thread, Some(folder));
     assert!(both.contains("pnpm") && both.contains("Tuesdays"), "Auto: Mira's turn reads both sides: {both}");
     let (_nova, mut vcx) = open(cx);
-    // Contract change (walk r6, access set once): the switches stand in the access sheet, both sides in one.
+    // Contract change (access set once): the switches stand in the access sheet, both sides in one.
     assert!(!drawn(&mut vcx, format!("memory-reader-{mira}")), "no switches on the page itself");
     access_sheet(&mut vcx);
     assert!(drawn(&mut vcx, format!("memory-reader-{mira}")), "Mira's row under Personal");
@@ -409,7 +409,7 @@ fn the_graph_shows_a_note_on_hover_and_a_dot_opens_it(cx: &mut TestAppContext) {
     click(&mut vcx, "memory-part-seg2");
     draw(&mut vcx);
     assert!(drawn(&mut vcx, "memory-graph".into()) && drawn(&mut vcx, "memory-part-count".into()), "the graph, its count on the switch's row");
-    assert!(!drawn(&mut vcx, "memory-graph-key".into()), "no line explaining it (walk r6: minimal text)");
+    assert!(!drawn(&mut vcx, "memory-graph-key".into()), "no line explaining it (minimal text)");
     assert!(drawn(&mut vcx, "memory-cluster-0".into()), "the two notes from # launch gather, named");
     assert!(!drawn(&mut vcx, format!("memory-row-{a}")), "no list rows under the graph");
     // Where the graph lays the first dot out: its cluster's spiral, inside the canvas.
@@ -587,7 +587,7 @@ fn the_app_opened_again_shows_every_change_the_page_kept(cx: &mut TestAppContext
     assert_eq!(given(&api, thread, None), "", "Mira's turn reads nothing of Personal");
 }
 
-/// Walk r6 (lane M3's seed): "deploys staging" listed "From # billing: decision 1 ..." as Keyword, its words in the
+/// A search for "deploys staging" listed "From # billing: decision 1 ..." as Keyword, its words in the
 /// topic the row did not show. A hit comes back only for a reason on its row: its words, its topic (shown on its
 /// byline when that is where the words were) or, for an agent's aliases, which are never shown, a row that says Alias.
 #[gpui::test]
@@ -622,7 +622,7 @@ fn a_search_hit_shows_why_it_came_back(cx: &mut TestAppContext) {
     assert_eq!(page, hits.iter().map(|h| h.uid.clone()).collect::<Vec<_>>());
 }
 
-/// Max's walk (Nov 30 18:42, "look at these corners"): on a long Pilot list the Access sheet's inner card ran to the
+/// The sheet's corners: on a long Pilot list the Access sheet's inner card ran to the
 /// sheet's edge with no padding under it, and the square fade over it painted out the bottom corner. The list scrolls
 /// inside the sheet's padding: its foot (and the fade over it) end a card's foot above the sheet's edge, clear of the
 /// round corners.
@@ -630,7 +630,7 @@ fn a_search_hit_shows_why_it_came_back(cx: &mut TestAppContext) {
 fn the_access_sheet_keeps_its_padding_and_corners_on_a_long_list(cx: &mut TestAppContext) {
     let api = boot(cx, "memory-access-long");
     northwind(&api);
-    for name in ["Ada", "Bea", "Cal", "Dot", "Eli", "Fay", "Gus", "Hal", "Ivy", "Jo", "Kit", "Lou", "Max", "Ned"] {
+    for name in ["Ada", "Bea", "Cal", "Dot", "Eli", "Fay", "Gus", "Hal", "Ivy", "Jo", "Kit", "Lou", "Mo", "Ned"] {
         hire(cx, &api, name);
     }
     let (_nova, mut vcx) = open(cx);
@@ -653,7 +653,7 @@ fn the_access_sheet_keeps_its_padding_and_corners_on_a_long_list(cx: &mut TestAp
     assert!(drawn(&mut vcx, "memory-dream-set".into()), "and its foot comes into view");
 }
 
-/// Max, Nov 30 19:28 ("easier to handle"): All Pilots at the top sets every Pilot on that side at once, and says Mixed
+/// Easier to handle: All Pilots at the top sets every Pilot on that side at once, and says Mixed
 /// when they differ; the last row's control scrolls clear of the sheet's fade.
 #[gpui::test]
 fn all_pilots_sets_every_pilot_and_says_mixed_when_they_differ(cx: &mut TestAppContext) {

@@ -559,7 +559,7 @@ mod factory {
         assert_eq!(v.needs.len(), 1);
         let n = &v.needs[0];
         assert_eq!((n.kind, n.action), (NeedKind::Stuck, NeedAction::Decide));
-        // Contract changed Oct 30 2026 (owner: "in Building 1 h 20 min"): no "for", and hours with minutes instead of
+        // Contract changed (as in "In building 1 h 20 min"): no "for", and hours with minutes instead of
         // decimal hours ("3.3 h" read as 3 h 18 min to nobody). Was "In building for 2 h, past 2 h".
         assert_eq!(n.reason, "In building 2 h, past 2 h");
         let later = at_status(1, Status::Gates, T0 - 200 * MIN);
@@ -603,7 +603,7 @@ mod factory {
 
     #[test]
     fn the_absolute_cap_is_one_hour_fifteen() {
-        assert_eq!(STUCK_AFTER_MS, 75 * MIN, "owner, Oct 30 2026: 1:15");
+        assert_eq!(STUCK_AFTER_MS, 75 * MIN, "1:15");
         let v = view(
             vec![at_status(1, Status::Building, T0 - 80 * MIN)],
             &[],

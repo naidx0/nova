@@ -1,5 +1,5 @@
-//! Drag and move, M2 (owner, Nov 20 2026: "everything in general should also be draggable, moveable ... move it the
-//! way we want to"): panes beside the chat (a Pilot's Details, a side thread, a Page) resize from their left edges.
+//! Drag and move, M2 (everything in general is draggable and moveable, moved the way the person
+//! wants): panes beside the chat (a Pilot's Details, a side thread, a Page) resize from their left edges.
 //! The edge is the kit's, so it shows a line when pointed at or held. Several panes stand open at once, newest on the
 //! right (docs/plans/panes-plan.md); each keeps at least 300, the chat keeps 360, and the oldest gives way first. A
 //! dragged edge follows the pointer and locks onto the coding divider's shares (33, 40, 50, 66 and 75% of the page);
@@ -271,7 +271,7 @@ pub fn widths(sides: &[Side], window: &Window, cx: &App) -> (usize, Vec<f32>) {
 }
 
 /// The room a chat beside its panes keeps when they are at rest: a chat box at least 640 wide inside the beside
-/// gutters (owner, Nov 28, shot 50: "the chat box is very small").
+/// gutters (the chat box was very small).
 pub const CHAT_ROOM: f32 = 640.0 + 2.0 * super::view::BESIDE_GUTTER;
 
 /// The widths panes at rest (`(want, at rest)`, oldest first) take on a page `page_w` wide: each gives way, down to
@@ -611,7 +611,7 @@ mod tests {
         vcx.run_until_parked();
     }
 
-    /// Owner, Nov 28 (shot 50: "the chat box is very small", 668 wide beside a pane): beside a page at rest on a
+    /// The chat box was very small (668 wide beside a pane): beside a page at rest on a
     /// laptop's window the chat keeps room for a box at least 640 wide; the page gives way, down to its least.
     #[gpui::test]
     fn beside_a_page_at_rest_the_chat_box_keeps_640(cx: &mut gpui::TestAppContext) {

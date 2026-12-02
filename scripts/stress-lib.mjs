@@ -38,7 +38,7 @@ export function storedChat(threadId, turns, perTurn = 6) {
   return out;
 }
 
-/** Budgets (owner, wave 7: speed, memory, what the UI shows). A measured value over its budget is a finding, not a pass. */
+/** Budgets (wave 7: speed, memory, what the UI shows). A measured value over its budget is a finding, not a pass. */
 export const BUDGET = {
   gitInfoMs: 500,          // project_info on a big repo: for-each-ref + symbolic-ref
   statusMs: 2000,          // git status --porcelain before a branch switch

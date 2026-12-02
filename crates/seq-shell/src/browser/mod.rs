@@ -58,7 +58,7 @@ fn settings_file(data: &Path) -> PathBuf {
 }
 
 /// Which browser agents use: the person's own, signed in as them, or Nova's. Whether runs are listed the browser at all
-/// is its one switch ([`enabled`]), and approvals follow each run's access mode (the owner: "No 'Ask each time'").
+/// is its one switch ([`enabled`]), and approvals follow each run's access mode (there is no "Ask each time").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserChoice {
     /// The person's own running Chrome (or Edge, Brave, Arc), attached with their Allow: their sign-ins, none held here.

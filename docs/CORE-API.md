@@ -44,7 +44,7 @@ UI rule: `estimate` numbers carry a "est." label; `stale` numbers are dimmed wit
 // every connected account per provider for Settings > Providers
 { "provider": "claude",
   "accounts": [ { "id": "acc_claude_work", "provider": "claude", "name": "Work", "plan": "Max 20x",
-                  "identity": "max@example.com", "connected_as": "cli_sign_in", "is_default": true } ],
+                  "identity": "ana@example.com", "connected_as": "cli_sign_in", "is_default": true } ],
   "overrides": [ { "scope": "pilot:researcher", "account_id": "acc_claude_key" } ] }
 // connected_as: "cli_sign_in" | "api_key" | "proxy". is_default: the `global` default, else the provider's first account
 // (exactly one per provider). overrides: the narrower defaults in the store (project:, workspace:, pilot:).
@@ -55,7 +55,7 @@ UI rule: `estimate` numbers carry a "est." label; `stale` numbers are dimmed wit
 // Account
 { "id": "acc_claude_work", "provider": "claude", "label": "Work", "color": "#D97757",
   "home": "/home/u/.sequence/accounts/acc_claude_work", "imported": false, "created_at": 1792600000000,
-  "identity": "max@example.com", "plan": "Max 20x" }
+  "identity": "ana@example.com", "plan": "Max 20x" }
 // v2 identity?, plan?: last values reported by the CLI's own status (see SignInStatus); null until a status check reports them
 // provider: "claude" | "codex" | "gemini" | "opencode" | "cursor" | "grok" | "pi"
 // imported: true when `home` points at the CLI's default dir (~/.claude, ~/.codex) without copying
@@ -65,7 +65,7 @@ UI rule: `estimate` numbers carry a "est." label; `stale` numbers are dimmed wit
 // SignInStatus  (never contains token contents; file existence and CLI status commands only)
 { "account_id": "acc_claude_work", "state": "signed_in", "method": "cli_status",
   "detail": "claude auth status --json: signed in", "checked_at": 1792600000000,
-  "identity": "max@example.com", "plan": { "name": "Max 20x", "raw": "max/default_claude_max_20x", "source": "cli_status" },
+  "identity": "ana@example.com", "plan": { "name": "Max 20x", "raw": "max/default_claude_max_20x", "source": "cli_status" },
   "since": null }
 // state:  "signed_in" | "signed_out" | "expired" | "signing_in" | "unknown"
 //   v2 "expired":    the CLI status says not signed in (or says "expired") while a stored login still exists
@@ -76,7 +76,7 @@ UI rule: `estimate` numbers carry a "est." label; `stale` numbers are dimmed wit
 // v2 identity?: email (Claude `email`, Codex `account.email`) or org name, only when the CLI status reports it
 // v2 plan?:     { name, raw, source: "cli_status" } only when the CLI status reports it. Never from token files.
 //   Claude (`claude auth status --json`, `subscriptionType` + `rateLimitTier`):
-//     pro -> "Claude Pro", max + *20x* -> "Max 20x", max + *5x* -> "Max 5x", max -> "Max",
+//     pro -> "Claude Pro", max + *20x* -> "Max 20x", max + *5x* -> "Max 5x", max -> "Max" (plan),
 //     team -> "Claude Team", enterprise -> "Claude Enterprise"; authMethod api key/console -> "API key"
 //   Codex (`codex app-server` JSON-RPC `account/read`, the CLI's own status call, `account.planType`):
 //     free -> "ChatGPT Free", plus -> "ChatGPT Plus", pro -> "ChatGPT Pro", team -> "ChatGPT Team",
@@ -1867,7 +1867,7 @@ Nothing a take produces is ever sent for the person: Talk, Ask and Record all en
 already written, `[photo n]` markers in the words, the pictures attached), and Send is theirs. Ask adds two pictures named for what they are (`ask-screen-1920x1080-pointer-at-812x400.png`,
 `ask-around-pointer-960x600-pointer-at-480x300.png`; the pointer ringed in blue) and waits for Send unless `ask_preview`
 is off; Record keeps a running transcript, the screenshot hotkey's pictures go into it, and Finish puts one draft in
-the chat box (`[0:07] Screenshot 1` lines, files `walk-01-at-0m07s.png`). While Ask or Record shares the screen the bubble chord (default Ctrl+Shift+3) adds a photo of the whole screen instead of showing or
+the chat box (`[0:07] Screenshot 1` lines, files `recording-01-at-0m07s.png`). While Ask or Record shares the screen the bubble chord (default Ctrl+Shift+3) adds a photo of the whole screen instead of showing or
 hiding the bubble, and the talk chord starts a Record, then finishes it (a press while it is being transcribed is ignored). The talk key is
 Hold (talk while down, send on release) or Tap (press to start, press to send), one setting. A take that hears nothing for 30 s cancels itself
 (`voice://notice`). Esc is a global hotkey only while talking. The `voice_start` card (`show` kind, `{mode: record|ask,
@@ -4053,7 +4053,7 @@ its machine key — the same `machine` key peer chats use — so a computer has 
 { "url": "https://id.example.com", "signed_in": true, "bound": true,              // bound: the session sits on an
                                                                                  // already-active machine, so it
                                                                                  // may admit and revoke
-  "person": { "id": "p-1a2b3c4d5e6f7788", "email": "max@example.com", "created_at": 1792600000000 },
+  "person": { "id": "p-1a2b3c4d5e6f7788", "email": "ana@example.com", "created_at": 1792600000000 },
   "machine": { "key": "<64 hex>", "person_id": "p-...", "name": "MacBook Pro",    // this computer's row, or null
                "state": "active", "attested_at": 1792600000000, "added_at": 1792600000000 },
   "machines": [ { "key": "...", "state": "active" }, { "key": "...", "state": "pending" } ] }

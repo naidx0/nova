@@ -200,10 +200,10 @@ fn member_mode(hub: &sequence_core::approval::ApprovalHub, t: &Teammate) -> Mode
     }
 }
 
-/// The model and effort `t` runs on in chat `chat`: a Pilot's profile's (owner, Nov 5 2026: Wren on her Codex model
+/// The model and effort `t` runs on in chat `chat`: a Pilot's profile's (Wren on her Codex model
 /// in a channel too, not the CLI's default); a plain agent's (no profile, so no model of its own) as picked in this chat.
 pub fn turn_model(s: &Store, chat: &str, t: &Teammate) -> Option<gc::MemberModel> {
-    // A model asked and picked in this chat (owner, Nov 26: the channel's ask card) comes before the profile's.
+    // A model asked and picked in this chat (the channel's ask card) comes before the profile's.
     for key in [format!("mate:{}", t.id), format!("tm:{}", t.id)] {
         if let Some(m) = s.member_model(chat, &key) {
             return Some(m);
@@ -253,7 +253,7 @@ pub(crate) fn turning(store: usize) -> Vec<(String, i64, String)> {
 }
 
 /// A channel turn's entry in [`TURNING`]: the Pilot answering now, gone when the turn ends however it ends, and the
-/// pilots' status sent again at each change (owner, Nov 5 2026: the sidebar shows a Pilot working, then Idle).
+/// pilots' status sent again at each change (the sidebar shows a Pilot working, then Idle).
 struct Turning<'a> {
     api: &'a Api,
     thread: i64,
@@ -467,7 +467,7 @@ impl SessionRunner<'_> {
                 model.clone_from(m);
             }
             lv.note_member_usage(run_id, self.thread, agent, &session, &model, ev);
-            // A lost sign-in reads as on every other turn (walk r2 item 2): the plain line, the provider's words under it.
+            // A lost sign-in reads as on every other turn: the plain line, the provider's words under it.
             let signed = match ev {
                 sequence_core::AgentEvent::Error { message } => {
                     crate::turn::auth_error(agent, message)
@@ -796,7 +796,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         Store::open(d.join("sequence.db")).unwrap()
     }
-    /// Owner, Nov 5 2026: a long thread keeps a rolling summary made by a cheap model. Nothing is asked until the lines
+    /// A long thread keeps a rolling summary made by a cheap model. Nothing is asked until the lines
     /// older than the recent ones pass the threshold; then the fake Claude's answer is stored, covering up to the last
     /// older line, and the next turn has nothing more to roll.
     #[tokio::test]
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(member_mode(&skip, &capped), Mode::Ask);
     }
 
-    /// A Pilot in a channel runs on its own profile's model and effort (owner, Nov 5 2026: Wren is on a Codex model);
+    /// A Pilot in a channel runs on its own profile's model and effort (Wren is on a Codex model);
     /// a plain agent on its pick in the chat, else the CLI's default.
     #[test]
     fn a_pilot_in_a_channel_runs_on_its_profiles_model() {
@@ -927,7 +927,7 @@ mod tests {
         s.put_teammate(&wren).unwrap();
         let t = s.create_thread("hi", "claude", None).unwrap();
         let chat = gc::chat_id_of(t);
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         s.add_thread_teammate(t, "wren", "me").unwrap();
         let (_, mate) = s.chat_agents(&chat, t).unwrap().into_iter().next().unwrap();
         let m = turn_model(&s, &chat, &mate).expect("the profile's model");
@@ -988,12 +988,12 @@ mod tests {
         s.put_teammate(&mate("ada", "Ada")).unwrap();
         s.put_teammate(&mate("bo", "Bo")).unwrap();
         let t = s.create_thread("x", "claude", None).unwrap();
-        s.add_thread_person(t, "max", "Max").unwrap();
-        s.add_thread_teammate(t, "ada", "max").unwrap();
-        s.add_thread_teammate(t, "bo", "max").unwrap();
+        s.add_thread_person(t, "ana", "Ana").unwrap();
+        s.add_thread_teammate(t, "ada", "ana").unwrap();
+        s.add_thread_teammate(t, "bo", "ana").unwrap();
         let store = Mutex::new(s);
-        // Models answer only when called on (owner, Nov 5 2026): the message names both.
-        let r = group_turn_in(&store, t, "max", "@Ada @Bo hello", |_, p| {
+        // Models answer only when called on: the message names both.
+        let r = group_turn_in(&store, t, "ana", "@Ada @Bo hello", |_, p| {
             AgentSpec::new(fake())
                 .arg("-p")
                 .arg(p)

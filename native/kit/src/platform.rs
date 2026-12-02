@@ -161,7 +161,7 @@ pub fn search_x() -> f32 {
 /// On the centre line of the 56 top bar, so the search and history glyphs share the room name's centre.
 pub const SEARCH_CENTRE_Y: f32 = crate::units::HEADER_H / 2.0;
 
-/// [`TitleRow`] for macOS (`mac`) or Windows. Owner, Nov 5 22:51Z and 23:30Z: on Windows the
+/// [`TitleRow`] for macOS (`mac`) or Windows. On Windows the
 /// switcher sits on the search row, left of the search glyph, with no space planned for traffic
 /// lights; on macOS it stays top left under the lights, in its own row (tile 26 at (18, 51), nav
 /// from 91: Reason R2, no dead space between the title row and the switcher). Every edge is a whole pixel and the nav
@@ -484,7 +484,7 @@ pub fn duration(secs: u32) -> String {
 mod tests {
     use super::*;
 
-    // Contract change (owner, Nov 5 22:51Z, again 23:30Z: "Windows still shows the macOS format"): on Windows the
+    // Contract change (Windows showed the macOS layout): on Windows the
     // switcher sits on the search row, left of the search glyph, with no row kept for traffic lights; macOS keeps
     // it under the lights in its own row.
     #[test]

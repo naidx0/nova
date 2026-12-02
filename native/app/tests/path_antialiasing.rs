@@ -1,4 +1,4 @@
-//! Pilot marks have soft edges (owner, Nov 5: "huge render issues, it doesn't look crisp whatsoever").
+//! Pilot marks have soft edges: they used to render badly and did not look crisp at all.
 //! GPUI drew paths through 4x MSAA, which this PC's RTX 2060 SUPER resolved to one sample per pixel, so a
 //! mark's edge was a staircase of ink and surface. Paths now rasterize at 2x and sample down
 //! (native/vendor/README.md). Renders scene 102 offscreen through the real DirectX renderer.
