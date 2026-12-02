@@ -137,6 +137,16 @@ fn task_app(tag: &str, mode: Mode, engine: bool) -> TaskApp {
     }
 }
 
+/// Turns "Pilots decide" off: a Pilot's own permission and the rule's mode decide what asks.
+fn pilots_do_not_decide(t: &TaskApp) {
+    let s = t.api.store.lock().unwrap();
+    assert!(seq_shell::live::pilots_decide(&s), "a fresh profile");
+    let mut d = s.pilot_defaults().unwrap();
+    d.permission = Some(sequence_core::pilots::Permission::AskFirst);
+    s.set_pilot_defaults(&d).unwrap();
+    assert!(!seq_shell::live::pilots_decide(&s));
+}
+
 fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> {
     let (api, project, item) = (t.api.clone(), t.project.clone(), t.item.clone());
     tokio::spawn(async move { api.control_run_mate(project, item, "max".into()).await })
@@ -150,6 +160,8 @@ fn run(t: &TaskApp) -> tokio::task::JoinHandle<seq_shell::R<serde_json::Value>> 
 async fn control_run_mate_asks_the_hub_and_never_bypasses() {
     // Ask: the write waits on the person's Allow.
     let mut t = task_app("ask", Mode::Ask, true);
+    // A fresh profile's Pilots approve on their own; the Ask rule is this test's subject, so that switch is off.
+    pilots_do_not_decide(&t);
     let mut task = run(&t);
     let argv = || std::fs::read_to_string(t.dir.join("argv")).unwrap_or_default();
     let questions = &mut t.questions;
@@ -225,5 +237,40 @@ async fn control_run_mate_asks_the_hub_and_never_bypasses() {
         .clone();
     assert!(last["thread_id"].as_i64().unwrap() > 0, "{last}");
     assert!(last["error"].is_string(), "{last}");
+    let _ = std::fs::remove_dir_all(&t.dir);
+}
+
+/// Why the test above gets no question: a fresh profile has "Pilots decide" on
+/// (`PilotDefaults::default`), so the task's run approves on its own. With the switch off, the same
+/// task's write is the person's question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_task_asks_the_hub_once_pilots_do_not_decide() {
+    let mut t = task_app("ask-first", Mode::Ask, true);
+    pilots_do_not_decide(&t);
+    let mut task = run(&t);
+    let questions = &mut t.questions;
+    let asked = async {
+        tokio::select! {
+            q = questions.recv() => q.expect("the hub's question"),
+            r = &mut task => panic!("the task ended without asking the hub: {r:?}"),
+        }
+    };
+    let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+        .await
+        .expect("a question in 60 s");
+    assert_eq!(q.tool, "Write", "{q:?}");
+    t.api.hub.respond(&q.id, Decision::Allow);
+    let ran = tokio::time::timeout(std::time::Duration::from_secs(60), task)
+        .await
+        .expect("the task ended")
+        .unwrap()
+        .unwrap();
+    assert!(
+        ran["reply"]["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("call 0 Write: allow"),
+        "{ran}"
+    );
     let _ = std::fs::remove_dir_all(&t.dir);
 }
