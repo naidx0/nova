@@ -145,6 +145,15 @@ impl ChatMeta {
     }
 }
 
+/// Where a chat agent's runs are kept here: `chat/agent`, and `chat/agent/<asking thread>` for a linked computer's
+/// thread, so each of its threads has a thread here.
+fn thread_key(chat: &str, agent: &str, asked: Option<&str>) -> String {
+    match asked {
+        Some(a) => format!("{chat}/{agent}/{a}"),
+        None => format!("{chat}/{agent}"),
+    }
+}
+
 /// A prompt this machine's agent should run now, on this machine's plan, with the settings this person chose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRequest {
@@ -155,8 +164,12 @@ pub struct RunRequest {
     /// The Pilot the mentioned agent is (its id here), when its owner shared it as one: the run is that Pilot's.
     pub pilot: Option<String>,
     pub prompt: PeerPrompt,
-    /// This machine's folder for the chat (the run works there; it is never sent).
+    /// This machine's folder for the chat (the run works there; it is never sent), or the one a linked computer's
+    /// prompt was started in here (`place.folder`, resolved).
     pub project: Option<PathBuf>,
+    /// Where a linked computer's prompt runs here: the thread it was asked from (a thread of its own here) and the
+    /// folder picked here, as asked; nothing for any other prompt.
+    pub place: seq_peer::social::DevicePlace,
     /// The chat's read-only fetch timer (for the shared-project rule the run starts with).
     pub fetch: FetchConfig,
     pub hosted: bool,
@@ -1104,20 +1117,40 @@ impl Machine {
 
     /// The store thread a chat's agent runs in on this machine (`chat/agent`), if one was made.
     pub fn thread_for(&self, chat: &str, agent: &str) -> Option<i64> {
+        self.thread_asked(chat, agent, None)
+    }
+
+    /// The store thread a chat's agent runs in on this machine for the thread `asked` from (a linked computer's thread,
+    /// by its portable id: `chat/agent/asked`, each of the person's threads in its own), else for the chat
+    /// (`chat/agent`), if one was made.
+    pub fn thread_asked(&self, chat: &str, agent: &str, asked: Option<&str>) -> Option<i64> {
         let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
-        all.get(&format!("{chat}/{agent}")).copied()
+        all.get(&thread_key(chat, agent, asked)).copied()
     }
 
     /// The chat and the agent whose turns run in store thread `thread` on this machine.
     pub fn chat_agent_of(&self, thread: i64) -> Option<(String, String)> {
         let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
         let key = all.into_iter().find(|(_, t)| *t == thread)?.0;
-        key.rsplit_once('/').map(|(c, a)| (c.into(), a.into()))
+        // Neither a chat id nor an agent id has a `/` (views::valid_id): `chat/agent`, then the asking thread.
+        let mut parts = key.splitn(3, '/');
+        Some((parts.next()?.into(), parts.next()?.into()))
     }
 
     pub fn set_thread_for(&mut self, chat: &str, agent: &str, thread: i64) -> R<()> {
+        self.set_thread_asked(chat, agent, None, thread)
+    }
+
+    /// [`Machine::set_thread_for`] for the thread `asked` from ([`Machine::thread_asked`]).
+    pub fn set_thread_asked(
+        &mut self,
+        chat: &str,
+        agent: &str,
+        asked: Option<&str>,
+        thread: i64,
+    ) -> R<()> {
         let mut all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
-        all.insert(format!("{chat}/{agent}"), thread);
+        all.insert(thread_key(chat, agent, asked), thread);
         self.save("threads", &all)
     }
 
@@ -1719,11 +1752,17 @@ impl Machine {
 
     fn queue_runs(&mut self, prompts: Vec<PeerPrompt>, hosted: bool) {
         for mut p in prompts {
-            if hosted && !self.device_cap(&mut p) {
-                continue;
-            }
+            let place = match hosted {
+                true => match self.device_place(&mut p) {
+                    Some(place) => place,
+                    None => continue,
+                },
+                false => Default::default(),
+            };
             let run = run_id(&p.message_id, &p.agent);
-            let project = self.chat_meta(&p.chat_id).and_then(|m| m.project.clone());
+            let mut project = self.chat_meta(&p.chat_id).and_then(|m| m.project.clone());
+            // Started on this computer from another of the person's (New on another computer): in the folder picked here.
+            let placed = (place.folder.as_deref()).map(|f| self.placed_folder(f));
             let fetch = self
                 .chat_meta(&p.chat_id)
                 .map(|m| m.fetch)
@@ -1738,11 +1777,15 @@ impl Machine {
                 continue;
             };
             let pilot = member.and_then(|a| a.pilot.as_ref()).map(|c| c.id.clone());
+            if let Some(Ok(folder)) = &placed {
+                project = Some(folder.clone());
+            }
             // The run works in the folder it starts with, so that is the folder its stream hides.
-            let hide = self
-                .chat_meta(&p.chat_id)
-                .map(|m| self.hide_for(m))
-                .unwrap_or_else(|| Hide::new(None, "", self.home.as_deref()));
+            let hide = match (self.chat_meta(&p.chat_id), &placed) {
+                (Some(m), Some(Ok(f))) => Hide::new(Some(f), &m.display(), self.home.as_deref()),
+                (Some(m), _) => self.hide_for(m),
+                (None, _) => Hide::new(None, "", self.home.as_deref()),
+            };
             self.active.insert(
                 (p.chat_id.clone(), run.clone()),
                 Active {
@@ -1778,7 +1821,11 @@ impl Machine {
                 self.stream_refused(&p.chat_id, &run, &p.agent, &why);
             }
             if hosted && self.device_of_chat(&p.chat_id).is_some() {
-                if let Some(why) = self.work_folder_refusal(project.as_deref()) {
+                let why = match placed {
+                    Some(Err(why)) => Some(why),
+                    _ => self.work_folder_refusal(project.as_deref()),
+                };
+                if let Some(why) = why {
                     self.dev.no_folder.push((p.chat_id.clone(), run, why));
                     continue;
                 }
@@ -1793,6 +1840,7 @@ impl Machine {
                 pilot,
                 prompt: p,
                 project,
+                place,
                 fetch,
                 hosted,
             });
@@ -2984,7 +3032,8 @@ impl Machine {
                     mode,
                     model,
                     effort,
-                } => self.on_device_ask(key, message_id, mode, model, effort),
+                    place,
+                } => self.on_device_ask(key, message_id, mode, model, effort, place),
                 SocialEvent::DeviceAnswer {
                     key,
                     chat_id,

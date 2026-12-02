@@ -637,9 +637,11 @@ pub fn ask_device_with(
         .ok()
         .flatten()
         .and_then(|t| t.project);
+    // Each thread here has its own thread there, in the folder it was started in there.
+    let place = crate::peers::devices::device_place_of(&live.store.lock().unwrap(), parent, &d.key);
     let (tid, task) = live.open_remote(parent, t, prompt)?;
     let sent = peers.with(|m| {
-        let sent = m.device_ask_with(
+        let sent = m.device_ask_placed(
             &d.key,
             &t.agent,
             prompt,
@@ -647,6 +649,7 @@ pub fn ask_device_with(
             Some((tid, task.clone())),
             project,
             pick,
+            place,
             now_ms(),
         )?;
         if let (Some(peer), Some(chat), Some(run), Some(message)) = (
@@ -841,6 +844,51 @@ pub(crate) fn share_tap(
     })
 }
 
+/// The store thread a peer prompt runs in here: the owner's own thread for a guest's prompt in a shared thread's chat;
+/// for a linked computer's thread, a thread of its own here named as it is there (`place.thread`), so each of the
+/// person's threads keeps its own conversation and session; else the chat agent's thread. Made once (in `folder`, with
+/// `provider`).
+pub(crate) fn run_thread(
+    peers: &Peers,
+    store: &Mutex<sequence_core::Store>,
+    req: &RunRequest,
+    provider: &str,
+    folder: &Path,
+) -> Option<i64> {
+    let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
+    let asked = req.place.thread.as_deref();
+    let guest = store.lock().ok().and_then(|s| guest_thread(&s, chat));
+    match peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
+        _ if guest.is_some() => guest,
+        Ok(Some(t)) => Some(t),
+        _ => {
+            let title = match (asked, req.place.title.as_deref()) {
+                (Some(_), Some(title)) => title.to_string(),
+                _ => {
+                    let chat_title =
+                        (peers.with(|m| Ok(m.chat_meta_title(chat)))).unwrap_or_default();
+                    format!("{chat_title} (peer chat)")
+                }
+            };
+            let folder = folder.to_string_lossy().into_owned();
+            let made = store.lock().unwrap().create_thread_as(
+                &title,
+                provider,
+                None,
+                "member",
+                Some(&folder),
+            );
+            match made {
+                Ok(t) => {
+                    let _ = peers.with(|m| m.set_thread_asked(chat, agent, asked, t));
+                    Some(t)
+                }
+                Err(_) => None,
+            }
+        }
+    }
+}
+
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
 fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
@@ -870,31 +918,19 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             });
             return;
         };
-        let guest = app.store.lock().ok().and_then(|s| guest_thread(&s, &chat));
-        let thread = match peers.with(|m| Ok(m.thread_for(&chat, &agent))) {
-            _ if guest.is_some() => guest,
-            Ok(Some(t)) => Some(t),
-            _ => {
-                let title = peers
-                    .with(|m| Ok(m.chat_meta_title(&chat)))
-                    .unwrap_or_default();
-                let folder = plan.folder.to_string_lossy().into_owned();
-                let made = app.store.lock().unwrap().create_thread_as(
-                    &format!("{title} (peer chat)"),
-                    &plan.provider,
-                    None,
-                    "member",
-                    Some(&folder),
-                );
-                match made {
-                    Ok(t) => {
-                        let _ = peers.with(|m| m.set_thread_for(&chat, &agent, t));
-                        Some(t)
-                    }
-                    Err(_) => None,
-                }
+        // A folder another of the person's computers started this thread in here: one this computer shares with them
+        // (its home and projects, never its own data or a secret), as the env channel lists them.
+        if req.place.folder.is_some() {
+            let roots = sequence_core::envapi::Roots::here(&app.store.lock().unwrap());
+            if let Err(e) = roots.allows(&plan.folder.to_string_lossy()) {
+                let _ = peers.with(|m| {
+                    m.run_failed(&chat, &run, &e.message, now_ms());
+                    Ok(())
+                });
+                return;
             }
-        };
+        }
+        let thread = run_thread(&peers, &app.store, &req, &plan.provider, &plan.folder);
         let Some(thread_id) = thread else {
             let _ = peers.with(|m| {
                 m.run_failed(&chat, &run, "no thread for the run", now_ms());
