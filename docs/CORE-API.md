@@ -4147,9 +4147,8 @@ the data folder, the app's store, a debug profile's store), and never a place pe
 listing leaves those entries out; naming one is `refused`. A relative path is `invalid`.
 
 **In the app.** `seq_shell::peers::env::spawn` runs the engine on its own thread once the peer node runs, on events only
-(the network, a question from this computer). `Api::env_call(key, command, args)` asks the linked computer `key` and waits
-for its answer (`{ code: "offline" }` when none comes in time); `Api::env_call` with this computer's own key, or an empty
-one, answers here without the network.
+(the network, a question from this computer). `EnvHandle::call(key, command, args, wait)` asks the linked computer `key`
+and waits for its answer (`{ code: "offline" }` when none comes in time).
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

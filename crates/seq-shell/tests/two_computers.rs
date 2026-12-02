@@ -116,6 +116,7 @@ fn handle_cmd(
     peers: &Peers,
     store: &Arc<Mutex<Store>>,
     sync: &Option<sync::SyncHandle>,
+    env: &Option<seq_shell::peers::env::EnvHandle>,
     asking: &mut Vec<Asking>,
     id: u64,
     v: &Value,
@@ -402,6 +403,34 @@ fn handle_cmd(
                 .map_err(|e| e.to_string());
             reply(id, r);
         }
+        // A thread of this computer's, for the other computer to list.
+        "make_thread" => {
+            let title = v["title"].as_str().unwrap_or("two-computers check");
+            let r = store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .create_thread(title, AGENT, None)
+                .map(|t| json!({ "thread": t }))
+                .map_err(|e| e.to_string());
+            reply(id, r);
+        }
+        // Ask the linked computer one env command (`method`, `args`); answered from its own thread, so the loop pumps on.
+        "env" => {
+            let other = peers
+                .with(|m| Ok(m.device_list().devices.into_iter().find(|d| !d.this)))
+                .ok()
+                .flatten()
+                .and_then(|d| KeyId::from_hex(&d.key));
+            let (Some(env), Some(other)) = (env.clone(), other) else {
+                return reply(id, Err("no linked computer or no env channel yet".into()));
+            };
+            let method = v["method"].as_str().unwrap_or_default().to_string();
+            let args = v.get("args").cloned().unwrap_or_else(|| json!({}));
+            std::thread::spawn(move || {
+                let r = env.call(other, &method, args, seq_peer::env::TIMEOUT);
+                reply(id, r.map(|value| json!({ "value": value })).map_err(|e| e.message));
+            });
+        }
         "quit" => {
             let _ = peers.with(|m| {
                 m.shutdown();
@@ -518,6 +547,18 @@ fn node_main() -> ! {
     }
     let store = Arc::new(Mutex::new(Store::open(dir.join("sequence.db")).unwrap()));
     let sync = sync::spawn(store.clone(), Arc::new(Printer), peers.clone());
+    // The person's other computer sees this one's threads and folders (peers/env.rs): its home with one project in it.
+    let home = dir.join("home");
+    let project = home.join("shared-project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("README.md"), "two-computers check\n").unwrap();
+    let env = seq_shell::peers::env::spawn(
+        store.clone(),
+        peers.clone(),
+        Box::new(move |_: &Store| {
+            sequence_core::envapi::Roots::new(Some(&home), &[project.clone()], &[])
+        }),
+    );
     say(&json!({ "ev": "ready" }));
     let (tx, rx) = mpsc::channel::<Value>();
     std::thread::spawn(move || {
@@ -534,7 +575,7 @@ fn node_main() -> ! {
         let seen = wake.generation();
         while let Ok(v) = rx.try_recv() {
             let id = v["id"].as_u64().unwrap_or(0);
-            handle_cmd(&peers, &store, &sync, &mut asking, id, &v);
+            handle_cmd(&peers, &store, &sync, &env, &mut asking, id, &v);
         }
         let mut i = 0;
         while i < asking.len() {

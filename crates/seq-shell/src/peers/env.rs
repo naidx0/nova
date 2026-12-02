@@ -180,32 +180,5 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
     }
 }
 
-impl crate::Api {
-    /// One of the person's computers answers `command` with `args` (docs/CORE-API.md "Your computers as one place"):
-    /// `key` names a linked computer; empty, or this computer's own key, answers here without the network.
-    pub fn env_call(&self, key: &str, command: &str, args: Value) -> crate::R<Value> {
-        let peers = self.live.get().and_then(|l| l.peers.get()).cloned();
-        let me = (peers.as_ref()).and_then(|p| {
-            p.with_quiet(|m| Ok((m.key().to_hex(), m.device_name())))
-                .ok()
-        });
-        if key.is_empty() || me.as_ref().is_some_and(|(k, _)| k == key) {
-            let name = me.map_or_else(super::devices::default_device_name, |(_, n)| n);
-            let roots = Roots::here(&self.store.lock().unwrap_or_else(|e| e.into_inner()));
-            let here = Here {
-                name: &name,
-                roots: &roots,
-            };
-            return envapi::call(&self.store, &here, command, &args).map_err(|e| e.message);
-        }
-        let host = KeyId::from_hex(key).ok_or("That is not one of your computers.")?;
-        let env = (peers.as_ref())
-            .and_then(|p| p.env())
-            .ok_or("Your other computers are not connected on this one yet.")?;
-        env.call(host, command, args, seq_peer::env::TIMEOUT)
-            .map_err(|r| r.message)
-    }
-}
-
 #[cfg(test)]
 mod tests;
