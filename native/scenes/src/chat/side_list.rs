@@ -31,7 +31,7 @@ pub const PAD: f32 = nova_kit::overlays::menu::PAD;
 pub const ROW_H: f32 = nova_kit::controls::menu::ROW_H;
 const ROW_R: f32 = nova_kit::controls::menu::ROW_RADIUS;
 const ROW_X: f32 = nova_kit::controls::menu::GLYPH_X;
-const GLYPH: f32 = 16.;
+pub const GLYPH: f32 = 16.;
 /// The most files the run made that the list names; the newest first.
 pub const FILES: usize = 4;
 /// The glyph that stands for the list where there is no room for its rows, and the header's toggle.
@@ -149,6 +149,18 @@ thread_local! {
     static DRAWN: std::cell::RefCell<(f32, Vec<SharedString>)> = const { std::cell::RefCell::new((0.0, Vec::new())) };
     /// A scene holds the list lifted (the hovered shot) on a row, or settled.
     static HELD: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The last card's ground as drawn ([`ground`]).
+    static GROUND: std::cell::Cell<(f32, f32, bool)> = const { std::cell::Cell::new((0.0, 0.0, false)) };
+}
+
+/// The tokens Context reveals under the pointer: "124k of 200k tokens".
+pub fn tokens(f: super::obs::Fill) -> String {
+    format!("{} tokens", f.totals())
+}
+
+/// How the last card's ground was drawn: its border's alpha, its fill's alpha, and whether its shadow stood.
+pub fn ground() -> (f32, f32, bool) {
+    GROUND.with(std::cell::Cell::get)
 }
 
 /// A scene: the list lifted, row `row` lit; `None` at rest.
@@ -171,10 +183,12 @@ fn surface(d: gpui::Stateful<gpui::Div>, k: f32, t: &Theme) -> gpui::Stateful<gp
             s
         })
         .collect::<Vec<_>>();
+    let (line, fill) = (t.border_popover.opacity(t.border_popover.a * k), mix(gpui::transparent_black(), t.raised, k));
+    GROUND.with(|g| g.set((line.a, fill.a, k > 0.001)));
     d.rounded(u(radius::POPOVER))
         .border(nova_kit::units::hair(0.5))
-        .border_color(t.border_popover.opacity(t.border_popover.a * k))
-        .bg(mix(gpui::transparent_black(), t.raised, k))
+        .border_color(line)
+        .bg(fill)
         .when(k > 0.001, |d| d.shadow(shadows))
 }
 

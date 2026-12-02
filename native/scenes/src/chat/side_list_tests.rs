@@ -225,6 +225,230 @@ fn a_pilots_chat_keeps_its_context_behind_the_glyph_and_it_opens_details(cx: &mu
     assert!(at(vcx, "details-pane").is_some() && at(vcx, "details-context").is_some(), "Context opens Details on the context");
 }
 
+/// The sample coding thread's side panel minimised: one icon per section, top to bottom. Context, Changes and Outputs,
+/// then the run's live sections (its plan's usage, its dev server, the sub-threads running).
+const ICONS: [&str; 6] = ["side-rail-context", "side-rail-changes", "side-rail-outputs", "side-rail-usage", "side-rail-servers", "side-rail-subthreads"];
+
+fn press(vcx: &mut VisualTestContext, sel: &str) {
+    let at = b(vcx, sel);
+    vcx.simulate_click(at.center(), Modifiers::none());
+    walk(vcx);
+}
+
+/// The column of icons stands, every icon in it, one above the next on one vertical line, at the window's right edge,
+/// no wider than its strip; no row stands beside it.
+fn column_stands(vcx: &mut VisualTestContext, icons: &[&str], what: &str) {
+    let col = at(vcx, "side-rail").unwrap_or_else(|| panic!("{what}: the side panel is a column of icons"));
+    let at_icons: Vec<Bounds<Pixels>> = icons.iter().map(|s| at(vcx, s).unwrap_or_else(|| panic!("{what}: the column has {s}"))).collect();
+    for (s, i) in icons.iter().zip(&at_icons) {
+        assert!(col.contains(&i.center()), "{what}: {s} is in the column: {i:?} in {col:?}");
+    }
+    for pair in at_icons.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top() + px(0.5) && (pair[0].center().x - pair[1].center().x).abs() < px(0.5), "{what}: one column, top to bottom: {:?} over {:?}", pair[0], pair[1]);
+    }
+    let window = vcx.update(|w, _| w.viewport_size());
+    assert!(window.width - col.right() <= px(super::obs::RAIL_W) && col.size.width <= px(super::obs::RAIL_W), "{what}: slim, at the right edge: {col:?} in {window:?}");
+    for sel in ROWS {
+        assert!(at(vcx, sel).is_none(), "{what}: no {sel} row beside the column");
+    }
+    assert!(at(vcx, "side-list-open").is_none(), "{what}: never one lone panel glyph");
+}
+
+/// Contract change (the header's toggle hid the panel entirely): minimised, the side panel is a slim column of icons at
+/// the right edge, one per section it has: Context, Changes, Outputs and the run's live sections. The choice is kept,
+/// and the toggle brings the rows back.
+#[gpui::test]
+fn minimised_the_side_panel_is_a_column_of_icons_one_per_section(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    press(vcx, "hdr-side");
+    assert!(super::obs::minimized(), "the choice is kept");
+    column_stands(vcx, &ICONS, "minimised");
+    press(vcx, "hdr-side");
+    assert!(at(vcx, "side-rail").is_none() && !super::obs::minimized(), "expanded again: no column");
+    for sel in ROWS {
+        assert!(at(vcx, sel).is_some(), "expanded again: {sel} stands");
+    }
+}
+
+/// A window too narrow for the rows shows the same column of icons, never one lone panel glyph.
+#[gpui::test]
+fn a_narrow_window_shows_the_column_of_icons(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-narrow");
+    column_stands(vcx, &ICONS, "narrow");
+    assert!(!super::obs::minimized(), "a narrow window is not the person minimising the panel");
+}
+
+/// No state hides the side panel: the toggle either way, a narrow window either way, and a Pilot's chat too narrow for
+/// even the column over its gutter (it takes the column's room then).
+#[gpui::test]
+fn no_state_hides_the_side_panel_entirely(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    let shown = |vcx: &mut VisualTestContext| at(vcx, "side-list-context").is_some() || at(vcx, "side-rail-context").is_some();
+    for step in ["minimised", "expanded"] {
+        press(vcx, "hdr-side");
+        assert!(shown(vcx), "{step}: the panel stands");
+    }
+    vcx.simulate_resize(size(px(900.), px(864.)));
+    walk(vcx);
+    assert!(at(vcx, "side-rail-context").is_some(), "narrow: the column stands");
+    for step in ["narrow, minimised", "narrow, expanded"] {
+        press(vcx, "hdr-side");
+        assert!(at(vcx, "side-rail-context").is_some(), "{step}: the column stands");
+    }
+    init(cx);
+    super::stage(super::Moment::Thread102);
+    let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Dm("Scout".into()), Chrome::Mac));
+    vcx.simulate_resize(size(px(1000.), px(864.)));
+    settle(vcx);
+    let view = vcx.update(|_, cx| super::thread("dm:Scout", cx));
+    view.update(vcx, |v, cx| v.demo_event(serde_json::json!({ "type": "usage", "input_tokens": 10, "output_tokens": 5, "context_tokens": 124_000, "context_window": 200_000 }), cx));
+    settle(vcx);
+    let icon = at(vcx, "side-rail-context").expect("a Pilot's chat with no gutter keeps its column");
+    let boxed = b(vcx, "composer-dm:Scout-box");
+    assert!(boxed.right() <= icon.left(), "the chat box stands clear of the column: {boxed:?} beside {icon:?}");
+}
+
+/// Context is a thin bar and its share, the usage meter's look: the bar, then the figure, at the row's end, and a mark
+/// on the bar where the thread's CLI compacts by itself, at that share of the window.
+#[gpui::test]
+fn the_context_row_is_a_bar_and_its_share_with_a_mark_where_it_compacts(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let fill = view.read_with(vcx, |v, cx| v.fill(cx)).expect("the sample thread's context");
+    let at_ = fill.tick().expect("control: the sample's CLI compacts");
+    let (row, bar, figure, tick) = (b(vcx, "side-list-context"), b(vcx, "side-list-context-bar"), b(vcx, "side-list-context-figure"), b(vcx, "side-list-context-tick"));
+    assert!(row.contains(&bar.center()) && row.contains(&figure.center()), "the bar and the figure are on the row: {bar:?} {figure:?} in {row:?}");
+    assert!(bar.right() <= figure.left() && figure.right() <= row.right(), "the bar, then the figure, at the row's end: {bar:?} {figure:?} in {row:?}");
+    assert!(bar.size.height <= px(super::side_list::GLYPH) && bar.size.width <= px(super::side_list::LIST_W / 4.), "a thin, short bar: {bar:?}");
+    let want = f32::from(bar.left()) + at_ * f32::from(bar.size.width);
+    assert!((f32::from(tick.center().x) - want).abs() < 1.5, "the mark where it compacts: {tick:?} on {bar:?}, {want}");
+}
+
+/// Where the thread's CLI compacts is unknown (a CLI that never compacts by itself), the bar draws no mark rather than
+/// one made up. Control: Claude Code, asked by the folder's settings to compact at half its window, has its mark half
+/// way along.
+#[gpui::test]
+fn with_no_known_compaction_point_the_context_bar_has_no_mark(cx: &mut TestAppContext) {
+    use nova_kit::controls::composer::ContextUse;
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("side-compact-at"), cx));
+    cx.executor().allow_parking();
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let dir = nova_data::testing::TestDir::new("side-compact-at");
+    let folder = dir.path().join("demo");
+    std::fs::create_dir_all(folder.join(".claude")).unwrap();
+    std::fs::write(folder.join(".claude").join("settings.json"), r#"{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}"#).unwrap();
+    for (agent, compacts) in [("claude", true), ("pi", false)] {
+        let id = {
+            let s = api.store.lock().unwrap();
+            let id = s.create_thread_as("Fix the header", agent, None, "chat", Some(&folder.to_string_lossy())).unwrap();
+            s.add_message(id, "user", "text", "Make the header stay put.").unwrap();
+            id
+        };
+        let (view, vcx) = cx.add_window_view(|_, cx| super::view::ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
+        vcx.simulate_resize(size(px(1400.), px(900.)));
+        view.update(vcx, |v, cx| {
+            v.context = Some(ContextUse { used: 24_000, window: 200_000 });
+            cx.notify();
+        });
+        settle(vcx);
+        let bar = b(vcx, "side-list-context-bar");
+        match (compacts, at(vcx, "side-list-context-tick")) {
+            (true, Some(tick)) => assert!((tick.center().x - bar.center().x).abs() < px(1.5), "{agent}: the mark half way along: {tick:?} on {bar:?}"),
+            (true, None) => panic!("{agent}: control: a CLI that compacts has its mark"),
+            (false, tick) => assert!(tick.is_none(), "{agent}: no mark where it compacts is unknown"),
+        }
+    }
+}
+
+/// At rest Context reads its bar and share, no token count; a pointer over it reveals the tokens used of the whole
+/// window ("124k of 200k tokens") on its row, the bar and share where they stood; away, they go again.
+#[gpui::test]
+fn the_tokens_show_only_on_hover_of_context(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    assert!(at(vcx, "side-list-context-tokens").is_none(), "at rest no token numbers");
+    let (row, bar) = (b(vcx, "side-list-context"), b(vcx, "side-list-context-bar"));
+    vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    walk(vcx);
+    let tokens = at(vcx, "side-list-context-tokens").expect("a pointer over Context reveals its tokens");
+    assert!(row.contains(&tokens.center()) && tokens.right() <= bar.left(), "on its row, before the bar: {tokens:?} in {row:?}");
+    assert_eq!(b(vcx, "side-list-context-bar"), bar, "the bar stays where it stood");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let fill = view.read_with(vcx, |v, cx| v.fill(cx)).expect("the sample thread's context");
+    assert_eq!(super::side_list::tokens(fill), format!("{} tokens", fill.totals()), "the tokens used of the whole window");
+    vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
+    walk(vcx);
+    assert!(at(vcx, "side-list-context-tokens").is_none(), "away, the tokens go");
+}
+
+/// At rest the panel floats: no border, no card fill, no shadow, in either theme. A pointer over it brings the border,
+/// the card's fill and its shadow. The same for the column of icons, where the keyboard brings them too.
+#[gpui::test]
+fn at_rest_the_panel_floats_and_hover_brings_the_card(cx: &mut TestAppContext) {
+    use nova_kit::theme::Mode;
+    let vcx = scene(cx, "ob-side");
+    let away = gpui::point(px(300.), px(400.));
+    for mode in [Mode::Light, Mode::Dark] {
+        vcx.update(|_, cx| nova_kit::theme::set_mode(mode, cx));
+        walk(vcx);
+        assert_eq!(super::side_list::ground(), (0.0, 0.0, false), "{mode:?}: at rest no border, no card, no shadow");
+        let row = b(vcx, "side-list-changes");
+        vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
+        walk(vcx);
+        let (line, fill, shadow) = super::side_list::ground();
+        assert!(line > 0.05 && fill > 0.99 && shadow, "{mode:?}: the hover brings the card: {line} {fill} {shadow}");
+        press(vcx, "hdr-side");
+        vcx.simulate_mouse_move(away, None, Modifiers::none());
+        walk(vcx);
+        assert_eq!(super::side_list::ground(), (0.0, 0.0, false), "{mode:?}: the column at rest: no border, no card, no shadow");
+        let icon = b(vcx, "side-rail-changes");
+        vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
+        walk(vcx);
+        let (line, fill, shadow) = super::side_list::ground();
+        assert!(line > 0.05 && fill > 0.99 && shadow && lifted(), "{mode:?}: the hover brings the column's card: {line} {fill} {shadow}");
+        press(vcx, "hdr-side");
+        vcx.simulate_mouse_move(away, None, Modifiers::none());
+        walk(vcx);
+    }
+}
+
+/// The keyboard reaches the column of icons: once an icon holds the focus the column's card stands, that icon lit.
+#[gpui::test]
+fn keyboard_focus_in_the_column_brings_its_card(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-narrow");
+    let mut reached = None;
+    for _ in 0..80 {
+        vcx.simulate_keystrokes("tab");
+        walk(vcx);
+        if let Some(sel) = ICONS.iter().find(|s| at(vcx, &format!("{s}-focus-ring")).is_some()) {
+            reached = Some(*sel);
+            break;
+        }
+    }
+    let sel = reached.expect("Tab reaches an icon of the column");
+    assert!(lifted() && super::side_list::ground().2, "focus in the column brings its card");
+    assert!(lit(sel.trim_start_matches("side-rail-")), "the focused icon is lit");
+}
+
+/// Interacting with the panel keeps its card: More's menu of panels, opened from it, holds the card while it is open,
+/// though the pointer has left the rows; shut, the card settles.
+#[gpui::test]
+fn the_card_stays_while_a_menu_it_opened_is_open(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    let changes = b(vcx, "side-list-changes");
+    vcx.simulate_mouse_move(changes.center(), None, Modifiers::none());
+    walk(vcx);
+    press(vcx, "side-list-more");
+    assert!(vcx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::surfaces::panels::MENU, cx)), "control: More opens the menu of panels");
+    vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
+    walk(vcx);
+    assert!(lifted(), "the menu it opened holds the card");
+    vcx.update(|w, cx| nova_kit::overlays::close(w, cx));
+    walk(vcx);
+    assert!(!vcx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::surfaces::panels::MENU, cx)), "control: the menu is shut");
+    assert_eq!(lift(), (0.0, Vec::new()), "shut, the card settles");
+}
+
 fn chip(name: &str, kind: &str, open: &str) -> DocChip {
     DocChip { glyph: "file-text", name: name.to_string().into(), kind: kind.to_string().into(), card: None, open: open.to_string().into(), sections: Vec::new() }
 }
