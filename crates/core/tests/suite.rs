@@ -143,6 +143,9 @@ mod mcp_tool_phrases;
 #[path = "memory_aliases.rs"]
 mod memory_aliases;
 
+#[path = "memory_facts.rs"]
+mod memory_facts;
+
 #[path = "memory_fts.rs"]
 mod memory_fts;
 

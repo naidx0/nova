@@ -105,6 +105,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/memberrelay.rs` | self-hostable mailbox relay and client for project invites between two people's machines |
 | `crates/core/src/members.rs` | project members as real shared users: roles and the AI teammate profiles they share |
 | `crates/core/src/memembed.rs` | the semantic channel of the layered memory: the Embedder trait, the mem_vec store, the cosine ranking fused into recall |
+| `crates/core/src/memfacts.rs` | memory holds facts, not chat lines: after a turn the cheap model's answer about the new exchange becomes typed facts (user, feedback, project, reference) with the line and Pilot they came from, updated or forgotten, never copied |
 | `crates/core/src/memlayers.rs` | layered memory, one store for the person and every Pilot (owner, layer, grants, uid, topic, origin, porter recall where the newest correction wins, update on write, durability, the Memory page data) |
 | `crates/core/src/memreader.rs` | one reading contract over the memory stores: a seat and a query in, picks and skips with why out; the turn's numbered brain block and the cards a reply may cite |
 | `crates/core/src/memsource.rs` | memory sources: a connector that declares `memory` is searched by the recall of a turn whose agent has it on (hits fused by RRF, marked with the source) and, when its setting says so, sent new personal notes |

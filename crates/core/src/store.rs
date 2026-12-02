@@ -2144,6 +2144,8 @@ impl Store {
         };
         // The flat `memory` notes move into the layered store once, best effort (the one-engine cutover).
         s.import_memory_once();
+        // Memory holds facts: the chat-line copies older builds kept go, once (`memfacts`).
+        s.mem_forget_said_lines_once();
         Ok(s)
     }
     /// A second, read-only connection to a store file a writer already opened and migrated ([`Store::open`]): the
