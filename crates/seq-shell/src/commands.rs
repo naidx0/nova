@@ -1474,6 +1474,9 @@ impl Api {
             crate::peers::devices::RunRoute::Unlinked => {
                 return Err("That computer is unlinked.".into());
             }
+            crate::peers::devices::RunRoute::Elsewhere(name) => {
+                return Err(crate::peers::devices::runs_elsewhere(&name));
+            }
             crate::peers::devices::RunRoute::Local => {}
         }
         // Agents allowed (T76): a Pilot runs only where its sandbox lets it.

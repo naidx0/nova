@@ -35,6 +35,8 @@ Preconditions:
 
 ## Gotchas
 
+- `add-device` is the Show my code instead button inside the sheet, so `wait add-device` marks the sheet's second
+  step, not a separate screen.
 - `dev-pair` needs a second machine (or a second app on its own world and a peer network): one run cannot prove it.
   Report it as not reachable in one run.
 - The work folder button opens the system's folder dialog, which the driver cannot answer; leave `dev-folder` at its

@@ -1182,6 +1182,8 @@ fn init(conn: &Connection) -> Result<()> {
     {
         migrate(conn)?;
     }
+    // After the migration: its triggers name thread columns older stores gain there.
+    conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS native_gate_queue(
            sequence INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -22,9 +22,9 @@ Preconditions:
 - None beyond the baseline: a fresh world has no connector connected.
 
 - **Page.** `open settings:tools`, `wait tools-connectors`, `wait 300`, `shot 01-tools-light`, `theme dark`,
-  `wait 300`, `shot 02-tools-dark`. Settings opens as a sheet on Tools: the filters All, Connected, MCP and Built in,
-  a search field, Add MCP server, and Connectors listing GitHub, Gmail, Google Drive, Google Calendar, Slack, Linear,
-  Supermemory and Notion, each with Connect.
+  `wait 300`, `shot 02-tools-dark`. Settings opens as a sheet on Tools (its Tools & MCP and Plugins tabs): the filters All, Connected,
+  MCP and Built in, a search field, Add MCP server, Connectors listing GitHub, Gmail, Google Drive, Google Calendar,
+  Slack, Linear, Supermemory and Notion, each with Connect, and Built in with Browser ("Needs Chrome or Edge").
 - **Add a server.** `theme light`, `click add-mcp`, `wait mcp-add-card`, `wait 300`, `shot 03-add-server-light`,
   `theme dark`, `wait 300`, `shot 04-add-server-dark`. The Add MCP server dialog opens on its first of three steps
   (Server, Connection, Secrets): a Name field and Command or URL, with Next disabled until a name is typed.
@@ -36,8 +36,13 @@ Preconditions:
 
 ## Gotchas
 
+- The Gmail journey picks `choice-menu-import-gmail-label-opt1`, which is Clients only because the fake mailbox
+  (`tests/fixtures/fake-mcp/gmail.mjs`) lists it first; change both together.
 - A debug profile never sees the person's own Chrome; `chrome off` and `chrome on` stage an installed Chrome with
   remote debugging off or listening, for the browser rows.
 - Adding a real server would start a real process: drive the card to its form and stop, or point it at
   `tests/fixtures/fake-bins/fake-mcp-stdio` when a journey must connect.
+- The Built in filter shows only when this computer has a built-in tool to list; a run on a machine without one has
+  three filters.
+- Slack, Gmail and Drive connect through the person's own agent, not a token Nova holds.
 - Secrets typed into the card go to the run's `test-only-vault`, never the OS store; still type made-up values only.

@@ -48,9 +48,18 @@ state, commands and proof. Each feature has a script in `../scripts/` that runs 
 - [Pilots](./pilots.md) covers the Pilots list in Settings, the New Pilot form, and a Pilot's DM.
   Script: `scripts/pilots.txt`. Runs end to end on Windows.
 - [Requests and Needs you](./requests.md) covers what waits for the person: a Pilot's ask on Home and in the
-  sidebar inbox, and memory writes that wait in Requests. Script: `scripts/requests.txt`. Fails on Windows: the app
-  crashes after the `work` step (see its Gotchas).
+  sidebar inbox, and memory writes that wait in Requests. Script: `scripts/requests.txt`. Runs end to end on Windows.
 - [Tools and connectors](./tools.md) covers Settings > Tools, its Connectors and adding an MCP server.
   Script: `scripts/tools.txt`. Runs end to end on Windows.
+  Gmail into memory (add the fake Gmail server, Import, Memory's Requests) is in the same file. Script:
+  `scripts/gmail-import.txt`. Runs end to end on Windows.
 - [Linked computers](./computers.md) covers Settings > Devices: this computer, linked ones, and Add a computer.
   Script: `scripts/computers.txt`. Runs end to end on Windows.
+- [New thread](./new-thread.md) covers Settings > Chats' default model, New, and the short name a thread gets.
+  Script: `scripts/new-thread.txt`. Runs to its quit on Windows, but New ignores the saved default (see its Gotchas).
+- [Side threads and the right panel](./side-thread.md) covers a run that splits into side threads and the right
+  panel that opens one. Script: `scripts/side-thread.txt`. Runs end to end on Windows.
+- [Streaming run with many tool calls](./stream-tools.md) covers a coding run streaming 30 commands and folding when
+  done. Script: `scripts/stream-tools.txt`. Runs end to end on Windows.
+- [Files and pages beside a chat](./files.md) covers file chips in an answer, the Files pane (Read and Source) and a
+  page beside the chat. Script: `scripts/files.txt`. The Markdown half runs on Windows; the page chip crashes the app.

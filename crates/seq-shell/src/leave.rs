@@ -506,6 +506,9 @@ pub async fn go(live: Arc<Live>, thread: i64) -> Result<(), String> {
             crate::peers::devices::RunRoute::Unlinked => {
                 return Err("That computer is unlinked.".into());
             }
+            crate::peers::devices::RunRoute::Elsewhere(name) => {
+                return Err(crate::peers::devices::runs_elsewhere(&name));
+            }
             crate::peers::devices::RunRoute::Local => None,
         };
         Ok((t.agent, folder, prompt, on_device))

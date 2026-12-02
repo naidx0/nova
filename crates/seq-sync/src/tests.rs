@@ -907,3 +907,148 @@ fn a_computer_outside_the_circle_gets_nothing_and_is_refused() {
     assert!(d[0].eng.stats().refused >= 1, "its Hello is refused");
     assert!(d[0].eng.syncing().is_empty());
 }
+
+/// What a person reads of a computer's threads: each thread's name, kind, icon, colour, pin, archive and settled mark,
+/// the Pilot whose DM it is, and its messages (in any order: two computers that both wrote to one DM took each other's
+/// in the order they came).
+type Chat = (
+    String,
+    String,
+    String,
+    Option<String>,
+    bool,
+    bool,
+    Option<i64>,
+    Option<String>,
+    Vec<String>,
+);
+
+fn chats(s: &Store) -> Vec<Chat> {
+    let marks = s.thread_marks().unwrap();
+    let mut v: Vec<_> = s
+        .threads()
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            let mark = marks.get(&t.id).cloned().unwrap_or_default();
+            let mut said: Vec<String> = s
+                .messages(t.id, 0, 1000)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.body)
+                .collect();
+            said.sort();
+            (
+                t.title,
+                t.kind,
+                t.topic,
+                mark.color,
+                t.pinned,
+                t.archived,
+                mark.settled_at,
+                s.dm_teammate(t.id).unwrap(),
+                said,
+            )
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// A DM opened here, as `seq_shell::dm::open` makes one.
+fn open_dm(s: &Store, pilot: &str, name: &str) -> i64 {
+    let t = s.create_thread(name, "codex", None).unwrap();
+    s.set_kv(&format!("teammate.{pilot}.dm"), &t.to_string())
+        .unwrap();
+    s.set_kv(&sequence_core::teammates::dm_thread_key(t), pilot)
+        .unwrap();
+    t
+}
+
+/// A person's threads, a Pilot's DM and what was done to them on the PC were not on the Mac. Two computers that
+/// both wrote end with the same threads, messages, DMs and thread state, through the engine and the wire, each
+/// operation applied once; a rename made later goes over on its own.
+#[test]
+fn two_computers_end_with_the_same_threads_messages_dms_and_thread_state() {
+    let w = Wire::default();
+    let mut d = devs(&w, 2, small());
+    let donny: sequence_core::teammates::Teammate = serde_json::from_value(
+        serde_json::json!({"id": "shipper", "name": "Donny", "agent": "codex"}),
+    )
+    .unwrap();
+    for x in &d {
+        x.store.put_teammate(&donny).unwrap();
+    }
+    let (pc, mac) = (&d[0].store, &d[1].store);
+    let plan = pc.create_thread("New chat", "claude", None).unwrap();
+    for say in ["plan the launch", "first draft", "ship it"] {
+        pc.add_message(plan, "user", "text", say).unwrap();
+    }
+    pc.rename_thread(plan, "Launch plan").unwrap();
+    pc.set_thread_topic(plan, "plan").unwrap();
+    pc.set_thread_color(plan, Some("sky")).unwrap();
+    pc.set_thread_settled(plan, true, 1_800_000_000_000)
+        .unwrap();
+    let dm = open_dm(pc, "shipper", "Donny");
+    pc.add_message(dm, "user", "text", "hi Donny, from the PC")
+        .unwrap();
+    let ch = pc
+        .create_thread_as("Studio site", "claude", None, "project", None)
+        .unwrap();
+    pc.add_message(ch, "user", "text", "hi").unwrap();
+    let mine = open_dm(mac, "shipper", "Donny");
+    mac.add_message(mine, "user", "text", "hi Donny, from the Mac")
+        .unwrap();
+    let food = mac.create_thread("Groceries", "codex", None).unwrap();
+    mac.add_message(food, "user", "text", "milk").unwrap();
+    mac.set_thread_pinned(food, true).unwrap();
+    for x in d.iter_mut() {
+        x.eng.nudge();
+    }
+    w.link(d[0].key(), d[1].key());
+    settle(&w, &mut d);
+
+    let pc_view = chats(&d[0].store);
+    assert_eq!(pc_view, chats(&d[1].store), "the same threads on both");
+    let titles: Vec<&str> = pc_view.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Donny", "Groceries", "Launch plan", "Studio site"],
+        "one Donny DM, not one per computer"
+    );
+    let donny_dm = &pc_view[0];
+    assert_eq!(donny_dm.7.as_deref(), Some("shipper"));
+    assert_eq!(
+        donny_dm.8,
+        ["hi Donny, from the Mac", "hi Donny, from the PC"]
+    );
+    assert_eq!(pc_view[2].6, Some(1_800_000_000_000), "settled on both");
+    assert_eq!(pc_view[3].1, "project", "a channel on both");
+    for x in &d {
+        let s = x.eng.stats();
+        assert_eq!(
+            (s.ops_dup, s.refused, s.errors),
+            (0, 0, 0),
+            "{s:?} {:?}",
+            x.eng.last_error()
+        );
+    }
+
+    // The Mac renames and unsettles the plan later: the PC follows by the store's own nudge.
+    let on_mac = d[1]
+        .store
+        .threads()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == "Launch plan")
+        .unwrap()
+        .id;
+    d[1].store.rename_thread(on_mac, "Launch plan v2").unwrap();
+    d[1].store.set_thread_settled(on_mac, false, 0).unwrap();
+    d[1].eng.nudge();
+    settle(&w, &mut d);
+    assert_eq!(chats(&d[0].store), chats(&d[1].store));
+    let back = d[0].store.thread(plan).unwrap().unwrap();
+    assert_eq!(back.title, "Launch plan v2");
+    assert_eq!(d[0].store.thread_marks().unwrap()[&plan].settled_at, None);
+}
