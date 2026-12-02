@@ -742,6 +742,16 @@ impl Api {
         catalog_from(&all, &Vault, &brought, &path, github_app)
     }
 
+    /// Ask again every connector whose last answer is stale, one at a time; how many were asked.
+    pub(crate) async fn probe_stale<H, G, Gut>(&self, _headers: H, _renew: G) -> usize
+    where
+        H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
+        G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
+        Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    {
+        0
+    }
+
     /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
     /// records, and the records of agents with no Nova account (an ACP agent such as Devin, [`agent_brought_all`]).
     /// The "Through Claude" guard (`claude_on`) covers Claude's rows only: another agent's own connectors are its
@@ -1568,6 +1578,22 @@ where
     G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
     Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
 {
+    let headers = |c: &Connector| header_secrets(&*seq_vault::default_store(), c);
+    count_in(app, id, headers, renew).await
+}
+
+/// [`count_with`], where `headers` reads an HTTP connector's kept headers (tests: from a store of their own).
+async fn count_in<H, G, Gut>(
+    app: &Api,
+    id: &str,
+    headers: H,
+    renew: G,
+) -> R<Result<Vec<String>, String>>
+where
+    H: FnOnce(&Connector) -> Result<Vec<(String, String)>, String>,
+    G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
+    Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+{
     let c = app
         .store
         .lock()
@@ -1577,7 +1603,7 @@ where
         .ok_or("That connector is gone.")?;
     let got = if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
-        let h = header_secrets(&*seq_vault::default_store(), &c);
+        let h = headers(&c);
         match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
             Ok(b) => {
                 let again = |ch| renew(app.store.clone(), c.clone(), ch);
@@ -3599,6 +3625,63 @@ mod sign_in_tests {
         let got = count_with(&app, &c.id, renew).await.unwrap();
         assert_eq!(got.unwrap(), ["search"]);
         assert_eq!(renewed.load(Ordering::SeqCst), 1);
+    }
+
+    /// Tools read a stored flag: a row was Connected while it kept a token and no 401 had been seen since the app
+    /// started. After a restart a sign-in that had ended still read Connected, until a Pilot's call failed. A row
+    /// whose last answer is stale is now asked again, and what its server says is the row's state.
+    #[tokio::test]
+    async fn a_stale_rows_server_is_asked_again_and_an_ended_sign_in_reads_so() {
+        let url = wants_a_token("Bearer tok-live").await;
+        let app = Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub: sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask).0,
+            socket: std::path::PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        let v = MemStore::default();
+        // Two catalogue rows at the loopback server: one whose kept token it no longer takes, one whose token it takes.
+        let row = |name: &str, entry: &str, token: &str| {
+            let secret = SecretValue {
+                key: cx::OAUTH_KEY.into(),
+                place: cx::Place::Header,
+                value: token.into(),
+            };
+            let mut c = cx::add(&lock(&app.store), &In(&v), &draft(name, &url), &[secret]).unwrap();
+            c.extra.insert(CATALOG_FIELD.into(), entry.into());
+            lock(&app.store).put_connector(&c).unwrap();
+            c
+        };
+        let ended = row("Probe ended", "linear", "Bearer tok-ended");
+        let live = row("Probe live", "supermemory", "Bearer tok-live");
+        let states = || {
+            let rows = catalog(&lock(&app.store), &In(&v), &[], "").unwrap();
+            let of = |id: &str| rows.iter().find(|r| r.known.id == id).unwrap().state;
+            (of("linear"), of("supermemory"))
+        };
+        let stored = |c: &Connector| lock(&app.store).connector(&c.id).unwrap().unwrap();
+        // The stored flag: both keep a token and no 401 was seen, so both read Connected.
+        assert_eq!(states(), (ToolState::Connected, ToolState::Connected));
+        let headers = |c: &Connector| header_secrets(&v, c);
+        let no_renew = |_: Arc<Mutex<Store>>, _: Connector, _: Challenge| async { None };
+        let asked = app.probe_stale(headers, no_renew).await;
+        assert_eq!(asked, 2, "neither row was ever asked");
+        assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
+        assert_eq!(stored(&live).tools, ["search"]);
+        assert!(stored(&live).last_error.is_none());
+        assert!(stored(&ended).last_error.is_some());
+        // Negative control: an answer just given stands, so nothing is asked twice.
+        assert_eq!(app.probe_stale(headers, no_renew).await, 0);
+        // An old answer is asked for again, and only that row's.
+        let mut old = stored(&live);
+        old.checked_at = Some(0);
+        lock(&app.store).put_connector(&old).unwrap();
+        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
+        forget_401(&ended.id);
     }
 
     /// Mutant R25: a sign-in that keeps its token forgets the connector's kept 401.
