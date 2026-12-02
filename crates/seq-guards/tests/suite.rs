@@ -76,6 +76,8 @@ mod temp_dirs;
 mod test_agent_limiter;
 #[path = "test_sleeps.rs"]
 mod test_sleeps;
+#[path = "token_map.rs"]
+mod token_map;
 #[path = "tos_lint.rs"]
 mod tos_lint;
 #[path = "type_sizes.rs"]
