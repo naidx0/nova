@@ -4155,8 +4155,8 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
@@ -4226,15 +4226,15 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             // Bo writes aside to the app's person: it lands as a side-thread entry, and its click aims the composer at Bo.
-            rm.send("c2", "between us", &[], Some(&json!({ "type": "thread", "with": ["max"] })), now_ms()).unwrap();
+            rm.send("c2", "between us", &[], Some(&json!({ "type": "thread", "with": ["ana"] })), now_ms()).unwrap();
             wait_wire(cx, &pa, &mut rm, &view, |v| {
-                v.entries.iter().any(|e| matches!(e, Entry::Thread { from, with, text, .. } if from == "bo" && text == "between us" && with.iter().any(|w| w == "max")))
+                v.entries.iter().any(|e| matches!(e, Entry::Thread { from, with, text, .. } if from == "bo" && text == "between us" && with.iter().any(|w| w == "ana")))
             });
             let bounds = cx.debug_bounds("peer-thread-0").expect("the thread's own row");
             cx.simulate_click(bounds.center(), gpui::Modifiers::none());
@@ -4267,8 +4267,8 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
@@ -4309,8 +4309,8 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
@@ -4373,8 +4373,8 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
@@ -4386,7 +4386,7 @@ mod tests {
 
             view.update(cx, |v, cx| v.share(&picked, cx));
             wait_wire(cx, &pa, &mut rm, &view, |v| {
-                v.entries.iter().any(|e| matches!(e, Entry::Artifact { from, name, .. } if from == "max" && name == "picked.txt"))
+                v.entries.iter().any(|e| matches!(e, Entry::Artifact { from, name, .. } if from == "ana" && name == "picked.txt"))
             });
             wait_rm("the artifact sits in the host's signed log", &pa, &mut rm, |_, rm| {
                 rm.messages("c2", 20).is_ok_and(|ms| ms.iter().any(|m| m["kind"] == "artifact" && m["name"] == "picked.txt"))
@@ -4573,8 +4573,8 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
@@ -4632,14 +4632,14 @@ mod tests {
             wait_rm("the invitation reaches the app", &pa, &mut rm, |pa, _| !peers::invitations(pa).is_empty());
             peers::answer_invitation(&pa, "c2", true).unwrap();
             wait_rm("the app is in", &pa, &mut rm, |pa, rm| {
-                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
-                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max"))
+                rm.members("c2").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
+                    && pa.with(|m| m.members("c2")).is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana"))
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             rm.send("c2", "ship it?", &[], None, now_ms()).unwrap();
             wait_wire(cx, &pa, &mut rm, &view, |v| {
-                v.members.iter().any(|m| m.me && m.id == "max")
+                v.members.iter().any(|m| m.me && m.id == "ana")
                     && v.entries.iter().any(|e| matches!(e, Entry::Message { text, .. } if text == "ship it?"))
             });
             let (ix, target) = view.read_with(cx, |v, _| {
@@ -4654,15 +4654,15 @@ mod tests {
             wait_rm("Bo's machine logs the app's reaction", &pa, &mut rm, move |_, rm| {
                 rm.messages("c2", 50).is_ok_and(|ms| {
                     ms.iter().any(|v| {
-                        v["kind"] == "reaction" && v["from"] == "max" && v["target"] == json!(target) && v["emoji"] == "\u{1F44D}" && v["on"] == json!(true)
+                        v["kind"] == "reaction" && v["from"] == "ana" && v["target"] == json!(target) && v["emoji"] == "\u{1F44D}" && v["on"] == json!(true)
                     })
                 })
             });
             wait_wire(cx, &pa, &mut rm, &view, move |v| {
                 v.entries
                     .iter()
-                    .any(|e| matches!(e, Entry::Reaction { from, emoji, on, target: t, .. } if from == "max" && emoji == "\u{1F44D}" && *on && *t == target))
-                    && pills_for(&v.entries, target, "max", &v.members).iter().any(|r| r.emoji.as_ref() == "\u{1F44D}" && r.count == 1 && r.mine)
+                    .any(|e| matches!(e, Entry::Reaction { from, emoji, on, target: t, .. } if from == "ana" && emoji == "\u{1F44D}" && *on && *t == target))
+                    && pills_for(&v.entries, target, "ana", &v.members).iter().any(|r| r.emoji.as_ref() == "\u{1F44D}" && r.count == 1 && r.mine)
             });
             // Drawn (686: reactions stay in peer chats): the pill under the line, and with the picker open its add
             // button and the picker.
@@ -4675,8 +4675,8 @@ mod tests {
             // The same pick again rides `on` false; once the log says so the line's pills are gone.
             view.update(cx, |v, cx| v.react(ix, "\u{1F44D}", cx));
             wait_wire(cx, &pa, &mut rm, &view, move |v| {
-                pills_for(&v.entries, target, "max", &v.members).is_empty()
-                    && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on, .. } if from == "max" && !*on))
+                pills_for(&v.entries, target, "ana", &v.members).is_empty()
+                    && v.entries.iter().any(|e| matches!(e, Entry::Reaction { from, on, .. } if from == "ana" && !*on))
             });
         }
 

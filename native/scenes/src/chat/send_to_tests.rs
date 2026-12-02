@@ -388,7 +388,7 @@ fn a_friend_on_another_computer_is_listed_and_receives_the_text(cx: &mut TestApp
     bo.invite_to_chat("dm-bo", &me, now_ms()).unwrap();
     wait("the invitation reaches the app", &mut bo, &mut |_| !nova_data::peers::invitations(&pa).is_empty());
     nova_data::peers::answer_invitation(&pa, "dm-bo", true).unwrap();
-    wait("the app is in", &mut bo, &mut |bo| bo.members("dm-bo").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "max")));
+    wait("the app is in", &mut bo, &mut |bo| bo.members("dm-bo").is_ok_and(|ms| ms.iter().any(|p| p["id"] == "ana")));
 
     let code_thread = api.store.lock().unwrap().create_thread("Launch", "claude", None).unwrap();
     let list = cx.update(|cx| send_to::targets(Some(code_thread), cx));
