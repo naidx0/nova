@@ -1140,15 +1140,20 @@ fn baseline_and_cap(size: f32, line: f32) -> (f32, f32) {
 /// formula below gives 9.55 for them: the pixels and the metrics agree.
 const REASON_GAP: f32 = 10.0;
 
+/// How much more than Reason's gap a row keeps between its lines, so a title and its description read apart: 3, so the
+/// visible gap is 13 or more at Default (it was 11.5, inside Reason's 10 to 13).
+const MORE_THAN_REASON: f32 = 3.0;
+
 /// The visible gap of a row drawn with its title box `title` in `title_px` type over its second line box `sub` in
-/// `sub_px` type, against Reason's at text scale `scale`: at least Reason's, at most one grid step and a half over it.
+/// `sub_px` type, against Reason's at text scale `scale`: [`MORE_THAN_REASON`] over Reason's at least, and at most one
+/// grid step and a half over that.
 fn reason_gap(title: gpui::Bounds<Pixels>, title_px: f32, sub: gpui::Bounds<Pixels>, sub_px: f32, scale: f32) -> Result<f32, String> {
     let (base, _) = baseline_and_cap(title_px, f32::from(title.size.height));
     let (_, cap) = baseline_and_cap(sub_px, f32::from(sub.size.height));
     let gap = f32::from(sub.top()) + cap - (f32::from(title.top()) + base);
-    let want = REASON_GAP * scale;
+    let want = REASON_GAP * scale + MORE_THAN_REASON;
     if gap + 0.05 < want || gap > want + 3.0 {
-        return Err(format!("visible gap {gap:.2}, Reason's {want:.2}"));
+        return Err(format!("visible gap {gap:.2}, wanted {want:.2} (Reason's {:.2} and {MORE_THAN_REASON})", REASON_GAP * scale));
     }
     Ok(gap)
 }
@@ -1189,7 +1194,7 @@ fn every_two_line_row_keeps_reasons_gap_between_its_lines(cx: &mut TestAppContex
             eprintln!("{size:?} {kind}: visible gap {gap:.2}");
             let mut old = *sub;
             old.origin.y -= px(2.);
-            assert!(reason_gap(*title, title_px, old, sub_px, scale).is_err(), "{size:?}, {kind}: planted, the old gap (2 tighter) must fail");
+            assert!(reason_gap(*title, title_px, old, sub_px, scale).is_err(), "{size:?}, {kind}: planted, a gap 2 tighter must fail");
         }
     }
     cx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
@@ -1502,7 +1507,7 @@ fn a_groups_face_stacks_three_legible_faces_in_a_pilots_footprint(cx: &mut TestA
         .expect("Priya's name");
     let line = nova_kit::typeface::line_px(nova_kit::typeface::Role::CAPTION);
     assert!(f32::from(second.size.height) <= line + 2.0, "the second line is one line tall ({line}), not grown down the row: {second:?}");
-    assert!(f32::from(second.top() - name.bottom()).abs() <= 4.0, "the second line sits under the name: {name:?} {second:?}");
+    assert!(f32::from(second.top() - name.bottom()).abs() <= nova_shell::sidebar::row::LINE_GAP, "the second line sits under the name: {name:?} {second:?}");
     let (above, below) = (f32::from(name.top() - prow.top()), f32::from(prow.bottom() - second.bottom()));
     assert!((above - below).abs() <= 2.0, "the two lines centre in the row: {above} above, {below} below");
 }
@@ -2100,7 +2105,7 @@ fn an_empty_section_draws_no_head_but_threads_and_a_folded_one_do(cx: &mut TestA
     assert!(drawn(cx, "pilots-head"), "and Pilots, with its rows, keeps its own");
 }
 
-/// A shot draws a scene taller than its window on a canvas (`--shot` tiles a 1240-tall scene through a 1404 x 864
+/// A shot draws a scene taller than its window on a canvas (`--shot` tiles a FINAL_H-tall scene through a 1404 x 864
 /// window): the sidebar's list ends at that page's foot, not the window's, so the final sidebar shows its last block's
 /// head (owner, Nov 29 21:25: Pilots, Channels, People and Threads populated; review of final-archive: the Threads
 /// head and its box under the open popover). Control: drawn as the window alone, the list ends at the window's foot,
@@ -2115,13 +2120,16 @@ fn the_sidebar_list_ends_at_the_pages_foot_on_a_tall_canvas(cx: &mut TestAppCont
         Some(si) => format!("section-title-{si}"),
         None => "direct-title".to_string(),
     };
+    // Read off the list's own box, not the test window's clip: the window stays 864 while the canvas is taller, and a
+    // head under 864 clips there in the test though a shot draws it (the 60 rows put it at 889).
     let shows = |cx: &mut VisualTestContext| {
         cx.update(|w, cx| w.draw(cx).clear(cx));
-        cx.debug_selectors_visible().into_iter().any(|(n, b)| n == head && b.size.height > px(0.))
+        let list = cx.debug_bounds("sidebar-scroll").expect("the sidebar's list");
+        cx.debug_bounds(Box::leak(head.clone().into_boxed_str())).is_some_and(|h| h.size.height > px(0.) && h.bottom() <= list.bottom())
     };
     assert!(!shows(cx), "control: in the window alone the list ends at its foot, above the last head ({head})");
     view.update(cx, |v, cx| {
-        v.canvas = Some(gpui::size(px(WINDOW_W), px(1240.)));
+        v.canvas = Some(gpui::size(px(WINDOW_W), px(super::stages::FINAL_H)));
         cx.notify();
     });
     settle(cx);
@@ -3492,4 +3500,73 @@ fn the_nav_hover_scene_points_at_new(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(p + point(px(1.), px(0.)), None, Modifiers::none());
     nova_kit::motion::run_out();
     assert_eq!(hints_drawn(&view, cx), vec![0], "the scene shows New's key");
+}
+
+/// With the pointer resting on a thread row's settle check, the check stays drawn frame after frame, at 2x and at the
+/// 1.25x and 1.5x common on Windows. Twelve frames 50 ms apart outlast the row's 150 ms leave-fade, so a check (or a
+/// "...") that took the row's hover away from it would fade out and come back inside the window. Control: off the row
+/// the check goes.
+#[gpui::test]
+fn a_settle_check_under_the_pointer_holds_still_at_every_scale(cx: &mut TestAppContext) {
+    let (_view, cx) = app(cx, Chrome::Mac);
+    let drawn = |cx: &mut VisualTestContext, sel: &str| cx.debug_bounds(Box::leak(sel.to_string().into_boxed_str())).is_some();
+    for scale in [2.0_f32, 1.25, 1.5] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_mouse_move(point(px(700.), px(2.)), None, Modifiers::none());
+        settle(cx);
+        hover(cx, "sb-row-signup-form");
+        let check = at(cx, "sb-settle-signup-form");
+        cx.simulate_mouse_move(check, None, Modifiers::none());
+        cx.run_until_parked();
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+            seen.push(drawn(cx, "sb-settle-signup-form:shown"));
+        }
+        assert!(seen.iter().all(|s| *s), "{scale}x: the check under the pointer stays drawn every frame: {seen:?}");
+        // The row's "..." is the same kind of control and stays the same way.
+        let more = at(cx, "sb-more-signup-form");
+        cx.simulate_mouse_move(more, None, Modifiers::none());
+        cx.run_until_parked();
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+            seen.push(drawn(cx, "sb-more-signup-form:shown"));
+        }
+        assert!(seen.iter().all(|s| *s), "{scale}x: the ... under the pointer stays drawn every frame: {seen:?}");
+        cx.simulate_mouse_move(point(px(700.), px(2.)), None, Modifiers::none());
+        settle(cx);
+        cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(!drawn(cx, "sb-settle-signup-form:shown"), "{scale}x control: off the row the check goes");
+    }
+}
+
+/// A coding thread's line keeps its leading parts whole (the folder it works in, the computer) and lets only its last
+/// part give way: a long reply after the folder ellipsizes the reply, never the folder, and the two stand a clear gap
+/// apart. Control: the reply is cut.
+#[gpui::test]
+fn a_code_lines_folder_stays_whole_beside_a_long_reply(cx: &mut TestAppContext) {
+    let (view, cx) = app(cx, Chrome::Mac);
+    let sep = nova_kit::typeface::SEP;
+    view.update(cx, |v, cx| {
+        let row = v.model.sections.iter_mut().flat_map(|s| s.channels.iter_mut()).find(|c| c.key.as_ref() == "release-checklist").expect("the sample's cloud thread");
+        row.line = Some(format!("landing-site{sep}Moved the header logo left and tightened the landing grid's gutters").into());
+        cx.notify();
+    });
+    settle(cx);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let line = cx.debug_bounds("sb-session-line-release-checklist").expect("its second line");
+    let parts: Vec<gpui::Bounds<Pixels>> = cx.debug_selectors_visible().into_iter().filter(|(n, b)| n.to_string() == "sb-code-branch" && line.contains(&b.center())).map(|(_, b)| b).collect();
+    assert_eq!(parts.len(), 2, "the folder and the reply: {parts:?}");
+    let whole = cx.update(|w, _| nova_kit::typeface::text_width("landing-site", nova_shell::sidebar::SUBLINE, w));
+    assert!(f32::from(parts[0].size.width) + 0.5 >= whole, "the folder is whole: {} of {whole}", f32::from(parts[0].size.width));
+    let reply = cx.update(|w, _| nova_kit::typeface::text_width("Moved the header logo left and tightened the landing grid's gutters", nova_shell::sidebar::SUBLINE, w));
+    assert!(f32::from(parts[1].size.width) < reply, "control: the reply gives way");
+    // Where it works and what it last did read as two things: 12 apart (the line's parts stood 8 apart).
+    let gap = f32::from(parts[1].left() - parts[0].right());
+    assert!(gap >= nova_shell::sidebar::CODE_PART_GAP - 0.5 && nova_shell::sidebar::CODE_PART_GAP >= 12.0, "the folder and the reply stand apart: {gap}");
 }
