@@ -347,13 +347,15 @@ mod tests {
     }
 
     /// The health check's other words: a service that needs its sign-in or failed is not connected.
+    /// Contract change (R2, decided: "Slack connects the way Gmail and Drive do"): claude.ai's Slack connector was no
+    /// service of ours and read as nothing; it is Slack now.
     #[test]
     fn needs_sign_in_or_failed_is_not_connected() {
         let list = "claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ! Needs authentication\n\
                     claude.ai Google Drive: https://drivemcp.googleapis.com/mcp/v1 - ✘ Failed to connect\n\
                     claude.ai Google Calendar: https://calendarmcp.googleapis.com/mcp/v1 - ✔ Connected\n\
                     claude.ai Slack: https://mcp.slack.com/mcp - ✔ Connected\n";
-        assert_eq!(read(list), ["calendar"]);
+        assert_eq!(read(list), ["calendar", "slack"]);
         assert!(read("Checking MCP server health…\n\nNo MCP servers configured.\n").is_empty());
     }
 
@@ -370,6 +372,36 @@ mod tests {
         assert_eq!(servers.len(), 3, "control: the fixture parses");
         assert_eq!(codex_services(&servers), ["gmail", "calendar"]);
         assert!(codex_services(&[]).is_empty());
+    }
+
+    /// R2: Slack comes through an agent the way Gmail does, by the same rule: claude.ai's Slack connector, a server of
+    /// the agent's own named for it, or one at Slack's host. Claude Code's own server "slack" and a Codex server at
+    /// Slack's host both count; a server merely mentioning Slack elsewhere does not.
+    #[test]
+    fn slack_comes_through_an_agents_own_server_by_its_name_or_host() {
+        let list = "Checking MCP server health…\n\n\
+                    slack: node /opt/fake/slack.mjs - ✓ Connected\n\
+                    figma: https://mcp.figma.com/mcp (HTTP) - ✓ Connected\n";
+        assert_eq!(claude_services(list), ["slack"]);
+        let down = "slack: node /opt/fake/slack.mjs - ✗ Failed to connect\n";
+        assert!(claude_services(down).is_empty(), "a Slack server that failed brings nothing");
+        let text = "[mcp_servers.team-chat]\nurl = \"https://mcp.slack.com/mcp\"\n\n\
+                    [mcp_servers.notes]\nurl = \"https://notes.example.com/slack-export\"\n";
+        let servers: Vec<_> = crate::mcp_import::parse_codex(text, &|_| None)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.found)
+            .collect();
+        assert_eq!(servers.len(), 2, "control: the config parses");
+        assert_eq!(codex_services(&servers), ["slack"]);
+        // A step on it, and an ask that names it, read as Slack.
+        assert_eq!(service_of_step("Used post_message in slack"), Some("Slack"));
+        assert_eq!(service_id("Slack"), Some("slack"));
+        assert_eq!(
+            named_in("Post the standup in Slack, please."),
+            [("slack", "Slack")]
+        );
+        assert!(named_in("the rope has some slackness").is_empty());
     }
 
     /// "If it's connected via Claude and via Codex, show both... falling back to another that has it. Save the

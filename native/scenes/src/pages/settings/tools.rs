@@ -2187,6 +2187,49 @@ mod tests {
         assert!(cx.debug_bounds(connect).is_none(), "and offers no Connect");
     }
 
+    /// R2, decided: "Slack connects the way Gmail and Drive do: Connect opens the person's own agent's connection page
+    /// and reads again on return." Slack through Claude reads "via" with Claude's mark and Manage, and Nova's own Slack
+    /// sign-in (Sign in, Advanced, the token field) is offered nowhere. An agent that does not bring it yet is offered
+    /// through Connect, as for Gmail.
+    #[gpui::test]
+    fn slack_comes_through_the_persons_agent_never_a_sign_in_of_novas_own(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![("slack", "claude")], vec!["claude", "codex"]);
+        let cx = tools_window(cx);
+        assert!(cx.debug_bounds("connector-slack-via-claude").is_some(), "Slack through Claude shows Claude's mark");
+        assert!(cx.debug_bounds("connector-manage-slack").is_some(), "and Manage");
+        for none in ["connector-slack-sign-in", "connector-slack-advanced", "connector-slack-token", "connector-slack-line"] {
+            assert!(cx.debug_bounds(none).is_none(), "{none}: no sign-in of Nova's own");
+        }
+    }
+
+    /// The control: with agents here and none bringing Slack yet, its row offers Connect (to an agent's page), not Sign
+    /// in, and says what it does.
+    #[gpui::test]
+    fn slack_through_no_agent_yet_offers_connect(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![], vec!["claude", "codex"]);
+        let cx = tools_window(cx);
+        assert!(cx.debug_bounds("connector-connect-slack").is_some(), "Connect");
+        assert!(cx.debug_bounds("connector-slack-sign-in").is_none(), "not Sign in");
+        assert!(cx.debug_bounds("connector-slack-via").is_none(), "through no agent yet");
+    }
+
+    /// R2: "When no agent the person has offers Slack, the row says so in plain words." With no agent on this computer
+    /// the row says none offers it and where to add one, instead of what it does; Connect leads to Providers.
+    #[gpui::test]
+    fn with_no_agent_here_slacks_row_says_none_offers_it(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![], vec![]);
+        let cx = tools_window(cx);
+        super::super::ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx)
+        });
+        let said = super::super::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().map(|(_, s, _)| s.clone()).collect::<Vec<_>>());
+        let plain = "None of your agents offers Slack yet. Add one under Providers.";
+        assert!(said.iter().any(|s| s == plain), "{plain:?} in {said:?}");
+        assert!(cx.debug_bounds("connector-connect-slack").is_some(), "Connect, to Providers");
+    }
+
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
