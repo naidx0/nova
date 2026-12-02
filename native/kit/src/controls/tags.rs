@@ -364,9 +364,7 @@ pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, brig
                 Some(s) => d.w(s.width).h(s.height),
                 None => d,
             };
-            // Named for tests: the words a stage drew, so a stage nothing draws shows as words missing.
-            let named = text.clone();
-            shimmering(d, text.clone(), base, bright).debug_selector(move || format!("staged-{named}")).into_any_element()
+            shimmering(d, text.clone(), base, bright).into_any_element()
         });
     }
     shimmering(d, text, base, bright)

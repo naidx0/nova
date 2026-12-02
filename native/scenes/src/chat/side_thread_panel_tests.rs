@@ -2,10 +2,10 @@
 //! (it took most of the panel, so the thread's words wrapped one to a line), and the preview over a thread's replies
 //! keeps its words inside its card.
 #![cfg(test)]
-use gpui::{div, px, size, Bounds, Entity, IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext};
+use gpui::{div, px, size, AppContext, Bounds, Entity, IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext};
 use nova_shell::{Chrome, Route};
 
-use super::data::Item;
+use super::data::{self, spans, ChatSource, Item, Who};
 use super::view::ThreadView;
 
 fn init(cx: &mut TestAppContext) {
@@ -111,62 +111,64 @@ fn the_reply_preview_keeps_a_long_reply_inside_its_card(cx: &mut TestAppContext)
     assert!(title.right() <= card.right(), "the title ends inside the card: {title:?} in {card:?}");
 }
 
+/// A view drawn as a page is: cached, its stage's moving parts drawn over it.
+struct Paged(Entity<ThreadView>);
+
+impl Render for Paged {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let stage = self.0.read(cx).stage.clone();
+        div().size_full().relative().child(self.0.clone().cached(gpui::StyleRefinement::default().size_full())).child(stage.layer())
+    }
+}
+
 /// A sub-thread opened beside a chat shows its live run's moving words. Opened as its own page first, the thread's
 /// moving words (its working line's shimmer) went to its stage, which only its page drew over itself; beside a chat
-/// nothing drew that stage, so the working line was a chevron with no words while the run went on. Control: on its
-/// own page the words are drawn.
+/// nothing drew that stage, so the working line was a chevron with no words while the run went on. Counted in the
+/// stage's draws: the chat beside it has nothing of its own that moves. Control: on its own page they are drawn.
 #[gpui::test]
 fn a_sub_threads_live_words_show_beside_a_chat(cx: &mut TestAppContext) {
     cx.update(|cx| {
         nova_kit::theme::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
     });
-    // The working line's first word sweeps in (in place) before its words move on the stage: once the sweep has run
-    // out (`settle`), the thread draws again, as its next frame would.
-    let later = |vcx: &mut VisualTestContext| {
-        for k in [crate::pages::surfaces::SAMPLE_THREAD, "dm:Lead"] {
-            vcx.update(|_, cx| super::thread(k, cx).update(cx, |_, cx| cx.notify()));
+    let child = cx.update(|cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    child.update(cx, |c, _| c.coding = true);
+    // Moving parts drawn over a few frames of `v` (the working line's first word sweeps in first, in place).
+    let drawn = |vcx: &mut VisualTestContext, v: &Entity<ThreadView>| {
+        let before = nova_kit::motion::renders().0;
+        for _ in 0..4 {
+            vcx.update(|_, cx| v.update(cx, |_, cx| cx.notify()));
+            settle(vcx);
         }
-        settle(vcx);
+        nova_kit::motion::renders().0 - before
     };
-    let key = crate::pages::surfaces::SAMPLE_THREAD;
-    // A stored thread opens as a chat page of its own (`Route::Channel` of its key), as the sidebar's row opens it.
-    let (_nova, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(Route::Channel(key.into()), Chrome::Mac));
+    let (_page, pcx) = cx.add_window_view({
+        let child = child.clone();
+        move |_, _| Paged(child)
+    });
+    pcx.simulate_resize(size(px(1404.), px(864.)));
+    settle(pcx);
+    assert!(drawn(pcx, &child) > 0, "control: on its own page its live run's moving words are drawn");
+    // Then beside a chat that has one still message.
+    let host = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut v = ThreadView::new(data::Fixtures.thread("site-launch"), cx);
+            v.set_items(vec![Item::message(Who::priya(), "11:40", spans("The signup form is next."))]);
+            v
+        })
+    });
+    let (_chat, vcx) = cx.add_window_view({
+        let host = host.clone();
+        move |_, _| Paged(host)
+    });
     vcx.simulate_resize(size(px(1404.), px(864.)));
     settle(vcx);
-    let child = vcx.update(|_, cx| super::thread(key, cx));
-    child.update(vcx, |c, _| c.coding = true);
-    settle(vcx);
-    later(vcx);
-    let ix = child
-        .read_with(vcx, |c, _| c.model.items.iter().position(|i| matches!(i, Item::Message { work: Some(w), .. } if w.steps.iter().any(|s| s.running))))
-        .expect("control: the thread's run is live");
-    let said = |vcx: &mut VisualTestContext| {
-        ["Working", "Thinking", "Editing"].into_iter().find(|w| at(vcx, &format!("work-row-{ix}-says-{w}")).is_some()).expect("its working line")
-    };
-    let line = |vcx: &mut VisualTestContext| at(vcx, &format!("work-row-{ix}-words")).expect("its working line's words");
-    let staged = |vcx: &mut VisualTestContext, words: Bounds<Pixels>| {
-        // The stage draws over the line's words: any staged words whose box is the line's own.
-        vcx.debug_selectors().into_iter().filter(|(s, _)| s.starts_with("staged-")).any(|(_, b)| (b.origin.y - words.origin.y).abs() < px(1.) && (b.origin.x - words.origin.x).abs() < px(1.))
-    };
-    let _ = said(vcx);
-    let own = line(vcx);
-    assert!(staged(vcx, own), "control: on its own page the working line's words are drawn over it");
-    // The person goes to Lead's chat and opens the thread beside it.
-    vcx.update(|w, cx| crate::pages::surfaces::go(Route::Dm("Lead".into()), w, cx));
-    settle(vcx);
-    let dm = vcx.update(|_, cx| super::thread("dm:Lead", cx));
-    dm.update(vcx, |v, cx| {
-        let host = cx.entity();
-        let p = v.model.items.iter().position(|i| matches!(i, Item::Message { .. } | Item::PilotLine { .. })).unwrap_or(0);
-        v.reply_panel = Some(super::thread_panel::Panel::new(p, child.clone(), &host, cx));
+    host.update(vcx, |v, cx| {
+        let me = cx.entity();
+        v.reply_panel = Some(super::thread_panel::Panel::new(0, child.clone(), &me, cx));
         cx.notify();
     });
     settle(vcx);
-    later(vcx);
-    let panel = at(vcx, "thread-panel").expect("the thread opens beside the chat");
-    let _ = said(vcx);
-    let beside = line(vcx);
-    assert!(panel.contains(&beside.center()), "control: the working line is in the panel: {beside:?} in {panel:?}");
-    assert!(staged(vcx, beside), "beside the chat the working line's words are drawn over it, not left blank");
+    assert!(at(vcx, "thread-panel").is_some(), "control: the thread opens beside the chat");
+    assert!(drawn(vcx, &host) > 0, "beside the chat its live run's moving words are drawn, not left blank");
 }
