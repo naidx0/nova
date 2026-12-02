@@ -570,7 +570,7 @@ fn the_cards_sections_stand_apart_with_air_above_each_label(cx: &mut TestAppCont
         assert!(gap(a, c) >= 16. - 0.5, "clear air between {what}: {}", gap(a, c));
     }
     // Contract change: Context is no longer one row (its figure, its totals, its bar, then Compact context), so it left
-    // this list; its lines are checked in walkr6_cx_tests.
+    // this list; its lines are checked with the card's other Context tests.
     for sel in ["obs-head", "obs-head-servers", "obs-server-0", "obs-head-lineage", "obs-child-0", "obs-child-1", "obs-previous", "obs-head-usage", "obs-head-context"] {
         let r = b(vcx, sel);
         assert!((f32::from(r.size.height) - obs::ROW_H).abs() < 0.5, "{sel} stands one row high: {r:?}");
