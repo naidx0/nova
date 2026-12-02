@@ -411,7 +411,7 @@ pub fn scene_items(computer: bool) -> Vec<super::data::Item> {
         running: false,
         failed: false,
         opens: None,
-        call: Some(Call { id: id.to_string().into(), drove: Some(drove), shot: shot.map(Shot::Image), said: None }),
+        call: Some(Call { id: id.to_string().into(), drove: Some(drove), shot: shot.map(Shot::Image), ..Default::default() }),
     };
     let typed = step_words("computer", "Typed in Numbers", "=SUM(C2:C4)");
     let (ask, steps, said) = if computer {

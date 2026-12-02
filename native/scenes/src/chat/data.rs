@@ -226,6 +226,8 @@ pub struct Call {
     pub drove: Option<Drove>,
     pub shot: Option<Shot>,
     pub said: Option<SharedString>,
+    /// How many more calls in the same words this row stands for (a file read again): its row says how many ran.
+    pub again: u32,
 }
 
 /// What a step drove. Steps in a row that drove the same thing fold into one "Used the computer, 3 steps" row.

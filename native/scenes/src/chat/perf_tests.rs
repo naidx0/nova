@@ -163,3 +163,62 @@ fn streaming_costs_one_small_frame_a_delta_however_long_the_reply(cx: &mut TestA
         assert!(late <= early * 3.0 + 2.0, "{what}: a late delta costs {late:.2} ms against {early:.2} ms early: the reply re-lays out whole");
     }
 }
+
+/// A live run's growth costs a frame, not a second of them: each new step landed in the open run's box on the size
+/// spring, which drew the whole thread on every display frame while it moved, and a run that streams kept it moving.
+/// Now a row lands at once and the thread asks for no further frame; opening and closing still move. A channel's run
+/// the person opened: one row per step and no stage word to sweep, so only the box's own frames are counted. Counted
+/// in frames asked for, not time, so a busy machine cannot make it pass or fail.
+#[gpui::test]
+fn a_live_runs_new_rows_cost_one_frame_each(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, cx): (Entity<ThreadView>, _) = cx.add_window_view(move |_, cx| ThreadView::new(data::source(cx).thread("site-launch"), cx));
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    let t0 = Instant::now();
+    at(t0, 0);
+    let mark = nova_kit::icons::Mark::Lead;
+    view.update(cx, |v, cx| {
+        v.set_items(vec![Item::bubble("Check the launch list."), Item::Thinking { mark, state: nova_kit::MarkState::Working, label: "Working".into(), subs: vec![] }]);
+        let mut b = super::real::Builder::new(false, mark);
+        b.live = true;
+        v.live = Some(b);
+        let first = serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": "launch/list.md", "status": "done", "id": "r0" });
+        v.demo_event(first, cx);
+    });
+    let mut clock = 0u64;
+    // Draws until the window asks for no next frame; how many it asked for.
+    let mut settle = |cx: &mut VisualTestContext| {
+        frame(cx);
+        let mut asked = 0;
+        for _ in 0..200 {
+            let n = cx.update(|window, cx| window.simulate_next_frame(cx));
+            if n == 0 {
+                break;
+            }
+            asked += 1;
+            clock += 16;
+            at(t0, clock);
+            frame(cx);
+        }
+        asked
+    };
+    settle(cx);
+    let ix = view.read_with(cx, |v, _| v.model.items.iter().position(|i| matches!(i, Item::Message { work: Some(_), .. }))).expect("the run's reply");
+    // The person opens the run.
+    view.update(cx, |v, cx| v.toggle_activity(ix, cx));
+    settle(cx);
+    let row = Box::leak(format!("step-row-{ix}-0").into_boxed_str());
+    assert!(cx.debug_bounds(row).is_some(), "control: the run stands open on its steps");
+    let mut per_row = Vec::new();
+    for k in 1..9 {
+        let e = serde_json::json!({ "type": "step", "kind": "term", "label": "Ran", "target": format!("npm run task{k}"), "status": "done", "id": format!("t{k}") });
+        view.update(cx, |v, cx| v.demo_event(e, cx));
+        per_row.push(settle(cx));
+    }
+    println!("PERF live_run_growth frames_asked_per_row={per_row:?}");
+    assert!(per_row.iter().all(|n| *n <= 2), "each new row of a live run asks for at most two more frames: {per_row:?}");
+    motion::set_virtual_now(None);
+}

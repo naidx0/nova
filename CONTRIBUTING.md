@@ -74,9 +74,16 @@ Read the exit code. A check is green only at exit 0.
 - Stage files by name. Keep unrelated files, generated output and local config out of the commit.
 - No secrets anywhere: keys and tokens live in environment variables or the OS credential store, never in a file, a
   commit, a log or a fixture. `node scripts/public-audit.mjs` lists anything that looks like one.
-- Fill in the pull request template: a TL;DR, the before and after (screenshots for UI, light and dark; numbers for
-  speed; the steps for behaviour), why, how you tested it (the commands and their exit codes), and what a reviewer
-  should look at first.
+- Title a pull request `type(scope): what changes, in plain words`: `fix(chat): tool groups stay put while a run
+  streams`, `feat(sync): threads reach every computer on the account`. The type is fix, feat, perf, test, ci, docs,
+  refactor or chore; the scope is the area it changes (app, chat, files, preview, sync, devices, pilots, core, daemon,
+  providers, peer, mcp, ci, site). One problem per pull request.
+- Fill in the pull request template, in its order: TL;DR (what changes for the person), Problem (what they saw), Cause
+  (the why you proved), Change, Scope (what it touches and what it leaves alone), Before and after (screenshots for UI,
+  light and dark; numbers for speed; the steps for behaviour) and Verification (the test that failed first, the
+  commands and their exit codes, what you did not verify). Problem and Cause may be left out of a feat, docs, ci, test,
+  refactor or chore. No attribution footer. The `pr` workflow (`scripts/pr-shape.mjs`) checks the title and sections
+  and runs again when you edit them.
 - Keep the branch current with `main` and resolve conflicts on your side. A maintainer merges once `checks` is green
   and the review is done.
 

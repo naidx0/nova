@@ -122,7 +122,7 @@ fn shot_step(glyph: &'static str, text: &str, id: &str, drove: Drove, shot: Arc<
         running: false,
         failed: false,
         opens: None,
-        call: Some(Call { id: id.to_string().into(), drove: Some(drove), shot: Some(Shot::Image(shot)), said: None }),
+        call: Some(Call { id: id.to_string().into(), drove: Some(drove), shot: Some(Shot::Image(shot)), ..Default::default() }),
     }
 }
 

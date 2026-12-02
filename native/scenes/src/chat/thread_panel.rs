@@ -303,6 +303,9 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
         cx,
     );
 
+    // The thread's moving words (its working line's shimmer) draw with this chat's: a thread that had been a page of
+    // its own kept them on a stage only that page drew, and beside a chat its working line went blank.
+    v.stage.adopt(&panel.view.read(cx).stage);
     let item = &v.model.items[panel.parent];
     let parent = div().flex_none().pb(u(sp_6)).flex().flex_col();
     let parent = match item {

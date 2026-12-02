@@ -6,13 +6,18 @@
 011 onboarding-provider: overlap onb-provider-row-3 x onb-provider-line-3
 
 # A transcript scrolled to its foot: the last rows run under the composer and the new-messages pill, which float over them by design.
-115 chat-new-messages: overlap msg-name-10 x composer-site-launch-send
-115 chat-new-messages: overlap msg-name-10 x composer-site-launch-send-slot
-115 chat-new-messages: overlap msg-name-10 x composer-site-launch-text
-115 chat-new-messages: overlap msg-name-9 x new-messages-count-3
-115 chat-new-messages: overlap msg-mark-10 x composer-site-launch-add
-115 chat-new-messages: overlap msg-text-9 x new-messages-count-3
-115 chat-new-messages: overlap sel:msg-9.0 x new-messages-count-3
+115 chat-new-messages: overlap msg-text-10 x new-messages-count-3
+115 chat-new-messages: overlap msg-text-11 x composer-site-launch-send
+115 chat-new-messages: overlap msg-text-11 x composer-site-launch-send-slot
+115 chat-new-messages: overlap msg-text-11 x composer-site-launch-text
+115 chat-new-messages: overlap sel:msg-10.0 x new-messages-count-3
+115 chat-new-messages: overlap sel:msg-11.0 x composer-site-launch-send
+115 chat-new-messages: overlap sel:msg-11.0 x composer-site-launch-send-slot
+115 chat-new-messages: overlap sel:msg-11.0 x composer-site-launch-text
+
+# A menu open from the composer floats over the transcript by design; the group's rows run under it.
+g01 group-solo: overlap group-name-5 x composer-dm:group-solo-menu-shell
+g01 group-solo: overlap pilot-chat-5 x composer-dm:group-solo-menu-shell
 
 # The PR pane's tabs: the test's text runs wider than the app's; the Large shot (201p) ends Reviews inside the pane.
 201p coding-pr: clip pr-sub-seg3 past pr-tabs

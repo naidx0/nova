@@ -720,10 +720,14 @@ pub fn run(v: &ThreadView, cx: &App) -> Run {
     r
 }
 
-/// A coding thread, past the first run, on its own page: the only rooms the run details belong to. A sub-thread shown
-/// inside a channel's pane is the channel's page, and has none there.
+/// A coding thread, past the first run: the only rooms the run details belong to.
 fn coding(v: &ThreadView) -> bool {
-    v.coding && v.model.kind != super::data::Kind::NewThread && PAGE.with(|p| p.borrow().as_ref().is_none_or(|k| *k == v.model.key))
+    v.coding && v.model.kind != super::data::Kind::NewThread
+}
+
+/// This thread is the window's page, not a sub-thread opened in a panel beside another chat.
+fn on_page(v: &ThreadView) -> bool {
+    PAGE.with(|p| p.borrow().as_ref().is_none_or(|k| *k == v.model.key))
 }
 
 /// The window's page as it starts to draw (the root's route).
@@ -732,6 +736,7 @@ pub fn set_page(route: &Route) {
         match r {
             Route::Thread(_, t) => Some(t.clone()),
             Route::Channel(c) => Some(c.clone()),
+            Route::Dm(name) => Some(format!("dm:{name}").into()),
             Route::Surface(host, _) => key(host),
             _ => None,
         }
@@ -740,14 +745,15 @@ pub fn set_page(route: &Route) {
 }
 
 /// The card or its rail stands at this coding thread's right (Side); open Details takes its place, and a work panel
-/// open beside it takes it away completely, rail and all.
+/// open beside it takes it away completely, rail and all. In a panel beside another chat it starts on its rail
+/// ([`wrap`]).
 pub fn card_on(v: &ThreadView) -> bool {
     coding(v) && placement() == Placement::Side && !v.details_open && !v.beside
 }
 
-/// The line under this coding thread's box (Under the chat box).
+/// The line under this coding thread's box (Under the chat box), on its own page.
 pub fn line_on(v: &ThreadView) -> bool {
-    coding(v) && placement() == Placement::Under
+    coding(v) && on_page(v) && placement() == Placement::Under
 }
 
 /// The box's inset over the floor with the line under it.
@@ -1416,7 +1422,9 @@ fn card_body(r: &Run, sel: &'static str, end: Option<AnyElement>, view: &Entity<
 
 /// Side: the chat in `root`, `area` wide, with the card at its right (or its rail, put away or short of room).
 pub fn wrap(v: &ThreadView, view: &Entity<ThreadView>, root: AnyElement, area: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-    let room = fits(area);
+    // A sub-thread opened in a panel beside another chat has the panel's width, not the page's: the card stood beside
+    // its words there and left them a sliver, so it starts on its rail and a press shows it over the thread.
+    let room = fits(area) && on_page(v);
     let r = run(v, cx);
     let chat = div().flex_1().min_w_0().h_full().child(root);
     let out = div().relative().flex().flex_1().min_w_0().size_full().child(chat);

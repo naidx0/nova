@@ -86,10 +86,12 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
   }
 });
 
-test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, caches.yml, which tidies main's caches, and the two shots workflows", () => {
+test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, caches.yml, which tidies main's caches, the two shots workflows and pr.yml", () => {
   // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
-  // shots.yml and shots-publish.yml make a pull request's screenshots; neither is a required check.
-  assert.deepEqual([...PUB.keys()].sort(), ["caches.yml", "ci.yml", "release.yml", "shots-publish.yml", "shots.yml"]);
+  // shots.yml and shots-publish.yml make a pull request's screenshots; neither is a required check. pr.yml checks a pull
+  // request's title and sections (scripts/pr-shape.mjs) and runs again on an edit, which ci.yml must not (an edit would
+  // cancel its run).
+  assert.deepEqual([...PUB.keys()].sort(), ["caches.yml", "ci.yml", "pr.yml", "release.yml", "shots-publish.yml", "shots.yml"]);
   // caches.yml tidies main's caches after each CI run of main: the one job that may write, and only to the caches. It
   // runs from the default branch after the run, never on a pull request's code.
   const caches = loadPublic("caches.yml");
@@ -113,12 +115,12 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   const shots = loadPublic("shots.yml"), pub = loadPublic("shots-publish.yml");
   const text = (f) => fs.readFileSync(PUB.get(f), "utf8");
   // Every job of every workflow a pull request or a push starts: which may write?
-  const writers = ["ci.yml", "shots.yml", "shots-publish.yml"].flatMap((f) => {
+  const writers = ["ci.yml", "pr.yml", "shots.yml", "shots-publish.yml"].flatMap((f) => {
     const doc = loadPublic(f);
     return Object.entries(doc.jobs).filter(([, j]) => mayWrite(j.permissions ?? doc.permissions)).map(([name]) => `${f} ${name}`);
   });
   assert.deepEqual(writers, ["shots-publish.yml publish"], "only the workflow_run job may write");
-  for (const f of ["ci.yml", "shots.yml", "shots-publish.yml"]) {
+  for (const f of ["ci.yml", "pr.yml", "shots.yml", "shots-publish.yml"]) {
     assert.doesNotMatch(text(f), /pull_request_target/, `${f}: never the event that hands a pull request a writing token`);
     assert.doesNotMatch(text(f).replace(/secrets\.GITHUB_TOKEN/g, ""), /\bsecrets\./, `${f}: no secret`);
   }

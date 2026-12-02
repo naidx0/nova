@@ -1,0 +1,29 @@
+# A pull request's title and body have one shape (scripts/pr-shape.mjs, .github/pull_request_template.md): a
+# `type(scope): what changes` title and the TL;DR, Problem, Cause, Change, Scope, Before and after and Verification
+# sections. Runs again whenever the title or body is edited, so fixing the text turns it green without a push.
+name: pr
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  shape:
+    name: title and body
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts/pr-shape.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # The title and body are the author's text: they reach the script through the environment, never a shell line.
+      - name: check the title and sections
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/pr-shape.mjs

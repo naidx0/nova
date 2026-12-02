@@ -314,6 +314,13 @@ struct Size {
 /// share of its height that shows. Under reduced motion, in a scene drawn at rest and on a new width it takes its size
 /// at once.
 pub fn fold(id: impl Into<ElementId>, open: bool, content: impl FnOnce(&mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> Div {
+    fold_live(id, open, false, content, window, cx)
+}
+
+/// [`fold`] whose content streams in while `live` (a run's rows as they come): open, it takes each new height at once
+/// and asks for no frame after it. Followed on the size spring, a box that grew every few hundred milliseconds never
+/// came to rest, and each of its frames drew everything around it again. Opening and shutting still move.
+pub fn fold_live(id: impl Into<ElementId>, open: bool, live: bool, content: impl FnOnce(&mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> Div {
     let reduce = cx.reduce_motion() || resting();
     let state = window.use_keyed_state(id, cx, move |_, _| Size { open, ..Size::default() });
     let (h, natural, folding) = state.update(cx, |s, _| {
@@ -361,6 +368,7 @@ pub fn fold(id: impl Into<ElementId>, open: bool, content: impl FnOnce(&mut Wind
                 match &mut s.h {
                     None => s.h = Some(Sprung::new(hgt).resting_within(REST_PX)),
                     Some(h) if resized || reduce => h.set(if s.open { hgt } else { 0.0 }),
+                    Some(h) if s.open && live && !s.folding => h.set(hgt),
                     Some(h) if s.open => h.to(hgt, spring::SIZE),
                     Some(_) => {}
                 }
