@@ -966,7 +966,7 @@ impl Live {
             aliases: Mutex::default(),
         });
         // Any turn that waits for an agent slot (a chat, a team turn, a leaf `open`) first closes this app's least
-        // recently used warm session, as [`Live::agent_slot`] does.
+        // recently used warm session, and the wait gives its CLI time to exit before it closes another.
         let weak = Arc::downgrade(&live);
         sequence_core::agent_slots::global().on_wait(Box::new(move || {
             let live = weak.upgrade()?;
@@ -3033,9 +3033,10 @@ impl Live {
     }
 
     /// Close warm sessions and forget their harness identities.
-    /// A slot for a new CLI of `thread_id` at `depth`. While none is free, the least recently used warm sessions
-    /// close (each holds one); then the turn waits, read as waiting ([`sequence_core::agent_slots::AgentSlots::is_waiting`]),
-    /// and a turn finishing meanwhile closes its CLI instead of keeping it warm ([`Live::park`]).
+    /// A slot for a new CLI of `thread_id` at `depth`. While none is free the turn waits, read as waiting
+    /// ([`sequence_core::agent_slots::AgentSlots::is_waiting`]): the wait closes the least recently used warm session
+    /// (this app's `on_wait` hook) and gives its CLI time to exit and free the slot before it closes another, and a
+    /// turn finishing meanwhile closes its CLI instead of keeping it warm ([`Live::park`]).
     async fn agent_slot(
         &self,
         thread_id: i64,
@@ -3065,13 +3066,6 @@ impl Live {
             json!({"thread_id": thread_id, "running": slots.running(), "cap": slots.cap()}),
         );
         let _waiting = slots.waiting(thread_id);
-        while let Some(warm) = self.sessions.pop_lru() {
-            self.close_warm(vec![warm]).await;
-            if let Some(slot) = slots.try_acquire(depth) {
-                restore(self);
-                return Ok(slot);
-            }
-        }
         let acquire = slots.acquire(thread_id, depth);
         tokio::pin!(acquire);
         let result = if let Some(stop) = stop {
@@ -16533,9 +16527,15 @@ for line in sys.stdin:
                 session_event: None,
                 last_used: std::time::Instant::now(),
             };
-            assert!(live.sessions.put(warm, std::time::Instant::now()).is_empty());
+            assert!(live
+                .sessions
+                .put(warm, std::time::Instant::now())
+                .is_empty());
         }
-        assert!(thread >= 2, "control: every slot a turn may take is held by a warm session");
+        assert!(
+            thread >= 2,
+            "control: every slot a turn may take is held by a warm session"
+        );
         let slot = live
             .agent_slot(thread + 1, 0, None)
             .await
