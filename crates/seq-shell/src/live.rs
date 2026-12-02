@@ -6320,6 +6320,7 @@ impl AppHarness {
             let pilot = s.mem_pilot_of_thread(thread.unwrap_or(-1));
             s.mem_search_as(
                 &sequence_core::memlayers::Asker::of(&who, pilot.as_deref()),
+                thread,
                 &who,
                 &place,
                 query,
@@ -7533,6 +7534,7 @@ impl Harness for AppHarness {
             let r = s
                 .mem_search_as(
                     &sequence_core::memlayers::Asker::of(&bot_who, None),
+                    thread,
                     &bot_who,
                     &sequence_core::memlayers::Place::default(),
                     query,
