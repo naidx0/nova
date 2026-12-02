@@ -210,7 +210,7 @@ fn two_calls_the_agent_named_stay_two_rows_whatever_their_words() {
             items.push(data::mcp_activity(Mark::Lead, &["looked up memory"]));
             super::real::fold_work(&mut items);
             assert_eq!(work_rows(&items), 1, "one work row: {items:#?}");
-            assert_eq!(calls(&items).len(), 2, "Nova's own row joins a call in its words: {items:#?}");
+            assert_eq!(calls(&items).len(), 2, "the app's own row joins a call in its words: {items:#?}");
         }
     }
 }
