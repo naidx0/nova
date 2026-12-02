@@ -277,6 +277,38 @@ while True:
                 update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "title": f"mcp__seq__{tool}", "status": "completed" if ok else "failed"})
                 chunk(sid, " result " + str(k) + ": " + (v if isinstance(v, str) else json.dumps(v, sort_keys=True)))
             c.close()
+        # "MCPX <server> <tool> <json>" (the MCP matrix, crates/seq-shell/tests/mcp_matrix.rs): what an ACP agent does
+        # with one server session/new gave it, by name. It starts it and lists its tools, announces the call and asks
+        # about it (request_permission), and on allow calls it. The text says " servers=[..]", " tools <server>=[..]"
+        # (or why it has none), " call <server>.<tool>: allow|deny" and " result: <the tool's text>". The last such
+        # line of a turn is the one run.
+        import re as _mx_re
+        for srv, tool, raw in _mx_re.findall(r"MCPX (\S+) (\w+) (\{.*\})\r?$", text, _mx_re.M)[-1:]:
+            import fake_mcp
+            args = json.loads(raw)
+            chunk(sid, " servers=" + json.dumps(fake_mcp.names(mcp)))
+            c, listed = fake_mcp.open_named(mcp, srv)
+            chunk(sid, f" tools {srv}=" + (json.dumps(listed) if c else listed))
+            if not c: continue
+            title = f"mcp__{srv}__{tool}"
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "mx", "title": title, "kind": "other", "status": "pending", "rawInput": args})
+            out({"id": 940, "method": "session/request_permission", "params": {"sessionId": sid,
+                 "toolCall": {"toolCallId": "mx", "title": title, "kind": "other", "rawInput": args},
+                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            held = []  # anything else that arrives first is kept for the main loop, in order
+            while True:
+                l = sys.stdin.readline()
+                r = json.loads(l) if l.strip() else None
+                if r is None or (r.get("id") == 940 and "method" not in r): break
+                held.append(r)
+            pending.extend(held)
+            o = (r or {}).get("result", {}).get("outcome", {})
+            yes = o.get("optionId", o.get("outcome", "")) == "allow"
+            chunk(sid, f" call {srv}.{tool}: " + ("allow" if yes else "deny"))
+            ok, said = c.call(tool, args) if yes else (False, "declined")
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "mx", "title": title, "status": "completed" if ok else "failed"})
+            if yes: chunk(sid, " result: " + said)
+            c.close()
         if "hold" in text:
             while True:
                 r = read()

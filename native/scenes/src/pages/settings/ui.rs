@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, hsla, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    div, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     canvas, Bounds, Corners, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use nova_kit::controls::{card, fade_listener, hover_mix, hover_state, mix, row_fade_listener, Button, ButtonKind, Toggle};
@@ -407,7 +407,7 @@ pub fn group_hover(t: &nova_kit::Theme) -> Hsla {
 /// A row's wash at hover share `h` (0 at rest, 1 under the pointer): `tinted` rows rest on the fill, rows in a group
 /// card (`grouped`) wash toward the card's own hover.
 pub(crate) fn wash(tinted: bool, grouped: bool, h: f32, t: &nova_kit::Theme) -> Hsla {
-    mix(if tinted { t.fill } else { hsla(0., 0., 0., 0.) }, if grouped { group_hover(t) } else { t.hover }, h)
+    mix(if tinted { t.fill } else { gpui::transparent_black() }, if grouped { group_hover(t) } else { t.hover }, h)
 }
 
 /// Where a [`table`] row's title starts: after a 16 px lead and the brand's 10 between an icon and its word.
@@ -685,7 +685,7 @@ impl RenderOnce for Row {
         let grouped = self.flush && !self.edge;
         let wash = wash(self.tinted, grouped, h, &t);
         // A two-line row stands one grid step taller (the card rule, ticket 506); in a group card it keeps Reason's air.
-        // A row that sets its own height keeps it (Tools' 52 rows hold the #771 fold).
+        // A row that sets its own height keeps it (a list row is the kit's one height with or without a line).
         // At a larger text size the two lines outgrow those heights: the row keeps a grid step of air above and under
         // them, so one row's ink never reaches the next (15 over 14 at Large filled a 56 row).
         let held = line_px(self.title_role) + card::DETAIL_GAP + line_px(self.sub_role) + 2. * nova_kit::units::sp_2;
@@ -1005,7 +1005,7 @@ impl RenderOnce for Choice {
             .flex()
             .items_center()
             .rounded(u(nova_kit::units::radius::BUTTON))
-            .bg(mix(hsla(0., 0., 0., 0.), t.hover, if open { 1.0 } else { h }))
+            .bg(mix(gpui::transparent_black(), t.hover, if open { 1.0 } else { h }))
             .when(!self.adds, |d| {
                 let (w, c, _) = nova_kit::controls::select_edge(open, &t);
                 d.border(w).border_color(c)

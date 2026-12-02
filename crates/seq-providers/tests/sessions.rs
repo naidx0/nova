@@ -705,6 +705,54 @@ async fn a_codex_seq_question_that_cannot_be_judged_is_declined_not_asked() {
     }
 }
 
+/// Codex asks about a connector's tool the way it asks about a `seq` tool, naming the connector's server. For a server
+/// this session injected under Nova's connector prefix, the ask reaches the host as `mcp__<server>__<tool>`, the name
+/// Claude gives it (the hub lets that through, because the connector's own wrapper asks the person), and the call then
+/// runs. Before, every such ask was declined as a failed step, so no connector tool Codex asked about ever ran. Another
+/// server's ask is still declined (the test above).
+#[tokio::test]
+async fn a_codex_connector_tool_call_is_asked_as_the_connectors_tool_and_runs() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut spec = with_seq(SessionSpec::new(bin("fake-codex"), acct));
+    let server = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-mcp/server.mjs")
+        .to_string_lossy()
+        .into_owned();
+    spec.mcp_servers.push(McpServerSpec {
+        name: "seqc_fake".into(),
+        command: "node".into(),
+        args: vec![server, "--tools".into(), "2".into()],
+        env: vec![],
+    });
+    let mut s = codex::CodexSession::start(spec).await.unwrap();
+    s.prompt("MCPX seqc_fake tool_0 {\"q\": \"codex\"}")
+        .await
+        .unwrap();
+    let evs = until(&mut s, |e| {
+        matches!(e, AgentEvent::Approval { .. }) || is_done(e)
+    })
+    .await;
+    let (tool, input) = evs
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::Approval { tool, input, .. } => Some((tool.clone(), input.clone())),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the ask never reached the host: {evs:?}"));
+    assert_eq!(tool, "mcp__seqc_fake__tool_0");
+    assert_eq!(input["q"], "codex");
+    s.respond(&approval_id(&evs), Decision::Allow)
+        .await
+        .unwrap();
+    let t = text(&until(&mut s, is_done).await);
+    assert!(t.contains("call seqc_fake.tool_0: allow"), "{t}");
+    assert!(
+        t.contains("result: called tool_0 with {\"q\":\"codex\"}"),
+        "{t}"
+    );
+    s.close().await;
+}
+
 /// A spec that injects the harness server `seq`, as a run in the app does.
 fn with_seq(mut spec: SessionSpec) -> SessionSpec {
     spec.mcp_servers.push(McpServerSpec {

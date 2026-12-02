@@ -325,6 +325,33 @@ pub fn github_me() -> (bool, Option<seq_shell::peers::github_link::GhUser>) {
     (true, app_token().and_then(|token| whoami(&CurlGh, &token).ok()))
 }
 
+/// The GitHub sign-in's repositories, for Import's From GitHub card: signed out, `Ok(None)`. Blocking: call it off
+/// the UI thread.
+pub fn github_repos() -> R<Option<Vec<seq_shell::github_import::Repo>>> {
+    use seq_shell::peers::github_link::{app_token, CurlGh};
+    if let Some((api, token)) = fake_github() {
+        return seq_shell::github_import::repos(&*api, &token).map(Some);
+    }
+    if !seq_shell::github_app::here::signed_in() {
+        return Ok(None);
+    }
+    let token = app_token().ok_or_else(|| seq_shell::peers::github_link::SIGNED_OUT.to_string())?;
+    seq_shell::github_import::repos(&CurlGh, &token).map(Some)
+}
+
+/// Clone `repo` under `parent` on the GitHub sign-in, with no token asked of the person: the sign-in reaches git for
+/// this one run (`github_import::auth_env`). Blocking: call it off the UI thread.
+pub fn github_clone(repo: &seq_shell::github_import::Repo, parent: &Path) -> R<seq_shell::new_project::NewFolder> {
+    use seq_shell::github_import::{auth_env, clone_url};
+    let url = clone_url(repo, sequence_core::fakeguard::test_profile());
+    let token = match fake_github() {
+        Some((_, token)) => Some(token),
+        None => seq_shell::peers::github_link::app_token(),
+    };
+    let env = token.map(|t| auth_env(&url, &t)).unwrap_or_default();
+    seq_shell::new_project::clone_into_with(&url, parent, &env)
+}
+
 /// The most a GitHub picture may weigh.
 pub const PICTURE_MAX: u64 = 5 << 20;
 

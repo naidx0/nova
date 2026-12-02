@@ -32,7 +32,7 @@ pub const QUOTE_MAX: usize = 4000;
 pub const QUOTE_SIZE: f32 = 26.0;
 pub const QUOTE_GAP: f32 = 6.0;
 /// Above the highest deferred card in the app (a tooltip at 3).
-const QUOTE_PRIORITY: usize = 9;
+const QUOTE_PRIORITY: usize = crate::units::layer::QUOTE;
 
 /// What the quote button hands its owner: the run's key, the selected words and the button's own rect (where a menu
 /// of targets opens).

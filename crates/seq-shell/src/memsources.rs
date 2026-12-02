@@ -1,6 +1,6 @@
 //! Asks the memory sources (`sequence_core::memsource`: a connector that declares itself one, such as the Supermemory
-//! catalogue entry, while it is switched on for an agent) through their MCP server: a turn's recall calls each one's
-//! search tool with the turn's words and fuses the hits with the local notes; with a source's "Also save" on, the
+//! catalogue entry, while it is switched on for the turn's agent) through their MCP server: a turn's recall calls each
+//! one's search tool with the turn's words and fuses the hits with the local notes; with a source's "Also save" on, the
 //! person's own new notes go to its save tool. Nothing is asked of a connector that declares no memory or is off. A
 //! source's sign-in lives where the connector's always does (the OS credential store); a call reads it as a header and
 //! never writes it anywhere. HTTP connectors only: a stdio plugin that declares memory is not asked yet.
@@ -94,16 +94,22 @@ pub async fn search(
     Ok(memsource::hits(s.name(), &r))
 }
 
-/// What every memory source adds to a turn of `prompt`, best of each first; a source that is slow or refuses adds
-/// nothing (said on stderr). The store is not held while they answer.
+/// What the memory sources add to a turn of `prompt`, best of each first: the ones the turn's own run gets as a
+/// connector (`enabled_for`: its agent's switch, or its teammate's). A source that is slow or refuses adds nothing
+/// (said on stderr). The store is not held while they answer.
 pub async fn for_turn(
     store: &Mutex<Store>,
     vault: &(dyn Secrets + Sync),
     prompt: &str,
+    agent: &str,
+    teammate: Option<&str>,
 ) -> Vec<RemoteHit> {
     let sources = store.lock().unwrap().memory_sources().unwrap_or_default();
     let mut out = vec![];
-    for s in sources.iter().filter(|s| s.connector.kind == Kind::Http) {
+    for s in sources.iter().filter(|s| {
+        s.connector.kind == Kind::Http
+            && sequence_core::connectors::enabled_for(&s.connector, agent, teammate, 0)
+    }) {
         match search(s, vault, prompt, TURN_WAIT).await {
             Ok(h) => out.extend(h),
             Err(e) => eprintln!("[memory] {}: {e}", s.name()),
@@ -295,13 +301,17 @@ mod tests {
                 .unwrap()
         };
         let vault = MemSecrets::default();
-        assert!(crate::rt::block_on(for_turn(&store, &vault, "launch deploys")).is_empty());
+        assert!(
+            crate::rt::block_on(for_turn(&store, &vault, "launch deploys", "claude", None))
+                .is_empty()
+        );
         assert!(
             seen.lock().unwrap().is_empty(),
             "nothing is asked before a source is connected"
         );
         let mut c = connected(&store, &vault, &url, "tok-ok");
-        let remote = crate::rt::block_on(for_turn(&store, &vault, "launch deploys"));
+        let remote =
+            crate::rt::block_on(for_turn(&store, &vault, "launch deploys", "claude", None));
         assert_eq!(
             remote.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(),
             ["The launch is on May 4", "Pricing has a free tier"]
@@ -333,17 +343,36 @@ mod tests {
             .put(&c.id, "Authorization", "Bearer tok-wrong")
             .unwrap();
         assert!(
-            crate::rt::block_on(for_turn(&store, &vault, "launch")).is_empty(),
+            crate::rt::block_on(for_turn(&store, &vault, "launch", "claude", None)).is_empty(),
             "a refusal adds nothing"
         );
         c.providers.insert("claude".into(), false);
         store.lock().unwrap().put_connector(&c).unwrap();
         let before = seen.lock().unwrap().len();
-        crate::rt::block_on(for_turn(&store, &vault, "launch"));
+        crate::rt::block_on(for_turn(&store, &vault, "launch", "claude", None));
         assert_eq!(
             seen.lock().unwrap().len(),
             before,
             "switched off: not asked"
+        );
+        // Control: off for Claude is off for Claude's turns only. Connect switched it on for every agent, so
+        // Codex's turn still asks it.
+        crate::rt::block_on(for_turn(&store, &vault, "launch", "codex", None));
+        assert!(
+            seen.lock().unwrap().len() > before,
+            "off for one agent: another agent's turn still asks"
+        );
+        // Off for every agent (the Tools switch): no turn asks it.
+        sequence_core::connectors::switch_agents(&mut c, false);
+        store.lock().unwrap().put_connector(&c).unwrap();
+        let before = seen.lock().unwrap().len();
+        for agent in ["claude", "codex", "opencode"] {
+            crate::rt::block_on(for_turn(&store, &vault, "launch", agent, None));
+        }
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            before,
+            "off for every agent: not asked"
         );
     }
 

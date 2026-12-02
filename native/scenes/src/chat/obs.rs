@@ -1284,8 +1284,10 @@ pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<
         .flex()
         .flex_col()
         .tooltip(Tooltip::text(f.words()))
-        .child(div().flex().child(figures(f.figure(), FIGURE, t.text1).flex_none().debug_selector(part("figure"))))
-        .child(div().flex().child(figures(f.totals(), Role::SECONDARY, t.text2).flex_none().whitespace_nowrap().debug_selector(part("totals"))))
+        .child(nova_kit::controls::card::title_detail(
+            div().flex().child(figures(f.figure(), FIGURE, t.text1).flex_none().debug_selector(part("figure"))),
+            Some(div().flex().child(figures(f.totals(), Role::SECONDARY, t.text2).flex_none().whitespace_nowrap().debug_selector(part("totals")))),
+        ))
         .child(div().py(u(sp_3)).child(bar))
         .children(compact.map(|c| div().flex().child(c)))
 }
@@ -1681,7 +1683,7 @@ pub fn line(v: &ThreadView, view: &Entity<ThreadView>, gutter: f32, window: &mut
             .when(held == Some(sel), |d| {
                 let tip = div().absolute().bottom_full().mb(u(sp_2)).debug_selector(move || format!("{sel}-tip"));
                 let tip = if 2 * i >= last { tip.right_0() } else { tip.left_0() };
-                d.child(tip.child(gpui::deferred(nova_kit::controls::tooltip(tip_words, cx)).with_priority(3)))
+                d.child(tip.child(gpui::deferred(nova_kit::controls::tooltip(tip_words, cx)).with_priority(nova_kit::units::layer::TIP)))
             })
     }));
     let c = r.context;

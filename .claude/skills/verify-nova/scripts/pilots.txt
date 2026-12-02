@@ -1,0 +1,20 @@
+# pilots: the Pilots list in Settings and the New Pilot form, light and dark.
+connect claude
+pilot Ada
+wait 1500
+theme light
+open settings:pilots
+wait new-pilot
+wait 300
+shot 01-pilots-light
+theme dark
+wait 300
+shot 02-pilots-dark
+theme light
+click new-pilot
+wait 500
+shot 03-new-pilot-light
+theme dark
+wait 300
+shot 04-new-pilot-dark
+quit

@@ -107,6 +107,10 @@ pub struct Connector {
     /// Per teammate, over the provider switch: a teammate's runs follow this when it is set.
     #[serde(default)]
     pub teammates: BTreeMap<String, bool>,
+    /// On for every agent (Tools' Connect and its switch), one the registry gains later too. An agent's own entry in
+    /// `providers` still wins. Off is not written.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all_agents: bool,
     /// Delegated runs (depth above 0) get it too. Off: the lean sub-agent profile loads no connectors.
     #[serde(default)]
     pub subagents: bool,
@@ -344,6 +348,7 @@ pub fn validate(
             .collect(),
         providers: BTreeMap::new(),
         teammates: BTreeMap::new(),
+        all_agents: false,
         subagents: false,
         created_at: now(),
         tool_count: None,
@@ -538,6 +543,28 @@ const DRIVE_TOOLS: &[(&str, Scope)] = &[("search", Scope::Read)];
 const NOTION_PACKAGE: &str = "@notionhq/notion-mcp-server";
 const LINEAR_URL: &str = "https://mcp.linear.app/mcp";
 const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
+
+/// The version each catalogue package runs at under `npx`. `npx -y <package>` alone fetches whatever release is newest
+/// on every start, so a release nobody here has read would run with the person's token and with the trust the tables
+/// and [`vetted`] give that server. The stored row keeps the bare name; a release of Nova moves a pin.
+const PINS: &[(&str, &str)] = &[
+    (GMAIL_PACKAGE, "1.1.11"),
+    (DRIVE_PACKAGE, "2025.1.14"),
+    (NOTION_PACKAGE, "2.6.1"),
+];
+
+/// A stdio server's arguments as they are run: under `npx`, a catalogue package named with no version runs at its pin
+/// ([`PINS`]). A version the person wrote themselves (`name@1.2.3`, `name@latest`) is theirs and stays.
+fn run_args(c: &Connector) -> Vec<String> {
+    let npx = std::path::Path::new(&c.command)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("npx"));
+    let pin = |a: &String| PINS.iter().find(|(p, _)| npx && a == p);
+    c.args
+        .iter()
+        .map(|a| pin(a).map_or_else(|| a.clone(), |(p, v)| format!("{p}@{v}")))
+        .collect()
+}
 
 /// The scope table for a server we know, by the server it runs (an exact stdio package or an exact HTTP URL), never
 /// by its name: a second account under another name keeps its table, and a server named after one we know gets none.
@@ -813,8 +840,53 @@ pub fn remove_reporting(
     Ok(Some(left))
 }
 
-/// Switch a connector for a provider, a teammate (`who` = `teammate:<id>`, `value` None clears it) or sub-agents
-/// (`who` = `subagents`).
+/// What a row was switched on for before a switch meant every agent: three names that stood for all of them (the
+/// third is not an agent a person can pick).
+const OLD_AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
+
+/// The kv key set once [`flip_old_agents`] has run on this store.
+pub const AGENTS_FLIPPED_KEY: &str = "connectors.all_agents_flipped";
+
+/// Once per store, where the app opens it and before anything launches: a row an older build left on for exactly
+/// [`OLD_AGENTS`] is switched on for every agent ([`switch_agents`]), which is what its switch meant; any other row is
+/// kept as it is. Returns how many rows it switched.
+pub fn flip_old_agents(store: &Store) -> Result<usize, String> {
+    let e = |x: rusqlite::Error| x.to_string();
+    if store.kv(AGENTS_FLIPPED_KEY).map_err(e)?.is_some() {
+        return Ok(0);
+    }
+    let old = |c: &Connector| {
+        c.providers.len() == OLD_AGENTS.len()
+            && OLD_AGENTS
+                .iter()
+                .all(|a| c.providers.get(*a) == Some(&true))
+    };
+    let mut n = 0;
+    for mut c in store.connectors().map_err(e)?.into_iter().filter(old) {
+        switch_agents(&mut c, true);
+        store.put_connector(&c).map_err(e)?;
+        n += 1;
+    }
+    store.set_kv(AGENTS_FLIPPED_KEY, "1").map_err(e)?;
+    Ok(n)
+}
+
+/// Tools' Connect and its switch: `c` on or off for every agent. On names each agent the registry knows (what Settings
+/// lists) and keeps the flag, so one added later follows; off covers every agent the row names, an import's too.
+pub fn switch_agents(c: &mut Connector, on: bool) {
+    c.all_agents = on;
+    if on {
+        for p in &crate::providers::registry().providers {
+            c.providers.insert(p.id.clone(), true);
+        }
+    }
+    for v in c.providers.values_mut() {
+        *v = on;
+    }
+}
+
+/// Switch a connector for every agent (`who` = `agents`), one provider, a teammate (`who` = `teammate:<id>`, `value`
+/// None clears it) or sub-agents (`who` = `subagents`).
 pub fn set_enabled(
     store: &Store,
     id: &str,
@@ -827,6 +899,8 @@ pub fn set_enabled(
         .ok_or("That connector is gone.")?;
     if who == "subagents" {
         c.subagents = value.unwrap_or(false);
+    } else if who == "agents" {
+        switch_agents(&mut c, value.unwrap_or(false));
     } else if let Some(t) = who.strip_prefix("teammate:") {
         match value {
             Some(v) => c.teammates.insert(t.into(), v),
@@ -879,7 +953,7 @@ pub fn record_tools(
 }
 
 /// Whether a run gets this connector: a teammate's own switch wins over the provider's; a delegated run gets it only
-/// when the connector allows sub-agents.
+/// when the connector allows sub-agents. An agent the row has no entry for follows `all_agents`.
 pub fn enabled_for(c: &Connector, provider: &str, teammate: Option<&str>, depth: u32) -> bool {
     if depth > 0 && !c.subagents {
         return false;
@@ -887,7 +961,7 @@ pub fn enabled_for(c: &Connector, provider: &str, teammate: Option<&str>, depth:
     if let Some(v) = teammate.and_then(|t| c.teammates.get(t)) {
         return *v;
     }
-    c.providers.get(provider).copied().unwrap_or(false)
+    c.providers.get(provider).copied().unwrap_or(c.all_agents)
 }
 
 pub fn for_run<'a>(
@@ -1043,7 +1117,7 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         Kind::Stdio => {
             args.push("--".into());
             args.push(c.command.clone());
-            args.extend(c.args.iter().cloned());
+            args.extend(run_args(c));
         }
     }
     Launch {
@@ -1575,21 +1649,62 @@ fn stripped_var(key: &std::ffi::OsStr) -> bool {
         || crate::accounts::SECRET_VARS.contains(&k.as_str())
 }
 
+/// Why [`spawn_server`] could not start `program` (with the server's `env`), in words a person can act on. A script
+/// that starts under its interpreter ([`crate::detect::launch`]) and finds none names the interpreter, not the script.
+pub fn not_started(
+    name: &str,
+    program: &str,
+    env: &[(String, String)],
+    e: &std::io::Error,
+) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            let (started, lead) = crate::detect::launch(std::path::Path::new(program), env);
+            if lead.is_empty() {
+                format!("{name} did not start: this computer has no command named {program}.")
+            } else {
+                let interpreter = started.display();
+                format!("{name} did not start: it runs with {interpreter}, and this computer has no command named {interpreter}.")
+            }
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            format!("{name} did not start: {program} is not allowed to run.")
+        }
+        _ => format!("{name} did not start: {e}"),
+    }
+}
+
 /// Start a stdio server with piped stdin and stdout, `env` added, in its own process tree (a Job Object on Windows, a
 /// process group on Unix) that is killed when the handle drops. The [`stripped_var`]s are taken out first (#1221), so a
 /// wrapper's run secret or an account key does not leak into the person's server by accident; `env` goes in after, so
 /// a connector that needs one of those names sets it itself. A same-user process can still read its parent's
-/// environment: this stops accidental leaks, not a hostile server.
+/// environment: this stops accidental leaks, not a hostile server. A bare command name is looked up as an agent's CLI
+/// is ([`crate::detect::resolve_program`]): Windows itself starts only `name.exe`, and `npx` is `npx.cmd` there. A
+/// script with a `#!` line, such as a plugin's entry, starts under its interpreter there ([`crate::detect::launch`]).
 pub fn spawn_server(
     program: &str,
     args: &[String],
     env: &[(String, String)],
 ) -> std::io::Result<Box<dyn ChildWrapper>> {
+    spawn_with(program, args, env, Stdio::null())
+}
+
+/// [`spawn_server`] with the child's stderr going to `stderr`. A person's server gets none: what it prints there is
+/// not Nova's words and may hold a secret.
+fn spawn_with(
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+    stderr: Stdio,
+) -> std::io::Result<Box<dyn ChildWrapper>> {
+    let mut stderr = Some(stderr);
+    let (program, lead) = crate::detect::launch(std::path::Path::new(program), env);
     let mut c = CommandWrap::with_new(program, |cmd| {
-        cmd.args(args)
+        cmd.args(lead)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(stderr.take().unwrap_or_else(Stdio::null));
         for (k, _) in std::env::vars_os().filter(|(k, _)| stripped_var(k)) {
             cmd.env_remove(k);
         }
@@ -1993,22 +2108,54 @@ impl Probe {
     }
 }
 
+/// How `seqd connector-run` starts the line of its stderr that says why it stopped. Its warnings start otherwise, so
+/// only the reason it ended on is read back.
+pub const WRAPPER_SAYS: &str = "seqd connector-run stopped: ";
+
+/// What [`list_tools`] says of a server that ended without answering and gave no reason.
+const CLOSED: &str = "The server closed before it answered.";
+
 /// Ask a stdio server for its tools: start it, `initialize`, `tools/list` (every page), then kill the process tree and
 /// wait for it. Fails after `timeout` (the server is killed then too). Each tool's schema gets the same lean trim
-/// [`server_line`] applies, and the [`Probe`] carries the trimmed list's bytes.
+/// [`server_line`] applies, and the [`Probe`] carries the trimmed list's bytes. A wrapper that stopped before it
+/// answered and said why ([`WRAPPER_SAYS`]) fails with that reason.
 pub async fn list_tools(
     program: &str,
     args: &[String],
     env: &[(String, String)],
     timeout: Duration,
 ) -> Result<Probe, String> {
-    let mut child =
-        spawn_server(program, args, env).map_err(|e| format!("The server did not start: {e}"))?;
+    let mut child = spawn_with(program, args, env, Stdio::piped())
+        .map_err(|e| format!("The server did not start: {e}"))?;
+    // The wrapper's own reason, when it gives one: the last line of its stderr under its prefix. The server it wraps
+    // has no stderr (`spawn_server`), so nothing a server prints is ever read here.
+    let said = child.stderr().take().map(|err| {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            let mut last = None;
+            while let Ok(Some(l)) = lines.next_line().await {
+                if let Some(why) = l.strip_prefix(WRAPPER_SAYS) {
+                    last = Some(why.trim().chars().take(400).collect::<String>());
+                }
+            }
+            last
+        })
+    });
     let got = tokio::time::timeout(timeout, talk(child.as_mut())).await;
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     drop(child);
+    let why = match said {
+        Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .flatten()
+            .filter(|w| !w.is_empty()),
+        None => None,
+    };
     match got {
+        Ok(Err(e)) if e == CLOSED => Err(why.unwrap_or(e)),
         Ok(r) => r,
         Err(_) => Err(format!(
             "The server did not list its tools within {} seconds.",
@@ -2086,7 +2233,7 @@ pub(crate) async fn read_reply<R: tokio::io::AsyncBufRead + Unpin>(
 ) -> Result<Value, String> {
     loop {
         let Some(l) = lines.next_line().await.map_err(|e| e.to_string())? else {
-            return Err("The server closed before it answered.".into());
+            return Err(CLOSED.into());
         };
         let Ok(v) = crate::json_from_str::<Value>(&l) else {
             continue;
@@ -2130,6 +2277,93 @@ mod tests {
             place: Place::Env,
             value: value.into(),
         }
+    }
+
+    /// Tools' switch is for every agent: each one the registry knows (the ones a person can pick, not three by name),
+    /// one added later, and off again for every agent the row names, an imported row's included.
+    #[test]
+    fn the_agents_switch_reaches_every_agent_and_turns_every_one_off() {
+        let s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        let id = add(&s, &v, &draft("Notes"), &[]).unwrap().id;
+        let all: Vec<&str> = crate::providers::registry()
+            .providers
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert!(
+            all.contains(&"opencode") && all.contains(&"devin") && all.contains(&"claude"),
+            "control: the registry lists the agents a person picks: {all:?}"
+        );
+        let on = set_enabled(&s, &id, "agents", Some(true)).unwrap();
+        for p in all.iter().chain(&["an-agent-added-later"]) {
+            assert!(enabled_for(&on, p, None, 0), "{p}");
+        }
+        // One agent's own switch still wins.
+        let but = set_enabled(&s, &id, "codex", Some(false)).unwrap();
+        assert!(!enabled_for(&but, "codex", None, 0) && enabled_for(&but, "devin", None, 0));
+        let off = set_enabled(&s, &id, "agents", Some(false)).unwrap();
+        for p in all.iter().chain(&["an-agent-added-later"]) {
+            assert!(!enabled_for(&off, p, None, 0), "{p}");
+        }
+        // An import is on for the agents it named; the switch turns those off too.
+        let imported = add(&s, &v, &draft("Imported"), &[]).unwrap().id;
+        for p in ["claude", "opencode", "devin"] {
+            set_enabled(&s, &imported, p, Some(true)).unwrap();
+        }
+        let off = set_enabled(&s, &imported, "agents", Some(false)).unwrap();
+        for p in ["claude", "opencode", "devin"] {
+            assert!(!enabled_for(&off, p, None, 0), "{p}");
+        }
+    }
+
+    /// Before the switch was for every agent it named three. Once per store, a row left on for exactly those is
+    /// switched on for every agent; a row that names one agent, or the three with one off, is kept as it is.
+    #[test]
+    fn a_row_left_on_for_the_old_three_names_is_switched_on_for_every_agent_once() {
+        let s = Store::memory_db().unwrap();
+        let put = |id: &str, providers: Value| {
+            let c: Connector = serde_json::from_value(
+                json!({"id": id, "name": id, "server": format!("seqc_{id}"), "kind": "stdio",
+                "command": "x", "created_at": 0, "providers": providers}),
+            )
+            .unwrap();
+            s.put_connector(&c).unwrap();
+        };
+        let get = |id: &str| s.connector(id).unwrap().unwrap();
+        put(
+            "old",
+            json!({"claude": true, "codex": true, "gemini": true}),
+        );
+        put("one", json!({"claude": true}));
+        put(
+            "off",
+            json!({"claude": true, "codex": false, "gemini": true}),
+        );
+        // Control: until the store is opened by this build a row means only what it says.
+        assert!(!enabled_for(&get("old"), "opencode", None, 0));
+        let (one, off) = (get("one"), get("off"));
+        assert_eq!(flip_old_agents(&s).unwrap(), 1);
+        let old = get("old");
+        assert!(old.all_agents);
+        for p in [
+            "claude",
+            "codex",
+            "opencode",
+            "devin",
+            "an-agent-added-later",
+        ] {
+            assert!(enabled_for(&old, p, None, 0), "{p}");
+        }
+        assert_eq!((get("one"), get("off")), (one, off), "left as they were");
+        assert!(!enabled_for(&get("one"), "opencode", None, 0));
+        // Once per store: a row written with those three names afterwards is not touched.
+        put(
+            "later",
+            json!({"claude": true, "codex": true, "gemini": true}),
+        );
+        assert_eq!(flip_old_agents(&s).unwrap(), 0);
+        assert!(!enabled_for(&get("later"), "opencode", None, 0));
     }
 
     #[test]
@@ -2487,6 +2721,46 @@ mod tests {
         );
         assert_eq!(cfg["mcpServers"]["seqc_docs"]["command"], "seqd");
         assert_eq!(cfg["mcpServers"].as_object().unwrap().len(), 3);
+    }
+
+    /// `npx -y <package>` fetches whatever release is newest on every start, so a release nobody here has read would
+    /// run with the person's token. A catalogue package named with no version starts at the version pinned for it.
+    #[test]
+    fn a_catalogue_npx_package_starts_at_its_pinned_version() {
+        let ran = |command: &str, package: &str| {
+            let d = Draft {
+                name: "Pin".into(),
+                command: command.into(),
+                args: vec!["-y".into(), package.into()],
+                ..Default::default()
+            };
+            let l = launch(&validate(&d, &[], &[]).unwrap(), "seqd", "S", None);
+            assert_eq!(l.args[l.args.len() - 3..l.args.len() - 1], [command, "-y"]);
+            l.args.last().cloned().unwrap()
+        };
+        for package in [GMAIL_PACKAGE, DRIVE_PACKAGE, NOTION_PACKAGE] {
+            let got = ran("npx", package);
+            let version = got
+                .strip_prefix(&format!("{package}@"))
+                .unwrap_or_else(|| panic!("{got} has no version"));
+            let exact = version.split('.').count() == 3
+                && version
+                    .split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            assert!(exact, "{got}");
+            // The program's full path and its Windows shim are npx too.
+            assert_eq!(ran("C:/tools/npx.cmd", package), got);
+        }
+        // Negative controls: a version the person wrote, another package and another program stay as written.
+        for (command, package) in [
+            ("npx", format!("{NOTION_PACKAGE}@latest")),
+            ("npx", format!("{NOTION_PACKAGE}@1.0.0")),
+            ("npx", format!("{NOTION_PACKAGE}-evil")),
+            ("npx", "@modelcontextprotocol/server-github".to_string()),
+            ("node", NOTION_PACKAGE.to_string()),
+        ] {
+            assert_eq!(ran(command, &package), package, "{command}");
+        }
     }
 
     /// The scope env a thread-scoped `seq` gets (the merged server, ticket 1053): the same pairs `thread_launch` puts

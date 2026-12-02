@@ -1,0 +1,19 @@
+# computers: Settings > Devices (this computer and linked ones) and the Add a device card.
+wait 1500
+theme light
+open settings:devices
+wait devices-add
+wait 300
+shot 01-devices-light
+theme dark
+wait 300
+shot 02-devices-dark
+theme light
+click devices-add
+wait devices-add-card
+wait 300
+shot 03-add-device-light
+theme dark
+wait 300
+shot 04-add-device-dark
+quit

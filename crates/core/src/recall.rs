@@ -909,11 +909,11 @@ impl Store {
         let found = self.mem_readable(pilot.as_deref(), candidates, |(e, _, _)| e);
         // Who asked memory what (the Memory page's Requests): the turn's words, the notes its words or meaning found
         // and what found them. A record for the page: the turn runs when it cannot be kept.
-        let matched: Vec<i64> = found
+        let (matched, uids): (Vec<i64>, Vec<String>) = found
             .iter()
             .filter(|(_, why, _)| matches!(*why, "match" | "linked"))
-            .map(|(e, _, _)| e.id)
-            .collect();
+            .map(|(e, _, _)| (e.id, e.uid.clone()))
+            .unzip();
         let all = mem_turn_pack(&found, remote, cap);
         let room = SEARCH_HINT.len() + 1;
         // Notes left out: pack again with room for the line that says to search for them.
@@ -926,8 +926,9 @@ impl Store {
         };
         let _ = self.mem_log_request(
             &crate::memlayers::Asker::of(&who, pilot.as_deref()),
+            Some(thread_id),
             prompt,
-            matched.len(),
+            &uids,
             out.remote,
             fused.summary(matched.iter().copied()),
             "turn",

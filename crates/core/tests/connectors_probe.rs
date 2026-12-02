@@ -214,6 +214,34 @@ async fn a_missing_command_says_so() {
     assert!(err.contains("did not start"), "{err}");
 }
 
+/// Windows starts only `name.exe` by a bare name, and npm installs its commands as `name.cmd` (`npx` is `npx.cmd`).
+/// A server whose command is such a shim on the server's own PATH starts by its bare name and lists its tools.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_cmd_shim_on_the_path_starts_by_its_bare_name() {
+    let dir = std::env::temp_dir().join(format!("seq-probe-shim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let shim = dir.join("fake-mcp-shim.cmd");
+    std::fs::write(&shim, format!("@\"{}\" \"{}\" %*\r\n", node(), server())).unwrap();
+    let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let env = [("PATH".to_string(), path.to_string_lossy().into_owned())];
+    let args = ["--tools".to_string(), "2".to_string()];
+    let count = |program: String| {
+        let (args, env) = (args.clone(), env.clone());
+        async move { list_tools(&program, &args, &env, Duration::from_secs(20)).await }
+    };
+    // Positive control: the shim itself works when it is named in full.
+    let full = count(shim.to_string_lossy().into_owned()).await.unwrap();
+    assert_eq!(full.tools.len(), 2, "{:?}", full.tools);
+    let bare = count("fake-mcp-shim".into()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let bare = bare.expect("the shim starts by its bare name");
+    assert_eq!(bare.tools.len(), 2, "{:?}", bare.tools);
+}
+
 /// System design slice 9 over a stdio server: its 200 tools reach the agent as two, a search is answered by the
 /// wrapper, and a call by name is asked about and sent as the real call, a no included. A list that comes in pages is
 /// shown as the server sends it.
@@ -370,4 +398,32 @@ async fn a_count_says_whether_the_wrapper_defers_the_list() {
         assert_eq!(got.tools.len().to_string(), tools);
         assert_eq!(got.deferred, deferred, "{tools} tools in {pages} pages");
     }
+}
+
+/// On Windows a `#!` script starts as the interpreter its first line names. When that interpreter is not installed, the
+/// reason names it: the script is there, and naming the script would send the person looking for the wrong thing.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_script_whose_interpreter_is_missing_names_the_interpreter() {
+    use sequence_core::connectors::{not_started, spawn_server};
+    let dir = std::env::temp_dir().join(format!("seq-probe-interp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("plugin");
+    std::fs::write(&script, "#!/usr/bin/env no-such-interpreter-5521\n").unwrap();
+    let script = script.to_string_lossy().into_owned();
+    let why = |program: &str| match spawn_server(program, &[], &[]) {
+        Ok(_) => panic!("{program} started"),
+        Err(e) => not_started("Plugin", program, &[], &e),
+    };
+    let script_why = why(&script);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        script_why.contains("no command named no-such-interpreter-5521"),
+        "{script_why}"
+    );
+    // Control: a bare command that is not there is still named itself.
+    assert_eq!(
+        why("no-such-command-5521"),
+        "Plugin did not start: this computer has no command named no-such-command-5521."
+    );
 }

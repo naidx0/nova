@@ -400,15 +400,9 @@ pub fn members(api: &Api, workspace: Option<&str>) -> Vec<(SharedString, SharedS
         .collect()
 }
 
-/// The agents a tool is attached to when the person attaches it: every agent Sequence gives tools to.
-pub const TOOL_AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
-
-/// Attaches a tool to every agent, or detaches it.
+/// Attaches a tool to every agent, or detaches it from every agent it is on for (`connector_set` with `agents`).
 pub fn attach(api: &Api, id: &str, on: bool) -> Result<(), String> {
-    for a in TOOL_AGENTS {
-        api.connector_set(id.to_string(), a.to_string(), Some(on))?;
-    }
-    Ok(())
+    api.connector_set(id.to_string(), "agents".into(), Some(on)).map(drop)
 }
 
 /// Lets one pilot use a tool, or not.
@@ -2101,6 +2095,12 @@ pub fn set_access(api: &Api, workspace: Option<&str>, pilot: &str, a: core::meml
 /// asked, their words, how many notes came back and what found them.
 pub fn requests(api: &Api, limit: usize) -> Vec<core::memlayers::Request> {
     mem(api, "memory_requests", json!({ "by": ME, "limit": limit })).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+/// The notes request `id` read or wrote, as they stand now (`memory_request_notes`): a change with the words it
+/// replaced.
+pub fn request_notes(api: &Api, id: i64) -> Vec<core::memlayers::RequestNote> {
+    mem(api, "memory_request_notes", json!({ "by": ME, "id": id })).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 /// Whether memory searches by meaning as well as by words (`memory_status`: an embedder is set).

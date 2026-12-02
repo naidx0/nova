@@ -10,7 +10,7 @@ use gpui::{
 };
 use nova_kit::controls::{card, card_header, fade_listener, hover_mix, hover_state, mix, popover, Button, ButtonKind, Segmented, Toggle};
 use nova_kit::icons::icon;
-use nova_kit::typeface::{label, mono, Role};
+use nova_kit::typeface::{label, Role};
 use nova_kit::units::{radius, sp_5, sp_6, sp_7, sp_8};
 use nova_kit::{u, ActiveTheme};
 use nova_shell::HeaderTitle;
@@ -151,13 +151,13 @@ fn webhook_card(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, c
     let copy = div().debug_selector(|| "auto-copy-url".into()).child(
         Button::icon_only("auto-copy-url", if copied { "check" } else { "copy" }).icon_size(14.).on_click(move |_, _, cx| s.update(cx, |s, cx| s.copy_url(cx))),
     );
-    let url_el = div().flex().items_center().gap(u(10.)).child(mono(url, 13., t.text2)).child(copy);
+    let url_el = div().flex().items_center().gap(u(10.)).child(label(url, Role::MONO, t.text2)).child(copy);
     let s = store.clone();
     let secret_el = div()
         .flex()
         .items_center()
         .gap(u(14.))
-        .child(mono(secret, 13., t.text2))
+        .child(label(secret, Role::MONO, t.text2))
         .child(named("auto-rotate", Button::secondary("auto-rotate", "Rotate").on_click(move |_, _, cx| s.update(cx, |s, cx| s.rotate_secret(cx)))));
     // A hook that never fired has no Last event row: it said "No events yet".
     let last_el = last.map(|l| div().flex().items_center().gap(u(6.)).child(icon("check", 12., t.text3)).child(label(l, Role::SECONDARY, t.text3)));
@@ -347,7 +347,7 @@ fn picker(store: &Entity<Store>, kind: TriggerKind, window: &mut Window, cx: &mu
                     .items_center()
                     .justify_center()
                     .rounded(u(nova_kit::units::radius::ROW))
-                    .bg(if on { t.selected } else { mix(gpui::hsla(0., 0., 0., 0.), t.hover, h) })
+                    .bg(if on { t.selected } else { mix(gpui::transparent_black(), t.hover, h) })
                     .cursor_pointer()
                     .on_hover(fade_listener(hs))
                     .on_click(move |_, window, cx| {
@@ -407,7 +407,7 @@ fn name_card(store: &Entity<Store>, kind: TriggerKind, picker_open: bool, window
         .when(picker_open, |d| {
             // 311: 14 right of the button and 20 below it. Placed, not anchored: it sits inside the
             // column, and `anchored` would snap it into every offscreen tile of a scene render.
-            d.child(div().absolute().left(u(14.)).top(u(64.)).child(deferred(picker(store, kind, window, cx)).with_priority(1)))
+            d.child(div().absolute().left(u(14.)).top(u(64.)).child(deferred(picker(store, kind, window, cx)).with_priority(nova_kit::units::layer::CARD)))
         });
     let input = div()
         .flex_1()
