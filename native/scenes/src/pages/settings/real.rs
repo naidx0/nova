@@ -947,11 +947,11 @@ fn lists_of_pilots(api: &Api, models: &[Model]) -> PilotLists {
 
 fn lists_of_pilots_from(api: &Api, models: &[Model], team: &[core::teammates::Teammate], status: &[core::pilots::PilotStatus]) -> PilotLists {
     // The first run's setup guide is seeded on Claude only because a Pilot needs an agent; it is not
-    // the person's Pilot, so the list does not show it as one.
+    // the person's Pilot, so the list does not show it as one. Nor is a linked computer's teammate: it is the computer.
     let guide = crate::pages::foundations::first_run::guide(api);
     let pilots = team
         .iter()
-        .filter(|t| guide.as_deref() != Some(t.id.as_str()))
+        .filter(|t| guide.as_deref() != Some(t.id.as_str()) && t.device.is_none())
         .map(|t| {
             let st = status.iter().find(|s| s.id == t.id);
             let model = t.model.as_deref().map(|m| {
@@ -2256,6 +2256,22 @@ mod tests {
         let (pilots, _, _) = lists_of_pilots(&api, &[]);
         assert!(pilots.iter().all(|r| r.slug.as_ref() != guide), "the setup guide is not listed: {:?}", pilots.iter().map(|r| (&r.name, &r.agent, &r.model)).collect::<Vec<_>>());
         assert!(pilots.iter().any(|r| r.slug.as_ref() == mate.id), "the person's own Pilot is");
+    }
+
+    /// Pilots listed "Naid MacBook Pro, Claude Code Opus 5.5 (default)", and a computer's Agents allowed named it: the
+    /// teammate a linked computer gets (its runs go there) is that computer, not a Pilot the person made. Control: the
+    /// person's own Pilot is listed.
+    #[gpui::test]
+    fn a_linked_computer_is_not_listed_as_a_pilot(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("settings-device-not-pilot"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let mate = api.teammate_save(core::teammates::Draft { name: "Donny".into(), agent: "codex".into(), ..Default::default() }, None, None).expect("a pilot");
+        nova_data::seq_shell::peers::commands::device_teammate(&api.store.lock().unwrap(), &"a".repeat(64), "Naid MacBook Pro").expect("the computer's teammate");
+        assert!(api.teammates_list(None).unwrap().iter().any(|t| t.device.is_some()), "control: the computer has its teammate");
+        let (pilots, _, _) = lists_of_pilots(&api, &[]);
+        let names: Vec<_> = pilots.iter().map(|r| r.name.to_string()).collect();
+        assert_eq!(names, ["Donny"], "the person's own Pilot alone, never the computer");
+        assert!(pilots.iter().any(|r| r.slug.as_ref() == mate.id));
     }
 
     /// Codex fixture semantics (`rollout-2026-10-21T10-00-00-abc.jsonl`): output 700 already contains the 300 reasoning
