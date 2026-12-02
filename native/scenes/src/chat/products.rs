@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn the_paths_a_run_touched_come_from_its_step_rows() {
         use nova_data::sequence_core::store::Message;
-        let row = |id: i64, kind: &str, body: &str| Message { id, thread_id: 1, role: "assistant".into(), kind: kind.into(), body: body.into(), created_at: id };
+        let row = |id: i64, kind: &str, body: &str| Message { id, thread_id: 1, role: "assistant".into(), kind: kind.into(), body: body.into(), created_at: id, run_id: None };
         let rows = [
             row(1, "text", "Here it is"),
             row(2, "step", r#"{"type":"step","kind":"read","label":"Read","target":"C:\\w\\Studio\\docs\\launch-brief.md","status":"done"}"#),
@@ -618,12 +618,21 @@ mod tests {
             text, "Both are ready.",
             "the reply shows only its answer"
         );
+        // Contract change (a call is kept by the agent's id for it, not its words): the second call that writes the
+        // same file is a step of its own, drawn with the first as one row that says it ran twice
+        // (`items::work_steps`); it was folded into the first call's row by its words. Each call's result still
+        // replaces its own row: c1 once, done.
         assert_eq!(
             work.steps
                 .iter()
-                .map(|s| s.text.to_string())
+                .map(|s| (s.text.to_string(), s.call.as_ref().map(|c| c.id.to_string()), s.running))
                 .collect::<Vec<_>>(),
-            ["On it.", "Edited src/app.rs", "Wrote out/pages.csv"],
+            [
+                ("On it.".to_string(), None, false),
+                ("Edited src/app.rs".into(), None, false),
+                ("Wrote out/pages.csv".into(), Some("c1".into()), false),
+                ("Wrote out/pages.csv".into(), Some("c2".into()), false),
+            ],
             "a step's result replaces its call's row"
         );
         assert!(

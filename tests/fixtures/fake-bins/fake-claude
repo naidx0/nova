@@ -413,8 +413,11 @@ for line in turns:
     elif "NARRATE" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S):
         # A run that thinks, says what it is about to do, calls tools between its words and then answers, the way a
         # real coding run streams: thinking, a line of narration before each tool call, the call and its result, then
-        # the answer. FAKE_NARRATE_MS apart (default 0); a long thought line tests wrapping.
+        # the answer. FAKE_NARRATE_MS apart (default 0); a long thought line tests wrapping. "NARRATE ASK": after the
+        # first call it runs the tests and asks the person a question (AskUserQuestion, which waits whatever the access),
+        # and once answered goes on, reading the notes a second time at the end: a turn whose work goes on past a question.
         _ms = int(os.environ.get("FAKE_NARRATE_MS", "0"))
+        _asks = "NARRATE ASK" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S)
         def _pause():
             if _ms: time.sleep(_ms / 1000)
         _think = "The ask is a research brief on a model factory for a grid platform built on a native stack, so the first thing to settle is what the folder already holds and which runtime the factory would sit on before any recommendation is written down"
@@ -430,6 +433,28 @@ for line in turns:
             out({"type": "assistant", "message": {"id": f"msg_{n}c{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _tool, "input": _input}]}})
             _pause()
             out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _result}]}})
+            if _asks and _k == 0:
+                out({"type": "assistant", "message": {"id": f"msg_{n}k", "content": [{"type": "text", "text": "Running the tests before I go on."}]}})
+                _pause()
+                _tu = f"tu_narrate_{n}_test"
+                out({"type": "assistant", "message": {"id": f"msg_{n}kc", "content": [{"type": "tool_use", "id": _tu, "name": "Bash", "input": {"command": "npm test"}}]}})
+                _pause()
+                out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "42 passed"}]}})
+                _tu = f"tu_narrate_{n}_ask"
+                _q = {"questions": [{"question": "Which runtime should the brief assume?", "header": "Runtime", "options": [{"label": "Native"}, {"label": "Python"}]}]}
+                out({"type": "assistant", "message": {"id": f"msg_{n}q", "content": [{"type": "tool_use", "id": _tu, "name": "AskUserQuestion", "input": _q}]}})
+                out({"type": "control_request", "request_id": f"perm-narrate-{n}", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": _q}})
+                _r = json.loads(sys.stdin.readline())["response"]["response"]
+                _said = ", ".join(f"{k}: {v}" for k, v in ((_r.get("updatedInput") or {}).get("answers") or {}).items())
+                out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said or "No answer.", "is_error": not _said}]}})
+                _pause()
+        if _asks:
+            out({"type": "assistant", "message": {"id": f"msg_{n}n9", "content": [{"type": "text", "text": "Reading the notes once more."}]}})
+            _pause()
+            _tu = f"tu_narrate_{n}_again"
+            out({"type": "assistant", "message": {"id": f"msg_{n}c9", "content": [{"type": "tool_use", "id": _tu, "name": "Read", "input": {"file_path": os.path.join(os.getcwd(), "NOTES.md")}}]}})
+            _pause()
+            out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "No notes yet."}]}})
         out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": "The research brief is ready: a native serving layer with a pluggable training step."}]}})
     elif _says:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _says}]}})

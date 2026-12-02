@@ -42,7 +42,7 @@ fn step(glyph: &'static str, text: &str, running: bool) -> Step {
 }
 
 fn work(mark: Mark, steps: Vec<Step>, collapsed: bool) -> Item {
-    Item::Activity { mark, verb: "worked".into(), duration: "4s".into(), steps, closing: None, collapsed }
+    Item::Activity { mark, verb: "worked".into(), duration: "4s".into(), steps, closing: None, collapsed, turn: None }
 }
 
 fn thinking(mark: Mark) -> Item {

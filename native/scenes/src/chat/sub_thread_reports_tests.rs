@@ -85,7 +85,7 @@ fn a_nested_report_shows_its_summary_and_opens_its_details(cx: &mut TestAppConte
 fn lead_waiting() -> Item {
     let mut m = Item::message(Who::Pilot(Mark::Lead), "6:50 PM", vec![data::t("Asked the reviewer to look.")]);
     if let Item::Message { work, .. } = &mut m {
-        *work = Some(data::Work { duration: "18s".into(), steps: vec![step("Delegated to Reviewer: check the plan", false), step(super::items::AWAITED, true)], collapsed: true });
+        *work = Some(data::Work { duration: "18s".into(), steps: vec![step("Delegated to Reviewer: check the plan", false), step(super::items::AWAITED, true)], collapsed: true, turn: None });
     }
     m
 }

@@ -1481,7 +1481,8 @@ impl ThreadView {
             self.list.scroll_to_end();
         } else {
             self.new_below = true;
-            self.new_count += self.model.items[before..].iter().filter(|i| Arrival::of(i) == Arrival::Agent).count();
+            // A reply said after a question can have gone into the turn's work, leaving fewer rows than before.
+            self.new_count += self.model.items[before.min(self.model.items.len())..].iter().filter(|i| Arrival::of(i) == Arrival::Agent).count();
         }
         cx.notify();
     }
