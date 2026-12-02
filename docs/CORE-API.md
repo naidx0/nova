@@ -1154,7 +1154,10 @@ by Codex". Three causes, three fixes:
   after the app closed and started again `await` still answers, from the store, for one of the caller's own side threads
   (`AppHarness::stored_task`): `done` with the `report` its lead got (`runs::stored_report`), or `failed` with why its turn ended
   without one (`runs::last_error`, e.g. "This run ended when the app closed."), its last words, and, for a thread of this
-  computer, that `message` goes on with it. Another lead's thread, or an id naming no thread, is `unknown task`. A fresh session
+  computer, that `message` goes on with it. A linked computer's result that arrives after the restart settles its task when
+  it names the peer, chat, run and prompt the task was bound to before the restart (`Store::finish_late_remote_task`, then the
+  lead's `report`); any other late result leaves it unknown. Another lead's thread, or an id naming no thread, is
+  `unknown task`. A fresh session
   of a thread that started side threads gets `team::open_note` in front of its request: the ones it has not archived, with
   their ids and status, so a Retry after the app closed under the turn goes on with them instead of starting the work again.
 - **A lead's turn stays open until its delegated tasks settle (agent-loop slice 1).** When a turn ends (`done`) while tasks its run

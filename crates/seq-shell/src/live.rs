@@ -1941,8 +1941,9 @@ impl Live {
         true
     }
 
-    /// The linked run ended. Only a matching peer/chat/run/message binding may settle the local child. Unknown tasks
-    /// after restart remain failed/unknown; a late result cannot reopen them across the peer/Core Store boundary.
+    /// The linked run ended. Only a matching peer/chat/run/message binding may settle the local child. A task the app's
+    /// restart left unknown is settled by a late result only when it was bound before the restart and the result names
+    /// that same binding ([`Store::finish_late_remote_task`]); any other late result leaves it unknown.
     #[allow(clippy::too_many_arguments)]
     pub fn end_remote(
         &self,
@@ -1968,6 +1969,7 @@ impl Live {
         if !authoritative {
             return Ok(false);
         }
+        let mut late = false;
         let mut r = if let Some(r) = self.remote.lock().unwrap().get(task_id).cloned() {
             let matches = r.peer_key.as_deref() == Some(peer_key)
                 && r.chat_id.as_deref() == Some(chat_id)
@@ -2014,10 +2016,29 @@ impl Live {
                     terminal_outcome,
                 ));
             }
-            self.remote_event(saved.thread_id, &json!(AgentEvent::Error {
-                message: "The linked-computer result arrived after restart; this task remains unknown.".into(),
-            }));
-            return Ok(false);
+            if saved.state != "unknown"
+                || !remote_binding_matches(&saved, peer_key, chat_id, run_id, message_id)
+            {
+                self.remote_event(saved.thread_id, &json!(AgentEvent::Error {
+                    message: "The linked-computer result arrived after restart; this task remains unknown.".into(),
+                }));
+                return Ok(false);
+            }
+            // The linked computer finished after this app closed and started again: its result is the child's. Nobody in
+            // this process waits on it; the lead's `await` reads it from the store.
+            late = true;
+            RemoteSide {
+                tid: saved.thread_id,
+                parent: saved.parent_id,
+                agent: saved.agent,
+                title: saved.title,
+                tx: watch::channel(TaskResult::new(task_id, TaskStatus::Running, "")).0,
+                peer_key: saved.peer_key,
+                chat_id: saved.chat_id,
+                run_id: saved.run_id,
+                message_id: saved.message_id,
+                binding_durable: true,
+            }
         };
         if !r.binding_durable {
             if let Err(e) = self.ensure_remote_binding_durable(task_id, &mut r) {
@@ -2064,24 +2085,29 @@ impl Live {
                 return Err(e.to_string());
             }
         }
-        let committed =
-            match self
-                .store
-                .lock()
-                .unwrap()
-                .finish_remote_task(task_id, terminal_outcome, text)
-            {
-                Ok(committed) => committed,
-                Err(e) => {
-                    self.remote_event(
-                        r.tid,
-                        &json!(AgentEvent::Error {
-                            message: format!("Could not save linked-computer result: {e}")
-                        }),
-                    );
-                    return Err(e.to_string());
-                }
-            };
+        let committed = match {
+            let s = self.store.lock().unwrap();
+            match late {
+                true => s.finish_late_remote_task(
+                    task_id,
+                    [peer_key, chat_id, run_id, message_id],
+                    terminal_outcome,
+                    text,
+                ),
+                false => s.finish_remote_task(task_id, terminal_outcome, text),
+            }
+        } {
+            Ok(committed) => committed,
+            Err(e) => {
+                self.remote_event(
+                    r.tid,
+                    &json!(AgentEvent::Error {
+                        message: format!("Could not save linked-computer result: {e}")
+                    }),
+                );
+                return Err(e.to_string());
+            }
+        };
         if !committed {
             // Unknown, mismatched, missing, duplicate or conflicting receipts never synthesize a terminal result.
             return Ok(false);
@@ -8984,6 +9010,75 @@ mod tests {
             fresh, finished,
             "a new process never hands out an id it handed out before"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The linked computer finished the work the Pilot handed it (it made the page) while Nova closed and started again,
+    /// so its result reached a task the restart had marked unknown and was dropped: the Pilot never saw the page. A late
+    /// result naming the peer, chat, run and prompt the task was bound to settles it, and the lead's `await` reads it; one
+    /// naming anything else still does not.
+    #[tokio::test]
+    async fn a_linked_computers_result_after_a_restart_settles_its_task() {
+        let dir = scratch("remote-late");
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let (lead, remote) = {
+            let s = app.live.store.lock().unwrap();
+            let lead = s.create_thread("lead", "claude", None).unwrap();
+            let (_, remote) = s
+                .create_remote_task("viewer page", "claude", lead, None, "make the page", "mate")
+                .unwrap();
+            assert!(s
+                .bind_remote_task(&remote, "peer-a", "chat-a", "run-a", "message-a")
+                .unwrap());
+            (lead, remote)
+        };
+        let again = live_app_on(
+            &dir,
+            app.live.store.clone(),
+            vec![("claude", fake_bin("fake-claude"))],
+        )
+        .live;
+        let finished = PeerOutcome {
+            kind: PeerOutcomeKind::Finished,
+            reason: None,
+        };
+        let said = "Made the model-factory page.";
+        let end = |peer: &str, message: &str| {
+            again.end_remote(
+                &remote, peer, "chat-a", "run-a", message, None, &finished, said,
+            )
+        };
+        assert_eq!(
+            end("peer-b", "message-a"),
+            Ok(false),
+            "another peer's result"
+        );
+        assert_eq!(
+            end("peer-a", "message-b"),
+            Ok(false),
+            "another prompt's result"
+        );
+        assert_eq!(
+            end("peer-a", "message-a"),
+            Ok(true),
+            "the bound run's own result"
+        );
+        assert_eq!(
+            end("peer-a", "message-a"),
+            Ok(true),
+            "the same receipt again"
+        );
+        again.runs.lock().unwrap().insert("lead-run".into(), lead);
+        let caller = Caller {
+            run_id: "lead-run".into(),
+            depth: 0,
+        };
+        let got = AppHarness(again.clone())
+            .await_task(&caller, &remote, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(got.status, TaskStatus::Done, "{got:?}");
+        assert!(got.result.contains(said), "{got:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
