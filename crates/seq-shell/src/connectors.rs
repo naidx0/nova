@@ -544,6 +544,51 @@ fn catalog_from(
         .collect()
 }
 
+/// What a server said when it was last asked for its tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// It listed its tools.
+    Ok,
+    /// It wants a sign-in: its last answer was a 401, or a secret it needs is not in the credential store.
+    NeedsSignIn,
+    /// It did not start or did not answer; `error` says why.
+    Broken,
+    /// Nothing has asked it yet.
+    NotAsked,
+}
+
+/// One server an agent's runs get, with what it last said.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentServer {
+    /// Its name in the agent's config: `seq`, a connector's `seqc_<slug>`, or the CLI's own name for a server it brings.
+    pub server: String,
+    pub name: String,
+    /// Who gives the agent this server: `nova` (Nova's own tools), `connector`, or `agent` (the agent's own CLI).
+    pub from: &'static str,
+    /// The connector behind it, when `from` is `connector`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
+    pub answer: Answer,
+    /// The tools it listed when last asked. A server the agent's own CLI brings reports no list.
+    pub tools: Vec<String>,
+    pub tool_count: Option<u32>,
+    pub checked_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What `agent`'s own runs get (no teammate, not delegated): Nova's own server, each connector switched on for the
+/// agent, and each server the agent's own CLI last reported (`brought`).
+pub fn agent_servers(
+    _all: &[Connector],
+    _vault: &dyn cx::Secrets,
+    _brought: &[(String, cx::BroughtServer)],
+    _agent: &str,
+) -> R<Vec<AgentServer>> {
+    Ok(vec![])
+}
+
 /// The folder of the `brought` records of agents with no Nova account (an ACP agent such as Devin): one
 /// `<agent>.json` each, a list of names and states, replaced on each report as an account's record is.
 fn agent_brought_dir(data: &std::path::Path) -> std::path::PathBuf {
@@ -3800,6 +3845,109 @@ mod sign_in_tests {
             !on_this_machine(&command),
             "a command is started, not reached"
         );
+    }
+
+    /// What one agent's runs get: Nova's own server, each connector switched on for that agent with what its server
+    /// last said, and each server the agent's own CLI reported. Tools drew one state per connector for every agent,
+    /// so a connector off for an agent, or one whose server was down, still read as that agent's.
+    #[test]
+    fn an_agents_servers_are_what_its_runs_get_with_what_each_last_said() {
+        let (s, v) = (Store::memory_db().unwrap(), MemStore::default());
+        let add = |name: &str, agent: &str| {
+            let mut c = cx::add(&s, &In(&v), &draft(name, URL), &[]).unwrap();
+            c.providers.insert(agent.into(), true);
+            c
+        };
+        // Listed its tools when last asked.
+        let mut docs = add("Agent docs", "claude");
+        (docs.tools, docs.tool_count, docs.checked_at) = (vec!["search".into()], Some(1), Some(7));
+        // Did not start.
+        let mut mail = add("Agent mail", "claude");
+        mail.checked_at = Some(8);
+        mail.last_error = Some("Agent mail did not start.".into());
+        // Its server's last answer was a 401.
+        let wait = add("Agent wait", "claude");
+        keep_401(&wait, Challenge::default());
+        // It names a secret the credential store has no value for.
+        let mut key = add("Agent key", "claude");
+        key.secrets.push(cx::SecretKey {
+            key: "X-Key".into(),
+            place: cx::Place::Header,
+        });
+        // Never asked, and on for another agent only.
+        let notes = add("Agent notes", "codex");
+        for c in [&docs, &mail, &wait, &key, &notes] {
+            s.put_connector(c).unwrap();
+        }
+        let from_cli = |agent: &str, name: &str, status: &str| {
+            let (name, status) = (name.to_string(), status.to_string());
+            (agent.to_string(), cx::BroughtServer { name, status })
+        };
+        let brought = [
+            from_cli("claude", "claude_ai_Gmail", "connected"),
+            from_cli("claude", "claude_ai_Drive", "needs-auth"),
+            from_cli("claude", "claude_ai_Notes", "failed"),
+            from_cli("devin", "linear", "connected"),
+        ];
+        let all = s.connectors().unwrap();
+        let servers = |agent: &str| agent_servers(&all, &In(&v), &brought, agent).unwrap();
+        let read = |agent: &str| {
+            let mut rows: Vec<_> = servers(agent)
+                .into_iter()
+                .map(|r| (r.from, r.name, r.answer, r.tools.join(",")))
+                .collect();
+            rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            rows
+        };
+        let row = |from: &'static str, name: &str, answer: Answer, tools: &str| {
+            (from, name.to_string(), answer, tools.to_string())
+        };
+        assert_eq!(
+            read("claude"),
+            [
+                row("agent", "claude_ai_Drive", Answer::NeedsSignIn, ""),
+                row("agent", "claude_ai_Gmail", Answer::Ok, ""),
+                row("agent", "claude_ai_Notes", Answer::Broken, ""),
+                row("connector", "Agent docs", Answer::Ok, "search"),
+                row("connector", "Agent key", Answer::NeedsSignIn, ""),
+                row("connector", "Agent mail", Answer::Broken, ""),
+                row("connector", "Agent wait", Answer::NeedsSignIn, ""),
+                row("nova", "Nova", Answer::Ok, ""),
+            ]
+        );
+        // Negative controls: another agent gets none of those, only what is on for it and what its own CLI brings.
+        assert_eq!(
+            read("codex"),
+            [
+                row("connector", "Agent notes", Answer::NotAsked, ""),
+                row("nova", "Nova", Answer::Ok, ""),
+            ]
+        );
+        assert_eq!(
+            read("devin"),
+            [
+                row("agent", "linear", Answer::Ok, ""),
+                row("nova", "Nova", Answer::Ok, ""),
+            ]
+        );
+        // Nova's own server comes first, with its tool count; a connector carries its id, config name and reason.
+        let claude = servers("claude");
+        assert_eq!(
+            (claude[0].server.as_str(), claude[0].tool_count),
+            ("seq", Some(seq_mcp::TOOL_COUNT))
+        );
+        let of = |name: &str| claude.iter().find(|r| r.name == name).unwrap();
+        assert_eq!(
+            of("Agent mail").error.as_deref(),
+            Some("Agent mail did not start.")
+        );
+        assert_eq!(of("Agent docs").server, docs.server);
+        assert_eq!(
+            of("Agent docs").connector.as_deref(),
+            Some(docs.id.as_str())
+        );
+        assert_eq!(of("Agent docs").checked_at, Some(7));
+        forget_401(&wait.id);
     }
 
     /// Mutant R25: a sign-in that keeps its token forgets the connector's kept 401.
