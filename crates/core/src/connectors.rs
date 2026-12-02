@@ -539,6 +539,28 @@ const NOTION_PACKAGE: &str = "@notionhq/notion-mcp-server";
 const LINEAR_URL: &str = "https://mcp.linear.app/mcp";
 const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
 
+/// The version each catalogue package runs at under `npx`. `npx -y <package>` alone fetches whatever release is newest
+/// on every start, so a release nobody here has read would run with the person's token and with the trust the tables
+/// and [`vetted`] give that server. The stored row keeps the bare name; a release of Nova moves a pin.
+const PINS: &[(&str, &str)] = &[
+    (GMAIL_PACKAGE, "1.1.11"),
+    (DRIVE_PACKAGE, "2025.1.14"),
+    (NOTION_PACKAGE, "2.6.1"),
+];
+
+/// A stdio server's arguments as they are run: under `npx`, a catalogue package named with no version runs at its pin
+/// ([`PINS`]). A version the person wrote themselves (`name@1.2.3`, `name@latest`) is theirs and stays.
+fn run_args(c: &Connector) -> Vec<String> {
+    let npx = std::path::Path::new(&c.command)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("npx"));
+    let pin = |a: &String| PINS.iter().find(|(p, _)| npx && a == p);
+    c.args
+        .iter()
+        .map(|a| pin(a).map_or_else(|| a.clone(), |(p, v)| format!("{p}@{v}")))
+        .collect()
+}
+
 /// The scope table for a server we know, by the server it runs (an exact stdio package or an exact HTTP URL), never
 /// by its name: a second account under another name keeps its table, and a server named after one we know gets none.
 fn table_of(c: &Connector) -> &'static [(&'static str, Scope)] {
@@ -1043,7 +1065,7 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         Kind::Stdio => {
             args.push("--".into());
             args.push(c.command.clone());
-            args.extend(c.args.iter().cloned());
+            args.extend(run_args(c));
         }
     }
     Launch {
