@@ -403,6 +403,8 @@ pub struct ThreadView {
     access_ask: Option<bool>,
     /// The live turn's stream (T10): a settled run shows what its pacer still held.
     pub(crate) paced: Option<std::rc::Rc<super::turn::Paced>>,
+    /// The live turn's clock: one wake a second while the turn runs ([`Self::tick_run`]), none at rest.
+    run_clock: Option<Task<()>>,
     /// The emoji the person reacted with lately, newest first (the picker's first row).
     pub recent_reactions: Vec<SharedString>,
     /// In a room, each report's run in its Pilot's own chat, read once per stored report (`None`: it has none).
@@ -974,6 +976,7 @@ impl ThreadView {
             failover_note: None,
             access_ask: None,
             paced: None,
+            run_clock: None,
             recent_reactions: super::turn::recent_reactions(cx),
             own_runs: HashMap::new(),
             coding_rows: HashMap::new(),
@@ -1685,12 +1688,24 @@ impl ThreadView {
                 });
                 self.set_pilot_state(MarkState::Thinking, "Thinking", cx);
                 self.turn = TurnUi::Running(task);
+                // The run's time moves on by the clock too, not only when an event comes.
+                self.run_clock = Some(cx.spawn(async move |this, cx| {
+                    let mut wait = Duration::from_secs(1);
+                    loop {
+                        cx.background_executor().timer(wait).await;
+                        match this.update(cx, |v, cx| v.tick_run(cx)) {
+                            Ok(Some(next)) => wait = next,
+                            _ => break,
+                        }
+                    }
+                }));
             }
             TurnGo::End(rest) => {
                 if !self.running() {
                     return Err("no turn is running");
                 }
                 self.turn = TurnUi::Idle;
+                self.run_clock = None;
                 // The failover's note lasts while the run goes on elsewhere; once it ends, its rows tell it (review of
                 // the service fallback, Nov 29: "A spinner never stays up after the run ends").
                 self.failover_note = None;

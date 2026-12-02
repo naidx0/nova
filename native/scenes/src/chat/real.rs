@@ -92,6 +92,9 @@ pub fn limit_line(message: &str) -> Option<String> {
     })
 }
 
+/// A live run's clock wakes this long after a second turns, so the second it reads has turned.
+const CLOCK_LATE_MS: u64 = 20;
+
 /// The seconds a [`nova_kit::platform::duration`] string says ("45s", "4m 12s", "1h 5m"); 0 for anything else.
 fn duration_secs(d: &str) -> u32 {
     d.split_whitespace()
@@ -686,6 +689,28 @@ impl Builder {
             self.touched = Some(self.touched.map_or(ix, |t| t.min(ix)));
         }
         items.get_mut(ix)
+    }
+
+    /// A live run's clock: the turn's work row says how long the run has gone on at `now`, as an event's arrival sets
+    /// it. Between events nothing set it, so "Working for 10s" stood still through a long step. The row whose words
+    /// changed, if any did.
+    pub fn clock(&self, items: &mut [Item], now: i64) -> Option<usize> {
+        let start = self.activity_at.filter(|_| self.live)?;
+        let took: SharedString = nova_kit::platform::duration(((now - start).max(0) / 1000) as u32).into();
+        let ix = items.iter().rposition(|i| matches!(i, Item::Activity { .. } | Item::Message { work: Some(_), .. }))?;
+        match &mut items[ix] {
+            Item::Activity { duration, .. } | Item::Message { work: Some(Work { duration, .. }), .. } if duration_secs(duration) < duration_secs(&took) => {
+                *duration = took;
+                Some(ix)
+            }
+            _ => None,
+        }
+    }
+
+    /// How long from `now` until a live run's work row shows its next second: one second while no work has begun.
+    pub fn next_second(&self, now: i64) -> std::time::Duration {
+        let into = self.activity_at.map_or(0, |start| (now - start).max(0) % 1000);
+        std::time::Duration::from_millis((1000 - into) as u64 + CLOCK_LATE_MS)
     }
 
     /// The next agent rows are `mark`'s, in a message of their own (a group chat's next Pilot).

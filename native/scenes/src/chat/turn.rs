@@ -1349,6 +1349,24 @@ impl ThreadView {
         }
     }
 
+    /// A wake of the live turn's clock: the run's work row shows the second it is in, drawn again only when its words
+    /// changed. How long until its next second; `None` once no turn runs, which ends the clock.
+    pub(crate) fn tick_run(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
+        if !self.turn.is_running() {
+            return None;
+        }
+        let now = nova_data::now_ms();
+        let Some(b) = self.live.as_ref() else { return Some(Duration::from_secs(1)) };
+        // A held clock (a scene render) draws the run as its events left it.
+        if !nova_kit::motion::fixed_clock() {
+            if let Some(ix) = b.clock(&mut self.model.items, now) {
+                self.list.splice(ix..ix + 1, 1);
+                cx.notify();
+            }
+        }
+        Some(b.next_second(now))
+    }
+
     /// Applies a drained batch of streamed events with one list splice and one `cx.notify()`.
     fn on_turn_batch(&mut self, batch: Vec<Msg>, cx: &mut Context<Self>) {
         if batch.len() == 1 {
