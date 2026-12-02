@@ -523,7 +523,7 @@ impl Machine {
                     return refused("malformed");
                 }
                 if let Some(a) = card.addr.clone().filter(|a| a.valid()) {
-                    self.net.add_addr(key, a);
+                    self.learn_addr(key, a);
                 }
                 let r = match (&kind, &target) {
                     (CodeKind::Friend, None) => {
@@ -633,7 +633,7 @@ impl Machine {
     /// default, `ask` until the owner sets one).
     pub(crate) fn admit_as(&mut self, a: Admission, mode: Option<Mode>, now: i64) -> R<()> {
         if let Some(addr) = a.addr.clone().filter(|x| x.valid()) {
-            self.net.add_addr(a.key, addr);
+            self.learn_addr(a.key, addr);
         }
         match (&a.kind, &a.target) {
             (CodeKind::Friend, None) => {

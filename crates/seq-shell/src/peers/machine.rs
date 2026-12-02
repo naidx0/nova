@@ -694,6 +694,7 @@ impl Machine {
         self.allowed.clear();
         self.kept.clear();
         self.addr = None;
+        self.restore_addrs();
         self.reopen_channels()?;
         self.sync_links();
         Ok(())
@@ -2953,7 +2954,7 @@ impl Machine {
                     }
                 }
                 SocialEvent::Address { key, addr } => {
-                    self.net.add_addr(key, addr);
+                    self.learn_addr(key, addr);
                     let friends = self.social.friends().to_vec();
                     let _ = self.save("friends", &friends);
                 }
