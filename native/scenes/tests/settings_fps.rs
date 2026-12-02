@@ -133,7 +133,7 @@ fn every_settings_page_switch_and_scroll_stays_in_budget(cx: &mut TestAppContext
         // Twelve wheel steps over the page's middle.
         let scroll: Vec<f64> = (0..12)
             .map(|_| {
-                vcx.simulate_event(gpui::ScrollWheelEvent {
+                vcx.simulate_event(gpui::ScrollEvent {
                     position: gpui::point(gpui::px(900.), gpui::px(450.)),
                     delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-60.))),
                     ..Default::default()

@@ -459,7 +459,7 @@ pub fn computer(away: Option<SharedString>, cloud: bool, press: Option<Press>, c
 mod tests {
     use super::*;
     use crate::chat::{add, data, data::ChatSource, view::ThreadView};
-    use gpui::{px, size, AppContext as _, Bounds, Context, Pixels, Render, TestAppContext, VisualTestContext};
+    use gpui::{px, size, Bounds, Context, Pixels, Render, TestAppContext, VisualTestContext};
 
     fn init(cx: &mut TestAppContext) {
         cx.update(|cx| {

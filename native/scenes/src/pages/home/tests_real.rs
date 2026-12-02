@@ -3041,7 +3041,7 @@ mod device_questions {
         use super::*;
         use gpui::{IntoElement, Styled};
         use nova_kit::overlays::{Align, Overlay, Placement, Side};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
 
         fn allow(item: &str) -> String {
             format!("wait-{item}-allow")

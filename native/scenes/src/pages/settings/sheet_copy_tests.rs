@@ -284,7 +284,7 @@ fn the_rail_scrolls_to_its_last_row_under_a_fade(cx: &mut gpui::TestAppContext) 
         assert!(row.bottom() > rail.bottom(), "control: at {w}x{h} the rows run past the rail ({row:?} in {rail:?})");
         assert!(vcx.debug_bounds("settings-nav-fade-bottom").is_some(), "{w}x{h}: rows below, so the rail's foot fades");
         assert!(vcx.debug_bounds("settings-nav-fade-top").is_none(), "{w}x{h}: at its top, no fade there");
-        vcx.simulate_event(gpui::ScrollWheelEvent { position: rail.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100_000.))), ..Default::default() });
+        vcx.simulate_event(gpui::ScrollEvent { position: rail.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100_000.))), ..Default::default() });
         settle(&mut vcx);
         let (rail, row) = (vcx.debug_bounds("settings-nav").unwrap(), vcx.debug_bounds(label_sel).unwrap());
         assert!(row.top() >= rail.top() && row.bottom() <= rail.bottom(), "{w}x{h}: scrolled, {last} is whole in the rail ({row:?} in {rail:?})");

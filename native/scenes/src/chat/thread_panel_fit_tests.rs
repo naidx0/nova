@@ -61,7 +61,7 @@ fn b1_a_tall_post_leaves_the_thread_its_chat_box(cx: &mut TestAppContext) {
     // The post scrolls: a wheel over it moves its words up.
     let first = |cx: &mut VisualTestContext| cx.debug_bounds("thread-panel-parent-item").expect("the post").top();
     let before = first(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: parent.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-300.))),
         ..Default::default()

@@ -1444,7 +1444,7 @@ impl Render for Nova {
             })
             // A clear two-finger sideways swipe steps the history once per gesture; a region that scrolls sideways has
             // taken the event before it gets here.
-            .on_scroll_wheel(move |ev, window, cx| {
+            .on_scroll(move |ev, window, cx| {
                 let gpui::ScrollDelta::Pixels(d) = ev.delta else { return };
                 if ev.modifiers.modified() {
                     return;

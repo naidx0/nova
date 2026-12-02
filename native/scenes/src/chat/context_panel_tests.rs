@@ -7,7 +7,7 @@ use gpui::{px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContex
 use nova_kit::controls::composer::ContextUse;
 use nova_shell::Chrome;
 
-use super::data::{self, ChatSource};
+use super::data;
 use super::obs;
 use super::view::ThreadView;
 

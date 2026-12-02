@@ -6587,7 +6587,7 @@ mod tests {
         frame(cx);
         assert!(cx.debug_bounds("scroll-to-end-pill").is_none(), "on the tail: no pill");
         let at = cx.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))),
             ..Default::default()
@@ -6640,7 +6640,7 @@ mod tests {
         let open = height(cx);
         assert!(open > nova_kit::controls::composer::PILL_H + 30.0, "on the tail: the two-layer box ({open})");
         let at = cx.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))),
             ..Default::default()
@@ -7444,7 +7444,7 @@ mod tests {
         frame(cx);
         // A wheel up the thread, as the reader scrolls.
         let at = cx.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-        cx.simulate_event(gpui::ScrollWheelEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))), ..Default::default() });
+        cx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1600.))), ..Default::default() });
         frame(cx);
         frame(cx);
         assert!(view.read_with(cx, |v, _| v.scrolled_up), "scrolled up for real");

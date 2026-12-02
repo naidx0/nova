@@ -193,7 +193,7 @@ pub fn pinned(api: &nova_data::Api, id: i64) -> Option<(String, SharedString)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{div, AppContext as _, Entity, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext};
+    use gpui::{div, AppContext as _, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext};
     use nova_data::seq_shell::peers::devices::DeviceRow;
     use nova_kit::controls::ComposerEvent;
 
