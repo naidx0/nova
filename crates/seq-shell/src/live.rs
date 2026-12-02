@@ -2085,18 +2085,20 @@ impl Live {
                 return Err(e.to_string());
             }
         }
-        let committed = match {
+        let saved = {
             let s = self.store.lock().unwrap();
-            match late {
-                true => s.finish_late_remote_task(
+            if late {
+                s.finish_late_remote_task(
                     task_id,
                     [peer_key, chat_id, run_id, message_id],
                     terminal_outcome,
                     text,
-                ),
-                false => s.finish_remote_task(task_id, terminal_outcome, text),
+                )
+            } else {
+                s.finish_remote_task(task_id, terminal_outcome, text)
             }
-        } {
+        };
+        let committed = match saved {
             Ok(committed) => committed,
             Err(e) => {
                 self.remote_event(
