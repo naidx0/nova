@@ -1,9 +1,11 @@
 //! On Windows targets, sequence.exe carries the app icon and its version info as a Windows resource
-//! (build/windows_resource.rs). Every other target: nothing.
+//! (build/windows_resource.rs). Every other target: nothing. Every target: the commit it was built from (build/commit.rs).
 
 #[path = "build/windows_resource.rs"]
 #[allow(dead_code)] // DIR, ICON and SIZES serve the Windows host path and the test
 mod windows_resource;
+#[path = "build/commit.rs"]
+mod commit;
 
 fn main() {
     println!("cargo:rerun-if-changed=build/windows_resource.rs");
@@ -15,26 +17,12 @@ fn main() {
     }
 }
 
-/// `sequence --version` names the commit it was built from: `NOVA_BUILD_COMMIT` when a release script sets it, else
-/// this checkout's HEAD (a plain `cargo build`, as on the Windows PC, said "commit unknown"). The script reruns when HEAD
-/// moves.
+/// `sequence --version` names the commit it was built from: build/commit.rs says how.
 fn build_commit() {
-    println!("cargo:rerun-if-env-changed=NOVA_BUILD_COMMIT");
-    if std::env::var_os("NOVA_BUILD_COMMIT").is_some_and(|c| !c.is_empty()) {
-        return;
-    }
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git").args(args).output().ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (out.status.success() && !s.is_empty()).then_some(s)
-    };
-    let Some(head) = git(&["rev-parse", "--short=12", "HEAD"]) else { return };
-    println!("cargo:rustc-env=NOVA_BUILD_COMMIT={head}");
-    let branch = git(&["symbolic-ref", "-q", "HEAD"]);
-    for name in ["HEAD", "packed-refs"].into_iter().map(String::from).chain(branch) {
-        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", &name]).filter(|p| std::path::Path::new(p).exists()) {
-            println!("cargo:rerun-if-changed={p}");
-        }
+    println!("cargo:rerun-if-changed=build/commit.rs");
+    let named = std::env::var_os("NOVA_BUILD_COMMIT").is_some_and(|c| !c.is_empty());
+    for line in commit::directives(named, commit::git) {
+        println!("{line}");
     }
 }
 

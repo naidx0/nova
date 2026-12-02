@@ -20,6 +20,10 @@ name = "key_wipe"
 path = "tests/key_wipe.rs"
 
 [[test]]
+name = "mcp_matrix"
+path = "tests/mcp_matrix.rs"
+
+[[test]]
 name = "peer_separate_accounts"
 path = "tests/peer_separate_accounts.rs"
 
