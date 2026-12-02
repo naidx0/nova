@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn the_paths_a_run_touched_come_from_its_step_rows() {
         use nova_data::sequence_core::store::Message;
-        let row = |id: i64, kind: &str, body: &str| Message { id, thread_id: 1, role: "assistant".into(), kind: kind.into(), body: body.into(), created_at: id };
+        let row = |id: i64, kind: &str, body: &str| Message { id, thread_id: 1, role: "assistant".into(), kind: kind.into(), body: body.into(), created_at: id, run_id: None };
         let rows = [
             row(1, "text", "Here it is"),
             row(2, "step", r#"{"type":"step","kind":"read","label":"Read","target":"C:\\w\\Studio\\docs\\launch-brief.md","status":"done"}"#),
