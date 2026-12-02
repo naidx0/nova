@@ -117,10 +117,10 @@ pub fn kind_word(k: MatchKind) -> Option<&'static str> {
 }
 
 /// The actions a request can be, in the order the filter lists them: the log's word, then the table's.
-pub const ACTIONS: [(&str, &str); 5] = [("search", "Searched"), ("turn", "Recalled"), ("write", "Added"), ("update", "Changed"), ("keep", "Kept")];
+pub const ACTIONS: [(&str, &str); 6] = [("search", "Searched"), ("turn", "Recalled"), ("write", "Added"), ("update", "Changed"), ("keep", "Kept"), ("import", "Imported")];
 
-/// What a request did, in one word: a Pilot's search, a turn's recall, or a write (a new note, a note that replaced
-/// older ones on its topic, the same words kept again).
+/// What a request did, in one word: a Pilot's search, a turn's recall, a write (a new note, a note that replaced
+/// older ones on its topic, the same words kept again), or the person's import.
 pub fn action_word(via: &str) -> &'static str {
     ACTIONS.iter().find(|(v, _)| *v == via).map_or("Asked", |(_, w)| w)
 }
@@ -133,6 +133,7 @@ fn action_line(via: &str) -> &'static str {
         "write" => "Added a note",
         "update" => "Changed a note",
         "keep" => "Kept a note again",
+        "import" => "Imported notes",
         _ => "Asked memory",
     }
 }
@@ -223,6 +224,7 @@ fn fold_line(via: &str, n: usize) -> String {
         "write" => format!("Added {n} notes"),
         "update" => format!("Changed {n} notes"),
         "keep" => format!("Kept {n} notes again"),
+        "import" => format!("Imported {n} times"),
         _ => format!("Asked {n} times"),
     }
 }
