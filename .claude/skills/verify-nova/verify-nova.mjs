@@ -1,0 +1,376 @@
+#!/usr/bin/env node
+// verify-nova: launch the real Nova desktop app in a throwaway world, drive it with a step script, keep the evidence.
+// SKILL.md beside this file says when and how to use each command. Node 18+, no dependencies.
+//
+//   node .claude/skills/verify-nova/verify-nova.mjs build                 the app with the `shot` feature, and seqd beside it
+//   node .claude/skills/verify-nova/verify-nova.mjs doctor [<run>]        read-only: is this build (and this run) worth driving?
+//   node .claude/skills/verify-nova/verify-nova.mjs launch <script.txt> [--run <name>] [--reply <file>|--echo]
+//                                                         [--first-run] [--env K=V]... [--ready-timeout <s>]
+//   node .claude/skills/verify-nova/verify-nova.mjs wait <run> [--timeout <s>]   until the script quits; collects the evidence
+//   node .claude/skills/verify-nova/verify-nova.mjs cleanup <run>         stops what the run started, removes its world, keeps evidence
+//   node .claude/skills/verify-nova/verify-nova.mjs run <script.txt> [launch options] [--timeout <s>]   all of the above in order
+//   node .claude/skills/verify-nova/verify-nova.mjs list                  this checkout's runs and their state
+//
+// Every run lives in <root>/<run>/: world/ (profile, data, home, fake CLIs; removed by cleanup) and evidence/ (kept).
+// <root> is $VERIFY_NOVA_ROOT, else target/verify-nova in this checkout. Exit 0 ok, 1 a check or step failed,
+// 2 usage, 9 the build lock ($NOVA_BUILD_LOCK) is held by someone else.
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const WIN = process.platform === "win32";
+const EXE = WIN ? ".exe" : "";
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, "..", "..", "..");
+const ROOT = path.resolve(process.env.VERIFY_NOVA_ROOT || path.join(REPO, "target", "verify-nova"));
+const APP = path.join(REPO, "native", "target", "debug", `sequence${EXE}`);
+const SEQD = path.join(REPO, "native", "target", "debug", `seqd${EXE}`);
+const FAKES = path.join(REPO, "tests", "fixtures", "fake-bins");
+const CLIS = ["claude", "codex"];
+// The words a run's chat answers with while the fakes in this checkout have no shot mode (FAKE_SHOT): their default
+// answer echoes the whole prompt and the fake's config folder, which no screenshot should show.
+const NEUTRAL_REPLY = "Done. The header now stays put when the page scrolls, and the tests pass.";
+const READY = /first_frame_ms_since_process_start=/;
+
+const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, ...opts });
+const say = (s) => console.log(s);
+const die = (s, code = 1) => { console.error(s); process.exit(code); };
+const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const head = () => sh("git", ["-C", REPO, "rev-parse", "HEAD"]).stdout.trim();
+
+function opts(argv) {
+  const o = { _: [], env: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--env") o.env.push(argv[++i]);
+    else if (["--run", "--reply", "--timeout", "--ready-timeout"].includes(a)) o[a.slice(2).replace("-t", "T")] = argv[++i];
+    else if (a === "--echo") o.echo = true;
+    else if (a === "--first-run") o.firstRun = true;
+    else if (a.startsWith("--")) die(`unknown option ${a}`, 2);
+    else o._.push(a);
+  }
+  return o;
+}
+
+// ---------------------------------------------------------------- processes
+
+/** The executable a live pid runs, or null when it is gone. */
+function imageOf(pid) {
+  if (!pid) return null;
+  if (WIN) {
+    const r = sh("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Path`]);
+    return r.stdout.trim() || null;
+  }
+  const r = sh("ps", ["-o", "comm=", "-p", String(pid)]);
+  return r.status === 0 ? r.stdout.trim() || null : null;
+}
+/** Cheap liveness for polling; `ours` also checks the pid still runs this build before anything is killed. */
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const samePath = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+/** Whether `pid` is still the app this run started (a reused pid is someone else's process). */
+const ours = (run) => { const img = imageOf(run.pid); return !!img && (samePath(img, run.exe) || (!WIN && img.endsWith(path.basename(run.exe)))); };
+
+/** Live processes whose command line names `marker` (the run's world folder): what the run's app started. */
+function startedUnder(marker) {
+  const out = [];
+  if (WIN) {
+    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains('${marker.toLowerCase().replace(/'/g, "''")}') } | ForEach-Object { "$($_.ProcessId)\`t$($_.CommandLine)" }`;
+    for (const l of sh("powershell", ["-NoProfile", "-Command", ps]).stdout.split(/\r?\n/)) {
+      const [pid, cmd] = l.split("\t");
+      if (+pid && +pid !== process.pid && !/Get-CimInstance/.test(cmd ?? "")) out.push({ pid: +pid, cmd });
+    }
+  } else {
+    for (const l of sh("ps", ["-axo", "pid=,command="]).stdout.split("\n")) {
+      const m = /^\s*(\d+)\s+(.*)$/.exec(l);
+      if (m && m[2].includes(marker) && +m[1] !== process.pid) out.push({ pid: +m[1], cmd: m[2] });
+    }
+  }
+  return out;
+}
+
+function killTree(pid) {
+  if (WIN) return sh("taskkill", ["/PID", String(pid), "/T", "/F"]).status === 0;
+  try { process.kill(-pid, "SIGKILL"); return true; } catch { try { process.kill(pid, "SIGKILL"); return true; } catch { return false; } }
+}
+
+/** Listening TCP ports a pid owns (doctor's report; the driver itself needs none). */
+function listening(pid) {
+  if (WIN) {
+    const r = sh("powershell", ["-NoProfile", "-Command", `(Get-NetTCPConnection -State Listen -OwningProcess ${pid} -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ' '`]);
+    return r.stdout.trim();
+  }
+  const r = sh("lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"]);
+  return r.stdout.split("\n").filter((l) => l.startsWith("n")).map((l) => l.slice(1)).join(" ");
+}
+
+// ---------------------------------------------------------------- runs
+
+const dirs = (name) => { const base = path.join(ROOT, name); return { base, world: path.join(base, "world"), evidence: path.join(base, "evidence") }; };
+function readRun(name) {
+  if (!name) die("which run? (`list` shows them)", 2);
+  const f = path.join(dirs(name).evidence, "run.json");
+  if (!exists(f)) die(`no run ${name} under ${ROOT}`, 2);
+  return JSON.parse(fs.readFileSync(f, "utf8"));
+}
+const writeRun = (run) => fs.writeFileSync(path.join(run.evidence, "run.json"), JSON.stringify(run, null, 2) + "\n");
+const logOf = (run) => { try { return fs.readFileSync(path.join(run.evidence, "app.log"), "utf8"); } catch { return ""; } };
+const tail = (s, n = 15) => s.trim().split(/\r?\n/).slice(-n).join("\n");
+
+let PY;
+function python() {
+  if (PY !== undefined) return PY;
+  PY = null;
+  for (const c of WIN ? ["python", "py"] : ["python3", "python"]) {
+    const r = sh(c, ["-c", "import sys; print(sys.executable)"]);
+    if (r.status === 0 && r.stdout.trim()) return (PY = r.stdout.trim());
+  }
+  return PY;
+}
+
+/** A throwaway world for one run: the layout tests/fixtures' shot recipe uses, and the environment the app gets. */
+function makeWorld(run, o, script) {
+  const { world, evidence } = run;
+  for (const d of ["bin", "data", "Studio", "tmp", ...CLIS.map((c) => `home/.${c}`)]) fs.mkdirSync(path.join(world, d), { recursive: true });
+  fs.mkdirSync(path.join(evidence, "shots"), { recursive: true });
+  // Signed in, as the fakes' `auth status` reads it (a file's existence; there is no token anywhere).
+  for (const c of CLIS) fs.writeFileSync(path.join(world, "home", `.${c}`, ".signed-in"), "");
+  if (!o.firstRun) fs.writeFileSync(path.join(world, "data", "ui-settings.json"), '{"onboarded":true}');
+  const py = python();
+  if (!py) die("no python on PATH: the fake agent CLIs are Python scripts");
+  for (const c of CLIS) {
+    const fake = path.join(FAKES, `fake-${c}`);
+    if (WIN) fs.writeFileSync(path.join(world, "bin", `${c}.cmd`), `@echo off\r\n"${py}" "${fake}" %*\r\n`);
+    else fs.symlinkSync(fake, path.join(world, "bin", c));
+  }
+  fs.copyFileSync(script, path.join(evidence, "script.txt"));
+  const home = path.join(world, "home");
+  const system = WIN ? [path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"), process.env.SystemRoot ?? "C:\\Windows"] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  // Only what the app needs: nothing from the caller's environment can point it at a real home, account or token.
+  const env = {
+    HOME: home, USERPROFILE: home,
+    PATH: [path.join(world, "bin"), path.dirname(py), ...system].join(path.delimiter),
+    TMPDIR: path.join(world, "tmp"), TEMP: path.join(world, "tmp"), TMP: path.join(world, "tmp"),
+    SEQUENCE_DEBUG_PROFILE: world, SEQUENCE_DATA: path.join(world, "data"),
+    SEQUENCE_SCRIPT: path.join(evidence, "script.txt"), SEQUENCE_SCRIPT_OUT: path.join(evidence, "shots"),
+    NOVA_CRASH_DIR: path.join(evidence, "crash"),
+    FAKE_SHOT: "1",
+  };
+  if (WIN) Object.assign(env, { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") });
+  else Object.assign(env, { LANG: process.env.LANG ?? "en_US.UTF-8", USER: "verify", LOGNAME: "verify" });
+  // The fakes answer as an agent with FAKE_SHOT once tests/fixtures/fake-bins/fake_shot.py is in this checkout; until
+  // then (or with --reply) a fixed answer stands in for the echo. --echo keeps the raw echo for a check that reads it.
+  if (o.reply) env.FAKE_REPLY_FILE = path.resolve(o.reply);
+  else if (!o.echo && !exists(path.join(FAKES, "fake_shot.py"))) {
+    fs.writeFileSync(path.join(world, "reply.txt"), NEUTRAL_REPLY);
+    env.FAKE_REPLY_FILE = path.join(world, "reply.txt");
+  }
+  for (const kv of o.env) {
+    const i = kv.indexOf("=");
+    if (i < 1) die(`--env wants K=V, got ${kv}`, 2);
+    env[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  return env;
+}
+
+async function launch(script, o) {
+  if (!script || !exists(script)) die(`launch needs a script file (got ${script})`, 2);
+  if (!exists(APP)) die(`no app at ${APP}: run \`build\` first`);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
+  const name = o.run || `run-${stamp}-${process.pid}`;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) die(`run names are letters, digits, . _ -: ${name}`, 2);
+  const d = dirs(name);
+  if (exists(d.base)) die(`run ${name} already exists under ${ROOT}: pick another --run, or clean it up`, 2);
+  fs.mkdirSync(d.evidence, { recursive: true });
+  const run = { run: name, ...d, exe: APP, commit: head(), script: path.resolve(script), started: new Date().toISOString() };
+  const env = makeWorld(run, o, script);
+  run.env = env;
+  const log = fs.openSync(path.join(d.evidence, "app.log"), "a");
+  // --startup-report prints the first frame's line: the ready signal. The script's steps log one line each to stderr.
+  const child = spawn(APP, ["--startup-report"], { cwd: d.world, env, detached: true, windowsHide: true, stdio: ["ignore", log, log] });
+  run.pid = child.pid;
+  child.unref();
+  writeRun(run);
+  say(`launched ${name}: pid ${run.pid}, world ${d.world}`);
+  const until = Date.now() + 1000 * Number(o.readyTimeout ?? 180);
+  while (Date.now() < until) {
+    if (READY.test(logOf(run))) { say(`ready: first frame drawn (${logOf(run).match(/first_frame_ms_since_process_start=([\d.]+)/)[1]} ms)`); return { run, ok: true }; }
+    if (!alive(run.pid)) { say(tail(logOf(run))); say(`the app exited before its first frame: see ${path.join(d.evidence, "app.log")}`); return { run, ok: false }; }
+    await sleep(500);
+  }
+  say(`no first frame in ${o.readyTimeout ?? 180} s: see ${path.join(d.evidence, "app.log")}`);
+  return { run, ok: false };
+}
+
+// ---------------------------------------------------------------- doctor
+
+function doctor(name) {
+  const rows = [];
+  const check = (ok, what, detail = "") => { rows.push(`${ok ? "ok  " : "FAIL"} ${what}${detail ? `: ${detail}` : ""}`); return ok; };
+  const commit = head();
+  check(!!commit, "checkout", commit);
+  const built = exists(APP);
+  check(built, "app binary", built ? APP : `missing; run build`);
+  if (built) {
+    const v = sh(APP, ["--version"]).stdout.trim();
+    const at = (v.match(/\(([0-9a-f]{7,40})\)/) ?? [])[1];
+    // A commit after the build that touches none of the app's sources (a doc, this skill) still drives the same app.
+    const since = at ? sh("git", ["-C", REPO, "diff", "--name-only", at, "HEAD", "--", "native", "crates", "tests/fixtures", "Cargo.toml", "Cargo.lock"]) : null;
+    const changed = since?.stdout.trim().split(/\r?\n/).filter(Boolean) ?? [];
+    check(!!at && since.status === 0 && changed.length === 0, "app built from HEAD's sources", at ? `${v}${changed.length ? `; changed since: ${changed.slice(0, 5).join(", ")}` : ""}` : v || "no --version output");
+    const bin = fs.readFileSync(APP);
+    check(!bin.includes("scene rendering needs: cargo build --features shot"), "app has the shot feature (the step driver)");
+    const mt = fs.statSync(APP).mtimeMs;
+    const dirty = sh("git", ["-C", REPO, "status", "--porcelain", "--", "native", "crates", "Cargo.lock"]).stdout.split("\n").filter(Boolean)
+      .map((l) => l.slice(3).trim()).filter((f) => { try { return fs.statSync(path.join(REPO, f)).mtimeMs > mt; } catch { return false; } });
+    check(dirty.length === 0, "no source edited after the build", dirty.slice(0, 5).join(", "));
+  }
+  check(exists(SEQD), "seqd beside the app (Pilots' tools need it)", exists(SEQD) ? "" : "run build");
+  check(!!python(), "python for the fake CLIs", python() ?? "missing");
+  check(CLIS.every((c) => exists(path.join(FAKES, `fake-${c}`))), "fake CLIs", FAKES);
+  if (name) {
+    const run = readRun(name);
+    const log = logOf(run);
+    const alive = ours(run);
+    check(alive, `run ${name} is alive and is this build`, alive ? `pid ${run.pid}` : `pid ${run.pid} is gone or another program`);
+    check(READY.test(log), "first frame drawn");
+    check(!/^script \d+: .* failed: /m.test(log), "no script step failed", (log.match(/^script \d+: .* failed: .*$/m) ?? [""])[0]);
+    check(!/Refusing to start|needs a build with --features shot/.test(log), "the app took the script and the throwaway profile");
+    const inside = (p) => !!p && path.resolve(p).toLowerCase().startsWith(path.resolve(run.world).toLowerCase());
+    check(["SEQUENCE_DEBUG_PROFILE", "SEQUENCE_DATA", "HOME", "USERPROFILE"].every((k) => inside(run.env[k])), "profile, data and home are the run's own", run.world);
+    check(run.env.PATH.split(path.delimiter)[0] === path.join(run.world, "bin"), "the fake CLIs come first on PATH");
+    if (alive) rows.push(`info listening ports owned by the app: ${listening(run.pid) || "none"}`);
+    const n = (log.match(/^script \d+: /gm) ?? []).length;
+    rows.push(`info script steps run so far: ${n}`);
+    fs.writeFileSync(path.join(run.evidence, `doctor-${Date.now()}.txt`), rows.join("\n") + "\n");
+  }
+  say(rows.join("\n"));
+  return rows.every((r) => !r.startsWith("FAIL"));
+}
+
+// ---------------------------------------------------------------- evidence
+
+function collect(run) {
+  const py = python();
+  const db = path.join(run.world, "app", "sequence.db");
+  if (py && exists(db)) {
+    // Read-only: the store the run wrote, as rows (side effects of what the script did).
+    const code = "import json,sqlite3,sys\nc=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)\nq=lambda s:[list(r) for r in c.execute(s)]\nprint(json.dumps({'threads':q('select id,title,agent,status from threads order by id'),'messages':q('select thread_id,role,kind,substr(body,1,300) from messages order by id')},indent=1,ensure_ascii=False))";
+    const r = sh(py, ["-I", "-c", code, db]);
+    fs.writeFileSync(path.join(run.evidence, "store.json"), r.status === 0 ? r.stdout : JSON.stringify({ error: r.stderr.trim() }) + "\n");
+  }
+  const files = [];
+  const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const r = path.join(rel, e.name); if (e.isDirectory()) walk(path.join(d, e.name), r); else files.push(r); } };
+  for (const top of ["work", "Studio"]) if (exists(path.join(run.world, top))) walk(path.join(run.world, top), top);
+  fs.writeFileSync(path.join(run.evidence, "files.txt"), files.join("\n") + (files.length ? "\n" : ""));
+}
+
+async function wait(name, o) {
+  const run = readRun(name);
+  const secs = Number(o.timeout ?? 300);
+  const until = Date.now() + secs * 1000;
+  while (alive(run.pid) && Date.now() < until) await sleep(1000);
+  const exited = !alive(run.pid);
+  collect(run);
+  const log = logOf(run);
+  const steps = (log.match(/^script \d+: /gm) ?? []).length;
+  const failed = log.match(/^script \d+: .* failed: .*$/m);
+  // The process ending is not the script finishing: a crash ends it too. `quit` logs no line of its own, so a finished
+  // script has logged every step before it, and the log has no panic.
+  const planned = fs.readFileSync(path.join(run.evidence, "script.txt"), "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const expected = planned.at(-1) === "quit" ? planned.length - 1 : planned.length;
+  const crash = log.match(/^.*(?:panicked at|has overflowed its stack|STATUS_ACCESS_VIOLATION|fatal runtime error).*$/m);
+  const finished = exited && !crash && steps === expected && planned.at(-1) === "quit";
+  const shots = fs.readdirSync(path.join(run.evidence, "shots")).filter((f) => f.endsWith(".png"));
+  run.waited = { exited, finished, steps, expected, failed: failed?.[0] ?? null, crash: crash?.[0] ?? null, shots, at: new Date().toISOString() };
+  writeRun(run);
+  const state = finished ? "the script ran to its quit" : !exited ? `still running after ${secs} s` : crash ? "the app crashed" : "the app ended before the script's quit";
+  say(`${name}: ${state}; ${steps} of ${expected} steps logged; ${shots.length} shots`);
+  for (const s of shots) say(`  ${path.join(run.evidence, "shots", s)}`);
+  if (failed) say(failed[0]);
+  if (crash) say(crash[0]);
+  if (!finished || failed) { say(tail(log)); return false; }
+  return true;
+}
+
+function cleanup(name) {
+  const run = readRun(name);
+  const killed = [];
+  if (ours(run) && killTree(run.pid)) killed.push(run.pid);
+  // Anything the app started that outlived it (a CLI's wrapper, seqd) names the run's world on its command line.
+  for (const p of startedUnder(run.world)) if (killTree(p.pid)) killed.push(p.pid);
+  for (let i = 0; i < 5 && exists(run.world); i++) {
+    try { fs.rmSync(run.world, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a handle closing late: once more */ }
+    if (exists(run.world)) spawnSync(process.execPath, ["-e", "setTimeout(()=>{},1000)"]);
+  }
+  run.cleaned = { at: new Date().toISOString(), killed, worldRemoved: !exists(run.world) };
+  writeRun(run);
+  const kept = fs.readdirSync(run.evidence);
+  const ok = !exists(run.world) && ["run.json", "app.log", "script.txt"].every((f) => kept.includes(f));
+  say(`${name}: stopped ${killed.length ? killed.join(", ") : "nothing (already quit)"}; world ${exists(run.world) ? "NOT removed" : "removed"}`);
+  say(`evidence kept in ${run.evidence}: ${kept.join(", ")}`);
+  return ok;
+}
+
+// ---------------------------------------------------------------- build
+
+function build() {
+  const lock = process.env.NOVA_BUILD_LOCK;
+  if (lock) {
+    try { fs.mkdirSync(lock); } catch { die(`build lock ${lock} is held: nothing built`, 9); }
+  }
+  try {
+    const env = { ...process.env };
+    const steps = [
+      ["cargo", ["build", "--locked", "-p", "sequence-daemon"]],
+      ["cargo", ["build", "--locked", "--manifest-path", "native/Cargo.toml", "-p", "sequence", "--features", "shot"]],
+    ];
+    for (const [cmd, args] of steps) {
+      say(`> ${cmd} ${args.join(" ")}`);
+      const r = spawnSync(cmd, args, { cwd: REPO, env, stdio: "inherit", windowsHide: true });
+      if (r.status !== 0) die(`${cmd} ${args.join(" ")}: exit ${r.status}`);
+    }
+    fs.copyFileSync(path.join(REPO, "target", "debug", `seqd${EXE}`), SEQD);
+    say(`built ${APP} and ${SEQD} at ${head()}`);
+  } finally {
+    if (lock) fs.rmdirSync(lock);
+  }
+}
+
+function list() {
+  if (!exists(ROOT)) return say(`no runs under ${ROOT}`);
+  for (const n of fs.readdirSync(ROOT).sort()) {
+    const f = path.join(ROOT, n, "evidence", "run.json");
+    if (!exists(f)) continue;
+    const r = JSON.parse(fs.readFileSync(f, "utf8"));
+    const state = ours(r) ? `running (pid ${r.pid})` : r.cleaned ? "cleaned" : "quit, not cleaned";
+    say(`${n}  ${state}  ${r.started}  ${path.basename(r.script)}  ${r.evidence}`);
+  }
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+const o = opts(rest);
+if (cmd === "build") build();
+else if (cmd === "doctor") process.exit(doctor(o._[0]) ? 0 : 1);
+else if (cmd === "launch") {
+  const { run, ok } = await launch(o._[0], o);
+  if (!ok) die(`launch failed: run cleanup ${run.run}`);
+}
+else if (cmd === "wait") process.exit((await wait(o._[0], o)) ? 0 : 1);
+else if (cmd === "cleanup") process.exit(cleanup(o._[0]) ? 0 : 1);
+else if (cmd === "list") list();
+else if (cmd === "run") {
+  const { run, ok: up } = await launch(o._[0], o);
+  let ok = false;
+  try {
+    if (up) {
+      ok = doctor(run.run);
+      ok = (await wait(run.run, o)) && ok;
+    }
+  } finally {
+    ok = cleanup(run.run) && ok;
+  }
+  process.exit(ok ? 0 : 1);
+} else die("usage: verify-nova.mjs build | doctor [run] | launch <script> [opts] | wait <run> | cleanup <run> | run <script> [opts] | list", 2);
