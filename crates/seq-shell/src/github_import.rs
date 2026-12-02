@@ -311,6 +311,7 @@ mod tests {
         let found = s
             .mem_search_as(
                 &Asker::of(&who, Some("scout")),
+                None,
                 &who,
                 &place,
                 "acme/loose side project",
@@ -358,6 +359,7 @@ mod tests {
         let found = s
             .mem_search_as(
                 &Asker::of(&who, Some("scout")),
+                None,
                 &who,
                 &place,
                 "acme/site marketing",
