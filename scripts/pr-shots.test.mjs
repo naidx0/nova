@@ -9,7 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseShots, plan, render, scriptName, scriptWorld, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, RENDERED_ON } from "./pr-shots.mjs";
+import zlib from "node:zlib";
+import { parseShots, plan, render, scriptName, scriptWorld, seam, seamPixels, pngPixels, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, NO_DIFFERENCE, RENDERED_ON, SEAM_SCENE, SEAM_TILE } from "./pr-shots.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "pr-shots.mjs");
@@ -158,6 +159,101 @@ test("the comment: one table per shot, light and dark, before and after, every i
   assert.doesNotMatch(body, /\u00b7/);
 });
 
+test("a pair whose before and after are the same bytes says no difference, so nobody reads it as proof", () => {
+  const files = ["101.dark.base.png", "101.dark.head.png", "101.light.base.png", "101.light.head.png"];
+  const body = comment({ repo: "o/r", commit: "c".repeat(40), files, base: "main", head: "abcdef0123456789", same: ["101.light"] });
+  const raw = (f) => `https://raw.githubusercontent.com/o/r/${"c".repeat(40)}/${f}`;
+  assert.ok(body.includes(`| Light | ![101, light, before](${raw("101.light.base.png")}) | ${NO_DIFFERENCE} |`), body);
+  assert.ok(body.includes(`| Dark | ![101, dark, before](${raw("101.dark.base.png")}) | ![101, dark, after](${raw("101.dark.head.png")}) |`), "a pair that differs shows both");
+  // The publisher compares the bytes it publishes: planted, one pair the same and one that differs by a byte.
+  const dir = tmp();
+  try {
+    for (const f of ["101.light.base.png", "101.light.head.png", "101.dark.base.png"]) fs.writeFileSync(path.join(dir, f), PNG);
+    fs.writeFileSync(path.join(dir, "101.dark.head.png"), Buffer.concat([PNG, Buffer.from("!")]));
+    const gh = github({ pulls: [pr()] });
+    published(gh, dir);
+    const posted = gh.did("POST", /issues\/7\/comments$/)[0][2].body;
+    assert.match(posted, new RegExp(`\\| Light \\| !\\[101, light, before\\]\\([^)]+\\) \\| ${NO_DIFFERENCE} \\|`));
+    assert.match(posted, /\| Dark \| !\[101, dark, before\]\([^)]+\) \| !\[101, dark, after\]/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+/** A PNG of `w` by `h` RGB pixels from `at(x, y)`, its rows filtered each of the five ways in turn, as an encoder
+ *  picks per row (CRCs left 0: the reader does not check them). */
+function png(w, h, at) {
+  const px = Buffer.alloc(w * h * 3), stride = w * 3, rows = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) at(x, y).forEach((v, c) => (px[(y * w + x) * 3 + c] = v));
+  for (let y = 0; y < h; y++) {
+    const f = y % 5, out = Buffer.alloc(stride + 1), o = y * stride;
+    out[0] = f;
+    for (let i = 0; i < stride; i++) {
+      const a = i >= 3 ? px[o + i - 3] : 0, b = y ? px[o - stride + i] : 0, c = y && i >= 3 ? px[o - stride + i - 3] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      out[1 + i] = (px[o + i] - [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f]) & 255;
+    }
+    rows.push(out);
+  }
+  const chunk = (type, body) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(body.length);
+    return Buffer.concat([len, Buffer.from(type, "latin1"), body, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return { bytes: Buffer.concat([PNG.subarray(0, 8), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]), px };
+}
+/** Text-like rows: what a shift moves shows. */
+const lines = (x, y) => (((y >> 3) + (x >> 4)) % 3 ? [250, 250, 250] : [20, 20, 30]);
+
+test("the PNG reader gives back the pixels of every row filter, and refuses a PNG the app does not save", () => {
+  const { bytes, px } = png(37, 11, (x, y) => [(x * 7) & 255, (y * 23) & 255, (x * y) & 255]);
+  const got = pngPixels(bytes);
+  assert.deepEqual([got.width, got.height, got.channels], [37, 11, 3]);
+  assert.ok(got.data.equals(px));
+  const deep = Buffer.from(bytes);
+  deep[8 + 8 + 8] = 16; // IHDR's bit depth
+  assert.throws(() => pngPixels(deep), /depth 16/);
+  assert.throws(() => pngPixels(Buffer.from("not a png")), /not a PNG/);
+});
+
+test("a seam is a pixel that differs far from every tile edge: text a tile edge cuts and faint noise are not", () => {
+  const opts = { tile: [100, 60], margin: 6, level: 32 };
+  const base = pngPixels(png(300, 180, lines).bytes);
+  const like = (at) => pngPixels(png(300, 180, at).bytes);
+  assert.equal(seamPixels(base, like(lines), opts), 0, "the same drawing");
+  // Planted: a glyph a tile edge cuts, rasterized differently on its side of the edge (within the margin).
+  assert.equal(seamPixels(base, like((x, y) => (x >= 100 && x < 105 && y > 20 && y < 40 ? [128, 128, 128] : lines(x, y))), opts), 0, "text at a tile edge");
+  assert.equal(seamPixels(base, like((x, y) => lines(x, y).map((v) => v + 2)), opts), 0, "faint noise");
+  // Planted: a strip of a tile drawn a line higher than its neighbours.
+  const shifted = like((x, y) => (x >= 120 && x < 190 && y >= 70 && y < 110 ? lines(x, y + 8) : lines(x, y)));
+  assert.ok(seamPixels(base, shifted, opts) > 100, "a strip drawn shifted");
+  assert.equal(seamPixels(base, pngPixels(png(299, 180, lines).bytes), opts), 300 * 180, "a drawing of another size differs everywhere");
+});
+
+test("the tile check: a scene drawn in window tiles and in quarter tiles must match, and its control must find a seam", () => {
+  const dir = tmp();
+  try {
+    const whole = png(800, 500, lines).bytes;
+    const shifted = png(800, 500, (x, y) => (x >= 100 && x < 600 && y >= 100 && y < 300 ? lines(x, y + 8) : lines(x, y))).bytes;
+    // A planted app: what it draws for a tiling, as the env asks for it. `seam` draws the quarters shifted.
+    const app = ({ seam = false, control = true }) => (bin, args, opts) => {
+      const quarters = opts.env.SEQUENCE_SHOT_TILE === SEAM_TILE, unsettled = opts.env.SEQUENCE_SHOT_SETTLE === "0";
+      assert.deepEqual(args.slice(0, 2), ["--scene", SEAM_SCENE]);
+      fs.writeFileSync(args.at(-1), quarters && (seam || (control && unsettled)) ? shifted : whole);
+      return { status: 0 };
+    };
+    const check = (a) => seam({ bin: "app", dir, repo: ROOT, run: a, log: () => {} });
+    assert.deepEqual(check(app({})), [], "negative: the tiles agree, and the control drew its seam");
+    assert.match(check(app({ seam: true })).join("\n"), /quarter tiles differ/, "positive: a seam fails the check");
+    assert.match(check(app({ control: false })).join("\n"), /control/, "a control that finds no seam proves nothing");
+    const broken = (bin, args) => ({ status: 1, stderr: `no scene ${args[1]}` });
+    assert.match(check(broken).join("\n"), /no scene/, "a render that fails says why");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 /** A GitHub that records what the publisher asks of it. */
 function github({ pulls, ref = null, comments = [] }) {
   const calls = [];
@@ -178,7 +274,9 @@ const published = (gh, dir) => publish({ api: gh.api, repo: "o/r", headSha: "h".
 test("the publisher: a first run makes refs/shots/pr-<n> and the comment; a later one adds a commit and edits the comment in place", () => {
   const dir = tmp();
   try {
-    for (const f of ["101.light.head.png", "101.light.base.png", "evil.sh"]) fs.writeFileSync(path.join(dir, f), PNG);
+    for (const f of ["101.light.base.png", "evil.sh"]) fs.writeFileSync(path.join(dir, f), PNG);
+    // The after differs from the before: a pair of the same bytes is not linked, it says no difference.
+    fs.writeFileSync(path.join(dir, "101.light.head.png"), Buffer.concat([PNG, Buffer.from("!")]));
     const first = github({ pulls: [pr({ number: 3, head: { sha: "other" } }), pr()] });
     const a = published(first, dir);
     assert.deepEqual([a.did, a.ref, a.pr, a.comment, a.files, a.skipped], ["published", "refs/shots/pr-7", 7, "created", ["101.light.base.png", "101.light.head.png"], ["evil.sh"]]);

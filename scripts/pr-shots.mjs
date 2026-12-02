@@ -28,6 +28,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 export const MAX_SHOTS = 8;
 export const THEMES = ["light", "dark"];
@@ -37,6 +38,8 @@ export const MARKER = "<!-- pr-shots -->";
 export const BOT = "github-actions[bot]";
 /** Where CI renders, as the comment says it. The contract test holds the workflow's runner to it. */
 export const RENDERED_ON = "GitHub's Windows runner, with its software renderer";
+/** The after cell of a pair whose base and head are the same bytes: the change drew nothing different there. */
+export const NO_DIFFERENCE = "no difference: the same image as before, byte for byte";
 const SCENE = /^[A-Za-z0-9][A-Za-z0-9-]{0,39}$/;
 const SCRIPT = /^[A-Za-z0-9_][A-Za-z0-9_.\/-]{0,119}\.txt$/;
 /** The only files the publisher takes from an artifact: <shot>.<theme>.<side>.png. */
@@ -123,6 +126,84 @@ export function render({ plan, side, dir, repo, bin, run = sh, log = console.log
   return failed;
 }
 
+/** The scene the tile check draws: a chat, whose list anchored to its end settles over its first frames. */
+export const SEAM_SCENE = "201lv";
+/** A quarter of the window's tile (px): the check's second drawing, its tile edges where the first had none. */
+export const SEAM_TILE = "702x432";
+
+/** The pixels of an 8-bit RGB or RGBA PNG, as the app saves its shots: `{ width, height, channels, data }`. */
+export function pngPixels(buf) {
+  if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG)) throw new Error("not a PNG");
+  let at = 8, ihdr = null;
+  const idat = [];
+  while (at + 8 <= buf.length) {
+    const len = buf.readUInt32BE(at), type = buf.toString("latin1", at + 4, at + 8), body = buf.subarray(at + 8, at + 8 + len);
+    if (type === "IHDR") ihdr = body;
+    else if (type === "IDAT") idat.push(body);
+    else if (type === "IEND") break;
+    at += 12 + len;
+  }
+  if (!ihdr) throw new Error("not a PNG: no header");
+  const width = ihdr.readUInt32BE(0), height = ihdr.readUInt32BE(4), [depth, color, , , interlace] = ihdr.subarray(8, 13);
+  const channels = { 2: 3, 6: 4 }[color];
+  if (depth !== 8 || !channels || interlace) throw new Error(`a PNG of depth ${depth}, colour type ${color}${interlace ? ", interlaced" : ""}: not one the app saves`);
+  const raw = zlib.inflateSync(Buffer.concat(idat)), stride = width * channels, data = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (stride + 1)], row = y * (stride + 1) + 1, o = y * stride;
+    if (f > 4) throw new Error(`row ${y}: no PNG filter ${f}`);
+    for (let i = 0; i < stride; i++) {
+      const a = i >= channels ? data[o + i - channels] : 0, b = y ? data[o - stride + i] : 0, c = y && i >= channels ? data[o - stride + i - channels] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      data[o + i] = (raw[row + i] + [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f]) & 255;
+    }
+  }
+  return { width, height, channels, data };
+}
+
+/** How many pixels of two drawings of a scene differ by more than `level` in a colour, more than `margin` px from every
+ *  tile edge of `tile` (px). Text a tile edge cuts is rasterized a little differently on each side of it, within a glyph
+ *  of the edge; a seam moves what a tile draws, far from its edges too. Drawings of different sizes differ everywhere. */
+export function seamPixels(a, b, { tile = SEAM_TILE.split("x").map(Number), margin = 24, level = 32 } = {}) {
+  if (a.width !== b.width || a.height !== b.height) return Math.max(a.width * a.height, b.width * b.height);
+  const far = (v, t) => Math.min(v % t, t - (v % t)) > margin;
+  let n = 0;
+  for (let y = 0; y < a.height; y++) {
+    if (!far(y, tile[1])) continue;
+    for (let x = 0; x < a.width; x++) {
+      if (!far(x, tile[0])) continue;
+      const i = (y * a.width + x) * a.channels, j = (y * b.width + x) * b.channels;
+      if (Math.abs(a.data[i] - b.data[j]) > level || Math.abs(a.data[i + 1] - b.data[j + 1]) > level || Math.abs(a.data[i + 2] - b.data[j + 2]) > level) n++;
+    }
+  }
+  return n;
+}
+
+/** The tile check: `bin` draws the scene in window tiles and in quarter tiles, and the two must match away from the
+ *  quarter tiles' edges ([`seamPixels`]). A tile drawn unlike its neighbours (a seam) moves with the tile edges, so a
+ *  seam makes them differ. The control draws both with no settling frames, as the seam was made, and must find one,
+ *  or the check proves nothing. Returns what is wrong. */
+export function seam({ bin, dir, repo, run = sh, log = console.log }) {
+  fs.mkdirSync(dir, { recursive: true });
+  const problems = [];
+  const draw = (name, env) => {
+    const out = path.join(dir, `${name}.png`);
+    const r = run(bin, ["--scene", SEAM_SCENE, "--theme", "light", "--chrome", "mac", "--shot", out], { cwd: repo, timeout: 180_000, env: { ...process.env, ...env } });
+    if (r.status === 0 && fs.existsSync(out)) return pngPixels(fs.readFileSync(out));
+    problems.push(`${name}: ${String(r.stderr || r.error || `exit ${r.status}`).trim().split("\n").pop()}`);
+    return null;
+  };
+  const differ = (tag, env) => {
+    const [a, b] = [draw(`${tag}-tiles`, env), draw(`${tag}-quarters`, { ...env, SEQUENCE_SHOT_TILE: SEAM_TILE })];
+    if (!a || !b) return null;
+    const n = seamPixels(a, b);
+    log(`${tag}: ${n} pixels of ${a.width * a.height} differ away from the tile edges`);
+    return n;
+  };
+  if (differ("settled", { SEQUENCE_SHOT_SETTLE: "" }) > 0) problems.push(`${SEAM_SCENE}: its window tiles and quarter tiles differ: a tile is drawn unlike its neighbours`);
+  if (differ("control", { SEQUENCE_SHOT_SETTLE: "0" }) === 0) problems.push(`${SEAM_SCENE}: the control, drawn with no settling frames, found no seam: the check proves nothing`);
+  return problems;
+}
+
 /** A throwaway profile for one scripted run of the real app, as tests/fixtures/README.md builds it: its own data, its
  *  own home with the fake CLIs signed in, and a PATH that holds the fakes under the CLIs' names. Returns the env. */
 export function scriptWorld({ world, repo, text, base }) {
@@ -165,12 +246,14 @@ export function validFiles(dir) {
   return { files, skipped };
 }
 
-/** The comment: a before/after table per shot, light and dark, every image pinned to `commit`. */
-export function comment({ repo, commit, files, base, head }) {
+/** The comment: a before/after table per shot, light and dark, every image pinned to `commit`. A pair in `same`
+ *  (`<shot>.<theme>`, its base and head the same bytes) says so instead of showing the after. */
+export function comment({ repo, commit, files, base, head, same = [] }) {
   const url = (f) => `https://raw.githubusercontent.com/${repo}/${commit}/${f}`;
   const shots = [...new Set(files.map((f) => FILE.exec(f)[1]))].sort();
   const cell = (shot, theme, side) => {
     const f = `${shot}.${theme}.${side}.png`;
+    if (side === "head" && same.includes(`${shot}.${theme}`)) return NO_DIFFERENCE;
     return files.includes(f) ? `![${shot}, ${theme}, ${side === "base" ? "before" : "after"}](${url(f)})` : side === "base" ? "not in the base" : "not rendered";
   };
   const out = [MARKER, "### Shots", "", `Rendered by CI on ${RENDERED_ON}, at the default window size. Before is \`${base}\`, after is this pull request at ${head.slice(0, 9)}.`];
@@ -204,7 +287,10 @@ export function publish({ api, repo, headSha, headOwner, headBranch, dir }) {
   const made = api("POST", `repos/${repo}/git/commits`, { message: `Shots for #${pr.number} at ${headSha.slice(0, 9)}`, tree: api("POST", `repos/${repo}/git/trees`, { tree }).sha, parents });
   if (parents.length) api("PATCH", `repos/${repo}/git/refs/${ref}`, { sha: made.sha });
   else api("POST", `repos/${repo}/git/refs`, { ref: `refs/${ref}`, sha: made.sha });
-  const body = comment({ repo, commit: made.sha, files, base: pr.base.ref, head: headSha });
+  const bytes = (f) => fs.readFileSync(path.join(dir, f));
+  const same = files.filter((f) => f.endsWith(".base.png")).map((f) => f.slice(0, -".base.png".length))
+    .filter((k) => files.includes(`${k}.head.png`) && bytes(`${k}.base.png`).equals(bytes(`${k}.head.png`)));
+  const body = comment({ repo, commit: made.sha, files, base: pr.base.ref, head: headSha, same });
   const mine = (api("GET", `repos/${repo}/issues/${pr.number}/comments?per_page=100`) ?? []).find((c) => c.user?.login === BOT && String(c.body ?? "").startsWith(MARKER));
   if (mine) api("PATCH", `repos/${repo}/issues/comments/${mine.id}`, { body });
   else api("POST", `repos/${repo}/issues/${pr.number}/comments`, { body });
@@ -243,11 +329,18 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     for (const f of failed) console.log(`${a === "head" ? "failed" : "not in the base"}: ${f}`);
     // The base may not have a scene this pull request adds: its column says so. The head must render everything.
     process.exit(a === "head" && failed.length ? 1 : 0);
+  } else if (cmd === "seam" && a) {
+    const repo = process.cwd();
+    const bin = path.join(repo, "native", "target", "debug", process.platform === "win32" ? "sequence.exe" : "sequence");
+    const problems = seam({ bin, dir: path.resolve(a), repo });
+    for (const p of problems) console.log(p);
+    if (!problems.length) console.log(`${SEAM_SCENE}: its window tiles and quarter tiles match, and the control found its seam`);
+    process.exit(problems.length ? 1 : 0);
   } else if (cmd === "publish" && a) {
     const did = publish({ api: gh, repo: env.REPO, headSha: env.HEAD_SHA, headOwner: env.HEAD_OWNER, headBranch: env.HEAD_BRANCH, dir: path.resolve(a) });
     console.log(JSON.stringify(did));
   } else {
-    console.error("usage: node scripts/pr-shots.mjs plan | render base|head <dir> | publish <dir>");
+    console.error("usage: node scripts/pr-shots.mjs plan | render base|head <dir> | seam <dir> | publish <dir>");
     process.exit(2);
   }
 }
