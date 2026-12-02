@@ -4044,7 +4044,15 @@ The same chain carries the person's other state, each kind folded by its own rul
   keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
   Pilot's DM). A trigger marks a thread changed here (`sync_threads_dirty`) and the next `mem_vector`, `mem_ops_since`
   or `mem_apply` logs it; a fold unmarks what it changed, so taking a change never echoes it back. Its run status,
-  folder, workspace and worktree stay on their computer, and deleting a thread does not travel.
+  folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
+  id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
+  the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
+  thread keeps whose it is (`sync_thread_owner`; one first seen in a `msg` op is the writer's until its `thread` op
+  says, and one taken before thread state travelled is marked once): `Store::thread_owner(id)` gives
+  `{ device, project }`, `None` for a thread this computer owns. seq-shell's `run_route` reads it as
+  `RunRoute::Elsewhere(name)`: the thread list names that computer (`thread_computers`, by the device circle's id) and a
+  turn sent in the copy is refused, "This thread runs on <name>. Continue it there.", never started here with no
+  folder.
 - `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
 - `pilot` (uid: the Pilot's): `{ id, profile }`, the Pilot's profile minus where it runs; no profile is a removal.
 

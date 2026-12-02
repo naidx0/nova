@@ -18,6 +18,18 @@ window, never the OS pointer, keyboard or focus) and writes `shot <name>` steps 
 Every command below runs from the repository root. The helper is `node .claude/skills/verify-nova/verify-nova.mjs`;
 call it `V` in your head.
 
+## The one command
+
+A lane proving a change runs the feature's script (or its own, in the same step language) and reads the shots:
+
+```sh
+node .claude/skills/verify-nova/verify-nova.mjs build && node .claude/skills/verify-nova/verify-nova.mjs run .claude/skills/verify-nova/scripts/<feature>.txt --run <name>
+```
+
+Exit 0 means the script ran to its `quit` with no failed step and no crash, not that the screen is right: look at
+every shot in `target/verify-nova/<name>/evidence/shots/` (light and dark) and check `store.json` against the
+feature's recipe before saying verified.
+
 ## Build (once per change to native/ or crates/)
 
 ```sh
@@ -51,11 +63,16 @@ node .claude/skills/verify-nova/verify-nova.mjs launch .claude/skills/verify-nov
 - Ready means the first frame is drawn: the helper waits for the app's `--startup-report` line
   `first_frame_ms_since_process_start=` in `evidence/app.log` (up to 180 s, `--ready-timeout <s>`), and fails with the
   log's tail if the app exits first.
-- Chat answers: with `FAKE_SHOT=1` the fakes answer like an agent once `tests/fixtures/fake-bins/fake_shot.py` exists in
-  the checkout. Until then the helper sets `FAKE_REPLY_FILE` to a fixed neutral answer, because the fakes' default
-  answer echoes the whole prompt and the fake's config folder. `--reply <file>` picks the answer; `--echo` keeps the
-  raw echo for a check that needs it. `--env K=V` adds a fake's switch (`FAKE_ERROR=1`, `FAKE_LIMIT_V2=1`, ...; each
-  fake's first lines list them).
+- Chat answers: with `FAKE_SHOT=1` the fakes answer like an agent (`tests/fixtures/fake-bins/fake_shot.py`: a step or
+  two, then a short answer that fits the ask). `--reply <file>` makes Claude answer with that file's words instead,
+  streamed a word or two at a time (`--env FAKE_REPLY_MS=<ms>` paces them); `--echo` keeps the raw echo for a check
+  that needs it. Words in the person's own message switch the fake: `two threads` (two side threads through Nova's
+  harness), `SLOWSTEP <n>` (n Bash calls 1.5 s apart), `STREAM <n> <ms>`, `NARRATE`, `approve` (an ask before
+  `git fetch`), `TOOL <Name> <json>` lines (`key shift-enter` between lines). `--env K=V` adds a fake's switch
+  (`FAKE_ERROR=1`, `FAKE_LIMIT_V2=1`, ...; each fake's first lines list them).
+- `--seed <folder>` copies that folder's files into the folders a run's chats work in (a DM's or New thread's default
+  folder, `home/Documents/Agent Work`, and the `coding` step's `code/`), so an answer can link to real files:
+  `fixtures/files/` holds a Markdown brief and an HTML page.
 
 ## Doctor
 
@@ -80,14 +97,17 @@ A script is one step a line (`#` lines are comments). The full list is the doc c
 | Step | What it does |
 |---|---|
 | `connect claude` | an agent account added with its own sign-in, as Settings > Providers does |
-| `pilot Ada` / `pilot Bo ask_first` | a Claude Pilot (Full access, or that permission) and its DM opened |
+| `pilot Ada` / `pilot Bo ask_first` | a Claude Pilot (Full access, or `ask_first`, `act_then_tell`, `read_only`) and its DM opened |
 | `work <pilot id> <prompt>` | that Pilot works on the prompt in its own chat; what it asks waits in Needs you |
 | `channel <name> <pilot id>` | a channel with you and that Pilot, opened |
+| `coding <pilot id> <title>` | a coding thread in the world's `code/` folder with you and that Pilot, opened |
 | `open <route>` | `new`, `home`, `activity`, `automations`, `settings:<page>` (`pilots`, `tools`, `devices`, `providers`, ...), `page:memory`, `dm:<id>`, `channel:<key>`, `thread:<a>/<b>` |
 | `type <text>`, `key <keystroke>`, `send` | keys into whatever has focus (`key cmd-k`, `key escape`) |
 | `click`, `rightclick`, `hover`, `press`, `release`, `scroll <sel> <px>` | at the centre of the element drawn with that `debug_selector` |
 | `wait <ms>`, `wait <selector>` | a pause, or until that element is drawn (fails the script after 60 s) |
 | `theme light\|dark`, `size small\|default\|large`, `window <w> <h>` | appearance |
+| `clock <ms>\|off` | pins the motion clock that many ms after the first `clock`, so shots are frames of a motion |
+| `chrome off\|on` | stages the person's Chrome as installed, remote debugging off or listening |
 | `shot <name>` | the window as `<name>.png` in the run's `evidence/shots/` |
 | `quit` | end the run (every script ends with it) |
 
@@ -114,7 +134,10 @@ Everything lands in `<root>/<run>/evidence/` and survives cleanup:
 
 - `script.txt`: the exact steps; `app.log`: the app's stdout and stderr, one `script <n>: <step>` line per step done;
 - `shots/*.png`: every `shot` step;
-- `store.json`: the run's chat store after the run, read-only (threads and the first 300 characters of each message);
+- `store.json`: the run's chat store after the run, read-only: threads (`id, title, agent, status, parent_id, kind,
+  project`), the first 300 characters of each message, and the app settings (`settings.main`: a default model);
+- `spawns.jsonl`: one line per agent session the app started, with its argv (`--model`, `--resume`);
+- `ui-settings.json`: the window's own settings as the run left them;
 - `files.txt`: files under the world's `work/` (Pilots' own chats) and `Studio/` (side effects in the project);
 - `doctor-*.txt`, `run.json` (pid, commit, environment, and what wait and cleanup did); `crash/` if the app crashed.
 
@@ -147,7 +170,8 @@ still runs this build's executable; then any process whose command line names th
 
 ## Helpers
 
-`run` does launch, doctor, wait and cleanup in one go, and cleans up even when a step fails:
+`run` does doctor, launch, doctor on the run, wait and cleanup in one go, and cleans up even when a step fails. It
+refuses to launch a build doctor rejects (a stale binary would prove another app):
 
 ```sh
 node .claude/skills/verify-nova/verify-nova.mjs run .claude/skills/verify-nova/scripts/coding-thread.txt --run ct-1
@@ -174,7 +198,8 @@ node .claude/skills/verify-nova/verify-nova.mjs list     # every run in this che
 
 The helper and every recipe here ran on Windows 11 (DirectX, a debug build): build, doctor, launch, four runs at
 once, wait, cleanup, and the controls (a step on a handle that is not drawn fails the run; a script with no `quit` is
-stopped by cleanup; a crash fails `wait`). The Requests recipe fails there on an app crash (its Gotchas). On macOS
+stopped by cleanup; a crash fails `wait`; `run` refuses a stale build). Every recipe in `features/` ran end to end there
+on 2026-12-02, five at once. On macOS
 these steps have not run and stay unverified until a run there covers them:
 
 - the fakes linked into `bin/` by symlink (Windows uses `.cmd` wrappers) and `python3` found on a `PATH` of

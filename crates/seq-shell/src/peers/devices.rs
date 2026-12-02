@@ -988,9 +988,24 @@ impl Api {
     pub fn thread_computers(&self) -> R<std::collections::BTreeMap<i64, ThreadComputer>> {
         let threads = self.list_threads()?;
         let rows = self.devices_list()?.devices;
-        let s = self.store.lock().unwrap();
         let mut out = std::collections::BTreeMap::new();
-        for t in threads {
+        // A copy of another computer's thread is that computer's, named as Devices lists it.
+        let owned: Vec<(i64, String)> = {
+            let s = self.store.lock().unwrap();
+            (threads.iter())
+                .filter_map(|t| Some((t.id, s.thread_owner(t.id).ok()??.device)))
+                .collect()
+        };
+        for (id, device) in owned {
+            if let Some(c) = self.owner_computer(&device, &rows) {
+                out.insert(id, c);
+            }
+        }
+        let s = self.store.lock().unwrap();
+        for t in &threads {
+            if out.contains_key(&t.id) {
+                continue;
+            }
             let Some(key) = s
                 .kv(&run_on_key(t.id))
                 .ok()
@@ -1037,6 +1052,18 @@ impl Api {
     /// told apart from no pin at all, so the run path refuses it instead of quietly running here — and the
     /// Devices menu can offer the way back (698).
     pub fn run_route(&self, thread_id: i64) -> RunRoute {
+        let owner = self
+            .store
+            .lock()
+            .unwrap()
+            .thread_owner(thread_id)
+            .ok()
+            .flatten();
+        if let Some(o) = owner {
+            let rows = self.devices_list().map(|l| l.devices).unwrap_or_default();
+            let name = self.owner_computer(&o.device, &rows).map(|c| c.name);
+            return RunRoute::Elsewhere(name.unwrap_or_else(|| OTHER_COMPUTER.into()));
+        }
         let s = self.store.lock().unwrap();
         match s.kv(&run_on_key(thread_id)).ok().flatten() {
             Some(key) if !key.trim().is_empty() => match device_pilot(&s, &key) {
@@ -1046,6 +1073,34 @@ impl Api {
             _ => RunRoute::Local,
         }
     }
+}
+
+impl Api {
+    /// The linked computer whose memory log names itself `device` (the device circle maps it to its key), as `rows`
+    /// list it; `None` while the circle does not know it.
+    fn owner_computer(&self, device: &str, rows: &[DeviceRow]) -> Option<ThreadComputer> {
+        let peers = self.live.get()?.peers.get()?.clone();
+        let key = peers
+            .with(|m| Ok(m.social.circle().and_then(|c| c.device_key(device))))
+            .ok()
+            .flatten()?
+            .to_hex();
+        let row = rows.iter().find(|d| d.key == key)?;
+        Some(ThreadComputer {
+            key,
+            name: row.name.clone(),
+            online: row.online,
+            linked: true,
+        })
+    }
+}
+
+/// How a turn refused in a copy of another computer's thread names that computer when this one cannot.
+pub const OTHER_COMPUTER: &str = "your other computer";
+
+/// Why a turn in a copy of `name`'s thread does not run here.
+pub fn runs_elsewhere(name: &str) -> String {
+    format!("This thread runs on {name}. Continue it there.")
 }
 
 /// The computer a thread runs on (`thread_computers`): its key, its name, whether it is reachable now, and whether
@@ -1066,6 +1121,9 @@ pub enum RunRoute {
     Device(Box<sequence_core::teammates::Teammate>),
     /// Pinned to a computer whose Pilot row is gone: the turn is refused, never run here quietly.
     Unlinked,
+    /// A copy of a thread another of the person's computers owns (named here): it runs there, in its own folder, so a
+    /// turn here is refused ([`runs_elsewhere`]), never started with no folder.
+    Elsewhere(String),
 }
 
 fn run_on_key(thread_id: i64) -> String {
@@ -9865,6 +9923,115 @@ mod tests {
             both(&p.home) && both(&p.laptop)
         });
         p
+    }
+
+    /// A thread copied from the other computer read as this computer's and a send there started a fresh local turn
+    /// with no folder. The copy now runs where it lives: the thread list names that computer, and a send here is refused
+    /// in plain words, nothing started. Control: a thread made here runs here.
+    #[test]
+    fn a_thread_from_the_other_computer_names_it_and_is_never_run_here() {
+        use std::sync::{Arc, Mutex};
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = circled();
+        // Home's store holds a thread; the laptop's store takes its copy through the log, as the device sync does.
+        let home_store = sequence_core::Store::memory_db().unwrap();
+        let t = home_store
+            .create_thread("Fix the build", "claude", None)
+            .unwrap();
+        home_store.add_message(t, "user", "text", "fix it").unwrap();
+        let dev = home_store.mem_device().unwrap();
+        assert!(home.sync_bind(&dev));
+        let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+        let (copy, mine) = {
+            let s = store.lock().unwrap();
+            s.mem_apply(&home_store.mem_ops_since(&dev, 0).unwrap())
+                .unwrap();
+            let copy = s
+                .threads()
+                .unwrap()
+                .into_iter()
+                .find(|t| t.title == "Fix the build")
+                .unwrap()
+                .id;
+            (copy, s.create_thread("Desk work", "claude", None).unwrap())
+        };
+        let hub = sequence_core::approval::ApprovalHub::new(Mode::Auto).0;
+        let live = crate::live::Live::new_in(
+            store.clone(),
+            hub.clone(),
+            Default::default(),
+            PathBuf::new(),
+            PathBuf::new(),
+            Arc::new(crate::NoEvents),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            Box::new(Vec::new),
+        );
+        let peers = Arc::new(super::super::commands::PeersApp::on(laptop));
+        assert!(live.peers.set(peers.clone()).is_ok());
+        let api = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Default::default(),
+            events: Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        assert!(api.live.set(live).is_ok());
+        let hk = home.key();
+        for _ in 0..1500 {
+            let known = peers
+                .with(|m| Ok(m.social.circle().and_then(|c| c.device_key(&dev))))
+                .unwrap();
+            if known == Some(hk) {
+                break;
+            }
+            now += 20;
+            peers.with(|m| m.pump(now)).unwrap();
+            home.pump(now).unwrap();
+        }
+        let on = api.thread_computers().unwrap();
+        assert_eq!(
+            on.get(&copy).map(|c| c.name.as_str()),
+            Some("Home PC"),
+            "the copy names Home"
+        );
+        let run = |id: i64| {
+            crate::rt::block_on(api.run_agent(
+                id,
+                "go on".into(),
+                "claude".into(),
+                Mode::Auto,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Arc::new(|_| true),
+            ))
+        };
+        assert_eq!(
+            run(copy).unwrap_err(),
+            "This thread runs on Home PC. Continue it there.",
+            "refused in plain words"
+        );
+        let said = store.lock().unwrap().messages(copy, 0, 50).unwrap();
+        assert_eq!(said.len(), 1, "nothing started here: {said:?}");
+        assert!(
+            !on.contains_key(&mine),
+            "a thread made here is this computer's"
+        );
+        assert!(
+            matches!(api.run_route(mine), RunRoute::Local),
+            "and runs here"
+        );
     }
 
     /// 978: the laptop named 17 device ids while it was a member and Home holds a chain of each, so

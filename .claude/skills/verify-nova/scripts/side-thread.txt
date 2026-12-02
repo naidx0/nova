@@ -1,0 +1,28 @@
+# side-thread: a run that splits its work into two side threads; its replies card opens the side thread in the right
+# panel beside the chat, light and dark.
+# Seed: a signed-in Claude. The fake delegates "Pricing check" (6 slow steps) and "Launch docs" (40) through Nova's
+# harness when the person's message says "two threads".
+connect claude
+wait 1500
+theme light
+click nav-slot-0
+wait composer-new-box
+key escape
+click composer-new-box
+type split the launch review into two threads
+send
+wait 4000
+shot 01-delegating-light
+# The parent's turn ends once Pricing check reports (about 10 s); the view then draws the replies card under the
+# person's message, which is the chat's first item (replies-0).
+wait replies-0
+wait 1000
+shot 02-replies-card-light
+click replies-0
+wait thread-panel-replies
+wait 600
+shot 03-side-panel-light
+theme dark
+wait 300
+shot 04-side-panel-dark
+quit

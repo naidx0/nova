@@ -41,15 +41,12 @@ Preconditions:
 - **Answer.** `click sb-inbox-0-yes` (Accept) or `click sb-inbox-0-no` (Decline) when the ask is a request row; then
   Bo's chat says ` ask 0 Bash: allow` after an Accept and ` ask 0 Bash: deny` after a Decline (the fake runs
   nothing).
-- **Whole journey.** `run .claude/skills/verify-nova/scripts/requests.txt --run req-1`: exit 0, four shots.
+- **Whole journey.** `run .claude/skills/verify-nova/scripts/requests.txt --run req-1`: exit 0, four shots (Windows 11,
+  2026-12-02: Home's card reads Bo, Bash: npm install left-pad, with Allow, Deny and Later; the sidebar foot says 1
+  needs you).
 
 ## Gotchas
 
-- Blocked on Windows debug builds: right after the `work` step the app's main thread overflows its stack (`thread
-  'main' has overflowed its stack` in `app.log`) and the app exits, so `wait` reports "the app crashed" after 5 of
-  22 steps. Reproduced 3 of 3 at commit f46102e, with the neutral reply and with the fakes' echo. This journey
-  reports that failure until the crash is fixed; do not drop the `work` step to get past it. The Pilot's chat and
-  the user message are in `store.json`, so the seed itself ran.
 - `work` takes the Pilot's id (`bo`), not its name. Its prompt's ` | ` starts a new line; the first line is the
   chat's title, and only the person's own words should carry the fake's `ASK` line.
 - The inbox lists requests first, then live runs (`sb-inbox-live-<n>`); a run's tool ask may show as a live row that
