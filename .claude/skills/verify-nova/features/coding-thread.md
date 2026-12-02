@@ -27,17 +27,20 @@ Preconditions:
 - **Open the DM.** `pilot Ada` opens it; `wait 1500`; `shot 01-dm-empty-light`. The DM's hero and an empty composer.
 - **Compose.** `type Make the header stay put when the page scrolls`, `wait 300`, `shot 02-typed-light`. The words are
   in the composer and its send button is ready.
-- **Send.** `send`, `wait 300`, `shot 03-sent-light`. The message is a bubble on the right; the turn is running.
+- **Send.** `send`, `wait 300`, `shot 03-sent-light`. The message is a bubble on the right and the answer is
+  streaming in; the Pilot's sidebar row reads Working, the sidebar's foot says 1 working, and the send button is Stop.
 - **Answer.** `wait 9000`, `shot 04-reply-light`, `theme dark`, `wait 300`, `shot 05-reply-dark`. The answer sits under
   the message, in both themes.
 - **Store.** After `wait`, `evidence/store.json` has the DM's thread with a `user` message whose body is the typed text
   and an `agent` `text` message with the answer, then `done` and an `exit` with code 0; the thread's status is `done`.
-- **Whole journey.** `run .claude/skills/verify-nova/scripts/coding-thread.txt --run ct-1`: exit 0, five shots,
-  `store.json` as above.
+- **Whole journey.** `run .claude/skills/verify-nova/scripts/coding-thread.txt --run ct-1 --env FAKE_REPLY_MS=400`:
+  exit 0, five shots, `store.json` as above.
 
 ## Gotchas
 
 - A fresh profile follows the computer's light or dark appearance: set `theme light` before the first shot.
+- The fakes answer in about a second, so without `--env FAKE_REPLY_MS=400` (the fixed reply streamed two words every
+  400 ms) the shot 300 ms after `send` already shows the whole answer and the running state is never captured.
 - A Pilot's DM draws no run receipt, so there is no handle that marks the end of a turn: the script waits 9 s, then the
   store proves the answer landed. Raise the wait on a slow machine rather than shooting mid-stream.
 - Without shot mode in the fakes and without `--reply`/the helper's default reply, the answer is the fake's echo of
