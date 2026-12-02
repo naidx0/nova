@@ -881,7 +881,8 @@ mod tests {
         let ev = |used: u64, window: u64| serde_json::json!({ "type": "usage", "context_tokens": used, "context_window": window });
         let c = ContextUse::of(&ev(124_000, 200_000)).expect("a known window");
         assert_eq!((c.used, c.window, c.percent()), (124_000, 200_000, 62));
-        assert_eq!((c.figure().as_str(), c.tip().as_str(), c.words().as_str()), ("62%", "Context 62% full", "62% full, 124,000 of 200,000 tokens"));
+        // Contract change: the box's tooltip ("Context 62% full") went with its warning mark.
+        assert_eq!((c.figure().as_str(), c.words().as_str()), ("62%", "62% full, 124,000 of 200,000 tokens"));
         assert_eq!(ContextUse::of(&ev(124_000, 0)), None, "no window, nothing");
         assert_eq!(ContextUse::of(&ev(0, 200_000)), None, "nothing read yet");
         assert_eq!(ContextUse::of(&serde_json::json!({ "type": "text", "context_tokens": 5, "context_window": 9 })), None, "only a usage event");
@@ -904,35 +905,32 @@ mod tests {
         }
     }
 
-    /// Rewritten (Max, Nov 27 2026: "no context ring around the plus"): at rest a coding thread's box says nothing of its
-    /// context; past the warning mark one small mark stands right of the model, its figure in the tooltip, and a press
-    /// opens Details at Context. Was the_ring_hangs_under_the_box_only_when_the_agent_said.
+    /// Contract change: the box says nothing about the thread's context at any fill. It showed a warning mark past three
+    /// quarters full, and a press on it opened Details at Context. The sample coding thread says how full it is, and
+    /// neither 62% nor 86% puts a mark, a meter or a ring on its box; the model stays, and Details holds the Context
+    /// block. Was the_warning_mark_shows_only_past_the_mark_and_opens_details_at_context.
     #[gpui::test]
-    fn the_warning_mark_shows_only_past_the_mark_and_opens_details_at_context(cx: &mut TestAppContext) {
+    fn the_box_shows_no_context_mark_at_any_fill(cx: &mut TestAppContext) {
         init(cx);
         let key = crate::pages::surfaces::SAMPLE_THREAD;
         let (view, vcx) = coding_view(cx);
         assert_eq!(view.read_with(vcx, |v, _| v.context), Some(ContextUse { used: 124_000, window: 200_000 }), "the sample thread says how full it is");
-        let warn = format!("composer-{key}-context-warn");
-        assert!(vcx.debug_bounds(Box::leak(warn.clone().into_boxed_str())).is_none(), "62%: nothing on the box");
-        assert!(vcx.debug_bounds(Box::leak(format!("composer-{key}-context-ring").into_boxed_str())).is_none(), "no ring on the plus");
+        let none = |vcx: &mut gpui::VisualTestContext, what: &str| {
+            for part in ["context-warn", "context-ring", "context"] {
+                assert!(vcx.debug_bounds(Box::leak(format!("composer-{key}-{part}").into_boxed_str())).is_none(), "{what}: no {part} on the box");
+            }
+        };
+        none(vcx, "62%");
         view.update(vcx, |v, cx| {
             v.context = Some(ContextUse { used: 172_000, window: 200_000 });
             cx.notify();
         });
         draw(vcx);
-        let (mark, model, boxed) = (b(vcx, &warn), b(vcx, &format!("composer-{key}-model")), b(vcx, &format!("composer-{key}-box")));
-        assert!(boxed.contains(&mark.center()) && mark.left() >= model.right(), "inside the box, right of the model: {mark:?} {model:?}");
+        none(vcx, "86%");
+        assert!(vcx.debug_bounds(Box::leak(format!("composer-{key}-model").into_boxed_str())).is_some(), "the model stays");
         assert!(!view.read_with(vcx, |v, _| v.details_open), "control: Details is shut");
-        vcx.simulate_click(mark.center(), gpui::Modifiers::none());
+        view.update(vcx, |v, cx| v.toggle_details(cx));
         draw(vcx);
-        assert!(view.read_with(vcx, |v, _| v.details_open), "a press opens Details");
-        assert!(vcx.debug_bounds("details-context").is_some(), "at its Context block");
-        view.update(vcx, |v, cx| {
-            v.context = None;
-            cx.notify();
-        });
-        draw(vcx);
-        assert!(vcx.debug_bounds(Box::leak(warn.into_boxed_str())).is_none() && vcx.debug_bounds(Box::leak(format!("composer-{key}-model").into_boxed_str())).is_some(), "no mark without a number; the model stays");
+        assert!(vcx.debug_bounds("details-context").is_some(), "Details holds the Context block");
     }
 }

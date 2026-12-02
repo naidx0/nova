@@ -221,10 +221,6 @@ impl ContextUse {
         format!("{}%", self.percent())
     }
 
-    pub fn tip(self) -> String {
-        format!("Context {} full", self.figure())
-    }
-
     pub fn words(self) -> String {
         format!("{} full, {} of {} tokens", self.figure(), grouped(self.used as usize), grouped(self.window as usize))
     }
@@ -278,7 +274,7 @@ pub fn prompt_excess(text: &str) -> Option<usize> {
 }
 
 /// `n` with thousands separators: 120000 reads "120,000".
-fn grouped(n: usize) -> String {
+pub fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
@@ -439,16 +435,11 @@ pub struct Composer {
     pub aside: Option<(SharedString, AsideHook)>,
     /// When set, "+" opens the shared overlay menu through it instead of the built-in Add list.
     pub on_add: Option<AddHook>,
-    /// How full the thread's context is: past [`CONTEXT_WARN`] one warning mark stands right of the tail, and
-    /// `on_context` opens where the numbers are (Details).
-    pub context: Option<ContextUse>,
-    pub on_context: Option<AddHook>,
     /// The model and effort, or the running work, between the words and send.
     pub tail: Tail,
     /// Opens the running work from [`Tail::Working`]'s rect.
     pub on_working: Option<AddHook>,
     working_slot: crate::overlays::AnchorSlot,
-    warn_slot: crate::overlays::AnchorSlot,
     /// The tail's drawn width with its gap before send, as last laid out: the words stop before it.
     tail_w: std::cell::Cell<f32>,
     tail_shown: std::cell::RefCell<Tail>,
@@ -604,14 +595,12 @@ pub const PILL_H: f32 = 46.0;
 pub const PILL_R: f32 = PILL_H / 2.0;
 /// The room before send: between the tail (or a word button) and the send circle.
 pub const MIC_GAP: f32 = 4.0;
-/// The tail's words, its side padding, the room between its parts, its chevron, the working dot and the warning mark.
+/// The tail's words, its side padding, the room between its parts, its chevron and the working dot.
 pub const TAIL_WORD: Role = Role::ROW;
 pub const TAIL_PAD: f32 = sp_4;
 pub const TAIL_GAP: f32 = sp_2;
 pub const TAIL_CHEVRON: f32 = 12.0;
 pub const TAIL_DOT: f32 = 6.0;
-pub const WARN_W: f32 = 24.0;
-pub const WARN_GLYPH: f32 = 14.0;
 /// The fewest px the words keep beside the tail; under it the tail drops its level.
 const TAIL_ROOM: f32 = 200.0;
 /// The word button that takes the mic's place ([`Composer::aside`]): as tall as the round buttons, wide enough for a
@@ -694,12 +683,9 @@ impl Composer {
             send_tip: None,
             aside: None,
             on_add: None,
-            context: None,
-            on_context: None,
             tail: Tail::None,
             on_working: None,
             working_slot: crate::overlays::AnchorSlot::new(),
-            warn_slot: crate::overlays::AnchorSlot::new(),
             tail_w: std::cell::Cell::new(0.0),
             tail_shown: Default::default(),
             fresh_mentions: None,
@@ -1159,11 +1145,6 @@ impl Composer {
         }
     }
 
-    /// The warning mark, shown only past [`CONTEXT_WARN`].
-    pub fn warns(&self) -> Option<ContextUse> {
-        self.context.filter(|c| c.share() >= CONTEXT_WARN)
-    }
-
     /// The tail with its level, or without it in a box too narrow for both it and the words.
     fn tail_fit(&self, window: &Window) -> (Tail, f32) {
         let width = |tail: &Tail| -> f32 {
@@ -1174,12 +1155,11 @@ impl Composer {
                 Tail::Working(n) => 2.0 * TAIL_PAD + TAIL_DOT + sp_3 + w(&working_words(*n)),
             }
         };
-        let warn = if self.warns().is_some() { WARN_W } else { 0.0 };
         if self.folded {
             return (self.tail.clone(), 0.0);
         }
         let all = |tail: &Tail| {
-            let w = width(tail) + warn;
+            let w = width(tail);
             if w > 0.0 { w + MIC_GAP } else { 0.0 }
         };
         let tail = self.tail.clone();
@@ -1311,13 +1291,6 @@ impl Composer {
     pub fn set_chip_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
         self.chip_muted = muted;
         cx.notify();
-    }
-
-    pub fn set_context(&mut self, context: Option<ContextUse>, cx: &mut Context<Self>) {
-        if self.context != context {
-            self.context = context;
-            cx.notify();
-        }
     }
 
     /// The text area's focus, for overlays that hand focus back to the composer.
@@ -1616,14 +1589,13 @@ impl Composer {
         let (tail, tail_w) = self.tail_fit(window);
         self.tail_w.set(tail_w);
         *self.tail_shown.borrow_mut() = tail.clone();
-        // The folded pill is the words and send alone: the model and the warning come back with the box.
-        let (tail, warn) = if self.folded { (None, None) } else { (self.tail_part(tail, this, window, cx), self.warn_part(window, cx)) };
-        let gap = (tail.is_some() || warn.is_some()).then(|| div().w(u(MIC_GAP)));
+        // The folded pill is the words and send alone: the model comes back with the box.
+        let tail = if self.folded { None } else { self.tail_part(tail, this, window, cx) };
+        let gap = tail.is_some().then(|| div().w(u(MIC_GAP)));
         div()
             .flex()
             .items_center()
             .children(tail)
-            .children(warn)
             .children(gap)
             .children(aside)
             .child(div().debug_selector({
@@ -1700,42 +1672,6 @@ impl Composer {
                 )
             }
         }
-    }
-
-    /// One small warning mark once the context passes [`CONTEXT_WARN`]: the figure in its tooltip, a press opens the
-    /// numbers.
-    fn warn_part(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let usage = self.warns()?;
-        let t = cx.theme().clone();
-        let sel = format!("{}-context-warn", self.id);
-        let hs = hover_state(gpui::ElementId::Name(sel.clone().into()), window, cx);
-        let h = hover_mix(&hs, window, cx);
-        let (hook, slot) = (self.on_context.clone(), self.warn_slot.clone());
-        let s = sel.clone();
-        Some(
-            div()
-                .id(gpui::ElementId::Name(sel.into()))
-                .debug_selector(move || s)
-                .relative()
-                .flex_none()
-                .size(u(WARN_W))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(mix(gpui::transparent_black(), t.hover, h))
-                .cursor_pointer()
-                .on_hover(fade_listener(hs))
-                .tooltip(crate::overlays::Tooltip::text(usage.tip()))
-                .on_click(move |_, w, cx| {
-                    if let Some(f) = hook.clone() {
-                        f(slot.rect(cx), w, cx)
-                    }
-                })
-                .child(icon("alert-circle", WARN_GLYPH, context_tone(usage.share(), &t)))
-                .child(self.warn_slot.probe())
-                .into_any_element(),
-        )
     }
 
     fn plus(&self, this: &Entity<Composer>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -2805,7 +2741,6 @@ mod tests {
         assert_eq!(number_after("padding"), TAIL_PAD, "the tail's padding");
         assert_eq!(number_after("chevron"), TAIL_CHEVRON, "the tail's chevron");
         assert_eq!(number_after("dot"), TAIL_DOT, "the working dot");
-        assert_eq!(number_after("warning mark"), WARN_GLYPH, "the warning mark's glyph");
         assert_eq!(TEXT_X, EDGE + SEND_D + 8.0, "the words start 8 after the plus");
         // Contract change (walk r5, owner Nov 29: "neither of those do you see the logo. So the model picker should be
         // more prominent, not the actual model inside of the chat box"; walk r4 had led the tail with its provider's
@@ -3814,8 +3749,9 @@ mod tests {
         assert!(ringed(send).is_none(), "send wears no ring");
     }
 
-    /// Max, Nov 26: the + has no fill at rest, so send is the one filled circle. Rewritten Nov 27 2026 (the mic left the
-    /// box): a context past the warning mark leaves the + as it was, with no ring and no fill.
+    /// The + has no fill at rest, so send is the one filled circle. Contract change: the box holds nothing about the
+    /// thread's context any more (no mark, no ring, no number to give it), so the part that put a full context on the
+    /// box is gone with it; the scenes' test drives a usage event into a thread and finds the box unchanged.
     #[gpui::test]
     fn the_plus_is_bare_and_never_a_context_ring(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -3851,10 +3787,7 @@ mod tests {
         let send = cx.debug_bounds("cmp-send").expect("send");
         assert!(filled(cx, send), "control: with words, send is a filled circle");
         assert!(!filled(cx, plus), "the + has no fill at rest");
-        composer.update(cx, |c, cx| c.set_context(Some(ContextUse { used: 180_000, window: 200_000 }), cx));
-        draw(cx);
-        assert!(cx.debug_bounds("cmp-context-warn").is_some(), "control: the context is past the mark");
-        assert!(cx.debug_bounds("cmp-context-ring").is_none(), "no ring on the +");
+        assert!(cx.debug_bounds("cmp-context-ring").is_none() && cx.debug_bounds("cmp-context-warn").is_none() && cx.debug_bounds("cmp-context").is_none(), "nothing about context on the box");
         assert_eq!(cx.debug_bounds("cmp-add"), Some(plus), "the + does not change");
     }
 
@@ -3868,10 +3801,10 @@ mod tests {
     }
 
     /// Max, Nov 27 2026: the model and its effort sit inside the box as quiet words with a chevron and no logo; a
-    /// channel's "N working" stands there only while work runs and a press opens it; one warning mark shows only past
-    /// the context mark.
+    /// channel's "N working" stands there only while work runs and a press opens it. Contract change: the warning mark
+    /// past three quarters of the context is gone (the box says nothing about context), and its loop with it.
     #[gpui::test]
-    fn the_tail_holds_the_model_or_the_work_and_warns_only_past_the_mark(cx: &mut gpui::TestAppContext) {
+    fn the_tail_holds_the_model_or_the_work(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (root, cx) = cx.add_window_view(|_, cx| {
             let config = ComposerConfig { placeholder: "Message".into(), model_icon: "claude", model: "Opus 5.5".into(), mentions: Default::default(), commands: Default::default() };
@@ -3916,11 +3849,6 @@ mod tests {
         cx.simulate_click(work.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert_eq!(opened.get(), 1, "a press opens the running work");
-        for (used, warns) in [(120_000, false), (149_000, false), (150_000, true), (190_000, true)] {
-            composer.update(cx, |c, cx| c.set_context(Some(ContextUse { used, window: 200_000 }), cx));
-            draw(cx);
-            assert_eq!(cx.debug_bounds("cmp-context-warn").is_some(), warns, "{used} of 200k: warns {warns}");
-        }
     }
 
     /// Nov 27 walk: the box's focus hairline and send button's empty-to-ready change ease on kit motion tokens
