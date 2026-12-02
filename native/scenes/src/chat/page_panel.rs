@@ -26,6 +26,8 @@ pub struct PagePanel {
     pub folder: Option<PathBuf>,
     /// An HTML artifact's own markup (`page` is null then): the pane shows it in a web view with the app's tokens.
     pub html: Option<Arc<str>>,
+    /// An HTML page shown as its markup (Source) rather than drawn (Page).
+    pub source: bool,
 }
 
 
@@ -65,6 +67,7 @@ pub fn beside(id: i64, key: &str, cx: &App) -> Option<Beside> {
                 page: Arc::new(page),
                 folder,
                 html: None,
+                source: false,
             }))
         }
         "html" => Some(Beside::Page(html_panel(id, a.key, a.title, &a.content, folder))),
@@ -82,6 +85,7 @@ pub fn html_panel(id: i64, key: String, title: String, html: &str, folder: Optio
         page: Arc::new(Value::Null),
         folder,
         html: Some(html.into()),
+        source: false,
     }
 }
 
@@ -258,6 +262,7 @@ pub fn sample() -> PagePanel {
                 .join("pages"),
         ),
         html: None,
+        source: false,
     }
 }
 
@@ -290,12 +295,30 @@ pub fn pane(
     .child(slot.probe())
     .into_any_element();
     let host_view = host.clone();
+    // An HTML page reads as its page or as its markup, one press apart.
+    let mode = panel.html.is_some().then(|| {
+        let host = host.clone();
+        nova_kit::controls::Segmented::view("page-panel-mode", ["Page", "Source"], panel.source as usize)
+            .on_change(move |i, _, cx| {
+                host.update(cx, |v, cx| {
+                    if let Some(p) = v.page_panel.as_mut() {
+                        p.source = i == 1;
+                    }
+                    cx.notify();
+                })
+            })
+            .into_any_element()
+    });
+    let mut buttons: Vec<gpui::AnyElement> = mode.into_iter().collect();
+    if !panel.key.starts_with("file/") {
+        buttons.push(send);
+    }
     let host = host.clone();
     let head = super::side::head(
         "layout",
         panel.title.clone(),
         None,
-        if panel.key.starts_with("file/") { vec![] } else { vec![send] },
+        buttons,
         "page-panel-close",
         move |_, cx| host.update(cx, |v, cx| v.close_page_panel(cx)),
         window,
@@ -307,6 +330,11 @@ pub fn pane(
         chat: None,
     };
     let inner = match panel.html.clone() {
+        Some(html) if panel.source => div()
+            .debug_selector(|| "page-panel-source".into())
+            .size_full()
+            .child(crate::pages::surfaces::text_view(&format!("page-source:{}:{}", panel.thread_id, panel.key), &html, "page.html", 12., cx))
+            .into_any_element(),
         // The pane slides in on the page's ground; its web view opens once it is in place (`side::sliding`).
         Some(_) if super::side::sliding() => div().debug_selector(|| "page-panel-settling".into()).size_full().bg(cx.theme().bg).into_any_element(),
         Some(html) => web_body(&panel, &html, window, cx),
