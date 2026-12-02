@@ -1810,7 +1810,9 @@ pub fn channel(name: &str, window: &mut Window, cx: &mut App) -> Page {
         .real
         .as_ref()
         .is_some_and(|r| r.imported);
-    let right = members.map(|m| member_cluster(&view, &m, &t, !imported));
+    // A coding thread's panel toggle ends the row, after Details.
+    let side = side_toggle(&view, cx);
+    let right = members.map(|m| div().flex().items_center().child(member_cluster(&view, &m, &t, !imported)).children(side.map(|s| div().ml(u(4.)).child(s))).into_any_element());
     let title = view.read(cx).model.name.clone();
     if view.read(cx).model.real.is_some() {
         nova_shell::note_title(name, title.clone(), cx);
