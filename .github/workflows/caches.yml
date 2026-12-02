@@ -1,0 +1,33 @@
+# After each CI run of main: main keeps one cached target dir per family (scripts/ci-caches.mjs says why). ci.yml saves a
+# new entry per run, the repository's caches are capped at 10 GB, and past the cap GitHub evicts what was read longest
+# ago, which was once main's newest macOS target. This deletes main's older entries; it never touches a pull
+# request's. It runs from the default branch and checks out only its own script.
+name: caches
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  prune:
+    name: one target dir per family on main
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # delete main's older cache entries
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts/ci-caches.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: delete main's older entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node scripts/ci-caches.mjs prune
