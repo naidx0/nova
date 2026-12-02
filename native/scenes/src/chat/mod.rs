@@ -1585,6 +1585,7 @@ fn open_agent_model(
 
 /// The logo on a plain agent's header chip (T49: a Codex logo showed beside a Claude model): the picked model's
 /// provider, the agent's own only when the model names none, `None` when neither has a logo.
+#[cfg(test)]
 pub(crate) fn chip_icon(agent: &str, model: &str) -> Option<&'static str> {
     nova_kit::catalog::provider_of(model)
         .or_else(|| nova_kit::catalog::Provider::parse(agent))

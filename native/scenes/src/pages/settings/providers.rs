@@ -407,11 +407,6 @@ pub fn stored_ids(key: &str) -> std::collections::BTreeSet<String> {
     super::state::stored(key).map(|s| s.lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
 }
 
-/// Drops every provider's kept model list, so the detail reads the registry again (a models refresh just saved).
-pub fn forget_listed(cx: &mut App) {
-    prefs(cx).listed.clear();
-}
-
 fn prefs(cx: &mut App) -> &mut ModelPrefs {
     if !cx.has_global::<ModelPrefs>() {
         cx.set_global(ModelPrefs { starred: stored_ids(STARRED_KEY), hidden: stored_ids(HIDDEN_KEY), order: stored_order(), custom: custom_models(), off: stored_ids(OFF_KEY), ..Default::default() });
@@ -865,6 +860,7 @@ pub fn default_id(kind: &str) -> String {
 /// person's own setup, not a found CLI: it shows as a connected instance, as T3 Code shows the CLI's own sign-in, under
 /// [`default_id`], with the email and plan its check read. `signed_in` is (kind, identity, plan) for each CLI whose last
 /// check found it signed in.
+#[cfg(test)]
 pub fn with_default_sign_ins(mut list: Vec<Prov>, signed_in: &[(String, Option<String>, Option<String>)]) -> Vec<Prov> {
     for p in list.iter_mut().filter(|p| p.cli && p.accounts.is_empty() && p.custom.is_none()) {
         let Some((_, who, plan)) = signed_in.iter().find(|(k, _, _)| *k == p.kind) else { continue };
@@ -881,21 +877,6 @@ pub fn with_default_sign_ins(mut list: Vec<Prov>, signed_in: &[(String, Option<S
         });
     }
     list
-}
-
-/// Each signed-in CLI's (kind, identity, plan), from the last check.
-fn signed_in_clis(cx: &mut App) -> Vec<(String, Option<String>, Option<String>)> {
-    let Some(e) = clis::clis(cx) else { return Vec::new() };
-    let c = e.read(cx);
-    c.list
-        .iter()
-        .filter(|cli| cli.installed() && cli.sign_in == clis::SignIn::SignedIn)
-        .map(|cli| {
-            let plan = c.auths.iter().find(|(k, _)| *k == cli.kind).map(|(_, a)| a.strip_suffix(" plan").unwrap_or(a).to_string());
-            let who = cli.account.clone().filter(|w| plan.as_deref() != Some(w.as_str()) && w != "API key");
-            (cli.kind.clone(), who, plan)
-        })
-        .collect()
 }
 
 /// Marks the providers that are custom ones with their name, base URL and state word.
@@ -1601,6 +1582,7 @@ pub(crate) fn typed_key(kind: &str, cx: &App) -> Option<String> {
 
 /// The open form's field for `kind` (the first run draws it; tests: that it is secure, and that it goes when the form
 /// closes).
+#[cfg(test)]
 pub(crate) fn key_field(kind: &str, cx: &App) -> Option<Entity<TextField>> {
     key_form(cx).filter(|(k, _)| k == kind).map(|(_, f)| f)
 }
@@ -3337,21 +3319,11 @@ fn added(p: &Prov) -> bool {
     !p.accounts.is_empty() || p.custom.is_some()
 }
 
-/// The CLIs found on this computer that the person has not added: offered with an Add, never switched on for them.
-pub fn available(list: &[Prov]) -> Vec<String> {
-    list.iter().filter(|p| p.cli && !added(p)).map(|p| p.kind.clone()).collect()
-}
-
-/// Adds a CLI found on this computer through its own Connect: its status command is asked again, and a CLI already
-/// signed in (Claude Code's keychain included) becomes an account on its own home; a signed-out one logs in.
-fn add_detected(kind: &str, window: &mut Window, cx: &mut App) {
-    sign_in_cli(kind, window, cx);
-}
-
 /// An ACP agent's `initialize` handshake, as a found row reads it: a CLI that is not an ACP agent has none.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(test)]
 pub enum Acp {
-    NotAcp,
+    Plain,
     Pending,
     Ready,
     Failed(String),
@@ -3360,11 +3332,12 @@ pub enum Acp {
 /// What a found CLI's row says (T3 Code's provider snapshot): an ACP agent that has not answered its handshake, or
 /// failed it; signed out with the command that fixes it; else how it is signed in (plan, API key, Bedrock) when its
 /// check could tell. And whether that needs the person.
+#[cfg(test)]
 pub fn available_words(cli: Option<&clis::Cli>, auth: Option<&str>, acp: &Acp) -> (String, bool) {
     match acp {
         Acp::Pending => return ("Checking it answers over ACP\u{2026}".into(), false),
         Acp::Failed(why) => return (format!("Did not answer ACP initialize: {why}"), true),
-        Acp::NotAcp | Acp::Ready => {}
+        Acp::Plain | Acp::Ready => {}
     }
     match cli {
         Some(c) if c.sign_in == clis::SignIn::SignedOut => match c.fix() {
@@ -3376,45 +3349,6 @@ pub fn available_words(cli: Option<&clis::Cli>, auth: Option<&str>, acp: &Acp) -
             None => ("Found here".into(), false),
         },
     }
-}
-
-/// How CLI `kind` is signed in, from the last check.
-fn auth_for(kind: &str, cx: &mut App) -> Option<String> {
-    clis::clis(cx).and_then(|e| e.read(cx).auths.iter().find(|(k, _)| k == kind).map(|(_, a)| a.clone()))
-}
-
-/// A found CLI's row under "Available to add": its logo, name, version and sign-in, and Add (Sign in when signed out).
-fn available_item(kind: &str, last: bool, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
-    let (cli, _) = cli_of(kind, cx);
-    let version = cli.as_ref().and_then(|c| c.version.clone()).map(|v| SharedString::from(format!("v{v}")));
-    let acp = match (seq_providers::acp_args(kind).is_some(), super::acp_auth::handshake(kind, cx)) {
-        (false, _) => Acp::NotAcp,
-        // The sample has no back end to run the handshake, so it shows the agent as answered.
-        (true, None) if nova_data::api(cx).is_none() => Acp::Ready,
-        (true, None) => Acp::Pending,
-        (true, Some(Ok(_))) => Acp::Ready,
-        (true, Some(Err(e))) => Acp::Failed(e),
-    };
-    let (status, warn) = available_words(cli.as_ref(), auth_for(kind, cx).as_deref(), &acp);
-    let k = kind.to_string();
-    // Not ready until an ACP agent answered: no Add while it is checked or after it failed.
-    let ready = matches!(acp, Acp::NotAcp | Acp::Ready);
-    let word = if !ready { "Add" } else if warn { "Sign in" } else { "Add" };
-    let add = Button::new(ElementId::Name(format!("available-{kind}-add").into()), ButtonKind::Secondary).label(word).on_click(move |_, w, cx| add_detected(&k, w, cx));
-    let add = if ready { add } else { add.disabled() };
-    let sel = format!("available-{kind}-add:{word}:{status}");
-    let right = div().debug_selector(move || sel).child(add).into_any_element();
-    let it = super::master_detail::Item {
-        id: format!("available-{kind}"),
-        lead: brand(harness(kind), nova_kit::controls::LEAD_ICON, cx),
-        name: provider_name(kind).into(),
-        version,
-        status: Some(status.into()),
-        warn,
-        right: Some(right),
-        selected: false,
-    };
-    super::master_detail::item(it, |_, _| {}, last, window, cx)
 }
 
 /// The CLI behind provider `kind` as the last check saw it (the scenes: the sample's agents) and its latest release.
@@ -4533,11 +4467,11 @@ mod tests {
     #[test]
     fn a_found_cli_says_signed_out_with_its_fix_or_how_it_is_signed_in() {
         let out = found("claude", clis::SignIn::SignedOut);
-        assert_eq!(available_words(Some(&out), None, &Acp::NotAcp), ("Signed out | run `claude auth login`".to_string(), true));
-        assert_eq!(available_words(Some(&found("codex", clis::SignIn::SignedOut)), None, &Acp::NotAcp).0, "Signed out | run `codex login`");
+        assert_eq!(available_words(Some(&out), None, &Acp::Plain), ("Signed out | run `claude auth login`".to_string(), true));
+        assert_eq!(available_words(Some(&found("codex", clis::SignIn::SignedOut)), None, &Acp::Plain).0, "Signed out | run `codex login`");
         let inn = found("claude", clis::SignIn::SignedIn);
-        assert_eq!(available_words(Some(&inn), Some("Max 20x plan"), &Acp::NotAcp), ("Found here | Max 20x plan".to_string(), false));
-        assert_eq!(available_words(Some(&found("grok", clis::SignIn::Unknown)), None, &Acp::NotAcp), ("Found here".to_string(), false));
+        assert_eq!(available_words(Some(&inn), Some("Max 20x plan"), &Acp::Plain), ("Found here | Max 20x plan".to_string(), false));
+        assert_eq!(available_words(Some(&found("grok", clis::SignIn::Unknown)), None, &Acp::Plain), ("Found here".to_string(), false));
         // An ACP agent is ready only once it answered `initialize`: found is not enough.
         let devin = found("devin", clis::SignIn::Unknown);
         assert_eq!(available_words(Some(&devin), None, &Acp::Pending), ("Checking it answers over ACP\u{2026}".to_string(), false));

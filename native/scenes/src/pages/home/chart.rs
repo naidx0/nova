@@ -129,6 +129,7 @@ pub fn nice_max(v: f64) -> f64 {
 
 /// The points that carry a word on the x axis: every one up to [`X_LABELS_MAX`], else an even step back from today, so
 /// today is always named.
+#[cfg(test)]
 pub fn labelled(n: usize) -> Vec<usize> {
     labelled_in(n, None, 0.)
 }

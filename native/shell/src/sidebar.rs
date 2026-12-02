@@ -165,8 +165,6 @@ pub const SUBLINE: Role = Role::CAPTION;
 /// The mention pill: 16 tall, at least as wide, the ink colour (text 1) with the page colour on it: Slack's red count
 /// in the xAI palette, never the accent blue.
 pub const PILL_H: f32 = 18.0;
-/// A waiting or failed row's state icon: it sits in the same 18 wide slot the dot and the count pill share.
-const STATE_ICON: f32 = 14.0;
 
 /// The right column every row's trailing mark sits in (the green dot, the "1" pill and the plain count did not
 /// line up): one 18-wide slot per mark, the mark centred in it, so dots, pills and counts share a centre line.

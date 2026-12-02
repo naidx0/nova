@@ -265,12 +265,6 @@ pub fn status_line(l: Line, hover: &gpui::Entity<nova_kit::motion::Tween>, windo
     }
 }
 
-/// The words of a line that shares its row with the Review pill: they give way with an ellipsis
-/// where the card is narrow, never a hard cut under the pill.
-fn waits_words(words: &'static str, ink: gpui::Hsla) -> Div {
-    label(words, Role::META, ink).flex_shrink(1.).min_w_0().whitespace_nowrap().text_ellipsis().debug_selector(|| "ticket-state-words".into())
-}
-
 /// Whether a card's status line shimmers: only work in progress.
 pub fn shimmers(l: Line) -> bool {
     matches!(l, Line::Running)

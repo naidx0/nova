@@ -202,37 +202,6 @@ impl Pacer {
     }
 }
 
-/// The bytes of `text` a live reply's pacer has let out `elapsed` after it began, so a line that is already whole (the
-/// first run's) streams at the pace a reply does.
-pub(crate) fn paced(text: &str, elapsed: Duration) -> usize {
-    let mut p = Pacer::default();
-    p.push(Msg::Ev(serde_json::json!({ "type": "text", "delta": text })));
-    let mut shown = 0;
-    for _ in 0..elapsed.as_millis() / PACE_TICK.as_millis() {
-        if p.is_empty() {
-            break;
-        }
-        for m in p.tick() {
-            if let Msg::Ev(v) = m {
-                shown += v["delta"].as_str().map_or(0, str::len);
-            }
-        }
-    }
-    shown
-}
-
-/// How long [`paced`] takes to let all of `text` out.
-pub(crate) fn paced_for(text: &str) -> Duration {
-    let mut p = Pacer::default();
-    p.push(Msg::Ev(serde_json::json!({ "type": "text", "delta": text })));
-    let mut ticks = 0;
-    while !p.is_empty() {
-        p.tick();
-        ticks += 1;
-    }
-    PACE_TICK * ticks
-}
-
 /// Merges consecutive `{"type":"text","delta":...}` events in a drained stream batch into one delta string.
 fn coalesce_stream_batch(batch: Vec<Msg>) -> Vec<Msg> {
     if batch.len() <= 1 {

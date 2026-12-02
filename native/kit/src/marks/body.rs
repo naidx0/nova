@@ -586,6 +586,7 @@ const CUT_LEAN: f32 = -((-0.29552) - 0.95534 * 0.19867) * FRAC_1_SQRT_2 / ((0.95
 pub const CLIPBOARD_ON_LIGHT: u32 = 0xa3824a;
 
 /// Whether `id` is a body of the Good Company cast ([`CAST`]): these draw in their own colour.
+#[cfg(test)]
 pub(crate) fn is_brand(id: &str) -> bool {
     CAST.iter().any(|(k, _)| *k == id)
 }

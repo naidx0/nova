@@ -65,7 +65,6 @@ pub fn session_line(status: Option<SessionStatus>) -> (&'static str, &'static st
 pub fn row_words(status: Option<SessionStatus>, _step: Option<SharedString>) -> SharedString {
     session_line(status).0.into()
 }
-const RUN_DOT: f32 = 6.0;
 
 /// One loop the Pilot runs: what its row reads, and the stored automation its toggle writes (`None` in samples).
 #[derive(Clone, Debug, PartialEq)]

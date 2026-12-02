@@ -346,6 +346,7 @@ fn remove_managed_install(kind: String, cx: &mut App) {
 pub const GET_IT: &str = "Get it";
 
 /// The Coding apps list: Cursor's own agent only where it is installed, as Cursor Agent (Grok Build is the `grok` entry).
+#[cfg(test)]
 pub(crate) fn coding_apps(list: Vec<Cli>) -> Vec<Cli> {
     list.iter().filter_map(coding_app).collect()
 }

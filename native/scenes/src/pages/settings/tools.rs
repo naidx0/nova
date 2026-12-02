@@ -132,18 +132,6 @@ fn tool_write(f: impl FnOnce(&nova_data::Api) -> Result<(), String>, window: &mu
     }
 }
 
-/// A tool card's top: logo, name and state, then the card's own action.
-fn tool_head(logo: impl IntoElement, name: SharedString, sub: SharedString, cx: &mut App) -> Div {
-    let t = cx.theme().clone();
-    div()
-        .h(u(60.))
-        .px(u(14.))
-        .flex()
-        .items_center()
-        .child(logo)
-        .child(nova_kit::controls::card::title_detail(label(name, Role::NAME, t.text1), Some(meta(sub, cx))).ml(u(10.)).flex_1().min_w(gpui::px(0.)))
-}
-
 /// The core's built-in tool switches on the person's data (`tool_switches_get`: "browser and computer
 /// tools", off by default); `None` on the sample, where Built in is local UI settings, and on a back end
 /// that does not serve them; there the Built-in chip and card stay out (the Nov 7 dead-end rule).
@@ -434,6 +422,7 @@ fn catalogue(cx: &mut App) -> Vec<CatalogRow> {
 
 /// What a connector runs and how it signs in: "api.githubcopilot.com/mcp | Token" (the app's " | " separator;
 /// rule 6 bans the middle dot).
+#[cfg(test)]
 pub fn connector_line(k: &Known) -> String {
     let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
     let auth = match k.auth {

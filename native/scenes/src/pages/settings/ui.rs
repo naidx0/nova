@@ -248,46 +248,6 @@ pub fn subtitle(e: impl IntoElement) -> Div {
 pub const SECTION_HEAD_H: f32 = 20.0;
 pub const SECTION_HEAD_H_CONTROLS: f32 = 32.0;
 
-/// A settings section: its 15/600 head (glyph, title, right slot) outside the card, [`SECTION_HEAD_GAP`] above it
-/// (grok-ref 7a). It returns the section's Div, so children (the rows) follow the head and land on the card, which is
-/// drawn under them from the head's foot down; a debug selector or handler on it names the whole section.
-pub fn section(title: impl Into<SharedString>, glyph: Option<&'static str>, right: Option<AnyElement>, cx: &App) -> Div {
-    let t = cx.theme();
-    // reason-ref/09-settings: a section label carries no glyph; the argument stays for callers and draws nothing.
-    let _ = glyph;
-    let title: SharedString = title.into();
-    let (head_sel, card_sel) = (format!("section-head-{title}"), format!("section-card-{title}"));
-    let head_h = if right.is_some() { SECTION_HEAD_H_CONTROLS } else { SECTION_HEAD_H };
-    let head = div()
-        .debug_selector(move || head_sel)
-        .flex_none()
-        .h(u(head_h))
-        .mb(u(SECTION_HEAD_GAP))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(u(12.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .min_w_0()
-                .child(label(title, SECTION_TITLE, t.text3).debug_selector(|| "card-head-title".into())),
-        )
-        .children(right);
-    let surface = card(cx)
-        .debug_selector(move || card_sel)
-        .absolute()
-        .top(u(head_h + SECTION_HEAD_GAP))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .border_color(section_border(t));
-    // The surface is a kit card, which marks itself for the rows' washes.
-    div().relative().flex().flex_col().child(surface).child(head)
-}
-
 /// A list that grows (a workspace's projects, its connected tools) is more like a table
 /// view, without super soft borders, and its add can be just text with a plus. The rows
 /// sit flush on the page under the section's quiet head, a hairline above the first and under each, no card around
@@ -840,11 +800,6 @@ impl RenderOnce for Row {
 /// A plain settings row: label left, control right (COMPONENTS F).
 pub fn line(id: impl Into<ElementId>, title: impl Into<SharedString>, control: impl IntoElement, last: bool) -> Row {
     row(id, title).right(control).last(last)
-}
-
-/// A settings row on an [`open_section`]: [`line`] laid flush on the page with a hairline under it.
-pub fn open_line(id: impl Into<ElementId>, title: impl Into<SharedString>, control: impl IntoElement) -> Row {
-    row(id, title).right(control).flush()
 }
 
 /// The source a workspace's setting comes from, only when it is not Main: "Overrides Main" as quiet

@@ -676,6 +676,7 @@ fn failed(line: String, retry: Option<Box<dyn Fn(&mut Window, &mut App)>>, cx: &
 }
 
 /// The page's title and its text without markup (scripts and styles left out), for the stub drawn without a webview.
+#[cfg(any(test, not(feature = "webview")))]
 pub fn stub_text(page: &Page) -> (String, String) {
     let (title, html) = match page {
         Page::Html(t, h) => (t.to_string(), h.as_str()),

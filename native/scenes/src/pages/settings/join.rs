@@ -2,9 +2,8 @@
 //! link's code admits through `workspace_join`; an invitation made for one person is accepted through the relay when
 //! one is set, else on this computer. A refusal is said in a sentence and the sheet stays open.
 
-use gpui::{App, Entity, Global, Window};
+use gpui::{App, Window};
 use nova_data::sequence_core::workspaces::member_key;
-use nova_kit::controls::TextField;
 use nova_kit::overlays::{self, Toast};
 
 use super::real::ME;
@@ -15,11 +14,14 @@ pub const HINT: &str = "The code or link they sent you";
 pub const ACTION: &str = "Join";
 pub const SHEET: &str = "ws-join-sheet";
 
-/// The open sheet's field, for the page's tests.
-struct Field(Entity<TextField>);
-impl Global for Field {}
+/// The open sheet's field, kept for the page's tests.
+#[cfg(test)]
+struct Field(gpui::Entity<nova_kit::controls::TextField>);
+#[cfg(test)]
+impl gpui::Global for Field {}
 
-pub fn field(cx: &App) -> Option<Entity<TextField>> {
+#[cfg(test)]
+pub fn field(cx: &App) -> Option<gpui::Entity<nova_kit::controls::TextField>> {
     cx.try_global::<Field>().map(|f| f.0.clone())
 }
 
@@ -97,7 +99,10 @@ pub fn open_sheet(window: &mut Window, cx: &mut App) {
         window,
         cx,
     );
+    #[cfg(test)]
     cx.set_global(Field(f));
+    #[cfg(not(test))]
+    drop(f);
 }
 
 #[cfg(test)]

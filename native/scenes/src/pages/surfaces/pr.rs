@@ -80,6 +80,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    #[cfg(test)]
     pub const ALL: [Verdict; 9] = [Verdict::Ready, Verdict::Merged, Verdict::Closed, Verdict::Conflicts, Verdict::Failing, Verdict::ChangesRequested, Verdict::Draft, Verdict::Running, Verdict::NeedsReview];
 
     /// `state` is open, draft, merged or closed; `mergeable` and `review` are GitHub's own words; `checks` is

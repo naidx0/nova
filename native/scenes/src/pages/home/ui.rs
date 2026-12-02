@@ -60,6 +60,7 @@ pub fn lead(el: AnyElement) -> Div {
 
 /// Stat values (401 "3", "$9.40"; 402 "$184"): the stat role keeps 22/500 now that the page title is 17/525 (cap 16
 /// on the PNGs).
+#[cfg(test)]
 pub const VALUE: Role = Role::STAT;
 /// Row text in Home and Factory cards and tables: body (TOKENS 2 "13 vs 13.5" settled at 14 in #533).
 pub const ROW: Role = Role::BODY;
@@ -151,11 +152,6 @@ pub fn row(h: f32, last: bool, t: &Theme) -> Div {
 /// Something placed at `x` from a row's left edge, vertically centred in the row.
 pub fn at_x(x: f32) -> Div {
     div().absolute().left(u(x)).top_0().h_full().flex().items_center()
-}
-
-/// Something centred on `cy` (a line of text or an icon), placed at `x` inside a relative box.
-pub fn line(x: f32, cy: f32, h: f32) -> Div {
-    div().absolute().left(u(x)).top(u(cy - h / 2.)).h(u(h)).flex().items_center()
 }
 
 /// A pasted body as one row title: its first line with words in it, markdown marks (headings, bullets, quotes,

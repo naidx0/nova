@@ -17,6 +17,7 @@ use super::ui::{app_setting, app_switch, column, gap, keys, line, meta, open_sec
 use crate::pages::home::platform::{caps, this_device_lower};
 
 /// The Replies card's icon: the kit's reply glyph (corner-up-left), not the chat bubble (T17).
+#[cfg(test)]
 pub const REPLIES_ICON: &str = "reply";
 
 /// 1037 (a link to Pointcast and how the microphone is set up, nothing more): the Voice row's second

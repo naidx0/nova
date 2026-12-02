@@ -111,6 +111,7 @@ impl ThreadView {
     }
 
     /// The place on the line under the chat box, as a control.
+    #[cfg(test)]
     pub(super) fn place(&self, cx: &mut Context<Self>) -> crate::pages::surfaces::origin::Place {
         self.place_for(cx.entity().downgrade())
     }
