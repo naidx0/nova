@@ -3462,6 +3462,7 @@ impl Live {
             sequence_core::connectors::for_run(&all, agent, teammate.as_deref(), depth)
                 .into_iter()
                 .filter(|c| tools_enabled.get(&c.id).and_then(Value::as_bool) != Some(false))
+                .filter(|c| !crate::connectors::through_agent_row(c))
                 .map(|c| sequence_core::connectors::launch(c, &seqd, &socket, Some(run_id)))
                 .map(|mut l| {
                     if !sequence_core::toolsearch::searches_itself(agent) {
@@ -9008,6 +9009,44 @@ mod tests {
         };
         assert!(here(dm), "a DM run's steps show in the DM");
         assert!(!here(member), "a member run acts in its channel");
+    }
+
+    /// Gmail and Drive reach Pilots through the agent's own connectors. A row an older build installed for one of them
+    /// runs a server that exits at once (it wants credential files Nova never writes), so no run starts it; any other
+    /// row still starts, one that only shares the name too.
+    #[tokio::test]
+    async fn a_run_starts_no_server_for_a_service_that_comes_through_the_agent() {
+        let dir = scratch("through-agent-no-launch");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let row = |id: &str, catalog: Option<&str>| {
+            let mut v = json!({"id": format!("c-{id}"), "name": id, "server": format!("seqc_{id}"),
+                "kind": "stdio", "command": "npx", "args": ["-y", id], "providers": {"claude": true},
+                "created_at": 0});
+            if let Some(k) = catalog {
+                v["catalog"] = json!(k);
+            }
+            serde_json::from_value::<sequence_core::connectors::Connector>(v).unwrap()
+        };
+        let thread = {
+            let s = live.store.lock().unwrap();
+            for c in [
+                row("gmail", Some("gmail")),
+                row("drive", Some("drive")),
+                row("notion", Some("notion")),
+                row("mymail", None),
+            ] {
+                s.put_connector(&c).unwrap();
+            }
+            s.create_thread("t", "claude", None).unwrap()
+        };
+        let (got, _) = live.connector_launches("claude", thread, "run-t", 0, None);
+        let names: Vec<&str> = got
+            .iter()
+            .map(|l| l.name.as_str())
+            .filter(|n| n.starts_with("seqc_"))
+            .collect();
+        assert_eq!(names, ["seqc_mymail", "seqc_notion"]);
     }
 
     /// `tools_enabled` in `app_settings` filters connectors for a run and syncs built-in `browser`/`computer` switches

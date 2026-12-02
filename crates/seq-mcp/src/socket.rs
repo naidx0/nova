@@ -814,8 +814,8 @@ mod lifecycle_tests {
         }
     }
 
-    /// Walk r6 RT: a handoff's folder reached the app only from an in-process harness; through `seqd mcp` (this
-    /// client) it was dropped, so a Pilot's coding thread worked in the channel's folder instead of the one it named.
+    /// A handoff's folder must reach the app through `seqd mcp` (this client) as it does from an in-process harness;
+    /// dropped, it meant a Pilot's coding thread worked in the channel's folder instead of the one it named.
     /// Every field the agent sends arrives whole.
     #[tokio::test]
     async fn a_delegate_through_the_socket_arrives_with_every_field_it_was_sent() {

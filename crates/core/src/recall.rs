@@ -1463,7 +1463,7 @@ fn the_flat_notes_import_once_into_their_layers() {
         Some(chat),
         0,
     );
-    put("personal", "pref", "Max wants short answers", "", None, 1);
+    put("personal", "pref", "Ana wants short answers", "", None, 1);
     put(
         "agent",
         "chat-note",
@@ -1533,7 +1533,7 @@ fn the_flat_notes_import_once_into_their_layers() {
             "ship on Friday only",
             "two people approve",
             "decided in this chat",
-            "Max wants short answers"
+            "Ana wants short answers"
         ],
         "{texts:?}"
     );

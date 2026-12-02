@@ -28,7 +28,7 @@ fn a_folder_has_one_scope_whatever_its_spelling() {
 fn a_global_fact_crosses_workspaces_and_a_project_fact_stays_in_its_own() {
     let s = Store::memory_db().unwrap();
     let chat_a = s.create_thread("A", "claude", None).unwrap();
-    s.mate_remember("juniper", GLOBAL, "Max wants short answers", Some(chat_a))
+    s.mate_remember("juniper", GLOBAL, "Ana wants short answers", Some(chat_a))
         .unwrap();
     s.mate_remember(
         "juniper",
@@ -45,7 +45,7 @@ fn a_global_fact_crosses_workspaces_and_a_project_fact_stays_in_its_own() {
             .collect()
     };
     let in_b = texts(Some(&scope(B)));
-    assert_eq!(in_b, ["Max wants short answers"]);
+    assert_eq!(in_b, ["Ana wants short answers"]);
     // Another spelling of the same folder reaches it; a folder differing only by case is it on Windows
     // and another folder elsewhere.
     let in_a = texts(Some(&scope("c:\\src\\app\\")));
@@ -54,7 +54,7 @@ fn a_global_fact_crosses_workspaces_and_a_project_fact_stays_in_its_own() {
         "{in_a:?}"
     );
     assert!(
-        in_a.contains(&"Max wants short answers".to_string()),
+        in_a.contains(&"Ana wants short answers".to_string()),
         "{in_a:?}"
     );
     let in_a_case = texts(Some(&scope("C:\\SRC\\APP")));
@@ -64,10 +64,10 @@ fn a_global_fact_crosses_workspaces_and_a_project_fact_stays_in_its_own() {
             "{in_a_case:?}"
         );
     } else {
-        assert_eq!(in_a_case, ["Max wants short answers"]);
+        assert_eq!(in_a_case, ["Ana wants short answers"]);
     }
     // No folder: global only.
-    assert_eq!(texts(None), ["Max wants short answers"]);
+    assert_eq!(texts(None), ["Ana wants short answers"]);
     let kept = s.mate_memories("juniper", None).unwrap();
     assert!(kept.iter().all(|m| m.source_chat == Some(chat_a)));
 }
@@ -595,7 +595,7 @@ fn the_legacy_rows_import_once_with_their_uses_and_age() {
             )
             .unwrap();
     };
-    put("juniper", GLOBAL, "Max wants short answers", 7, 200);
+    put("juniper", GLOBAL, "Ana wants short answers", 7, 200);
     put("juniper", &scope(A), "Releases are tagged vN.N", 3, 150);
     put("juniper", "bogus", "never lands", 0, 100);
     put("", GLOBAL, "nobody's fact", 0, 100);

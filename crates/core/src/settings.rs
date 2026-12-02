@@ -845,7 +845,7 @@ mod tests {
             s.workspace_settings_reset("ghost").unwrap_err().code,
             "not_found"
         );
-        let lab = ws(&s, "Max Lab");
+        let lab = ws(&s, "Ana Lab");
         s.app_settings_set(None, &json!({ "theme": "dark" }))
             .unwrap();
         s.app_settings_set(Some(&lab), &json!({ "theme": "light" }))

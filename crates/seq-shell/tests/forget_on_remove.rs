@@ -5,6 +5,9 @@
 //! The call is a write: a send asks whatever rule is saved (`send_asks`), so only a write shows a rule that outlived
 //! its row. Fixtures only: an in-memory store, and a throwaway debug profile for the secrets a remove deletes; no
 //! keychain item is read or written and no server starts.
+//!
+//! The tool both tests connect is Linear. They used Gmail and Drive until Connect stopped installing a server for a
+//! service that comes through the person's agent; what they check, the rule forgotten on remove, is the same.
 use seq_shell::Api;
 use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
 use sequence_core::connectors::{approval_input, stamp_scope, APPROVAL_TOOL};
@@ -74,17 +77,17 @@ async fn a_connector_removed_and_added_again_asks_its_first_write() {
     let profile = tempfile::tempdir().unwrap();
     std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile.path());
     let (api, mut q) = api();
-    let id = api.tools_connect("gmail".into(), None).unwrap().id;
+    let id = api.tools_connect("linear".into(), None).unwrap().id;
     always_allow(&api, &id);
     assert!(
-        !asks(&api, &mut q, &id, "modify_email").await,
+        !asks(&api, &mut q, &id, "create_issue").await,
         "control: the saved write rule answers"
     );
     assert!(api.connector_remove(id.clone()).unwrap());
-    let again = api.tools_connect("gmail".into(), None).unwrap().id;
+    let again = api.tools_connect("linear".into(), None).unwrap().id;
     assert_eq!(again, id, "added again under the same id");
     assert!(
-        asks(&api, &mut q, &id, "modify_email").await,
+        asks(&api, &mut q, &id, "create_issue").await,
         "the removed connector's rule answered the new one's first write"
     );
 }
@@ -95,17 +98,17 @@ async fn a_tool_removed_and_added_again_asks_its_first_write() {
     let profile = tempfile::tempdir().unwrap();
     std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile.path());
     let (api, mut q) = api();
-    let id = api.tools_connect("drive".into(), None).unwrap().id;
+    let id = api.tools_connect("linear".into(), None).unwrap().id;
     always_allow(&api, &id);
     assert!(
-        !asks(&api, &mut q, &id, "update_file").await,
+        !asks(&api, &mut q, &id, "create_issue").await,
         "control: the saved write rule answers"
     );
-    assert!(api.tools_remove("drive".into()).unwrap());
-    let again = api.tools_connect("drive".into(), None).unwrap().id;
+    assert!(api.tools_remove("linear".into()).unwrap());
+    let again = api.tools_connect("linear".into(), None).unwrap().id;
     assert_eq!(again, id, "added again under the same id");
     assert!(
-        asks(&api, &mut q, &id, "update_file").await,
+        asks(&api, &mut q, &id, "create_issue").await,
         "the removed tool's rule answered the new one's first write"
     );
 }

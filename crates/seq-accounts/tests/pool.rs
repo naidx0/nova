@@ -85,17 +85,17 @@ fn two_accounts_with_the_same_name_or_email_stay_two() {
     assert_ne!(a.home, b.home);
     for h in [&a.home, &b.home] {
         std::fs::write(h.join(".signed-in"), "").unwrap();
-        std::fs::write(h.join(".fake-status.json"), r#"{"email":"max@example.com","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"}"#).unwrap();
+        std::fs::write(h.join(".fake-status.json"), r#"{"email":"ana@example.com","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"}"#).unwrap();
     }
     for id in [&a.id, &b.id] {
         let st = s.status(id, Some(&fake("fake-claude"))).unwrap();
-        assert_eq!(st.identity.as_deref(), Some("max@example.com"));
+        assert_eq!(st.identity.as_deref(), Some("ana@example.com"));
     }
     let list = s.list().unwrap();
     assert_eq!(list.len(), 2);
     assert!(list
         .iter()
-        .all(|x| x.identity.as_deref() == Some("max@example.com")));
+        .all(|x| x.identity.as_deref() == Some("ana@example.com")));
     // The person can tell them apart: same sign-in, reported once per pair.
     assert_eq!(same_sign_in(&list), vec![(a.id.clone(), b.id.clone())]);
 }

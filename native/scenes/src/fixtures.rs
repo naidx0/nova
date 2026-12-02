@@ -22,7 +22,7 @@ thread_local! {
     static COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A scene's rows per section (Settings > General, which a scene never reads).
     static ROWS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-    /// Walk r6 live states (102d, 102f, 102g, 102l): the state Lead's row shows.
+    /// Live states (102d, 102f, 102g, 102l): the state Lead's row shows.
     static LEAD_LIVE: std::cell::Cell<Option<MarkState>> = const { std::cell::Cell::new(None) };
 }
 
@@ -272,7 +272,7 @@ pub fn sample_sidebar() -> SidebarModel {
                     presence: Some(nova_shell::Presence::Away),
                     latest: None,
                 },
-                // Walk-r2 lane L, owner's third walk (Nov 28: "I haven't seen any people DMs ... and group chats"): a
+                // People DMs and group chats must show: a
                 // second person and a group chat, so People reads as a section of its own.
                 Dm {
                     key: "Alex Kim".into(),

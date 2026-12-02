@@ -95,7 +95,7 @@ fn the_pixel_squint_has_controls() {
     assert!(e > MAX_IOU, "another eye shape alone scores {e}: it would pass a pair");
 }
 
-/// #573 (owner review of PR 572): at 24 px every state is its own silhouette, on every look.
+/// #573: at 24 px every state is its own silhouette, on every look.
 #[test]
 fn every_state_is_its_own_silhouette_at_24_px() {
     use super::spec::LOOKS;

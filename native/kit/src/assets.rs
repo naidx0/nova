@@ -20,7 +20,7 @@ impl AssetSource for Assets {
 
 pub struct Assets;
 
-/// Walk r2 F9 (owner, Nov 27: 12 px and 16 px icons drew different weights). A line master drawn at 12 with no hand
+/// 12 px and 16 px icons must draw one weight. A line master drawn at 12 with no hand
 /// `.12` cut rendered a 0.75 px line (1.25 on a 20 grid, shrunk), where the 16 renders 1 px. `icons/<name>.12.svg`
 /// with no file of its own is served as its master with the stroke that renders 1 px at 12; a hand cut still wins.
 pub(crate) fn twelve(path: &str) -> Option<Vec<u8>> {

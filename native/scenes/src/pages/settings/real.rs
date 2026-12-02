@@ -227,7 +227,7 @@ pub async fn import_sessions(api: Arc<Api>, home: std::path::PathBuf, progress: 
         // redacted with the store free, so the window's own store calls never wait for a whole import.
         let put = move |s: &core::history_import::Session| {
             let put = api.store.lock().unwrap().import_session(core::setup_import::apply::source_id(agent), s);
-            // Owner, walk Nov 29 16:22, shot 28: how far it is, said every few sessions and at the last.
+            // How far it is, said every few sessions and at the last.
             let k = read.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if k % 5 == 0 || k == n {
                 tell(session_step(label, k, n));
@@ -400,15 +400,9 @@ pub fn members(api: &Api, workspace: Option<&str>) -> Vec<(SharedString, SharedS
         .collect()
 }
 
-/// The agents a tool is attached to when the person attaches it: every agent Sequence gives tools to.
-pub const TOOL_AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
-
-/// Attaches a tool to every agent, or detaches it.
+/// Attaches a tool to every agent, or detaches it from every agent it is on for (`connector_set` with `agents`).
 pub fn attach(api: &Api, id: &str, on: bool) -> Result<(), String> {
-    for a in TOOL_AGENTS {
-        api.connector_set(id.to_string(), a.to_string(), Some(on))?;
-    }
-    Ok(())
+    api.connector_set(id.to_string(), "agents".into(), Some(on)).map(drop)
 }
 
 /// Lets one pilot use a tool, or not.
@@ -532,7 +526,7 @@ pub fn home(key: &str) -> Option<Home> {
     })
 }
 
-/// The person's defaults: Full access is full autonomy (B15, named Full access on the Nov 25 walk). A Pilot's own
+/// The person's defaults: Full access is full autonomy (B15, named Full access). A Pilot's own
 /// permission has the four words of `data::PILOT_PERMISSIONS`.
 const PERMISSION_IDS: [&str; 3] = ["full_autonomy", "ask_first", "read_only"];
 const INTERNET: [(&str, &str); 3] = [("approved", "Approved sites only"), ("all", "Any site"), ("none", "Off")];
@@ -948,7 +942,7 @@ fn lists_of_pilots(api: &Api, models: &[Model]) -> PilotLists {
 }
 
 fn lists_of_pilots_from(api: &Api, models: &[Model], team: &[core::teammates::Teammate], status: &[core::pilots::PilotStatus]) -> PilotLists {
-    // Walk r2 finding 6: the first run's setup guide is seeded on Claude only because a Pilot needs an agent; it is not
+    // The first run's setup guide is seeded on Claude only because a Pilot needs an agent; it is not
     // the person's Pilot, so the list does not show it as one.
     let guide = crate::pages::foundations::first_run::guide(api);
     let pilots = team
@@ -1535,13 +1529,13 @@ pub struct UsageView {
     pub breakdown: Breakdown,
 }
 
-/// R10j (review 10, Nov 20 2026: "usage like T3 Code ... tokens ... sort by dates and times"): the ranges Usage's
+/// R10j (usage like T3 Code's: tokens, sorted by dates and times): the ranges Usage's
 /// breakdown offers, in days, and what it groups by.
 pub const RANGES: [(u32, &str); 3] = [(7, "7 days"), (30, "30 days"), (90, "90 days")];
 pub const DIMS: [&str; 3] = ["Model", "Agent", "Project"];
 
 /// One row of the breakdown: a model, an agent or a project, its tokens over the range, and when it was last used (ms).
-/// No cost (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users").
+/// No cost: it is not relevant to the person or the users.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UseRow {
     pub name: SharedString,
@@ -1669,8 +1663,7 @@ fn read_usage(data: &std::path::Path) -> Option<UsageView> {
         ("Tokens".into(), tokens_word(s.total_tokens.value).into(), change(s.total_tokens.value as f64, s.prior.tokens as f64).into()),
         ("Cache hits".into(), format!("{:.0}%", s.cache_hit_ratio.value * 100.0).into(), SharedString::from("")),
     ];
-    // The top agents by tokens, never by cost (walk r6, Max: "stuff like cost I don't care about... it's just not
-    // relevant for me nor for the users").
+    // The top agents by tokens, never by cost (cost is not relevant to the person or the users).
     let mut rows: Vec<(String, u64)> = Vec::new();
     for a in &s.by_agent {
         match rows.iter_mut().find(|(p, _)| *p == a.provider) {
@@ -2246,7 +2239,7 @@ mod tests {
         assert_eq!(default_model("claude").matches(crate::chat::dm::DEFAULT_TAIL).count(), 1, "one tail, even on the shipped default row");
     }
 
-    /// Walk r2 finding 6 (K10): with nothing added Settings > Pilots read "Claude Code Opus 5.5 (default)": the first
+    /// K10: with nothing added Settings > Pilots read "Claude Code Opus 5.5 (default)": the first
     /// run's setup guide, which the run seeds on Claude only because a Pilot needs an agent. The guide is not the
     /// person's Pilot (the run lets it go when it ends), so the page does not list it; a Pilot the person made is listed.
     #[gpui::test]

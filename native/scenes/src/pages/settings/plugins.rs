@@ -181,7 +181,7 @@ fn run_install(window: &mut Window, cx: &mut App) {
 }
 
 /// The page's Add a plugin: one row whose button opens the add dialog (the step dialog Add provider and Add MCP server
-/// use, Max Nov 22: one shared component).
+/// use: one shared component).
 pub fn add_section(cx: &mut App) -> Div {
     let b = Button::setting("plugin-add-open", "Add a plugin", ButtonKind::Secondary).icon("plus").on_click(|_, w, cx| open_dialog(w, cx));
     let r = row("plugin-add-row", "From the catalog or a folder").flush().sub("Check it, then install. It stays off for every agent until you switch it on.").right(div().debug_selector(|| "plugin-add-open".into()).child(b)).last(true);
@@ -301,7 +301,7 @@ pub struct Plugin {
     pub tools: Vec<(String, Scope)>,
     /// What the plugin is to a Pilot: tools to call, a source to read, or a feed.
     pub kind: PluginKind,
-    /// What each tool does, in its manifest's words, by tool name (owner, Nov 19 review 5: a plugin says what it
+    /// What each tool does, in its manifest's words, by tool name (a plugin says what it
     /// gives an agent). Empty when the kept manifest is gone.
     pub about: std::collections::BTreeMap<String, String>,
 }
@@ -460,7 +460,7 @@ mod tests {
         let found = installed(&[c], &dir);
         let words: Vec<_> = found[0].tools.iter().map(|(n, s)| (n.as_str(), scope_word(*s))).collect();
         assert_eq!(words, [("inbox", "Read"), ("send", "Send"), ("cleanup", "Write")]);
-        // Review 5: the card says what the plugin gives an agent, in the manifest's own words for each tool.
+        // The card says what the plugin gives an agent, in the manifest's own words for each tool.
         assert_eq!(found[0].about.get("inbox").map(String::as_str), Some("d"), "a tool's description is kept");
         assert_eq!((found[0].kind, gives(found[0].kind, found[0].tools.len())), (PluginKind::Tool, "Gives your Pilots 3 tools to call".to_string()));
         assert_eq!(gives(PluginKind::Tool, 1), "Gives your Pilots 1 tool to call");
@@ -498,7 +498,7 @@ mod tests {
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("plugins".into()), nova_shell::Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1600.)));
         vcx.run_until_parked();
-        // Contract change (Tools slice 2, Max Nov 22): Add a plugin is the shared step dialog, opened from the page.
+        // Contract change (Tools slice 2): Add a plugin is the shared step dialog, opened from the page.
         click(vcx, "plugin-add-open");
         let entries = vcx.update(|_, cx| catalog(cx));
         assert!(!entries.is_empty(), "the shipped catalog has an entry");

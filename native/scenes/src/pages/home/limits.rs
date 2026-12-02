@@ -1,4 +1,4 @@
-//! Usage > Limits (usage-truth slice 9, after T3 Code's limits view, Max's shot Nov 23 15:23): a section per account, a
+//! Usage > Limits (usage-truth slice 9, after T3 Code's limits view): a section per account, a
 //! card per window with the big percent used, its pace trend, a bar of what is used in the provider's colour, the
 //! even-pace tick and the reset chip; a click opens the window's detail. Coordinator on pop4: used everywhere, as the
 //! footer's pill and popover say it (was the percent left, its bar filled by what was left and the used share hatched).
@@ -71,7 +71,7 @@ pub fn tick_x(width: f32, at: f32) -> Option<f32> {
     (width >= TICK_GAP).then(|| (at / 100.0 * width).clamp(TICK_GAP / 2.0, width - TICK_GAP / 2.0))
 }
 
-/// The card's one plain line under its percent (Max, Nov 23 2026: whether he is on pace for his plan at this point
+/// The card's one plain line under its percent (whether the person is on pace for their plan at this point
 /// in the window): on pace; ahead, with when the window runs out at this rate; or under, with the share to spare and
 /// the reset to spend it by. `None` with no pace (no reset or no length).
 pub fn pace_line(w: &LimitWindow, now_ms: i64) -> Option<String> {
@@ -198,8 +198,8 @@ fn provider_name(id: &str) -> String {
 const H: i64 = 60;
 const D: i64 = 24 * H;
 
-/// The sample accounts, as Max's shot has them: Codex's month (read three hours ago), Claude's session and weeks,
-/// and Antigravity's Gemini (review 12: Gemini CLI is listed nowhere; Antigravity is Google's entry).
+/// The sample accounts: Codex's month (read three hours ago), Claude's session and weeks,
+/// and Antigravity's Gemini (Gemini CLI is listed nowhere; Antigravity is Google's entry).
 pub fn sample(now_ms: i64) -> Vec<AccountLimits> {
     let w = |id: &str, kind: WindowKind, label: &str, used: f64, resets_min: Option<i64>, mins: Option<u32>| LimitWindow {
         id: id.into(),
@@ -484,7 +484,7 @@ fn detail(a: &AccountLimits, w: &LimitWindow, now_ms: i64, cx: &mut App) -> AnyE
         .into_any_element()
 }
 
-/// The view's refresh, the Usage popover's own (Max, Nov 30 00:41: "The same refresh goes on Home > Usage"): every
+/// The view's refresh, the Usage popover's own (the same refresh goes on Home > Usage): every
 /// provider's limits read again now ([`usage_corner::refresh_limits`]), and the usage store with them.
 pub fn refresh(window: &mut Window, cx: &mut App) {
     usage_corner::refresh_limits(cx);

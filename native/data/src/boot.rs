@@ -283,6 +283,8 @@ pub(crate) fn boot_with_seqd(
     // #1051 rule 7: rows the interim build saved turn read only, once, before anything can launch a connector. Fail
     // closed: a store this cannot write does not boot with the old wide grants.
     sequence_core::connectors::flip_interim_grants(&store.lock().unwrap()).map_err(|x| e(&x))?;
+    // A tool an older build left on for the three agents it named is on for every agent, once.
+    sequence_core::connectors::flip_old_agents(&store.lock().unwrap()).map_err(|x| e(&x))?;
     // Chats start with the person's saved permission mode (Settings, Agents; Auto when nothing is saved).
     let (hub, mut asks) = ApprovalHub::new(sequence_core::router::load(&paths.data.join("agent-settings.json")).permission);
     let rules = store.lock().unwrap().rules().unwrap_or_default();
@@ -390,11 +392,11 @@ mod peer_name_tests {
     }
 
     /// A friend sees the name the person gave themselves on the first run ("What's your name?"), not the computer's
-    /// login (walk r6: two people on fresh installs saw each other as their login names, or "User").
+    /// login (two people on fresh installs saw each other as their login names, or "User").
     #[test]
     fn the_peer_node_starts_with_the_name_the_person_gave() {
-        let d = data_dir("given", Some(r#"{"me.name": "  Max  ", "nav.last_route": "home"}"#));
-        assert_eq!(peer_name(&d.join("peers")), "Max");
+        let d = data_dir("given", Some(r#"{"me.name": "  Ana  ", "nav.last_route": "home"}"#));
+        assert_eq!(peer_name(&d.join("peers")), "Ana");
         let _ = std::fs::remove_dir_all(&d);
     }
 

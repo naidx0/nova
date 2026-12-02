@@ -9,14 +9,14 @@ use nova_kit::units::radius;
 #[test]
 fn the_batch_2_radii_hold() {
     assert_eq!(radius::BUTTON, radius::PILL);
-    assert_eq!(radius::CARD, 12.0, "contract change (walk-r2 lane R, owner Nov 27): Reason's card corner, was 20");
+    assert_eq!(radius::CARD, 12.0, "contract change: Reason's card corner, was 20");
     // Contract change (BRAND 16, audit r2 (b)): a settings section is a group of rows, one hairline and corners 16;
     // 20 is a grey card's.
     assert_eq!(radius::SETTINGS_CARD, radius::GROUP);
-    assert_eq!(radius::GROUP, 12.0, "contract change (walk-r2 lane R): Reason's settings group corner, was 16");
+    assert_eq!(radius::GROUP, 12.0, "contract change: Reason's settings group corner, was 16");
     assert_eq!(radius::ROW, 10.0);
-    assert_eq!(radius::BUBBLE, 18.0, "contract change (walk-r2 lane R): Reason's bubble corner, was 20");
-    assert_eq!(radius::POPOVER, 12.0, "contract change (walk-r2 lane R): Reason's menu corner, was 16");
+    assert_eq!(radius::BUBBLE, 18.0, "contract change: Reason's bubble corner, was 20");
+    assert_eq!(radius::POPOVER, 12.0, "contract change: Reason's menu corner, was 16");
     assert_eq!(radius::INPUT, 16.0);
     assert_eq!(radius::TICKET, 16.0, "a ticket rounds 16");
 }

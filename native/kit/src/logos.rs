@@ -123,7 +123,7 @@ mod tests {
     use super::*;
 
     /// A vendor mark drawn straight from its file takes whatever colour the caller gives it (the Claude mark was orange
-    /// in the Pilot's Model row, Nov 25 walk): only `logos::logo` and `icons::icon` draw it, in the theme's fill.
+    /// in the Pilot's Model row): only `logos::logo` and `icons::icon` draw it, in the theme's fill.
     fn draws_a_logo_file_itself(src: &str) -> bool {
         src.contains(&["logos::", "file("].concat())
     }
@@ -193,9 +193,8 @@ mod tests {
         assert_eq!(key("x-ray"), None, "unknown names draw no logo");
     }
 
-    /// Review 6 (owner, Nov 20 2026: "make sure Devin's the right logo", then, with a picture of the three hexagons,
-    /// "this is the Devin logo"): the app drew Devin.app's sessions glyph, a thin split hexagon. The file is the one
-    /// filled path of devin.ai's favicon, cut to the mark so it stands as tall as the logos beside it.
+    /// Devin's logo is the three hexagons: the app drew Devin.app's sessions glyph, a thin split hexagon. The file is
+    /// the one filled path of devin.ai's favicon, cut to the mark so it stands as tall as the logos beside it.
     #[test]
     fn devins_logo_is_the_three_hexagons() {
         let svg = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/logo-devin.svg")).unwrap();

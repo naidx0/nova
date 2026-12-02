@@ -420,7 +420,7 @@ fn catalog_id(name: &str) -> String {
 /// Every catalogue entry with its state: Connected once each secret it needs is in the credential store and its
 /// server's last answer was not a 401 (#720), or when the agent's own CLI brought it (`brought`, the accounts' init-line records) and it reported
 /// `connected`. Any other reported state is not Connected. A signed-in `gh` on the computer connects nothing: the
-/// person connects GitHub themselves (Max's walk, Nov 25: "GitHub connected, I didn't even configure that"). `path` is
+/// person connects GitHub themselves (it must never read as connected unconfigured). `path` is
 /// the search path the rows were read with, kept for the callers that pass it.
 pub fn catalog(
     s: &sequence_core::Store,
@@ -443,7 +443,7 @@ fn by_github_app(c: &Connector) -> bool {
     c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str()) == Some(GITHUB) && c.secrets.is_empty()
 }
 
-/// Max's walk, Dec 1: "already connected it, but ... add a token". A Nova GitHub sign-in counts in Tools: while
+/// A Nova GitHub sign-in counts in Tools (no "add a token" after connecting it): while
 /// `signed_in`, the GitHub row is installed on the sign-in (no token) unless the person removed it; the installed row,
 /// if this call made one.
 pub fn github_by_app(
@@ -603,8 +603,8 @@ fn google_rows_moved(
     Ok(all)
 }
 
-/// Install catalogue entry `id` as a connector switched on for `agents` (every Pilot's CLI gets it), or give an
-/// installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
+/// Install catalogue entry `id` as a connector switched on for every agent (every Pilot's CLI gets it; `agents` names
+/// more), or give an installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
 pub fn connect(
     s: &sequence_core::Store,
     vault: &dyn cx::Secrets,
@@ -697,11 +697,45 @@ pub fn connect_with(
             give_bridges(&c, &h);
         }
     }
+    // Connect is for every Pilot's agent, not only the ones `agents` names.
+    cx::switch_agents(&mut c, true);
     for a in agents {
         c.providers.insert(a.to_string(), true);
     }
     s.put_connector(&c).map_err(e)?;
     Ok(c)
+}
+
+/// Whether catalogue entry `id` is a service that reaches Pilots through the person's agent
+/// ([`crate::through_agents`]), not through a server of Nova's.
+fn comes_through_an_agent(id: Option<&str>) -> bool {
+    crate::through_agents::SERVICES
+        .iter()
+        .any(|s| Some(s.0) == id)
+}
+
+/// A row an older build installed for a service that now comes through the person's agent. Its server wants
+/// credential files Nova never writes and exits at once, so no run starts it.
+pub(crate) fn through_agent_row(c: &Connector) -> bool {
+    comes_through_an_agent(c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str()))
+}
+
+/// Connect on catalogue entry `id`, as Tools and a chat's Connect card ask for it ([`connect_with`]). A service that
+/// comes through the person's agent installs nothing here: the answer says where it connects.
+pub fn tools_connect(
+    s: &sequence_core::Store,
+    vault: &dyn cx::Secrets,
+    id: &str,
+    token: Option<&str>,
+    github_app: bool,
+) -> R<Connector> {
+    if comes_through_an_agent(Some(id)) {
+        let name = CATALOG.iter().find(|k| k.id == id).map_or(id, |k| k.name);
+        return Err(format!(
+            "{name} connects through your agent: use Connect on Tools."
+        ));
+    }
+    connect_with(s, vault, id, token, PROVIDERS, github_app)
 }
 
 /// Remove catalogue entry `id`'s connector and its token: the removed connector's id, if there was one.
@@ -773,14 +807,9 @@ impl Api {
 
     pub fn tools_connect(&self, id: String, token: Option<String>) -> R<Connector> {
         let github_app = id == GITHUB && crate::github_app::here::signed_in();
-        let c = connect_with(
-            &self.store.lock().unwrap(),
-            &Vault,
-            &id,
-            token.as_deref(),
-            PROVIDERS,
-            github_app,
-        )?;
+        let s = self.store.lock().unwrap();
+        let c = tools_connect(&s, &Vault, &id, token.as_deref(), github_app)?;
+        drop(s);
         changed(self);
         Ok(c)
     }
@@ -1399,7 +1428,7 @@ pub fn sign_in(
     open: impl FnOnce(&str) -> Result<(), String>,
     on: &dyn Fn(crate::providers::Connect),
 ) -> Result<(), String> {
-    // Contract change, owner: "client IDs and client secrets... connect it through their agents".
+    // Contract change: no client IDs or client secrets; it connects through the person's agents.
     // A Gmail or Drive row has no sign-in of Nova's own any more; the agent's Connect on Tools brings it.
     let google = lock(store).connector(id).map_err(e)?;
     if let Some(k) = google.as_ref().and_then(google_entry) {
@@ -2189,8 +2218,8 @@ mod catalog_tests {
         d
     }
 
-    /// Contract change (Max's walk, Nov 25: "GitHub connected, I didn't even configure that. Everything is supposed to
-    /// be like T3 Code: you walk up to it and configure it there"): a signed-in `gh` on the computer no longer connects
+    /// Contract change (GitHub must not read as connected unconfigured: like T3 Code, the person walks up to it and
+    /// configures it there): a signed-in `gh` on the computer no longer connects
     /// the GitHub row by itself (#559 did). The row stays Available until the person connects it; nothing is installed
     /// and the credential store gets nothing.
     #[test]
@@ -2230,7 +2259,7 @@ mod catalog_tests {
         }
     }
 
-    /// #783 review 3: a profile saved before `validate` refused the name never sends the sign-in's refresh item as a
+    /// #783: a profile saved before `validate` refused the name never sends the sign-in's refresh item as a
     /// header; the refusal comes before the credential store is read.
     #[test]
     fn a_header_named_like_the_kept_refresh_token_is_never_sent() {
@@ -2392,6 +2421,52 @@ mod catalog_tests {
             let bad = entry_problems(&planted);
             assert!(bad.iter().any(|b| b.contains(rule)), "{rule}: {bad:?}");
         }
+    }
+
+    /// Connect is for every Pilot's agent: the ones a person picks (an ACP agent such as OpenCode or Devin), not only
+    /// the three the catalogue once named, and the GitHub row Nova's own sign-in installs too.
+    #[test]
+    fn connect_switches_the_connector_on_for_every_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        connect(&s, &v, "notion", Some("ntn-fake-r4"), PROVIDERS).unwrap();
+        github_by_app(&s, &v, true, PROVIDERS).unwrap().unwrap();
+        let all = s.connectors().unwrap();
+        for p in [
+            "claude",
+            "codex",
+            "opencode",
+            "devin",
+            "antigravity",
+            "grok",
+        ] {
+            let mut on: Vec<&str> = cx::for_run(&all, p, None, 0)
+                .into_iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            on.sort();
+            assert_eq!(on, ["GitHub", "Notion"], "{p}");
+        }
+    }
+
+    /// Gmail and Drive reach Pilots through the person's agent. Connect installs no server of Nova's for them (the one
+    /// it had exits at once: it wants credential files Nova never writes), and says where to connect instead; a
+    /// connector of Nova's own still installs.
+    #[test]
+    fn connect_installs_no_server_for_a_service_that_comes_through_the_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        for (id, name) in [("gmail", "Gmail"), ("drive", "Google Drive")] {
+            let e = tools_connect(&s, &v, id, None, false).unwrap_err();
+            assert_eq!(
+                e,
+                format!("{name} connects through your agent: use Connect on Tools.")
+            );
+        }
+        assert!(s.connectors().unwrap().is_empty(), "nothing was installed");
+        // Control: Connect still installs a connector of Nova's own.
+        tools_connect(&s, &v, "notion", Some("ntn-fake-r3"), false).unwrap();
+        assert_eq!(s.connectors().unwrap().len(), 1);
     }
 
     /// T46: Connect with a (fake) token puts the server in every Pilot's MCP config, the token only in the credential
@@ -2747,8 +2822,8 @@ mod sign_in_tests {
         super::remove(&lock(store), &In(v), id).unwrap();
     }
 
-    /// #1051, rewritten. Contract change, owner: "client IDs and client secrets... connect it through their
-    /// agents". Sign in on a Gmail or Drive row no longer asks for the person's own Google client. It is
+    /// #1051, rewritten. Contract change: no client IDs or client secrets; it connects through the person's
+    /// agents. Sign in on a Gmail or Drive row no longer asks for the person's own Google client. It is
     /// refused with the agent's way, before any fetch, browser or credential store write.
     #[test]
     fn a_google_row_connects_through_an_agent_not_a_client_of_its_own() {
@@ -3151,7 +3226,7 @@ mod sign_in_tests {
         });
     }
 
-    // ---- Review 37 (round 2) ----
+    // ---- Connector remove, re-add and token renew ----
 
     fn draft(name: &str, url: &str) -> Draft {
         Draft {
@@ -3256,7 +3331,7 @@ mod sign_in_tests {
         (url, seen)
     }
 
-    /// Review 37 attack A: "Docs" is removed (server X) and added again at server Y, the same id, while a run's wrapper
+    /// Attack A: "Docs" is removed (server X) and added again at server Y, the same id, while a run's wrapper
     /// keeps its session. Its next message goes to Y over a bridge of its own: X never gets Y's token, even when the renew
     /// of a 401 hands it out.
     #[tokio::test]
@@ -3341,7 +3416,7 @@ mod sign_in_tests {
         assert_eq!(sessions, ["<none>", "<none>"]);
     }
 
-    /// Review 37 attack B': Remove while the sign-in reads its metadata (before any browser): the browser never opens.
+    /// Attack B': Remove while the sign-in reads its metadata (before any browser): the browser never opens.
     #[test]
     fn a_remove_while_the_sign_in_reads_its_metadata_never_opens_the_browser() {
         let (store, v, c) = setup("Gone early");
@@ -3376,7 +3451,7 @@ mod sign_in_tests {
         assert!(steps.is_empty(), "{steps:?}");
     }
 
-    /// Review 37 attack B: Remove and an add under the same name at the same address while the sign-in reads its
+    /// Attack B: Remove and an add under the same name at the same address while the sign-in reads its
     /// metadata. The sign-in was open from its first step, so the Remove tells it to keep nothing: no browser, and the
     /// re-added connector keeps nothing of it.
     #[test]
@@ -3398,7 +3473,7 @@ mod sign_in_tests {
         assert!(posts(&f, "") == 0, "nothing traded");
     }
 
-    /// Review 37 attack C: a hostile server's 401 (its metadata claims the connector's resource and names its own
+    /// Attack C: a hostile server's 401 (its metadata claims the connector's resource and names its own
     /// issuer) is kept; the connector is removed and added again at the same address. The kept 401 went with the Remove,
     /// so the new sign-in reads the connector's own metadata and never opens the hostile issuer.
     #[test]
@@ -3446,7 +3521,7 @@ mod sign_in_tests {
         assert!(!seen.iter().any(|s| s.contains("evil")), "{seen:?}");
     }
 
-    /// Review 37 items 2 and 4, on Slack (the HTTP OAuth row): a fresh Connect finds no 401 kept from a Slack before it,
+    /// On Slack (the HTTP OAuth row): a fresh Connect finds no 401 kept from a Slack before it,
     /// and a pasted token connects Slack even after its server answered 401: the row reads Connected and the pasted
     /// token is the header kept.
     #[test]
@@ -3486,7 +3561,7 @@ mod sign_in_tests {
         assert_eq!(state(), ToolState::Connected);
     }
 
-    /// Review 37 attack D: two 401s at once trade the kept refresh token once; the second waits for the first and takes
+    /// Attack D: two 401s at once trade the kept refresh token once; the second waits for the first and takes
     /// its answer (an issuer with reuse detection, RFC 9700 section 4.14.2, would revoke the grant on a second trade).
     #[test]
     fn two_401s_at_once_trade_the_refresh_token_once() {
@@ -3508,7 +3583,7 @@ mod sign_in_tests {
         assert_eq!(kept(&v, &c.id).0.as_deref(), Some("Bearer tok-new"));
     }
 
-    /// Review 37 attack E: a server that answers 401 even to a refreshed token gets one trade, not one per call, and
+    /// Attack E: a server that answers 401 even to a refreshed token gets one trade, not one per call, and
     /// the calls after it send no second try with the same token.
     #[tokio::test]
     async fn a_refreshed_token_the_server_refuses_is_not_traded_again_on_every_call() {
@@ -3531,7 +3606,7 @@ mod sign_in_tests {
         assert_eq!((trades, hits.load(Ordering::SeqCst)), (1, 6));
     }
 
-    /// Review 37 (6): a session that hit a 401 before its sign-in finished takes the token the sign-in kept, even with no
+    /// A session that hit a 401 before its sign-in finished takes the token the sign-in kept, even with no
     /// refresh token to trade: the renew reads the connector's headers again.
     #[test]
     fn a_401_after_a_sign_in_without_a_refresh_token_takes_the_signed_in_token() {
@@ -3675,7 +3750,7 @@ mod sign_in_tests {
         assert_eq!(kept(&v, &c.id), (None, None));
     }
 
-    /// Review 37 (7): an authorization server on the connector's host at another port is another origin, named with
+    /// An authorization server on the connector's host at another port is another origin, named with
     /// its port before the browser opens.
     #[test]
     fn a_sign_in_host_on_another_port_is_named_with_its_port() {
@@ -3708,7 +3783,7 @@ mod sign_in_tests {
         assert_eq!(linear.state, ToolState::Connected);
     }
 
-    // ---- Review 824 round 2 (R824-1..4), adopted as locking tests ----
+    // ---- #824 locking tests (R824-1..4) ----
 
     /// R824-1: Remove holds the store lock (as `connector_remove` does) and then takes BRIDGES; a wrapper's first message
     /// holds BRIDGES (`get_or_make`) while its `make` reads the headers under the store lock (`bridge_headers`). The
@@ -4136,7 +4211,7 @@ mod sign_in_tests {
         );
     }
 
-    // ---- Review 824 round 3 (rc1..rc10), adopted as locking tests (#864) ----
+    // ---- #824 locking tests (rc1..rc10, #864) ----
 
     type Before = Option<Box<dyn FnOnce() + Send>>;
 
@@ -4583,7 +4658,7 @@ mod sign_in_tests {
         }
     }
 
-    /// #1051 review of PR 1271 (LOW 3): turning a scope on and off again in Tools forgets the connector's cards, so the
+    /// #1051: turning a scope on and off again in Tools forgets the connector's cards, so the
     /// next refusal in the same run shows one again.
     #[tokio::test]
     async fn a_scope_change_lets_the_next_refusal_show_a_card() {
@@ -4671,7 +4746,7 @@ mod github_app_tests;
 mod rev1259;
 
 #[cfg(test)]
-/// #1051 review of PR 1271 (adopted reviewer tests): dedup keys on the connector, a failed post is forgotten, a re-attached
+/// #1051: dedup keys on the connector, a failed post is forgotten, a re-attached
 /// run gets its card, concurrent refusals post one.
 mod rev1271_tests {
     use super::*;

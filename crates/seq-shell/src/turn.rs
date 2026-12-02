@@ -52,7 +52,7 @@ pub fn chat_turn_mode(
 }
 
 /// [`chat_turn_mode`] for a turn in `thread_id`, after the access the person gave that thread as they began typing
-/// (owner, walk r4 09: "It should request access when you start [typing in] the chat box"): full access runs its
+/// (access is requested when the person starts typing in the chat box): full access runs its
 /// turns in Skip, except a read-only Pilot's.
 pub fn thread_turn_mode(
     store: &Store,
@@ -614,8 +614,8 @@ pub(crate) fn auth_error(agent: &str, message: &str) -> Option<String> {
 }
 
 /// A run's start failure, worded for the chat: the first line is the plain one the error card shows;
-/// the raw provider error stays on the second line, in the tooltip and the run's evidence (owner:
-/// "the errors are ugly, a bunch of extra copy").
+/// the raw provider error stays on the second line, in the tooltip and the run's evidence (no
+/// extra copy in the error).
 pub fn start_failure(agent: &str, reason: &str) -> String {
     // A refused folder (issue 1169) is not the agent's failure: its one sentence is the whole message.
     if reason == sequence_core::runfolder::REFUSED {
@@ -1022,7 +1022,14 @@ pub async fn start_turn_inner(
     let remote = if peer {
         vec![]
     } else {
-        crate::memsources::for_turn(&app.store, &crate::connectors::Vault, &prompt).await
+        crate::memsources::for_turn(
+            &app.store,
+            &crate::connectors::Vault,
+            &prompt,
+            &agent,
+            mate.as_ref().map(|t| t.id.as_str()),
+        )
+        .await
     };
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal) = {
         let s = app.store.lock().unwrap();
@@ -1590,7 +1597,7 @@ mod open_failure_tests {
 
     /// A start failure's first line is the plain one the card shows; the raw provider error stays on
     /// the second line for the tooltip and the run's evidence.
-    /// Walk r2 item 2: every provider's lost sign-in is told in one place. The worded line names its agent (the error
+    /// Every provider's lost sign-in is told in one place. The worded line names its agent (the error
     /// card's Sign in goes there), the provider's raw words fall back to the turn's agent, and no other failure counts.
     #[test]
     fn signed_out_names_the_agent_for_every_provider() {
@@ -1857,7 +1864,7 @@ mod peer_run_tests {
 
     type Page = Arc<Mutex<Vec<(String, Value)>>>;
 
-    /// Gap 7 (review 6: "make sure the goal is really wired in the back end"): the thread's active goal is in front of
+    /// The goal is wired in the back end: the thread's active goal is in front of
     /// the turn's request in the prompt the agent gets; a thread without one gets the request alone.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_threads_goal_goes_into_its_turns_prompt() {
@@ -2014,7 +2021,7 @@ mod peer_run_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Contract change (review 15, Nov 24): every guest prompt in a shared coding thread runs in the owner's thread,
+    /// Contract change: every guest prompt in a shared coding thread runs in the owner's thread,
     /// whichever agent or Pilot it calls (#2209 kept a Pilot and another agent on a member thread, so their asks went
     /// where the owner never looks). Controls: a member thread, and a chat that is no thread, keep their own.
     #[test]
@@ -2041,7 +2048,7 @@ mod peer_run_tests {
         );
     }
 
-    /// Review 15 #4: a guest's Pilot asks in a shared coding thread, and the ask is the owner's normal card there: the
+    /// A guest's Pilot asks in a shared coding thread, and the ask is the owner's normal card there: the
     /// approval reaches the owner's thread page and is stored on the owner's thread, never on a member thread. (The
     /// fake asks for a command; where an ask lands does not depend on the tool.)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2480,7 +2487,7 @@ mod automation_run_tests {
                 "another agent's pick"
             );
         }
-        // Contract change (Max: "it has to route properly to that agent's actual permission systems"): Plan is Claude
+        // Contract change (a level routes to that agent's own permission system): Plan is Claude
         // Code's own level, and its turns ask.
         s.set_kv(&key, "plan").unwrap();
         assert_eq!(chat_turn_mode(&s, "claude", Mode::Auto, None), Mode::Ask);
@@ -2504,7 +2511,7 @@ mod automation_run_tests {
         );
     }
 
-    /// Owner, walk r4 09: "It should request access when you start [typing in] the chat box". Full access given
+    /// Access is requested when the person starts typing in the chat box. Full access given
     /// up front runs the thread's turns in Skip, so nothing asks mid-turn; "keep asking" and an unasked thread keep the
     /// chat's mode, another thread is untouched, and a read-only Pilot stays read-only.
     #[test]

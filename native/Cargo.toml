@@ -35,7 +35,7 @@ gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 notify = { path = "vendor/notify" }
 
 [profile.release]
-# Speed over size (Max, Nov 24 2026: "lean" is idle cost and speed, not binary size). The app's own
+# Speed over size ("lean" is idle cost and speed, not binary size). The app's own
 # crates and the frame hot path below build at level 3: headless settings_fps (26 pages, 3
 # interleaved rounds, macOS arm64) cut first-frame median 3.28 -> 2.58 ms (-21%), fade 1.10 -> 0.92 ms
 # (-16%), scroll 1.11 -> 0.89 ms (-20%); macOS arm64 app 26.5 MB (report-only).

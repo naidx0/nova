@@ -309,7 +309,7 @@ struct Streamed {
 impl Streamed {
     /// Whether the text this notification shows starts another agent message than the one shown before it in the
     /// turn (a commentary message, then the answer): it then starts a paragraph of its own, never glued to the last
-    /// one's full stop (Max, Nov 25 walk: "...help with the project.Hi! What would you like...").
+    /// one's full stop ("...help with the project.Hi! What would you like...").
     fn starts_message(&mut self, method: &str, params: &Value) -> bool {
         let (id, text) = match method {
             "item/agentMessage/delta" => (params["itemId"].as_str(), params["delta"].as_str()),
@@ -465,6 +465,38 @@ fn seq_call(params: &Value, injected: bool) -> Option<(String, Value)> {
         v @ Value::Object(_) => Some((tool.to_string(), v.clone())),
         _ => None,
     }
+}
+
+/// A connector's tool call Codex asks to run, as the tool Claude names it (`mcp__<server>__<tool>`) and its input: the
+/// hub lets that name through, because the connector's own wrapper asks the person with the connector and the call in
+/// hand. Only for a server this session injected under Nova's connector prefix (`ours`), in a question marked
+/// `mcp_tool_call` that names its tool (a structured field, or Codex's own exact question). `None` for anything else,
+/// which is declined as before: the person's own servers are not Nova's to answer for.
+fn connector_call(params: &Value, ours: &HashSet<String>) -> Option<(String, Value)> {
+    let server = params["serverName"].as_str()?;
+    if !server.starts_with(sequence_core::connectors::SERVER_PREFIX) || !ours.contains(server) {
+        return None;
+    }
+    let meta = &params["_meta"];
+    if meta["codex_approval_kind"].as_str() != Some("mcp_tool_call") {
+        return None;
+    }
+    let templated = params["message"].as_str().and_then(|m| {
+        m.strip_prefix("Allow the ")?
+            .strip_prefix(server)?
+            .strip_prefix(" MCP server to run tool \"")?
+            .strip_suffix("\"?")
+    });
+    let tool = meta["tool_name"]
+        .as_str()
+        .or_else(|| meta["tool_title"].as_str())
+        .or(templated)
+        .filter(|t| !t.is_empty())?;
+    let input = match &meta["tool_params"] {
+        v @ Value::Object(_) => v.clone(),
+        _ => json!({}),
+    };
+    Some((format!("mcp__{server}__{tool}"), input))
 }
 
 /// The card for a `seq` tool call Codex asks about: the tool as Claude names it, so the hub judges both alike.
@@ -681,6 +713,8 @@ impl CodexSession {
             );
             let sink = spec.limit_sink.clone();
             let harness_injected = spec.mcp_servers.iter().any(|m| m.name == HARNESS_SERVER);
+            let connectors: HashSet<String> =
+                spec.mcp_servers.iter().map(|m| m.name.clone()).collect();
             tokio::spawn(async move {
                 let mut streamed = Streamed::default();
                 // The thread and its running total at the last usage shown: Codex sends the same usage again when only
@@ -727,6 +761,29 @@ impl CodexSession {
                                 .unwrap()
                                 .insert(key.clone(), (id.clone(), Reply::Elicitation));
                             let (tool, label, input) = seq_tool_card(&tool, input);
+                            let _ = tx
+                                .send(AgentEvent::Approval {
+                                    id: key,
+                                    label,
+                                    tool,
+                                    input,
+                                })
+                                .await;
+                        }
+                        (Some(id), Some(m))
+                            if m == ELICITATION
+                                && connector_call(&v["params"], &connectors).is_some() =>
+                        {
+                            // A connector's tool: the hub lets the agent's own check through, and the connector's
+                            // wrapper asks the person. Declined here, the call never ran and that question never came.
+                            let (tool, input) =
+                                connector_call(&v["params"], &connectors).unwrap_or_default();
+                            let key = format!("codex-{id}");
+                            approvals
+                                .lock()
+                                .unwrap()
+                                .insert(key.clone(), (id.clone(), Reply::Elicitation));
+                            let label = sequence_core::approval::label_for(&tool, &input);
                             let _ = tx
                                 .send(AgentEvent::Approval {
                                     id: key,
@@ -1147,6 +1204,43 @@ mod tests {
     use super::wire;
     use sequence_core::approval::Decision;
 
+    /// Which Codex questions are a connector's tool call: only for a server this session injected under Nova's connector
+    /// prefix, marked as an MCP tool call, naming its tool. It reads as the tool Claude names. Every other server's
+    /// question is `None`, so it is declined as before.
+    #[test]
+    fn only_a_question_from_an_injected_connector_is_a_connector_call() {
+        use serde_json::{json, Value};
+        let ours: std::collections::HashSet<String> =
+            ["seq", "seqc_notion", "docs"].map(String::from).into();
+        let ask = |server: &str, meta: Value| json!({"serverName": server, "message": format!("Allow the {server} MCP server to run tool \"API-post-page\"?"), "_meta": meta});
+        let meta = json!({"codex_approval_kind": "mcp_tool_call", "tool_name": "API-post-page", "tool_params": {"title": "Notes"}});
+        let (tool, input) =
+            super::connector_call(&ask("seqc_notion", meta.clone()), &ours).unwrap();
+        assert_eq!(
+            (tool.as_str(), &input["title"]),
+            ("mcp__seqc_notion__API-post-page", &json!("Notes"))
+        );
+        // Codex 0.162 names an untitled tool only in its own exact question; a call with no params is still a call.
+        let bare = json!({"codex_approval_kind": "mcp_tool_call"});
+        let (tool, input) = super::connector_call(&ask("seqc_notion", bare), &ours).unwrap();
+        assert_eq!(
+            (tool.as_str(), input),
+            ("mcp__seqc_notion__API-post-page", json!({}))
+        );
+        // Negative controls: a connector this session did not inject, the person's own server (injected or not), the
+        // harness, and a question that is not a tool call.
+        for server in ["seqc_other", "docs", "notion", "seq"] {
+            assert!(
+                super::connector_call(&ask(server, meta.clone()), &ours).is_none(),
+                "{server}"
+            );
+        }
+        let form = json!({"codex_approval_kind": "form", "tool_name": "API-post-page"});
+        assert!(super::connector_call(&ask("seqc_notion", form), &ours).is_none());
+        let unnamed = json!({"serverName": "seqc_notion", "message": "Run it?", "_meta": {"codex_approval_kind": "mcp_tool_call"}});
+        assert!(super::connector_call(&unnamed, &ours).is_none());
+    }
+
     /// Which Codex questions are judged as a call of the harness `seq` server: only one this session injected, marked as
     /// an MCP tool call, with a structured `[a-z_]+` tool name that the question's text agrees with and an object of
     /// `tool_params`. Every other shape is `None` (declined), never judged as an empty input.
@@ -1258,7 +1352,7 @@ mod tests {
         );
     }
 
-    /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A run that is not a coding
+    /// Coding tasks route to coding threads wherever they start: a run that is not a coding
     /// thread runs Codex in its read-only sandbox whatever the mode, so every write reaches the hub, which refuses it.
     #[test]
     fn a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode() {
@@ -1276,9 +1370,9 @@ mod tests {
         }
     }
 
-    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a
+    /// Rewritten (the app has no plan mode switch): a
     /// turn's start carries the person's words and no collaboration mode, so Codex never plans unasked. Was
-    /// the_plan_switch_runs_codex_in_its_plan_collaboration_mode (walk r6 RT).
+    /// the_plan_switch_runs_codex_in_its_plan_collaboration_mode.
     #[test]
     fn a_codex_turn_carries_no_plan_mode() {
         let p = super::wire::turn_start("t1", "fix it");

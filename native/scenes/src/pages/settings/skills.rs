@@ -133,7 +133,7 @@ fn real_page(all: Vec<SkillRow>, window: &mut Window, cx: &mut App) -> Div {
         .child(Button::setting("new-skill", "New skill", ButtonKind::Secondary).icon("plus").on_click(|_, w, cx| open_new(w, cx)));
     let col = column("Skills", Some(new.into_any_element()), cx).child(super::ui::lead(bar));
     let Some(s) = all.get(chosen).filter(|_| !shown.is_empty()).cloned() else {
-        // No skills: the page's New skill alone (walk r6: no empty-state filler); a search that finds none
+        // No skills: the page's New skill alone (no empty-state filler); a search that finds none
         // still says so.
         if q.is_empty() {
             return col;

@@ -1,4 +1,4 @@
-//! Walk r6: the Settings sheet's rail, its numbers, helper lines, names and empty states.
+//! The Settings sheet's rail, its numbers, helper lines, names and empty states.
 //! Every subject set here is read from the code: the settings sources, the routes the app links to and the rail.
 
 use super::*;
@@ -253,11 +253,11 @@ fn every_page(cx: &mut gpui::TestAppContext) -> Vec<Drawn> {
     out
 }
 
-/// Walk r6 ("the rail has 21 rows plus 2 group labels. At 864 high the last row, Devices, is clipped by the
-/// sheet's bottom edge, and the rail shows no scroll cue"). The coordinator's call: the rail scrolls inside the sheet,
+/// The rail had 21 rows plus 2 group labels: at 864 high the last row, Devices, was clipped by the
+/// sheet's bottom edge, and the rail showed no scroll cue. The rail scrolls inside the sheet,
 /// under the kit's fold fade at its foot while rows are below and at its top once scrolled, at the same row pitch; its
 /// last row is reachable at the default window and at the smallest.
-/// Contract change (owner, walk r6: Memory is Home's fourth view, so Settings > Memory leaves the rail): the rail's
+/// Contract change (Memory is Home's fourth view, so Settings > Memory leaves the rail): the rail's
 /// rows now fit the default window, where the last row stands whole with no fade; the smallest still scrolls under one.
 #[gpui::test]
 fn the_rail_scrolls_to_its_last_row_under_a_fade(cx: &mut gpui::TestAppContext) {
@@ -316,8 +316,8 @@ fn twice(sels: &[String]) -> Vec<String> {
     names
 }
 
-/// Walk r6 (the Runs card said 2,314 and the Runs section 27, both under "Last 30 days"; review 9 removed
-/// exactly this duplicate). The coordinator's call: one Runs figure; the top cards keep Tokens. No settings page draws
+/// The Runs card said 2,314 and the Runs section 27, both under "Last 30 days" (an earlier change removed
+/// exactly this duplicate). One Runs figure; the top cards keep Tokens. No settings page draws
 /// the same metric twice.
 #[gpui::test]
 fn no_settings_page_draws_a_metric_twice(cx: &mut gpui::TestAppContext) {
@@ -349,8 +349,8 @@ fn cut_lines(p: &Drawn) -> Vec<String> {
     out
 }
 
-/// Walk r6 (601h: "New worktree branches are named seq/ plus the chat's number, such as seq/42. Press Enter
-/// t..."). The coordinator's call: one short line each, and a helper line is never cut. No row's second line on any
+/// 601h: "New worktree branches are named seq/ plus the chat's number, such as seq/42. Press Enter
+/// t..." was cut. One short line each, and a helper line is never cut. No row's second line on any
 /// settings page is cut at the default window. The Mac's text system and the app's own face, so the words measure as
 /// they draw (the test text system gives every letter one width, wider than Inter's).
 #[cfg(target_os = "macos")]
@@ -376,7 +376,7 @@ fn literal_titles() -> Vec<String> {
     out
 }
 
-/// Walk r6 (625: a page titled "Developer" under a lit Providers row). The coordinator's call: the rail lights
+/// 625: a page titled "Developer" under a lit Providers row. The rail lights
 /// the row you are on. A page under a title the code writes lights the rail row of that name, or none.
 #[gpui::test]
 fn each_rail_row_lights_only_on_its_own_page(cx: &mut gpui::TestAppContext) {
@@ -401,7 +401,7 @@ fn each_rail_row_lights_only_on_its_own_page(cx: &mut gpui::TestAppContext) {
     assert!(bad.is_empty(), "a page under another row's light: {bad:#?}");
 }
 
-/// Walk r6 (610: "a model list under the highlighted Providers tab"). The coordinator's call: the model list has its
+/// 610: a model list under the highlighted Providers tab. The model list has its
 /// own tab, "Models". Every page that draws the Models tabs lights the tab that opens that page.
 #[gpui::test]
 fn every_models_tab_page_lights_its_own_tab(cx: &mut gpui::TestAppContext) {
@@ -421,7 +421,7 @@ fn every_models_tab_page_lights_its_own_tab(cx: &mut gpui::TestAppContext) {
     assert!(bad.is_empty(), "a Models tab lit over another tab's page: {bad:#?}");
 }
 
-/// Walk r6 (gap 11, one choice one look): a control that narrows a list is the kit's filter, a row of chips; one that
+/// One choice, one look: a control that narrows a list is the kit's filter, a row of chips; one that
 /// switches a view is the track. Tools' filter, Members' filter and Skills' categories narrow their lists. Control: on
 /// the Tools page its own tabs, a view switch, draw the track's sliding pill.
 #[gpui::test]
@@ -450,7 +450,7 @@ fn says_yet(lit: &str) -> bool {
     matches!(first, "No" | "None" | "Nothing") && lit.split(|c: char| !c.is_alphanumeric()).any(|w| w == "yet")
 }
 
-/// Walk r6 (Max: no empty-state filler; Reason 04 and 05 show only the add action under an
+/// No empty-state filler (Reason 04 and 05 show only the add action under an
 /// empty section). No settings source ships a "No X yet" line.
 #[test]
 fn no_settings_string_says_no_x_yet() {
@@ -480,8 +480,8 @@ fn old_sub_thread_name(lit: &str) -> bool {
     lit.to_lowercase().contains("side chat") || lit.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Lineage")
 }
 
-/// Walk r6 ("child threads are called sub-threads, side chats and Lineage. Pilots are called agents on
-/// Devices and Browser"). The coordinator's call: "Sub-threads" everywhere and "Pilots", never "agents", for the bots;
+/// Child threads were called sub-threads, side chats and Lineage, and Pilots were called agents on
+/// Devices and Browser. "Sub-threads" everywhere and "Pilots", never "agents", for the bots;
 /// the coding CLIs stay apps. No settings string (nor the chat's block heads) says otherwise.
 #[test]
 fn settings_say_pilots_and_sub_threads() {
@@ -501,7 +501,7 @@ fn settings_say_pilots_and_sub_threads() {
     assert!(bad.is_empty(), "Pilots called agents, or sub-threads by an old name: {bad:#?}");
 }
 
-/// Walk r6 (620: "New chat", where the sidebar says "New"). The coordinator's call: the shortcut reads as the sidebar
+/// 620: "New chat", where the sidebar says "New". The shortcut reads as the sidebar
 /// does. Each sidebar row with a shortcut is drawn on Shortcuts in the sidebar's word.
 #[gpui::test]
 fn shortcuts_name_an_action_as_the_sidebar_does(cx: &mut gpui::TestAppContext) {

@@ -13,7 +13,7 @@ struct Heard(Vec<AppEvent>);
 
 /// A test boot runs the real back end on seq-shell's tokio workers, which wake the test's tasks: installing one tells
 /// GPUI's test scheduler so, or a loaded run panics "Detected activity on thread tokio-rt-worker" (first_run's real
-/// runs booted without it, walk r3). Every test that installs a boot is covered, not only those that remember to ask.
+/// runs booted without it). Every test that installs a boot is covered, not only those that remember to ask.
 #[gpui::test]
 fn installing_a_test_boot_allows_parking(cx: &mut TestAppContext) {
     let parking = |cx: &mut TestAppContext| cx.executor().dispatcher().as_test().expect("a test dispatcher").scheduler().parking_allowed();
@@ -22,8 +22,8 @@ fn installing_a_test_boot_allows_parking(cx: &mut TestAppContext) {
     assert!(parking(cx), "a test boot tells the scheduler that real threads wake its tasks");
 }
 
-/// Both fakes of a signed-in boot stay signed in when their own status is read (walk r3: the plan read Settings starts
-/// asks each CLI, and Codex's default home had no login marker, so a loaded run saw Codex drop out of every model
+/// Both fakes of a signed-in boot stay signed in when their own status is read (the plan read Settings starts asks
+/// each CLI, and Codex's default home had no login marker, so a loaded run saw Codex drop out of every model
 /// menu between two opens).
 #[test]
 fn a_signed_in_boot_stays_signed_in_after_each_cli_reads_its_status() {
@@ -221,14 +221,14 @@ fn recorded(root: &std::path::Path, net: &MemNetwork, vault: &MemVault, consent:
         let net = net.clone();
         Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>))
     };
-    let mut m = Machine::open(&dir, vault, "Max", mem(net), now_ms()).unwrap();
+    let mut m = Machine::open(&dir, vault, "Ana", mem(net), now_ms()).unwrap();
     if consent {
         m.acknowledge(now_ms()).unwrap();
     }
     let me = m.key().to_hex();
     drop(m);
     if paired {
-        let laptop = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Max", mem(&MemNetwork::new()), now_ms()).unwrap();
+        let laptop = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Ana", mem(&MemNetwork::new()), now_ms()).unwrap();
         let link = serde_json::json!([{ "key": laptop.key().to_hex(), "name": "Laptop", "since": now_ms(), "host": true }]);
         PeerDb::open(&dir.join("peers.db")).unwrap().write(|t| t.put("devices", &link)).unwrap();
     }
@@ -671,7 +671,7 @@ fn a_test_boot_opens_its_own_copy_of_one_built_store() {
     assert_eq!(count(&template), 0, "the template stays empty");
 }
 
-/// Walk r4 (Nov 29): the folder a chat works in when nobody picked one has a plain name of its own, never the
+/// The folder a chat works in when nobody picked one has a plain name of its own, never the
 /// product's, so it reads as the person's work in Documents and in every thread's folder label.
 #[test]
 fn the_default_folder_has_a_neutral_name() {

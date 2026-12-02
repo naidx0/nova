@@ -1,4 +1,4 @@
-//! Lane SB (Max, Nov 30 19:28): the sidebar's rows as T3 Code's and Reason's, through the real root view on the sample.
+//! The sidebar's rows as T3 Code's and Reason's, through the real root view on the sample.
 //! "Make sure ... it's the same size as threads ... I want that to be consistent" (a channel row is a thread row);
 //! "the status dot instead of middle is top right" (the light on the title line, after the time); "You can kind of
 //! see a recency or a time to it" (each row's time).
@@ -118,7 +118,7 @@ fn a_pinned_rows_pin_sits_top_right_on_its_title_line(cx: &mut TestAppContext) {
     assert!((mid(pin) - mid(name)).abs() <= 1.0, "the Pilot's pin is on its name's line ({} against {})", mid(pin), mid(name));
 }
 
-/// One line in Settings says who names threads (Max, Nov 30 19:28: "Make sure Agent's also configured the title"): on
+/// One line in Settings says who names threads: on
 /// the person's data, Providers > Coding apps draws a Thread names card whose one row is "Named by" with its pick, and
 /// no other page carries it.
 #[gpui::test]

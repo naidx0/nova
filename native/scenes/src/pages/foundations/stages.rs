@@ -301,12 +301,13 @@ pub fn hover(id: &str) -> Option<(f32, f32)> {
 }
 
 /// The final sidebar scenes' height: every section open, People above the foot.
-const FINAL_H: f32 = 1240.0;
+pub(crate) const FINAL_H: f32 = 1240.0;
 /// The house Home wore, then the candidates from our set for a start page that lights while anything waits.
 const HOME_CANDIDATES: &[&str] = &["home", "inbox", "layout", "spark", "sun"];
 
-/// Where the settle scenes point (scene CSS px, measured on their shots): the Signup form row, the first thread.
-const SIGNUP_ROW: (f32, f32) = (150., 671.);
+/// Where the settle scenes point (scene CSS px, measured on their shots): the Signup form row, the first thread. Its
+/// row stands at 702 to 762 in the 60 two-line rows.
+const SIGNUP_ROW: (f32, f32) = (150., 712.);
 /// The tabs list's third row in ob-tabs-menu (scene CSS px): the list hangs from the strip's chevron, its rows 32 tall.
 const TABS_LIST_ROW: (f32, f32) = (1266., 182.);
 /// Lead's tab, the second, in ob-tabs-hover (scene CSS px): the strip's chips at the least window.

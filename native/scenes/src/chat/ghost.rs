@@ -1,4 +1,4 @@
-//! A queued message in a coding thread (T3 Code's queued turn, MIT, T3 Tools Inc.; Max, Nov 23 night): the person's
+//! A queued message in a coding thread (T3 Code's queued turn, MIT, T3 Tools Inc.): the person's
 //! own bubble, faded, at the thread's foot under the live work, from the moment it is sent. When the turn ends (or the
 //! person steers with it) it is sent, the ghost goes and the real bubble rises into its place with the sent arrival.
 //! It replaces the "Queued" chip on the tray.
@@ -23,7 +23,7 @@ pub const GHOST_GAP: f32 = super::items::BUBBLE_GAP;
 /// The words under a ghost.
 pub const QUEUED: &str = "Queued";
 
-/// The ghost's Steer at hover mix `h`: always whole (review 13 §1: it read as "will send", with no way to steer).
+/// The ghost's Steer at hover mix `h`: always whole (it read as "will send", with no way to steer).
 pub fn steer_alpha(_h: f32) -> f32 {
     1.0
 }
@@ -65,7 +65,7 @@ fn ghost(i: usize, text: &gpui::SharedString, vs: &ThreadView, view: Entity<Thre
         .px(u(BUBBLE_PAD_X))
         .py(u(BUBBLE_PAD_Y))
         .child(body);
-    // Under it, like T3's (review 13 §1): Steer, at full ink at rest so queue and steer are each one click; edit and
+    // Under it, like T3's: Steer, at full ink at rest so queue and steer are each one click; edit and
     // remove come on hover.
     let (e, x) = (view.clone(), view.clone());
     let tools = div()
@@ -129,7 +129,7 @@ mod tests {
         panic!("not reached: {:?}", view.read_with(cx, |v, _| mine(v)));
     }
 
-    /// SURFACES (Max, Nov 23 night): a message sent while a coding thread's turn runs is a ghost at the thread's foot,
+    /// SURFACES: a message sent while a coding thread's turn runs is a ghost at the thread's foot,
     /// under the live work, at once, with no Queued chip; the turn's end sends it and it reads as the person's bubble,
     /// in order after the answer, the ghost gone.
     #[gpui::test]

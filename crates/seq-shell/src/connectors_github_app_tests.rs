@@ -1,6 +1,5 @@
-//! Max's walk, Dec 1 (lane TOOLS 1): "already connected it, but ... add a token". Nova signs in to GitHub with its own
-//! GitHub App (`github_app`); that sign-in counts in Tools, in a chat's Connect card and when a Pilot calls the GitHub
-//! server. No keychain item is read or written (in-memory stores) and no network leaves the process.
+//! No "add a token" after GitHub is connected: Nova signs in to GitHub with its own GitHub App (`github_app`); that
+//! sign-in counts in Tools, in a chat's Connect card and when a Pilot calls the GitHub server. No keychain item is read or written (in-memory stores) and no network leaves the process.
 
 use super::*;
 use sequence_core::Store;

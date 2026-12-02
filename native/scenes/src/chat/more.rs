@@ -27,7 +27,7 @@ pub fn extra(view: &Entity<ThreadView>, cx: &App) -> Vec<MenuEntry> {
     extra_with(view, true, cx)
 }
 
-/// [`extra`], with Fork or without it (a sidebar row's menu has its own Fork since review 10).
+/// [`extra`], with Fork or without it (a sidebar row's menu has its own Fork).
 fn extra_with(view: &Entity<ThreadView>, fork: bool, cx: &App) -> Vec<MenuEntry> {
     let mut out = Vec::new();
     // Fork (`thread_fork`): a stored thread's own branch. On the sample the drawn model forks the same way.

@@ -33,7 +33,7 @@ pub struct Replies {
     pub replies: usize,
     pub last_reply_at: Option<i64>,
     pub thread_ids: Vec<i64>,
-    /// The newest reply of each thread, newest first (Max, Nov 16: every side thread lists, Slack-style).
+    /// The newest reply of each thread, newest first (every side thread lists, Slack-style).
     pub preview: Vec<ReplyPreview>,
 }
 
@@ -475,8 +475,8 @@ mod tests {
         assert_eq!(s.thread_mark_unread(999).unwrap_err().code, "not_found");
     }
 
-    /// Max's walkthrough, Nov 21 2026: a thread where he said "hi" and nothing answered wore an unread mark, because
-    /// the composer signs his words `me` and only unsigned ones were his.
+    /// A thread where the person said "hi" and nothing answered must not wear an unread mark: the composer signs the
+    /// person's words `me`, and unsigned ones are theirs too.
     #[test]
     fn a_thread_holding_only_the_persons_own_words_is_not_unread() {
         let s = Store::memory_db().unwrap();

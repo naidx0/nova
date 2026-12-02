@@ -132,8 +132,8 @@ fn login_shell_path_markers_timeout_and_failures() {
     assert!(!refresh_path_from_login_shell());
     assert_eq!(std::env::var("PATH").unwrap(), SPARSE);
 
-    // A test profile keeps the PATH it was started with (walk r2, finding 2): the login shell put the machine's own
-    // folders ahead of the fakes, so a real `codex` ran. Here the shell names `one`, which holds a second `codex`.
+    // A test profile keeps the PATH it was started with: the login shell would put the machine's own
+    // folders ahead of the fakes, so a real `codex` would run. Here the shell names `one`, which holds a second `codex`.
     let fakes = dir.join("fakes");
     for d in [&fakes, &one] {
         std::fs::create_dir_all(d).unwrap();

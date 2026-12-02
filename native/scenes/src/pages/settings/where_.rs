@@ -252,7 +252,7 @@ fn sandbox_rows(s: &data::Sandbox, p: Option<Place>, work: Option<AnyElement>, h
     div()
         .w_full()
         .child(own("sb-state", "Connection", status.into_any_element()))
-        // This computer's work folder and its Choose (review 5): with the computer's other settings, not on its row.
+        // This computer's work folder and its Choose: with the computer's other settings, not on its row.
         .children(work.map(|w| own("device-folder-line", "Work folder", w)))
         .child(own("sb-folders", "Folders", folders))
         // Sandbox detail APIs are still missing (GAPS): these rows only pretend to set on real data.
@@ -710,8 +710,8 @@ fn adopt_onboarding_folder(api: &Api, list: &DeviceList) -> bool {
     first.or_else(nova_data::default_folder).is_some_and(|f| api.devices_set_folder(f).is_ok())
 }
 
-/// A yes to linking with no work folder here asks for one at once, the next step of linking (owner, walk r6: "make
-/// sure it's clear that it's required").
+/// A yes to linking with no work folder here asks for one at once, the next step of linking (it must be clear that
+/// it is required).
 fn ask_folder_after(api: &Arc<Api>, yes: bool, cx: &mut App) {
     let none = api.devices_list().ok().and_then(|l| l.devices.into_iter().find(|d| d.this)).is_some_and(|d| d.folder.is_none());
     if yes && none {
@@ -810,12 +810,12 @@ pub(super) fn sel(id: String, e: impl IntoElement) -> Div {
     div().debug_selector(move || id).child(e)
 }
 
-/// The peer-chats notice, word for word, until the person accepts it here: pairing runs on peer chats (walk r6,
-/// owner: "it's a one-time thing, makes sense, it's fine").
+/// The peer-chats notice, word for word, until the person accepts it here: pairing runs on peer chats (a one-time
+/// thing).
 fn notice(api: &Arc<Api>, cx: &App) -> Div {
     let t = cx.theme();
     let text = styled(Role::SECONDARY, t.text2).flex_1().min_w_0().whitespace_normal().line_height(u(18.)).child(RISK_NOTICE);
-    // A decision (#889) wearing the header Add's pill, as Choose folder does (walk r6: a one-time click, not a filled slab).
+    // A decision (#889) wearing the header Add's pill, as Choose folder does (a one-time click, not a filled slab).
     let accept = sel("pair-accept".into(), Button::decision("pair-accept", "Accept", true).in_list().outlined().on_click(on(api, || Action::Accept)));
     div().px(u(sp_7)).py(u(sp_6)).flex().items_center().gap(u(sp_6)).border_b(u(1.)).border_color(t.hairline).child(text).child(accept)
 }
@@ -838,8 +838,8 @@ pub(super) const PILOTS_RUN_ON: &str = "Pilots run on";
 pub(super) const LIST_HEAD: &str = "Available to Pilots";
 pub(super) const LIST_HEAD_SEL: &str = "section-head-Available to Pilots";
 
-/// A linked computer's state in words, and whether it is connected: the tip of the dot beside its name (walk r6,
-/// owner: "Online just be a green status thing... a little status blob with the same [style as the] blue ones we have").
+/// A linked computer's state in words, and whether it is connected: the tip of the dot beside its name (Online is a
+/// green status dot, styled like the blue ones).
 pub(super) fn presence_word(online: bool, seen_ago_ms: Option<i64>) -> (String, bool) {
     match (online, seen_ago_ms) {
         (true, _) => ("Connected".into(), true),
@@ -854,8 +854,8 @@ pub(super) fn presence_word(online: bool, seen_ago_ms: Option<i64>) -> (String, 
     }
 }
 
-/// A computer's line: only what asks something of the person, a stuck memory sync (walk r6, owner: "People
-/// aren't stupid. They can interpret things... minimal friction for their interfaces"). Its state is the dot beside its
+/// A computer's line: only what asks something of the person, a stuck memory sync (people can interpret things;
+/// minimal friction for their interfaces). Its state is the dot beside its
 /// name, how it is linked is on the map, and this computer is the first row with its own form.
 pub(super) fn device_line(d: &DeviceRow, now: i64) -> String {
     let line = memory_line(d, now).filter(|_| !d.this && d.memory.as_deref() == Some("stuck")).unwrap_or_default();
@@ -893,7 +893,7 @@ struct Dev {
 pub(super) const ACCOUNT_WORD: &str = "GitHub";
 
 /// The place each computer's own row carries (one row, T3 Code's linked environments): this computer's is the local
-/// place whatever either is named (walk r6: "29733" and "This PC" were listed twice); another computer's is
+/// place whatever either is named ("29733" and "This PC" were listed twice); another computer's is
 /// the place of its name.
 fn own_places(devs: &[Dev], all: &[data::Sandbox], places: &[Place], owners: &[usize]) -> Vec<Option<usize>> {
     let local = |i: usize| places.get(i).map_or(i == 0, |p| p.id == nova_data::sequence_core::sandboxes::LOCAL);
@@ -911,11 +911,11 @@ fn owner(s: &data::Sandbox, p: Option<&Place>, devs: &[Dev]) -> usize {
 pub const ADD: &str = "devices-add";
 /// This computer's row while it has no work folder.
 pub const CHOOSE_FOLDER: &str = "Choose folder";
-/// The required step's words, in the caution colour (owner, walk r6: "make sure it's clear that it's required").
+/// The required step's words, in the caution colour (it must be clear that it is required).
 pub const NEEDS_FOLDER: &str = "Needs a work folder";
 
 /// This computer's line: a caution lead while it has no work folder (the step linking leaves). A chosen one is in its
-/// open settings, not the line (walk r6: "too much writing there").
+/// open settings, not the line (too much writing there).
 fn folder_words(line: &str, folder: Option<&str>) -> (Option<&'static str>, String) {
     (folder.is_none().then_some(NEEDS_FOLDER), line.to_string())
 }
@@ -944,8 +944,8 @@ fn naming(cx: &App) -> Option<(String, Entity<TextField>)> {
     cx.try_global::<Naming>().and_then(|n| n.0.clone())
 }
 
-/// A computer is renamed on its row from the first minute (Max, Dec 1: "you can also change obviously the name of
-/// the machines"): this computer's name is kept before peer chats run; a row still asking is not renamed.
+/// A computer is renamed on its row from the first minute (a computer's name can be changed): this computer's name
+/// is kept before peer chats run; a row still asking is not renamed.
 fn renamable(d: &Dev) -> bool {
     !d.asked
 }
@@ -956,7 +956,7 @@ fn computer(d: &Dev) -> crate::computers::Computer {
     crate::computers::Computer { key, name: d.name.clone(), icon: d.kind, auto: crate::computers::auto(&d.name, d.remote, d.this, d.form) }
 }
 
-/// Rename (owner, walk r6: "make sure renaming stuff is easy"): the name becomes a field holding it, Enter keeps the
+/// Rename (renaming must be easy): the name becomes a field holding it, Enter keeps the
 /// new one and Escape the old.
 fn start_rename(id: String, name: String, window: &mut Window, cx: &mut App) {
     let field = cx.new(|cx| TextField::new("Name", Role::BODY, cx).with_text(name));
@@ -987,8 +987,8 @@ fn save_name(key: &str, name: &str, cx: &mut App) {
     end_rename(cx);
 }
 
-/// A computer's icon on its row: a press opens its name and icon ([`crate::computers::edit`]; owner, Nov 30 16:26 walk
-/// r6: "set by an icon set for them in your actual environment setup"), under the row `row` records, never over it.
+/// A computer's icon on its row: a press opens its name and icon ([`crate::computers::edit`]; set from an icon set in
+/// the environment setup), under the row `row` records, never over it.
 fn icon_button(di: usize, d: &Dev, row: overlays::AnchorSlot, cx: &mut App) -> AnyElement {
     let slot = overlays::AnchorSlot::new();
     let (probe, at) = (slot.probe(), row);
@@ -1015,7 +1015,7 @@ fn icon_button(di: usize, d: &Dev, row: overlays::AnchorSlot, cx: &mut App) -> A
         .into_any_element()
 }
 
-/// A computer's "..." menu (owner, walk r6: the row keeps one main action): its place's Open or Set up and settings,
+/// A computer's "..." menu (the row keeps one main action): its place's Open or Set up and settings,
 /// Rename, a changed work folder for this computer, and Run here, Describe screen and Remove for a linked one. Each item's
 /// handle is `device-<what>-<row>`; Run here's names its words too.
 fn device_menu(di: usize, d: &Dev, place: Option<(usize, &'static str, Option<Place>)>, api: Option<&Arc<Api>>, rename: bool) -> AnyElement {
@@ -1126,8 +1126,7 @@ fn joining_words(name: &str, number: &str) -> String {
 }
 
 /// An ask row's words (939): the whole ask as its title and the pairing number's first two groups as its line, the
-/// glance both screens share; its one Link answers at once (walk r6, owner: "I'm going to have to click allow, link,
-/// allow to all six groups").
+/// glance both screens share; its one Link answers at once (not allow, link, then allow on all six groups).
 fn ask_words(name: &str, number: &str, held: bool) -> (String, String) {
     let ask = if held { "is ready to link" } else { "wants to link" };
     (format!("{name} {ask} to this computer"), super::people::short(number))
@@ -1270,7 +1269,7 @@ fn set_device_on(key: String, on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// "Where Pilots run" (Reason's cloud and local page, Max's Nov 23 review): where Pilots run unless one has its own
+/// "Where Pilots run" (Reason's cloud and local page): where Pilots run unless one has its own
 /// place (the `sandbox` key `pilot_place` falls back to: this computer or a paired one; it moved here from General) and this computer's switch (T3 Code's "This app,
 /// Local environment"), in one card above the computers. No cloud row: the core has no cloud sandbox yet.
 fn local_section(on: bool, cx: &mut App) -> Div {
@@ -1378,7 +1377,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         }
         None => (None, false, false),
     };
-    // Review 5 (Nov 19, "T3 Code is such a nicer experience, putting it all together"): one Add in the header, as T3
+    // As T3 Code puts it all together: one Add in the header, as T3
     // Code's linked environments have one. It opens the Add sheet with its two ways to link.
     // The Map needs a column it fits across; a narrower one (the smallest windows) reflows to the List.
     let roomy = where_map::roomy(cx);
@@ -1458,8 +1457,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     // which carries the place's Open and pencil and opens its settings below. Only other places (Docker) nest under it.
     let own = own_places(&devs, &all, &places, &owners);
     let local = local_runs_now(cx);
-    // With no other computer the list is this computer's row (walk r6: "No other computers yet... too much
-    // writing there").
+    // With no other computer the list is this computer's row ("No other computers yet" was too much writing).
     let listed = if map { 0 } else { devs.len() + all.len() - own.iter().flatten().count() };
     let n = listed + waiting.len() + reads.len();
     let mut k = 0;
@@ -1489,7 +1487,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         if let Some(lead) = needs {
             r = r.sub_lead(lead, t.warn);
         }
-        // Owner, walk r6: the name is edited where it stands; a click on it makes it a field.
+        // The name is edited where it stands; a click on it makes it a field.
         let id = if d.key.is_empty() { d.name.to_string() } else { d.key.clone() };
         let rename = renamable(d);
         match naming(cx).filter(|(k, _)| *k == id) {
@@ -1501,7 +1499,7 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             None => {}
         }
         // Its state beside its name: the sidebar's dot, green while connected, grey while not; the words are its tip
-        // (walk r6, owner: "Online just be a green status thing... a little status blob").
+        // (Online is a green status dot).
         if !d.this && !d.asked {
             let (word, on) = presence_word(d.online, d.seen_at.map(|at| now - at));
             let (said, ink) = (format!("device-{di}-status:{word}"), format!("device-{di}-dot:{}", if on { "green" } else { "grey" }));
@@ -1517,9 +1515,9 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             let waiting = sel(drawn, label("Waiting\u{2026}", Role::SECONDARY, t.text2));
             r = r.right(sel(format!("device-asked-{di}"), waiting));
         }
-        // The row's one main action (owner, walk r6): Choose folder while this computer has none; a chosen one changes
+        // The row's one main action: Choose folder while this computer has none; a chosen one changes
         // in its open settings, or in its menu when it has none to open. It is the header's Add pill, not an ink fill
-        // (owner: "Choose folder and the Add pills look kind of similar... it's just eating up a lot of screen space").
+        // (an ink fill ate a lot of screen space for a one-time click).
         if d.this && d.folder.is_none() {
             r = r.right(folder_button(api.as_ref(), CHOOSE_FOLDER, ButtonKind::Secondary));
         }
@@ -1626,7 +1624,7 @@ fn map_view(arg: &str, devs: &[Dev], own: &[Option<usize>], owners: &[usize], al
             let on = d.this || d.asked || device_on_now(&id, cx);
             let line = where_map::line_of(d.online, d.path.as_deref(), on);
             let pilots = own[di].map(|i| all[i].pilots.to_string()).filter(|p| !p.is_empty() && p != "None");
-            // The state is the list's dot beside the name (walk r6); the line says only Pilots, a wait or off.
+            // The state is the list's dot beside the name; the line says only Pilots, a wait or off.
             let (dot, sub) = match (d.asked, line) {
                 _ if d.this => (None, String::new()),
                 (true, _) => (None, "Waiting\u{2026}".to_string()),
@@ -1746,7 +1744,7 @@ mod devices_tests {
     fn machine(net: &MemNetwork, name: &str, now: i64) -> Machine {
         let net = net.clone();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let mut m = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Max", f, now).unwrap();
+        let mut m = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Ana", f, now).unwrap();
         m.acknowledge(now).unwrap();
         m.set_device_name(name);
         m.choose_device_folder(std::env::temp_dir(), now).unwrap();
@@ -1819,7 +1817,7 @@ mod devices_tests {
         }
     }
 
-    /// Link on the waiting row: the one yes (walk r6).
+    /// Link on the waiting row: the one yes.
     fn allow(cx: &mut VisualTestContext) {
         click(cx, "device-allow-0");
     }
@@ -1835,8 +1833,8 @@ mod devices_tests {
     /// Without the peer-chats notice accepted, opening Devices starts nothing and the page asks for it in one line;
     /// Accept starts this computer's node (on the in-memory network), and then Connect, a waiting computer's Allow and
     /// the circle with presence and path work as on a node that started with the app.
-    /// Walk r6 (owner, on the notice over the list: "it's a one-time thing, makes sense, it's fine"; on "No other
-    /// computers yet": "a lot of slop... too much writing there"): the notice stays where it was, and alone the list is
+    /// The notice over the list is a one-time thing and fine where it is; "No other
+    /// computers yet" was too much writing: the notice stays where it was, and alone the list is
     /// this computer's row.
     #[gpui::test]
     fn the_page_asks_for_the_notice_before_anything_starts_and_then_pairs(cx: &mut TestAppContext) {
@@ -1888,7 +1886,7 @@ mod devices_tests {
         assert_eq!(starts.load(Ordering::SeqCst), 1, "one node");
     }
 
-    /// Walk r6 ("What if I'm not home?"): Show my code before this computer has reached its relay asks again quietly
+    /// Away from home: Show my code before this computer has reached its relay asks again quietly
     /// instead of a toast at once, and shows the code once the relay is reached; still unreached after a few seconds,
     /// it says so once.
     #[gpui::test]
@@ -1931,8 +1929,8 @@ mod devices_tests {
         assert_eq!(toasts(cx), ["Still reaching the relay. Try again in a moment."], "said once, after a few seconds");
     }
 
-    /// Walk r6 (owner: "consistency... Choose folder and the Add pills look kind of similar...
-    /// it's a one-time click but it's just eating up a lot of screen space"): Choose folder and the notice's Accept are
+    /// Consistency: Choose folder and the Add pills looked alike, and a one-time click
+    /// ate a lot of screen space: Choose folder and the notice's Accept are
     /// the header's Add pill (its height, an outline, no ink fill), and this computer's row is a standard two-line row
     /// with its name and line in the middle of it.
     /// Contract change: Choose folder was the row's ink primary and Accept the notice's filled decision button.
@@ -1961,7 +1959,7 @@ mod devices_tests {
         assert!((above - below).abs() <= 1.0, "its name and line sit in the middle of it: {above} over, {below} under");
     }
 
-    /// The folder onboarding chose is this computer's work folder (walk r6: Devices said "Needs a work folder" right
+    /// The folder onboarding chose is this computer's work folder (Devices said "Needs a work folder" right
     /// after onboarding chose one): Devices takes the folder new threads open in once setup is done. Before setup is
     /// done it still asks (control).
     #[gpui::test]
@@ -2104,8 +2102,8 @@ mod devices_tests {
         assert!(cx.debug_bounds("device-more-1").is_some(), "the new device row is listed");
     }
 
-    /// Owner, walk r6 ("make sure renaming stuff is easy"; "Rename by clicking the name, edited in place (Enter saves,
-    /// Escape cancels)"): a click on this computer's name makes it a field holding it; Escape keeps the old name, Enter
+    /// Renaming is easy: rename by clicking the name, edited in place (Enter saves,
+    /// Escape cancels). A click on this computer's name makes it a field holding it; Escape keeps the old name, Enter
     /// keeps the new one in the peer store the others are sent it from; the menu's Rename makes the same field.
     #[gpui::test]
     fn a_computer_is_renamed_where_its_name_stands(cx: &mut TestAppContext) {
@@ -2143,7 +2141,7 @@ mod devices_tests {
     }
 
     /// E1 (T3 Code's local environment switch): "This computer" saves `local_runs`. Its switch says so; the row's line
-    /// no longer repeats it (walk r6, owner: "People aren't stupid. They can interpret things").
+    /// no longer repeats it (people can interpret things).
     #[gpui::test]
     fn this_computers_switch_turns_agents_off_and_on(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -2171,7 +2169,7 @@ mod devices_tests {
         assert!(on(), "on again");
     }
 
-    /// E2: a linked computer's switch turns it off and on again (the switch says which; walk r6: not its line).
+    /// E2: a linked computer's switch turns it off and on again (the switch says which; not its line).
     #[gpui::test]
     fn a_linked_computers_switch_turns_it_off_and_on(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -2293,7 +2291,7 @@ mod devices_tests {
         let (_view, cx) = cx.add_window_view(|_, _| Layered);
         cx.run_until_parked();
         assert_eq!(names(cx), ["Studio"], "this computer, from seq-shell");
-        // Contract change (owner, walk r6: secondary actions go into a "..." menu): this computer's menu renames it and
+        // Contract change (secondary actions go into a "..." menu): this computer's menu renames it and
         // never removes it.
         click(cx, "device-more-0");
         placed(cx);
@@ -2348,7 +2346,7 @@ mod devices_tests {
         yes.unwrap();
         spin("the phone is listed through the circle", cx, &home, &mut [&mut laptop, &mut phone], &mut clock, |cx| names(cx) == ["Studio", "Laptop", "Phone"] && cx.debug_bounds("device-more-2").is_some());
 
-        // Remove is in the row's menu (walk r6: it was a row of buttons under the more button); then the phone is gone
+        // Remove is in the row's menu (it was a row of buttons under the more button); then the phone is gone
         // here and on the laptop that paired it.
         click(cx, "device-more-2");
         placed(cx);
@@ -2460,7 +2458,7 @@ mod devices_tests {
         });
         assert!(!linked(&home), "nothing links on that computer's yes alone");
         assert!(cx.debug_bounds("device-joining").is_none(), "the yes replaced the waiting row");
-        // Walk r6 rewrite of 840/967 (owner: "I'm going to have to click allow, link, allow to all six groups"): the
+        // Rewrite of 840/967 (not allow, link, then allow on all six groups): the
         // row's Link is the one yes; the six groups are on the row itself.
         click(cx, "device-link-0");
         assert!(!cx.update(|_, cx| overlays::is_open("devices-confirm", cx)), "no second sheet");
@@ -2470,7 +2468,7 @@ mod devices_tests {
         assert!(laptop.is_linked(&home.with(|m| Ok(m.key().to_hex())).unwrap()));
     }
 
-    /// Walk r6 rewrite of 967 (owner: "I'm going to have to click allow, link, allow to all six groups"): a waiting
+    /// Rewrite of 967 (not allow, link, then allow on all six groups): a waiting
     /// row's one Link lets the computer in at once, with no sheet of six groups first.
     #[gpui::test]
     fn link_on_a_waiting_row_lets_the_computer_in_at_once(cx: &mut TestAppContext) {
@@ -2578,7 +2576,7 @@ mod devices_tests {
     }
 
     /// 939: an ask row's title states the whole ask and its line is the number's first two groups; both rows read the
-    /// same, and each one's Link answers at once (walk r6).
+    /// same, and each one's Link answers at once.
     #[test]
     fn a_devices_ask_reads_as_a_sentence() {
         let two: Vec<&str> = SAMPLE_NUMBER.split(' ').take(2).collect();
@@ -2778,7 +2776,7 @@ mod devices_tests {
         let held = json!([{ "key": studio, "name": "Studio", "at": clock - 60_000, "joins": true }]);
         db.write(|t| t.put("held", &held)).unwrap();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let mut m = Machine::with_db(db, &MemVault::default(), "Max", f, clock).unwrap();
+        let mut m = Machine::with_db(db, &MemVault::default(), "Ana", f, clock).unwrap();
         m.acknowledge(clock).unwrap();
         let live = api.live.get().unwrap().clone();
         assert!(live.peers.set(Arc::new(PeersApp::on(m))).is_ok());
@@ -2971,7 +2969,7 @@ mod tests {
         cx.debug_bounds(sel).is_some()
     }
 
-    /// A computer's state in words, and whether it is the green one: its dot's tip (walk r6).
+    /// A computer's state in words, and whether it is the green one: its dot's tip.
     #[test]
     fn a_computers_dot_says_its_state_in_words_on_hover() {
         use super::presence_word as w;
@@ -2982,14 +2980,14 @@ mod tests {
         assert_eq!(w(false, None), ("Offline".to_string(), false), "never seen");
     }
 
-    /// Owner, walk r6 ("The icon is picked by device type automatically: Mac laptop, Mac desktop, Windows PC, phone,
-    /// server"; the "two layered squares" were the Windows logo): a computer wears its form, one of the icons.json
+    /// The icon is picked by device type automatically: Mac laptop, Mac desktop, Windows PC, phone,
+    /// server (the "two layered squares" were the Windows logo): a computer wears its form, one of the icons.json
     /// Devices set, each of which has its icon.
     #[test]
     fn a_computer_wears_the_icon_of_its_form() {
         use crate::computers::{device_form, mac_form};
         let cases = [
-            ("Max's MacBook Pro", false, "laptop"),
+            ("Ana's MacBook Pro", false, "laptop"),
             ("LAPTOP-9X2KQ", false, "laptop"),
             ("DESKTOP-PC00001", false, "monitor"),
             ("Mac mini", false, "monitor"),
@@ -3016,8 +3014,8 @@ mod tests {
         }
     }
 
-    /// Walk r6 (owner: "Online just be a green status thing... a little status blob with the same [style as the]
-    /// blue ones we have"): each linked computer wears the sidebar's dot beside its name, green while connected, grey
+    /// Online is a green status dot, styled like the
+    /// blue ones: each linked computer wears the sidebar's dot beside its name, green while connected, grey
     /// while offline; the words are its tip. This computer wears none.
     /// Contract change: the state was words beside the name ("Connected" in green, "Offline, last seen 1h ago").
     #[gpui::test]
@@ -3042,7 +3040,7 @@ mod tests {
     }
 
     /// The computer the person's GitHub account linked wears "GitHub" beside its dot, one quiet word in the quiet ink
-    /// (Max: "You can detect the devices"); one linked by a code, and this computer, say nothing more. Add stays.
+    /// (the devices can be detected); one linked by a code, and this computer, say nothing more. Add stays.
     #[gpui::test]
     fn a_computer_the_account_linked_says_github_beside_its_dot(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -3058,9 +3056,9 @@ mod tests {
         assert!(cx.debug_bounds(super::ADD).is_some(), "Add stays");
     }
 
-    /// Walk r6 (owner: "Choose folder: make sure it's clear that it's required, I feel like that's one big thing"): with
+    /// Choose folder must read clearly as required: with
     /// no work folder this computer's line leads with the required step in the caution colour.
-    /// Contract change (walk r6, owner: "minimal friction for their interfaces"): with one, the line says nothing
+    /// Contract change (minimal friction for their interfaces): with one, the line says nothing
     /// (it said "This computer, work folder /w"); the folder is in the computer's open settings.
     #[test]
     fn a_missing_work_folder_reads_as_a_required_step() {
@@ -3068,8 +3066,8 @@ mod tests {
         assert_eq!(super::folder_words("", Some("/w")), (None, String::new()));
     }
 
-    /// Walk r6 (owner: "People aren't stupid. They can interpret things... minimal friction for their
-    /// interfaces"): a computer's line says only what asks for the person, a stuck memory sync; not "This computer", not
+    /// People can interpret things; minimal friction for their
+    /// interfaces: a computer's line says only what asks for the person, a stuck memory sync; not "This computer", not
     /// how it is linked, not a sync that is fine.
     #[test]
     fn a_computers_line_says_only_what_asks_for_the_person() {
@@ -3099,7 +3097,7 @@ mod tests {
         assert_eq!(super::device_line(&d(false, true, Some("direct"), Some("stuck")), now), "Memory sync stuck");
     }
 
-    /// Walk r6 (owner: "too much writing there"): on the sample every computer's row is its name alone (no
+    /// Too much writing there: on the sample every computer's row is its name alone (no
     /// "This computer, Everyone", no "Windows 11"), the name in the middle of its row.
     #[gpui::test]
     fn a_row_is_its_name_unless_something_asks_for_the_person(cx: &mut TestAppContext) {
@@ -3112,7 +3110,7 @@ mod tests {
         }
     }
 
-    /// Walk r6 ("why am I seeing it twice, the same device"): this computer named by its host ("29733") and
+    /// The same device was listed twice: this computer named by its host ("29733") and
     /// the local place named "This PC" are one row; a linked computer still takes the place of its own name.
     #[test]
     fn this_computer_and_its_local_place_are_one_row_whatever_their_names() {
@@ -3136,10 +3134,10 @@ mod tests {
         }
     }
 
-    /// Review 6 (Nov 20: the code card "looks kind of ugly"): the code's field takes the width it sits in.
+    /// The code card looked unfinished: the code's field takes the width it sits in.
     /// Contract change (617 Add sheet): the field moved from a card under the list into the Add sheet's Link a
-    /// computer, and Connect into the sheet's decision row under it: Connect takes 60 of the row to Cancel's 40 (Max's
-    /// Nov 26 rule) and is the sheet's one filled button.
+    /// computer, and Connect into the sheet's decision row under it: Connect takes 60 of the row to Cancel's 40 (the
+    /// decision row's rule) and is the sheet's one filled button.
     #[gpui::test]
     fn the_code_field_takes_the_sheet_and_connect_leads_its_decision_row(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -3158,8 +3156,8 @@ mod tests {
         assert_eq!(filled, 1, "Connect is the sheet's one filled button");
     }
 
-    /// Review 5 (Nov 19: "Settings, devices, aka environments ... T3 Code is just such a nicer experience, putting it
-    /// all together"): the header has one Add, as T3 Code's linked environments have. Nothing else on the page makes a
+    /// Settings > Devices (environments) puts it all together as T3 Code does:
+    /// the header has one Add, as T3 Code's linked environments have. Nothing else on the page makes a
     /// pairing code (the Mac and Windows rows made the same one as Add device).
     /// Contract change (617 Map and Add sheet): Add opens one sheet with two ways to link, a computer (its code or
     /// link, or this one's code) and a server (its line), side by side; the code field lives in it, and a sandbox is
@@ -3236,8 +3234,8 @@ mod tests {
         }
     }
 
-    /// Walk r6 (owner: "Online just be a green status thing... a little status blob with the same [style as the]
-    /// blue ones we have"): on the Map too each linked computer's box wears the list's dot beside its name, green while
+    /// Online is a green status dot, styled like the
+    /// blue ones: on the Map too each linked computer's box wears the list's dot beside its name, green while
     /// connected, grey while offline, the words its tip; the line's pill already names the path.
     /// Contract change: a box's line led with its state in words ("Connected" in green, "Offline, last seen 1h ago").
     #[gpui::test]
@@ -3285,7 +3283,7 @@ mod tests {
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices/map".into()), Chrome::Mac));
         // A 1280 window's column is 663 after UX batch 3: the window less the sidebar, the nav and the page's insets.
-        // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"): the rail grew
+        // Contract change (Settings bigger so the change shows): the rail grew
         // from 240 to NAV_W, and each column is that much narrower; the default window's is no longer the 736 cap.
         let wider = super::super::NAV_W - 240.;
         // The middle column stays 663: a window wider by what the rail grew.
@@ -3462,7 +3460,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let home = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::pages::home::state(cx).sandboxes.iter().map(|s| (s.name.to_string(), s.status.to_string())).collect::<Vec<_>>());
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("sandboxes".into()), Chrome::Mac));
-        // Room for every row: with the taller rows (owner, walk Nov 29 17:13) Remove fell under a 1080 window's fold.
+        // Room for every row: with the taller rows Remove fell under a 1080 window's fold.
         cx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1400.)));
         assert_eq!(home(cx).len(), 1, "this computer");
         // Owner, Nov 19: a computer's settings are closed until its row is pressed.
@@ -3522,9 +3520,9 @@ mod tests {
     }
     /// A computer and the place of its own name are one row (as T3 Code lists a linked environment once): the row's menu
     /// holds the place's Open, and only a place with another name (Docker) nests under it.
-    /// Contract change (owner, walk r6: "Open, rename and the other secondary actions go into a ... menu"): Open was a
+    /// Contract change (Open, rename and the other secondary actions go into a "..." menu): Open was a
     /// button on the row.
-    /// Contract change (Nov 19 review 5, with review 2's "Devices hides detail until pressed"): the work folder's Choose
+    /// Contract change (Devices hides detail until pressed): the work folder's Choose
     /// left the row, where it was a bare word beside Open; it is on the Work folder line of this computer's open
     /// settings. The row keeps one thing to do.
     #[gpui::test]
@@ -3600,7 +3598,7 @@ mod tests {
         assert!(!drawn(cx, "dev-0-sb-1"), "not under This PC");
         assert!(drawn(cx, super::ADD), "one Add in the header");
         assert!(!drawn(cx, "pair-phone") && !drawn(cx, "pair-qr"), "no phone client: no Phone row, no QR tile");
-        // Contract change (walk r6): the row's more button opens a menu (it drew a row of buttons); Run here's handle
+        // Contract change: the row's more button opens a menu (it drew a row of buttons); Run here's handle
         // carries its words.
         click(cx, "device-more-1");
         placed(cx);
@@ -3648,7 +3646,7 @@ mod tests {
         assert!(said.iter().any(|m| m.body == "Running on this computer"), "{said:?}");
     }
 
-    /// Add sandbox, a row's pencil and the setup-script pencil open on the one pop-up shell (walk r6 CS2; was T77's
+    /// Add sandbox, a row's pencil and the setup-script pencil open on the one pop-up shell (CS2; was T77's
     /// kit card with a glyph and a 12 title): the title in the shell's role, the x, the decision row.
     /// Contract change (617 Add sheet): Add sandbox left the header's menu for this computer's open settings.
     #[gpui::test]
@@ -3658,7 +3656,7 @@ mod tests {
         let booted = nova_data::testing::boot_temp("sandbox-cards");
         cx.update(|cx| nova_data::install(booted, cx));
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("devices".into()), Chrome::Mac));
-        // This computer's menu has its place's settings (walk r6: it was the row's pencil); its open settings have the
+        // This computer's menu has its place's settings (it was the row's pencil); its open settings have the
         // setup script's pencil and Add sandbox.
         click(cx, "dev-0-sb-0");
         for open in ["device-edit-0", "setup-script-edit", "add-sandbox"] {

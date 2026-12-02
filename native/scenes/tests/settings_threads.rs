@@ -59,8 +59,8 @@ fn the_page_draws_its_rows_and_restore_brings_a_chat_back(cx: &mut TestAppContex
     vcx.simulate_click(restore.center(), Modifiers::none());
     vcx.run_until_parked();
     assert!(!api.store.lock().unwrap().thread(id).unwrap().unwrap().archived, "back in the list");
-    // Contract change (walk r6, Max: "People aren't stupid. They can interpret things... minimal friction for
-    // their interfaces"; was a "None yet" line): with none archived, the Archived chats table goes.
+    // Contract change (people can interpret things, so minimal friction in
+    // their interfaces; was a "None yet" line): with none archived, the Archived chats table goes.
     assert!(vcx.debug_bounds("table-Archived chats-top").is_none() && vcx.debug_bounds("threads-archived-0").is_none(), "and the table with it");
 }
 
@@ -84,9 +84,9 @@ fn chats_lines_up_with_the_other_row_pages(cx: &mut TestAppContext) {
     assert_eq!(chats, notes, "same left edge and width");
 }
 
-/// Walk round 2: with nothing archived, Archived chats drew its group card empty, a grey bar, with "None yet" under it
-/// on the page. Contract change (walk r6, Max: "People aren't stupid. They can interpret things... minimal
-/// friction for their interfaces"; was the "None yet" line inside the card): with nothing archived there is no card
+/// With nothing archived, Archived chats drew its group card empty, a grey bar, with "None yet" under it
+/// on the page. Contract change (people can interpret things, so minimal
+/// friction in their interfaces; was the "None yet" line inside the card): with nothing archived there is no card
 /// and no line; the rows above it stay.
 #[gpui::test]
 fn none_archived_draws_no_archived_card(cx: &mut TestAppContext) {

@@ -321,8 +321,8 @@ fn the_check_mark_sits_on_one_twin_row(cx: &mut TestAppContext) {
 }
 
 /// 1122: the Pilot moved from Sonnet to Codex GPT A; the reopened selector, Enter pressed and nothing else, keeps the
-/// Pilot on Codex (Enter reports the row it opened on like a click does). Contract change (Max's walkthrough, Nov 21
-/// 2026: "no second panel repeating Model and Autonomy over Details"): the DM's one model selector is Details' Model
+/// Pilot on Codex (Enter reports the row it opened on like a click does). Contract change (no second
+/// panel repeating Model and Autonomy over Details): the DM's one model selector is Details' Model
 /// row, so the reopened selector is that one.
 #[gpui::test]
 fn enter_on_the_reopened_dm_settings_selector_keeps_codex(cx: &mut TestAppContext) {

@@ -301,6 +301,32 @@ for line in sys.stdin:
                      "result": said if ok else None, "error": None if ok else said}})
                 note("item/agentMessage/delta", {"delta": f" result {k}: {said}"})
             c.close()
+        # "MCPX <server> <tool> <json>" (the MCP matrix, crates/seq-shell/tests/mcp_matrix.rs): what Codex does with one
+        # server thread/start configured, by name. It starts it and lists its tools, asks about the call with an MCP
+        # elicitation that names the server, and on accept calls it. The text says " servers=[..]",
+        # " tools <server>=[..]" (or why it has none), " call <server>.<tool>: allow|deny" and " result: <the tool's
+        # text>". An ask answered with an error is a deny. The last such line of a turn is the one run.
+        import re as _mx_re
+        for srv, tool, raw in _mx_re.findall(r"MCPX (\S+) (\w+) (\{.*\})\r?$", text, _mx_re.M)[-1:]:
+            import fake_mcp
+            args = json.loads(raw); servers = start.get("config") or {}
+            note("item/agentMessage/delta", {"delta": " servers=" + json.dumps(fake_mcp.names(servers))})
+            c, listed = fake_mcp.open_named(servers, srv)
+            note("item/agentMessage/delta", {"delta": f" tools {srv}=" + (json.dumps(listed) if c else listed)})
+            if not c: continue
+            item = {"type": "mcpToolCall", "id": "mx_call", "server": srv, "tool": tool, "arguments": args}
+            note("item/started", {"item": dict(item, status="inProgress")})
+            out({"id": 130, "method": "mcpServer/elicitation/request", "params": {"threadId": p["threadId"], "turnId": turn,
+                 "serverName": srv, "mode": "form", "message": f'Allow the {srv} MCP server to run tool "{tool}"?',
+                 "requestedSchema": {"type": "object", "properties": {}},
+                 "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": args, "persist": ["session", "always"]}}})
+            r = json.loads(sys.stdin.readline())
+            yes = "error" not in r and r["result"]["action"] == "accept"
+            note("item/agentMessage/delta", {"delta": f" call {srv}.{tool}: " + ("allow" if yes else "deny")})
+            ok, said = c.call(tool, args) if yes else (False, "declined")
+            note("item/completed", {"item": dict(item, status="completed" if ok else "failed", result=said if ok else None, error=None if ok else said)})
+            if yes: note("item/agentMessage/delta", {"delta": " result: " + said})
+            c.close()
         if "tree drawing" in text:
             # A Pilot's DM ask to start a coding sub-thread: list the harness tools exactly as this session got them,
             # ask about delegate as Codex asks about an MCP call, then run it and await the child.
@@ -399,17 +425,17 @@ for line in sys.stdin:
             note("item/started", dict(ids, item=msg))
             for d in [" The parser ", "is fixed."]: note("item/agentMessage/delta", dict(ids, itemId="msg_1", delta=d))
             note("item/completed", dict(ids, item=dict(msg, text=" The parser is fixed.")))
-        if "two messages" in text:  # a commentary message, then the answer: two agent messages in one turn (Nov 25 walk)
+        if "two messages" in text:  # a commentary message, then the answer: two agent messages in one turn
             ids = {"threadId": p["threadId"], "turnId": turn}
             for n, (mid, parts) in enumerate([("msg_a", ["Hi! I'm ready ", "to help with the project."]), ("msg_b", ["Hi! What would you ", "like me to work on?"])]):
                 msg = {"type": "agentMessage", "id": mid, "text": ""}
                 note("item/started", dict(ids, item=msg))
                 for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
                 note("item/completed", dict(ids, item=dict(msg, text="".join(parts))))
-        if "marker split" in text:  # a reaction marker split across streamed chunks, then prose (Nov 25 walk)
+        if "marker split" in text:  # a reaction marker split across streamed chunks, then prose
             ids = {"threadId": p["threadId"], "turnId": turn}
             for d in ["[[re", "act:wor", "king]]I can see ", "the project folder."]: note("item/agentMessage/delta", dict(ids, itemId="msg_m", delta=d))
-        if "long command" in text:  # a command whose text is a whole HTML heredoc (Nov 25 walk)
+        if "long command" in text:  # a command whose text is a whole HTML heredoc
             ids = {"threadId": p["threadId"], "turnId": turn}
             heredoc = "/bin/bash -lc \"cat > tree.html <<'EOF'\n<!doctype html>\n" + "<p>row</p>\n" * 60 + "EOF\""
             cmd = {"type": "commandExecution", "id": "cmd_h", "command": heredoc, "cwd": start.get("cwd") or ".", "processId": None,

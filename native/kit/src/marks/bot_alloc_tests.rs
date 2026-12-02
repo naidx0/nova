@@ -106,7 +106,7 @@ fn the_editor_spec_never_overwrites_the_allocated_pair() {
     assert_eq!(kept.colour, stored.colour);
 }
 
-/// Owner, Nov 28 walk (06): "There's not enough colours to choose from." A Pilot may now wear any of the 18 offered
+/// More colours to choose from: a Pilot may now wear any of the 18 offered
 /// colours, kept beside the seed. Migration: a mark stored before (a seed and no colour) reads the colour it always
 /// did, the pair's swatch, and its design is untouched; a stored colour wins.
 #[test]
@@ -167,9 +167,9 @@ fn off_wheel(order: &[usize]) -> Vec<String> {
     out
 }
 
-/// Owner, Nov 29 2026 16:22 (walk r6, 07, the colour picker): "align stuff, pink colour should be with other pink
-/// colours". The offered colours run as a hue wheel: the neutral first, then coral round to the pinks, a lighter one
-/// first where two share a hue. The planted control is the old order (by row: the muted eight, then the vivid ten).
+/// The colour picker keeps like colours together (a pink beside the other pinks). The offered colours run as a hue
+/// wheel: the neutral first, then coral round to the pinks, a lighter one first where two share a hue. The planted
+/// control is the old order (by row: the muted eight, then the vivid ten).
 #[test]
 fn the_offered_colours_run_round_the_hue_wheel() {
     let bad = off_wheel(&super::bot_alloc::OFFERED_COLOURS);
@@ -209,8 +209,8 @@ fn too_close(order: &[usize]) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-/// Owner, Nov 29 2026 17:13 (walk r6, the colour picker): "purples, pinks, greens need to be layered together... there
-/// shouldn't be one long section and then four under. If we have 12, it should be six and six." Twelve colours, each
+/// The colour picker layers purples, pinks and greens together in even rows, never one long section and four under:
+/// twelve colours, six and six, each
 /// clearly apart from every other on both grounds (the planted control is the eighteen they replace, two teals and two
 /// violets among them). Every colour index wears the offered colour nearest in hue, so a Pilot saved in a dropped
 /// colour keeps its family, and the eight swatches a seed names still draw eight different colours.

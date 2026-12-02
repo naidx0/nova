@@ -20,12 +20,12 @@ fn open_id(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| overlays::open_id(cx).map(|s| s.to_string()))
 }
 
-/// Coordinator, Nov 30, on the walk r6 settle shots ("The message timestamp '2:10 PM' next to 'Lead' renders in the mono
+/// On the settle shots ("The message timestamp '2:10 PM' next to 'Lead' renders in the mono
 /// face, which jars against the sans name. Use the sans face at the meta size and meta colour, with tabular figures if
 /// the kit has them. Keep mono only for code, branches and diff counts"): the drawn header time names the face it is
 /// set in, and it is the UI face with tabular figures. The test text system sets every face at one advance (both read
 /// 50.4 wide), so the face is read off the drawn element's style, not its width. Control: a mono time reads as mono.
-/// Contract change (walk r6, gap 13: the overlay scenes open over the real channel, 102, not a drawn frame): the time is
+/// Contract change (the overlay scenes open over the real channel, 102, not a drawn frame): the time is
 /// read off a message of that channel, which shows its time while its row is hovered.
 #[gpui::test]
 fn a_message_headers_time_is_the_ui_face_not_mono(cx: &mut TestAppContext) {
@@ -48,8 +48,8 @@ fn a_message_headers_time_is_the_ui_face_not_mono(cx: &mut TestAppContext) {
     assert_eq!(mono, nova_kit::typeface::MONO, "control: a mono time reads as the mono face");
 }
 
-/// Walk r6, gap 13 (AU: "every review of Search, the + menu, toasts and notifications shows a banned mic box and an old
-/// header"): every overlay scene opens over today's channel, as the app opens it over the page: 102's #site-launch,
+/// Search, the + menu, toasts and notifications once showed a banned mic box and an old
+/// header: every overlay scene opens over today's channel, as the app opens it over the page: 102's #site-launch,
 /// with its "#" title on the bar's left and the kit's chat box, which has no mic.
 #[gpui::test]
 fn overlay_scenes_open_over_the_real_channel(cx: &mut TestAppContext) {
@@ -260,8 +260,8 @@ fn a_missing_cli_installs_from_the_provider_step(cx: &mut TestAppContext) {
     assert!(toasts.iter().any(|t| t.to_lowercase().contains("install")), "the failed install is said, not hidden: {toasts:?}");
 }
 
-/// 264: a picked tile Sequence cannot put on this computer (no known installer: Antigravity, Google's one entry since
-/// review 12, ships as a desktop app) keeps the provider step up: the one-line reason is drawn and
+/// 264: a picked tile Sequence cannot put on this computer (no known installer: Antigravity, Google's one entry,
+/// ships as a desktop app) keeps the provider step up: the one-line reason is drawn and
 /// the primary button opens the vendor's own install page, never a chat nothing can run.
 #[gpui::test]
 fn a_provider_sequence_cannot_install_stays_on_the_step(cx: &mut TestAppContext) {
@@ -489,7 +489,7 @@ fn lit_scene(s: &'static crate::Scene) -> std::thread::Result<Option<(Vec<[i32; 
     .join()
 }
 
-/// Walk r6 (after gap 13 drew every overlay over the real channel): an overlay scene lights the sidebar row of
+/// With every overlay drawn over the real channel, an overlay scene lights the sidebar row of
 /// the page it opens over, as the app lights the page you are on, so every overlay over #site-launch lights its row as
 /// 102 does. The scenes are every `Route::Foundation` scene of the registry and the stages that draw the sidebar; each
 /// is held to its backdrop (`foundations::backdrop`) opened as a page, with the scene's staging replayed. Control: 102
@@ -532,7 +532,7 @@ fn every_overlay_scene_lights_its_backdrops_row(cx: &mut TestAppContext) {
     assert!(drawn >= 30 && over_channel >= 8, "every overlay scene was read: {drawn} with the sidebar, {over_channel} of the registry's over the channel");
 }
 
-/// Walk r6: the thread menu's interaction scene opens where a right-click on a thread opens it, on Signup form in the
+/// The thread menu's interaction scene opens where a right-click on a thread opens it, on Signup form in the
 /// Threads list (it hung over the Pilots, on a channel's rows), and the row stays lit while its menu shows. The menu is
 /// a thread's (Fork, Copy thread ID) and no two of its rows wear one icon (Mark as read and Settle both wore the check).
 /// Control: closed, the row is not lit.
@@ -597,7 +597,7 @@ fn the_thread_menu_scene_opens_on_a_lit_thread_row(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("overlay-surface").is_none() && !lit(vcx), "control: closed, the row is not lit");
 }
 
-/// Walk r6: the overlays open over the real channel (gap 13), whose box stands its + 5 lower than the old
+/// The overlays open over the real channel, whose box stands its + 5 lower than the old
 /// frame's, so the + menu hung 10.5 over it. The scenes place it off the real +: `plus_rect` is the + the box draws, and
 /// 002's menu ends 5.5 over the button's top, as the app places it. Control: 013 places its menu by its own reference,
 /// 16.5 over the same +, and the reading tells the two apart.

@@ -3,7 +3,7 @@
 //! under it. The first reply starts the thread under the conversation's (core `parent_id`, so the parent's replies row
 //! counts it); a side thread that already exists (a `/btw` answer, a handoff's talk) opens the same way.
 
-use gpui::{div, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
+use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window};
 use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix};
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, Role};
@@ -103,7 +103,7 @@ pub fn watch(parent: &ThreadModel, asker: Mark, other: Mark, child: i64, cx: &mu
 pub fn talk_model(parent: &ThreadModel, asker: Mark, other: Mark, child: i64, items: Vec<Item>) -> ThreadModel {
     ThreadModel {
         key: format!("watch:{child}").into(),
-        // Max, Nov 30 (1626-05: "it should just be in pills right... same way crockbot did that"): a direct thread's
+        // In bubbles, as Grok's chat draws them: a direct thread's
         // bubbles, each Pilot's name over its own, the Markdown inside them.
         kind: Kind::Group,
         name: format!("{} and {}", asker.name(), other.name()).into(),
@@ -130,7 +130,7 @@ impl gpui::Render for Talk {
                 let v = host.read(cx);
                 let mut ui = v.item_ui_with(ix, None, solo);
                 // The main chat's Pilot bubbles' spacing: a run's bubbles a bubble gap apart, a new run a turn under the
-                // last, and nothing over the first (Max, Nov 30 1842-03: no empty band under the head).
+                // last, and nothing over the first (no empty band under the head).
                 ui.gap = match (ix, ui.head) {
                     (0, _) => 0.0,
                     (_, true) => super::items::TURN_GAP,
@@ -185,7 +185,7 @@ pub const FOOT_GAP: f32 = super::view::COMPOSER_FOOT;
 /// A face in the watch pane's head.
 pub const WATCH_FACE: f32 = 20.0;
 
-/// Max's walk, Nov 27 17:39 (22.png): the post on top is drawn as the conversation draws it, its track, its words as
+/// The post on top is drawn as the conversation draws it, its track, its words as
 /// Markdown and what it made, never its first line as plain text. A view of its own, so it reads the conversation once
 /// that has drawn.
 pub struct Post {
@@ -272,9 +272,8 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
     let panel = v.reply_panel.clone()?;
     if let Some(w) = &panel.watch {
         let head = watch_head(w, host, window, cx);
-        // Grok's 1524-01: Close chat at the talk's foot, outside its scroll so it stays while the talk scrolls; it closes
-        // the pane as the head's X does. Max, Nov 30 19:28 (1928-01: "Almost like the chat box but just with the chat box
-        // size"): the chat box's bar, inset and gap.
+        // As Grok's does: Close chat at the talk's foot, outside its scroll so it stays while the talk scrolls; it closes
+        // the pane as the head's X does. Sized like the chat box: the chat box's bar, inset and gap.
         let close = {
             let host = host.clone();
             nova_kit::controls::composer::bar("watch-close-chat", "Close chat", move |_, cx| host.update(cx, |v, cx| v.close_thread_panel(cx)), window, cx)
@@ -322,7 +321,7 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
         .size_full()
         .flex()
         .flex_col()
-        // owner's walk, Nov 28 (06.png): a post taller than the panel pushed the replies and the chat box out of it. The
+        // A post taller than the panel pushed the replies and the chat box out of it. The
         // post scrolls in what the thread leaves it.
         .child(
             div()
@@ -335,7 +334,22 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
                 .border_color(t.hairline)
                 .child(parent),
         )
-        .child(div().flex_1().min_h(u(REPLIES_MIN)).flex().flex_col().pt(u(sp_6)).child(div().debug_selector(|| "thread-panel-replies".into()).flex_1().min_h_0().relative().child(panel.view.clone())))
+        // The replies, then the box, follow the post. A thread with replies fills the pane (the replies scroll in it,
+        // at least 240 px under a tall post); a fresh one is only its box, with what is left under the box, never
+        // between the post and it.
+        .child({
+            let replied = !panel.view.read(cx).model.items.is_empty();
+            // The thread's view lays its box out from its own foot, so a fresh thread is given the box's band.
+            let band = panel.view.update(cx, |v, cx| v.stack_height(cx)) + ThreadView::stack_gap();
+            div()
+                .when(replied, |d| d.flex_1().min_h(u(REPLIES_MIN)))
+                .when(!replied, |d| d.flex_none().h(u(band + sp_6)))
+                .flex()
+                .flex_col()
+                .pt(u(sp_6))
+                .child(div().debug_selector(|| "thread-panel-replies".into()).flex_1().min_h_0().relative().child(panel.view.clone()))
+        })
+        .when(panel.view.read(cx).model.items.is_empty(), |d| d.child(div().flex_1()))
         .into_any_element();
     Some(super::side::Pane { head, body })
 }

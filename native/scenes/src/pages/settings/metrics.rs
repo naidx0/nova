@@ -1,9 +1,9 @@
 //! The workspace's runs (docs/PRODUCT.md "Metrics"), on Settings, Usage: over the last 30 days, how many runs, how many
 //! finished, approvals still waiting and refusals and how fast a run answers, then the same per member and per Pilot.
-//! No cost (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users").
+//! No cost: it is not relevant to the person or the users.
 //! Reads `Api::workspace_metrics` and `Api::workspace_contract_metrics` (rows the machine already holds, no network);
-//! the sample draws three members and two Pilots. Review 9 (Nov 20 2026, "what does this mean? How do you even get
-//! there?"): this was a page of its own, reached only from the "…" beside the person's name, and its spend repeated
+//! the sample draws three members and two Pilots. It was unclear what it meant and how to get there: this was a page
+//! of its own, reached only from the "…" beside the person's name, and its spend repeated
 //! Usage's; it is Usage's lower half now, and the old route opens Usage.
 
 use gpui::{div, AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Styled};
@@ -138,7 +138,7 @@ pub const ROW_H: f32 = 52.0;
 /// `per_run`), then the members, then the Pilots that ran. No spend and no cost of a run.
 pub fn parts(m: &WorkspaceMetrics, per_run: Option<&ContractMetrics>, cx: &App) -> Vec<AnyElement> {
     let tot = &m.totals;
-    // The stats wrap two by two in a narrow column (walk r6: Usage reflows at the narrowest window).
+    // The stats wrap two by two in a narrow column (Usage reflows at the narrowest window).
     let line = |stats: Vec<Div>| div().debug_selector(|| "metrics-line".into()).px(u(ROW_PAD)).py(u(sp_7)).flex().flex_wrap().gap(u(sp_5)).children(stats);
     // One line of four; the first reply joins it when the read gave it. Cache hits are Usage's own number above.
     let mut stats = vec![stat("runs", tot.runs.to_string(), cx), stat("done", completion(tot), cx), stat("held", tot.approvals_held.to_string(), cx)];
@@ -204,22 +204,20 @@ mod tests {
         assert_eq!(s.totals.runs, s.members.iter().map(|m| m.runs).sum::<i64>(), "the sample's totals sum its members");
     }
 
-    /// Review 6, Metrics: "what is it? ... explain it plainly". Every number has a plain name; nothing reads "held" or
-    /// "Approvals held". Contract change (review 9): spend and cache hits are Usage's own numbers above, so the runs
+    /// Metrics explains itself plainly. Every number has a plain name; nothing reads "held" or
+    /// "Approvals held". Contract change: spend and cache hits are Usage's own numbers above, so the runs
     /// section does not repeat them, and the page's opening line went with the page.
     #[test]
     fn every_number_has_a_plain_name() {
         let names: Vec<&str> = STAT_NAMES.iter().map(|(_, n)| *n).collect();
-        // Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for
-        // the users"; was with "Cost of a run").
+        // Contract change (cost is not relevant to the person or the users; was with "Cost of a run").
         assert_eq!(names, ["Runs", "Finished", "Waiting for approval", "First reply"]);
         assert_eq!(waiting_words(2), "2 waiting");
         assert!(names.iter().all(|n| !n.contains("held") && !n.contains('\u{b7}')));
     }
 
-    /// How fast a run answers, in words; a dash where no ended run gives a number. Contract change (walk r6, Max:
-    /// "stuff like cost I don't care about... it's just not relevant for me nor for the users"; was with what a run
-    /// costs).
+    /// How fast a run answers, in words; a dash where no ended run gives a number. Contract change (cost is not
+    /// relevant to the person or the users; was with what a run costs).
     #[test]
     fn the_per_run_words_read_the_medians() {
         let c = sample_contract();
@@ -235,9 +233,9 @@ mod tests {
     }
 
     /// On the person's data Settings, Usage reads the workspace's runs: the runs line, a row per member (contract
-    /// change, walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users":
-    /// was with its spend), no Pilots table while none ran. Contract change (review 9, Nov 20 2026: "what does this
-    /// mean? How do you even get there?"): this was the Metrics page, reached only from the "…" beside the person's
+    /// change: cost is not relevant to the person or the users; was with its spend), no Pilots table while none ran.
+    /// Contract change (it was unclear what it meant and how to get there): this was the Metrics page, reached only
+    /// from the "…" beside the person's
     /// name; it is Usage's lower half, and the old route opens Usage.
     #[gpui::test]
     fn usage_reads_the_workspace_runs_and_the_old_route_opens_it(cx: &mut TestAppContext) {

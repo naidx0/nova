@@ -193,7 +193,7 @@ fn clicking_the_picked_choice_again_clears_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("q-on-1-2").is_none() && cx.debug_bounds("q-on-1-1").is_some(), "cleared: the suggestion stands again");
     view.read_with(cx, |v, _| assert!(!v.answers.contains_key(&1), "the pick is cleared"));
-    // Contract change (Max, Nov 26 2026: the Ask tray has no Send of its own): the chat box's blank send is armed by
+    // Contract change (the Ask tray has no Send of its own): the chat box's blank send is armed by
     // the suggestion and answers it.
     assert!(cx.debug_bounds("q-go-1").is_none(), "the tray has no Send");
     view.read_with(cx, |v, cx| assert!(v.composer.read(cx).blank_sends, "the suggestion arms the chat box's blank send"));
@@ -203,7 +203,7 @@ fn clicking_the_picked_choice_again_clears_it(cx: &mut TestAppContext) {
 }
 
 /// #1045: one 4 px grid step more between the title and the first choice (12, was 8), and Send is the small pill.
-/// Contract change (Max, Nov 26 2026): a Pilot chat docks its question in the Ask tray, so the card is a channel's.
+/// Contract change: a Pilot chat docks its question in the Ask tray, so the card is a channel's.
 #[gpui::test]
 fn the_title_clears_the_choices_and_send_fits_the_card(cx: &mut TestAppContext) {
     init(cx);
@@ -217,12 +217,12 @@ fn the_title_clears_the_choices_and_send_fits_the_card(cx: &mut TestAppContext) 
     assert_eq!(send.size.height, gpui::px(nova_kit::controls::PillSize::Medium.height()), "Send is the card's 40 pill (BRAND.md 16)");
 }
 
-/// Owner, Nov 16 night ("I talked about pills for approvals"), after xai-ref/01-bot-thread-approval.jpg: no radio rows
+/// Approvals are pills, after xai-ref/01-bot-thread-approval.jpg: no radio rows
 /// and no Send; one click answers. Contract change (Good Company BRAND.md 12 and 16, Nov 19 2026; was the amber "Needs
-/// your OK" eyebrow and shield tile, 28 px pills and a "..." menu): the needs-you glyph heads the ask (owner, Nov 30
-/// walk r6: the hand "just doesn't fit", so it is alert-circle now); Approve (filled ink) and
+/// your OK" eyebrow and shield tile, 28 px pills and a "..." menu): the needs-you glyph heads the ask (the
+/// hand did not fit, so it is alert-circle now); Approve (filled ink) and
 /// Decline (outline) are full pills 40 high and 120 wide at least; Always allow is a grey pill at the far right; the
-/// card is ink at 3.5% in a hairline at corners 20. Contract change (Max, Nov 26 2026): the row reads Approve, Always
+/// card is ink at 3.5% in a hairline at corners 20. Contract change: the row reads Approve, Always
 /// allow, Decline, so Decline is the one at the far right and Always allow sits between the pair.
 #[gpui::test]
 fn an_approval_answers_with_one_pill_click(cx: &mut TestAppContext) {
@@ -240,7 +240,7 @@ fn an_approval_answers_with_one_pill_click(cx: &mut TestAppContext) {
     let (allow, deny) = (cx.debug_bounds("q-pill-1-0").expect("Approve"), cx.debug_bounds("q-pill-1-2").expect("Decline"));
     assert!(cx.debug_bounds("q-pill-1-1").is_none() && cx.debug_bounds("q-more-1").is_none(), "no third decision pill and no \"...\"");
     assert!(allow.top() == deny.top() && allow.right() < deny.left(), "one row: Approve first, Decline after it");
-    // Contract change (review 14, Max, Nov 24: thinner and longer; was 40 high, 120 wide at least): each is 32 high.
+    // Contract change (thinner and longer; was 40 high, 120 wide at least): each is 32 high.
     for (p, name) in [(allow, "Approve"), (deny, "Decline")] {
         assert_eq!(f32::from(p.size.height), nova_kit::controls::card::PILL_H, "{name}: 32 high");
     }
@@ -270,11 +270,11 @@ fn an_approval_shows_what_it_will_run(cx: &mut TestAppContext) {
     assert!(well.top() >= title.bottom() && (well.left() - title.left()).abs() < gpui::px(1.), "under the title, on its edge");
     assert!(cx.debug_bounds("q-mark-1-queued").is_none(), "no hook glyph: the Pilot's name heads the card");
     // Contract change (Good Company BRAND.md 12, Nov 19 2026; was the "..." beside the pills): the third action is a
-    // grey pill on the pills' row, never a bare glyph. Contract change (Max, Nov 26 2026): it sits before Decline.
+    // grey pill on the pills' row, never a bare glyph. Contract change: it sits before Decline.
     let (deny, third) = (cx.debug_bounds("q-pill-1-2").expect("Decline"), cx.debug_bounds("q-third-1").expect("the third pill"));
     assert!(third.right() < deny.left() && (third.top() - deny.top()).abs() < gpui::px(0.5), "the third pill sits on the pills' row, before Decline: {deny:?} {third:?}");
     let card = cx.debug_bounds("q-card-1").expect("card");
-    // Contract change (Nov 26 owner screenshots 03.png-04.png): the card is the compact pop-up width, not the chat's
+    // Contract change: the card is the compact pop-up width, not the chat's
     // whole column. Its one primary and two quiet buttons still split 60:40:40, 8 apart.
     assert!((card.size.width - gpui::px(items::POPUP_CARD_W)).abs() <= gpui::px(1.), "the compact pop-up width: {card:?}");
     let allow = cx.debug_bounds("q-pill-1-0").expect("Approve");
@@ -329,7 +329,7 @@ fn the_waiting_line_does_not_restate_a_card_that_waits(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("waiting-label").is_some(), "no card: the line says Needs you");
 }
 
-/// Owner (Nov 17 walk): a Pilot waiting on the person reads as waiting, its words still, never the working shimmer; a
+/// A Pilot waiting on the person reads as waiting, its words still, never the working shimmer; a
 /// working line keeps its shimmer. Neither carries a dot or the amber clock any more (Good Company BRAND.md 2, Nov 19).
 #[gpui::test]
 fn a_waiting_pilot_shows_the_clock_not_the_green_pulse(cx: &mut TestAppContext) {
@@ -343,7 +343,7 @@ fn a_waiting_pilot_shows_the_clock_not_the_green_pulse(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("live-label").is_some() && cx.debug_bounds("waiting-label").is_none(), "working keeps its pulse");
 }
 
-/// Review 14 (Max, Nov 24 2026): a question's answer fills its row. Contract change (Max, Nov 26 2026; was Send 60
+/// A question's answer fills its row. Contract change (was Send 60
 /// and Reply in thread 40): no card offers Reply in thread, so a channel's question card has Send alone, the whole
 /// row wide; the message's hover keeps the real Reply in thread.
 #[gpui::test]
@@ -357,7 +357,7 @@ fn a_questions_send_fills_its_row(cx: &mut TestAppContext) {
     assert!(go.left() == row.left() && (f32::from(row.right() - go.right())).abs() < 0.5, "Send fills the row: {go:?} in {row:?}");
 }
 
-/// Max, Nov 26 2026: a tool approval reads Approve, Always allow, Decline at 60:40:40. A Pilot's own ask has no rule
+/// A tool approval reads Approve, Always allow, Decline at 60:40:40. A Pilot's own ask has no rule
 /// to keep, so it is Approve and Decline alone at 60:40, and no approval offers Reply in thread.
 #[gpui::test]
 fn an_ask_with_no_rule_to_keep_is_approve_and_decline_alone(cx: &mut TestAppContext) {

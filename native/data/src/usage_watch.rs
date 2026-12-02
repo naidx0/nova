@@ -1,5 +1,5 @@
-//! Usage from the CLIs' own logs, read the whole time the app runs (Max's walk, Nov 22: the Usage page said "No limit
-//! data" and showed nothing for the past 30 days, "just copy T3 Code, it works"). T3 Code reads each provider's own
+//! Usage from the CLIs' own logs, read the whole time the app runs (the Usage page said "No limit data"
+//! and showed nothing for the past 30 days, "just copy T3 Code, it works"). T3 Code reads each provider's own
 //! transcripts (`apps/server/src/usage`, MIT); so does `seqd watch`, which the Tauri app started and the native app
 //! never did once it replaced it (be3d8a6b6). This runs the same scan and tail in the app: every account's config
 //! folder plus the default CLI homes (`~/.claude`, `~/.codex`, or `$CLAUDE_CONFIG_DIR` / `$CODEX_HOME`) no account
@@ -11,7 +11,7 @@ use std::sync::mpsc;
 
 use seq_usage::LogRoot;
 
-/// The accounts whose usage is read: the usage set (`limits_probe::usage_accounts`, Max Nov 23: accounts Nova holds
+/// The accounts whose usage is read: the usage set (`limits_probe::usage_accounts`: accounts Nova holds
 /// whose provider is on). A CLI home no account covers is never scanned.
 fn usage_set(data: &Path, home: &Path) -> Vec<seq_accounts::Account> {
     let list = seq_accounts::Accounts::open(data.to_path_buf(), home.to_path_buf()).and_then(|a| a.list()).unwrap_or_default();

@@ -322,8 +322,8 @@ pub fn adopt_login(
 /// Connect `provider`: a new account with a home of its own, the CLI's login in it (every step to `on`), then the
 /// account's sign-in status (its plan, and its email as the account's name). A login that does not finish takes its
 /// new account away again. A login the CLI already holds on this computer is asked about (`Already`) and nothing is
-/// added: it is the person's yes (`adopt_login`) that adds it, as T3 Code makes the person set an instance up
-/// (Max's walk, Nov 25). `extra_env` goes to the CLI with the account's own (tests: the fake CLIs' switches).
+/// added: it is the person's yes (`adopt_login`) that adds it, as T3 Code makes the person set an instance up.
+/// `extra_env` goes to the CLI with the account's own (tests: the fake CLIs' switches).
 /// `Ok(None)`: it asked, and nothing was added.
 pub async fn connect(
     db: impl Fn() -> R<seq_accounts::Accounts>,
@@ -1093,8 +1093,8 @@ mod tests {
         );
     }
 
-    /// A sign-in whose CLI prints no link or code is never left on "Starting the sign-in" (Max's walkthrough, Nov 21
-    /// 2026): after the link wait it is stopped, and the row says what the CLI last said.
+    /// A sign-in whose CLI prints no link or code is never left on "Starting the sign-in": after the
+    /// link wait it is stopped, and the row says what the CLI last said.
     #[tokio::test]
     async fn a_login_that_shows_no_link_ends_with_the_clis_words_not_starting_forever() {
         let env: seq_providers::EnvVars =
@@ -1224,7 +1224,7 @@ mod tests {
         (got, steps)
     }
 
-    /// Max's walk (Nov 25, 05.png and 12.png): Claude's sign-in shows a code in the browser to paste back into the CLI,
+    /// Claude's sign-in shows a code in the browser to paste back into the CLI,
     /// and Nova ran it headless with stdin closed, so there was nowhere to type it and Claude could never be signed in.
     /// The CLI runs on a terminal now (the fake refuses a pipe, as Ink does): its prompt is seen, the code is written
     /// to it, and the account ends signed in.
@@ -1414,8 +1414,8 @@ mod tests {
     }
 
     /// The CLI already signed in on its own default home (Claude Code keeps that login in the OS keychain, so no file
-    /// marks it): Add account says so and ASKS. Contract change (Max's walk, Nov 25: "Claude auto signs in... on T3 Code
-    /// it makes me authenticate every single time, here it just finds me"): nothing is added by looking; the account
+    /// marks it): Add account says so and ASKS. Contract change (as on T3 Code, the person
+    /// authenticates; a found login is not signed in automatically): nothing is added by looking; the account
     /// exists only after the person's yes (`adopt_login`), and the CLI's own login is the CLI's own state.
     #[tokio::test]
     async fn add_account_asks_before_it_adds_the_clis_own_signed_in_default_home() {

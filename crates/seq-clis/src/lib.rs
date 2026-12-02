@@ -923,7 +923,7 @@ pub fn with_install_dirs(path_var: &str, dirs: &[PathBuf]) -> String {
 }
 
 /// A test profile's PATH: the one it was started with, untouched, so fake CLIs first on it stay first and nothing of
-/// this computer's own joins it (walk r2: the login shell put Homebrew ahead of the fakes and a real `codex` ran).
+/// this computer's own joins it (the login shell would put Homebrew ahead of the fakes and run a real `codex`).
 /// `None` outside a test profile.
 fn test_profile_path() -> Option<String> {
     sequence_core::fakeguard::test_profile().then(|| std::env::var("PATH").unwrap_or_default())
@@ -1735,7 +1735,7 @@ pub trait BinaryHttp: Http {
 pub struct CurlHttp;
 
 /// A test profile (`SEQUENCE_DEBUG_PROFILE`) asks only this machine: a request to any other host is refused before
-/// `curl` starts, so a walk on fakes never reaches npm, GitHub or a provider (walk r2, finding 2).
+/// `curl` starts, so a walk on fakes never reaches npm, GitHub or a provider.
 pub fn remote_refused(url: &str) -> bool {
     if !sequence_core::fakeguard::test_profile() {
         return false;
@@ -1943,8 +1943,7 @@ pub fn min_version(tool: &str) -> Option<&'static str> {
 }
 
 /// The CLI's own update command, by the registry's id (what the Agents page and `cli_update` pass) or the binary's
-/// name. Cursor's id is `cursor` and its binary `cursor-agent`: keyed only by the binary, its update was never offered
-/// (review 8, Nov 20 2026).
+/// name. Cursor's id is `cursor` and its binary `cursor-agent`: keyed only by the binary, its update was never offered.
 pub fn update_hint(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("claude update"),

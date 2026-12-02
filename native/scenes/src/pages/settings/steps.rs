@@ -1,4 +1,4 @@
-//! The one-question-per-step flow (Max, Nov 22: "typeform-style"): Add provider asks its questions here, one at a
+//! The one-question-per-step flow (typeform-style): Add provider asks its questions here, one at a
 //! time, inside its pop-up; Add tool and Add plugin use the same flow. Each step is a question, an optional quiet line
 //! under it, one body (a field, a list of choices), then Back on the left and the step's primary on the right.
 

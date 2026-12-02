@@ -1,4 +1,4 @@
-//! Max, Nov 22 2026: "the preview pane should render video, 3D, data, side by side with the chat". The pane opens a
+//! The preview pane renders video, 3D and data side by side with the chat. The pane opens a
 //! video with its player, a glb model as a shaded view turned by dragging, and a JSON list of records as a table.
 
 use gpui::{px, size, Modifiers, MouseButton, TestAppContext, VisualTestContext};
