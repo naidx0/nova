@@ -244,7 +244,7 @@ fn v1_message(s: &Snapshot) -> Vec<u8> {
     .concat()
 }
 
-/// Review of PR 1219: slice 2a could sign rows no operation made, so a snapshot signed under the old domain, though by
+/// Slice 2a could sign rows no operation made, so a snapshot signed under the old domain, though by
 /// this machine's key over this log, is refused, dropped (a full replay), and a fresh one is taken.
 #[test]
 fn a_snapshot_signed_before_slice_2b_is_refused_and_a_fresh_one_taken() {
@@ -364,7 +364,7 @@ fn an_apply_that_rebuilds_from_a_bad_snapshot_replays_the_whole_log() {
     }
 }
 
-/// Review of PR 1214: a row written into the folded tables some other way than the log is never signed, so no load
+/// A row written into the folded tables some other way than the log is never signed, so no load
 /// brings it back.
 #[test]
 fn a_row_written_straight_into_a_folded_table_is_neither_signed_nor_loaded() {
@@ -392,7 +392,7 @@ fn a_row_written_straight_into_a_folded_table_is_neither_signed_nor_loaded() {
     assert_eq!(tables(&s), truth);
 }
 
-/// Review of PR 1203: a snapshot that is replaced or dropped leaves none of its bytes in the database file's free pages.
+/// A snapshot that is replaced or dropped leaves none of its bytes in the database file's free pages.
 #[test]
 fn a_replaced_or_dropped_snapshot_leaves_no_bytes_in_the_file() {
     let dir = tempfile::tempdir().unwrap();

@@ -78,7 +78,7 @@ pub enum Curve {
     /// A settle past the end and back (the Pilot's lids opening): cubic-bezier(.34, 1.4, .64, 1).
     Overshoot,
     /// CSS `ease-in-out`, cubic-bezier(.42, 0, .58, 1): a gentle start and end with an even middle, so no slice of the
-    /// travel jumps (the sidebar's slide, walk 23:21).
+    /// travel jumps (the sidebar's slide).
     Glide,
 }
 
@@ -159,22 +159,22 @@ pub mod ease {
     pub const POP_IN: Ease = Ease::ms(120, Curve::Soft);
     pub const POP_OUT: Ease = Ease::ms(80, Curve::In);
     /// Every kit menu and popover (the overlay layer's) grows from its anchor and fades in on this, and leaves on
-    /// [`MENU_OUT`]; reduced motion opens and closes them at once (walk r5, owner, Nov 29, on the @ menu: "how the menu
-    /// pops up... the motion stuff, the motion blur"; was `POP_IN` and `POP_OUT`, which read as a pop).
+    /// [`MENU_OUT`]; reduced motion opens and closes them at once (so the @ menu's pop up
+    /// shows its motion and blur; was `POP_IN` and `POP_OUT`, which read as a pop).
     pub const MENU_IN: Ease = Ease::ms(160, Curve::EaseOut);
     pub const MENU_OUT: Ease = Ease::ms(100, Curve::In);
     /// A surface closed while it still comes in (a menu, a popover, a sheet): it fades from where it is on `out`, so it
     /// dims on the very next frame. An exit's `in` would hold its opacity for the first frames, which read as the menu
-    /// stopping half-faded before it turned back (walk r6 strip review, Nov 30).
+    /// stopping half-faded before it turned back.
     pub const TURN_BACK: Ease = Ease::ms(100, Curve::EaseOut);
     /// A page pushed in beside the one it replaces (opening a Settings page, going deeper): the new page travels
     /// [`super::present::PUSH_DIST`] from the side it comes from as it fades in (M3 shared axis X, docs/brand/MOTION.md).
     pub const PUSH: Ease = Ease::ms(260, Curve::Drawer);
     /// A move deeper (chat to thread, settings to a sub-page) slides the new view in, `step` 260 (spec 4.7).
     pub const DEEPER: Ease = Ease::ms(260, Curve::Soft);
-    /// Sheets and modals rise in as they fade in, on the iOS sheet curve (Vaul's .32, .72, 0, 1). Walk r6 (owner, Nov
-    /// 29: "when I click from the model picker to click settings it's just snap frame... no motion"): it was the menus'
-    /// 120 on `Soft`, a fade with no travel that read as a cut.
+    /// Sheets and modals rise in as they fade in, on the iOS sheet curve (Vaul's .32, .72, 0, 1). Going from the model
+    /// picker to Settings snapped with no motion: it was the menus' 120 on `Soft`, a fade with no travel that read as a
+    /// cut.
     pub const SHEET_IN: Ease = Ease::ms(240, Curve::Drawer);
     /// A sheet or modal dropping away as it fades: faster than it came, on `in` (exits run about 0.7x).
     pub const SHEET_OUT: Ease = Ease::ms(160, Curve::In);
@@ -200,8 +200,8 @@ pub mod ease {
     pub const TRAY: Ease = Ease::ms(200, Curve::Soft);
     /// A panel or drawer sliding in from an edge (the goal tray off the composer), at most 200 ms (UI-RULES section 7).
     pub const DRAWER: Ease = Ease::ms(200, Curve::Drawer);
-    /// The sidebar sliding open or shut, with the header's room and the page's edge (walk 23:21: "Start the slide curve
-    /// slower (ease-in-out instead of front-loaded) so no 1/8 step moves more than 60 px"): DRAWER's time on `Glide`.
+    /// The sidebar sliding open or shut, with the header's room and the page's edge (the slide starts slower,
+    /// ease-in-out instead of front-loaded, so no 1/8 step moves more than 60 px): DRAWER's time on `Glide`.
     pub const SIDEBAR: Ease = Ease::ms(200, Curve::Glide);
     /// A page's content fading in over its skeleton.
     pub const REVEAL: Ease = Ease::ms(140, Curve::EaseOut);
@@ -229,7 +229,7 @@ pub mod feedback {
     /// The success check draws in over this, then holds [`SUCCESS_HOLD`] (HextaUI `button-draw`, 180 ms).
     pub const SUCCESS_DRAW: Duration = Duration::from_millis(180);
     pub const ERROR_SHAKE: Duration = Duration::from_millis(320);
-    /// A press's ring going out from the button's edge and fading (Max, Nov 29 2026: "shockwave like").
+    /// A press's ring going out from the button's edge and fading, like a shockwave.
     pub const WAVE: Duration = Duration::from_millis(360);
     pub const ERROR_RESUME: Duration = Duration::from_millis(600);
     /// A Copy button holds its check mark this long before returning to Copy.
@@ -290,10 +290,10 @@ pub mod spring {
     pub const SNAP: Spring = Spring::new(14.0, 1.0, 300);
     /// omega 10, zeta .85: settles in about 420 ms with one overshoot of 4% or less.
     pub const ARRIVE: Spring = Spring::new(10.0, 0.85, 420);
-    /// The chat box growing as its words wrap (walk r5, owner Nov 29: "it kind of bounces up a little bit"): omega 18,
+    /// The chat box growing as its words wrap (it bounces up a little): omega 18,
     /// zeta .62, one overshoot of about 8% of the move, settled by 380 ms.
     pub const GROW: Spring = Spring::new(18.0, 0.62, 380);
-    /// A pressed control springing back on release (Max, Nov 29 2026: "a bounce on that button"): omega 26, zeta .45,
+    /// A pressed control springing back on release (a bounce on the button): omega 26, zeta .45,
     /// one overshoot of about 20% of the press, settled by 340 ms.
     pub const PRESS: Spring = Spring::new(26.0, 0.45, 340);
     /// An anchored surface (popover, menu, picker flyout) growing from its anchor ([`super::Sprung`]): omega 30,
@@ -307,8 +307,8 @@ pub mod spring {
     pub const SHEET_OUT: Spring = Spring::new(40.0, 1.0, 235);
     /// A box following its content's height or width ([`super::present::fit`], [`super::present::fold`]).
     pub const SIZE: Spring = Spring::new(26.0, 1.0, 360);
-    /// A decided card swiped off its deck (Max: "a nice, like, swiping animation as soon as you do get rid of them and
-    /// get them out the way"): omega 17, critically damped, two fifths of the way by 80 ms and settled by 280 ms.
+    /// A decided card swiped off its deck (a swipe as it is dismissed, out of the way): omega 17, critically damped,
+    /// two fifths of the way by 80 ms and settled by 280 ms.
     pub const SWIPE: Spring = Spring::new(17.0, 1.0, 280);
 }
 
@@ -1045,8 +1045,8 @@ impl Tween {
 }
 
 /// A value on a [`Spring`] that a retarget never restarts: [`Sprung::to`] heads for the new target from where the value
-/// is, so a move reversed mid-flight turns back instead of jumping or starting over (Max: "people... open multiple
-/// times in a row... where it's instantly closed"). A retarget the same way keeps its speed; a reversal drops it, so
+/// is, so a move reversed mid-flight turns back instead of jumping or starting over (people open things
+/// several times in a row, or close one at once). A retarget the same way keeps its speed; a reversal drops it, so
 /// the value turns back on the next frame rather than coasting on toward what it left. GPUI's `with_animation` restarts
 /// per element id; this is an interruptible spring in closed form on the motion clock. It rests once it is within
 /// `rest` of its target and all but still, and always while scenes draw at rest.
@@ -1383,7 +1383,7 @@ pub struct ToggleGeometry {
 impl ToggleGeometry {
     /// Every toggle on the screens: 34 x 20, knob 16, 2 inset, travel 14 (UI pass OVERRIDE 5, grok.com measured). The
     /// press width scales 001's 18 to 22 by the knob ratio: 16 to 19.6.
-    /// Good Company BRAND 16 had 46 x 28; the owner found it big beside a 14 / 18 row (review 7, Nov 20 2026), so it
+    /// Good Company BRAND 16 had 46 x 28, big beside a 14 / 18 row, so it
     /// is 36 x 20 now, T3 Code's switch: a 16 knob at 2 in, travel 16; the press widens the knob by the same 22%.
     pub const SCREEN: Self = Self { track_w: 36.0, track_h: 20.0, knob: 16.0, inset: 2.0, pressed_knob: 19.5 };
     /// The 001 motion demo: 38 x 22, knob 18, travel 16, press widens to 22.
@@ -1590,7 +1590,7 @@ impl ButtonMotion {
     pub const PRESS_DROP: f32 = 1.0;
     pub const PRESS_DARKEN: f32 = 0.06;
     /// An icon button's press is a wash of its ink inside its own shape at M3's pressed state layer (.10), never a
-    /// ring past its edge (walk r6, owner, Nov 29, on the sidebar button: "a big chalk wave").
+    /// ring past its edge (on the sidebar button that read as "a big chalk wave").
     pub const PRESS_WASH: f32 = 0.10;
     /// The press's ring: it goes this far out from the edge, starts this wide and this opaque, and fades as it goes.
     pub const WAVE_SPREAD: f32 = 6.0;
@@ -1908,7 +1908,7 @@ mod tests {
         let t0 = Instant::now();
         at(t0, 0);
         let mut m = ToggleMotion::new(false, ToggleGeometry::SCREEN);
-        // Contract change (review 7, Nov 20 2026: "toggles are big, make them fit"): the toggle is 36 x 20, so the 16
+        // Contract change ("toggles are big, make them fit"): the toggle is 36 x 20, so the 16
         // knob travels 16 and the press widens it to 19.5. It was 46 x 28 with a 22 knob travelling 18.
         assert_eq!((m.geo.track_w, m.geo.track_h), (36.0, 20.0), "the switch fits a 14 / 18 row");
         assert_eq!(m.geo.travel(), 16.0);
@@ -2124,10 +2124,10 @@ mod tests {
         (d.iter().fold(0.0f32, |a, x| a.max(x.abs())), d.windows(2).fold(0.0f32, |a, w| a.max((w[1] - w[0]).abs())))
     }
 
-    /// Max ("people... open multiple times in a row... where it's instantly closed... if they would close and open
-    /// it"): a spring reversed mid-flight turns back from where it is. Its value never jumps, and 16 ms on (the next
-    /// frame) it has already gone back rather than coasting on toward what it left. The control: the same spring
-    /// retargeted the same way keeps its speed and has gone on by then, and the same reading sees it.
+    /// People open things several times in a row, or close and open them at once: a spring reversed mid-flight turns
+    /// back from where it is. Its value never jumps, and 16 ms on (the next frame) it has already gone back rather than
+    /// coasting on toward what it left. The control: the same spring retargeted the same way keeps its speed and has
+    /// gone on by then, and the same reading sees it.
     #[test]
     fn a_sprung_value_reversed_mid_flight_turns_back_at_once_from_its_place() {
         let t0 = Instant::now();
@@ -2380,8 +2380,8 @@ mod morph_tests {
         assert!((mid.x + mid.w / 2. - (30. + 0.2 * 220.)).abs() < 1e-3, "the centre travels on the move: {mid:?}");
     }
 
-    /// Walk 23:21 ("Start the slide curve slower (ease-in-out instead of front-loaded) so no 1/8 step moves more than
-    /// 60 px"): the sidebar's slide starts slow and moves no eighth of its time more than a fifth of the way.
+    /// The slide curve starts slower (ease-in-out instead of front-loaded) so no 1/8 step moves more than 60 px: the
+    /// sidebar's slide starts slow and moves no eighth of its time more than a fifth of the way.
     #[test]
     fn the_sidebars_slide_starts_slow_and_never_jumps() {
         let c = crate::motion::ease::SIDEBAR.curve;

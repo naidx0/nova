@@ -130,7 +130,7 @@ pub fn page(arg: &str, _window: &mut Window, cx: &mut App) -> Div {
         None => Ok(sample()),
         Some(api) => match workspace_id(arg, cx) {
             Some(ws) => read(&api.store.lock().unwrap(), &ws, ME),
-            // No workspace: the title alone (walk r6: no empty-state filler).
+            // No workspace: the title alone (no empty-state filler).
             None => return column("Team", None, cx),
         },
     };

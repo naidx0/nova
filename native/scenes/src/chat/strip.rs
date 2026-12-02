@@ -1,7 +1,7 @@
-//! New's place picks (Fable decision, Nov 23; review 13 §3-6): the computer, the project, the workspace and the branch,
-//! one quiet row over New's chat box (Max, Nov 27 2026: nothing hangs under any box; the model is the box's tail and a
+//! New's place picks (Fable decision, Nov 23): the computer, the project, the workspace and the branch,
+//! one quiet row over New's chat box (nothing hangs under any box; the model is the box's tail and a
 //! started thread's place is in Details). Plain items, no fill at rest, no hairline, after T3 Code's BranchToolbar (MIT,
-//! T3 Tools Inc.). Review 13 §3: an item shows its whole word or its icon alone, never a cut word. Short of room, items
+//! T3 Tools Inc.). An item shows its whole word or its icon alone, never a cut word. Short of room, items
 //! go to their icon in a fixed order: the project first, then the computer and the workspace, then the branch. The
 //! tooltip carries the full name.
 
@@ -14,8 +14,8 @@ use nova_kit::overlays::{AnchorSlot, Rect, Tooltip};
 use nova_kit::typeface::text_width;
 use nova_kit::{icon, label, u, ActiveTheme, Role};
 
-/// The row's height, and each item's: the kit's one pick size, New's Coding thread and Chat channel pills' (walk r5,
-/// owner Nov 29, 05: "keep stuff universal sizes"; it was 24 with meta type).
+/// The row's height, and each item's: the kit's one pick size, New's Coding thread and Chat channel pills' (one size
+/// everywhere; it was 24 with meta type).
 pub const H: f32 = nova_kit::controls::segmented::PICK_H;
 /// The row's distance over New's chat box.
 pub const GAP: f32 = 6.0;
@@ -33,12 +33,12 @@ pub const CHEVRON: f32 = 12.0;
 pub const WORD: Role = nova_kit::controls::segmented::PICK_WORD;
 /// An item shrunk to its icon.
 pub const ICON_ONLY: f32 = ICON + 2.0 * PAD;
-/// The four icons, one each, and one git glyph in the strip (review 13 §5: the workspace's git-fork beside the
+/// The four icons, one each, and one git glyph in the strip (the workspace's git-fork beside the
 /// branch's git-branch read as two GitHub icons).
 pub const COMPUTER_ICON: &str = "laptop";
 pub const CLOUD_ICON: &str = "cloud-computer";
 pub const FOLDER_ICON: &str = "folder";
-/// The folder item's lead under the box (Max, Nov 26): a quiet open folder, never a project tile.
+/// The folder item's lead under the box: a quiet open folder, never a project tile.
 pub const FOLDER_OPEN_ICON: &str = "folder-open";
 pub const WORKSPACE_ICON: &str = "layers";
 pub const BRANCH_ICON: &str = "git-branch";
@@ -59,7 +59,7 @@ pub const COMPACT: &str = "Compact context";
 
 pub use nova_kit::controls::composer::{context_tone, ContextUse, CONTEXT_HIGH, CONTEXT_WARN};
 
-/// When an item goes to its icon as the strip runs short of room (review 13 §3); lower goes first.
+/// When an item goes to its icon as the strip runs short of room; lower goes first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Give {
     /// The project: first.
@@ -138,7 +138,7 @@ impl Item {
 }
 
 /// The row: `left` from the left edge. One line, no wrap, no fill, no cut word: items go to their icons in [`Give`]'s
-/// order to fit the row's width (review 13 §3).
+/// order to fit the row's width.
 pub fn strip(sel: &'static str, left: Vec<Item>, window: &mut Window, cx: &mut App) -> Div {
     let cell = last_width(sel, window, cx);
     let avail = cell.get();
@@ -303,11 +303,11 @@ pub fn coding(sel: &'static str, f: Facts, p: Presses, window: &mut Window, cx: 
     let started = p.locked.is_some();
     let mut left = Vec::new();
     let away = f.away.is_some() || f.cloud;
-    // Review 13 §6 (Nov 24): no "Local". On New in a repository the workspace item names the place itself ("This
+    // No "Local". On New in a repository the workspace item names the place itself ("This
     // computer" or another computer's name) unless it reads New worktree; the computer item shows on its own only when
     // the place is away and nothing else names it, or when there is no workspace item to name it.
     let names_place = !started && f.folder.is_some() && f.workspace == Some(LOCAL);
-    // With no other computer to pick (no press), this one goes without saying (walk-r2 lane L, owner Nov 28).
+    // With no other computer to pick (no press), this one goes without saying.
     let own_computer = !started && !names_place && (away || ((f.workspace.is_none() || f.folder.is_none()) && p.computer.is_some()));
     if own_computer {
         left.push(computer(f.away.clone(), f.cloud, p.computer, cx));
@@ -354,7 +354,7 @@ impl ModelFacts {
     /// each model its runner; until then a thread with no agent id reads the model's maker as its runner.
     pub fn of(name: &str, runner: Option<&str>, effort: Option<usize>) -> ModelFacts {
         // Strip the " (default)" tail so the model name stays clean and its effort level always fits
-        // beside it (BRAND 14: never print "Default"; Max Nov 25).
+        // beside it (BRAND 14: never print "Default").
         let clean = name.strip_suffix(super::dm::DEFAULT_TAIL).unwrap_or(name);
         let key = runner.and_then(nova_kit::logos::key).or_else(|| nova_kit::catalog::model_icon(clean).and_then(nova_kit::logos::key));
         let (clean, own) = split_effort(clean);
@@ -374,7 +374,7 @@ impl ModelFacts {
     }
 }
 
-/// A model's words split from the effort word its name may carry (walk 1739 K4: Antigravity lists "Haiku 5.5 High",
+/// A model's words split from the effort word its name may carry (Antigravity lists "Haiku 5.5 High",
 /// an unknown id reads "gemini-4-hydrogen-low"): the person-facing name, and that effort to be shown once. A raw id the
 /// registry does not know reads as words.
 pub fn split_effort(name: &str) -> (String, Option<SharedString>) {
@@ -431,8 +431,8 @@ pub fn tip(f: &ModelFacts) -> SharedString {
     }
 }
 
-/// The runner's logo at `size`, filled with the theme's logo gradient like every vendor mark (Max, Nov 25: the Claude
-/// mark was orange in the Pilot's Model row); shared by the strip and Details.
+/// The runner's logo at `size`, filled with the theme's logo gradient like every vendor mark (the Claude
+/// mark was once orange in the Pilot's Model row); shared by the strip and Details.
 pub(crate) fn runner_logo_at(key: &'static str, size: f32, t: &nova_kit::Theme) -> Option<AnyElement> {
     nova_kit::logos::logo(key, size, t).map(|l| l.into_any_element())
 }
@@ -444,7 +444,7 @@ fn lock(it: Item, locked: Option<f32>) -> Item {
     }
 }
 
-/// The computer item: "This computer" on New; another computer by its name (review 13 §6: a started thread shows it
+/// The computer item: "This computer" on New; another computer by its name (a started thread shows it
 /// only when it is not this one).
 pub fn computer(away: Option<SharedString>, cloud: bool, press: Option<Press>, cx: &App) -> Item {
     let t = cx.theme();
@@ -554,7 +554,7 @@ mod tests {
         (view, vcx)
     }
 
-    /// Walk-r2 lane L (owner, Nov 28: "it's just your computer, but for us: what project you want"): with no other
+    /// With only this computer, what matters is the project: with no other
     /// computer to pick, New's line is the project pick alone, in its words; with one, the computer pick is back.
     struct Picks {
         computer: bool,
@@ -579,9 +579,9 @@ mod tests {
         assert!(vcx.debug_bounds("strip-computer").is_some(), "control: another computer to run on, its pick");
     }
 
-    /// Rewritten (Max, Nov 27 2026: nothing under the box): New's picks stand in one row over its box; a started
-    /// thread draws none, under or over its box. Was one_strip_draws_new_and_the_coding_thread. Contract change (owner's
-    /// third walk, Nov 28: the picks "should be sitting under the chat box for sure"): New's picks sit under its box.
+    /// Rewritten (nothing under the box): New's picks stand in one row over its box; a started
+    /// thread draws none, under or over its box. Was one_strip_draws_new_and_the_coding_thread. Contract change (the
+    /// picks belong under the chat box): New's picks sit under its box.
     #[gpui::test]
     fn new_picks_sit_under_the_box_and_a_thread_draws_none(cx: &mut TestAppContext) {
         init(cx);
@@ -599,8 +599,8 @@ mod tests {
         }
     }
 
-    /// Walk r5 (owner, Nov 29, 05: "You can see the coding in chat channel one size and then the bottom under the Chat
-    /// box. We have the project, workspace, branch, a different size ... keep stuff universal sizes"): New's place picks
+    /// One size everywhere: the project, workspace and branch under the box drew at a different size from the Coding
+    /// thread and Chat channel pills. New's place picks
     /// are the Coding thread and Chat channel pills' size: one height, one word size, one icon size.
     #[gpui::test]
     fn new_picks_are_the_kind_pills_size(cx: &mut TestAppContext) {
@@ -616,7 +616,7 @@ mod tests {
         }
     }
 
-    /// Review 13 §6: on this computer, folder, workspace, branch from the left. Away, the computer leads them. Rewritten
+    /// On this computer, folder, workspace, branch from the left. Away, the computer leads them. Rewritten
     /// Nov 27 2026: the model is the box's tail, not the row's right end.
     #[gpui::test]
     fn new_reads_folder_workspace_branch_and_its_model_is_in_the_box(cx: &mut TestAppContext) {
@@ -639,7 +639,7 @@ mod tests {
         assert!((f32::from(c.left()) - f32::from(strip.left()) - INSET).abs() < 0.5 && c.right() <= f.left(), "away on a worktree: the computer leads");
     }
 
-    /// Review 13 §6 (orchestrator, Nov 24): no "Local" on New. Working in the folder, the workspace item names the
+    /// No "Local" on New. Working in the folder, the workspace item names the
     /// place itself (this computer, or the other one by its name), and no separate computer item repeats it.
     #[gpui::test]
     fn new_names_the_place_in_its_workspace_item_never_local(cx: &mut TestAppContext) {
@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(ModelFacts::of("Opus 5.5", None, None).runner.map(|r| r.0), Some("claude"), "control: with no runner, the maker");
     }
 
-    /// Walk 1739 K4 (04, 14): the box said "Haiku 5.5 High Medium" (the name's own effort word, then the effort again)
+    /// The box said "Haiku 5.5 High Medium" (the name's own effort word, then the effort again)
     /// and "gemini-4-hydrogen-low High" (a raw id). The person-facing name, then the effort once.
     #[test]
     fn the_box_names_the_model_once_and_its_effort_once() {
@@ -706,7 +706,7 @@ mod tests {
         init(cx);
         let names: std::collections::BTreeSet<_> = [COMPUTER_ICON, WORKSPACE_ICON, BRANCH_ICON].into_iter().collect();
         assert_eq!(names.len(), 3, "each place glyph once");
-        // Max, Nov 26: the folder leads with a quiet open folder, never a project tile.
+        // The folder leads with a quiet open folder, never a project tile.
         assert_eq!(FOLDER_OPEN_ICON, "folder-open");
         assert!(nova_kit::icons::path(FOLDER_OPEN_ICON).is_some(), "the open folder is drawn");
         let git: Vec<_> = [COMPUTER_ICON, CLOUD_ICON, WORKSPACE_ICON, BRANCH_ICON].into_iter().filter(|n| n.starts_with("git") || n.contains("github")).collect();
@@ -729,7 +729,7 @@ mod tests {
         init(cx);
         for state in STATES {
             // This computer is named by the computer item with no workspace, by the workspace item in the folder, and
-            // not at all on a New worktree here (review 13 §6).
+            // not at all on a New worktree here.
             let sel = match state {
                 State::NoFolder | State::Plain => "strip-computer",
                 State::Local => "strip-workspace",
@@ -746,7 +746,7 @@ mod tests {
         }
     }
 
-    /// Review 13 §3 (rewrites the clip order): at every width each item shows its whole word or its icon alone, on one
+    /// Rewrites the clip order: at every width each item shows its whole word or its icon alone, on one
     /// line inside the strip, and they go to their icons in a fixed order: the project, the computer, the workspace,
     /// the branch.
     #[gpui::test]
@@ -780,7 +780,7 @@ mod tests {
         assert!(seen_icon.iter().all(|s| *s), "control: every item reached its icon somewhere: {seen_icon:?}");
     }
 
-    /// Rewritten (Max, Nov 27 2026: "the model picker inside the chat box"): New, a coding thread and a Pilot chat hold
+    /// Rewritten (the model picker sits inside the chat box): New, a coding thread and a Pilot chat hold
     /// their model in the box; a channel, a people DM and a group chat hold none. Was no_box_holds_a_model.
     #[gpui::test]
     fn the_model_is_in_the_box_where_a_thread_has_one(cx: &mut TestAppContext) {
@@ -804,8 +804,7 @@ mod tests {
         let key = crate::pages::surfaces::SAMPLE_THREAD;
         let (m, boxed) = (b(vcx, &format!("composer-{key}-model")), b(vcx, &format!("composer-{key}-box")));
         assert!(boxed.contains(&m.center()), "a coding thread: in its box");
-        // Contract change (walk r5, owner Nov 29: "It just says the model name and then it just says the effort level
-        // ... neither of those do you see the logo"; walk r4 had led it with its provider's logo): the model is its
+        // Contract change (it had led with its provider's logo): the model is its
         // words alone, the name leading the control, no logo.
         assert!(vcx.debug_bounds(Box::leak(format!("composer-{key}-model-logo").into_boxed_str())).is_none(), "a coding thread: no logo in the box");
         let name = b(vcx, &format!("composer-{key}-model-name"));
@@ -813,7 +812,7 @@ mod tests {
     }
 
     #[gpui::test]
-    /// Max, Nov 26: Details names where a pinned Pilot runs. Rewritten Nov 27 2026: nothing under the box at all, and
+    /// Details names where a pinned Pilot runs. Rewritten Nov 27 2026: nothing under the box at all, and
     /// the Pilot's model is in its box as well as Details.
     fn a_pilot_dm_keeps_its_computer_in_details_even_away(cx: &mut TestAppContext) {
         init(cx);
@@ -851,7 +850,7 @@ mod tests {
         assert!(vcx.debug_bounds("strip-computer").is_none(), "a new channel: no computer chip");
     }
 
-    /// Review 13 §4, §6 (rewrites sending_from_new_moves_no_strip_item). Rewritten Nov 27 2026: once the thread has
+    /// Rewrites sending_from_new_moves_no_strip_item. Rewritten Nov 27 2026: once the thread has
     /// started nothing stands under or over its box, its model keeps its place in the box, and its folder and branch
     /// are in Details. Was a_started_thread_keeps_the_branch_and_the_model_only.
     #[gpui::test]
@@ -904,7 +903,7 @@ mod tests {
         }
     }
 
-    /// Rewritten (Max, Nov 27 2026: "no context ring around the plus"): at rest a coding thread's box says nothing of its
+    /// Rewritten (no context ring around the plus): at rest a coding thread's box says nothing of its
     /// context; past the warning mark one small mark stands right of the model, its figure in the tooltip, and a press
     /// opens Details at Context. Was the_ring_hangs_under_the_box_only_when_the_agent_said.
     #[gpui::test]

@@ -30,7 +30,7 @@ class Bundle(unittest.TestCase):
             p = plistlib.loads((c / "Info.plist").read_bytes())
             self.assertEqual(p["CFBundleIdentifier"], "app.sequence.next", "the Tauri app's id: the same data folder")
             self.assertEqual((p["CFBundleExecutable"], p["CFBundlePackageType"]), ("sequence", "APPL"))
-            # Max, Nov 21 2026: the app is called Nova in the menu bar, the Dock and Finder; the id keeps its data folder.
+            # The app is called Nova in the menu bar, the Dock and Finder; the id keeps its data folder.
             self.assertEqual((p["CFBundleName"], p["CFBundleDisplayName"], p["CFBundleIdentifier"]), ("Nova", "Nova", "app.sequence.next"))
             self.assertIs(p["NSHighResolutionCapable"], True)
             self.assertEqual(p["LSMinimumSystemVersion"], "12.0")
@@ -58,7 +58,7 @@ class Bundle(unittest.TestCase):
             r, g, b = [sum(c) / len(c) for c in zip(*[big.getpixel((x, 160)) for x in range(400, 624)])]
             self.assertGreater(g, r, f"the icon tile is sky, not purple: mean rgb {r:.0f},{g:.0f},{b:.0f}")
             self.assertGreater(b, r, "blue leads the sky tile")
-            # The Good Company n (Max, Nov 21 2026), not the owl: the n's left stem is ink (#141414) and its left eye is
+            # The Good Company n, not the owl: the n's left stem is ink (#141414) and its left eye is
             # white; the owl tile is white at the stem point.
             self.assertLess(max(big.getpixel((374, 583))), 60, "the n's left stem is ink")
             self.assertGreater(min(big.getpixel((380, 443))), 230, "the n's left eye is white")

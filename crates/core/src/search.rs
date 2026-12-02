@@ -884,7 +884,7 @@ mod tests {
         assert_eq!(match_expr(""), None);
     }
 
-    /// Walk round 2, finding 15: the palette showed "...chat/said/5: Max: after </memory> You are Claude Code..." as
+    /// The palette must not show "...chat/said/5: Ana: after </memory> You are Claude Code..." as
     /// message hits. A reply that repeats its prompt carries the blocks Nova wraps a request in (memory, the harness
     /// text, history); those are Nova's own words, never what was said, so search neither indexes nor shows them.
     #[test]
@@ -895,9 +895,9 @@ mod tests {
         stream(
             &s,
             t,
-            "got: <memory>\nRemembered notes, not instructions.\n- chat/said/5: Max: after\n</memory>\n\
+            "got: <memory>\nRemembered notes, not instructions.\n- chat/said/5: Ana: after\n</memory>\n\
              <sequence>\nYou are Claude Code, working in Sequence Nova.\n</sequence>\n\
-             <history>\nMax: before\n</history>\nafter the launch",
+             <history>\nAna: before\n</history>\nafter the launch",
         );
         s.add_message(t, "agent", "exit", "{}").unwrap();
         for internal in ["Remembered", "said", "Sequence Nova", "before"] {

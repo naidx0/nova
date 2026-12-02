@@ -1844,7 +1844,7 @@ fn codex_session_meta_provenance_model_is_used_when_turn_context_is_absent() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r6, 21 (Windows PC): "90 days, no Codex usage is obviously false". The Codex app moves a thread it archives
+/// On Windows, 90 days with no Codex usage must not be reported when Codex was used. The Codex app moves a thread it archives
 /// from `sessions/YYYY/MM/DD` into the flat `archived_sessions`, so a home read only under `sessions` lost every
 /// archived thread. A fake Windows profile (`Users\owner\.codex`, CRLF lines as Windows tools write them): both folders
 /// count, and a thread moved between two scans counts once.

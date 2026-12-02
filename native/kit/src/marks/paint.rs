@@ -666,7 +666,7 @@ fn bot_canvas(design: BotDesign, swatch: Swatch, size: f32, state: BotState, see
 /// runs of one colour into one path.
 fn paint_bot(g: &BotGeom, bounds: Bounds<Pixels>, window: &mut Window) {
     let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-    // The square starts on a device pixel, so the hinted sides land on the grid (walk r6).
+    // The square starts on a device pixel, so the hinted sides land on the grid.
     let sf = window.scale_factor();
     let (ox, oy) = (
         ((f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - size) / 2.0) * sf).round() / sf,

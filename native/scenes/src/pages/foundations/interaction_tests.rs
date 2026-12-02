@@ -91,7 +91,7 @@ fn an_entry_into_settings_opens_the_page_used_last_or_the_first(cx: &mut TestApp
     // A9b: the sheet opens on the page used last — the first page the first time — and the route stays (#613).
     assert_eq!(view.read_with(cx, |v, _| v.route.clone()), Route::NewThread);
     assert!(cx.debug_bounds("settings-sheet").is_some(), "the Settings sheet");
-    // Contract change (walk-r2 lane L, Reason 06): Settings opens on Overview, the first row (was General).
+    // Contract change (as Reason's Settings): Settings opens on Overview, the first row (was General).
     assert!(cx.debug_bounds("settings-nav-selected").unwrap().contains(&cx.debug_bounds("settings-nav-overview-label").unwrap().center()), "on Overview");
     assert_eq!(cx.update(|_, cx| crate::pages::settings::entry(cx)).as_ref(), "overview", "the first time: the first page");
     cx.simulate_keystrokes("escape");

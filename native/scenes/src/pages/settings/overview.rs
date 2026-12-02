@@ -1,4 +1,4 @@
-//! Settings' Overview (walk-r2 lane L, Reason 06): where Settings opens. The person's own row over the
+//! Settings' Overview (Reason 06): where Settings opens. The person's own row over the
 //! look of the app, both drawn by the pages that own them (Profile's row, Appearance's theme tiles); nothing here is a
 //! setting of its own, so every setting still lives on its page.
 
@@ -10,7 +10,7 @@ use super::ui::{column, gap, lead, open_section, CARD_GAP};
 pub fn page(window: &mut Window, cx: &mut App) -> Div {
     let profile = open_section("Profile", None, cx).child(super::account::me_row("overview-me", window, cx));
     // The tiles keep a row's inset inside the card, outside their 2 px picked and key rings: flush, its border drew over
-    // their edges and rings (Max, Dec 1).
+    // their edges and rings.
     let tiles = gpui::div().p(nova_kit::u(super::ui::ROW_PAD + super::general::THEME_RING_OUT)).child(super::general::theme_tiles(window, cx));
     let look = open_section("Appearance", None, cx).child(tiles);
     // A page wears its nav row's name (nav_titles); Reason's "Welcome, Kite." would be a second name for it.
@@ -19,8 +19,8 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    /// Max (Dec 1, Nova 0.2.1): "in overview for appearance where you choose the appearance and color its hidden in the
-    /// borders somewhat". The theme tiles sat flush on the Appearance card's border, which drew over their edges and
+    /// In Overview the Appearance choice was half hidden in the card's
+    /// borders. The theme tiles sat flush on the Appearance card's border, which drew over their edges and
     /// their picked ring. Every tile, ring and all, lies inside the card with a row's own inset round it, and its word
     /// under it inside too.
     #[gpui::test]

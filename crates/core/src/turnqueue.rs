@@ -117,7 +117,7 @@ impl Store {
         self.queue_item(id)
     }
 
-    /// [`Self::queue_add_as`] for a turn that runs in `mode` whoever sends it (walk r4, Nov 29: a lead's wake turn,
+    /// [`Self::queue_add_as`] for a turn that runs in `mode` whoever sends it (a lead's wake turn,
     /// queued behind the person's turn, keeps the mode the lead delegated in, not the mode the queue is sent with).
     pub fn queue_add_in(
         &self,
@@ -145,8 +145,8 @@ impl Store {
         Ok(())
     }
 
-    /// The person's answer to the access question the chat box asks as they begin typing in `thread_id` (owner, walk r4
-    /// 09): `true` gives the thread's turns full access, `false` keeps asking as they go.
+    /// The person's answer to the access question the chat box asks as they begin typing in `thread_id`:
+    /// `true` gives the thread's turns full access, `false` keeps asking as they go.
     pub fn set_thread_access(&self, thread_id: i64, full: bool) -> Result<(), ApiError> {
         self.set_kv(&access_key(thread_id), if full { "full" } else { "ask" })?;
         Ok(())
@@ -458,7 +458,7 @@ mod tests {
         q.iter().map(|x| (x.text.as_str(), x.order)).collect()
     }
 
-    /// Owner, walk r4 09: "It should request access when you start [typing in] the chat box". The answer is the
+    /// The chat box asks for access when the person starts typing in it. The answer is the
     /// thread's own, kept for its later turns, and unasked until given.
     #[test]
     fn a_threads_access_answer_is_kept_for_that_thread_only() {

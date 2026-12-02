@@ -65,7 +65,7 @@ fn a_registry_that_cannot_be_read_says_why_in_place_of_the_list(cx: &mut TestApp
     assert!(vcx.debug_bounds("registry-devin").is_none());
 }
 
-/// Walk r6, one thing one name: the Coding apps tab adds with "Add coding app", so the page it opens names what it
+/// One thing, one name: the Coding apps tab adds with "Add coding app", so the page it opens names what it
 /// adds the same way (it said "Local agent", "More agents" and "My agent"). Control: the page's two sections are read.
 #[gpui::test]
 fn the_add_page_names_coding_apps_as_its_tab_does(cx: &mut TestAppContext) {

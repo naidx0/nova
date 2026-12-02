@@ -292,11 +292,10 @@ fn reduced_motion_lands_at_once() {
     assert_eq!(m.pose(now + Duration::from_millis(60), false, true), ButtonPose::Error { shake: 0.0 });
 }
 
-/// Contract changed in walk r6 (owner, Nov 29: "when I click from the model picker to click settings it's just snap
-/// frame... no motion"). Audit r2 #53 had a sheet pop in on the menus' 120 as a fade in place, which read as a cut: a
-/// sheet now presents over 240 ms on the iOS sheet curve (Vaul's .32, .72, 0, 1) and leaves faster on `in`
-/// (docs/brand/MOTION.md). "NEVER a raw duration or curve": a toggle's knob, track and press are curve tokens, and the
-/// toggle animator names them instead of a `Curve`.
+/// Contract changed: going from the model picker to Settings snapped with no motion. Audit r2 #53 had a sheet pop in on
+/// the menus' 120 as a fade in place, which read as a cut: a sheet now presents over 240 ms on the iOS sheet curve
+/// (Vaul's .32, .72, 0, 1) and leaves faster on `in` (docs/brand/MOTION.md). "NEVER a raw duration or curve": a
+/// toggle's knob, track and press are curve tokens, and the toggle animator names them instead of a `Curve`.
 #[test]
 fn sheets_present_on_the_sheet_curve_and_toggles_move_on_curve_tokens() {
     assert_eq!((ease::SHEET_IN.dur, ease::SHEET_IN.curve), (Duration::from_millis(240), Curve::Drawer));

@@ -122,7 +122,7 @@ pub fn stack_face(side: f32) -> f32 {
     (side * STACK_SHARE).round()
 }
 
-/// A group's face (walk r4, owner Nov 28, shot 04: "they stack them three ... it just caps it at three"): up to
+/// A group's face (stacked, capped at three): up to
 /// [`STACK_MAX`] member faces read as one inside the `side` square a single face would take (a Pilot's list face), one
 /// behind at the top and two in front overlapping below it (two: one behind at the top left, one in front at the
 /// bottom right). Each face sits in a `ring` of the ground under it, so the one in front cuts cleanly over the one
@@ -294,12 +294,12 @@ pub fn dot(size: f32, color: Hsla) -> Div {
 /// The signal (Good Company BRAND 2): a small dot in the signal colour, 14 across with its slot. Only for a sidebar
 /// row or the digest, always beside the words that say what is needed.
 pub fn signal_dot(color: Hsla) -> Div {
-    // Walk-r2 lane L (owner, Nov 28: "very bright blue dots ... it's very deafening ... something a little bit more
-    // faint"): the halo is gone and the dot is 6, Reason's small unread light; the 14 slot keeps rows' marks aligned.
+    // Bright blue dots were too loud, so the dot is fainter: the halo is gone and the dot is 6, Reason's small unread
+    // light; the 14 slot keeps rows' marks aligned.
     div().flex_none().size(u(14.)).flex().items_center().justify_center().child(dot(SIGNAL_DOT, color))
 }
 
-/// The signal dot's own size (walk-r2 lane L; was 8 in a 14 halo).
+/// The signal dot's own size (was 8 in a 14 halo).
 pub const SIGNAL_DOT: f32 = 6.0;
 
 /// COMPONENTS E "Kbd keys": a 0.5 px hairline box about 20 tall, radius 4, mono 12 text-3.

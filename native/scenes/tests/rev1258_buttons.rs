@@ -35,8 +35,8 @@ fn mark_all_read_button_marks_every_note_and_keeps_the_panel(cx: &mut TestAppCon
     assert_eq!(cx.update(|_, cx| overlays::open_id(cx)).as_deref(), Some(notifications::ID), "the panel stays open");
 }
 
-/// Contract change (Max, Nov 27 2026 walk): "Shouldn't say the open usage or billing part", so no billing link is
-/// drawn. Max, Nov 30 2026: "at the foot, See usage, which opens Home > Usage": the one foot link is See usage.
+/// Contract change: no open usage or billing part, so no billing link is
+/// drawn. See usage at the foot opens Home > Usage: the one foot link is See usage.
 #[gpui::test]
 fn the_usage_popover_draws_no_footer(cx: &mut TestAppContext) {
     cx.update(nova_kit::init);
@@ -67,14 +67,14 @@ fn mark_all_read_is_meta_and_no_taller_than_the_title(cx: &mut TestAppContext) {
 
 /// #1029: the Devices header's add is the same setting pill as Agents' Add agent (they were bare text buttons beside
 /// pills on the other settings pages).
-/// Contract change (Nov 19 review 5, "T3 Code is just such a nicer experience, putting it all together"): Add sandbox,
+/// Contract change (all together in one place, as T3 Code does): Add sandbox,
 /// Link a server and Add device became one Add whose menu names the three. It is still the setting pill. (617: the menu
 /// is now a sheet.)
 #[test]
 fn devices_header_add_is_a_setting_pill_like_add_agent() {
     let devices = include_str!("../src/pages/settings/where_.rs");
     let agents = include_str!("../src/pages/settings/developer.rs");
-    // Contract change (walk r6, one thing one name): the button heads the Coding apps section and adds one, so it says
+    // Contract change (one thing, one name): the button heads the Coding apps section and adds one, so it says
     // "Add coding app"; its id and route stay.
     assert!(agents.contains("Button::setting(\"add-agent\", \"Add coding app\", nova_kit::controls::ButtonKind::Secondary).icon(\"plus\")"));
     let want = "Button::setting(ADD, \"Add\", ButtonKind::Secondary).icon(\"plus\")";

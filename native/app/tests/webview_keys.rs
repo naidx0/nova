@@ -1,4 +1,4 @@
-//! Walk 1739 K1: after a click in the Preview's web view, typing in the chat box beeped and no letter arrived while
+//! After a click in the Preview's web view, typing in the chat box beeped and no letter arrived while
 //! the caret stayed in the box and paste worked. The page (a WKWebView child) kept macOS first responder: GPUI's view
 //! never took it back on a click, and a web view hidden or dropped while it held it left the window itself as first
 //! responder, which beeps at every key. A real GPUI window with the real web view child; every event is sent to this

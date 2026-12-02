@@ -23,9 +23,9 @@ pub enum Provider {
     /// OpenCode (738): an agent program the core runs (providers.json) that brings no models of its own; a model it
     /// runs keeps its maker's mark. Not in `ALL`, the pickers' providers, each of which lists models.
     OpenCode,
-    /// Devin (owner, Nov 16): an ACP agent like OpenCode; its models come over ACP.
+    /// Devin: an ACP agent like OpenCode; its models come over ACP.
     Devin,
-    /// Kiro's CLI and fx (review 6, Nov 20: the providers T3 Code has): ACP agents like Devin, started as T3 Code
+    /// Kiro's CLI and fx (the providers T3 Code has): ACP agents like Devin, started as T3 Code
     /// starts them; their models come over ACP.
     Kiro,
     Fx,
@@ -197,7 +197,7 @@ pub fn provider_of(name: &str) -> Option<Provider> {
             "grok" | "xai" => return Some(Provider::Xai),
             "composer" | "cursor" => return Some(Provider::Cursor),
             "pi" => return Some(Provider::Pi),
-            // Devin's own models (SWE-2, SWE-2 Flash): the logo it runs on (Max's walk, Nov 22 2026, 03.png).
+            // Devin's own models (SWE-2, SWE-2 Flash): the logo it runs on.
             "swe" | "devin" => return Some(Provider::Devin),
             "kimi" | "deepseek" => return Some(Provider::Other),
             _ => {}

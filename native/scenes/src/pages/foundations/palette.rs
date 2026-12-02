@@ -259,7 +259,7 @@ impl Index {
                 }
             }
         }
-        // Hits that read the same and open the same place are one row (walk round 2: one reply listed four times).
+        // Hits that read the same and open the same place are one row (one reply was listed four times).
         let mut seen: Vec<(&'static str, SharedString, Option<SharedString>, Act)> = Vec::new();
         out.retain(|r| {
             let k = (r.group, r.text.clone(), r.meta.clone(), r.act.clone());
@@ -682,7 +682,7 @@ mod tests {
         assert!(go.contains(&Act::Go(Route::Channel(crate::real::thread_key(plain).into()))), "control: {go:?}");
     }
 
-    /// Walk round 2, finding 15: one row listed four times. Replies that read the same in the same chat are one hit
+    /// One row was listed four times. Replies that read the same in the same chat are one hit
     /// there (they open the same place); the same words in another chat are still their own.
     #[test]
     fn the_same_words_in_one_chat_are_one_hit() {
@@ -814,7 +814,7 @@ mod tests {
         let net = MemNetwork::new();
         let vault = Arc::new(MemVault::default());
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let p: nova_data::Peers = Arc::new(start_with(&data.join("peers"), &*vault, f, "Max", None));
+        let p: nova_data::Peers = Arc::new(start_with(&data.join("peers"), &*vault, f, "Ana", None));
         api.live.get().unwrap().peers.set(p.clone()).ok().expect("the node is not up yet");
         peer_acknowledge(&p).expect("the yes on record");
         peer_host(&api, &p, "c1".into(), Some("Editor".into()), None, None).expect("host the chat");

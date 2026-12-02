@@ -2,9 +2,9 @@
 //! popover from its anchor, a sheet rising into place: [`Appear`] on one shared [`Recipe`]), a row arriving in or
 //! leaving a list, a box following its content's size ([`fold`], [`fit`]), and the newest words of a streaming reply
 //! fading in. Each is a pose read off the motion clock: under reduced motion it is the end pose at once, once it ran it
-//! rests, and it asks for frames only while it moves (owner: "it's very important how screens should
-//! open up"). Whatever opens and closes turns back from where it is when reversed, never restarting (Max:
-//! "people... open multiple times in a row... where it's instantly closed").
+//! rests, and it asks for frames only while it moves (how a screen opens matters). Whatever opens and closes
+//! turns back from where it is when reversed, never restarting (people open things several times in a row, or close
+//! one at once).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -52,11 +52,10 @@ pub struct Recipe {
 }
 
 /// Popovers, menus, picker flyouts and tooltips: they grow from .96 at their anchor and fade in, and shrink back to it
-/// as they fade out. The scale's history: spec 4.4 said .98; owner, Nov 27 2026: menus should be felt growing from what
-/// opened them, so .94; walk r3, Nov 28: "smoothing, motion, blur", .94 read as no motion and left the blur nothing to
-/// smear, so .9; walk r5 (owner, Nov 29, on the @ menu: "how the menu pops up... the motion stuff, the motion blur"):
-/// .96 over the longer 160 ms `MENU_IN` eased out, so the growth is seen rather than snapped (the .9 on the 120 ms
-/// `Soft` curve was nearly whole within two frames).
+/// as they fade out. The scale's history: spec 4.4 said .98; menus should be felt growing from what
+/// opened them, so .94; .94 read as no motion and left the blur nothing to smear, so .9; then, for how the @ menu
+/// pops up with its motion blur, .96 over the longer 160 ms `MENU_IN` eased out, so the growth is seen rather than
+/// snapped (the .9 on the 120 ms `Soft` curve was nearly whole within two frames).
 pub const POP: Recipe = Recipe { scale_from: 0.96, rise: 0.0, out: 1.0, spring_in: spring::POP_IN, spring_out: spring::POP_OUT, fade_in: ease::MENU_IN, fade_out: ease::MENU_OUT };
 /// Sheets, dialogs and modal cards: they rise [`SHEET_RISE`] into place as they fade in, and drop [`SHEET_DROP`] as they
 /// fade away, faster than they came.
@@ -310,7 +309,7 @@ struct Size {
 }
 
 /// A box that folds its content away and back: open, its height follows the content's own on [`spring::SIZE`], so a
-/// section or card that grows or shrinks never jumps (Max: "sizing"); shut, it closes to nothing and
+/// section or card that grows or shrinks never jumps; shut, it closes to nothing and
 /// the content goes once it has closed. Reversed mid-fold it turns back from where it is, and the content fades with the
 /// share of its height that shows. Under reduced motion, in a scene drawn at rest and on a new width it takes its size
 /// at once.
@@ -570,8 +569,8 @@ mod tests {
 
     #[test]
     fn a_sheet_rises_in_and_drops_out() {
-        // The sheet poses were `sheet_in(f)` and `sheet_out(k)` on two separate timelines; Max ("if
-        // they would close and open it") put them on one `Appear`, so an exit starts where the entrance is. The poses
+        // The sheet poses were `sheet_in(f)` and `sheet_out(k)` on two separate timelines; closing and opening again
+        // put them on one `Appear`, so an exit starts where the entrance is. The poses
         // at the ends are the same as before.
         let t0 = Instant::now();
         at(t0, 0);
@@ -590,11 +589,11 @@ mod tests {
         set_virtual_now(None);
     }
 
-    /// Max ("people... open multiple times in a row... where it's instantly closed... if they would
-    /// close and open it"): a popover hidden 40 % into its growth turns back from where it is: no jump, and by the next
-    /// frame (16 ms) both its scale and its opacity have gone down. Shown again on its way out, it turns back in the same
-    /// way, both up by the next frame, and lands open within one settle; it never replays from its origin. The
-    /// controls: one left opening has gone on up by then, and a fresh entrance at the reopen starts from its origin.
+    /// People open things several times in a row, or close and open them at once: a popover hidden 40 % into its growth
+    /// turns back from where it is: no jump, and by the next frame (16 ms) both its scale and its opacity have gone
+    /// down. Shown again on its way out, it turns back in the same way, both up by the next frame, and lands open
+    /// within one settle; it never replays from its origin. The controls: one left opening has gone on up by then, and
+    /// a fresh entrance at the reopen starts from its origin.
     #[test]
     fn a_surface_reversed_mid_flight_turns_back_at_once() {
         let t0 = Instant::now();
@@ -645,7 +644,7 @@ mod tests {
         let p = l.pose(&"d");
         assert!(p.height > 0.0 && p.height < 1.0, "half way in: {p:?}");
         assert!(l.leaving().all(|(_, p)| p.height < 1.0 && p.height > 0.0), "half way out");
-        // A row's height is a spatial move, so since Max's "sizing" it opens on `spring::SIZE` and rests
+        // A row's height is a spatial move, so it opens on `spring::SIZE` and rests
         // once that settles; it rested at INSERT's 150 ms when it ran on a tween.
         at(t0, ROW.spring_in.settle.as_millis() as u64 + 1);
         l.sync(&["a", "c", "d"], false);
@@ -720,7 +719,7 @@ mod tests {
         quads.iter().filter_map(|q| q.background.as_solid()).filter(|c| (c.h - red.h).abs() < 1e-3 && c.s > 0.9).map(|c| c.a).reduce(f32::min)
     }
 
-    /// Max ("sizing"; DECISIONS, Motion: "something already on screen never fades out and back"): an open box that grows
+    /// DECISIONS, Motion: "something already on screen never fades out and back": an open box that grows
     /// to fit new content moves its height on the spring and leaves the rows already there whole. The control: the
     /// same rows folding away fade with the share that shows, and the same reading sees it.
     #[gpui::test]
@@ -756,7 +755,7 @@ mod tests {
         set_virtual_now(None);
     }
 
-    /// Max ("sizing"): a folding section closes its height on a spring and takes what follows up with
+    /// A folding section closes its height on a spring and takes what follows up with
     /// it, its rows drawn until it has closed; reversed mid-fold it turns from the height it reached; a section that grows
     /// follows its content instead of jumping; at rest it asks for no frame; reduced motion lands at once. Each check
     /// has its control: moving, it asks for frames; a box that jumped would be whole on the first frame.
@@ -836,7 +835,7 @@ mod tests {
         }
     }
 
-    /// Max ("sizing"): the sidebar's sections fold by the share this gives. It runs from 1 to 0 on the
+    /// The sidebar's sections fold by the share this gives. It runs from 1 to 0 on the
     /// size spring, asking for frames only while it moves (the control for the rest checks); reversed mid-fold it turns
     /// from the share it reached (a restart would read 0 or 1); it rests within 300 ms, the sidebar tests' settle; and
     /// under reduced motion it lands at once.
@@ -911,7 +910,7 @@ mod tests {
         set_virtual_now(None);
     }
 
-    /// Walk r6 LR round 2 (Max, Nov 30 11:38: "not just snap change, but like stream shimmer change"): a label whose
+    /// A label changes with a stream shimmer, not a snap: a label whose
     /// word changes sweeps the new word in letter by letter on [`ease::STREAM`]; first drawn, or under reduced motion,
     /// it is whole at once.
     #[test]

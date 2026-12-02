@@ -1,5 +1,5 @@
-//! Contract change (owner: "Recent: not even a big fan of this, we can get rid of that."):
-//! the sidebar draws no Recent block (it was walk 1255 S1's places opened that no row above shows). The places the
+//! Contract change (Recent is dropped):
+//! the sidebar draws no Recent block (it was the places opened that no row above shows). The places the
 //! person opened are still kept, newest first: Search lists them before anything is typed.
 
 use gpui::{TestAppContext, VisualTestContext};

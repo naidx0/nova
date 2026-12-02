@@ -111,7 +111,7 @@ fn gh_is_never_asked_for_its_token() {
     );
 }
 
-/// The one exception to the ToS guard (Max approved, Nov 22 2026): Antigravity's plan limits, ported from T3 Code's
+/// The one exception to the ToS guard, approved by the maintainer: Antigravity's plan limits, ported from T3 Code's
 /// `antigravityUsageLimits.ts`, need the Google sign-in the `agy` CLI saved: its ACP `acp_token.json`, its
 /// `antigravity-oauth-token` file, or, only after the person presses "Use my Antigravity sign-in", its macOS keychain
 /// entry. The token is held in memory for one probe and sent only to Google's own hosts (the quota service and the

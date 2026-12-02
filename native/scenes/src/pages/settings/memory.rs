@@ -342,7 +342,7 @@ pub fn set_dream(on: bool, cx: &mut App) -> Result<(), String> {
 mod tests {
     /// The dream's state in plain words, for its Routines row and the Memory page's line: how often it runs, what the
     /// last dream did, when and on which model, and the notes it merged or removed while Undo can bring them back.
-    /// Contract change: the caption said "Forgot 2 notes"; Max asked to see the dream "in play anywhere", as a routine
+    /// Contract change: the caption said "Forgot 2 notes"; the dream shows wherever it is in play, as a routine
     /// that says what it did in plain words ("Merged 3 notes, removed 2 about finished work") with the model it used.
     #[test]
     fn the_dream_says_what_it_did_in_plain_words() {

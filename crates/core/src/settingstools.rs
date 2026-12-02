@@ -1,5 +1,5 @@
-//! The settings tools a Pilot reaches from inside a thread (`settings_read`, `settings_change`; Max's review 6: "agents
-//! can interact with your settings and configure all these things for you"). They read and write the same documents the
+//! The settings tools a Pilot reaches from inside a thread (`settings_read`, `settings_change`: agents
+//! can read the person's settings and configure them for the person). They read and write the same documents the
 //! Settings pages save ([`crate::settings`]): Main, or the thread's workspace's overrides. A change to what an agent may
 //! do, where it runs, what it may spend or which tools it has ([`ASK_FIRST`]) is never made on the agent's word alone:
 //! it posts an approval card naming the change, and only the person's Approve on that card applies it, even under full

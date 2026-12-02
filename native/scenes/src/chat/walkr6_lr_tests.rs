@@ -1,6 +1,5 @@
-//! Walk r6 lane LR (Max, Nov 30: "while working i dont mind it to be open actually like t3code, and as soon as its done
-//! it has to close or minimze asap"; 10:05: "I don't think we need any diff in the chat at all... we kind of have this
-//! control panel view where you can just see... plus minus changes"): a coding thread's live run stands open and folds
+//! Open while it works, as T3 Code draws it, and closed as soon as it is done; no diff in the chat, since the control
+//! panel shows the plus and minus of the changes: a coding thread's live run stands open and folds
 //! on the kit's motion the moment it ends, keeps a press the person made, draws no files-changed line, and the thread's
 //! own panel carries its +/- and opens the Changes pane in one press. A DM's run stays closed.
 #![cfg(test)]
@@ -80,7 +79,7 @@ fn end(view: &Entity<ThreadView>, cx: &mut VisualTestContext) {
     view.update(cx, |v, cx| v.end_turn(cx));
 }
 
-/// Max, Nov 30: open while it works, folded once it is done. At rest (a scene's frame) the fold lands at once. The
+/// Open while it works, folded once it is done. At rest (a scene's frame) the fold lands at once. The
 /// control: a Pilot's DM with a folder keeps its live run closed (audit ui-r1 #35, unchanged).
 #[gpui::test]
 fn a_live_coding_run_stands_open_and_folds_when_it_ends(cx: &mut TestAppContext) {
@@ -91,7 +90,7 @@ fn a_live_coding_run_stands_open_and_folds_when_it_ends(cx: &mut TestAppContext)
     let ix = run_ix(&view, vcx);
     assert!(at(vcx, format!("work-row-{ix}")).is_some(), "control: the run's working line is drawn");
     assert!(steps_drawn(vcx, ix), "while it works its steps stand open under the line");
-    // Max, Nov 30 10:15 (T3 Code's work log): the run's tool steps in a row are one group in T3 Code's words, open while
+    // As T3 Code's work log: the run's tool steps in a row are one group in T3 Code's words, open while
     // the run works in it, its head keeping those words over the running row.
     assert!(at(vcx, "step-group-words-Read 1 file, edited 1 file, and ran 1 command".into()).is_some(), "the group says what it did");
     assert!(at(vcx, format!("step-row-{ix}-2")).is_some(), "and stands open on its running command");
@@ -178,7 +177,7 @@ fn a_run_the_person_opened_or_closed_keeps_their_choice(cx: &mut TestAppContext)
     set_rest(false);
 }
 
-/// Max, Nov 30 10:05 ("I don't think we need any diff in the chat at all"): a finished coding run that edited files
+/// No diff in the chat: a finished coding run that edited files
 /// draws no "N files changed | +a -d" line under its working line; the thread's panel carries the changes.
 #[gpui::test]
 fn a_finished_coding_run_draws_no_files_changed_line(cx: &mut TestAppContext) {
@@ -225,7 +224,7 @@ fn click(vcx: &mut VisualTestContext, sel: &str) {
     settle(vcx);
 }
 
-/// Max, Nov 30 10:05: the control panel shows "what plus minus changes": the run card's repository row carries the
+/// The control panel shows the plus and minus of the changes: the run card's repository row carries the
 /// thread's +/- and a press on them opens the Changes pane beside the thread (the card goes, one side panel at a
 /// time). Details' branch row, which stands in the card's place, does the same.
 #[gpui::test]
@@ -261,7 +260,7 @@ fn work_steps(view: &Entity<ThreadView>, ix: usize, cx: &mut VisualTestContext) 
     })
 }
 
-/// Max, Nov 30 10:15 ("while it's working, you see thinking streams, you see commands being run"): the agent's
+/// While it works, its thinking streams and its commands show as they run: the agent's
 /// reasoning reaches a coding thread's live run as it arrives, a thought row streaming on its brain's row; its next
 /// piece joins the same row, and once a step comes the thought is one line.
 #[gpui::test]
@@ -276,8 +275,7 @@ fn a_thinking_delta_mid_run_draws_a_live_thinking_row(cx: &mut TestAppContext) {
     assert_eq!(steps.len(), 2, "control: the read, then one thought: {steps:?}");
     assert_eq!(steps[1], ("brain".into(), "The form drops the email on a wrong password; the reset sits in onError.".into(), true), "the pieces join one streaming thought");
     assert!(at(vcx, format!("step-thought-{ix}-1")).is_some(), "the live thought row is drawn");
-    // Contract change (Max, Nov 30 11:38: "instead of showing thinking and then the text under it just ... show the brain
-    // for thinking and then the text there"): the streaming words are on the brain's row, its newest lines, not whole
+    // Contract change (the brain, then the thought's text on its row): the streaming words are on the brain's row, its newest lines, not whole
     // under a title.
     assert!(at(vcx, format!("step-thought-words-{ix}-1")).is_some(), "its words stream on its row");
     view.update(vcx, |v, cx| v.demo_event(ran("npm test", "t1", "running"), cx));
@@ -288,8 +286,8 @@ fn a_thinking_delta_mid_run_draws_a_live_thinking_row(cx: &mut TestAppContext) {
     set_rest(false);
 }
 
-/// Max, Nov 30 10:15 ("as soon as it's done, condensed, hidden behind the work thing. You can expand it to see it
-/// again"): the folded run opens to the same thoughts and steps it showed live, the commands in a row as T3 Code's
+/// Once done, the run is condensed behind its work row and expands again.
+/// The folded run opens to the same thoughts and steps it showed live, the commands in a row as T3 Code's
 /// "Ran 2 commands" group that opens on them, and a thought's chevron opens it whole.
 #[gpui::test]
 fn the_folded_run_reopens_to_the_same_rows(cx: &mut TestAppContext) {
@@ -325,7 +323,7 @@ fn the_folded_run_reopens_to_the_same_rows(cx: &mut TestAppContext) {
     set_rest(false);
 }
 
-/// Max, Nov 30 10:15 ("I don't want to see this for Pilots"): a Pilot's DM takes none of the reasoning; its run stays
+/// Not for Pilots: a Pilot's DM takes none of the reasoning; its run stays
 /// the one closed line it was.
 #[gpui::test]
 fn a_dm_run_shows_no_thinking(cx: &mut TestAppContext) {
@@ -348,7 +346,7 @@ fn a_dm_run_shows_no_thinking(cx: &mut TestAppContext) {
 fn the_live_run_scenes_stage_the_run_open_folded_and_opened(cx: &mut TestAppContext) {
     let run = 3;
     let vcx = scene(cx, "201lv");
-    // Contract change (Max, Nov 30 11:38): the reasoning streams on the brain's row, not whole under a title.
+    // Contract change: the reasoning streams on the brain's row, not whole under a title.
     assert!(at(vcx, format!("step-thought-words-{run}-8")).is_some(), "201lv: the reasoning streams on its row");
     assert!(at(vcx, format!("step-group-{run}-5")).is_some(), "201lv: the edit and the two commands are one group");
     let vcx = scene(cx, "201ld");

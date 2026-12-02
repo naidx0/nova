@@ -1,12 +1,10 @@
-//! The two ways to choose one of a few (walk r6 audit, gap 11: one choice drew three looks).
+//! The two ways to choose one of a few (one choice once drew three looks).
 //!
-//! - [`Segmented::view`]: switch a view, or pick one value of a few. Floating pills (owner, Nov 30 walk r6, on Details |
-//!   Library: "I don't even mind like the floating hills like you know without the kind of the surrounding things
-//!   around it... make sure everything is uniform and actually get consistent"): no track; the chosen segment a filled
-//!   pill on the kit's `pill` grey (it stands off a raised card in dark, where `selected` did not), the rest plain
-//!   words with a wash of that grey on hover. Labels 13, chosen text-1, the rest text-2. The
-//!   pill slides to the pick over `ease::SELECT` on the kit's morph, across unequal widths too (owner, Nov 5: "it's not
-//!   animated"). The row keeps the old track's 30 and its 2 in at the ends, so no segment's hit area shrank.
+//! - [`Segmented::view`]: switch a view, or pick one value of a few. Floating pills, uniform everywhere:
+//!   no track; the chosen segment a filled pill on the kit's `pill` grey (it stands off a raised card in dark, where
+//!   `selected` did not), the rest plain words with a wash of that grey on hover. Labels 13, chosen text-1, the rest
+//!   text-2. The pill slides to the pick over `ease::SELECT` on the kit's morph, across unequal widths too, so a pick
+//!   is animated. The row keeps the old track's 30 and its 2 in at the ends, so no segment's hit area shrank.
 //! - [`Segmented::filter`]: narrow a list. A row of the kit's chips (612), the chosen one on the strong outline.
 //!
 //! The older calls (`new`, `tint`, `in_card`, `underline_tabs`) are deprecated wrappers that draw the pills.
@@ -51,7 +49,7 @@ const LINE_PULL: f32 = 1.;
 const TRACK_H: f32 = 30.;
 const THUMB_H: f32 = 27.;
 
-/// The one size of a pill a person presses to pick a place (walk r5, owner Nov 29, 05: "keep stuff universal sizes"):
+/// The one size of a pill a person presses to pick a place (one universal size):
 /// New's place picks over the box, and the model menu's bar button, are as tall as a segment's chosen pill; their
 /// words, icon, icon gap and padding are the segments' own.
 pub const PICK_H: f32 = THUMB_H;
@@ -211,7 +209,7 @@ impl RenderOnce for Segmented {
         let total_w = widths.iter().sum::<f32>() + 2.0 * sp_1;
         row = row.w(u(total_w));
         if n > 0 {
-            // Walk r3 (owner, Nov 28): the sidebar's morph on every selection. One fill travels to the picked segment,
+            // The sidebar's morph on every selection. One fill travels to the picked segment,
             // keeping the old segment's size for the first part of the move and landing in the new one's
             // (`motion::morph`).
             let pick = selected.min(n - 1);

@@ -1,4 +1,4 @@
-//! The company corpus across the person's computers (`~/dev/lanes/central-brain-plan.md` slice 3): the computer that holds
+//! The company corpus across the person's computers: the computer that holds
 //! `corpus.db` answers searches from the others, and any computer can ask all of them at once.
 //!
 //! Two threads, both started once the peer node runs ([`spawn`]):

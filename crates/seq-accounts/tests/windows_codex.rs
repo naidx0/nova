@@ -1,4 +1,4 @@
-//! Walk r6, 21 (Windows PC): "90 days, no Codex usage is obviously false. It's tracking wrong on my Windows computer".
+//! On Windows, 90 days with no Codex usage must not be reported when Codex was used.
 //! Connecting Codex tries the CLI's own home first (`providers::find_login`: `detect`, then `add(.., true)`), and usage
 //! reads only the homes of accounts Nova holds. Both looked in `<profile>\.codex` even when `CODEX_HOME` moved the home,
 //! so the CLI's transcripts were never read. Its own binary: it sets `CODEX_HOME`.

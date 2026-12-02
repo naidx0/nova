@@ -150,8 +150,8 @@ pub fn failover_chain(store: &sequence_core::Store, kind: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A chain as saved: no blanks, not the agent itself, no repeats. No cap on its length (Max's walk, Nov 22: "it
-/// limited my failovers to four"): each agent is in it once, so it is as long as the agents there are.
+/// A chain as saved: no blanks, not the agent itself, no repeats. No cap on its length (an old cap
+/// limited failovers to four): each agent is in it once, so it is as long as the agents there are.
 pub fn clean_chain(kind: &str, chain: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for k in chain.into_iter().map(|k| k.trim().to_string()) {
@@ -579,8 +579,8 @@ mod agent_page_tests {
                     .to_vec(),
             )
             .unwrap();
-        // Cleaned (no blanks, not itself, once each) and never cut short: Cursor is the fourth after Claude (Max's walk,
-        // Nov 22: the old cap kept three).
+        // Cleaned (no blanks, not itself, once each) and never cut short: Cursor is the fourth after Claude (the old
+        // cap kept three).
         assert_eq!(saved, ["codex", "gemini", "grok", "cursor"]);
         assert_eq!(a.agent_failover_get("claude".into()).unwrap(), saved);
         assert!(a.agent_failover_get("codex".into()).unwrap().is_empty());
@@ -635,7 +635,7 @@ mod agent_page_tests {
         assert_eq!(saved_mode(&a.store.lock().unwrap(), "claude"), None);
     }
 
-    /// A CLI's own spelling is no level of ours (Plan is Claude Code's level since Max's call, so it is saved); one saved
+    /// A CLI's own spelling is no level of ours (Plan is Claude Code's level, so it is saved); one saved
     /// before, or written past the setter, follows the chat.
     #[test]
     fn anything_but_a_level_is_refused_and_one_saved_before_follows_the_chat() {

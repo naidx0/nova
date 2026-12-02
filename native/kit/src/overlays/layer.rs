@@ -150,7 +150,7 @@ pub const FADE_H: f32 = 32.0;
 /// A popover's body on its surface. Cut (shorter than its content), the rows scroll inside a clip of their own and,
 /// while more is under the fold, leave through a soft fade on the surface's own fill instead of a hard cut (audit r9).
 /// The fade is the surface's child over the rows, so it takes the popover's opacity and follows its box as it scales
-/// (walk r6 review, Nov 30: drawn beside the surface, it stood at full strength while the popover faded).
+/// (drawn beside the surface, it stood at full strength while the popover faded).
 fn cut_body<E: ParentElement>(surface: E, body: gpui::Div, cut: Option<(&gpui::ScrollHandle, &'static str)>, fill: gpui::Hsla) -> E {
     let Some((scroll, id)) = cut else { return surface.child(body) };
     let below = -f32::from(scroll.offset().y) < f32::from(scroll.max_offset().y) - 0.5;
@@ -192,7 +192,7 @@ pub(super) fn scaled_frame(rect: Rect, side: Side, anchor: Rect, s: f32) -> (Rec
     )
 }
 
-/// A popover's box as the camera sees it while it scales (walk r3, Nov 28: menus want "motion, blur"): its fill at each
+/// A popover's box as the camera sees it while it scales (menus want motion and blur): its fill at each
 /// sub-frame sample of `frame_at` over the shutter, least covering first at the alphas of [`motion::blur::layers`], all
 /// at opacity `a`, drawn under the content. `None` with blur off, under reduced motion, at rest, or when the box moved
 /// too little to see one; the caller then draws the plain surface.
@@ -308,9 +308,9 @@ impl OverlayLayer {
     }
 
     pub(super) fn set_open(&mut self, overlay: Overlay, restore: Option<FocusHandle>, reduce: bool) {
-        // Max ("people... open multiple times in a row... where it's instantly closed... if they
-        // would close and open it"): the same surface opened again while it still leaves turns back in from where it
-        // is, keeping its measured size and place, so it never replays its entrance or blanks for a measuring frame.
+        // People open things several times in a row, or close and open them at once: the same surface opened again
+        // while it still leaves turns back in from where it is, keeping its measured size and place, so it never
+        // replays its entrance or blanks for a measuring frame.
         let (pose, measured, placed) = match self.closing.take_if(|o| o.overlay.id == overlay.id) {
             Some(o) => (
                 o.pose.map(|mut p| {
@@ -679,7 +679,7 @@ impl Render for OverlayLayer {
                     // The shared drop-in (`present::POP`): fade + scale from the anchor while it fades in (the box grows
                     // from the point the anchor hangs from; reduced motion lands it at once).
                     let (frame, dx, dy) = pinned_frame(rect, side, anchor, pose.scale());
-                    // Walk r3: while it grows, its box is drawn as its sweep over the shutter, the content over it.
+                    // While it grows, its box is drawn as its sweep over the shutter, the content over it.
                     trail = match (open.pose, open.measured) {
                         (Some(p), Some(_)) => swept_box("overlay-blur", |m| scaled_frame(rect, side, anchor, p.scale_at(m)).0, f, p.active() && !reduce, cx),
                         _ => None,
@@ -752,7 +752,7 @@ mod tests {
     }
 
     /// A popover fades out over 100 ms where it was (under a catcher), then is gone; scenes at rest drop it at once.
-    /// Contract change, walk r5 (owner, Nov 29: "how the menu pops up... the motion stuff"): menus close on `MENU_OUT`'s
+    /// Contract change (so the menu's pop up shows its motion): menus close on `MENU_OUT`'s
     /// 100 ms (was `POP_OUT`'s 80).
     #[gpui::test]
     fn a_closed_popover_fades_out_then_goes(cx: &mut TestAppContext) {
@@ -926,7 +926,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Walk r2 finding 5: Settings opened beside an open Preview was half hidden, because the Preview's web view is a
+    /// Settings opened beside an open Preview was half hidden, because the Preview's web view is a
     /// native child that paints over everything GPUI draws. A native view is told to hide while any overlay kind is
     /// drawn over its place, through that overlay's fade out, and to come back after; a popover that is not over it
     /// leaves it alone, while a sheet or a free card (the scrim, the whole window) hides it wherever it is.
@@ -1096,11 +1096,11 @@ mod tests {
         assert_eq!(scaled_frame(rect, Side::Right, anchor, 0.98).0.x, rect.x);
     }
 
-    /// Drawn: a menu part way through its 160 ms `MENU_IN` entrance (walk r5; was 120 ms `POP_IN`) is part way through the scale —
-    /// smaller than its place and hung from the anchor's edge — then full at rest.
-    /// Contract change (Max: "people... open multiple times in a row... where it's instantly closed"):
-    /// the scale rides a spring that can turn back mid-flight, so "at rest" is the spring's rest (`spring::POP_IN`, about
-    /// 310 ms), no longer the fade's 160 ms end.
+    /// Drawn: a menu part way through its 160 ms `MENU_IN` entrance (was 120 ms `POP_IN`) is part way through the scale
+    /// — smaller than its place and hung from the anchor's edge — then full at rest.
+    /// Contract change (people open things several times in a row, or close one at once): the scale rides a spring that
+    /// can turn back mid-flight, so "at rest" is the spring's rest (`spring::POP_IN`, about 310 ms), no longer the
+    /// fade's 160 ms end.
     #[gpui::test]
     fn an_opening_popover_scales_up_from_its_anchor(cx: &mut TestAppContext) {
         cx.update(crate::theme::init);
@@ -1131,10 +1131,10 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Walk r3 (owner, Nov 28: menus want "smoothing, motion, blur"): a menu grows from its anchor over a clear scale,
+    /// Menus want smoothing, motion and blur: a menu grows from its anchor over a clear scale,
     /// its box drawn as its sweep over the shutter while it grows (the least covering sample inside the surface), and
     /// shrinks back toward the anchor as it fades out. With blur off, and at rest, it is the plain box.
-    /// Walk r5 (owner, Nov 29) took the scale to .96, so the specimen is a wide menu (480): on .96 a 240 one sweeps
+    /// The scale went to .96, so the specimen is a wide menu (480): on .96 a 240 one sweeps
     /// under a pixel over the shutter. The drop-in spring then starts from rest, where the ease-out started at its
     /// fastest, so its first 20 ms sweep about half as far: the specimen is 960.
     #[gpui::test]
@@ -1178,10 +1178,10 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Walk r5 (owner, Nov 29, on the @ menu: "how the menu pops up... the motion stuff, the motion blur"): every
+    /// The @ menu's pop up shows its motion and blur: every
     /// kit menu and popover grows from .96 at its anchor and fades in over 160 ms eased out, closes in 100 ms, opens
     /// and closes at once under reduced motion, and asks for no frame once it rests.
-    /// Contract change (Max: "if they would close and open it"): the growth rides a spring that turns
+    /// Contract change (people close and open it again): the growth rides a spring that turns
     /// back from where it is, so the menu is whole once that spring rests (`spring::POP_IN`, about 310 ms) rather than
     /// when the 160 ms fade ends; the fade and the 100 ms close are unchanged.
     #[gpui::test]
@@ -1240,12 +1240,12 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Max ("people... open multiple times in a row... where it's instantly closed... if they would
-    /// close and open it"), Apple's interruptible-by-default: a popover closed 40 % into its growth turns back from
-    /// where it is by the next frame, and opened again while it still leaves turns back in again. Its box never jumps
-    /// (it never restarts from .96 and never waits to finish), and open, close, open is whole and asks for no frame
-    /// within one settle of the spring. The control: another popover opened over the leaving one starts from .96, and the same check sees
-    /// that jump. Under reduced motion the same three presses land whole at once.
+    /// People open things several times in a row, or close and open them at once; Apple's interruptible-by-default: a
+    /// popover closed 40 % into its growth turns back from where it is by the next frame, and opened again while it
+    /// still leaves turns back in again. Its box never jumps (it never restarts from .96 and never waits to finish),
+    /// and open, close, open is whole and asks for no frame within one settle of the spring. The control: another
+    /// popover opened over the leaving one starts from .96, and the same check sees that jump. Under reduced motion the
+    /// same three presses land whole at once.
     #[gpui::test]
     fn a_popover_closed_and_reopened_mid_flight_turns_back_from_where_it_is(cx: &mut TestAppContext) {
         cx.update(crate::theme::init);
@@ -1440,7 +1440,7 @@ mod tests {
         assert!(cx.debug_bounds("overlay-more-fade").is_none(), "a popover that fits shows no fade");
     }
 
-    /// A cut popover's fold band is the popover's own (walk r6 review, Nov 30: it was drawn beside the popover, so it
+    /// A cut popover's fold band is the popover's own (it was drawn beside the popover, so it
     /// stood at full strength while the popover faded in or out). Mid-fade, opening and closing, the band is no
     /// stronger than the popover and lies inside its box as it scales. The closing popover keeps what it showed: its
     /// band, its scroll and its clip, so nothing jumps or spills as it leaves. The control: at rest the same reading
@@ -1512,7 +1512,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Walk r6 (Nov 30): the layer painted in the page's order, so a page's own popover (a hover card, a reaction
+    /// The layer painted in the page's order, so a page's own popover (a hover card, a reaction
     /// picker, a tooltip: a deferred draw at any priority) that was open as a sheet opened drew over the sheet. Opening
     /// an overlay tells the page first ([`super::super::on_open`]) so it can close them, and the layer always paints
     /// over them. What an overlay itself defers (a submenu) still paints over the overlay. The control: the page's card

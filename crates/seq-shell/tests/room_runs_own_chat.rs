@@ -1,4 +1,4 @@
-//! Walk r6: in a channel or a group chat a Pilot thinks and works in its own chat and posts only its report.
+//! In a channel or a group chat a Pilot thinks and works in its own chat and posts only its report.
 //! Asked in `#site-launch`, Lead and Scout each read a file and answer; Lead hands the links to Shipper. The channel
 //! keeps the person's line and one report from each Pilot that answered it: no words a Pilot said before a step, no
 //! step, no handoff row and no exchange thread. Lead's own chat (its DM) keeps the run: the ask, its steps, its handoff
@@ -83,7 +83,7 @@ async fn a_pilot_in_a_channel_works_in_its_own_chat_and_posts_only_its_report() 
         let t = s
             .create_thread_as("site-launch", "claude", None, "project", Some(&folder))
             .unwrap();
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Rae").unwrap();
         for id in ["lead", "scout", "shipper"] {
             s.add_thread_teammate(t, id, "me").unwrap();
         }

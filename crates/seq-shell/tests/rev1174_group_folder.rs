@@ -1,4 +1,4 @@
-//! Review of PR 1174, MEDIUM: a group thread has no project folder, so its reply ran in the process's working folder,
+//! A group thread has no project folder, so its reply ran in the process's working folder,
 //! which is `/` for an app opened from Finder or the Dock, and issue 1169 refuses `/`. The app's group turn
 //! (`group_chat_turn` with the default folder) works in the default folder instead, as a one-to-one chat does.
 //! Its own test binary: it moves this process's working folder to `/`.
@@ -92,8 +92,8 @@ async fn a_group_reply_with_no_project_runs_in_the_default_folder_never_in_root(
         .unwrap();
         s.put_teammate(&ada).unwrap();
         let t = s.create_thread("group", "claude", None).unwrap();
-        s.add_thread_person(t, "max", "Max").unwrap();
-        s.add_thread_teammate(t, "ada", "max").unwrap();
+        s.add_thread_person(t, "rae", "Rae").unwrap();
+        s.add_thread_teammate(t, "ada", "rae").unwrap();
         t
     };
     assert_eq!(
@@ -117,7 +117,7 @@ async fn a_group_reply_with_no_project_runs_in_the_default_folder_never_in_root(
         .group_chat_turn(
             chat,
             thread,
-            "max".into(),
+            "rae".into(),
             "@Ada hello".into(),
             vec![],
             emit,

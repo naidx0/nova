@@ -91,7 +91,7 @@ fn create_on_the_persons_data_makes_the_pilot(cx: &mut TestAppContext) {
         !said.contains("Wakes:") && !said.contains("Tools:"),
         "wakes and tools are real fields, not prose: {said}"
     );
-    // Contract change (Nov 25 walk, "Full access means no asks"): Full access never stops to ask, so the Pilot keeps no
+    // Contract change (Full access means no asks): Full access never stops to ask, so the Pilot keeps no
     // ask-before words.
     assert!(made.pilot.ask_before.is_empty(), "Full access asks nothing: {:?}", made.pilot.ask_before);
     // The mode picked on the card is the Pilot's permission, and its approval mode follows (Full access skips asks).
@@ -120,7 +120,7 @@ fn create_on_the_persons_data_makes_the_pilot(cx: &mut TestAppContext) {
     assert_eq!(route, Route::Dm(made.id.into()), "its DM opens");
 }
 
-/// Max (Nov 27 2026 walk): "Full access create pilot didn't ask me what model to run it on". The form shows the model
+/// Creating a Full access Pilot never asked what model to run it on. The form shows the model
 /// it will run on, and the one picked there is the one the Pilot is made with.
 #[gpui::test]
 fn create_runs_the_pilot_on_the_model_picked_on_the_last_step(cx: &mut TestAppContext) {

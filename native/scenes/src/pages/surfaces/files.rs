@@ -648,7 +648,7 @@ fn scroll(id: &'static str) -> gpui::Stateful<Div> {
 // Markdown (203): padding 33, H1 24/600, H2 17/600, body 14.5 text-2 on 24 px lines, bold leads
 // text-1, inline code on `--code-inline` mono 13 radius 4.
 
-/// A markdown file's body reads at the message role, its size and its line (walk-r2 lane R: Reason's 14 / 20; was 15 on 24).
+/// A markdown file's body reads at the message role, its size and its line (Reason's 14 / 20; was 15 on 24).
 const MD_BODY: f32 = Role::MESSAGE.size;
 
 fn markdown(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, cx: &mut App) -> AnyElement {
@@ -1152,7 +1152,7 @@ fn json(
     // The tree parses the whole document on every frame: a large one shows as written.
     let big = !st.read(cx).sample && text.len() > 1 << 20;
     let raw = raw || big;
-    // Max, Nov 22: data reads as a table in the pane. A list of records (or an object holding one) opens as a Table,
+    // Data reads as a table in the pane. A list of records (or an object holding one) opens as a Table,
     // its keys the columns; Tree and Raw stay one click away.
     let table = if big { None } else { parse::json(&text).ok().and_then(|d| json_table(&d)) };
     let st2 = st.clone();

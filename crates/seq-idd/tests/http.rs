@@ -100,7 +100,7 @@ fn sign_in(port: u16, mail: &SentMail, att: Option<Attestation>) -> (String, Str
             "POST",
             "/v1/signin/code",
             None,
-            r#"{"email":"max@example.com"}"#
+            r#"{"email":"ana@example.com"}"#
         )
         .0,
         204
@@ -113,7 +113,7 @@ fn sign_in(port: u16, mail: &SentMail, att: Option<Attestation>) -> (String, Str
         "/v1/signin",
         None,
         &format!(
-            r#"{{"email":"max@example.com","code":"{code}"{}}}"#,
+            r#"{{"email":"ana@example.com","code":"{code}"{}}}"#,
             att.unwrap_or_default()
         ),
     );
@@ -392,7 +392,7 @@ fn google_sign_in_over_http() {
         serde_json::json!({
             "iss": "https://accounts.google.com", "aud": "client-x",
             "exp": seq_id::now() / 1000 + 3600,
-            "email": "max@example.com", "email_verified": true
+            "email": "ana@example.com", "email_verified": true
         })
     };
 
@@ -406,7 +406,7 @@ fn google_sign_in_over_http() {
     );
     assert_eq!(c, 200, "{v}");
     let person = v["person"]["id"].as_str().unwrap().to_string();
-    assert_eq!(v["person"]["email"], "max@example.com");
+    assert_eq!(v["person"]["email"], "ana@example.com");
     assert!(v["session"].is_string());
     let (c2, v2) = req(
         port,
@@ -428,7 +428,7 @@ fn google_sign_in_over_http() {
             &serde_json::json!({"credential": jwt(serde_json::json!({
                 "iss": "https://accounts.google.com", "aud": "someone-else",
                 "exp": seq_id::now() / 1000 + 3600,
-                "email": "max@example.com", "email_verified": true
+                "email": "ana@example.com", "email_verified": true
             }))})
             .to_string()
         )

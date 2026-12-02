@@ -1,4 +1,4 @@
-//! Lane C (walk-1255): channel routing and Pilot behaviour (C1, C2, C3), tested on fakes only.
+//! Channel routing and Pilot behaviour (C1, C2, C3), tested on fakes only.
 use sequence_core::groupchat::{chat_id_of, chat_turn_with};
 use sequence_core::pilots::Permission;
 use sequence_core::teammates::Teammate;
@@ -25,7 +25,7 @@ fn lead_mate() -> Teammate {
     .unwrap()
 }
 
-/// C1 (walk-1255): in a channel with one person and one Pilot, plain messages without a mention do not start a run.
+/// C1: in a channel with one person and one Pilot, plain messages without a mention do not start a run.
 /// The Pilot answers when mentioned, when replied to, or in a thread it owns.
 #[tokio::test]
 async fn plain_channel_messages_with_one_pilot_and_no_mention_start_no_run() {
@@ -38,7 +38,7 @@ async fn plain_channel_messages_with_one_pilot_and_no_mention_start_no_run() {
         .create_thread_as("hi", "claude", None, "project", None)
         .unwrap();
     let chat = chat_id_of(channel);
-    s.add_thread_person(channel, "me", "Max").unwrap();
+    s.add_thread_person(channel, "me", "Ana").unwrap();
     s.add_thread_teammate(channel, "lead", "me")
         .unwrap()
         .unwrap();
@@ -123,7 +123,7 @@ async fn plain_channel_messages_with_one_pilot_and_no_mention_start_no_run() {
         .create_thread_as("Lead thread", "claude", None, "project", None)
         .unwrap();
     let owned_chat = chat_id_of(owned);
-    s.add_thread_person(owned, "me", "Max").unwrap();
+    s.add_thread_person(owned, "me", "Ana").unwrap();
     s.add_thread_teammate(owned, "lead", "me").unwrap().unwrap();
     s.add_message(
         owned,
@@ -152,7 +152,7 @@ async fn plain_channel_messages_with_one_pilot_and_no_mention_start_no_run() {
     assert_eq!(dm_reply[0].member_id, "mate:lead");
 }
 
-/// C2 (walk-1255): a Pilot on Full access is told to decide and state what it assumed, asking the person only when
+/// C2: a Pilot on Full access is told to decide and state what it assumed, asking the person only when
 /// their answer is truly needed — never told to ask instead of guessing or on every unclear step.
 #[tokio::test]
 async fn full_access_pilot_prompt_and_tools_tell_it_to_decide_not_ask() {
@@ -175,7 +175,7 @@ async fn full_access_pilot_prompt_and_tools_tell_it_to_decide_not_ask() {
 
     let channel = s.create_thread("work", "claude", None).unwrap();
     let chat = chat_id_of(channel);
-    s.add_thread_person(channel, "me", "Max").unwrap();
+    s.add_thread_person(channel, "me", "Ana").unwrap();
     s.add_thread_teammate(channel, "builder", "me")
         .unwrap()
         .unwrap();
@@ -274,7 +274,7 @@ async fn full_access_pilot_prompt_and_tools_tell_it_to_decide_not_ask() {
     );
 }
 
-/// C3 (walk-1255): Lead's preset and persona prompt do not leak hardcoded demo topics ("pricing, competitors or launch
+/// C3: Lead's preset and persona prompt do not leak hardcoded demo topics ("pricing, competitors or launch
 /// plans") or Pilots that do not exist ("Shipper", "Reviewer").
 #[tokio::test]
 async fn lead_preset_and_prompt_name_only_pilots_that_exist() {
@@ -303,7 +303,7 @@ async fn lead_preset_and_prompt_name_only_pilots_that_exist() {
     s.put_teammate(&lead).unwrap();
     let channel = s.create_thread("hi", "claude", None).unwrap();
     let chat = chat_id_of(channel);
-    s.add_thread_person(channel, "me", "Max").unwrap();
+    s.add_thread_person(channel, "me", "Ana").unwrap();
     s.add_thread_teammate(channel, "lead", "me")
         .unwrap()
         .unwrap();

@@ -1,5 +1,5 @@
-//! Every interaction the person can make, counted in work, not milliseconds (Max, Nov 22: "interaction speed
-//! everywhere, locked by tests"). The subject set is derived, never hand-listed:
+//! Every interaction the person can make, counted in work, not milliseconds (interaction speed
+//! everywhere, locked by tests). The subject set is derived, never hand-listed:
 //! - page switches: every distinct route the scene registry draws (pages, settings pages, threads, panes);
 //! - settings: every value the settings store holds, set through the real save path on the person's data;
 //! - looks: every theme choice and text size, plus the compact sidebar, on one route of each kind the registry has;

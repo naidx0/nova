@@ -1,6 +1,6 @@
-//! Max, Nov 22 (after chat box round 2): "make sure it's truly global". Every chat surface (a coding thread, a channel,
+//! The chat box is truly global. Every chat surface (a coding thread, a channel,
 //! a person's DM, a Pilot's DM, a group DM, Home and the new-chat page) builds the same composer: one slim box with
-//! its + and send, the same sizes everywhere (Max, Nov 27 walk: no mic until dictation ships). Derived from one list of surfaces; a surface added to the app and not
+//! its + and send, the same sizes everywhere (no mic until dictation ships). Derived from one list of surfaces; a surface added to the app and not
 //! here is caught by its composer's selector missing nowhere, so the list names each kind the sidebar can open.
 
 use gpui::{px, size, TestAppContext, VisualTestContext};
@@ -76,7 +76,7 @@ macro_rules! tall_surface {
 }
 
 surface!(a_coding_thread_has_the_one_composer, nova_scenes::pages::surfaces::scene_route("changes"), "composer-signup-form", false);
-// Contract change (walk-r2 lane L, Reason 01): Home and New draw the one composer as its grown box at rest, the words
+// Contract change (Reason 01): Home and New draw the one composer as its grown box at rest, the words
 // over the row of + and send (Reason's start box); the + and send are the channel's.
 tall_surface!(home_has_the_one_composer, Route::Home, "composer-new");
 tall_surface!(the_new_chat_page_has_the_one_composer, Route::NewThread, "composer-new");
@@ -138,7 +138,7 @@ fn measure(cx: &mut VisualTestContext, key: &str) -> Measure {
         .find(|q| (q.bounds.origin.x.0 - f32::from(boxed.origin.x) * scale).abs() < 0.6 && (q.bounds.origin.y.0 - f32::from(boxed.origin.y) * scale).abs() < 0.6 && (q.bounds.size.width.0 - f32::from(boxed.size.width) * scale).abs() < 0.6)
         .map_or(-1.0, |q| q.corner_radii.top_left.0 / scale);
     let dims = |b: gpui::Bounds<gpui::Pixels>| (f32::from(b.size.width), f32::from(b.size.height));
-    // Contract change (Max on r6, Nov 29 22:03: the </> header button is dropped, Code is in the + menu): a coding page shows the + or its pane's close.
+    // Contract change (the </> header button is dropped, Code is in the + menu): a coding page shows the + or its pane's close.
     let coding = cx.debug_bounds("hdr-panels").is_some() || cx.debug_bounds("pane-close").is_some();
     // A short thread reads from the top (its last row is nowhere near the box), so the tail is read on a window too
     // low for the thread: only a thread whose first row has left the page says where its last row rests.
@@ -153,8 +153,8 @@ fn measure(cx: &mut VisualTestContext, key: &str) -> Measure {
     let row = |cx: &mut VisualTestContext, i: usize| cx.debug_bounds(Box::leak(format!("msg-row-{i}").into_boxed_str()));
     let overflows = row(cx, 0).is_none_or(|r| r.top() < px(0.));
     let last = (0..400).rev().find_map(|i| row(cx, i)).filter(|_| overflows);
-    // Contract change (BRAND.md 20; the owner, Nov 20 review 7: a notice "should look the same way the goal or the
-    // queued prompts look, coming out of the page"): a rate limit is the shelf the box covers, the two one piece, so
+    // Contract change (BRAND.md 20: a notice looks the same way the goal or the
+    // queued prompts look, coming out of the page): a rate limit is the shelf the box covers, the two one piece, so
     // the shelf's top is the box's.
     let low_box = at(cx, "box");
     let low_top = cx.debug_bounds("rate-limit").map_or(low_box.top(), |n| n.top().min(low_box.top()));
@@ -200,7 +200,7 @@ fn odd(got: &Measure, reference: &Measure, rest: f32) -> Vec<String> {
     out
 }
 
-/// Max, Nov 26 ("make something consistent throughout the whole thing"): every surface the sidebar opens (channels,
+/// One consistent box throughout: every surface the sidebar opens (channels,
 /// coding threads, chats, Pilot chats, people DMs) draws one chat box: one height and corner, the same two buttons,
 /// one foot over the floor, the width of its column, and the thread's last row the same distance above it.
 #[gpui::test]

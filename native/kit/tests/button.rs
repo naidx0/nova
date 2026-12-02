@@ -175,7 +175,7 @@ fn an_async_button_keeps_its_width_and_draws_the_frozen_poses(cx: &mut TestAppCo
     cx.run_until_parked();
     let (rest, load, press) = (cx.debug_bounds("rest").unwrap(), cx.debug_bounds("load").unwrap(), cx.debug_bounds("press").unwrap());
     assert_eq!(rest.size.width, load.size.width, "the spinner takes the reserved slot, not the layout");
-    // Contract change (review 14, Max Nov 24 2026): the small button is 28.
+    // Contract change: the small button is 28.
     assert_eq!(rest.size.height, px(nova_kit::controls::PillSize::Small.height()));
     assert_eq!(press.size.height, px(nova_kit::controls::PillSize::Small.height()));
 }
@@ -191,7 +191,7 @@ fn each_role_sets_its_height_and_padding_at_one_radius() {
     assert_eq!(
         got,
         [(28.0, sp::sp_6, 14.0), (32.0, sp::sp_10, 16.0), (32.0, sp::sp_10, 16.0), (28.0, sp::sp_7, 14.0)],
-        "review 14 (Max, Nov 24 2026): Frequent 28, Popup and Hero 32 with padding 20, Standalone 28; every button a full pill"
+        "Frequent 28, Popup and Hero 32 with padding 20, Standalone 28; every button a full pill"
     );
 }
 
@@ -210,7 +210,7 @@ fn the_role_picks_the_height_not_the_icon() {
     for b in [Button::secondary("s", "Save"), Button::primary("p", "Run"), Button::primary("p", "Run").icon("check")] {
         assert_eq!((b.role(), b.corner_radius()), (ButtonRole::Frequent, 14.0));
     }
-    assert_eq!(Button::primary_large("h", "Start").height(), nova_kit::controls::card::PILL_H, "review 14: the page's big action is the card pill, 32");
+    assert_eq!(Button::primary_large("h", "Start").height(), nova_kit::controls::card::PILL_H, "the page's big action is the card pill, 32");
     assert_eq!(Button::secondary("m", "Cancel").large().role(), ButtonRole::Popup, ".large() is the pop-up size");
 }
 
@@ -343,8 +343,8 @@ fn a_press_does_not_move_the_buttons_box_from_under_the_pointer(cx: &mut TestApp
     assert_eq!(hits.get(), 2, "a click half a pixel inside its top edge is too");
 }
 
-/// Max, Nov 29 2026: "when clicking things getting some sort of click feedback, where that is a bounce on that button
-/// shockwave like". The press goes in over the press tier and the release springs back past rest, then settles.
+/// A click gets feedback, a bounce on the button like a shockwave. The press goes in over the press tier and the
+/// release springs back past rest, then settles.
 #[test]
 fn a_press_springs_back_past_rest_and_settles() {
     let t0 = Instant::now();

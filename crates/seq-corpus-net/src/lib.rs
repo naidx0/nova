@@ -1,4 +1,4 @@
-//! One brain across computers (`~/dev/lanes/central-brain-plan.md` slice 3): a computer asks another computer's corpus a
+//! One brain across computers: a computer asks another computer's corpus a
 //! question and gets the best passages back, without the corpus ever being copied.
 //!
 //! In plain words: the team's always-on computer (or any of a person's computers) holds the big `corpus.db`. Another

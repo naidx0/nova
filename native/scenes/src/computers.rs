@@ -1,10 +1,10 @@
-//! The icon of the place a thread runs on (owner, Nov 30 16:26 walk r6: "the icon shouldn't be a text block it should
-//! be the environment it's running on always so you know the multiple environments you know exactly where it's running
-//! set by an icon set for them in your actual environment setup"). Settings > Where and every thread row read a
+//! The icon of the place a thread runs on (not a text block: always the environment it runs on, so across several
+//! environments you know exactly where it runs, from an icon set in the environment setup). Settings > Where and every
+//! thread row read a
 //! computer's icon here, so a changed icon in Where changes the rows.
 //!
-//! Max, Dec 1: "not only can you change the icons, but you can also change obviously the name of the machines...
-//! customize them however you want." A computer is a name and an icon, and this module is the one answer for both:
+//! Both a computer's icon and its name can be changed, however the person wants. A computer is a name and an icon,
+//! and this module is the one answer for both:
 //! the sidebar's rows and their tips, Settings > Where (Devices), the thread header and the Run here and @ pickers
 //! read [`Computer`] here, and [`edit`] is the one place both are changed.
 
@@ -58,8 +58,8 @@ pub fn form_word(form: &str) -> Option<&'static str> {
     FORMS.iter().map(|f| f.0).find(|f| *f == form)
 }
 
-/// The icon a computer wears when the person picked none (owner, walk r6: "auto-adds icons to certain devices"; Max,
-/// Nov 30 23:53: "Make sure the environments and the computers you can connect have different icons"): this computer
+/// The icon a computer wears when the person picked none (icons are added automatically to certain devices, and the
+/// environments and the computers you can connect have different icons): this computer
 /// asks the system, a server linked over SSH is a server, a linked computer is what it `form` told this one when it
 /// joined, and only one that told nothing goes by its name.
 pub fn auto(name: &str, remote: bool, this: bool, form: Option<&str>) -> &'static str {
@@ -231,7 +231,7 @@ struct Editing {
 }
 impl Global for Editing {}
 
-/// The one place a computer's name and icon are changed (Max, Dec 1: "customize them however you want"), opened from
+/// The one place a computer's name and icon are changed (customized however the person wants), opened from
 /// its icon in Settings > Where, a right-click on its row there, and a right-click on a thread row's place glyph: its
 /// name as a field (Enter keeps it, Escape leaves it), then Auto and [`FORMS`], the worn one lit. A pick is kept at
 /// once. Handles: `computer-name`, `computer-icon-auto`, `computer-icon-<icon>`.
@@ -331,8 +331,8 @@ fn editor(_: &mut Window, cx: &mut App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// The icon a computer that told nothing about itself wears, from the icons.json Devices set (owner, walk r6:
-/// "auto-adds icons to certain devices": a Mac laptop or desktop, a Windows PC, a phone, a server): the name the
+/// The icon a computer that told nothing about itself wears, from the icons.json Devices set (icons are added
+/// automatically to certain devices: a Mac laptop or desktop, a Windows PC, a phone, a server): the name the
 /// system gave it decides (MacBook, LAPTOP-, iPhone); one linked over SSH is a server; any other is a desktop.
 pub fn device_form(name: &str, remote: bool) -> &'static str {
     let n = name.to_lowercase();
@@ -372,8 +372,8 @@ mod tests {
         row.glyph()
     }
 
-    /// Owner, Nov 30 16:26 walk r6 ("the icon shouldn't be a text block it should be the environment it's running on
-    /// always"): a chat on this computer wears this computer's icon, one pinned to the linked PC that PC's; a pick in
+    /// The icon is not a text block but always the environment it runs on: a chat on this computer wears this
+    /// computer's icon, one pinned to the linked PC that PC's; a pick in
     /// Where changes the rows; no thread row wears the chat bubble.
     #[test]
     fn a_thread_wears_the_icon_of_where_it_runs() {
@@ -422,16 +422,16 @@ mod tests {
         assert_eq!(place(None, None, told(None), true), CLOUD);
         assert_eq!(place(None, Some(("k", "box")), |_| (true, None), false), "server");
         assert_eq!(place(None, Some(("k", "DESKTOP-PC00001")), told(None), false), "monitor");
-        assert_eq!(place(None, Some(("k", "Max's MacBook Air")), told(None), false), "laptop");
+        assert_eq!(place(None, Some(("k", "Ana's MacBook Air")), told(None), false), "laptop");
         assert_eq!(place(None, None, told(None), false), this_icon(None));
         let booted = nova_data::testing::boot_temp("computers-forms");
         choose(&booted.api, THIS, Some("chat"));
         assert_eq!(chosen(&booted.api, THIS), None, "a glyph outside the Devices set is not kept");
     }
 
-    /// Max, Nov 30 23:53: "Make sure the environments and the computers you can connect have different icons...
-    /// that's very important." A linked computer wears what it told this one it is when it joined, not what its name
-    /// suggests: his Windows desktop is a desktop under a laptop-like name, his Mac a laptop under a plain one, from
+    /// The environments and the computers you can connect have different icons, which matters a great deal.
+    /// A linked computer wears what it told this one it is when it joined, not what its name
+    /// suggests: a Windows desktop is a desktop under a laptop-like name, a Mac a laptop under a plain one, from
     /// either side; a server is a server, the cloud the cloud. Only a computer that told nothing goes by its name.
     #[test]
     fn a_linked_computer_wears_what_it_reports_not_its_name() {
@@ -442,12 +442,12 @@ mod tests {
         assert_eq!(place(None, Some(("k-box", "build")), told(Some("server")), false), "server", "a server");
         assert_eq!(place(None, Some(("k-box", "build")), |_| (true, None), false), "server", "linked over SSH");
         assert_eq!(place(None, None, told(None), true), CLOUD, "the cloud");
-        assert_eq!(place(None, Some(("k-mac", "Max's MacBook Air")), told(None), false), "laptop", "control: one that told nothing goes by its name");
+        assert_eq!(place(None, Some(("k-mac", "Ana's MacBook Air")), told(None), false), "laptop", "control: one that told nothing goes by its name");
         assert_eq!(auto("anything", false, true, Some("server")), this_form(), "this computer asks its own system");
         assert_eq!(form_word("toaster"), None, "a word outside the Devices set is not drawn");
     }
 
-    /// Max, Nov 30 23:53 ("different icons"): two linked computers of different forms never share an icon on Auto,
+    /// Different icons: two linked computers of different forms never share an icon on Auto,
     /// whatever their names. Control: told nothing, two plain names share the desktop.
     #[test]
     fn two_linked_computers_of_different_forms_never_share_an_icon() {
@@ -512,7 +512,7 @@ mod tests {
         sb.sections.into_iter().flat_map(|s| s.channels).find(|c| c.key.as_ref() == key).unwrap_or_else(|| panic!("{key} lists"))
     }
 
-    /// Max, Dec 1: "you can also change obviously the name of the machines". This computer is renamed from the first
+    /// A computer's name can be changed. This computer is renamed from the first
     /// minute, before any link or peer chat: Where, a thread row's tip and [`this`] read the new name, and it survives a
     /// restart (kept where the peer node reads it when it starts).
     #[test]
@@ -536,7 +536,7 @@ mod tests {
         drop(dir);
     }
 
-    /// One place per computer (Max, Dec 1: "customize them however you want"): a press on a computer's icon in
+    /// One place per computer (customized however the person wants): a press on a computer's icon in
     /// Settings > Where opens its name and icon together, in place: Auto and the widened set (mini and cloud too); a pick
     /// is what its threads wear; Enter on the name keeps it, before any peer chat runs. A right-click on the row opens the
     /// same editor.
@@ -637,7 +637,7 @@ mod tests {
         RAW.into_iter().filter(|r| src.contains(r)).collect()
     }
 
-    /// Max, Dec 1 ("customize them however you want"): every surface that shows a computer (the sidebar's rows and
+    /// Customized however the person wants: every surface that shows a computer (the sidebar's rows and
     /// tips, Where, the header, the session line, the pickers) reads its name and icon here. A planted surface reading
     /// the raw name is caught.
     #[test]

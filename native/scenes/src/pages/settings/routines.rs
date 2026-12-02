@@ -1,7 +1,7 @@
 //! Settings > Routines (brand section 18, the workspace pages): one table of routines, a row each with its name, when
-//! it runs, who runs it and one switch. Review 8 (Nov 20 2026, "Routines is cluttered ... say which Pilot it belongs to
-//! and link there"): a Pilot's name on its row opens that Pilot's Details, where its routines are set up; a routine an
-//! agent runs on its own names the agent. Review 9 (the same day): the per-owner cards read as clutter and the one table
+//! it runs, who runs it and one switch. Routines must not clutter and must say which Pilot each belongs to, linking
+//! there: a Pilot's name on its row opens that Pilot's Details, where its routines are set up; a routine an
+//! agent runs on its own names the agent. The per-owner cards read as clutter and the one table
 //! before them was clearer, so it is one table again, the owner a column on each row, a Pilot's rows first. Under it,
 //! what a Pilot on a schedule does while the person is away: how long before its schedule pauses, and how long a
 //! question it asks waits before it is declined.
@@ -20,7 +20,7 @@ use super::ui::{choice, column, line, meta, row, open_section};
 
 /// The memory dream's name as a routine: the app's own, tidying the notes by itself (DECISIONS, Nov 27).
 pub const DREAM: &str = "Memory dreams";
-/// A routine's row: one line with room around it (review 9: "give them enough spacing").
+/// A routine's row: one line with room around it (enough spacing).
 pub const ROUTINE_ROW: f32 = 52.0;
 /// The columns on a routine's row, from the card's left edge: when it runs (the column every Settings list shares),
 /// then who runs it.
@@ -260,9 +260,9 @@ mod tests {
         assert!(crate::pages::settings::GROUPS.iter().flat_map(|(_, rows)| rows.iter()).any(|r| r.0 == "routines" && r.3 == "Routines"), "Routines is in the settings list");
     }
 
-    /// Review 8 (Nov 20 2026, "Routines is cluttered ... say which Pilot it belongs to and link there"): every routine
+    /// Routines must not clutter and must say which Pilot each belongs to, linking there: every routine
     /// names who runs it, a Pilot's name links to the Pilot and an agent's does not, the Pilots' routines come first, and
-    /// a webhook or an email reads by its kind, not its path or address. Contract change (review 9, the same day: the
+    /// a webhook or an email reads by its kind, not its path or address. Contract change (the
     /// per-owner cards read as clutter, the one table before them was clearer): every routine is a row of one table,
     /// 52 tall, its when and its owner each in a column lined up down the table; there is no card per owner.
     #[gpui::test]
@@ -291,7 +291,7 @@ mod tests {
             let owner = vcx.debug_bounds(leak(format!("routine-owner-{i}"))).expect("who runs it");
             assert_eq!(*when_x.get_or_insert(when.left()), when.left(), "{}: when lines up", r.name);
             assert_eq!(*owner_x.get_or_insert(owner.left()), owner.left(), "{}: the owner lines up", r.name);
-            // Contract change (Nov 27 walk): the table's rows sit in a group card, so its columns keep the row padding.
+            // Contract change: the table's rows sit in a group card, so its columns keep the row padding.
             assert!((when.left() - row.left() - gpui::px(WHEN_X + crate::pages::settings::ui::ROW_PAD)).abs() <= gpui::px(0.5), "when sits in the shared column");
             assert!(owner.left() > when.left(), "the owner after when");
             assert!(!r.when.contains("POST") && !r.when.contains('@'), "{}: {}", r.name, r.when);

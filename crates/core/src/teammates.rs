@@ -653,7 +653,7 @@ pub(crate) fn write_teammate(c: &rusqlite::Connection, t: &Teammate) -> Result<(
         .optional()?
         .is_none();
     if new {
-        // A new Pilot is a fresh bot (Max): ids come from presets and first names, so one can take
+        // A new Pilot is a fresh bot: ids come from presets and first names, so one can take
         // the id a removed Pilot had. That Pilot's DM is let go; it stays as a plain thread no Pilot owns.
         let key = format!("teammate.{}.dm", t.id);
         let dm: Option<String> = c
@@ -1629,7 +1629,7 @@ mod tests {
         assert!(validate(&draft("Miso"), None, &[j]).is_ok());
     }
 
-    /// Max, Nov 25 walk ("Assistant #1" was refused at Create, long after it was typed): a "#" after the first word is
+    /// "Assistant #1" must not be refused at Create, long after it was typed: a "#" after the first word is
     /// fine, the first word (the "@" handle and the id) stays plain, and the one sentence names what is allowed.
     #[test]
     fn a_name_may_carry_a_number_sign_after_its_first_word() {
@@ -1746,7 +1746,7 @@ mod tests {
         );
     }
 
-    /// Walk r4 lane C (owner, Nov 28, 11: "I gave him the name CTO. Why in the world is that his @ [@reviewer]?"): a
+    /// A Pilot renamed "CTO" is called @cto, not by its old id (@reviewer): a
     /// renamed Pilot keeps its id, but every prompt calls it by its name's handle.
     #[test]
     fn a_renamed_pilot_is_called_by_its_names_handle_not_its_id() {
