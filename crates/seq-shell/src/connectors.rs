@@ -341,6 +341,41 @@ pub struct CatalogRow {
 /// The connector field that names the catalogue entry it came from.
 const CATALOG_FIELD: &str = "catalog";
 
+/// How long a server's answer stands, in milliseconds. A row asked longer ago than this is asked again.
+const PROBE_EVERY_MS: i64 = 10 * 60 * 1000;
+
+/// The connectors a probe is asking now, so two reads of the catalogue never start two probes of one server.
+static PROBING: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// The connectors to ask again at `now`: never asked, or last asked [`PROBE_EVERY_MS`] ago or longer.
+fn stale(all: &[Connector], now: i64) -> Vec<&Connector> {
+    let old = |c: &&Connector| c.checked_at.is_none_or(|t| now - t >= PROBE_EVERY_MS);
+    all.iter().filter(old).collect()
+}
+
+/// An HTTP connector whose server is on this machine. A test, and a run on a debug profile
+/// (`SEQUENCE_DEBUG_PROFILE`), reach only this machine: there a read of the catalogue asks these and starts no command.
+fn on_this_machine(c: &Connector) -> bool {
+    let rest = c.url.split_once("://").map_or("", |(_, rest)| rest);
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    let loopback = host
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_loopback());
+    c.kind == cx::Kind::Http && (host == "localhost" || loopback)
+}
+
+/// The connectors one probe took to ask. Dropped, they can be taken again.
+struct Asking(Vec<String>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let mut busy = lock(&PROBING);
+        for id in &self.0 {
+            busy.remove(id);
+        }
+    }
+}
+
 /// The connector a `tool.<id>` setting card names, by connector id or catalogue id. A catalogue entry not installed
 /// yet is returned as the row it would install as, so a Connect card can name it without changing the store. `needs`
 /// is true while it has no connector row or a secret its sign-in needs is absent.
@@ -507,6 +542,110 @@ fn catalog_from(
             })
         })
         .collect()
+}
+
+/// What a server said when it was last asked for its tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// It listed its tools.
+    Ok,
+    /// It wants a sign-in: its last answer was a 401, or a secret it needs is not in the credential store.
+    NeedsSignIn,
+    /// It did not start or did not answer; `error` says why.
+    Broken,
+    /// Nothing has asked it yet.
+    NotAsked,
+}
+
+/// One server an agent's runs get, with what it last said.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentServer {
+    /// Its name in the agent's config: `seq`, a connector's `seqc_<slug>`, or the CLI's own name for a server it brings.
+    pub server: String,
+    pub name: String,
+    /// Who gives the agent this server: `nova` (Nova's own tools), `connector`, or `agent` (the agent's own CLI).
+    pub from: &'static str,
+    /// The connector behind it, when `from` is `connector`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
+    pub answer: Answer,
+    /// The tools it listed when last asked. A server the agent's own CLI brings reports no list.
+    pub tools: Vec<String>,
+    pub tool_count: Option<u32>,
+    pub checked_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What `agent`'s own runs get (no teammate, not delegated): Nova's own server, each connector switched on for the
+/// agent, and each server the agent's own CLI last reported (`brought`).
+pub fn agent_servers(
+    all: &[Connector],
+    vault: &dyn cx::Secrets,
+    brought: &[(String, cx::BroughtServer)],
+    agent: &str,
+) -> R<Vec<AgentServer>> {
+    let row = |server: &str, name: &str, from: &'static str, answer: Answer| AgentServer {
+        server: server.into(),
+        name: name.into(),
+        from,
+        connector: None,
+        answer,
+        tools: vec![],
+        tool_count: None,
+        checked_at: None,
+        error: None,
+    };
+    // Nova's own server is the harness itself: every run gets it, and it has no sign-in. Its name is the one the
+    // agents' configs carry.
+    let mut out = vec![AgentServer {
+        tool_count: Some(seq_mcp::TOOL_COUNT),
+        ..row("seq", "Nova", "nova", Answer::Ok)
+    }];
+    for c in cx::for_run(all, agent, None, 0) {
+        let said = last_answer(c, vault)?;
+        // A run gets no tool from a server that is down or signed out, whatever it listed before.
+        let listed = said == Answer::Ok;
+        out.push(AgentServer {
+            connector: Some(c.id.clone()),
+            tools: c.tools.iter().filter(|_| listed).cloned().collect(),
+            tool_count: c.tool_count.filter(|_| listed),
+            checked_at: c.checked_at,
+            error: c.last_error.clone().filter(|_| said == Answer::Broken),
+            ..row(&c.server, &c.name, "connector", said)
+        });
+    }
+    for (_, b) in brought.iter().filter(|(of, _)| of == agent) {
+        let said = match b.status.to_ascii_lowercase().as_str() {
+            "connected" => Answer::Ok,
+            "needs-auth" => Answer::NeedsSignIn,
+            "pending" => Answer::NotAsked,
+            _ => Answer::Broken,
+        };
+        out.push(row(&b.name, &b.name, "agent", said));
+    }
+    Ok(out)
+}
+
+/// What connector `c`'s server last said. A sign-in it lacks comes first, since that is what the person can act on: a
+/// secret it names that the credential store does not keep, a kept 401, or a last answer that asked for a sign-in.
+fn last_answer(c: &Connector, vault: &dyn cx::Secrets) -> R<Answer> {
+    let asked_to_sign_in = |why: &String| why == GITHUB_SIGN_IN || why.starts_with(SIGN_IN_WANTED);
+    let mut signed_in =
+        kept_401(c).is_none() && !c.last_error.as_ref().is_some_and(asked_to_sign_in);
+    for x in &c.secrets {
+        signed_in &= vault.get(&c.id, &x.key)?.is_some();
+    }
+    Ok(if !signed_in {
+        Answer::NeedsSignIn
+    } else if c.last_error.is_some() {
+        Answer::Broken
+    } else if c.checked_at.is_none() {
+        Answer::NotAsked
+    } else {
+        Answer::Ok
+    })
 }
 
 /// The folder of the `brought` records of agents with no Nova account (an ACP agent such as Devin): one
@@ -771,9 +910,76 @@ impl Api {
         if made.is_some() {
             changed(self);
         }
+        // Each row's state below is what its server last said; a stale answer is asked for again in the background.
+        if let Some(app) = self.live.get().and_then(|l| l.api()) {
+            app.tools_probe();
+        }
         let brought = self.brought(through_claude);
         let path = seq_clis::app_path();
         catalog_from(&all, &Vault, &brought, &path, github_app)
+    }
+
+    /// Ask again, in the background, every connector whose last answer is stale ([`stale`]); how many this call
+    /// started. Reading the catalogue calls it, so Tools shows what each server says now and not what was true when its
+    /// token was kept: each answer is recorded on its row as a count's is (the tools or `last_error`, `checked_at`, a
+    /// 401 kept for the row's sign-in), and `connectors://changed` follows it.
+    pub fn tools_probe(self: &Arc<Self>) -> usize {
+        let here_only = cfg!(test) || std::env::var_os("SEQUENCE_DEBUG_PROFILE").is_some();
+        let asking = self.take_stale(here_only);
+        let n = asking.0.len();
+        if n > 0 {
+            let app = self.clone();
+            crate::rt::spawn(async move {
+                let headers = |c: &Connector| header_secrets(&*seq_vault::default_store(), c);
+                app.ask(asking, headers, renew).await;
+            });
+        }
+        n
+    }
+
+    /// [`Api::tools_probe`] awaited, with `headers` and `renew` as [`count_in`] takes them; how many were asked.
+    pub(crate) async fn probe_stale<H, G, Gut>(&self, headers: H, renew: G) -> usize
+    where
+        H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
+        G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
+        Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    {
+        self.ask(self.take_stale(false), headers, renew).await
+    }
+
+    /// The stale connectors no probe is asking now, taken for this one; `here_only` keeps [`on_this_machine`]'s.
+    fn take_stale(&self, here_only: bool) -> Asking {
+        let all = lock(&self.store).connectors().unwrap_or_default();
+        let mut busy = lock(&PROBING);
+        let now = crate::peers::commands::now_ms();
+        let ids = stale(&all, now)
+            .into_iter()
+            .filter(|c| !here_only || on_this_machine(c))
+            .filter(|c| busy.insert(c.id.clone()))
+            .map(|c| c.id.clone());
+        Asking(ids.collect())
+    }
+
+    /// Count each of `asking`, one at a time.
+    async fn ask<H, G, Gut>(&self, asking: Asking, headers: H, renew: G) -> usize
+    where
+        H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
+        G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
+        Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+    {
+        for id in &asking.0 {
+            let _ = count_in(self, id, &headers, &renew).await;
+        }
+        asking.0.len()
+    }
+
+    /// What `agent`'s own runs get on this computer, server by server ([`agent_servers`]). A plain read of the stored
+    /// rows and of what the agents' own CLIs reported: it starts nothing and asks no server, so it answers for this
+    /// one computer wherever it is asked from.
+    pub fn agent_tools(&self, agent: String) -> R<Vec<AgentServer>> {
+        let all = self.store.lock().unwrap().connectors().map_err(e)?;
+        let brought = self.brought(env_var(THROUGH_CLAUDE).is_some());
+        agent_servers(&all, &Vault, &brought, &agent)
     }
 
     /// Every MCP server the agents' own sessions last reported, each with its agent: the accounts' `brought`
@@ -1597,6 +1803,22 @@ where
     G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
     Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
 {
+    let headers = |c: &Connector| header_secrets(&*seq_vault::default_store(), c);
+    count_in(app, id, headers, renew).await
+}
+
+/// [`count_with`], where `headers` reads an HTTP connector's kept headers (tests: from a store of their own).
+async fn count_in<H, G, Gut>(
+    app: &Api,
+    id: &str,
+    headers: H,
+    renew: G,
+) -> R<Result<Vec<String>, String>>
+where
+    H: FnOnce(&Connector) -> Result<Vec<(String, String)>, String>,
+    G: Fn(Arc<Mutex<sequence_core::Store>>, Connector, Challenge) -> Gut,
+    Gut: std::future::Future<Output = Option<Vec<(String, String)>>>,
+{
     let c = app
         .store
         .lock()
@@ -1606,7 +1828,7 @@ where
         .ok_or("That connector is gone.")?;
     let got = if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
-        let h = header_secrets(&*seq_vault::default_store(), &c);
+        let h = headers(&c);
         match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
             Ok(b) => {
                 let again = |ch| renew(app.store.clone(), c.clone(), ch);
@@ -3712,6 +3934,201 @@ mod sign_in_tests {
         let got = count_with(&app, &c.id, renew).await.unwrap();
         assert_eq!(got.unwrap(), ["search"]);
         assert_eq!(renewed.load(Ordering::SeqCst), 1);
+    }
+
+    /// Tools read a stored flag: a row was Connected while it kept a token and no 401 had been seen since the app
+    /// started. After a restart a sign-in that had ended still read Connected, until a Pilot's call failed. A row
+    /// whose last answer is stale is now asked again, and what its server says is the row's state.
+    #[tokio::test]
+    async fn a_stale_rows_server_is_asked_again_and_an_ended_sign_in_reads_so() {
+        let url = wants_a_token("Bearer tok-live").await;
+        let app = Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub: sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask).0,
+            socket: std::path::PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        let v = MemStore::default();
+        // Two catalogue rows at the loopback server: one whose kept token it no longer takes, one whose token it takes.
+        let row = |name: &str, entry: &str, token: &str| {
+            let secret = SecretValue {
+                key: cx::OAUTH_KEY.into(),
+                place: cx::Place::Header,
+                value: token.into(),
+            };
+            let mut c = cx::add(&lock(&app.store), &In(&v), &draft(name, &url), &[secret]).unwrap();
+            c.extra.insert(CATALOG_FIELD.into(), entry.into());
+            lock(&app.store).put_connector(&c).unwrap();
+            c
+        };
+        let ended = row("Probe ended", "linear", "Bearer tok-ended");
+        let live = row("Probe live", "supermemory", "Bearer tok-live");
+        let states = || {
+            let rows = catalog(&lock(&app.store), &In(&v), &[], "").unwrap();
+            let of = |id: &str| rows.iter().find(|r| r.known.id == id).unwrap().state;
+            (of("linear"), of("supermemory"))
+        };
+        let stored = |c: &Connector| lock(&app.store).connector(&c.id).unwrap().unwrap();
+        // The stored flag: both keep a token and no 401 was seen, so both read Connected.
+        assert_eq!(states(), (ToolState::Connected, ToolState::Connected));
+        let headers = |c: &Connector| header_secrets(&v, c);
+        let no_renew = |_: Arc<Mutex<Store>>, _: Connector, _: Challenge| async { None };
+        let asked = app.probe_stale(headers, no_renew).await;
+        assert_eq!(asked, 2, "neither row was ever asked");
+        assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
+        assert_eq!(stored(&live).tools, ["search"]);
+        assert!(stored(&live).last_error.is_none());
+        assert!(stored(&ended).last_error.is_some());
+        // Negative control: an answer just given stands, so nothing is asked twice.
+        assert_eq!(app.probe_stale(headers, no_renew).await, 0);
+        // An old answer is asked for again, and only that row's.
+        let mut old = stored(&live);
+        old.checked_at = Some(0);
+        lock(&app.store).put_connector(&old).unwrap();
+        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(states(), (ToolState::NeedsSignIn, ToolState::Connected));
+        forget_401(&ended.id);
+    }
+
+    /// Which rows a read of the catalogue asks again: one never asked or asked long ago; and, in a test or on a debug
+    /// profile, only a server on this machine.
+    #[test]
+    fn a_fresh_answer_stands_and_a_test_profile_asks_only_this_machine() {
+        let at = |name: &str, url: &str, checked: Option<i64>| {
+            let mut c = cx::validate(&draft(name, url), &[], &[]).unwrap();
+            c.checked_at = checked;
+            c
+        };
+        let now = 50 * PROBE_EVERY_MS;
+        let all = [
+            at("Never", URL, None),
+            at("Old", URL, Some(now - PROBE_EVERY_MS)),
+            at("Fresh", URL, Some(now - PROBE_EVERY_MS + 1)),
+            at("Just now", URL, Some(now)),
+        ];
+        let names: Vec<&str> = stale(&all, now).iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Never", "Old"]);
+        for (url, here) in [
+            ("http://127.0.0.1:4010/mcp", true),
+            ("http://localhost:4010/mcp", true),
+            ("https://mcp.example.test/mcp", false),
+            ("https://127.example.test/mcp", false),
+            ("https://localhost.example.test/mcp", false),
+        ] {
+            assert_eq!(on_this_machine(&at("Where", url, None)), here, "{url}");
+        }
+        let mut command = at("Command", "http://127.0.0.1:4010/mcp", None);
+        command.kind = cx::Kind::Stdio;
+        assert!(
+            !on_this_machine(&command),
+            "a command is started, not reached"
+        );
+    }
+
+    /// What one agent's runs get: Nova's own server, each connector switched on for that agent with what its server
+    /// last said, and each server the agent's own CLI reported. Tools drew one state per connector for every agent,
+    /// so a connector off for an agent, or one whose server was down, still read as that agent's.
+    #[test]
+    fn an_agents_servers_are_what_its_runs_get_with_what_each_last_said() {
+        let (s, v) = (Store::memory_db().unwrap(), MemStore::default());
+        let add = |name: &str, agent: &str| {
+            let mut c = cx::add(&s, &In(&v), &draft(name, URL), &[]).unwrap();
+            c.providers.insert(agent.into(), true);
+            c
+        };
+        // Listed its tools when last asked.
+        let mut docs = add("Agent docs", "claude");
+        (docs.tools, docs.tool_count, docs.checked_at) = (vec!["search".into()], Some(1), Some(7));
+        // Did not start.
+        let mut mail = add("Agent mail", "claude");
+        mail.checked_at = Some(8);
+        mail.last_error = Some("Agent mail did not start.".into());
+        // Its server's last answer was a 401.
+        let wait = add("Agent wait", "claude");
+        keep_401(&wait, Challenge::default());
+        // It names a secret the credential store has no value for.
+        let mut key = add("Agent key", "claude");
+        key.secrets.push(cx::SecretKey {
+            key: "X-Key".into(),
+            place: cx::Place::Header,
+        });
+        // Never asked, and on for another agent only.
+        let notes = add("Agent notes", "codex");
+        for c in [&docs, &mail, &wait, &key, &notes] {
+            s.put_connector(c).unwrap();
+        }
+        let from_cli = |agent: &str, name: &str, status: &str| {
+            let (name, status) = (name.to_string(), status.to_string());
+            (agent.to_string(), cx::BroughtServer { name, status })
+        };
+        let brought = [
+            from_cli("claude", "claude_ai_Gmail", "connected"),
+            from_cli("claude", "claude_ai_Drive", "needs-auth"),
+            from_cli("claude", "claude_ai_Notes", "failed"),
+            from_cli("devin", "linear", "connected"),
+        ];
+        let all = s.connectors().unwrap();
+        let servers = |agent: &str| agent_servers(&all, &In(&v), &brought, agent).unwrap();
+        let read = |agent: &str| {
+            let mut rows: Vec<_> = servers(agent)
+                .into_iter()
+                .map(|r| (r.from, r.name, r.answer, r.tools.join(",")))
+                .collect();
+            rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            rows
+        };
+        let row = |from: &'static str, name: &str, answer: Answer, tools: &str| {
+            (from, name.to_string(), answer, tools.to_string())
+        };
+        assert_eq!(
+            read("claude"),
+            [
+                row("agent", "claude_ai_Drive", Answer::NeedsSignIn, ""),
+                row("agent", "claude_ai_Gmail", Answer::Ok, ""),
+                row("agent", "claude_ai_Notes", Answer::Broken, ""),
+                row("connector", "Agent docs", Answer::Ok, "search"),
+                row("connector", "Agent key", Answer::NeedsSignIn, ""),
+                row("connector", "Agent mail", Answer::Broken, ""),
+                row("connector", "Agent wait", Answer::NeedsSignIn, ""),
+                row("nova", "Nova", Answer::Ok, ""),
+            ]
+        );
+        // Negative controls: another agent gets none of those, only what is on for it and what its own CLI brings.
+        assert_eq!(
+            read("codex"),
+            [
+                row("connector", "Agent notes", Answer::NotAsked, ""),
+                row("nova", "Nova", Answer::Ok, ""),
+            ]
+        );
+        assert_eq!(
+            read("devin"),
+            [
+                row("agent", "linear", Answer::Ok, ""),
+                row("nova", "Nova", Answer::Ok, ""),
+            ]
+        );
+        // Nova's own server comes first, with its tool count; a connector carries its id, config name and reason.
+        let claude = servers("claude");
+        assert_eq!(
+            (claude[0].server.as_str(), claude[0].tool_count),
+            ("seq", Some(seq_mcp::TOOL_COUNT))
+        );
+        let of = |name: &str| claude.iter().find(|r| r.name == name).unwrap();
+        assert_eq!(
+            of("Agent mail").error.as_deref(),
+            Some("Agent mail did not start.")
+        );
+        assert_eq!(of("Agent docs").server, docs.server);
+        assert_eq!(
+            of("Agent docs").connector.as_deref(),
+            Some(docs.id.as_str())
+        );
+        assert_eq!(of("Agent docs").checked_at, Some(7));
+        forget_401(&wait.id);
     }
 
     /// Mutant R25: a sign-in that keeps its token forgets the connector's kept 401.
