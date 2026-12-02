@@ -1,6 +1,6 @@
 //! The code glyph before a file link (`signup.rs`) in a Pilot's reply: it sits in the line's words, a word space from its
 //! name, as the word before it sits a space from it. The attachment tile's wider gap (a chip's, 10) left the name
-//! floating off its icon in running text (Dec 2 review, 1324/04). Measured in the scene that showed it.
+//! floating off its icon in running text. Measured in the scene that showed it.
 #![cfg(test)]
 use gpui::{Pixels, TestAppContext};
 

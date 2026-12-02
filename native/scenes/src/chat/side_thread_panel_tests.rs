@@ -83,7 +83,7 @@ fn the_reply_preview_keeps_a_long_reply_inside_its_card(cx: &mut TestAppContext)
     init(cx);
     super::stage(super::Moment::GoalQueue103);
     let view = cx.update(|cx| super::thread("site-launch", cx));
-    let long = "I'll pick this up: first let me find the Pure3SI project and the research document. Empty output, let me check the directory listing again and then read the brief.";
+    let long = "I'll pick this up: first let me find the harbor project and the research document. Empty output, let me check the directory listing again and then read the brief.";
     view.update(cx, |v, _| {
         for i in v.model.items.iter_mut() {
             if let Item::Message { replies: Some(r), .. } = i {

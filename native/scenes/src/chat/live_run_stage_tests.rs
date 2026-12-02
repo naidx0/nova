@@ -92,7 +92,7 @@ fn a_live_thought_is_its_brain_and_its_newest_words_on_one_row(cx: &mut TestAppC
     assert!((f32::from(text.top()) - f32::from(glyph.top())).abs() <= 1.0, "the words start on the brain's row: {glyph:?} {text:?}");
     assert!(text.left() > glyph.right(), "right of the brain: {glyph:?} {text:?}");
     assert!(at(vcx, format!("step-thought-whole-{ix}-1")).is_none(), "no paragraph under a title while it streams");
-    // Contract change (Dec 2 review: the thought grew to three lines while it streamed and dropped to one when the next
+    // Contract change (the thought grew to three lines while it streamed and dropped to one when the next
     // step came, so every row under it jumped): one line, the line it keeps once said.
     let h = f32::from(text.size.height);
     assert!((h - WORK_LINE_H).abs() <= 0.5, "a long thought keeps one line: {h}");

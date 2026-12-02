@@ -91,7 +91,7 @@ fn a_live_coding_run_stands_open_and_folds_when_it_ends(cx: &mut TestAppContext)
     assert!(at(vcx, format!("work-row-{ix}")).is_some(), "control: the run's working line is drawn");
     assert!(steps_drawn(vcx, ix), "while it works its steps stand open under the line");
     // As T3 Code's work log: the run's tool steps in a row are one group in T3 Code's words, its head keeping those
-    // words. Contract change (Dec 2 review, 01.png: a group stood open while one of its steps ran and shut between
+    // words. Contract change (a group stood open while one of its steps ran and shut between
     // steps, so it flipped on every call and the rows under it jumped): only a press opens or closes it; the running
     // command shimmers on the closed group's row.
     assert!(at(vcx, "step-group-words-Read 1 file, edited 1 file, and ran 1 command".into()).is_some(), "the group says what it did");
