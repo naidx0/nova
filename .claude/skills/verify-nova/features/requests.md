@@ -8,30 +8,39 @@ sidebar's foot. The person answers there without opening the Pilot's chat.
 
 - `req-home` shows each waiting ask as a card under Needs you on Home.
 - `req-inbox` opens the sidebar inbox from the working line, each request with Decline and Accept, then the live runs.
+  It opens only while a request waits (a friend's or a computer's ask). A Pilot's tool ask is not one: with only
+  that waiting, the line opens its menu of live runs instead (rows `sb-working-menu-working-<n>`).
 - `req-answer` answers a request in place (Accept or Decline), and the Pilot's run goes on or stops.
 - `req-memory` lists a Pilot's memory writes as requests the person accepts or declines.
 
 ## How to get to it (user POV)
 
 - Home (`open home`), the Needs you section.
-- The working line at the foot of the sidebar (`sb-working`), which opens the inbox (`sb-inbox`).
+- The working line at the foot of the sidebar (`sb-working`), which opens the inbox (`sb-inbox`) while a request
+  waits, else its menu of live runs (rows `sb-working-menu-working-<n>`).
 - The Pilot's own chat, where the ask also shows.
 
 ## Driving it with verify-nova
 
 Preconditions:
 
-- `connect claude`, `pilot Bo ask_first` (seed): a Pilot that asks before it acts.
-- `work bo Tidy the notes | ASK Bash touch notes.md` (seed): Bo starts a chat of its own in the world's `work/` folder;
-  the fake asks to run `touch notes.md` with Bash.
+- `connect claude`, `pilot Bo ask_first` (seed): a Pilot whose own permission is Ask first.
+- `work bo Add left-pad | ASK Bash npm install left-pad` (seed): Bo starts a chat of its own in the world's `work/`
+  folder; the fake asks to run `npm install left-pad` with Bash.
+- The ask must be an install (or spending). A fresh world has Home's "Pilots decide" on, and while it is on every
+  Pilot's run approves a plain command on its own whatever its own permission, logging "approved on its own"
+  (`apply_setup` and `PILOTS_DECIDE_ASKS` in `crates/seq-shell/src/live.rs`). A plain command such as `touch notes.md`
+  never reaches Needs you, the run ends at once and `wait sb-working` times out.
 
 - **Running.** `wait sb-working`, `wait 4000`. The sidebar's foot shows the working line.
 - **Home.** `open home`, `wait home-needs`, `wait 300`, `shot 01-home-needs-light`, `theme dark`, `wait 300`,
-  `shot 02-home-needs-dark`. A card asks to run `touch notes.md`, naming Bo.
-- **Inbox.** `theme light`, `click sb-working`, `wait sb-inbox`, `wait 300`, `shot 03-inbox-light`, `theme dark`,
-  `wait 300`, `shot 04-inbox-dark`. The inbox lists the ask.
+  `shot 02-home-needs-dark`. A card asks to run `npm install left-pad`, naming Bo.
+- **Working line.** `theme light`, `click sb-working`, `wait sb-working-menu-working-0`, `wait 300`,
+  `shot 03-working-light`, `theme dark`, `wait 300`, `shot 04-working-dark`. The line says how many need the person; its menu lists Bo's run,
+  which opens the chat. A tool ask is answered on Home or in the chat, not in the sidebar inbox.
 - **Answer.** `click sb-inbox-0-yes` (Accept) or `click sb-inbox-0-no` (Decline) when the ask is a request row; then
-  `files.txt` lists `work/notes.md` after an Accept and not after a Decline.
+  Bo's chat says ` ask 0 Bash: allow` after an Accept and ` ask 0 Bash: deny` after a Decline (the fake runs
+  nothing).
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/requests.txt --run req-1`: exit 0, four shots.
 
 ## Gotchas
