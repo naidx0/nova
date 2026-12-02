@@ -118,6 +118,9 @@ Everything lands in `<root>/<run>/evidence/` and survives cleanup:
 - `files.txt`: files under the world's `work/` (Pilots' own chats) and `Studio/` (side effects in the project);
 - `doctor-*.txt`, `run.json` (pid, commit, environment, and what wait and cleanup did); `crash/` if the app crashed.
 
+`wait` fails a run whose evidence names this computer: every file but the shots is read for its host name and system
+names, in any case. Shots go to a public branch.
+
 Proof standards:
 
 - Drive the real path: clicks, keys and routes, from a fresh profile. Never an internal setter, a scene render or a
@@ -164,6 +167,8 @@ node .claude/skills/verify-nova/verify-nova.mjs list     # every run in this che
 - Never point a run at real data: no real `HOME`, `~/.claude`, `~/.codex`, account, token, credential store or
   Keychain. The helper builds the environment from nothing, so none can leak in. If you start the app by hand, copy the
   helper's environment from a run's `run.json`.
+- The app calls this computer "Desk PC" on Windows, "Studio Mac" on a Mac and "Build Box" on Linux
+  (`COMPUTERNAME`, which it reads before the system's own name), so no shot shows the real one. Doctor checks it.
 
 ## Not yet proved on macOS
 

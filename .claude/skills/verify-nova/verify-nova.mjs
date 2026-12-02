@@ -33,6 +33,9 @@ const CLIS = ["claude", "codex"];
 // answer echoes the whole prompt and the fake's config folder, which no screenshot should show.
 const NEUTRAL_REPLY = "Done. The header now stays put when the page scrolls, and the tests pass.";
 const READY = /first_frame_ms_since_process_start=/;
+// The name the app gives this computer in a run (Devices, Profile's Computers, the peer notices). Shots go to a public
+// branch, so the real one never shows: the app reads COMPUTERNAME before the system's own name.
+export const DEVICE_NAME = WIN ? "Desk PC" : process.platform === "darwin" ? "Studio Mac" : "Build Box";
 
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26, ...opts });
 const say = (s) => console.log(s);
@@ -157,6 +160,7 @@ export function makeWorld(run, o, script) {
     SEQUENCE_SCRIPT: path.join(evidence, "script.txt"), SEQUENCE_SCRIPT_OUT: path.join(evidence, "shots"),
     NOVA_CRASH_DIR: path.join(evidence, "crash"),
     FAKE_SHOT: "1",
+    COMPUTERNAME: DEVICE_NAME,
   };
   if (WIN) Object.assign(env, { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") });
   else Object.assign(env, { LANG: process.env.LANG ?? "en_US.UTF-8", USER: "verify", LOGNAME: "verify" });
@@ -241,6 +245,7 @@ function doctor(name) {
     const inside = (p) => !!p && path.resolve(p).toLowerCase().startsWith(path.resolve(run.world).toLowerCase());
     check(["SEQUENCE_DEBUG_PROFILE", "SEQUENCE_DATA", "HOME", "USERPROFILE"].every((k) => inside(run.env[k])), "profile, data and home are the run's own", run.world);
     check(run.env.PATH.split(path.delimiter)[0] === path.join(run.world, "bin"), "the fake CLIs come first on PATH");
+    check(run.env.COMPUTERNAME === DEVICE_NAME, `the app names this computer ${DEVICE_NAME}`, run.env.COMPUTERNAME ?? "unset");
     if (alive) rows.push(`info listening ports owned by the app: ${listening(run.pid) || "none"}`);
     const n = (log.match(/^script \d+: /gm) ?? []).length;
     rows.push(`info script steps run so far: ${n}`);
@@ -251,6 +256,34 @@ function doctor(name) {
 }
 
 // ---------------------------------------------------------------- evidence
+
+/** This computer's real names, from the system and the caller's environment: what no evidence may show. A name of
+ *  fewer than 4 characters, and `localhost`, would match ordinary words and addresses, so they are not checked. */
+export function realNames() {
+  const given = [os.hostname(), process.env.COMPUTERNAME, process.env.HOSTNAME];
+  if (process.platform === "darwin") for (const k of ["ComputerName", "LocalHostName"]) given.push(sh("/usr/sbin/scutil", ["--get", k]).stdout ?? "");
+  const out = [];
+  for (const n of given.flatMap((n) => (n ? [n.trim(), n.trim().split(".")[0]] : []))) {
+    const low = n.toLowerCase();
+    if (n.length >= 4 && low !== "localhost" && n !== DEVICE_NAME && !out.some((o) => o.toLowerCase() === low)) out.push(n);
+  }
+  return out;
+}
+
+/** The files under `dir`, shots aside, whose text names this computer (any case), by their path from `dir`. */
+export function leaks(dir, names = realNames()) {
+  const low = names.map((n) => n.toLowerCase());
+  const found = [];
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else if (!/\.png$/i.test(e.name) && low.some((n) => fs.readFileSync(path.join(d, e.name), "utf8").toLowerCase().includes(n))) found.push(r);
+    }
+  };
+  walk(dir, "");
+  return found;
+}
 
 function collect(run) {
   const py = python();
@@ -285,14 +318,19 @@ async function wait(name, o) {
   const finished = exited && !crash && steps === expected && planned.at(-1) === "quit";
   const shots = fs.readdirSync(path.join(run.evidence, "shots")).filter((f) => f.endsWith(".png"));
   run.waited = { exited, finished, steps, expected, failed: failed?.[0] ?? null, crash: crash?.[0] ?? null, shots, at: new Date().toISOString() };
+  // Read after run.json is written, so its own text is checked too.
+  writeRun(run);
+  const named = leaks(run.evidence);
+  run.waited.named = named;
   writeRun(run);
   const state = finished ? "the script ran to its quit" : !exited ? `still running after ${secs} s` : crash ? "the app crashed" : "the app ended before the script's quit";
   say(`${name}: ${state}; ${steps} of ${expected} steps logged; ${shots.length} shots`);
   for (const s of shots) say(`  ${path.join(run.evidence, "shots", s)}`);
   if (failed) say(failed[0]);
   if (crash) say(crash[0]);
+  if (named.length) say(`the evidence names this computer (shots go to a public branch): ${named.join(", ")}`);
   if (!finished || failed) { say(tail(log)); return false; }
-  return true;
+  return named.length === 0;
 }
 
 function cleanup(name) {
