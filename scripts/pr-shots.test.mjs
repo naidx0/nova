@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseShots, plan, render, scriptName, scriptWorld, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, NO_DIFFERENCE, RENDERED_ON } from "./pr-shots.mjs";
+import { parseShots, plan, render, scriptName, scriptWorld, seam, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, NO_DIFFERENCE, RENDERED_ON, SEAM_SCENE, SEAM_TILE } from "./pr-shots.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "pr-shots.mjs");
@@ -174,6 +174,26 @@ test("a pair whose before and after are the same bytes says no difference, so no
     const posted = gh.did("POST", /issues\/7\/comments$/)[0][2].body;
     assert.match(posted, new RegExp(`\\| Light \\| !\\[101, light, before\\]\\([^)]+\\) \\| ${NO_DIFFERENCE} \\|`));
     assert.match(posted, /\| Dark \| !\[101, dark, before\]\([^)]+\) \| !\[101, dark, after\]/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the tile check: a scene drawn in window tiles and in quarter tiles must match, and its control must find a seam", () => {
+  const dir = tmp();
+  try {
+    // A planted app: what it draws for a tiling, as the env asks for it. `seam` draws the quarters differently.
+    const app = ({ seam = false, control = true }) => (bin, args, opts) => {
+      const quarters = opts.env.SEQUENCE_SHOT_TILE === SEAM_TILE, unsettled = opts.env.SEQUENCE_SHOT_SETTLE === "0";
+      assert.deepEqual(args.slice(0, 2), ["--scene", SEAM_SCENE]);
+      const drawn = quarters && (seam || (control && unsettled)) ? "shifted" : "whole";
+      fs.writeFileSync(args.at(-1), Buffer.concat([PNG, Buffer.from(drawn)]));
+      return { status: 0 };
+    };
+    const check = (a) => seam({ bin: "app", dir, repo: ROOT, run: a });
+    assert.deepEqual(check(app({})), [], "negative: the tiles agree, and the control drew its seam");
+    assert.match(check(app({ seam: true })).join("\n"), /quarter tiles differ/, "positive: a seam fails the check");
+    assert.match(check(app({ control: false })).join("\n"), /control/, "a control that finds no seam proves nothing");
+    const broken = (bin, args) => ({ status: 1, stderr: `no scene ${args[1]}` });
+    assert.match(check(broken).join("\n"), /no scene/, "a render that fails says why");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

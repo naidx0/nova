@@ -125,6 +125,34 @@ export function render({ plan, side, dir, repo, bin, run = sh, log = console.log
   return failed;
 }
 
+/** The scene the tile check draws: a chat, whose list anchored to its end settles over its first frames. */
+export const SEAM_SCENE = "201lv";
+/** A quarter of the window's tile (px): the check's second drawing, its tile edges where the first had none. */
+export const SEAM_TILE = "702x432";
+
+/** The tile check: `bin` draws the scene in window tiles and in quarter tiles, and the two must be the same bytes. A
+ *  tile drawn unlike its neighbours (a seam) moves with the tile edges, so a seam makes them differ. The control draws
+ *  both with no settling frames, as the seam was made, and must find one, or the check proves nothing. Returns what
+ *  is wrong. */
+export function seam({ bin, dir, repo, run = sh }) {
+  fs.mkdirSync(dir, { recursive: true });
+  const problems = [];
+  const draw = (name, env) => {
+    const out = path.join(dir, `${name}.png`);
+    const r = run(bin, ["--scene", SEAM_SCENE, "--theme", "light", "--chrome", "mac", "--shot", out], { cwd: repo, timeout: 180_000, env: { ...process.env, ...env } });
+    if (r.status === 0 && fs.existsSync(out)) return fs.readFileSync(out);
+    problems.push(`${name}: ${String(r.stderr || r.error || `exit ${r.status}`).trim().split("\n").pop()}`);
+    return null;
+  };
+  const same = (tag, env) => {
+    const [a, b] = [draw(`${tag}-tiles`, env), draw(`${tag}-quarters`, { ...env, SEQUENCE_SHOT_TILE: SEAM_TILE })];
+    return a && b ? a.equals(b) : null;
+  };
+  if (same("settled", { SEQUENCE_SHOT_SETTLE: "" }) === false) problems.push(`${SEAM_SCENE}: its window tiles and quarter tiles differ: a tile is drawn unlike its neighbours`);
+  if (same("control", { SEQUENCE_SHOT_SETTLE: "0" }) === true) problems.push(`${SEAM_SCENE}: the control, drawn with no settling frames, found no seam: the check proves nothing`);
+  return problems;
+}
+
 /** A throwaway profile for one scripted run of the real app, as tests/fixtures/README.md builds it: its own data, its
  *  own home with the fake CLIs signed in, and a PATH that holds the fakes under the CLIs' names. Returns the env. */
 export function scriptWorld({ world, repo, text, base }) {
@@ -250,11 +278,18 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     for (const f of failed) console.log(`${a === "head" ? "failed" : "not in the base"}: ${f}`);
     // The base may not have a scene this pull request adds: its column says so. The head must render everything.
     process.exit(a === "head" && failed.length ? 1 : 0);
+  } else if (cmd === "seam" && a) {
+    const repo = process.cwd();
+    const bin = path.join(repo, "native", "target", "debug", process.platform === "win32" ? "sequence.exe" : "sequence");
+    const problems = seam({ bin, dir: path.resolve(a), repo });
+    for (const p of problems) console.log(p);
+    if (!problems.length) console.log(`${SEAM_SCENE}: its window tiles and quarter tiles match, and the control found its seam`);
+    process.exit(problems.length ? 1 : 0);
   } else if (cmd === "publish" && a) {
     const did = publish({ api: gh, repo: env.REPO, headSha: env.HEAD_SHA, headOwner: env.HEAD_OWNER, headBranch: env.HEAD_BRANCH, dir: path.resolve(a) });
     console.log(JSON.stringify(did));
   } else {
-    console.error("usage: node scripts/pr-shots.mjs plan | render base|head <dir> | publish <dir>");
+    console.error("usage: node scripts/pr-shots.mjs plan | render base|head <dir> | seam <dir> | publish <dir>");
     process.exit(2);
   }
 }

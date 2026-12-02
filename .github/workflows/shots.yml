@@ -110,6 +110,11 @@ jobs:
         run: |
           cp scripts/pr-shots.mjs "$RUNNER_TEMP/pr-shots.mjs"
           node "$RUNNER_TEMP/pr-shots.mjs" render head "$RUNNER_TEMP/shots"
+      # A scene is drawn in tiles: drawn again in quarter tiles it must be the same bytes, or a tile is unlike its neighbours.
+      - name: the tiles agree
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+        shell: bash
+        run: node "$RUNNER_TEMP/pr-shots.mjs" seam "$RUNNER_TEMP/seam"
       # The base may lack what this pull request adds (a scene, a script step): the comment says so in its column.
       - name: build the base and render the before
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
