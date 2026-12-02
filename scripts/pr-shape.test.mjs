@@ -43,6 +43,9 @@ test("an attribution footer fails", () => {
   const signed = `${full}\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`;
   assert.match(problems("fix(app): the app stays open with Preview", signed).join("\n"), /attribution footer/);
   assert.match(problems("fix(app): the app stays open with Preview", `${full}\nCo-Authored-By: Someone <a@b.c>`).join("\n"), /attribution footer/);
+  // Naming the footer in prose (as a pull request about this check does) is not a footer.
+  const named = body((s) => (s === "Change" ? "- An attribution footer (`Generated with Claude Code`, `Co-Authored-By`) fails." : `${s} text.`));
+  assert.deepEqual(problems("ci(pr): every pull request has one section shape", named), []);
 });
 
 test("the template itself has every section in order, and fails until it is filled in", () => {

@@ -45,7 +45,8 @@ export function problems(title, body) {
   const order = names.filter((n) => SECTIONS.includes(n));
   const want = SECTIONS.filter((s) => order.includes(s));
   if (order.join("\n") !== want.join("\n")) out.push(`sections are out of order: ${SECTIONS.join(", ")}`);
-  if (/generated with \[?claude code|co-authored-by:/i.test(String(body ?? ""))) out.push("body carries an attribution footer; drop it");
+  // A footer is its own line; naming one inside a sentence or a code span is not one.
+  if (/^\W*(generated with \[?claude code|co-authored-by:)/im.test(String(body ?? ""))) out.push("body carries an attribution footer; drop it");
   return out;
 }
 
