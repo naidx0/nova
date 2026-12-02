@@ -399,10 +399,12 @@ async fn a_chat_message_runs_only_the_agents_it_calls_on() {
     );
 }
 
-/// Models see and remember: every line said in a chat its agents are in is the chat's note, so a
-/// Pilot called on later recalls it ("From your brain", the turn's recall recorded) whether or not it answered then;
-/// past the recent lines it reads the thread's rolling summary; and what it was asked becomes the thread's goal, one
-/// step for each agent called on, done when it replied.
+/// Models see the chat: a Pilot called on later reads a line said before, whether or not it answered then, from the
+/// chat's own history; past the recent lines it reads the thread's rolling summary; and what it was asked becomes the
+/// thread's goal, one step for each agent called on, done when it replied.
+///
+/// Contract change (memory holds facts, `memfacts`): a line is no longer copied into memory as the chat's note, so it is
+/// read from the chat, never recalled from memory as a note.
 #[tokio::test]
 async fn a_called_on_pilot_recalls_the_chat_and_confirms_the_ask_as_a_goal() {
     use sequence_core::goals::{GoalState, StepState};
@@ -454,19 +456,23 @@ async fn a_called_on_pilot_recalls_the_chat_and_confirms_the_ask_as_a_goal() {
     assert_eq!(r.len(), 1);
     let p = &r[0].prompt;
     assert!(
-        p.contains("<memory>") && p.contains("Ana: Decision: the zebra tier stays at three seats"),
-        "Ada recalls a line she never answered: {p}"
+        p.contains("<history>") && p.contains("me: Decision: the zebra tier stays at three seats"),
+        "Ada reads a line she never answered: {p}"
+    );
+    assert!(
+        !p.contains("Ana: Decision"),
+        "no copy of the line comes back from memory: {p}"
     );
     assert!(
         !p.contains("Conversation so far:\nMax: Decision"),
         "it is past the recent lines"
     );
     assert!(
-        s.last_recall(t)
+        !s.last_recall(t)
             .unwrap()
             .iter()
             .any(|m| m.item.body.contains("zebra tier stays")),
-        "the turn's recall is recorded for the brain card"
+        "the line is the chat's, not a note the turn recalled"
     );
     // Contract change (T59: a mention does not always make a plan): a plain mention runs once and sets no
     // goal; asking for a plan makes it, one step for each agent called on.
