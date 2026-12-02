@@ -2181,7 +2181,15 @@ impl Window {
         }));
         platform_window.on_display_changed(Box::new({
             let cx = cx.to_async();
-            move || cx.update(|cx| Window::display_changed(handle, cx))
+            let foreground_executor = cx.foreground_executor().clone();
+            move || {
+                let cx = cx.clone();
+                // Defer the update, as for the appearance below: Windows sends `WM_DISPLAYCHANGE` to any
+                // message loop, one nested in a draw too, while App is borrowed.
+                foreground_executor
+                    .spawn(async move { cx.update(|cx| Window::display_changed(handle, cx)) })
+                    .detach();
+            }
         }));
         platform_window.on_appearance_changed(Box::new({
             let cx = cx.to_async();

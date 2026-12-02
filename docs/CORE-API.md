@@ -1038,7 +1038,8 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
 ```jsonc
 // delegate (seq-mcp DelegateArgs; also the `delegate` op of `seqd mcp`'s socket, which forwards title, model and effort)
 { "agent"?: "claude", "prompt": "Summarize the diff", "title"?: "tree drawing", "model"?: "Claude Haiku 5.5", "effort"?: "low", "profile"?: "reviewer" }
-// -> { "task_id": "task-3" }
+// -> { "task_id": "thread-42" }  (the app: `thread-<child thread id>`, `team::task_id`; a linked computer's child is `remote-<id>`;
+//    `LocalHarness` in `seqd` still counts `task-<n>`)
 // title: the child thread's title; a blank or missing one falls back to the task's first sentence.
 // agent: blank or missing (and no teammate) runs on the caller's own agent, model and effort as its turn was opened; a model named alone runs on that model's own CLI.
 // agent must be installed, signed in and runnable in a chat before any child thread is made. Otherwise the refusal names the
@@ -1149,6 +1150,16 @@ by Codex". Three causes, three fixes:
 - **Honest attribution.** `await` returns `{task_id, status, level?, meta?, result, thread_id, agent, model, artifacts}`: the side thread, the agent and
   model label that made the result, and the titles of the pages and documents it published (also copied into the lead's thread by
   `report_to_parent`, with a `report` marker that carries agent and model for the lead's chat to show next to the logo).
+- **An id outlives the app.** A side thread's task id names its thread, and a later turn of that thread (`message`) keeps it, so
+  after the app closed and started again `await` still answers, from the store, for one of the caller's own side threads
+  (`AppHarness::stored_task`): `done` with the `report` its lead got (`runs::stored_report`), or `failed` with why its turn ended
+  without one (`runs::last_error`, e.g. "This run ended when the app closed."), its last words, and, for a thread of this
+  computer, that `message` goes on with it. A linked computer's result that arrives after the restart settles its task when
+  it names the peer, chat, run and prompt the task was bound to before the restart (`Store::finish_late_remote_task`, then the
+  lead's `report`); any other late result leaves it unknown. Another lead's thread, or an id naming no thread, is
+  `unknown task`. A fresh session
+  of a thread that started side threads gets `team::open_note` in front of its request: the ones it has not archived, with
+  their ids and status, so a Retry after the app closed under the turn goes on with them instead of starting the work again.
 - **A lead's turn stays open until its delegated tasks settle (agent-loop slice 1).** When a turn ends (`done`) while tasks its run
   started with `delegate` are still running or queued, the driver (`seq_providers::failover::drive`) holds the turn until they
   settle, then continues it on the same session with one prompt that carries their results (`sequence_core::runs::continuation`:

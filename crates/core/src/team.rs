@@ -456,6 +456,55 @@ pub fn owned(store: &Store, lead: i64, thread: i64) -> Result<crate::store::Thre
     }
 }
 
+/// A side thread's `await` id. It names the thread, so the app started again after a close still knows which thread an
+/// id means: a counter kept in the closed process named nothing in the next one, or another thread.
+pub fn task_id(thread: i64) -> String {
+    format!("thread-{thread}")
+}
+
+/// The thread an `await` id names: [`task_id`]'s, or a linked computer's (`remote-<thread>`, `Store::create_remote_task`).
+pub fn task_thread(task_id: &str) -> Option<i64> {
+    task_id
+        .strip_prefix("thread-")
+        .or_else(|| task_id.strip_prefix("remote-"))?
+        .parse()
+        .ok()
+}
+
+/// How many of a lead's side threads [`open_note`] names.
+const OPEN_NOTE_MAX: usize = 8;
+
+/// The side threads `lead` has not put away (working, or ended and not archived), newest last, for a fresh session's
+/// prompt. After the app closed under a lead's turn, its Retry is a fresh session that did not see its `delegate`
+/// calls: told what it already started, it awaits or messages those threads instead of starting the work again.
+/// `None` when there are none.
+pub fn open_note(store: &Store, lead: i64) -> Option<String> {
+    let open: Vec<TeamThread> = list(store, lead)
+        .ok()?
+        .into_iter()
+        .filter(|t| !t.archived)
+        .collect();
+    let skip = open.len().saturating_sub(OPEN_NOTE_MAX);
+    let lines: Vec<String> = open[skip..]
+        .iter()
+        .map(|t| {
+            format!(
+                "- {} \"{}\" ({}): {}",
+                task_id(t.thread_id),
+                t.title,
+                t.agent,
+                t.status
+            )
+        })
+        .collect();
+    (!lines.is_empty()).then(|| {
+        format!(
+            "Sub-threads you started earlier, not archived. await one's task_id for its result, or thread_message it to go on; do not start the same work again:\n{}\n\n",
+            lines.join("\n")
+        )
+    })
+}
+
 /// Archive (or restore) `lead`'s side thread `thread` (`thread_archive`). A thread that is still working is refused: it
 /// is not finished, and the lead would lose sight of it. Returns the thread as the lead now sees it.
 /// One of the lead's side threads as the lead sees it, or why it is not the lead's.

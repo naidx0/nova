@@ -82,10 +82,23 @@ pub struct WindowsPlatform {
 struct WindowsPlatformInner {
     state: WindowsPlatformState,
     raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
+    /// What came in while the app was borrowed, oldest first ([`Deferred`]).
+    deferred: RefCell<Vec<Deferred>>,
     // The below members will never change throughout the entire lifecycle of the app.
     validation_number: usize,
     main_receiver: PriorityQueueReceiver<RunnableVariant>,
     dispatcher: Arc<WindowsDispatcher>,
+}
+
+/// A message loop nested in app code (WebView2 creating a child window inside a draw, a COM call, a modal loop)
+/// dispatches this thread's messages while the app is borrowed. What would take the app then waits here for the main
+/// loop ([`WindowsPlatformInner::run_deferred`]): taking it panics ("RefCell already borrowed"), which closed the app.
+enum Deferred {
+    /// A `WM_GPUI_*` message answered by calling into the app: queued foreground tasks, a dock menu action, a keyboard
+    /// layout or display change.
+    Message(u32, WPARAM, LPARAM),
+    /// A platform callback (system sleep and wake, battery saver).
+    Callback(fn(&PlatformCallbacks) -> &Cell<Option<Box<dyn FnMut()>>>),
 }
 
 pub(crate) struct WindowsPlatformState {
@@ -616,7 +629,12 @@ impl Platform for WindowsPlatform {
 
         let mut msg = MSG::default();
         unsafe {
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            loop {
+                // Nothing holds the app here: run what nested message loops left for it.
+                self.inner.run_deferred();
+                if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    break;
+                }
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -1197,6 +1215,7 @@ impl WindowsPlatformInner {
         Ok(Rc::new(Self {
             state,
             raw_window_handles: context.raw_window_handles.clone(),
+            deferred: RefCell::default(),
             dispatcher: context
                 .dispatcher
                 .as_ref()
@@ -1249,6 +1268,17 @@ impl WindowsPlatformInner {
         lparam: LPARAM,
     ) -> LRESULT {
         let handled = match msg {
+            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD
+            | WM_GPUI_DOCK_MENU_ACTION
+            | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
+            | WM_GPUI_DISPLAYS_CHANGED
+                if app_is_borrowed() =>
+            {
+                self.deferred
+                    .borrow_mut()
+                    .push(Deferred::Message(msg, wparam, lparam));
+                Some(0)
+            }
             WM_GPUI_CLOSE_ONE_WINDOW
             | WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD
             | WM_GPUI_DOCK_MENU_ACTION
@@ -1439,25 +1469,48 @@ impl WindowsPlatformInner {
 
     fn handle_power_broadcast(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         match wparam.0 as u32 {
-            PBT_APMSUSPEND => {
-                self.with_callback(|callbacks| &callbacks.system_sleep, |callback| callback());
-            }
-            PBT_APMRESUMEAUTOMATIC => {
-                self.with_callback(|callbacks| &callbacks.system_wake, |callback| callback());
-            }
+            PBT_APMSUSPEND => self.notify(|callbacks| &callbacks.system_sleep),
+            PBT_APMRESUMEAUTOMATIC => self.notify(|callbacks| &callbacks.system_wake),
             PBT_POWERSETTINGCHANGE => {
                 if let Some(enabled) = unsafe { power_saving_status(lparam) } {
                     if self.state.low_power_mode_enabled.replace(enabled) != enabled {
-                        self.with_callback(
-                            |callbacks| &callbacks.low_power_mode_change,
-                            |callback| callback(),
-                        );
+                        self.notify(|callbacks| &callbacks.low_power_mode_change);
                     }
                 }
             }
             _ => {}
         }
         Some(1)
+    }
+
+    /// Calls a platform callback, or leaves it for the main loop while the app is borrowed (a power broadcast is sent,
+    /// so any message loop can deliver it).
+    fn notify(&self, callback: fn(&PlatformCallbacks) -> &Cell<Option<Box<dyn FnMut()>>>) {
+        if app_is_borrowed() {
+            self.deferred.borrow_mut().push(Deferred::Callback(callback));
+        } else {
+            self.with_callback(callback, |callback| callback());
+        }
+    }
+
+    /// Runs what came in while the app was borrowed ([`Deferred`]), in order, once nothing holds it.
+    fn run_deferred(&self) {
+        while !app_is_borrowed() {
+            let deferred = std::mem::take(&mut *self.deferred.borrow_mut());
+            if deferred.is_empty() {
+                return;
+            }
+            for event in deferred {
+                match event {
+                    Deferred::Message(msg, wparam, lparam) => {
+                        self.handle_gpui_events(msg, wparam, lparam);
+                    }
+                    Deferred::Callback(callback) => {
+                        self.with_callback(callback, |callback| callback())
+                    }
+                }
+            }
+        }
     }
 
     fn handle_device_lost(&self, lparam: LPARAM) -> Option<isize> {

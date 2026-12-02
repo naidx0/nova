@@ -2444,26 +2444,66 @@ impl Store {
     }
 
     /// Commit a current-process remote terminal receipt exactly once with its child-thread messages and status. An
-    /// unknown task after restart stays unknown because the separate peer outbox cannot be proven atomically here.
-    /// Repeated, unknown or missing task IDs are ignored.
+    /// unknown task after restart stays unknown here: only [`Store::finish_late_remote_task`], given the receipt's own
+    /// binding, settles one. Repeated, unknown or missing task IDs are ignored.
     pub fn finish_remote_task(
         &self,
         task_id: &str,
         outcome: RemoteTaskOutcome,
         text: &str,
     ) -> Result<bool> {
+        self.settle_remote_task(task_id, None, outcome, text)
+    }
+
+    /// Commit a terminal receipt that arrived after a restart, for a task the restart left `unknown`, exactly once: only
+    /// when the task was bound before the restart and the receipt names that same peer, chat, run and prompt message
+    /// (`[peer_key, chat_id, run_id, message_id]`). The linked computer finished the work (Dec 2: it made the page)
+    /// while this app closed and started again; its result is the child's, and its lead's `await` reads it.
+    pub fn finish_late_remote_task(
+        &self,
+        task_id: &str,
+        binding: [&str; 4],
+        outcome: RemoteTaskOutcome,
+        text: &str,
+    ) -> Result<bool> {
+        self.settle_remote_task(task_id, Some(binding), outcome, text)
+    }
+
+    /// [`Store::finish_remote_task`] (a `pending` task), or [`Store::finish_late_remote_task`] with its `binding` (an
+    /// `unknown` task bound exactly so).
+    fn settle_remote_task(
+        &self,
+        task_id: &str,
+        binding: Option<[&str; 4]>,
+        outcome: RemoteTaskOutcome,
+        text: &str,
+    ) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
-        let row: Option<(i64, String)> = tx
+        type Row = (i64, String, [Option<String>; 4]);
+        let row: Option<Row> = tx
             .query_row(
-                "SELECT thread_id,state FROM remote_tasks WHERE task_id=?1",
+                "SELECT thread_id,state,peer_key,chat_id,run_id,message_id FROM remote_tasks WHERE task_id=?1",
                 [task_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?])),
             )
             .optional()?;
-        let Some((thread_id, state)) = row else {
+        let Some((thread_id, state, saved)) = row else {
             return Ok(false);
         };
-        if state != "pending" {
+        let from = match binding {
+            None => "pending",
+            Some(binding) => {
+                let same = saved
+                    .iter()
+                    .zip(binding)
+                    .all(|(saved, given)| saved.as_deref() == Some(given));
+                if !same {
+                    return Ok(false);
+                }
+                "unknown"
+            }
+        };
+        if state != from {
             return Ok(false);
         }
         let at = now();
@@ -2511,8 +2551,8 @@ impl Store {
         };
         set_thread_status_tx(&tx, thread_id, thread_status, at)?;
         let changed = tx.execute(
-            "UPDATE remote_tasks SET state=?2,terminal_outcome=?4,updated_at=?3 WHERE task_id=?1 AND state='pending'",
-            params![task_id, state, at, terminal_outcome],
+            "UPDATE remote_tasks SET state=?2,terminal_outcome=?4,updated_at=?3 WHERE task_id=?1 AND state=?5",
+            params![task_id, state, at, terminal_outcome, from],
         )?;
         if changed != 1 {
             return Ok(false);
@@ -7004,6 +7044,8 @@ mod tests {
         );
     }
 
+    /// `finish_remote_task` carries no binding, so it never settles work a restart left unknown, even bound work;
+    /// [`Store::finish_late_remote_task`] does, given that binding (the next test).
     #[test]
     fn even_an_exactly_bound_late_receipt_cannot_resolve_unknown_remote_work() {
         let s = Store::memory_db().unwrap();
@@ -7032,6 +7074,49 @@ mod tests {
         assert_eq!(messages.iter().filter(|m| m.kind == "exit").count(), 1);
         assert_eq!(messages.iter().filter(|m| m.kind == "error").count(), 1);
         assert_eq!(s.turn_outcomes(child).unwrap()[0].result, "failed");
+    }
+
+    /// The linked computer made the page after this app closed and started again (Dec 2). Its result settles the task
+    /// the restart left unknown, once, through the binding saved before the restart; a pending task, another binding
+    /// and a task never bound stay as they were.
+    #[test]
+    fn a_late_receipt_with_the_saved_binding_settles_unknown_remote_work_once() {
+        let s = Store::memory_db().unwrap();
+        let parent = s.create_thread("lead", "claude", None).unwrap();
+        let (child, task) = s
+            .create_remote_task("review", "codex", parent, None, "review", "mate")
+            .unwrap();
+        let (_, never_bound) = s
+            .create_remote_task("other", "codex", parent, None, "other", "mate")
+            .unwrap();
+        let bound = ["peer-key", "device-chat", "run-1", "peer-message-1"];
+        let late = |task: &str, binding: [&str; 4], text: &str| {
+            s.finish_late_remote_task(task, binding, RemoteTaskOutcome::Completed, text)
+                .unwrap()
+        };
+        s.bind_remote_task(&task, bound[0], bound[1], bound[2], bound[3])
+            .unwrap();
+        assert!(!late(&task, bound, "early"), "a pending task is not late");
+        assert_eq!(s.recover_remote_tasks("restart").unwrap(), 2);
+        let other = ["peer-key", "device-chat", "run-1", "peer-message-2"];
+        assert!(!late(&task, other, "another prompt's result"));
+        assert!(!late(&never_bound, bound, "a task never bound"));
+        assert!(late(&task, bound, "made the page"));
+        assert!(!late(&task, bound, "again"), "once");
+        assert_eq!(s.remote_task(&task).unwrap().unwrap().state, "completed");
+        assert_eq!(
+            s.remote_task(&never_bound).unwrap().unwrap().state,
+            "unknown"
+        );
+        assert_eq!(s.thread(child).unwrap().unwrap().status, "done");
+        let said: Vec<_> = s
+            .messages(child, 0, 50)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "text" && m.role == "agent")
+            .map(|m| m.body)
+            .collect();
+        assert_eq!(said, ["made the page"]);
     }
 
     #[test]

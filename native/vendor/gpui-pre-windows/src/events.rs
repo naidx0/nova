@@ -301,9 +301,13 @@ impl WindowsWindowInner {
 
     fn handle_timer_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
-            let mut runnables = self.main_receiver.clone().try_iter();
-            while let Some(Ok(runnable)) = runnables.next() {
-                WindowsDispatcher::execute_runnable(runnable);
+            // A message loop nested in app code delivers this timer too: tasks then wait for the platform's main loop
+            // (`WindowsPlatformInner::run_deferred`), as they would take the borrowed app.
+            if !gpui::app_is_borrowed() {
+                let mut runnables = self.main_receiver.clone().try_iter();
+                while let Some(Ok(runnable)) = runnables.next() {
+                    WindowsDispatcher::execute_runnable(runnable);
+                }
             }
             self.handle_paint_msg(handle)
         } else {

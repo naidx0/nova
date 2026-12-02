@@ -772,6 +772,50 @@ pub fn report_to_parent_with_settlement_error(
     Ok(report)
 }
 
+/// The `report` `lead` got when its side thread `child` last ended, read back for an `await` this process did not start
+/// (the app closed and started again since). `None` when the child's newest turn ended without one (the app closed
+/// under it, a linked computer's result was never confirmed) or has not ended: a report older than its newest exit is
+/// an earlier turn's.
+pub fn stored_report(store: &crate::Store, lead: i64, child: i64) -> Option<Report> {
+    let exit: i64 = store
+        .conn
+        .query_row(
+            "SELECT COALESCE(MAX(id),0) FROM messages WHERE thread_id=?1 AND kind='exit'",
+            [child],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let mut rows = store
+        .conn
+        .prepare("SELECT body FROM messages WHERE thread_id=?1 AND kind='report' AND id>?2 ORDER BY id DESC")
+        .ok()?;
+    let bodies: Vec<String> = rows
+        .query_map(rusqlite::params![lead, exit], |r| r.get::<_, String>(0))
+        .ok()?
+        .flatten()
+        .collect();
+    bodies
+        .iter()
+        .filter_map(|body| crate::json_from_str::<Report>(body).ok())
+        .find(|r| r.thread_id == child)
+}
+
+/// Why a thread's newest turn failed, as it stored it (its newest `error` row).
+pub fn last_error(store: &crate::Store, thread: i64) -> Option<String> {
+    let body: String = store
+        .conn
+        .query_row(
+            "SELECT body FROM messages WHERE thread_id=?1 AND kind='error' ORDER BY id DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .ok()?;
+    match crate::json_from_str::<crate::event::AgentEvent>(&body).ok()? {
+        crate::event::AgentEvent::Error { message } => Some(message),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod report_tests {
     use super::*;
