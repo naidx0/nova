@@ -70,12 +70,14 @@ fn state_mark(mark: nova_kit::controls::StatusMark, cx: &App) -> Div {
     mark.glyph().build(cx.theme())
 }
 
-fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, last: bool, cx: &mut App) -> Div {
+fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, retry: Option<Div>, last: bool, cx: &mut App) -> Div {
     let r = list_row(ElementId::Name(format!("tool-{i}").into()), name, logo).last(last);
     let r = if sub.is_empty() { r } else { r.sub(sub) };
-    let r = match on {
-        true => r.right(who_cell(i, who, cx)).chevron().on_click(go(slug)),
-        false => {
+    let r = match (retry, on) {
+        // A server that did not answer: Try again, and its page (Disconnect) behind the chevron.
+        (Some(retry), _) => r.right(retry).chevron().on_click(go(slug)),
+        (None, true) => r.right(who_cell(i, who, cx)).chevron().on_click(go(slug)),
+        (None, false) => {
             let k = key.clone();
             r.right(div().debug_selector(move || format!("tile-{k}-connect")).child(Button::setting(ElementId::Name(format!("attach-{i}").into()), "Connect", ButtonKind::Secondary).on_click(connect)))
         }
@@ -331,12 +333,15 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
         let on = tool.attached();
         let slug = format!("tools/{}", tool.id);
         let wait = waits.iter().any(|w| *w == *tool.id);
-        // A server that failed when it was last asked says so, and why, where the row says what it does.
+        // A server that failed when it was last asked says so, and why, where the row says what it does, until it is
+        // asked again.
+        let checking = super::mcp_add::checking(&tool.id, cx);
         let sub: SharedString = match (&tool.broken, wait) {
             (_, true) => WAITING.into(),
-            (Some(why), false) => format!("{NOT_WORKING}: {why}").into(),
-            (None, false) => super::mcp_add::fresh(&tool.id, cx).unwrap_or_else(|| purpose(&tool.id).1.into()),
+            (Some(why), false) if !checking => format!("{NOT_WORKING}: {why}").into(),
+            (_, false) => super::mcp_add::fresh(&tool.id, cx).unwrap_or_else(|| purpose(&tool.id).1.into()),
         };
+        let retry = (tool.broken.is_some() && !wait).then(|| try_again(format!("tile-{}-retry", tool.id), tool.id.to_string(), checking));
         let id = tool.id.clone();
         let who = allowed(on, |c| tool.pilots.iter().find(|(id, _)| id == c).map(|(_, on)| *on), cx);
         let to = slug.clone();
@@ -345,7 +350,7 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
             tool_write(move |api| real::attach(api, &id, true), w, cx);
             go(to.clone())(e, w, cx);
         };
-        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, i + 1 == n, cx));
+        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, retry, i + 1 == n, cx));
     }
     // With search words, a card none of them is in is left out.
     // The connectors on offer are what there is to add (Max's rule, walk r6: no "No tools yet").
@@ -385,6 +390,19 @@ fn open_token_field(id: &str, cx: &mut App) {
 fn close_token_field(id: &str, cx: &mut App) {
     cx.default_global::<TokenForm>().0.remove(id);
     cx.refresh_windows();
+}
+
+/// Try again on a row whose server did not answer (`sel` its handle): asks connector `id` now, whatever its last
+/// answer's age, and the page reads again on the answer. Off while that ask is under way (`busy`).
+fn try_again(sel: String, id: String, busy: bool) -> Div {
+    let b = Button::setting(ElementId::Name(sel.clone().into()), "Try again", ButtonKind::Secondary).on_click(move |_, w, cx| {
+        // The row under it opens the server's page; Try again stays here.
+        cx.stop_propagation();
+        if let Some(api) = nova_data::api(cx) {
+            super::mcp_add::recount(api, id.clone(), w.window_handle(), cx);
+        }
+    });
+    div().debug_selector(move || sel.clone()).child(if busy { b.disabled() } else { b })
 }
 
 /// What a tool waiting for its sign-in reads, on its tile and on its Connectors row alike.
@@ -1009,7 +1027,11 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     // #771: beside its Sign in a waiting row drops the words, so the row fits a 720 window at Large text. Good Company:
     // no status dot, the Sign in button says what it waits for.
     let state = if again.is_some() { div() } else { state };
-    let right = div().flex().items_center().gap(u(12.)).child(state.debug_selector(move || format!("connector-{id}-state"))).children(again).child(action);
+    let retry = r.connector.clone().filter(|_| r.state == ToolState::Broken).map(|c| {
+        let busy = super::mcp_add::checking(&c, cx);
+        try_again(format!("connector-{id}-retry"), c, busy)
+    });
+    let right = div().flex().items_center().gap(u(12.)).child(state.debug_selector(move || format!("connector-{id}-state"))).children(again).children(retry).child(action);
     let open = token_form(id, cx).filter(|_| !waits || advanced_open(id, cx)).or_else(|| (waits && advanced_open(id, cx)).then(|| token_field(id, cx)));
     let fold = waits && !busy;
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));

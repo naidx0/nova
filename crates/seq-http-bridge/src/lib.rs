@@ -317,7 +317,8 @@ impl Bridge {
         }
         let resp = req.send().await.map_err(|e| {
             *lock(&self.challenge) = None;
-            format!("the server did not answer: {}", without_url(&e))
+            eprintln!("connector at {}: {}", self.at(), raw(&e));
+            words(no_answer(&e, e.is_timeout()), &self.at())
         })?;
         if let Some(s) = resp.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
             *lock(&self.session) = Some(s.to_string());
@@ -338,6 +339,13 @@ impl Bridge {
             let h = h.and_then(|v| v.to_str().ok()).unwrap_or_default();
             *lock(&self.challenge) = Some(parse_challenge(h));
             return Err("the server wants a sign-in (HTTP 401)".into());
+        }
+        if status.is_server_error() {
+            let at = self.at();
+            return Err(format!(
+                "{at} had a problem on its side (HTTP {})",
+                status.as_u16()
+            ));
         }
         if !status.is_success() {
             return Err(format!("the server answered HTTP {}", status.as_u16()));
@@ -435,6 +443,95 @@ fn is_reply_to(v: &Value, id: &Value) -> bool {
 }
 
 /// A reqwest error without the URL (a URL can carry a token in its query).
+impl Bridge {
+    /// The server's address as a person reads it: its host, and its port when the URL names one. Never the path or
+    /// query, where a key can ride.
+    fn at(&self) -> String {
+        match (self.url.host_str(), self.url.port()) {
+            (Some(h), Some(p)) => format!("{h}:{p}"),
+            (Some(h), None) => h.to_string(),
+            (None, _) => "the server".into(),
+        }
+    }
+}
+
+/// Why a request got no answer, read off its error chain.
+#[derive(Debug, PartialEq)]
+enum NoAnswer {
+    /// Nothing listens at the address.
+    Refused,
+    /// It took longer than the bridge waits.
+    Slow,
+    /// No resolver knows the name.
+    NotFound,
+    /// The secure connection (TLS) failed.
+    Secure,
+    /// It took the request and hung up.
+    HungUp,
+    Other,
+}
+
+/// The first cause in `e`'s chain that says why there was no answer; `slow` when the request ran out of time.
+fn no_answer(e: &(dyn std::error::Error + 'static), slow: bool) -> NoAnswer {
+    use std::io::ErrorKind as K;
+    if slow {
+        return NoAnswer::Slow;
+    }
+    let mut at = Some(e);
+    while let Some(err) = at {
+        let io = err.downcast_ref::<std::io::Error>();
+        let kind = io.map(|i| i.kind());
+        let tls = err.is::<rustls::Error>();
+        let text = err.to_string();
+        let why = match kind {
+            Some(K::ConnectionRefused) => Some(NoAnswer::Refused),
+            Some(K::TimedOut) => Some(NoAnswer::Slow),
+            _ if text.contains("dns error") => Some(NoAnswer::NotFound),
+            _ if tls || text.contains("certificate") => Some(NoAnswer::Secure),
+            Some(K::ConnectionReset | K::ConnectionAborted | K::UnexpectedEof) => {
+                Some(NoAnswer::HungUp)
+            }
+            _ if text.contains("connection closed before message completed") => {
+                Some(NoAnswer::HungUp)
+            }
+            _ => None,
+        };
+        if let Some(why) = why {
+            return why;
+        }
+        // An I/O error's source skips the error it wraps (the TLS error, in an I/O error, in another), so step into it.
+        let inner = io
+            .and_then(|i| i.get_ref())
+            .map(|i| i as &(dyn std::error::Error + 'static));
+        at = inner.or_else(|| err.source());
+    }
+    NoAnswer::Other
+}
+
+/// `why` in plain words naming the address `at`.
+fn words(why: NoAnswer, at: &str) -> String {
+    match why {
+        NoAnswer::Refused => format!("nothing answered at {at}"),
+        NoAnswer::Slow => format!("{at} took too long to answer"),
+        NoAnswer::NotFound => format!("could not find {at}"),
+        NoAnswer::Secure => format!("the secure connection to {at} failed"),
+        NoAnswer::HungUp => format!("{at} closed the connection without answering"),
+        NoAnswer::Other => format!("could not reach {at}"),
+    }
+}
+
+/// `e` and every cause under it, without the URL: what the log keeps of a request that got no answer.
+fn raw(e: &reqwest::Error) -> String {
+    let mut s = without_url(e);
+    let mut at = std::error::Error::source(e);
+    while let Some(cause) = at {
+        s.push_str(": ");
+        s.push_str(&cause.to_string());
+        at = cause.source();
+    }
+    s
+}
+
 fn without_url(e: &reqwest::Error) -> String {
     let mut s = e.to_string();
     if let Some(u) = e.url() {
