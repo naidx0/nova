@@ -285,10 +285,15 @@ test("verify slot clears stale debug objects from its cargo target before it run
   assert.deepEqual(slotTargets([cargo, "build", "--manifest-path", "native/Cargo.toml"], { cwd: lane, env: {} }), [path.join(lane, "native", "target"), path.join(lane, "target")]);
   assert.deepEqual(slotTargets([cargo, "test", "--manifest-path=native/Cargo.toml"], { cwd: lane, env: {} }), [path.join(lane, "native", "target"), path.join(lane, "target")]);
   assert.deepEqual(slotTargets([cargo, "test", "-p", "seq-shell"], { cwd: lane, env: {} }), [path.join(lane, "target"), path.join(lane, "native", "target")]);
-  assert.deepEqual(slotTargets([cargo, "test"], { cwd: lane, env: { CARGO_TARGET_DIR: "/elsewhere/t" } }), ["/elsewhere/t"], "an explicit target dir is the only one cargo writes");
+  // As cargo reads it: resolved against the working dir, so on Windows a rooted path gains the drive.
+  assert.deepEqual(slotTargets([cargo, "test"], { cwd: lane, env: { CARGO_TARGET_DIR: "/elsewhere/t" } }), [path.resolve(lane, "/elsewhere/t")], "an explicit target dir is the only one cargo writes");
   assert.deepEqual(slotTargets([process.execPath, "-e", ""], { cwd: lane, env: {} }), [], "not cargo: nothing to prune");
+  fs.rmSync(lane, { recursive: true, force: true });
+});
 
+test("verify slot prunes the stale debug objects end to end, and a command that is not cargo prunes nothing", { skip: process.platform === "win32" && "a POSIX shell script stands in for cargo" }, async () => {
   // End to end: a fake cargo through `verify slot --`, its target named by CARGO_TARGET_DIR so the test touches only its own dirs.
+  const lane = tmp("slot-lane-"), cargo = path.join(lane, "bin", "cargo");
   const target = tmp("slot-target-"), deps = path.join(target, "debug", "deps"), heavy = tmp("slot-heavy-");
   fs.mkdirSync(deps, { recursive: true }); fs.mkdirSync(path.dirname(cargo), { recursive: true });
   fs.writeFileSync(cargo, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -1796,7 +1801,7 @@ test("a low disk sizes each target dir once per ttl across gates: the sizes sit 
   assert.equal(calls, 4);
 });
 
-test("a cargo test step splits compile time from test run time in its facts", async () => {
+test("a cargo test step splits compile time from test run time in its facts", { skip: process.platform === "win32" && "a POSIX shell script stands in for cargo" }, async () => {
   const bin = tmp("cargo-phase-bin-"), cargo = path.join(bin, "cargo");
   const script = "#!/bin/sh\nprintf '   Compiling x\\n'\nsleep 0.25\nprintf '     Starting 1 tests across 1 binaries\\n'\nsleep 0.25\nprintf '     Summary [   0.1s] 1 tests run: 1 passed, 0 skipped\\n'\n";
   fs.writeFileSync(cargo, script, { mode: 0o755 });
@@ -1808,6 +1813,9 @@ test("a cargo test step splits compile time from test run time in its facts", as
   assert.ok(s.compileMs >= 200 && s.testMs >= 200, `compile ${s.compileMs}, test ${s.testMs}`);
   assert.ok(s.compileMs + s.testMs <= s.ms + 50, "the split accounts for the step");
   assert.ok(s.facts.some((f) => /^compile [0-9.]+ s, test run [0-9.]+ s/.test(f)), s.facts.join(" | "));
+});
+
+test("the lines that start a cargo test step's run: nextest's, cargo test's and the doc tests'", () => {
   assert.equal(cargoTestStart("     Starting 1 tests across 1 binaries"), true);
   assert.equal(cargoTestStart("     Running unittests src/lib.rs (/t/x)"), true);
   assert.equal(cargoTestStart("   Doc-tests nova_kit"), true);
@@ -1843,8 +1851,8 @@ test("a red cargo step names the exact verify test command for its red tests", (
 
 test("withSccache wraps rustc when sccache answers, caps and places the cache, and falls back cleanly", () => {
   const hit = withSccache({}, { probe: () => ({ status: 0 }), home: "/home/x", platform: "linux" });
-  assert.ok(hit.env.RUSTC_WRAPPER.endsWith("scripts/sccache-rustc.sh"), hit.env.RUSTC_WRAPPER);
-  assert.equal(hit.env.SCCACHE_DIR, "/home/x/.cache/sequence-sccache");
+  assert.ok(hit.env.RUSTC_WRAPPER.endsWith(path.join("scripts", "sccache-rustc.sh")), hit.env.RUSTC_WRAPPER);
+  assert.equal(hit.env.SCCACHE_DIR, path.join("/home/x", ".cache", "sequence-sccache"));
   assert.equal(hit.env.SCCACHE_CACHE_SIZE, "20G");
   const explicit = withSccache({ RUSTC_WRAPPER: "/x/wrapper" }, { probe: () => ({ status: 0 }), home: "/home/x", platform: "linux" });
   assert.equal(explicit.env.RUSTC_WRAPPER, "/x/wrapper");
