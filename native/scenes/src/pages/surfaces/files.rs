@@ -21,7 +21,7 @@ use nova_kit::{u, ActiveTheme};
 use super::code::{code_view, editor};
 use super::data::{Kind, Workspace};
 use super::parse::{self, Block, Inline, Json};
-use super::widgets::{crow, notice, role, sub_toolbar, TEXT13};
+use super::widgets::{notice, role, sub_toolbar, TEXT13};
 use super::{media, source, tokens, update, PaneState};
 
 /// The file path field in the sub-toolbar.
@@ -1213,7 +1213,8 @@ fn json(
         match parse::json(&text) {
             Err(e) => notice(format!("Not valid JSON: {e}"), cx).into_any_element(),
             Ok(doc) => {
-                use super::widgets::CODE_ROW_H;
+                // Each gutter row is one line of the run beside it, at the run's own line height (the text size scales it).
+                let row_h = px(nova_kit::typeface::line_px(super::widgets::MONO13));
                 // The text is one run that selects across its lines, as Raw's does; the gutter beside it holds the line
                 // numbers and the fold toggles, so a drag over the words selects and never folds.
                 let lines: Vec<JsonLine> = json_lines(&doc, &folded).into_iter().take(5000).collect();
@@ -1224,12 +1225,12 @@ fn json(
                     .join("\n");
                 let mut col = div().flex().flex_col().w_full();
                 for (i, l) in lines.into_iter().enumerate() {
-                    let row = div().relative().h(u(CODE_ROW_H)).w_full().child(
+                    let row = div().relative().h(row_h).w_full().child(
                         div()
                             .absolute()
                             .left_0()
                             .w(u(36.))
-                            .h(u(CODE_ROW_H))
+                            .h(row_h)
                             .flex()
                             .items_center()
                             .justify_end()
@@ -1253,7 +1254,7 @@ fn json(
                                         .absolute()
                                         .left_0()
                                         .w(u(52.))
-                                        .h(u(CODE_ROW_H))
+                                        .h(row_h)
                                         .cursor_pointer()
                                         .on_click(move |_, w, cx| {
                                             let p = path.clone();
@@ -1265,7 +1266,13 @@ fn json(
                                         }),
                                 )
                                 .child(
-                                    crow(40., 11., 22.)
+                                    div()
+                                        .absolute()
+                                        .left(u(40.))
+                                        .top_0()
+                                        .h(row_h)
+                                        .flex()
+                                        .items_center()
                                         .opacity(if is_folded { 1.0 } else { h })
                                         .child(icon(
                                             if is_folded {
@@ -1284,7 +1291,6 @@ fn json(
                     col = col.child(row);
                 }
                 let code = nova_kit::typeface::styled(super::widgets::MONO13, t.text1)
-                    .line_height(u(CODE_ROW_H))
                     .child(nova_kit::selectable::selectable(format!("json-tree:{file}"), StyledText::new(text)));
                 scroll("json-tree")
                     .pt(u(sp_5))
@@ -1440,7 +1446,7 @@ mod tests {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         let run = vcx.debug_bounds("sel:json-tree:data/launches.json").expect("the Tree's text is a selectable run");
-        let row = gpui::px(super::super::widgets::CODE_ROW_H);
+        let row = gpui::px(nova_kit::typeface::line_px(super::super::widgets::MONO13));
         let (from, to) = (gpui::point(run.left() + gpui::px(1.), run.top() + row / 2.), gpui::point(run.left() + gpui::px(200.), run.top() + row * 2.5));
         let picked = drag(vcx, from, to).expect("the drag selected the Tree's words");
         assert!(picked.starts_with("[\n  {\n") && picked.contains("\"page\""), "across the lines: {picked:?}");

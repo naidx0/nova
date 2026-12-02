@@ -1591,7 +1591,7 @@ fn run_file(key: &str, view: &Entity<ThreadView>, cx: &App) -> Option<String> {
             .filter_map(|t| s.messages(t.id, 0, 5000).ok())
             .flat_map(|rows| super::products::written_paths(&rows))
             .collect();
-        shared.sort_by_key(|(at, _)| *at);
+        nova_data::sequence_core::sort::by_key(&mut shared, |(at, _)| *at);
         (t, shared.into_iter().map(|(_, p)| p).collect::<Vec<_>>())
     };
     let found = super::products::resolve(rel, folder.as_deref(), &touched, &shared)?;
