@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseShots, plan, render, scriptName, scriptWorld, validFiles, comment, publish, MARKER, MAX_SHOTS, RENDERED_ON } from "./pr-shots.mjs";
+import { parseShots, plan, render, scriptName, scriptWorld, validFiles, comment, publish, BOT, MARKER, MAX_SHOTS, RENDERED_ON } from "./pr-shots.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "pr-shots.mjs");
@@ -192,7 +192,9 @@ test("the publisher: a first run makes refs/shots/pr-<n> and the comment; a late
     const posted = first.did("POST", /issues\/7\/comments$/)[0][2].body;
     assert.ok(posted.startsWith(MARKER) && posted.includes(`/o/r/${a.commit}/101.light.head.png`), "the comment links the new commit");
     // The next push: the old commit is the parent (nothing is forced), and the one comment is edited.
-    const again = github({ pulls: [pr()], ref: { object: { sha: "old" } }, comments: [{ id: 1, body: "a person's comment" }, { id: 2, body: `${MARKER}\nold` }] });
+    // Planted: a person's comment that starts as CI's does (id 3) is not CI's to edit.
+    const bot = { login: BOT }, person = { login: "someone" };
+    const again = github({ pulls: [pr()], ref: { object: { sha: "old" } }, comments: [{ id: 1, body: "a person's comment", user: person }, { id: 3, body: `${MARKER}\nmine`, user: person }, { id: 2, body: `${MARKER}\nold`, user: bot }] });
     const b = published(again, dir);
     assert.equal(b.comment, "updated");
     assert.deepEqual(again.did("POST", /git\/commits$/)[0][2].parents, ["old"]);
@@ -200,6 +202,10 @@ test("the publisher: a first run makes refs/shots/pr-<n> and the comment; a late
     assert.equal(again.did("POST", /git\/refs$/).length, 0);
     assert.equal(again.did("PATCH", /issues\/comments\/2$/).length, 1);
     assert.equal(again.did("POST", /issues\/7\/comments$/).length, 0, "one comment per pull request");
+    assert.equal(again.did("PATCH", /issues\/comments\/3$/).length, 0, "a person's comment is never edited");
+    const planted = github({ pulls: [pr()], comments: [{ id: 3, body: `${MARKER}\nmine`, user: person }] });
+    assert.equal(published(planted, dir).comment, "created");
+    assert.deepEqual([planted.did("PATCH", /issues\/comments/).length, planted.did("POST", /issues\/7\/comments$/).length], [0, 1]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

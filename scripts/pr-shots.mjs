@@ -33,6 +33,8 @@ export const MAX_SHOTS = 8;
 export const THEMES = ["light", "dark"];
 export const SIDES = ["base", "head"];
 export const MARKER = "<!-- pr-shots -->";
+/** Who the publisher writes as (the workflow's own token). It edits no one else's comment, whatever that starts with. */
+export const BOT = "github-actions[bot]";
 /** Where CI renders, as the comment says it. The contract test holds the workflow's runner to it. */
 export const RENDERED_ON = "GitHub's Windows runner, with its software renderer";
 const SCENE = /^[A-Za-z0-9][A-Za-z0-9-]{0,39}$/;
@@ -203,7 +205,7 @@ export function publish({ api, repo, headSha, headOwner, headBranch, dir }) {
   if (parents.length) api("PATCH", `repos/${repo}/git/refs/${ref}`, { sha: made.sha });
   else api("POST", `repos/${repo}/git/refs`, { ref: `refs/${ref}`, sha: made.sha });
   const body = comment({ repo, commit: made.sha, files, base: pr.base.ref, head: headSha });
-  const mine = (api("GET", `repos/${repo}/issues/${pr.number}/comments?per_page=100`) ?? []).find((c) => String(c.body ?? "").startsWith(MARKER));
+  const mine = (api("GET", `repos/${repo}/issues/${pr.number}/comments?per_page=100`) ?? []).find((c) => c.user?.login === BOT && String(c.body ?? "").startsWith(MARKER));
   if (mine) api("PATCH", `repos/${repo}/issues/comments/${mine.id}`, { body });
   else api("POST", `repos/${repo}/issues/${pr.number}/comments`, { body });
   return { did: "published", ref: `refs/${ref}`, commit: made.sha, pr: pr.number, files, skipped, comment: mine ? "updated" : "created" };
