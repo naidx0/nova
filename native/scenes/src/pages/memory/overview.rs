@@ -1035,7 +1035,8 @@ mod tests {
         assert_eq!(ids(None, Some("search")), [1, 2]);
         assert_eq!(ids(Some("scout"), Some("search")), [1]);
         assert!(ids(Some("atlas"), Some("write")).is_empty());
-        assert_eq!(ACTIONS.map(|(_, w)| w), ["Searched", "Recalled", "Added", "Changed", "Kept"], "the action filter's order");
+        // Contract change: the person's import (Gmail into memory) is an action of the log too, last in the filter.
+        assert_eq!(ACTIONS.map(|(_, w)| w), ["Searched", "Recalled", "Added", "Changed", "Kept", "Imported"], "the action filter's order");
     }
 
     /// The quiet lines in words.
