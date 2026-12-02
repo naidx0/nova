@@ -2095,8 +2095,10 @@ mod devices_tests {
         spin_as(false, "the laptop holds this computer's yes", cx, &home, &mut [&mut laptop], &mut clock, |cx| cx.debug_bounds("device-asked-1").is_some());
         let number = home.with(|m| Ok(m.pair_number_with(&laptop.key()))).unwrap();
         assert_eq!(rows(cx)[1].pair_number.as_deref(), Some(number.as_str()), "the six groups stay on its row");
-        let drawn = format!("device-asked-1:{number}");
-        assert!(cx.debug_selectors().iter().any(|(s, _)| *s == drawn), "the row's drawn line is the six groups");
+        // Contract change: the line was the six groups alone beside a bare "Waiting", which did not say for what. It
+        // is now the six groups and then what the row waits for: the other computer's Link.
+        let drawn = format!("device-asked-1:{number}. Press Link on Laptop to finish.");
+        assert!(cx.debug_selectors().iter().any(|(s, _)| *s == drawn), "the row's drawn line is the six groups and what it waits for");
         for _ in 0..50 {
             if !laptop.device_list().confirm.is_empty() {
                 break;
