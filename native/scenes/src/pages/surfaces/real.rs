@@ -106,7 +106,7 @@ pub fn origin_of(api: &Api, thread_id: i64) -> Option<super::origin::Origin> {
     let t = s.thread(thread_id).ok()??;
     let lead = t.parent_id.and_then(|p| s.thread(p).ok().flatten());
     let rows = s.projects().unwrap_or_default();
-    let tile = crate::project::tile_at(t.project.as_deref().or(lead.as_ref().and_then(|l| l.project.as_deref())), &rows);
+    let tile = crate::project::thread_tile(t.project.as_deref().or(lead.as_ref().and_then(|l| l.project.as_deref())), &rows);
     Some(origin_from(&t, lead.as_ref(), tile))
 }
 
@@ -121,7 +121,7 @@ impl Real {
             let pr = s.session_pr(thread_id).ok().flatten();
             let pr_state = s.session_pr_state(thread_id).ok().flatten();
             let rows = s.projects().unwrap_or_default();
-            let tile = crate::project::tile_at(t.project.as_deref().or(lead.as_ref().and_then(|l| l.project.as_deref())), &rows);
+            let tile = crate::project::thread_tile(t.project.as_deref().or(lead.as_ref().and_then(|l| l.project.as_deref())), &rows);
             (t, lead, pr, pr_state, tile)
         };
         let own = t.worktree.as_ref().map(|w| w.path.clone()).filter(|p| !p.is_empty());

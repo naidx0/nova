@@ -836,7 +836,7 @@ fn words_at(sel: String, words: gpui::Div) -> gpui::Div {
 /// The blocks every chat's Details ends with, each only when it has something: where the thread
 /// works, what runs under it, the accounts' windows and how full its context is. `working`: a Pilot lists its runs
 /// under Sub-threads already.
-pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, _window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     use super::strip::BRANCH_ICON;
     let t = cx.theme().clone();
     let mut out = Vec::new();
@@ -852,8 +852,7 @@ pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, win
         let place = super::obs::place_of(v, cx);
         let sel = if place.folder.is_some() { "details-workspace-folder" } else { "details-workspace-computer" };
         let glyph = format!("details-place-icon-{}", place.icon);
-        let room = PANE_W - 2. * PANE_PAD - 2. * ROW_PAD - SESSION_FACE - ROW_GAP;
-        let words = place.words(room, window);
+        let words = place.words();
         facts.push(
             group_corners(row(sel.into(), true, cx), true, false)
                 .id(sel)

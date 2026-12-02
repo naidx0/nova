@@ -324,7 +324,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         let path = t.project.as_deref().or(from.and_then(|f| f.project.as_deref())).filter(|p| !p.is_empty());
         let project = path.map(title_of);
         // Plan section 14: a coding thread wears its project's tile; a chat keeps its glyph.
-        let tile = kind.is_code().then(|| crate::project::tile_at(path, &project_rows)).flatten();
+        let tile = kind.is_code().then(|| crate::project::thread_tile(path, &project_rows)).flatten();
         let asks = if from.is_some() { asking.contains(&t.id) } else { needs.contains(&t.id) };
         let fails = if from.is_some() { t.status == "failed" } else { failed.contains(&t.id) };
         let line = if kind.is_code() {

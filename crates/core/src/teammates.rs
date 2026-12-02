@@ -499,6 +499,8 @@ pub fn profile(t: &Teammate, project: Option<&std::path::Path>) -> String {
 /// The lines a lead's turn is told about the workspace's teammates (inside `<sequence>`): whom to hand what, and how. `None`
 /// when there are none.
 pub fn lead_note(all: &[Teammate]) -> Option<String> {
+    // A linked computer's teammate is that computer, not a Pilot to hand work to (its runs leave this computer).
+    let all: Vec<&Teammate> = all.iter().filter(|t| t.device.is_none()).collect();
     if all.is_empty() {
         return None;
     }
@@ -1744,6 +1746,23 @@ mod tests {
             n.contains("Pixel (teammate \"pixel\", @pixel): Release manager"),
             "{n}"
         );
+    }
+
+    /// A Pilot handed "build a page" to "Naid MacBook Pro", the teammate a linked computer gets: its thread started on
+    /// Claude Code and ran on the other computer. A linked computer is no Pilot to hand work to, so a lead is never told
+    /// of it; with only it, there is no note. Control: the person's own Pilot is named.
+    #[test]
+    fn a_linked_computer_is_not_offered_as_a_teammate() {
+        let mut mac = validate(&draft("Naid MacBook Pro"), None, &[]).unwrap();
+        mac.device = Some(Device {
+            key: "a".repeat(64),
+            name: "Naid MacBook Pro".into(),
+        });
+        let donny = validate(&draft("Donny"), None, &[]).unwrap();
+        let n = lead_note(&[mac.clone(), donny]).unwrap();
+        assert!(n.contains("Donny (teammate \"donny\""), "{n}");
+        assert!(!n.contains("Naid MacBook Pro"), "{n}");
+        assert_eq!(lead_note(&[mac]), None, "a computer alone: no teammates");
     }
 
     /// A Pilot renamed "CTO" is called @cto, not by its old id (@reviewer): a

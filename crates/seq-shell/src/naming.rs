@@ -126,36 +126,9 @@ impl Api {
     /// as the run engine finds it and signed in as the thread's own account (its pin). Never fails: with no agent that
     /// names, no answer or a bad one, the title is `null` and the kind comes from the words.
     pub async fn name_thread(&self, thread_id: i64, prompt: String, reply: String) -> Named {
-        let own = self
-            .store
-            .lock()
-            .ok()
-            .and_then(|s| s.thread(thread_id).ok().flatten())
-            .map(|t| t.agent)
-            .unwrap_or_default();
-        let picked = self.thread_namer();
-        let raw = match self.live.get().cloned() {
-            Some(lv) => {
-                let mut available = vec![own.clone()];
-                available.extend(lv.cli_kinds());
-                match namer_run(&own, picked.as_deref(), &available)
-                    .and_then(|(agent, args)| Some((agent, args, lv.program_for(agent)?)))
-                {
-                    Some((agent, args, program)) => {
-                        let account = lv.account_for(thread_id, agent);
-                        let ask = sequence_core::naming::title_prompt(&prompt, &reply);
-                        let _active = crate::live::ACTIVE.begin(agent);
-                        ask_raw(program, account, args, &ask, TITLE_WAIT).await
-                    }
-                    None => None,
-                }
-            }
-            None => None,
-        };
-        let n = sequence_core::naming::parse_named(raw.as_deref().unwrap_or(""), &prompt, &reply);
-        Named {
-            title: n.title,
-            topic: n.topic.to_string(),
+        match self.live.get().cloned() {
+            Some(lv) => name_on(&lv, thread_id, &prompt, &reply).await,
+            None => named(None, &prompt, &reply),
         }
     }
 
@@ -200,6 +173,43 @@ impl Api {
             .unwrap()
             .set_chat_topic(&chat_id, &topic)
             .map_err(|e| e.to_string())
+    }
+}
+
+/// [`Api::name_thread`] on the run engine alone: a side thread the engine made is named the same way.
+pub(crate) async fn name_on(
+    lv: &crate::live::Live,
+    thread_id: i64,
+    prompt: &str,
+    reply: &str,
+) -> Named {
+    let (own, picked) = {
+        let s = lv.store.lock().unwrap();
+        let own = s.thread(thread_id).ok().flatten().map(|t| t.agent);
+        let picked = s.kv(NAMER).ok().flatten().filter(|a| !a.trim().is_empty());
+        (own.unwrap_or_default(), picked)
+    };
+    let mut available = vec![own.clone()];
+    available.extend(lv.cli_kinds());
+    let raw = match namer_run(&own, picked.as_deref(), &available)
+        .and_then(|(agent, args)| Some((agent, args, lv.program_for(agent)?)))
+    {
+        Some((agent, args, program)) => {
+            let account = lv.account_for(thread_id, agent);
+            let ask = sequence_core::naming::title_prompt(prompt, reply);
+            let _active = crate::live::ACTIVE.begin(agent);
+            ask_raw(program, account, args, &ask, TITLE_WAIT).await
+        }
+        None => None,
+    };
+    named(raw.as_deref(), prompt, reply)
+}
+
+fn named(raw: Option<&str>, prompt: &str, reply: &str) -> Named {
+    let n = sequence_core::naming::parse_named(raw.unwrap_or(""), prompt, reply);
+    Named {
+        title: n.title,
+        topic: n.topic.to_string(),
     }
 }
 

@@ -4668,7 +4668,12 @@ impl Store {
     pub fn thread_outputs(&self, thread_id: i64) -> Result<crate::artifacts::ThreadOutputs> {
         const COLS: &str = "SELECT a.id,a.thread_id,t.title,a.key,a.title,a.path,a.kind,t.agent,a.created_at,
             (SELECT COALESCE(cm.name, m.author) FROM messages m LEFT JOIN chat_members cm ON cm.chat_id='n'||m.thread_id AND cm.id=m.author
-             WHERE m.thread_id=a.thread_id AND m.role='assistant' AND m.author IS NOT NULL AND m.created_at<=a.created_at ORDER BY m.id DESC LIMIT 1)
+             WHERE m.thread_id=a.thread_id AND m.role='assistant' AND m.author IS NOT NULL AND m.created_at<=a.created_at ORDER BY m.id DESC LIMIT 1),
+            (SELECT json_extract(w.body,'$.agent') FROM messages w
+             WHERE w.thread_id=a.thread_id AND w.kind='who' AND w.created_at<=a.created_at
+               AND json_extract(w.body,'$.agent') NOT LIKE 'tm:%'
+               AND NOT EXISTS (SELECT 1 FROM messages u WHERE u.thread_id=w.thread_id AND u.role='user' AND u.id>w.id AND u.created_at<=a.created_at)
+             ORDER BY w.id DESC LIMIT 1)
             FROM artifacts a JOIN threads t ON t.id=a.thread_id";
         let row = |r: &rusqlite::Row<'_>| -> Result<crate::artifacts::ThreadOutput> {
             let agent: String = r.get(7)?;
@@ -4680,7 +4685,11 @@ impl Store {
                 title: r.get(4)?,
                 path: r.get(5)?,
                 kind: r.get(6)?,
-                by: r.get::<_, Option<String>>(9)?.unwrap_or(agent),
+                // Its turn's own agent (a turn on another agent than the thread's is marked "who"), else the thread's.
+                by: r
+                    .get::<_, Option<String>>(9)?
+                    .or(r.get::<_, Option<String>>(10)?)
+                    .unwrap_or(agent),
                 at: r.get(8)?,
             })
         };
@@ -5941,6 +5950,40 @@ mod tests {
             [("Tiers", "Pricing", "codex")],
             "the project's other thread, not another project's"
         );
+    }
+
+    /// Outputs read "model-factory, Anthropic" when a Devin run on a thread started on Claude made it: an output is
+    /// by the agent its turn ran on (the turn's "who" marker), not the thread's first agent. Control: a later turn on
+    /// the thread's own agent (no marker) is by that agent.
+    #[test]
+    fn an_output_is_by_the_agent_its_turn_ran_on() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Research", "claude", None, "chat", Some("C:/factory"))
+            .unwrap();
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(3));
+        let turn = |prompt: &str, who: Option<&str>| {
+            tick();
+            s.add_message(t, "user", "text", prompt).unwrap();
+            if let Some(agent) = who {
+                let body = serde_json::json!({ "type": "who", "agent": agent }).to_string();
+                s.add_message(t, "agent", "who", &body).unwrap();
+            }
+            tick();
+        };
+        turn("Write the research page.", Some("devin"));
+        s.add_artifact(t, "page", "model-factory", "", "html", "html", "<h1>")
+            .unwrap();
+        turn("Now the notes.", None);
+        s.add_artifact(t, "notes", "Notes", "", "markdown", "markdown", "# N")
+            .unwrap();
+        let o = s.thread_outputs(t).unwrap();
+        let by: Vec<(&str, &str)> = o
+            .here
+            .iter()
+            .map(|x| (x.title.as_str(), x.by.as_str()))
+            .collect();
+        assert_eq!(by, [("Notes", "claude"), ("model-factory", "devin")]);
     }
 
     #[test]

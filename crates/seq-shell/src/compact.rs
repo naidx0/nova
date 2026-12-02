@@ -2,7 +2,18 @@
 //! CLI's file, and none of these files holds a sign-in. Claude Code takes its settings from the `env` of its
 //! settings.json (the folder's `.claude/settings.local.json`, then `.claude/settings.json`, then its home's), which it
 //! lays over the environment it starts with; Codex takes its limit from its home's config.toml.
+use seq_providers::{CLAUDE_COMPACT_OFF, CLAUDE_COMPACT_WINDOW};
 use std::path::Path;
+
+/// Claude Code's settings.json key for its variable `key`: `autoCompactWindow` is its auto-compact window, and
+/// `autoCompactEnabled: false` turns compaction off.
+fn claude_key(key: &str) -> Option<&'static str> {
+    match key {
+        CLAUDE_COMPACT_WINDOW => Some("autoCompactWindow"),
+        CLAUDE_COMPACT_OFF => Some("autoCompactEnabled"),
+        _ => None,
+    }
+}
 
 /// The person's setting `key` for `provider`'s CLI with its config in `home`, working in `folder`; `env` is the
 /// environment the CLI starts with.
@@ -29,7 +40,14 @@ fn setting(
                 match &v["env"][key] {
                     serde_json::Value::String(s) => Some(s.clone()),
                     serde_json::Value::Number(n) => Some(n.to_string()),
-                    _ => None,
+                    // The same setting by its settings.json key, under the file's own variable.
+                    _ => match (key, &v[claude_key(key)?]) {
+                        (CLAUDE_COMPACT_OFF, serde_json::Value::Bool(on)) => {
+                            (!on).then(|| "1".to_string())
+                        }
+                        (_, serde_json::Value::Number(n)) => Some(n.to_string()),
+                        _ => None,
+                    },
                 }
             })
             .or_else(|| env(key))
@@ -122,6 +140,40 @@ mod tests {
             Some(167_000),
             "a file that does not read is nothing set"
         );
+        for d in [home, folder] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// Claude Code's own settings keys say the same as its variables: `autoCompactWindow` is the auto-compact window
+    /// (a 1M model set to 500k compacts at 467k, not 967k), `autoCompactEnabled: false` turns it off, and a variable in
+    /// the same file's `env` wins over its key. Control: `autoCompactEnabled: true` alone is the default.
+    #[test]
+    fn claude_codes_own_settings_keys_move_its_point() {
+        let (home, folder) = (dir("claude-keys-home"), dir("claude-keys-folder"));
+        let none = |_: &str| None;
+        let read = || at("claude", 1_000_000, &home, Some(&folder), &none);
+        write(home.join("settings.json"), r#"{"autoCompactEnabled":true}"#);
+        assert_eq!(read(), Some(967_000), "control: on, with no window set");
+        write(
+            home.join("settings.json"),
+            r#"{"autoCompactWindow":500000,"autoCompactEnabled":true}"#,
+        );
+        assert_eq!(read(), Some(467_000), "its auto-compact window");
+        write(
+            home.join("settings.json"),
+            r#"{"autoCompactWindow":500000,"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"400000"}}"#,
+        );
+        assert_eq!(
+            read(),
+            Some(367_000),
+            "the file's variable wins over its key"
+        );
+        write(
+            folder.join(".claude/settings.json"),
+            r#"{"autoCompactEnabled":false}"#,
+        );
+        assert_eq!(read(), None, "turned off in the folder");
         for d in [home, folder] {
             let _ = std::fs::remove_dir_all(d);
         }
