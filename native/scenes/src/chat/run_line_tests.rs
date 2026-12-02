@@ -47,8 +47,8 @@ fn the_folded_live_line_says_one_line_of_its_running_step() {
     assert!(live, "a running step shimmers");
     assert!(!said.contains('\n'), "one line: {said:?}");
     assert!(said.starts_with("Settling the architecture now"), "a thought's newest line: {said:?}");
-    let (said, _) = work_words(&d, &[step("globe", "Fetched the pricing page\nand two more", true)], true, true);
-    assert_eq!(said.as_ref(), "Fetched the pricing page", "another step's first line");
+    let (said, _) = work_words(&d, &[step("globe", "Fetched the signup page\nand two more", true)], true, true);
+    assert_eq!(said.as_ref(), "Fetched the signup page", "another step's first line");
     // Control: one line of words stays as it is.
     let (said, _) = work_words(&d, &[step("file", "Read AGENTS.md", true)], true, true);
     assert_eq!(said.as_ref(), "Read AGENTS.md");
