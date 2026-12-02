@@ -5,7 +5,7 @@
 //! Every note says who added it, a person or a Pilot, and when. Hovered or focused, a note's row offers pin, move and
 //! forget (Undo brings it back); opened, it shows where it came from and can be edited too. Moving it to the workspace
 //! first says who will see it. The notes read as a list or as a graph of what they share.
-//! The page has four parts under one switch (walk r6, Max: one page, Overview, Notes, Graph, Requests): Overview's
+//! The page has four parts under one switch (one page: Overview, Notes, Graph, Requests): Overview's
 //! counts, chart and quiet Setup lines ([`overview`]); the notes on their two sides; the notes as a graph ([`graph`]);
 //! and who asked memory what. Who may read and write is set once, in the access sheet the Access line opens: each
 //! side's people, and each Pilot with a Read and a Write switch (Auto, the default, is both), which the core holds the
@@ -597,7 +597,7 @@ fn access_choice(who: &str, ws: Option<&str>, word: &'static str, pilots: Vec<St
     swallow().debug_selector(move || id).child(div().debug_selector(move || state).child(pick))
 }
 
-/// A Pilot's access in the access sheet, one choice each (Max, Nov 30 19:28: "easier to handle"), in the words the
+/// A Pilot's access in the access sheet, one choice each so it is easy to handle, in the words the
 /// You row uses.
 pub const ACCESS_CHOICES: [&str; 3] = ["Reads and adds", "Reads only", "Off"];
 /// What All Pilots says when the Pilots on a side differ.
@@ -1010,7 +1010,7 @@ fn graph_section(notes: &[&NoteRow], team: Option<&TeamRow>, window: &mut Window
 
 #[cfg(test)]
 mod tests {
-    /// Max, Nov 30 19:28 ("this I feel like it should be easier to handle"): one choice per Pilot, in the words the
+    /// One choice per Pilot, so access is easy to handle, in the words the
     /// You row uses, each the read and write flags the core holds it to.
     #[test]
     fn each_access_choice_is_its_read_and_write_flags_and_all_pilots_says_mixed() {
@@ -1110,7 +1110,7 @@ mod tests {
     /// What Auto means, said once at the top of a side's Pilots.
     #[test]
     fn what_auto_means_is_said_once() {
-        // Contract change (walk r6, coordinator: one control per row): the switches say what a Pilot may do, so its row
+        // Contract change (one control per row): the switches say what a Pilot may do, so its row
         // has no words for it; one quiet line says what Auto means.
         assert_eq!(AUTO_LINE, "Every Pilot reads and adds until you turn it off.");
     }

@@ -73,7 +73,7 @@ const OB_MIN_H: f32 = 480.0;
 /// A window too narrow for the run card beside the chat: its rail stands instead.
 const OB_NARROW_W: f32 = 900.0;
 
-/// A coding thread's run card on the sample coding thread (Max, Nov 29 18:24): the sample, where it stands, put away
+/// A coding thread's run card on the sample coding thread: the sample, where it stands, put away
 /// or open, and a held tooltip, staged after `scene_route` (which puts every other coding scene on the defaults).
 macro_rules! ob_scene {
     ($id:literal, $name:literal, $sample:ident, $placement:ident, $minimized:literal, $open:literal, $tip:expr, $w:expr, $h:expr) => {
@@ -324,7 +324,7 @@ pub const SCENES: &[Scene] = &[
     ),
     chat_scene!("107", "dm-status", Settings107, Route::Dm("Lead".into())),
     chat_scene!("107d", "dm-details", Details107d, Route::Dm("Lead".into())),
-    // Walk-r2 lane R: focus mode, after Reason's (demo.reasonmachines.com, Nov 27): the sidebar and Details closed
+    // Focus mode, after Reason's (demo.reasonmachines.com): the sidebar and Details closed
     // (Cmd+. or the sidebar button), the thread, its top bar and the chat box left. The 105 DM.
     Scene {
         id: "105x",
@@ -1099,7 +1099,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: ALL_FOUR,
     },
-    // Walk r6 live states: Lead in the sidebar thinking, in a work turn, done and asleep, on the state engine.
+    // Live states: Lead in the sidebar thinking, in a work turn, done and asleep, on the state engine.
     Scene {
         id: "102d",
         name: "sidebar-live-thinking",
@@ -1167,7 +1167,7 @@ pub const SCENES: &[Scene] = &[
     chat_scene!("201ld", "coding-run-ended", RunDone201ld, crate::pages::surfaces::scene_route("changes")),
     chat_scene!("201lo", "coding-run-opened", RunOpen201lo, crate::pages::surfaces::scene_route("changes")),
     chat_scene!("j4d", "channel-details-working", DetailsJ4d, Route::Channel("site-launch".into())),
-    // Walk r4 lane RA: a Pilot waiting on a sub-thread and the report that comes back, details folded. With the other
+    // A Pilot waiting on a sub-thread and the report that comes back, details folded. With the other
     // chat scenes: a registry walk stages each in turn, and the later staged pages keep their own.
     chat_scene!("230r", "sub-thread-report", Report230r, Route::Channel("site-launch".into())),
     // Where the chat and Details do not both fit, Details covers the chat from the right.
@@ -1193,7 +1193,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // The coding thread's box, strip and column at a narrow and at a wide window (Max, Nov 25 walk: one foot, one column).
+    // The coding thread's box, strip and column at a narrow and at a wide window (one foot, one column).
     Scene {
         id: "201n",
         name: "coding-narrow-window",
@@ -1275,7 +1275,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Walk r6, an experiment (not for main until Max picks): the coding thread's run panel drafts. A, the
+    // An experiment (not for main until the owner picks): the coding thread's run panel drafts. A, the
     // panel as Details; B, the line under the box and its card; C, the rail. Each at the reference window and the
     // smallest the app opens at, and with long names. Kept just before 202, whose `scene_route` stages them away.
     ob_scene!("ob-card", "run-card", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
@@ -1286,9 +1286,9 @@ pub const SCENES: &[Scene] = &[
     ob_scene!("ob-rail", "run-card-minimized", Plain, Side, true, false, None, WINDOW_W, WINDOW_H),
     ob_scene!("ob-narrow", "run-card-narrow-window", Plain, Side, false, false, None, OB_NARROW_W, WINDOW_H),
     ob_scene!("ob-min", "run-card-min-window", Plain, Side, false, false, None, WINDOW_MIN_W, OB_MIN_H),
-    // Max on r6 (22:03): the header's three buttons each name themselves; the + held on its "Add panel".
+    // The header's three buttons each name themselves; the + held on its "Add panel".
     ob_scene!("ob-header-tip", "header-add-panel-tooltip", Plain, Side, false, false, Some("hdr-panels"), WINDOW_W, WINDOW_H),
-    // Max on r5 ("click the plus and choose which ones you want"): the header's + open on the panels it lists.
+    // The header's + opens on the panels it lists, to choose which ones to add.
     Scene {
         id: "ob-panels",
         name: "panels-menu",
@@ -1305,7 +1305,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Max, Nov 29 (the Pilot's side pane holds the live browser): the Browser panel beside the chat, drawing a fake
+    // The Pilot's side pane holds the live browser: the Browser panel beside the chat, drawing a fake
     // browser's frames; a later lane feeds it the browser's screencast.
     Scene {
         id: "ob-browser",
@@ -1621,7 +1621,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // W1 to W4 evidence (Nov 27 walk): with SEQUENCE_SHOT_FAKES, a fake run's page in a folder outside Git.
+    // W1 to W4 evidence: with SEQUENCE_SHOT_FAKES, a fake run's page in a folder outside Git.
     Scene {
         id: "w1c",
         name: "made-page-changes",
@@ -1631,7 +1631,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // W1 to W4 evidence (Nov 27 walk): with SEQUENCE_SHOT_FAKES, a fake run's page in a folder outside Git.
+    // W1 to W4 evidence: with SEQUENCE_SHOT_FAKES, a fake run's page in a folder outside Git.
     Scene {
         id: "w1f",
         name: "made-page-files",
@@ -1641,7 +1641,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // W1 to W4 evidence (Nov 27 walk): with SEQUENCE_SHOT_FAKES, a fake run's page in a folder outside Git.
+    // W1 to W4 evidence: with SEQUENCE_SHOT_FAKES, a fake run's page in a folder outside Git.
     Scene {
         id: "w1p",
         name: "made-page-preview",
@@ -1813,7 +1813,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Walk r4 lane RA: a sub-thread opened whole on the back end's data (shoot with SEQUENCE_SHOT_FAKES=none).
+    // A sub-thread opened whole on the back end's data (shoot with SEQUENCE_SHOT_FAKES=none).
     Scene {
         id: "230s",
         name: "sub-thread-open",
@@ -2096,7 +2096,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // B4 (Max's walk, Nov 22): Appearance tall enough to show Code font at its end (T3 Code's code font row).
+    // B4: Appearance tall enough to show Code font at its end (T3 Code's code font row).
     Scene {
         id: "601f",
         name: "settings-appearance-code-font",
@@ -2106,7 +2106,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Walk r6: Appearance's Threads, where the run details stand, as each choice. Beside Appearance's own
+    // Appearance's Threads, where the run details stand, as each choice. Beside Appearance's own
     // scenes, whose route is the same; their Settings-only stage reaches no thread drawn after them.
     Scene {
         id: "ob-setting",
@@ -2134,7 +2134,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // B4 (Max's walk, Nov 22): Chats, after T3 Code's Threads settings: new chats' model and permissions, idle archive.
+    // B4: Chats, after T3 Code's Threads settings: new chats' model and permissions, idle archive.
     Scene {
         id: "601t",
         name: "settings-chats",
@@ -2144,7 +2144,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // B4 (Max's walk, Nov 22): Source control, after T3 Code's source control settings: git, gh, accounts per host.
+    // B4: Source control, after T3 Code's source control settings: git, gh, accounts per host.
     Scene {
         id: "601h",
         name: "settings-github",
@@ -2318,7 +2318,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Review 10: the picker with the project worn plain (the glyph in its colour on no fill).
+    // The picker with the project worn plain (the glyph in its colour on no fill).
     Scene {
         id: "604u",
         name: "settings-workspaces-project-plain",
@@ -2337,7 +2337,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Review 10: a project row's right-click menu (icon and colour, Copy path, the file manager, Remove).
+    // A project row's right-click menu (icon and colour, Copy path, the file manager, Remove).
     Scene {
         id: "604s",
         name: "settings-workspaces-project-menu",
@@ -2950,7 +2950,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Owner, walk Nov 29 18:24: Gmail and Calendar connected through Claude, Drive not connected yet.
+    // Gmail and Calendar connected through Claude, Drive not connected yet.
     Scene {
         id: "614g",
         name: "settings-tools-google",
@@ -3052,7 +3052,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // B4 (Max's walk, Nov 22): Browser, after T3 Code's Browser settings: which browser agents use, the person's own
+    // B4: Browser, after T3 Code's Browser settings: which browser agents use, the person's own
     // Chrome by default.
     Scene {
         id: "614x",

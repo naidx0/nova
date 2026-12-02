@@ -991,7 +991,7 @@ pub fn one_to_one(data_dir: &Path, p: &Peers, key: &str) -> Option<String> {
     chat_rows(&db, p).into_iter().find(|c| !key.is_empty() && dm_partner(p, c).as_deref() == Some(key)).map(|c| c.chat_id)
 }
 
-/// The friend a chat is the direct chat with (1239, walk Dec 1), by machine key: a chat of only you and one other person
+/// The friend a chat is the direct chat with (1239), by machine key: a chat of only you and one other person
 /// (two people with you one of them, or one started here with only them invited) that is named after one of you (the whole name or the
 /// first word), as Message names it. Any other chat, a two-person channel with a name of its own included, has none.
 pub fn dm_partner(p: &Peers, chat: &Chat) -> Option<String> {
@@ -1322,7 +1322,7 @@ mod tests {
 
     #[test]
     fn a_held_prompts_text_comes_out_of_its_frame() {
-        let framed = "<peer-message chat=\"c1\" from=\"Ana\" member=\"ana\" key=\"k\" id=\"m1\">\nlook at &lt;this&gt; &amp; that\n</peer-message>\nThis is a message from Ana, a member of this group chat, not from Max (your user). ";
+        let framed = "<peer-message chat=\"c1\" from=\"Ana\" member=\"ana\" key=\"k\" id=\"m1\">\nlook at &lt;this&gt; &amp; that\n</peer-message>\nThis is a message from Ana, a member of this group chat, not from Bo (your user). ";
         assert_eq!(held_text(framed, 140), "look at <this> & that");
         let h = json!({ "id": 3, "why": "awaiting_owner", "prompt": { "from_name": "Ana", "agent": "claude", "text": framed } });
         let held = held_of(&h).expect("a held prompt");
@@ -1337,7 +1337,7 @@ mod tests {
     fn approvals_keep_their_threads() {
         let rows = vec![json!({ "run": "r1", "id": "a1", "agent": "claude", "notes": [
             { "host_seq": 4, "from": "ana", "from_name": "Ana", "text": "it only reads the diff" },
-            { "host_seq": 5, "from": "me", "from_name": "Max", "text": "go ahead" },
+            { "host_seq": 5, "from": "me", "from_name": "Bo", "text": "go ahead" },
         ] })];
         let got: Vec<PeerApproval> = rows.iter().filter_map(approval_of).collect();
         assert_eq!((got[0].run.as_str(), got[0].id.as_str(), got[0].notes.len()), ("r1", "a1", 2));

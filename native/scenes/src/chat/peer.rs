@@ -671,7 +671,7 @@ pub fn member_mentions(members: &[Member]) -> Vec<nova_kit::controls::composer::
 }
 
 /// What a member is called on screen: a person by their own name; an agent the chat names only by its provider id
-/// ("claude", "codex") by the provider's name ("Claude Code", "Codex"), as Settings > Agents names it (review 6: the
+/// ("claude", "codex") by the provider's name ("Claude Code", "Codex"), as Settings > Agents names it (the
 /// raw ids read as typos between the people).
 pub fn member_name(m: &Member) -> String {
     // Owner ("The TC... I don't even get what the TC is."): another machine that could not read its own name
@@ -852,7 +852,7 @@ pub struct PeerView {
     recent_reactions: Vec<SharedString>,
     /// Each agent run's track: runs opened by a press, and folds, groups and commands opened in them, by run index.
     pub track: TrackOpenState,
-    /// The chat's box: the kit's one chat box (Nov 27 walk), its + the file dialog and its send this chat's.
+    /// The chat's box: the kit's one chat box, its + the file dialog and its send this chat's.
     pub(super) field: Entity<Composer>,
     _box_sub: gpui::Subscription,
     /// Whether the chat's box is the real one: while the chat is being built, a rename would notify mid-render.
@@ -1646,7 +1646,7 @@ impl PeerView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
+                            // The rows were cramped; the name, its lines and the body breathe.
                             .gap(u(sp_2))
                             .child(
                                 div()
@@ -1688,8 +1688,8 @@ impl PeerView {
     }
 
     /// Contacts: how many are in the chat and Add people, then each person, newest call first, with the agents they
-    /// own hanging under them on an arrow, as a channel's side threads hang off its post (review 6, Nov 20: "Shared
-    /// chats, Add people ... looks really weird, how the names look": agents read as their provider ids between the
+    /// own hanging under them on an arrow, as a channel's side threads hang off its post (the names read wrong:
+    /// agents read as their provider ids between the
     /// people, and every row carried "Called claude" or "Called by Bo" under it). One line a row: an agent says on its
     /// right who asked it, this machine's person says You.
     fn contacts_body(&mut self, t: &nova_kit::Theme, cx: &mut Context<Self>) -> Div {
@@ -1989,7 +1989,7 @@ impl Render for PeerView {
         // A chat of people (not a shared thread's) reads like Instagram and X DMs: bubbles, runs, one face per run.
         let bubbles = bubbles_in(&self.chat_id);
         let group = self.members.iter().filter(|m| m.kind == "person").count() > 2;
-        // Max, Nov 30 (1626-02: "these file drops these should absolutely just sit under the message always"): a file
+        // File drops always sit under their message: a file
         // sent right after its sender's message (past their other files) sits under that message, not on a row of its own.
         let mut under: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut attached: std::collections::HashSet<usize> = std::collections::HashSet::new();
@@ -2052,7 +2052,7 @@ impl Render for PeerView {
                         col = col.child(label(who.clone(), Role::META, t.text3).ml(u(16.)).mb(u(sp_2)).debug_selector(move || format!("peer-name-{i}")));
                     }
                     col = col.child(bubble);
-                    // Max, Nov 30 (1842-04): the face sits beside its run's last bubble; the files, reactions and Sent
+                    // The face sits beside its run's last bubble; the files, reactions and Sent
                     // under it hang from the bubble's edge, past the face's column, so they never pull the face down.
                     let face = (!said.mine).then(|| div().flex_none().w(u(PEER_FACE)).when(said.tail, |d| d.debug_selector(move || format!("peer-run-face-{i}")).child(self.face(member, &who, i, &t))));
                     // Its time beside the bubble on hover, on the side away from the sender (Instagram and X DMs).
@@ -2092,7 +2092,7 @@ impl Render for PeerView {
                         .flex_1()
                         .flex()
                         .flex_col()
-                        // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
+                        // The rows were cramped; the name, its lines and the body breathe.
                         .gap(u(sp_2))
                         .child(
                             div()
@@ -2134,7 +2134,7 @@ impl Render for PeerView {
                         .flex_1()
                         .flex()
                         .flex_col()
-                        // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
+                        // The rows were cramped; the name, its lines and the body breathe.
                         .gap(u(sp_2))
                         .child(
                             div()
@@ -2188,7 +2188,7 @@ impl Render for PeerView {
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
+                                // The rows were cramped; the name, its lines and the body breathe.
                                 .gap(u(sp_2))
                                 .child(div().flex().items_center().gap(u(6.)).child(label(who, Role::NAME, t.text1)).child(label("shared a file", Role::META, t.text3)))
                                 .child(div().flex().child(self.file_chip(i, name, *size, hash, false, window, cx))),
@@ -2256,7 +2256,7 @@ impl Render for PeerView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            // Owner (Nov 17 walk): the rows were cramped; the name, its lines and the body breathe.
+                            // The rows were cramped; the name, its lines and the body breathe.
                             .gap(u(sp_2))
                             .child(
                                 div()
@@ -2431,7 +2431,7 @@ impl Render for PeerView {
                 .child(Button::frequent(gpui::ElementId::Name("peer-thread-exit".into()), "Done", ButtonKind::Quiet).on_click(move |_, _, cx| v.update(cx, |v, cx| v.exit_thread(cx))))
         });
 
-        // Max, Nov 27 walk: the kit's one chat box, as on every chat surface.
+        // The kit's one chat box, as on every chat surface.
         let composer = div().debug_selector(|| "peer-composer".into()).w_full().max_w(u(CHAT_COLUMN)).child(self.field.clone());
 
 
@@ -2500,7 +2500,7 @@ impl Render for PeerView {
     }
 }
 
-/// The call-card scene's chat (p01): Bo's codex answering Max's call — provider logo, the model it
+/// The call-card scene's chat (p01): Bo's codex answering Jordan's call — provider logo, the model it
 /// reported, the owner chip (a member's bot, so `owner_chip`) and "called by Bo" — beside Ana's own
 /// claude she called herself, which shows none of them.
 pub fn call_card_fixture() -> Staged {
@@ -2692,7 +2692,7 @@ pub const PEOPLE_H: f32 = 32.0;
 /// Its padding either side of the glyph and the count.
 const PEOPLE_PAD_X: f32 = 10.0;
 
-/// The top bar's People button: the people glyph and how many are in the chat (review 8: a "Chat | Contacts" switch
+/// The top bar's People button: the people glyph and how many are in the chat (a "Chat | Contacts" switch
 /// at the top right read as an address book). Pressing it lists who is in the chat; pressing it again goes back. While
 /// the list shows, the pill keeps the selected grey.
 fn people_button(chat: String, count: usize, on: bool, cx: &App) -> gpui::AnyElement {
@@ -3052,7 +3052,7 @@ mod tests {
         assert_eq!(ids.len(), s.members.len(), "Contacts is the roster set, not a hand list");
         assert!(!ids.contains("stranger"), "a member the roster does not show is not listed");
         let ana = rows.iter().find(|r| r.id == "ana").expect("Ana");
-        // Contract change (review 6): an agent named only by its provider id reads as the provider's name.
+        // Contract change: an agent named only by its provider id reads as the provider's name.
         assert_eq!(ana.called, ["Codex"], "Ana called Codex");
         let codex = rows.iter().find(|r| r.id == "codex").expect("Codex");
         assert_eq!(codex.called_by, ["Ana"], "Codex was called by Ana");
@@ -3061,7 +3061,7 @@ mod tests {
         assert!(rows.iter().position(|r| r.id == "bo").unwrap() < rows.iter().position(|r| r.id == "planted").unwrap());
     }
 
-    /// Review 6 (Nov 20: Contacts "looks really weird, how the names look"): each person comes with the agents they own
+    /// Contacts' names read wrong: each person comes with the agents they own
     /// hanging under them, every row once, and an agent the chat names by its provider id reads as the provider's name.
     #[test]
     fn contacts_hang_each_agent_under_its_owner_by_its_own_name() {
@@ -3227,7 +3227,7 @@ mod tests {
             });
         }
 
-        /// Rewritten (Max, Nov 27 walk): the room draws the kit's one chat box, whose send greys while empty (the kit's
+        /// Rewritten: the room draws the kit's one chat box, whose send greys while empty (the kit's
         /// own tests hold that look); here the room's empty send sends nothing and its words stay in the box.
         #[gpui::test]
         fn an_empty_send_sends_nothing(cx: &mut TestAppContext) {
@@ -3372,8 +3372,8 @@ mod tests {
             cx.run_until_parked();
             cx.update(|w, cx| w.draw(cx).clear(cx));
             let chip = cx.debug_bounds("peer-file-chip-0").expect("shared file chip");
-            // Contract change (Max, Nov 30 18:42, 1842-04, on the thin outlined pill: "I hate how this attached looks.
-            // That looks horrible"): a shared file is the kit's one attachment card, every chat's file height.
+            // Contract change (the thin outlined pill looked wrong for an attachment):
+            // a shared file is the kit's one attachment card, every chat's file height.
             let want = nova_kit::controls::attachment::ATTACH_H;
             assert!((f32::from(chip.size.height) - want).abs() <= 0.5, "uses the attachment card's height {want}: {chip:?}");
         }
@@ -3516,13 +3516,13 @@ mod tests {
                 members: vec![
                     person("ana", "Ana", "aa00aa00ff", "owner", false),
                     person("bo", "Bo", "bb00bb00ff", "member", false),
-                    person("max", "Max", "dd00dd00ff", "member", true),
+                    person("max", "Kai", "dd00dd00ff", "member", true),
                     agent("codex", "codex", "bo", true),
                     agent("claude", "claude", "ana", false),
                 ],
                 entries: vec![],
                 runs: vec![
-                    // Max (this machine) called Bo's codex: caller != owner.
+                    // Kai (this machine) called Bo's codex: caller != owner.
                     ("dd00dd00-7-codex".into(), RunShow { agent: "codex".into(), model: "GPT-6 Luna".into(), terminal: false, ..Default::default() }),
                     // Ana called her own claude: caller is the owner, and she hosts — no chip, no line.
                     ("aa00aa00-2-claude".into(), RunShow { agent: "claude".into(), terminal: false, ..Default::default() }),
@@ -3533,7 +3533,7 @@ mod tests {
             let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
             cx.run_until_parked();
             let mut b = |sel: &'static str| cx.debug_bounds(sel).is_some();
-            assert!(b("peer-run-called-0"), "Max called Bo's codex: the card says who called");
+            assert!(b("peer-run-called-0"), "Kai called Bo's codex: the card says who called");
             assert!(b("peer-run-owner-0"), "Bo's codex carries the owner chip");
             assert!(b("peer-run-model-0"), "the model the run reported is on the card");
             assert!(!b("peer-run-called-1"), "Ana called her own bot: no called-by line");
@@ -3650,7 +3650,7 @@ mod tests {
             let gap = |a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| f32::from(b.top()) - f32::from(a.bottom());
             assert!((gap(p0, p1) - 2.).abs() <= 0.5, "one run, 2 apart (BRAND People chat run): {}", gap(p0, p1));
             assert!((gap(j2, j3) - 2.).abs() <= 0.5, "the person's run, 2 apart: {}", gap(j2, j3));
-            // Contract change (walk-r2 lane R): the kit's turn gap, Reason's 16 (was 24).
+            // Contract change: the kit's turn gap, Reason's 16 (was 24).
             let turn = crate::chat::items::TURN_GAP;
             assert!((gap(p1, j2) - turn).abs() <= 0.5, "{turn} between turns: {}", gap(p1, j2));
             assert!(cx.debug_bounds("peer-run-face-0").is_none() && cx.debug_bounds("peer-run-face-1").is_some(), "one face, beside the run's last bubble");
@@ -3769,7 +3769,7 @@ mod tests {
         #[test]
         fn a_bubble_inside_a_run_joins_on_the_senders_side() {
             use gpui::Styled;
-            // Contract change (walk-r2 lane R): the kit's bubble tokens (Reason's 18), not BRAND's old 20.
+            // Contract change: the kit's bubble tokens (Reason's 18), not BRAND's old 20.
             let (r20, r6) = (gpui::AbsoluteLength::from(u(nova_kit::units::radius::BUBBLE)), gpui::AbsoluteLength::from(u(nova_kit::units::radius::BUBBLE_TAIL)));
             let corners = |mine, head| {
                 let mut d = super::bubble(mine, head);
@@ -3794,7 +3794,7 @@ mod tests {
             assert!(f32::from(card.bottom()) <= f32::from(composer.top()) + 1., "the card sits above the composer: {card:?} {composer:?}");
             assert!((f32::from(card.right()) - f32::from(composer.right())).abs() <= 1., "the card's right edge matches the composer: {card:?} {composer:?}");
             let send = cx.debug_bounds("peer-chat-send").expect("send");
-            // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"; walk r5 had rested it as the two layers): the kit's one row at rest.
+            // Contract change (two layers at rest read too thick beside Reason Machines' and Grokbot's thinner boxes): the kit's one row at rest.
             assert!((f32::from(composer.size.height) - nova_kit::controls::composer::PILL_H).abs() <= 1., "the composer is the kit's one row: {composer:?}");
             // Contract change (owner, Nov 27 23:32, Reason's send bar): the kit's send circle is 28.
             let d = nova_kit::controls::composer::SEND_D;
@@ -3811,7 +3811,7 @@ mod tests {
             });
         }
 
-        /// Rewritten (Max, Nov 27 walk: one box on every chat surface): the room's box is the kit's chat box itself, no
+        /// Rewritten (one box on every chat surface): the room's box is the kit's chat box itself, no
         /// longer a hand-built copy of its look (was: one `ButtonKind::Send` circle built here, a bare 28 px "+").
         /// 459's card layout fixes stay: the box stands one foot over the floor and the link line clears the roster.
         #[gpui::test]
@@ -3835,7 +3835,7 @@ mod tests {
             let add = cx.debug_bounds("peer-chat-add").expect("the kit's +");
             assert!((f32::from(add.size.height) - d).abs() <= 0.5, "the + is the kit's round button, send's size: {add:?}");
             let composer = cx.debug_bounds("peer-chat-box").expect("the kit's box");
-            // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"; walk r5 had rested it as the two layers): the kit's one row at rest.
+            // Contract change (two layers at rest read too thick beside Reason Machines' and Grokbot's thinner boxes): the kit's one row at rest.
             assert!((f32::from(composer.size.height) - nova_kit::controls::composer::PILL_H).abs() <= 1., "the kit's one row: {composer:?}");
             let window_h = cx.update(|window, _| f32::from(window.viewport_size().height));
             let foot = window_h - f32::from(composer.bottom());
@@ -3844,7 +3844,7 @@ mod tests {
             assert!(cx.debug_bounds("peer-link").is_none() && cx.debug_bounds("peer-member-2").is_none(), "no link line or roster over the lines");
         }
 
-        /// Owner (Nov 17 walk): an agent's line starts where a person's does (its mark sits in the
+        /// An agent's line starts where a person's does (its mark sits in the
         /// 24 px gutter a person's disc fills), and the name and body no longer touch.
         #[gpui::test]
         fn an_agents_line_shares_the_person_gutter_and_rows_breathe(cx: &mut TestAppContext) {
@@ -3858,11 +3858,11 @@ mod tests {
                 assert!((f32::from(f.size.width) - 24.).abs() <= 0.5, "the agent's mark fills the person gutter: {f:?}");
             }
             const SRC: &str = include_str!("peer.rs");
-            let breathe = [".flex_col()\n", "                        // Owner (Nov 17 walk): the rows were cramped"].concat();
+            let breathe = [".flex_col()\n", "                        // The rows were cramped"].concat();
             assert!(SRC.matches(&breathe).count() >= 2, "the message and thread rows space their lines");
         }
 
-        /// Rewritten (Max, Nov 27 walk): the room's box is the kit's chat box itself, so its fill and hairline are the
+        /// Rewritten: the room's box is the kit's chat box itself, so its fill and hairline are the
         /// kit's own (its tests hold them); was a check that a hand-built bar copied them. The room's wrapper holds the
         /// box and nothing else.
         #[gpui::test]
@@ -3934,7 +3934,7 @@ mod tests {
                 title: "This computer",
                 role: "member",
                 link: "online",
-                members: vec![person("me", "Max", "aa00aa00aa00aa00", true), person("mac", "This computer", "bb00bb00bb00bb00", false)],
+                members: vec![person("me", "Kai", "aa00aa00aa00aa00", true), person("mac", "This computer", "bb00bb00bb00bb00", false)],
                 entries: vec![Entry::Message { host_seq: 1, from: "mac".into(), text: "Start a coding thread on the Windows computer.".into(), msg: "text".into(), at: 0 }],
                 ..Default::default()
             };
@@ -3959,7 +3959,7 @@ mod tests {
             assert_eq!(member_name(&person("bo", "Bo", "cc00", false)), "Bo");
         }
 
-        /// The People button sits in the header's right slot (review 8: a "Chat | Contacts" switch read as an address
+        /// The People button sits in the header's right slot (a "Chat | Contacts" switch read as an address
         /// book). Contract change: it replaces the switch, so `peer-view` no longer draws. Pressing it lists every member
         /// the roster shows (derive the set; a planted member missing fails, a stranger is not listed); pressing it
         /// again goes back to the chat.
@@ -4160,7 +4160,7 @@ mod tests {
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
-            // Max asks Bo's claude; Bo's machine takes the run up and the test plays the run's events back.
+            // The app's person asks Bo's claude; Bo's machine takes the run up and the test plays the run's events back.
             peers::send(&pa, "c2", "@claude look at the parser", vec!["claude".into()]).unwrap();
             let mut run = String::new();
             wait_rm("the prompt is a run on Bo's machine", &pa, &mut rm, |_, rm| {
@@ -4231,7 +4231,7 @@ mod tests {
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
-            // Bo writes aside to Max: it lands as a side-thread entry, and its click aims the composer at Bo.
+            // Bo writes aside to the app's person: it lands as a side-thread entry, and its click aims the composer at Bo.
             rm.send("c2", "between us", &[], Some(&json!({ "type": "thread", "with": ["max"] })), now_ms()).unwrap();
             wait_wire(cx, &pa, &mut rm, &view, |v| {
                 v.entries.iter().any(|e| matches!(e, Entry::Thread { from, with, text, .. } if from == "bo" && text == "between us" && with.iter().any(|w| w == "max")))
@@ -4578,7 +4578,7 @@ mod tests {
             });
 
             let (view, cx) = cx.add_window_view(|_, cx| PeerView::new("c2", cx));
-            // Max asks twice through the composer; both prompts wait on Bo's machine and both lines mark it.
+            // The app's person asks twice through the composer; both prompts wait on Bo's machine and both lines mark it.
             view.update(cx, |v, cx| v.field.update(cx, |f, cx| f.set_text("@claude summarize the docs", cx)));
             cx.update(|w, cx| view.update(cx, |v, cx| v.send(w, cx)));
             view.update(cx, |v, cx| v.field.update(cx, |f, cx| f.set_text("@claude draw the plan", cx)));
@@ -4651,7 +4651,7 @@ mod tests {
             });
             // The pick sends the frame; Bo's log and the app's entries both carry it as a reaction item.
             view.update(cx, |v, cx| v.react(ix, "\u{1F44D}", cx));
-            wait_rm("Bo's machine logs Max's reaction", &pa, &mut rm, move |_, rm| {
+            wait_rm("Bo's machine logs the app's reaction", &pa, &mut rm, move |_, rm| {
                 rm.messages("c2", 50).is_ok_and(|ms| {
                     ms.iter().any(|v| {
                         v["kind"] == "reaction" && v["from"] == "max" && v["target"] == json!(target) && v["emoji"] == "\u{1F44D}" && v["on"] == json!(true)

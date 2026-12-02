@@ -216,7 +216,7 @@ pub struct Live {
     child_runs: Mutex<HashMap<i64, String>>,
     /// Stop handles of delegated threads, so stopping a lead thread stops what it started.
     pub children: sequence_core::runs::ChildStops,
-    /// How many sub-threads each turn started, against its cap (walk r4, 32).
+    /// How many sub-threads each turn started, against its cap.
     pub turn_spawns: sequence_core::team::TurnSpawns,
     /// Account ids whose usage window crossed 100 % (`usage://threshold`); running turns that have
     /// failover enabled listen here.
@@ -3484,7 +3484,7 @@ impl Live {
             self.hub.run_on_its_own(run_id),
             Some((&socket, run_id)),
         );
-        // Its steps show in this thread already: the tools add no second row for the same call (walk r4, 29).
+        // Its steps show in this thread already: the tools add no second row for the same call.
         if target == thread_id {
             tools.env.push((
                 sequence_core::threadtools::ENV_STEPS_HERE.into(),
@@ -4028,7 +4028,7 @@ impl fo::Host for LiveHost {
         })
     }
 
-    /// The app never holds a lead's turn for the tasks it delegated (walk r4, Nov 29: a steer waited out a sibling
+    /// The app never holds a lead's turn for the tasks it delegated (a steer waited out a sibling
     /// thread, and the Pilot read as one open turn). Its reply ends and the lead is idle; the tasks still running are
     /// watched, and once they have all settled their results are the lead's next turn, from [`LEAD_WAKE_WHO`]: at once
     /// when it is idle, else behind what the person queued, in the mode this turn ran in. Always `None`, so the driver
@@ -6648,7 +6648,7 @@ impl Harness for AppHarness {
                 let id = input["connector"].as_str().unwrap_or_default();
                 let t = input["tool"].as_str().unwrap_or_default();
                 let row = self.0.store.lock().unwrap().connector(id).ok().flatten();
-                // Review of PR 1256: the stdio wrapper checks the grant it was launched with, so a scope turned off
+                // The stdio wrapper checks the grant it was launched with, so a scope turned off
                 // mid-run is refused here from the stored row's grant, with the card the wrapper would post. No row
                 // (deleted mid-run, or unreadable) is no grant: refused.
                 match row {
@@ -8212,7 +8212,7 @@ pub fn delegation_title(prompt: &str) -> String {
     sequence_core::team::title_of(prompt)
 }
 
-/// A Pilot's side thread is named by that Pilot's task (Max, Nov 30 19:28): when an open thread already has its
+/// A Pilot's side thread is named by that Pilot's task: when an open thread already has its
 /// `title` (two Pilots asked for "Open items"), the Pilot's name leads it, so the two read apart in Threads.
 pub fn distinct_title(s: &Store, title: String, pilot: Option<&str>) -> String {
     let Some(pilot) = pilot.map(str::trim).filter(|p| !p.is_empty()) else {
@@ -8232,7 +8232,7 @@ pub fn distinct_title(s: &Store, title: String, pilot: Option<&str>) -> String {
 mod distinct_title_tests {
     use super::*;
 
-    /// Max, Nov 30 19:28: two Pilots asked for "Open items" open two side threads that read apart; the first keeps the
+    /// Two Pilots asked for "Open items" open two side threads that read apart; the first keeps the
     /// task's own words, a settled (archived) one frees the name, and a side thread no Pilot opened keeps its title.
     #[test]
     fn two_pilots_asked_for_the_same_thing_get_distinct_side_threads() {
@@ -8524,7 +8524,7 @@ async fn audit_read(
     .await;
 }
 
-/// How far `run_id` may read the person's chats (owner decision on ticket 80, Max): the person's own seat reads them all; a
+/// How far `run_id` may read the person's chats (owner decision on ticket 80): the person's own seat reads them all; a
 /// bot's approved chat (a declining run, which the person set up) reads only inside its scope, every read logged; a run with
 /// no one present (a routine, a walk-away brief, any other held run), a peer's run and a teammate's direct message read none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8552,7 +8552,7 @@ pub fn reads_chats(hub: &ApprovalHub, run_id: &str, dm: bool) -> bool {
     chat_access(hub, run_id, dm) != ChatAccess::Blocked
 }
 
-/// Whether `run_id` may read the person's memory (security review of ticket 134, item 2; Max's ticket 80 decision,
+/// Whether `run_id` may read the person's memory (security review of ticket 134, item 2; the ticket 80 decision,
 /// "unattended runs are blocked"): the run classes that read chats, a teammate's direct message included (it is the
 /// person's own). The person's own seat and a bot's run read, every read logged; a routine, a walk-away brief or any
 /// other held run, a peer's run and a run with no permission policy read none.
@@ -8560,7 +8560,7 @@ pub fn reads_memory(hub: &ApprovalHub, run_id: &str) -> bool {
     chat_access(hub, run_id, false) != ChatAccess::Blocked
 }
 
-/// Friend memory (Max, Nov 19 2026): a friend never reads the person's memory, but the person's own Pilot answering a
+/// Friend memory: a friend never reads the person's memory, but the person's own Pilot answering a
 /// friend may look in the person's brain when it decides to. The read is a tool call the Pilot makes, logged and shown
 /// in the run, and the friend gets only what the Pilot answers. Nothing is put in the friend's turn unasked
 /// ([`reads_memory`] stays closed to a peer), a bot or a friend's run with no Pilot of the person's reads none, a paired
@@ -8708,7 +8708,7 @@ mod tests {
         accounts.set_signed_in(&account.id).unwrap();
     }
 
-    /// Nov 27 walk: a lead may name a model only on a provider that is connected now. An unconnected or unknown one is
+    /// A lead may name a model only on a provider that is connected now. An unconnected or unknown one is
     /// refused before a thread exists, with the connected choices named.
     #[tokio::test]
     async fn delegate_refuses_an_unconnected_provider_and_lists_the_connected_ones() {
@@ -8989,7 +8989,7 @@ mod tests {
         assert!(e.contains("no permission policy"), "{e}");
     }
 
-    /// Walk r4, 29: a run's harness thread tools act in the run's own thread, whose steps already show each call, so
+    /// A run's harness thread tools act in the run's own thread, whose steps already show each call, so
     /// the scope says so and the tools leave no second row; a group member's run acts in its channel, where its steps
     /// do not show, so the row stays there.
     #[tokio::test]
@@ -9544,7 +9544,7 @@ mod tests {
         assert!(own_seat(&hub, "mine-child", false));
     }
 
-    /// Ticket 80, Max's decision, per run class: the person's own seat reads every chat; a bot they set up reads by default
+    /// Ticket 80's decision, per run class: the person's own seat reads every chat; a bot they set up reads by default
     /// but scoped; a routine, a walk-away brief and any other held run (no one present) read none, and asking for a scope
     /// does not change that; a peer's run (and its children) and a teammate's direct message read none either.
     #[test]
@@ -9769,7 +9769,7 @@ mod tests {
         assert_eq!(setup_mode(Mode::Auto, None), Mode::Auto);
     }
 
-    /// Home's "Pilots decide" (Max: "I'd love for to actually make sure it's put into work"): on, an Ask first Pilot's
+    /// Home's "Pilots decide" (so a Pilot's work actually gets done): on, an Ask first Pilot's
     /// run approves on its own; off, its own permission asks again.
     #[test]
     fn pilots_decide_puts_an_ask_first_pilots_run_on_its_own_until_it_is_off() {
@@ -10678,7 +10678,7 @@ mod tests {
         spec
     }
 
-    /// Polish 1.2, changed contract (Nov 25 walk): the tools note no longer rides in a Codex or ACP agent's first prompt; it
+    /// Polish 1.2, changed contract: the tools note no longer rides in a Codex or ACP agent's first prompt; it
     /// reaches every agent once per session in the agent's own channel, with the environment notice
     /// (`the_environment_notice_reaches_codex_and_acp...`). No turn prompt carries it; Claude reads it in the MCP instructions.
     #[tokio::test]
@@ -10751,7 +10751,7 @@ first ask"
         names
     }
 
-    /// Max, Nov 25 walk: a Pilot did not know where it was or how to show a page, so it wrote a file with a shell and said
+    /// A Pilot did not know where it was or how to show a page, so it wrote a file with a shell and said
     /// the chat has no control to open it. Every driver is now told once per session, in its own channel, who it is, where,
     /// and the harness tools by when to use them, built from the tools the run lists (Claude reads the same text in the
     /// `seq` server's instructions: `crates/seq-mcp/tests/harness.rs`).
@@ -10982,7 +10982,7 @@ first ask"
         }
     }
 
-    /// Walk r2, finding 2: a side thread on a signed-out Codex handed its lead the provider's raw error, and the lead
+    /// A side thread on a signed-out Codex handed its lead the provider's raw error, and the lead
     /// printed it in the chat (a URL, a header name, a ray id, a request id). The lead is told what a person is told.
     #[test]
     fn a_signed_out_child_tells_its_lead_in_plain_words() {
@@ -11624,7 +11624,7 @@ first ask"
         );
     }
 
-    /// W2 (Nov 27 walk, 10): `artifact {id: <absolute path>}` shows a page the run wrote on disk in Nova's own Preview: stored under its
+    /// W2: `artifact {id: <absolute path>}` shows a page the run wrote on disk in Nova's own Preview: stored under its
     /// path (the same key the run's own write of it has), its chip in the chat, the pane told to open on it. A path that
     /// is not an html file is refused with what to fix.
     #[tokio::test]
@@ -14046,7 +14046,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A run's ask for a tool it is not listed (`request_tool_in`). Contract change (Max: "No 'Ask each time'"; approvals
+    /// A run's ask for a tool it is not listed (`request_tool_in`). Contract change (no "Ask each time"; approvals
     /// follow each run's access mode): a browser is always chosen and listed while its switch is on, so no "Always allow"
     /// on a card becomes a browser choice any more. A yes turns the tool on for that run only, a no is an error, and nothing is kept, for the
     /// browser (asked for only when the person switched it off) and computer use alike.
@@ -17781,7 +17781,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// PR 1247's review tests (approval lens), from ~/dev/lanes/review-tests/rev1247/live_ship.rs; the question is found
+    /// The approval-lens review tests for #1247; the question is found
     /// by [`Live::ship_run_id`] instead of the literal `ship:<tid>`.
     #[cfg(unix)]
     mod rev1247 {
@@ -18469,7 +18469,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Security review of ticket 134 (item 2) and Max's ticket 80 decision ("unattended runs are blocked"): a memory read
+    /// Security review of ticket 134 (item 2) and the ticket 80 decision ("unattended runs are blocked"): a memory read
     /// follows the chat-read run classes. The person's own seat and a bot's run read (logged); a routine, a walk-away
     /// brief, a peer's run and a run with no permission policy are refused, by every read path, and get nothing.
     /// Before: they read the chat's, project's and global notes, only logged.
@@ -18528,7 +18528,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Friend memory (Max, Nov 19 2026): the person's own Pilot answering a friend may search the person's brain when
+    /// Friend memory: the person's own Pilot answering a friend may search the person's brain when
     /// it calls the tool, and finds what the person wrote; the same friend's run with no Pilot, with a Pilot this person
     /// never saved, as a bot, from the person's paired computer, or the Pilot's own routine (no friend asked) finds nothing. Nothing reaches the friend's turn
     /// unasked: `reads_memory` stays closed to every peer run, the Pilot's included.
@@ -19661,7 +19661,7 @@ for line in sys.stdin:
                     Some(&project.to_string_lossy()),
                 )
                 .unwrap();
-            s.add_thread_person(t, "me", "Max").unwrap();
+            s.add_thread_person(t, "me", "Ana").unwrap();
             s.add_thread_teammate(t, "ada", "me").unwrap();
             t
         };
@@ -20103,7 +20103,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // #1042 (review of PR 1200): a Pilot's run is stamped with its Pilot, so its spend counts toward its limit.
+    // #1042: a Pilot's run is stamped with its Pilot, so its spend counts toward its limit.
     fn review1200_run(
         store: &Arc<Mutex<Store>>,
         thread: i64,
@@ -20385,7 +20385,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #1042 (review of PR 1211): the lead messaging an earlier side thread of a Pilot at or over its spend limit gets
+    /// #1042: the lead messaging an earlier side thread of a Pilot at or over its spend limit gets
     /// the limit line on its tool call; the thread takes no prompt and no turn starts.
     #[tokio::test]
     async fn thread_message_to_an_over_cap_pilots_side_thread_is_refused() {
@@ -20596,7 +20596,7 @@ for line in sys.stdin:
         ] {
             let mut c: cx::Connector = serde_json::from_value(row).unwrap();
             // Both grant Write and not Send: the stdio call asked about below is `write` (the app's door refuses a call
-            // out of the stored grant before the hub, review of PR 1256), and `send_email` is out of both grants.
+            // out of the stored grant before the hub), and `send_email` is out of both grants.
             c.grants = cx::read_only();
             c.grants.insert(cx::Scope::Write);
             live.store.lock().unwrap().put_connector(&c).unwrap();
@@ -20773,7 +20773,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #1051, review of PR 1256 (the reviewer's latent test, at the real door): the stdio wrapper checks the grant it was
+    /// #1051 (the reviewer's latent test, at the real door): the stdio wrapper checks the grant it was
     /// launched with, so `AppHarness::approve` re-reads the stored row's grant at every call. Send turned off mid-run on a
     /// row that never asks for sends: the next send is refused at the door with one Denied card and no question, never
     /// run unasked; a row deleted mid-run has no grant and is refused too. Red before: the door stamped `send` and

@@ -1176,7 +1176,7 @@ mod tests {
         assert_eq!((inv.chat_id.as_str(), inv.title.as_str()), ("c1", "Editor"));
         peers::answer_invitation(p, "c1", true).expect("accept");
         until(&mut other.m, "we are in the roster", |_| {
-            peers::members(p, "c1").iter().any(|(_, n)| n == "Max")
+            peers::members(p, "c1").iter().any(|(_, n)| n == "Ana")
         });
         peers::send(p, "c1", text, vec![]).expect("send");
         until(&mut other.m, "the message is on both machines", |m| {
@@ -1449,7 +1449,7 @@ mod tests {
         let _ = m.pump(now_ms());
         let asks = m.pending_joins();
         assert_eq!(asks.len(), 1, "the yes asks: {asks:?}");
-        assert_eq!((asks[0]["kind"].as_str(), asks[0]["name"].as_str()), (Some("friend"), Some("Max")), "a friend ask, the card's code");
+        assert_eq!((asks[0]["kind"].as_str(), asks[0]["name"].as_str()), (Some("friend"), Some("Ana")), "a friend ask, the card's code");
         assert!(peers::people(&p).friends.is_empty(), "not a friend before Bo's yes");
         peers::use_github(None);
     }
@@ -1495,7 +1495,7 @@ mod tests {
         let _ = m.pump(now_ms());
         let asks = m.pending_joins();
         assert_eq!(asks.len(), 1, "the yes joins: {asks:?}");
-        assert_eq!((asks[0]["kind"].as_str(), asks[0]["name"].as_str()), (Some("friend"), Some("Max")), "the friend code the sheet showed");
+        assert_eq!((asks[0]["kind"].as_str(), asks[0]["name"].as_str()), (Some("friend"), Some("Ana")), "the friend code the sheet showed");
     }
 
     #[gpui::test]

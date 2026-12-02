@@ -777,7 +777,7 @@ for line in turns:
     # The word in the person's ask, not in a Pilot's own notice (its <sequence> block names the delegate tool).
     if "delegate" in _re.sub(r"<sequence>.*?</sequence>", "", task, flags=_re.S) and "two threads" not in task and "--mcp-config" in a and not os.environ.get("FAKE_REPLY_FILE"):
         out({"type": "assistant", "message": {"id": f"msg_{n}d", "content": [{"type": "text", "text": " Starting a Codex thread for CLI detection."}]}})
-        # "called tree drawing": the model-aware delegate Max asked for, on Claude Sonnet 5.5 with that title.
+        # "called tree drawing": the model-aware delegate the prompt asks for, on Claude Sonnet 5.5 with that title.
         if "called tree drawing" in task:
             res = mcp_delegate("claude", "Draw a tree as a small page.", {"title": "tree drawing", "model": "Sonnet 5.5", "effort": "high"})
         else:

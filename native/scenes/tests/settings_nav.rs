@@ -344,7 +344,7 @@ fn the_settings_nav_says_profile_and_never_account() {
     assert!(!labels.iter().any(|l| l.contains("Account")), "the nav lists no Account: {labels:?}");
 }
 
-/// Review of PR 1266: while the shortcut recorder listens, the app-wide keys are recorded, not run: Cmd+[ becomes the
+/// While the shortcut recorder listens, the app-wide keys are recorded, not run: Cmd+[ becomes the
 /// shortcut and the page stays.
 #[gpui::test]
 fn the_recorder_records_global_keys_instead_of_running_them(cx: &mut TestAppContext) {

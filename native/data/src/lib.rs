@@ -576,7 +576,7 @@ pub mod testing {
             starts.fetch_add(1, Ordering::SeqCst);
             let net = net.clone();
             let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-            start_with(dir, &*vault, f, "Max", None)
+            start_with(dir, &*vault, f, "Ana", None)
         })
     }
 

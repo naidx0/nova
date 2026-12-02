@@ -99,7 +99,7 @@ pub fn path_at(name: &str, size: f32) -> Option<&'static str> {
     Some(base)
 }
 
-/// The `.12` cut [`crate::assets::Assets`] makes for a line master with no hand cut (walk r2 F9), named once per master.
+/// The `.12` cut [`crate::assets::Assets`] makes for a line master with no hand cut, named once per master.
 fn made_twelve(base: &'static str) -> Option<&'static str> {
     static MADE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, Option<&'static str>>>> = std::sync::OnceLock::new();
     let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
@@ -125,7 +125,7 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     }
 }
 
-/// Review 12 (BRAND 16): the chat box's own glyphs, the only icons drawn at stroke 1.5 (every other stays at 1.25).
+/// BRAND 16: the chat box's own glyphs, the only icons drawn at stroke 1.5 (every other stays at 1.25).
 pub const BOX_ICONS: [&str; 4] = ["plus", "mic", "arrow-up", "stop"];
 /// The chat box's icon size.
 pub const BOX_ICON: f32 = 18.0;
@@ -515,8 +515,8 @@ pub fn live_mark(m: Mark, state: MarkState, size: f32, surface: Hsla, _window: &
     }
 }
 
-/// A Pilot's face in a list row at Default text (walk 23:21: "Make the Pilot face fill the two-line row (about 32 px at
-/// Default text, scaling with text size), same size in every list that shows a Pilot").
+/// A Pilot's face in a list row at Default text: it fills the two-line row (about 32 px at Default text, scaling
+/// with text size), the same size in every list that shows a Pilot.
 pub const LIST_FACE: f32 = 32.0;
 
 /// The face a Pilot wears in a list row `row_h` tall: [`LIST_FACE`] scaled with the text, held inside its row with
@@ -540,14 +540,14 @@ pub fn live_face(m: Mark, state: MarkState, face: f32, surface: Hsla, _window: &
 }
 
 /// The face's size inside a `size` box: the initials disc's share ([`TILE_SHARE`]), so a face in a row, a header or
-/// Details sits at one size (walk-r2 lane L, owner's third walk, Nov 28: "their icons look way more consistent than
-/// ours"). Walk r4 lane S (14): the disc round it went; the mark keeps this size, so it clears the name beside it.
+/// Details sits at one size, so the icons read as one consistent set. The disc round it went; the mark keeps this
+/// size, so it clears the name beside it.
 pub fn pilot_face_in(size: f32) -> f32 {
     (size * TILE_SHARE).round().max(14.0)
 }
 
 /// A Pilot's face in its `size` box: the engine-drawn mark alone, in the Pilot's own colour (Reason's marks are one
-/// shape in each bot's colour, on no disc; walk r4 lane S, 14).
+/// shape in each bot's colour, on no disc).
 pub fn face_tile(face: AnyElement, size: f32, _ink: Hsla, _surface: Hsla, _t: &Theme) -> Div {
     div().debug_selector(|| "pilot-tile".into()).flex_none().relative().size(u(size)).flex().items_center().justify_center().child(face)
 }
@@ -735,7 +735,7 @@ mod tests {
         }
         assert_eq!(path_at("x", 12.), Some("icons/x.12.svg"), "sharp 12 px master");
         assert_eq!(path_at("x", 16.), Some("icons/x.svg"));
-        // Contract change (walk r2 F9): with no hand cut, 12 px is the master's made `.12` cut (its 1 px line), not the
+        // Contract change: with no hand cut, 12 px is the master's made `.12` cut (its 1 px line), not the
         // master as drawn.
         assert_eq!(path_at("search", 12.), Some("icons/search.12.svg"), "no hand cut: the master's made 12");
         assert_eq!(path_at("search", 16.), Some("icons/search.svg"));
@@ -963,7 +963,7 @@ mod tests {
             assert!(head.contains("stroke-linecap=\"round\"") && head.contains("stroke-linejoin=\"round\""), "{p}: round caps and joins");
             // Owner, Nov 16 (Reason's finer lines): the family draws the hairline weight Mission Control set (1.25);
             // the sidebar/header masters sit on one 20 grid, the rest keep their 16 masters; the 12 px cuts keep 1.
-            // Review 12: the chat box's four `.box` cuts draw at 1.5, and no other icon has one.
+            // The chat box's four `.box` cuts draw at 1.5, and no other icon has one.
             if p.ends_with(".box.svg") {
                 let base = p.trim_start_matches("icons/").trim_end_matches(".box.svg");
                 assert!(BOX_ICONS.contains(&base), "{p}: only the chat box's glyphs take the 1.5 cut");
@@ -1004,7 +1004,7 @@ mod tests {
         assert!(files > 50, "scanned only {files} files");
     }
 
-    /// Walk r2 F9 (owner, Nov 27: 16 px and 12 px icons draw with visibly different weights). A 20 grid master at
+    /// 16 px and 12 px icons drew with visibly different weights. A 20 grid master at
     /// 1.25 renders a 1 px line at 16 px, and so does a hand `.12` cut; a master drawn at 12 with no cut rendered
     /// 0.75. Every icon the code draws at 12 (read from the sources, not listed here) renders the 16's 1 px line.
     #[test]

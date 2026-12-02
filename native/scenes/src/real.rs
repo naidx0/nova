@@ -246,8 +246,8 @@ pub fn room_kind(t: &Thread) -> Kind {
     if t.kind == "project" {
         return Kind::Channel;
     }
-    // A thread in a project folder is a coding thread (Nov 27 walk); one filed as a chat before the namer kept the code
-    // topic (17:39 walk, 01: "Project folder check" under Chat) reads as one too.
+    // A thread in a project folder is a coding thread; one filed as a chat before the namer kept the code topic
+    // ("Project folder check" under Chat) reads as one too.
     let codes = t.project.as_deref().is_some_and(|p| !p.is_empty()) || t.worktree.is_some();
     if codes { Kind::Code } else { Kind::Chat }
 }
@@ -307,7 +307,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         let ui = api.ui_store();
         let s = ui.lock().ok();
         // A Pilot's sub-threads list as rows too (below), so they need their line: else an answered one read "No messages
-        // yet" (Max's 1626-04).
+        // yet".
         let side = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && t.worktree.is_none()).cloned();
         listed_of(all.clone()).into_iter().chain(side).filter(|t| shown(t) && (room_kind(t) == Kind::Chat || t.worktree.is_none()) && !busy(t)).filter_map(|t| {
             let t = &t;
@@ -395,7 +395,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         }
         at.parent_id.and_then(|p| pilot_dms.get(&p)).or_else(|| tops_by_id.get(&at.id).copied())
     };
-    // Walk r4 (17, 24): every sub-thread a Pilot starts lists in Threads, live; a channel's side thread lists only with
+    // Every sub-thread a Pilot starts lists in Threads, live; a channel's side thread lists only with
     // its own worktree (a reply or an aside there stays in the channel).
     for t in all.iter().filter(|t| t.parent_id.is_some() && !t.archived) {
         let Some(top) = top_of(t) else { continue };
@@ -404,7 +404,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             threads.push((t.updated_at, row_of(t, kind, Some(top))));
         }
     }
-    // Walk r4 round 2 (230s): the Pilot DMs with a sub-thread at work, at any depth; that Pilot reads as working.
+    // The Pilot DMs with a sub-thread at work, at any depth; that Pilot reads as working.
     let busy_dms: std::collections::HashSet<i64> = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && busy(t)).filter_map(|t| top_of(t)).map(|top| top.id).filter(|id| pilot_dms.contains_key(id)).collect();
     // Owner ("the way it's sorted in threads is really uneven"): newest activity first, and a
     // run at work is activity now, so it never sits low however long ago it started.
@@ -478,7 +478,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         .get()
         .and_then(|l| l.peers.get().cloned().map(|p| (nova_data::peers::chats_with_unread(api, &l.data, &p), p)))
         .map(|(chats, p)| {
-            // Walk Dec 1 (02, 07, 08.png): the chat that is only you and a friend lives with that friend, on their
+            // The chat that is only you and a friend lives with that friend, on their
             // People row (its unread count too), never again as a thread named after them.
             chats
                 .into_iter()
@@ -598,7 +598,7 @@ pub fn note_opened(model: &mut SidebarModel, route: &Route) {
 }
 
 /// The first line of a message with words on it, as a row's status.
-/// A chat row's second line (Max, 17:39 walk, 01 and Grok's 12: "Chat" under the name said nothing): what it is doing
+/// A chat row's second line ("Chat" under the name said nothing): what it is doing
 /// while it works, else the first line of its newest answer, without Markdown's marks.
 /// `reply`: its newest answer (`Store::last_reply`). Nothing said and nothing wrong: no line.
 /// Whether peer chat `chat` gets a Threads row of its own: not a thread's own chat (`n<id>` of a thread in `local`),
@@ -719,7 +719,7 @@ pub fn moves_sidebar(topic: &str) -> bool {
             | "thread://renamed"
             // A side thread's state or last step moved while a lead's run waits on it.
             | "thread://child"
-            // A sub-thread ended: its row stops saying it works (walk r4, 29).
+            // A sub-thread ended: its row stops saying it works.
             | "thread://report"
             | "thread://archived"
             | "thread://done"
@@ -831,7 +831,7 @@ mod tests {
         assert!(moves_sidebar("thread://child"), "a sub-agent's step repaints its row");
     }
 
-    /// Walk Nov 27 1255 (S1, 01.png): Recent showed approval records (`edit`, `claude | allow_always | 2h`). A store
+    /// Recent showed approval records (`edit`, `claude | allow_always | 2h`). A store
     /// full of answered asks gives Recent nothing: it is the places the person opened, by their row keys.
     #[test]
     fn recent_is_the_places_opened_never_the_asks_answered() {
@@ -925,8 +925,8 @@ mod tests {
         assert_eq!(row.line.as_deref(), Some("Inspect the workspace first."));
     }
 
-    /// Max, Nov 19 ("it doesn't show anywhere a hierarchy from channel to thread ... those threads are shown in a
-    /// separate view"), BRAND 10: a lead that starts side threads is a channel and says its project; the coding thread
+    /// Channel to thread showed no hierarchy (the threads sat in a
+    /// separate view), BRAND 10: a lead that starts side threads is a channel and says its project; the coding thread
     /// it started is a row of Threads with its branch, the channel it came from and that channel's project, and it
     /// opens as that channel's thread. A side thread with no worktree of its own (a reply, an aside) lists nowhere.
     #[test]
@@ -961,7 +961,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Walk r4 (17, 24, 18:54 01): the sub-threads a Pilot starts from its DM list under Threads, live, each opening as
+    /// The sub-threads a Pilot starts from its DM list under Threads, live, each opening as
     /// that DM's thread; one it archived does not. Before, only a child with its own worktree listed, so none did.
     #[test]
     fn a_pilots_sub_threads_list_in_threads_and_open_under_its_dm() {
@@ -984,7 +984,7 @@ mod tests {
         assert_eq!(threads[0].route(), Route::Thread(thread_key(dm).into(), thread_key(kid).into()), "it opens under the Pilot's DM");
     }
 
-    /// Max, 17:39 walk (01, and Grok's 12): a chat's row says its newest answer's first line, plain, never "Chat"; while
+    /// A chat's row says its newest answer's first line, plain, never "Chat"; while
     /// it works it says so. A thread filed as a chat in a project folder before the namer kept the code topic is a
     /// coding thread (the old "Project folder check").
     /// Lane SB2 (RT's real run): a Pilot that said "I will hand this to a coding thread" and handed the work on kept
@@ -1062,7 +1062,7 @@ mod tests {
         let m = sidebar(&api);
         let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
         assert_eq!(row(old).line.as_deref(), Some(format!("{folder}{}Tests pass, 3 files changed.", nova_kit::typeface::SEP).as_str()), "the folder, then the answer, one part: a comma is no part");
-        // Owner, walk Nov 29 16:22, shot 29 ("look at how it loads in. That is just so bugged"): an imported session is
+        // An imported session read as broken on load. It is
         // a chat, and its reply's commas cut the line into dotted shreds ("R... ...and..."). A chat's line is one part too.
         let imported = serde_json::json!({"type": "text", "delta": "Read the logs, the stack and the config, then fix it.\nMore."}).to_string();
         let came = api.create_thread("Imported session".into(), "claude".into(), None, None, None).unwrap();
@@ -1208,7 +1208,7 @@ mod tests {
                  DELETE FROM project_members WHERE project LIKE 'workspace:%'; DELETE FROM workspaces;
                  ALTER TABLE threads DROP COLUMN workspace; ALTER TABLE workspaces DROP COLUMN personal;
                  INSERT INTO workspaces(id,name,created_at) VALUES('personal','Personal',1);
-                 INSERT INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES('workspace:personal','devuser','Max','owner',NULL,1);
+                 INSERT INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES('workspace:personal','devuser','Ana','owner',NULL,1);
                  INSERT INTO workspace_projects(workspace,project,linked_at) VALUES('personal','{p1}',1);
                  PRAGMA user_version=40;"
             ))

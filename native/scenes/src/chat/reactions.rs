@@ -104,7 +104,7 @@ impl Reacts for ThreadView {
         self.model.items.get(ix).and_then(super::data::Quote::words).filter(|t| !t.trim().is_empty())
     }
     /// A reply thread is itself never threaded again (Slack: one level), and a personal DM has no side threads: it is
-    /// already one conversation with one Pilot or person (walk 1430, 04).
+    /// already one conversation with one Pilot or person.
     fn threads(&self) -> bool {
         self.model.kind != super::data::Kind::Dm
             && self.model
@@ -199,16 +199,15 @@ pub fn ink_offset(m: nova_kit::Mark, size: f32) -> (f32, f32) {
     (0., 0.)
 }
 
-/// A reaction's emoji and its count's words (walk r4, owner Nov 28, 46: the count was 12 / 400 in second ink beside a
-/// 13 emoji). No frame around them (walk r5, owner Nov 29, 01.png: "It should be just be the icon"): no inset, and the
-/// reactions stand apart by their gap.
+/// A reaction's emoji and its count's words (the count was 12 / 400 in second ink beside a 13 emoji). No
+/// frame around them, just the icon: no inset, and the reactions stand apart by their gap.
 pub const PILL_EMOJI: f32 = 15.;
 pub const PILL_COUNT: Role = Role::CONTROL;
 pub const PILL_PAD: f32 = 0.;
 pub const PILL_GAP: f32 = 4.;
 const ROW_GAP: f32 = 14.;
 
-/// A reaction's fill, edge and count ink at hover `h`: never a fill or a ring (owner, Nov 29, 01.png). Anyone's count
+/// A reaction's fill, edge and count ink at hover `h`: never a fill or a ring, just the icon. Anyone's count
 /// is quiet and comes up to the first ink on hover; the person's own count is the mention ink (BRAND 2), so it reads
 /// as theirs without a box.
 pub fn pill_tone(mine: bool, h: f32, t: &nova_kit::Theme) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
@@ -306,7 +305,7 @@ pub fn pills<V: Reacts>(
 }
 
 /// A message's hover action, this many px tall and wide: the kit's row action (UI-RULES 4), a quiet glyph with no box
-/// (Max's walk, Nov 27 17:39, 02, 03 and 18: "five square bordered buttons"; Reason and Grok draw bare icons).
+/// (five square bordered buttons read as heavy; Reason and Grok draw bare icons).
 pub const ACTION_H: f32 = 28.0;
 const ACTION_W: f32 = 28.0;
 /// The glyph inside it, the kit's step glyph (never a smaller one made on the spot).
@@ -791,8 +790,8 @@ mod tests {
         }
     }
 
-    /// Contract change (walk r5, owner Nov 29, 01.png: "what are these circles around like the reactions? It should be
-    /// just be the icon."; was walk r4's bordered pill, "reactions need to be more defined and direct"): a reaction is its
+    /// Contract change (circles around the reactions read as noise; it was a bordered pill, made to look more defined
+    /// and direct): a reaction is its
     /// emoji and count alone, no fill and no edge, at rest or hovered. The person's own still reads as theirs by its count
     /// in the mention ink (BRAND 2: links and mentions); anyone's count is quiet and deepens on hover. Done stays the ok
     /// tone, and a status disc's cut-out is the page it stands on.

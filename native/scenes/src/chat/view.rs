@@ -128,17 +128,17 @@ pub(crate) enum TurnRest {
 /// The first message's distance under the header's divider, and the composer's above the window's bottom (council
 /// 102w and 104r, Nov 6 2026).
 pub const FIRST_GAP: f32 = 48.0;
-/// The one inset every chat box keeps above the window's floor (Max, Nov 27 2026: nothing hangs under the box; it was
+/// The one inset every chat box keeps above the window's floor (nothing hangs under the box; it was
 /// 36, the strip's 6 / 24 / 6).
 pub const COMPOSER_FOOT: f32 = nova_kit::units::sp_8;
 /// The plain inset a focus card's answer bar keeps above its floor (the first run, New Pilot). Every chat surface
-/// keeps [`COMPOSER_FOOT`] since Max's Nov 26 review.
+/// keeps [`COMPOSER_FOOT`], so the inset is one line everywhere.
 pub const CHAT_FOOT: f32 = nova_kit::units::sp_8;
-/// The first run's talk sits this far in from its card's edges, rows and answer bar alike (Max, Nov 25 walk, 06.png:
-/// "move it in a little bit more"); a thread's own gutter is `sp_8`.
+/// The first run's talk sits this far in from its card's edges, rows and answer bar alike (it sat too near
+/// the edges at the thread's gutter); a thread's own gutter is `sp_8`.
 pub const SETUP_GUTTER: f32 = nova_kit::units::sp_12;
-/// Max, 17:39 walk (11: the words ran up to the divider): beside its open pane a thread stands the kit's 24 in from
-/// each side (16 elsewhere); the rows carry 16 of it themselves.
+/// Beside its open pane a thread stands the kit's 24 in from each side (16 elsewhere), so its words do not run up to
+/// the divider; the rows carry 16 of it themselves.
 pub const BESIDE_GUTTER: f32 = nova_kit::units::sp_12;
 /// The store a thread's draft is kept in: the person's data only (scenes and fixtures keep none), and never the demo.
 fn draft_api(key: &str, cx: &App) -> Option<std::sync::Arc<nova_data::Api>> {
@@ -163,7 +163,7 @@ pub struct Landing {
 
 impl gpui::Global for Landing {}
 
-/// The thread's own popovers open as an overlay (a sheet, search, a menu, a picker) opened (walk r6). They close
+/// The thread's own popovers open as an overlay (a sheet, search, a menu, a picker) opened. They close
 /// first, so nothing the thread draws stands over the overlay, and fade out from where they stood on the menus' close
 /// curve (`present::POP`), under the overlay, taking no pointer.
 #[derive(Clone, Copy, Debug)]
@@ -211,11 +211,11 @@ pub struct ThreadView {
     /// end above it.
     dock_over: std::rc::Rc<std::cell::Cell<(usize, f32)>>,
     /// The strips over the box as drawn (reply bar, notices, the decline hint): their text grows at Large, so the talk's
-    /// foot reads their drawn height, not their resting one (walk r4 C).
+    /// foot reads their drawn height, not their resting one.
     strips_drawn: std::rc::Rc<std::cell::Cell<f32>>,
     /// Frames a scene's scroll up the thread has waited for rows to scroll (102se).
     scroll_tries: u8,
-    /// The queue chip's popover is open (Max, Nov 22: the queue is one chip until pressed).
+    /// The queue chip's popover is open (the queue is one chip until pressed).
     pub queue_open: bool,
     /// J4: the sub-threads pane is open beside the channel.
     pub sessions_open: bool,
@@ -248,7 +248,7 @@ pub struct ThreadView {
     /// A coding thread (BRAND.md 10): its runs are one closed line until the person opens them (Steps in Appearance),
     /// and the composer names its model.
     pub coding: bool,
-    /// A stored thread that is not a channel (Max's review, Nov 23 2026; BRAND.md 16): one person and the agents they
+    /// A stored thread that is not a channel (BRAND.md 16): one person and the agents they
     /// call, drawn as T3 Code and Reason draw a thread. The person's words are a grey bubble on the right; the answer is
     /// its closed "Worked for" line and plain words, with no face or name per turn.
     pub turns: bool,
@@ -280,7 +280,7 @@ pub struct ThreadView {
     pub details_live: std::collections::HashMap<i64, (nova_shell::SessionStatus, Option<SharedString>)>,
     /// A run this view did not start (a sub-thread's agent) is streaming into it from the bus (`ThreadView::follow`).
     pub following: bool,
-    /// The reports back whose details the person opened, by item (walk r4, 18:54 03).
+    /// The reports back whose details the person opened, by item.
     pub reports_open: std::collections::HashSet<usize>,
     /// S1: the reply thread open beside the conversation: the message it answers and the thread's own view.
     pub reply_panel: Option<super::thread_panel::Panel>,
@@ -370,7 +370,7 @@ pub struct ThreadView {
     pub name_after: Option<(i64, String, String)>,
     /// What a new thread becomes on its first message, picked over the composer (BRAND 10).
     pub new_kind: super::add::NewKind,
-    /// New > Chat channel's name field (walk r5): a channel is named before it is made.
+    /// New > Chat channel's name field: a channel is named before it is made.
     pub new_channel: Option<Entity<nova_kit::controls::TextField>>,
     /// A new coding thread's folder: its name and its path.
     pub new_folder: Option<(String, String)>,
@@ -395,7 +395,7 @@ pub struct ThreadView {
     pub reacting: Option<usize>,
     /// The message the next send replies to, quoted above the composer (owner, 23:30Z: reply in the chat box).
     pub replying: Option<data::Quote>,
-    /// Review 8: the line the core sent when this thread's turn failed over to another agent, shown over the chat box
+    /// The line the core sent when this thread's turn failed over to another agent, shown over the chat box
     /// while that turn runs, until the person puts it away.
     pub failover_note: Option<SharedString>,
     /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
@@ -588,7 +588,7 @@ impl ThreadView {
             model: if model.kind.direct() {
                 "".into()
             } else if model.real.is_some() {
-                // Max, Nov 22 walk: a thread always shows its model; a chat's is its agent's (`thread_model`).
+                // A thread always shows its model; a chat's is its agent's (`thread_model`).
                 real_model.unwrap_or_else(|| model.model.clone())
             } else {
                 model.model.clone()
@@ -843,7 +843,7 @@ impl ThreadView {
                 .zip(nova_data::api(cx))
                 .and_then(|(id, api)| super::real::ui_read(&api, |s| s.thread(id).ok().flatten()))
                 .is_some_and(|t| crate::real::room_kind(&t) != nova_shell::Kind::Channel);
-        // Review 5: a thread with a folder is a coding thread from the start, as wide as one before any pane frames it
+        // A thread with a folder is a coding thread from the start, as wide as one before any pane frames it
         // (what `super::coding` sets when its pane does).
         let coding = turns && model.real.as_ref().and_then(|r| r.project.as_deref()).is_some_and(|p| !p.is_empty());
         // A stored thread shows how full its context was at its last run's usage, though that run streamed elsewhere.
@@ -1340,8 +1340,8 @@ impl ThreadView {
         self.turn.is_running() || self.thinking_ix().is_some()
     }
 
-    /// Whether the chat box asks for access now (owner, walk r4 09: "It should request access when you start [typing
-    /// in] the chat box"): words are in the box, no turn runs, and the thread's turns would stop to ask.
+    /// Whether the chat box asks for access now, as soon as the person starts typing in it: words are in the box, no
+    /// turn runs, and the thread's turns would stop to ask.
     fn access_question(&mut self, cx: &App) -> bool {
         if self.composer.read(cx).area.read(cx).is_empty() {
             self.access_ask = None;
@@ -2058,7 +2058,7 @@ impl ThreadView {
     }
 
     /// The thread stands the beside gutter in from a divider: a coding thread beside its pane, or any thread with a pane
-    /// open (owner's walk, Nov 28, 02.png: a Pilot DM's words ran up to Details).
+    /// open (a Pilot DM's words ran up to Details).
     fn gutter_beside(&self) -> bool {
         self.beside || !self.sides().is_empty()
     }
@@ -2369,7 +2369,7 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Opens or folds a report back's details (walk r4, 18:54 03).
+    /// Opens or folds a report back's details.
     pub fn toggle_report(&mut self, ix: usize, cx: &mut Context<Self>) {
         if !self.reports_open.remove(&ix) {
             self.reports_open.insert(ix);
@@ -2580,7 +2580,7 @@ impl ThreadView {
         (at, side)
     }
 
-    /// The Ask tray's question (Max, Nov 26 2026): only a Pilot chat and a coding thread dock the open question on the
+    /// The Ask tray's question: only a Pilot chat and a coding thread dock the open question on the
     /// chat box. A channel, a group chat and a DM with a person keep it as a card in the timeline.
     pub(crate) fn docked_question(&self) -> Option<usize> {
         (self.pilot_dm() || self.coding).then(|| self.open_question()).flatten()
@@ -2614,7 +2614,7 @@ impl ThreadView {
             || self.folded(ix)
             || items::track_of(&self.model.items, ix).is_some()
             || items::trails_reply(&self.model.items, ix)
-            // Max's review, Nov 23 2026: no run summary line ("2 tool calls; denied 1") under an answer in a one-on-one
+            // No run summary line ("2 tool calls; denied 1") under an answer in a one-on-one
             // thread; its closed "Worked for" line holds the run.
             || (matches!(self.model.items.get(ix), Some(Item::Receipt(_))) && (self.model.kind == Kind::Dm || self.turns))
     }
@@ -2886,7 +2886,7 @@ impl ThreadView {
         // Posts draw flat (channel-style) in every thread but a one-on-one DM: a group takes the message row too.
         let posts = self.model.kind != Kind::Dm;
         let prev = (0..ix).rev().find(|&p| !self.hidden_with(p, docked));
-        // A DM's sub-thread hangs on its Pilot's tree as a channel's does (walk r5, D3); a DM's peers stay bubbles.
+        // A DM's sub-thread hangs on its Pilot's tree as a channel's does; a DM's peers stay bubbles.
         // In a room each Pilot posts its own report: one hangs under another only where its turn handed work on (rows
         // kept from before Pilots worked in their own chats).
         let room = self.room();
@@ -2901,8 +2901,8 @@ impl ThreadView {
         ) {
             (0, ..) => FIRST_GAP,
             // The first run is Nova's lines and her step cards, each card closing on the person's answer: her lines
-            // in a row sit a bubble gap apart, and she speaks again a turn under an answer (owner, Nov 28 walk 01:
-            // "unnecessary spacing").
+            // in a row sit a bubble gap apart, and she speaks again a turn under an answer (any more read as
+            // unnecessary spacing).
             (_, Some(Item::PilotLine { .. }), Item::PilotLine { .. } | Item::Card { .. }) if self.setup => items::BUBBLE_GAP,
             (_, Some(Item::Card { .. }), Item::PilotLine { .. } | Item::Card { .. }) if self.setup => items::TURN_GAP,
             // BRAND.md 6 and 9: a direct thread's run is one working line above the answer it led to, 12 over it;
@@ -3046,8 +3046,8 @@ impl ThreadView {
         }
     }
 
-    /// The chat box's inset above the window's floor: one line on every chat surface (Max, Nov 26: "make something
-    /// consistent throughout the whole thing"), the strip's own stack, so a strip hangs inside it and a box with none
+    /// The chat box's inset above the window's floor: one line on every chat surface (one inset, consistent
+    /// across the whole app), the strip's own stack, so a strip hangs inside it and a box with none
     /// stands where a coding thread's does. The first run's focus card keeps the plain inset.
     pub(crate) fn foot(&self, _cx: &App) -> f32 {
         if let Some(f) = super::obs::foot(self) {
@@ -3099,7 +3099,7 @@ impl ThreadView {
             let c = self.composer.read(cx);
             (c.config.model.to_string(), c.runner.clone(), c.effort)
         };
-        // Max, Nov 27 walk (13.png): a sub-thread a Pilot opened has no pick in its box; it shows the model its turns
+        // A sub-thread a Pilot opened has no pick in its box; it shows the model its turns
         // run on, the thread's own, else its agent's default.
         if name.is_empty() && (self.coding || self.retired_guide) {
             name = self.model.real.as_ref().and_then(|r| Self::run_model(r)).unwrap_or_default();
@@ -3182,7 +3182,7 @@ impl ThreadView {
             let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
             return Some((name.into(), path.into()));
         }
-        // Max, Nov 27 walk (07.png): a Pilot's thread showed no folder until its first turn named one. Until then it
+        // A Pilot's thread showed no folder until its first turn named one. Until then it
         // shows the folder New starts in, the first project on this computer.
         if self.pilot_dm() && self.model.real.is_some() {
             if let Some(p) = self.default_project(cx) {
@@ -3199,7 +3199,7 @@ impl ThreadView {
     }
 
     /// The most urgent live work under this thread and how much of it there is.
-    /// The Pilot's own turn counts as working (Max, Nov 27 walk, 11.png and 14.png: "0 working" beside its stop button).
+    /// The Pilot's own turn counts as working (it read "0 working" beside its stop button).
     fn live_now(&self) -> Option<(nova_shell::SessionStatus, usize)> {
         use nova_shell::SessionStatus::{Failed, NeedsYou, Working};
         let rows = self.session_rows();
@@ -3230,7 +3230,7 @@ impl ThreadView {
             .clone()
     }
 
-    /// What the box holds before send (Max, Nov 27 2026): a coding thread's and New's model and effort as quiet words, a
+    /// What the box holds before send: a coding thread's and New's model and effort as quiet words, a
     /// channel's running sub-threads; nothing on the first run, in a Pilot chat, a people DM or a group chat. A Pilot
     /// chat's model is the Pilot's, set in Details ("It doesn't make sense to change or
     /// configure the agent's model and effort in the chat box if you already have it set up for them by default").
@@ -3319,9 +3319,9 @@ impl ThreadView {
     }
 
     /// The air between the thread's last row and the stack over the chat box, with a tray on it or not.
-    /// Max (Nov 25 2026): keep bubbles close to the chat box instead of floating high above it.
+    /// Bubbles stay close to the chat box instead of floating high above it.
     pub(crate) fn stack_gap() -> f32 {
-        // Max, Nov 27 12:55 walk (09.png): the last answer sat 10 over the box; the end of the talk takes the kit's gap.
+        // The last answer sat 10 over the box; the end of the talk takes the kit's gap.
         nova_kit::units::sp_12
     }
 
@@ -3346,7 +3346,7 @@ impl ThreadView {
         };
         let want = match kind.as_deref() {
             Some("text") => q.title.clone(),
-            // TODO(Max): a several-picks field and a toggle take no own words, so the tray's sentence would be wrong
+            // TODO: a several-picks field and a toggle take no own words, so the tray's sentence would be wrong
             // there; they keep the box's own placeholder until the copy is given.
             Some("picks" | "toggle") => self.model.placeholder.clone(),
             _ => OWN_ANSWER.into(),
@@ -3382,12 +3382,12 @@ impl ThreadView {
         self.bottom_inset_with(tray, self.docked_question(), self.approval_open(), cx) - Self::stack_gap()
     }
 
-    /// The goal the tray draws. Owner (Nov 17 walk): the goal bar belongs in code chats only, never over a one-Pilot DM.
-    /// Max, Nov 26 walk (07.png): nor over a channel, where a Pilot works in a sub-thread and answers in the channel.
+    /// The goal the tray draws. The goal bar belongs in code chats only, never over a one-Pilot DM,
+    /// nor over a channel, where a Pilot works in a sub-thread and answers in the channel.
     /// A group chat's message that waits shows there too, as the queue alone ([`Self::bare_tray`]).
     pub(crate) fn shown_goal(&self) -> Option<Goal> {
         let mut g = self.model.goal.clone().filter(|_| !self.channel())?;
-        // SURFACES (Max, Nov 23 night): a coding thread's queued messages are ghost bubbles at the thread's foot, as T3
+        // SURFACES: a coding thread's queued messages are ghost bubbles at the thread's foot, as T3
         // Code draws them, not a "Queued" chip on the tray.
         if self.ghosts() {
             g.queue.clear();
@@ -3396,7 +3396,7 @@ impl ThreadView {
     }
 
     /// A queued message is a ghost bubble under the live work (T3 Code), never a "Queued" chip: in a coding thread, a
-    /// chat, a Pilot's DM and a channel (Max, Nov 26 walk).
+    /// chat, a Pilot's DM and a channel.
     pub(crate) fn ghosts(&self) -> bool {
         self.coding || self.turns || self.pilot_dm() || self.channel()
     }
@@ -3606,7 +3606,7 @@ impl Render for ThreadView {
         // (reduced motion: at once).
         if self.title_was_new && self.model.kind != Kind::NewThread {
             self.title_was_new = false;
-            // The box takes the thread's own column, which it is centred on (walk r5, owner Nov 29, 06: a channel made
+            // The box takes the thread's own column, which it is centred on (a channel made
             // from New kept New's narrower box, "left centred instead of middle centred").
             let column = nova_kit::units::chat_column(self.coding);
             self.composer.update(cx, |c, cx| c.set_column(column, cx));
@@ -3636,7 +3636,7 @@ impl Render for ThreadView {
             // The composer takes the keyboard when a thread opens (not in frozen scene renders).
             self.autofocused = true;
             if !super::staged() || super::staged_focus() {
-                // New > Chat channel asks its name first (walk r5): the name field takes the keyboard.
+                // New > Chat channel asks its name first: the name field takes the keyboard.
                 let f = match self.new_channel.as_ref().filter(|_| self.new_kind == super::add::NewKind::Channel) {
                     Some(field) => gpui::Focusable::focus_handle(field.read(cx), cx),
                     None => self.composer.read(cx).area.read(cx).focus_handle_ref().clone(),
@@ -3706,7 +3706,7 @@ impl Render for ThreadView {
             self.new_below = false;
             self.new_count = 0;
         }
-        // A scene's reader up the thread, scrolled for real once the rows are laid out (102se, walk r4 C).
+        // A scene's reader up the thread, scrolled for real once the rows are laid out (102se).
         if self.forced.scroll_up > 0.0 {
             let max = f32::from(self.list.max_offset_for_scrollbar().y);
             self.scroll_tries += 1;
@@ -3725,7 +3725,7 @@ impl Render for ThreadView {
             let max = f32::from(self.list.max_offset_for_scrollbar().y);
             max - off > SCROLL_END_SLACK && !self.follows_tail()
         };
-        // Walk r5 (owner, Nov 29: "if you scroll up, the chat box actually minimizes ... to that one line one"): going
+        // Scrolling up minimizes the chat box to its one-line pill: going
         // up the thread folds the box to its pill and coming back to the end opens it; focus and typing open it too.
         if self.scrolled_up != self.box_up {
             let up = self.scrolled_up;
@@ -4108,9 +4108,8 @@ impl Render for ThreadView {
             });
         } else {
             root = root.child(
-                // Every chat starts at the top and grows down, as a Discord thread does (walk r5, owner Nov 29 12:28: "if you
-                // start a Discord thread, it starts the top of the page... This one kind of starts bottom up. So, don't like
-                // that approach."; was walk r4's bottom anchoring). Once the talk overflows, the list's Bottom alignment
+                // Every chat starts at the top and grows down, as a Discord thread does, not bottom up (was a bottom
+                // anchoring). Once the talk overflows, the list's Bottom alignment
                 // follows the newest post at the foot.
                 div()
                     .debug_selector(|| "thread-rows".into())
@@ -4161,7 +4160,7 @@ impl Render for ThreadView {
                 );
             }
             // Only a reader up the thread needs the soft bottom edge: at the tail the last bubble rests in the air
-            // over the box, never under a veil (Max, Nov 26 walk, 01.png).
+            // over the box, never under a veil.
             if self.scrolled_up {
                 let clear = gpui::Hsla { a: 0.0, ..t.bg };
                 // The pill floats on its own surface over the words (a solid band under it took the same room as a row
@@ -4189,9 +4188,9 @@ impl Render for ThreadView {
         if let Some(rail) = body.and_then(|b| self.minimap(b, inset, cx)) {
             root = root.child(rail);
         }
-        // The first run answers through the real chat box (Max, Nov 25: "our send button is not the same").
+        // The first run answers through the real chat box, so its send button is the same one.
         root = root.child(bottom);
-        // Max, Nov 29 18:24: run details "under the chat box", where the person chose it in Settings.
+        // Run details sit under the chat box, where the person chose it in Settings.
         if super::obs::line_on(self) {
             let gutter = if self.setup { SETUP_GUTTER } else if self.gutter_beside() { BESIDE_GUTTER } else { 16. };
             let me = cx.entity();
@@ -4356,7 +4355,7 @@ impl Render for ThreadView {
         let sides = self.sides();
         if sides.is_empty() && self.side_moves.is_empty() {
             self.side_drawn = true;
-            // Max, Nov 29 18:24: a coding thread's run card floats at the chat's right ("observability first").
+            // A coding thread's run card floats at the chat's right (observability first).
             if super::obs::card_on(self) {
                 let area = if self.beside { crate::pages::surfaces::chat_w(window, cx) } else { super::side::page_w(window) };
                 return super::obs::wrap(self, &cx.entity(), root.into_any_element(), area, window, cx);
@@ -4370,8 +4369,8 @@ impl Render for ThreadView {
         } else {
             super::side::widths(&sides, window, cx)
         };
-        // The oldest give way while there is no room, never closed by a draw (owner's walk, Nov 28, 37: "every time I
-        // click it just closes it"): they are back once there is room.
+        // The oldest give way while there is no room, never closed by a draw (a pane that closed on every click
+        // could not be opened): they are back once there is room.
         let sides: Vec<Side> = sides[drop..].to_vec();
         let host = cx.entity();
         let lift = !self.beside;
@@ -4517,7 +4516,7 @@ const SENT_RISE: f32 = 4.0;
 /// The soft edge where the list meets the header once lines scroll up under it.
 pub const TOP_FADE: f32 = 12.0;
 /// The soft edge where scrolled or streaming lines fade into the chat box: just above it, no taller than the air the
-/// last bubble rests in (Max, Nov 25 walk, 21.png: "the fading starts a little bit too early"; was 24).
+/// last bubble rests in (at 24 the fading started too early).
 pub const BOTTOM_FADE: f32 = nova_kit::units::sp_6;
 
 /// An arriving row fades in over its transition, settling up the px it was given (the spring's
@@ -4746,7 +4745,7 @@ impl ThreadView {
             f32::from(root_b.size.width),
             f32::from(root_b.size.height),
         );
-        // Bottom-anchored talk (walk r4 C) brings a row near the box: a preview stays above the box, never on it.
+        // Bottom-anchored talk brings a row near the box: a preview stays above the box, never on it.
         let over_box = Rect::new(
             0.,
             0.,
@@ -4917,12 +4916,12 @@ impl ThreadView {
                 // its height — it reads as the chip expanded, never as a second attachment
                 // beside it (audit r9), and never over the message above it (ui-r1 #7/#26).
                 // Elsewhere it keeps its anchor's side.
-                // Max, Nov 27 12:55 walk (08.png): a product chip's card under it read as a second chip over the live line.
+                // A product chip's card under it read as a second chip over the live line.
                 let over = !matches!(item, Item::Activity { .. });
                 let p = if over {
                     let ab = at(b);
                     let h = if slot == 0 { items::LINK_CARD_H } else { ab.h };
-                    // Walk r3 TX: in a narrow window it stays over its chip and keeps the page's margin, narrower.
+                    // In a narrow window it stays over its chip and keeps the page's margin, narrower.
                     let w = items::LINK_CARD_W.min(layer.w - items::LINK_CARD_MARGIN - ab.x.max(8.0)).max(ab.w);
                     let x =
                         ab.x.clamp(8.0, (layer.w - w - items::LINK_CARD_MARGIN).max(8.0));
@@ -4976,7 +4975,7 @@ fn is_approval_id(other: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The chat box's placeholder while the Ask tray's question waits on it (Max, Nov 26 2026).
+/// The chat box's placeholder while the Ask tray's question waits on it.
 pub const OWN_ANSWER: &str = "Type your own answer, or leave this blank to use the selected option";
 /// The same in a box too narrow for the sentence (a thread beside its open pane): its first clause, whole.
 pub const OWN_ANSWER_SHORT: &str = "Type your own answer";
@@ -5011,7 +5010,7 @@ pub fn open_add_menu(
     use crate::pages::foundations::composer::{open_menu_at, Variant};
     use nova_kit::overlays::{Align, MenuEntry, Placement, Side};
     let rect = rect?;
-    // No model row in either: it is under the box (Max, Nov 25 walk).
+    // No model row in either: it is under the box.
     let variant = if dm { Variant::Add } else { Variant::Thread };
     let placement = Placement::new(Side::Top, Align::Start).gap(5.5).shift(9.5);
     // Focus goes back to the composer's text when the menu closes.
@@ -5047,7 +5046,7 @@ pub fn open_add_menu(
                 "Make a page",
             )),
         );
-        // Commands, Tools and Skills follow Set a goal, at the menu's end (Max, Nov 25 walk).
+        // Commands, Tools and Skills follow Set a goal, at the menu's end.
         let rest = m.entries.iter().position(|e| matches!(e, MenuEntry::Divider)).unwrap_or(m.entries.len());
         let more: Vec<MenuEntry> = commands.into_iter().chain(lists).map(MenuEntry::Item).collect();
         m.entries.splice(rest..rest, more);
@@ -5080,7 +5079,7 @@ pub fn open_add_menu(
     Some(menu)
 }
 
-/// A channel sets no goal (Max, Nov 26 walk: it draws no goal bar), so its + menu has no Set a goal.
+/// A channel sets no goal (it draws no goal bar), so its + menu has no Set a goal.
 pub(crate) fn no_goal_row(menu: &Entity<nova_kit::overlays::Menu>, cx: &mut App) {
     menu.update(cx, |m, cx| {
         m.entries.retain(|e| !matches!(e, nova_kit::overlays::MenuEntry::Item(it) if it.id == "goal"));
@@ -5088,7 +5087,7 @@ pub(crate) fn no_goal_row(menu: &Entity<nova_kit::overlays::Menu>, cx: &mut App)
     });
 }
 
-/// Review 13 §4: once a coding thread has started its project is not under the box; it is the + menu's Project row, its
+/// Once a coding thread has started its project is not under the box; it is the + menu's Project row, its
 /// name as the hint. A pick opens the projects, where choosing one (or adding one) starts a new thread there.
 pub(crate) const PROJECT_ROW: &str = "Project";
 pub(crate) fn project_row(menu: &Entity<nova_kit::overlays::Menu>, view: &Entity<ThreadView>, rect: Option<nova_kit::overlays::Rect>, cx: &mut App) {
@@ -5102,7 +5101,7 @@ pub(crate) fn project_row(menu: &Entity<nova_kit::overlays::Menu>, view: &Entity
     let name = o.folder.as_ref().map(|f| f.0.clone());
     let Some(anchor) = rect else { return };
     let row = MenuItem::new("project", lead, PROJECT_ROW).on_select(move |w, cx| {
-        // Walk 1739 K3: the folders open over the box and the chat stays; a folder chosen opens the new thread there.
+        // The folders open over the box and the chat stays; a folder chosen opens the new thread there.
         let new = super::thread("new", cx);
         let before = new.read(cx).new_folder.clone();
         let watch: std::rc::Rc<std::cell::RefCell<Option<gpui::Subscription>>> = Default::default();
@@ -5302,7 +5301,7 @@ mod tests {
             Some(id.clone()),
             "blank declines nothing"
         );
-        // Contract change (Max, Nov 26 2026; was PR 1261 finding 2, "a file send declines nothing"): a send that carries
+        // Contract change (was PR 1261 finding 2, "a file send declines nothing"): a send that carries
         // a file denies the card too, so it has its own test below with the steer.
         // #2108 review: a thread pinned to another computer declines the same way (the approval waits here).
         view.update(cx, |v, _| v.run_on = Some(("ab".repeat(32), "Studio".into())));
@@ -5360,7 +5359,7 @@ mod tests {
         panic!("the question never waited");
     }
 
-    /// Max, Nov 26 2026: no send leaves an approval hanging. A send that carries a file, a steer, and a send while a
+    /// No send leaves an approval hanging. A send that carries a file, a steer, and a send while a
     /// sub-agent's ask shows in its lead's chat (its run is another thread's, so the shell declines nothing for this
     /// one) each deny the card shown, and the words still go out as the message they are. The control is the card
     /// that waits before each.
@@ -5421,7 +5420,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 26 2026: a Pilot's own ask card (`ask:<id>`, Approve or Deny) is declined by a send too: its Deny is
+    /// A Pilot's own ask card (`ask:<id>`, Approve or Deny) is declined by a send too: its Deny is
     /// stored for the waiting Pilot and the words go out as a message.
     #[gpui::test]
     fn sending_while_a_pilots_own_ask_waits_declines_it(cx: &mut TestAppContext) {
@@ -5452,7 +5451,7 @@ mod tests {
         assert_eq!(queued, ["not before Friday"], "the words go out as a message");
     }
 
-    /// The Ask tray's number keys (Max, Nov 26 2026): 1 to 9 pick that row while the chat box holds no words. With
+    /// The Ask tray's number keys: 1 to 9 pick that row while the chat box holds no words. With
     /// words in the box the key types, and a number past the last row is no row's.
     #[gpui::test]
     fn a_digit_picks_a_tray_row_only_while_the_chat_box_is_empty(cx: &mut TestAppContext) {
@@ -5483,7 +5482,7 @@ mod tests {
         assert_eq!((picked(cx), text(cx)), (Some(2), "41".to_string()), "with words in the box a digit types");
     }
 
-    /// Max, Nov 26 walk (01.png): beside an open pane the Ask box is too narrow for its sentence, which ran on behind
+    /// Beside an open pane the Ask box is too narrow for its sentence, which ran on behind
     /// the mic. There it reads the sentence's first clause; a wide box reads the whole sentence, and a box under no
     /// question keeps its own words at any width.
     #[gpui::test]
@@ -5514,7 +5513,7 @@ mod tests {
         assert_eq!(shown(360., cx), OWN_ANSWER_SHORT, "a narrow box reads its first clause");
     }
 
-    /// The Ask tray's chat box (Max, Nov 26 2026): it offers the person's own words, sends the picked choice blank,
+    /// The Ask tray's chat box: it offers the person's own words, sends the picked choice blank,
     /// and typed words answer in place of a choice. The control is the box before the question and after it.
     #[gpui::test]
     fn the_chat_box_answers_the_tray_blank_or_in_the_persons_own_words(cx: &mut TestAppContext) {
@@ -5817,10 +5816,10 @@ mod tests {
         cx.add_window_view(move |_, cx| {
             let mut v = ThreadView::new(data::source(cx).thread("site-launch"), cx);
             v.model.goal = goal.then(data::launch_goal);
-            // Contract change (Max, Nov 26 walk): a channel draws no goal bar, so the goal stands on a chat of turns.
+            // Contract change: a channel draws no goal bar, so the goal stands on a chat of turns.
             v.turns = goal;
             // Two people take turns, so every post keeps its name row (a run of one speaker's posts groups under one). Priya
-            // goes first: the person's own posts are right-hand bubbles with no face (owner, Nov 17 walk).
+            // goes first: the person's own posts are right-hand bubbles with no face.
             v.set_items(
                 (0..n)
                     .map(|i| {
@@ -5883,7 +5882,7 @@ mod tests {
         );
         assert_eq!(
             before_any,
-            // Contract change (walk-r2 lane R): the kit's turn gap (Reason's 16, was 24) under the question.
+            // Contract change: the kit's turn gap (Reason's 16, was 24) under the question.
             [items::TURN_GAP, 12.0],
             "a turn's gap under the question, 12 over the answer: {before_any:?}"
         );
@@ -5953,11 +5952,10 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Contract change (walk r5, owner Nov 29 12:28, 01.png: "if you start a Discord thread, it starts the top of the
-    /// page... This one kind of starts bottom up. So, don't like that approach."; was walk r4 lane C, Nov 28, 12: every
+    /// Contract change (a thread should start at the top of the page, as a Discord thread does, not bottom up; was every
     /// chat anchored to the bottom): a short thread starts at the top of the page and grows down, the empty room under
     /// the talk; once it overflows, the list follows the newest post at the foot (ListAlignment::Bottom).
-    /// Contract change (Max, Nov 26 review: "make something consistent throughout the whole thing"; was CHAT_FOOT on a
+    /// Contract change (one foot, consistent across the whole app; was CHAT_FOOT on a
     /// surface with no strip): the composer sits the one COMPOSER_FOOT above the window's bottom.
     #[gpui::test]
     fn a_short_thread_starts_at_the_top_and_the_composer_sits_at_the_one_foot(cx: &mut TestAppContext) {
@@ -5986,7 +5984,7 @@ mod tests {
         );
     }
 
-    /// The other half of the owner's Nov 29 call (walk r5, 01.png): once the talk overflows the page, the view follows
+    /// The other half of the top-anchored thread: once the talk overflows the page, the view follows
     /// the newest post, which sits on the box.
     #[gpui::test]
     fn a_long_thread_follows_its_newest_post_at_the_foot(cx: &mut TestAppContext) {
@@ -6001,9 +5999,9 @@ mod tests {
         assert!(cx.debug_bounds("msg-row-0").is_none(), "the oldest post has scrolled off the top");
     }
 
-    /// The chat box is one column wide and nothing stands under it (Max, Nov 27 walk).
-    /// Contract change (Max, Nov 26 review: "make something consistent throughout the whole thing"; a surface with
-    /// no strip kept CHAT_FOOT since the 02.png walk): every surface's box stands the one COMPOSER_FOOT over the floor.
+    /// The chat box is one column wide and nothing stands under it.
+    /// Contract change (one foot, consistent across the whole app; a surface with
+    /// no strip kept CHAT_FOOT before): every surface's box stands the one COMPOSER_FOOT over the floor.
     #[gpui::test]
     fn the_chat_box_has_one_foot_and_one_column_on_every_surface(cx: &mut TestAppContext) {
         use super::super::data::Kind;
@@ -6033,7 +6031,7 @@ mod tests {
                 let window = cx.update(|window, _| window.viewport_size());
                 let foot = f32::from(window.height) - f32::from(column.bottom());
                 assert!((foot - wanted_foot).abs() <= 0.5, "{name} (narrow {narrow}): the box is {foot} over the floor, not {wanted_foot}");
-                // Contract change (walk r6, Max: a coding thread too narrow for its run card keeps the card's rail at
+                // Contract change (a coding thread too narrow for its run card keeps the card's rail at
                 // its right edge): there the column gives the rail its width.
                 let rail = if coding && !crate::chat::obs::fits(f32::from(window.width)) { crate::chat::obs::RAIL_W } else { 0.0 };
                 let want = nova_kit::units::chat_column(coding).min(f32::from(window.width) - 32.0 - rail);
@@ -6169,7 +6167,7 @@ mod tests {
         );
         assert_eq!(crate::chat::reactions::ACTION_GAP, 8.0);
         let (view, cx) = thread_of(2, false, cx);
-        // Priya's post (0): a message row's actions (the person's own posts are bubbles, owner Nov 17 walk).
+        // Priya's post (0): a message row's actions (the person's own posts are bubbles).
         view.update(cx, |v, _| v.reacting = Some(0));
         for _ in 0..3 {
             frame(cx);
@@ -6192,7 +6190,7 @@ mod tests {
         );
     }
 
-    /// Walk 1430 (04): a personal DM is already one conversation, so a message there offers no side thread; the
+    /// A personal DM is already one conversation, so a message there offers no side thread; the
     /// quote reply and the reaction stay.
     #[gpui::test]
     fn a_personal_dm_offers_no_reply_in_thread(cx: &mut TestAppContext) {
@@ -6219,7 +6217,7 @@ mod tests {
         assert!(cx.debug_bounds("thread-reply-1").is_some(), "the same bubble in a group chat still threads");
     }
 
-    /// Max's review, Nov 23 2026 (02.png): no run summary line ("2 tool calls; denied 1; 1 provider switch") under an
+    /// No run summary line ("2 tool calls; denied 1; 1 provider switch") under an
     /// answer in a one-on-one thread, a Pilot's DM or a thread drawn as turns; a channel keeps it (the control).
     #[gpui::test]
     fn a_one_on_one_thread_draws_no_run_summary_line(cx: &mut TestAppContext) {
@@ -6243,7 +6241,7 @@ mod tests {
         assert!(!receipt(&view, cx, data::Kind::Channel, true), "nor a thread drawn as turns");
     }
 
-    /// Max's review, Nov 23 2026 (02.png, after T3 Code 03.png and Reason 08.png): a chat thread is turns, not a channel's
+    /// As T3 Code and Reason draw it, a chat thread is turns, not a channel's
     /// posts. The person's words are a bubble on the right and the answer has no face or name over it; the same items in
     /// a channel keep the sender's name row (the control).
     #[gpui::test]
@@ -6500,7 +6498,7 @@ mod tests {
         );
     }
 
-    /// Walk r2 item 2: a turn that failed on a lost sign-in showed the provider's words (a URL, header names, a request id)
+    /// A turn that failed on a lost sign-in showed the provider's words (a URL, header names, a request id)
     /// or "Connect it in Settings" with Retry, which only fails again. The card says the plain sentence, its action is
     /// Sign in (that provider's own page in Settings), and the provider's text stays folded under the chevron. Every
     /// provider; a failure that is no sign-in keeps Retry.
@@ -6620,7 +6618,7 @@ mod tests {
         assert!(cx.debug_bounds("scroll-to-end-pill").is_none(), "and goes");
     }
 
-    /// Walk r5 (owner, Nov 29: "if you scroll up, the chat box actually minimizes ... to that one line one"): the
+    /// Scrolling up minimizes the chat box to its one line: the
     /// two-layer box folds to the one-line pill when the reader scrolls up the thread, and the way back to the end (the
     /// Scroll to end pill here) opens it again. Contract change (owner, Nov 29 12:50: "it's still too thick... Reason
     /// Machines and Grokbot were much thinner"): at rest the box is already the one row, so the two layers here are a
@@ -6655,8 +6653,8 @@ mod tests {
         assert_eq!(height(cx), open, "back at the end: the two-layer box again");
     }
 
-    /// Max on the box ("I said I want to migrate to the Reason Machines one where it's double lined... for every type of
-    /// messaging format... except for pilots and DMs"; Nov 29 21:25: "make sure we're just keeping that consistent"):
+    /// The box follows Reason Machines' double-lined one on every messaging surface except Pilots and DMs, and stays
+    /// consistent across them:
     /// every chat surface draws the kit's one box, at rest two layers in a coding thread, New and a channel, and the one
     /// row in a Pilot's chat, a person's and a group chat.
     #[gpui::test]
@@ -6689,7 +6687,7 @@ mod tests {
         }
     }
 
-    /// Walk r5 (owner, Nov 29, 06: "the chat box looks for some reason left centered instead of middle centered"): a
+    /// The chat box stood left of centre instead of in the middle: a
     /// thread made on New takes its own column for its box, and a box narrower than the column it sits in stands in its
     /// middle.
     #[gpui::test]
@@ -6924,7 +6922,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Max, Nov 27 (1033/01.png: the model ask was "a hard pop", "no motion graphics"): the card comes in on the
+    /// The model ask came in as a hard pop, with no motion: the card comes in on the
     /// `arrive` spring a Pilot's line rides, and Cancel takes it off as a closed popover goes, fading out where it stood
     /// over `POP_OUT` while taking no pointer; then nothing of it is left.
     #[gpui::test]
@@ -7024,7 +7022,7 @@ mod tests {
         // Orchestrator, Nov 24 2026 (after Coding thread 2's decision): a tray tucks its 20 px foot only under the chat
         // box. Over a docked question it is a card of the stack: its own height, the stack's 8 gap over the card, the
         // card's width and edges, and the thread's rows end above the taller stack.
-        // Contract change (Max, Nov 26 2026): only a Pilot chat and a coding thread dock a question, so this is a coding
+        // Contract change: only a Pilot chat and a coding thread dock a question, so this is a coding
         // thread; the docked card is the Ask tray, flush on the chat box, so the stack grows by its rise and one gap.
         let (view, cx) = thread_of(3, true, cx);
         let t0 = std::time::Instant::now();
@@ -7163,7 +7161,7 @@ mod tests {
             let mut g = data::launch_goal();
             g.steps[0].face = nova_kit::controls::composer::Face::Mark(Mark::Scout);
             v.model.goal = Some(g);
-            // Contract change (Max, Nov 26 walk): a channel draws no goal bar, so the goal stands on a chat of turns.
+            // Contract change: a channel draws no goal bar, so the goal stands on a chat of turns.
             v.turns = true;
             v.tray_open = true;
             v
@@ -7190,7 +7188,7 @@ mod tests {
         at(t0, 0);
         let (view, cx) = thread_of(3, true, cx);
         frame(cx);
-        // Contract change (Max, Nov 26 walk): the goal stands on a chat of turns, whose messages that wait are ghosts
+        // Contract change: the goal stands on a chat of turns, whose messages that wait are ghosts
         // in the chat, so the tray's height counts no chip.
         let mut g = data::launch_goal();
         g.queue.clear();
@@ -7220,7 +7218,7 @@ mod tests {
 
     /// Audit r2 #54: the goal tray opens upward over the thread, so the thread never moves. Its scroll offset and every
     /// drawn row's place stay the same mid-tween and at rest, across the tray's open and close.
-    /// Contract change (Max, Nov 26, j4c; was "sessions never moves the thread" too): sub-threads open as a pane beside
+    /// Contract change (j4c; was "sessions never moves the thread" too): sub-threads open as a pane beside
     /// the channel, no longer a tray over it. Since the Nov 26 review every box keeps the one foot, so the pane's box
     /// and the channel's already stand on one line and opening the pane moves nothing either (the thread rose by the
     /// two feet's difference before).
@@ -7430,7 +7428,7 @@ mod tests {
             frame(cx);
         }
         let fade = cx.debug_bounds("chat-bottom-fade").expect("scrolled up, the fade");
-        // Contract change (owner's walk, Nov 28, 02.png: "Scroll to end" sat on the words; was the token tall): scrolled up
+        // Contract change ("Scroll to end" sat on the words; was the token tall): scrolled up
         // with that pill out, the fade spans the pill's band and the token's step (a fade, no solid foot).
         let band = ThreadView::stack_gap() + nova_kit::units::sp_4 + SCROLL_PILL_H;
         assert_eq!(f32::from(fade.size.height), band + BOTTOM_FADE, "scrolled up it covers the pill's band and the token: {fade:?}");
@@ -7457,7 +7455,7 @@ mod tests {
         assert!(fade.top() <= pill.top() && fade.bottom() >= pill.bottom(), "the pill floats in the fade: {pill:?} {fade:?}");
     }
 
-    /// Contract change (Max, Nov 27 12:55 walk, 09.png; was 10 at rest and 24 over a tray): the talk ends 24 over the
+    /// Contract change (was 10 at rest and 24 over a tray): the talk ends 24 over the
     /// box everywhere, so the fade fits in that air.
     #[test]
     fn resting_bubbles_sit_close_to_the_composer_with_a_soft_scrolled_fade() {

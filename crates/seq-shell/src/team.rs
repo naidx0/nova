@@ -467,7 +467,7 @@ impl SessionRunner<'_> {
                 model.clone_from(m);
             }
             lv.note_member_usage(run_id, self.thread, agent, &session, &model, ev);
-            // A lost sign-in reads as on every other turn (walk r2 item 2): the plain line, the provider's words under it.
+            // A lost sign-in reads as on every other turn: the plain line, the provider's words under it.
             let signed = match ev {
                 sequence_core::AgentEvent::Error { message } => {
                     crate::turn::auth_error(agent, message)
@@ -927,7 +927,7 @@ mod tests {
         s.put_teammate(&wren).unwrap();
         let t = s.create_thread("hi", "claude", None).unwrap();
         let chat = gc::chat_id_of(t);
-        s.add_thread_person(t, "me", "Max").unwrap();
+        s.add_thread_person(t, "me", "Ana").unwrap();
         s.add_thread_teammate(t, "wren", "me").unwrap();
         let (_, mate) = s.chat_agents(&chat, t).unwrap().into_iter().next().unwrap();
         let m = turn_model(&s, &chat, &mate).expect("the profile's model");
@@ -988,12 +988,12 @@ mod tests {
         s.put_teammate(&mate("ada", "Ada")).unwrap();
         s.put_teammate(&mate("bo", "Bo")).unwrap();
         let t = s.create_thread("x", "claude", None).unwrap();
-        s.add_thread_person(t, "max", "Max").unwrap();
-        s.add_thread_teammate(t, "ada", "max").unwrap();
-        s.add_thread_teammate(t, "bo", "max").unwrap();
+        s.add_thread_person(t, "ana", "Ana").unwrap();
+        s.add_thread_teammate(t, "ada", "ana").unwrap();
+        s.add_thread_teammate(t, "bo", "ana").unwrap();
         let store = Mutex::new(s);
         // Models answer only when called on (owner, Nov 5 2026): the message names both.
-        let r = group_turn_in(&store, t, "max", "@Ada @Bo hello", |_, p| {
+        let r = group_turn_in(&store, t, "ana", "@Ada @Bo hello", |_, p| {
             AgentSpec::new(fake())
                 .arg("-p")
                 .arg(p)

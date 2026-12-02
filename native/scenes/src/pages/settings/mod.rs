@@ -93,7 +93,7 @@ pub fn open_sandboxes(window: &mut Window, cx: &mut App) {
 /// Every settings page, by the screen it draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sub {
-    /// Where Settings opens (walk-r2 lane L, Reason 06): a welcome over the person's row and the theme.
+    /// Where Settings opens (Reason 06): a welcome over the person's row and the theme.
     Overview,
     General,
     Appearance,
@@ -157,7 +157,7 @@ pub fn parse(slug: &str) -> (Sub, &str) {
             _ => Sub::Agents,
         },
         ("skills", ..) => Sub::Skills,
-        // Browser is Tools' sub-page (Max: its rail row was "taking a lot of setting space"); its old slug opens it too.
+        // Browser is Tools' sub-page (its rail row took a lot of Settings' space); its old slug opens it too.
         ("browser", ..) => Sub::Browser,
         ("tools", true, _) => Sub::Tools,
         ("tools", false, _) if b == "browser" => Sub::Browser,
@@ -175,7 +175,7 @@ pub fn parse(slug: &str) -> (Sub, &str) {
         ("checks", ..) => Sub::Checks,
         ("privacy", ..) => Sub::Privacy,
         ("advanced", ..) => Sub::Advanced,
-        // Walk r6 (the long Developer page repeated Providers' tabs): its route opens Providers.
+        // The long Developer page repeated Providers' tabs: its route opens Providers.
         ("developer", ..) => Sub::Providers,
         ("import", ..) => Sub::Import,
         ("setup", ..) => Sub::Setup,
@@ -203,7 +203,7 @@ pub fn nav_slug(sub: Sub) -> &'static str {
         Sub::Workspaces => "workspaces",
         Sub::Pilots | Sub::PilotDetail | Sub::PilotMark | Sub::PilotNew => "pilots",
         Sub::Providers => "providers",
-        // Models, Coding apps and Rules are tabs of Providers (Settings condensation, slice 4; walk r6).
+        // Models, Coding apps and Rules are tabs of Providers (Settings condensation, slice 4).
         Sub::Agents | Sub::Models | Sub::Rules | Sub::AgentNew => "providers",
         Sub::Skills => "skills",
         Sub::Tools | Sub::ToolCustomise => "tools",
@@ -233,7 +233,7 @@ pub fn nav_slug(sub: Sub) -> &'static str {
 pub const GROUPS: &[(&str, &[(&str, &str, &str, &str)])] = &[
     // Good Company BRAND.md 18: what is yours, then what is the workspace's. People, Team and Skills are pages of
     // their own (`nova_shell::sidebar::PAGES`), and Memory is a view of Home; Settings keeps settings.
-    // Walk-r2 lane L (Reason 06): Settings opens on Overview, the first row of a first group drawn with no label, as
+    // Settings opens on Overview (Reason 06), the first row of a first group drawn with no label, as
     // Reason's top group.
     (
         "You",
@@ -247,7 +247,7 @@ pub const GROUPS: &[(&str, &[(&str, &str, &str, &str)])] = &[
             ("voice", "audio-lines", "mic", "Voice"),
             ("account", "user", "user", "Profile"),
             ("github", "git-pull-request", "git-pull-request", "Source control"),
-            // Coordinator on the walk r6 WIP shots: Import lights its own row, not General's.
+            // Import lights its own row, not General's.
             ("import", "download", "download", "Import"),
         ],
     ),
@@ -277,7 +277,7 @@ pub const GROUPS: &[(&str, &[(&str, &str, &str, &str)])] = &[
 ];
 
 
-/// Settings pages off the rail, opened from a row on another page. None now: Import has its own row (walk r6).
+/// Settings pages off the rail, opened from a row on another page. None now: Import has its own row.
 pub const OFF_RAIL: &[&str] = &[];
 
 /// The settings column's scroll, so a page can open at its top (a denial card's Allow row).
@@ -344,17 +344,17 @@ pub fn go(slug: impl Into<SharedString>) -> impl Fn(&ClickEvent, &mut Window, &m
 pub const NAV_ICON_X: f32 = 11.0;
 pub const NAV_ICON: f32 = 16.0;
 /// The nav rail's width, its hairline included (owner, 22:51Z: "the Settings nav rail is small", sections bigger).
-/// Owner, walk Nov 29 17:13 ("I can't really tell if it got bigger"): 264, a larger left column.
+/// 264, a larger left column, wide enough that the growth shows.
 pub const NAV_W: f32 = 264.0;
 /// Its rows: 30 tall (bigger touch rows than the 26 of 601), 30 apart, inset 10.
-/// Owner, walk Nov 29 17:13 ("I can't really tell if it got bigger"): 34 tall, labels 15.
+/// 34 tall, labels 15, so the bigger rows show.
 pub const NAV_ROW: f32 = 34.0;
 /// The rail's labels.
 pub const NAV_LABEL: Role = Role::SETTINGS_NAV;
 /// The rail's group labels ("Pilots", "Workspace"): Reason's ("API", "Subscription", measured on its live Settings at
 /// 14 / 420), in the third text (they were 13 / 500).
 pub const NAV_GROUP: Role = Role::ROW;
-/// The first nav row's centre under the nav's top, with the first group's label gone (walk-r2 lane L, Reason 06).
+/// The first nav row's centre under the nav's top, with the first group's label gone (Reason 06).
 pub const FIRST_ROW_C: f32 = 24.0;
 /// Below this window width Settings hides its nav (#613, SPEC UI-2): Settings opens on the nav list, and a page shows
 /// only its column under a back row to that list. The nav keeps its labels (UI-3: never icon-only) while the column
@@ -470,7 +470,7 @@ fn reference_columns(sub: Sub) -> bool {
 
 /// The pages laid out for any column width; the rest keep the reference's 760 column and scroll sideways in a
 /// narrower window until they reflow too (#804). Account is one card with no fixed columns (#772). Usage's stat cards
-/// wrap and its chart and table take shares of the row (walk r6: at the narrowest window its table ran off the edge).
+/// wrap and its chart and table take shares of the row (at the narrowest window its table ran off the edge).
 pub fn reflows(sub: Sub) -> bool {
     matches!(sub, Sub::General | Sub::Account | Sub::Workspaces | Sub::Providers | Sub::Agents | Sub::Models | Sub::Rules | Sub::Tools | Sub::ToolCustomise | Sub::Devices | Sub::Checks | Sub::People | Sub::Team | Sub::Usage)
 }
@@ -541,7 +541,7 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
     let mut nav = div().relative().w_full();
     let mut rows: Vec<gpui::AnyElement> = Vec::new();
     let mut sel_top: Option<f32> = None;
-    // Reason 06 (walk-r2 lane L): the first group has no label; its first row sits FIRST_ROW_C under the top.
+    // Reason 06: the first group has no label; its first row sits FIRST_ROW_C under the top.
     let mut c = FIRST_ROW_C - 26.0;
     let group_role = NAV_GROUP;
     for (gi, (group, items)) in GROUPS.iter().enumerate() {
@@ -594,7 +594,7 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
             );
         }
     }
-    // Owner (Nov 17 walk: "fluid, animated and clean"; T3 Code's sliding selection): the selected fill glides from the
+    // The selected fill glides (fluid and animated, as T3 Code's sliding selection) from the
     // row it left to the row picked, like every Segmented's, instead of jumping.
     if let Some(want) = sel_top {
         let pos = window.use_keyed_state(ElementId::Name("settings-nav-glide".into()), cx, move |_, _| nova_kit::motion::Tween::new(want));
@@ -639,7 +639,7 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
     }
     nav = nav.children(rows);
     reveal(&scroll, focused.0, focused.1, focused.2, cx);
-    // Walk r6 (the last row was cut by the sheet's edge with no cue): the rail scrolls under the kit's fold
+    // The last row was cut by the sheet's edge with no cue, so the rail scrolls under the kit's fold
     // fade, at its foot while rows are below and at its top once scrolled. Its size is known after its first layout.
     let (at, max) = (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
     if scroll.bounds().size.height <= gpui::px(0.) {
@@ -668,7 +668,7 @@ struct Last(SharedString);
 impl gpui::Global for Last {}
 
 /// Where an entry into Settings (the sidebar's gear, Ctrl+, the palette, the switcher) opens: the page
-/// used last, else the first page (Overview, walk-r2 lane L; was General).
+/// used last, else the first page (Overview; was General).
 pub fn entry(cx: &App) -> SharedString {
     cx.try_global::<Last>()
         .map(|l| l.0.clone())
@@ -872,7 +872,7 @@ mod tests {
         assert_eq!(parse("pilots/new/look"), (Sub::PilotNew, "look"));
         assert_eq!(parse("agents/models"), (Sub::Models, "models"));
         assert_eq!(parse("tools/github"), (Sub::ToolCustomise, "github"));
-        // Contract change (walk r6: "The Developer page repeats Providers and lights the wrong rail row"; the
+        // Contract change (the Developer page repeated Providers and lit the wrong rail row; the
         // coordinator's call: drop the long page): its route is Providers itself, as the Modes route is Coding apps.
         assert_eq!(parse("developer").0, Sub::Providers);
         assert_eq!(parse("agents/modes").0, Sub::Agents);
@@ -908,7 +908,7 @@ mod tests {
         assert_eq!(nav_slug(Sub::AgentNew), "providers");
         assert!(!GROUPS.iter().flat_map(|(_, rows)| rows.iter()).any(|r| r.0 == "agents"), "Agents left the rail for Models' tabs");
         // Contract change (Nov 23): Modes left the tabs; its controls saved where nothing in the core reads them.
-        // Contract change (walk r6: "610 (a model list under the highlighted Providers tab)", and "Agents"
+        // Contract change (a model list sat under the highlighted Providers tab, and "Agents"
         // named the Pilots and the coding CLIs both; the coordinator's call: a "Models" tab, and "Coding apps").
         // Contract change (the owner on that tab: "I feel like it shouldn't be called Models"): it sets which models
         // the model menu shows, so "Model menu". The first tab said the page's own title again; it lists each
@@ -926,9 +926,9 @@ mod tests {
         assert_eq!(account_of("codex", "Logged in using ChatGPT\n").as_deref(), Some("ChatGPT"));
         assert_eq!(account_of("codex", "\nLogged in using an API key - sk-proj-***ABCD\n").as_deref(), Some("API key"));
         assert_eq!(account_of("codex", "Not logged in"), None);
-        assert_eq!(account_of("claude", r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "max@example.com"}"#).as_deref(), Some("max@example.com"));
+        assert_eq!(account_of("claude", r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "ana@example.com"}"#).as_deref(), Some("ana@example.com"));
         assert_eq!(account_of("claude", r#"{"loggedIn": true, "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}"#).as_deref(), Some("Max 20x"));
-        // Contract change (walk r6: "The Developer page repeats Providers"; the coordinator's call: drop the long
+        // Contract change (the Developer page repeated Providers; the coordinator's call: drop the long
         // page): its provider rows and their "Connected as" line went with it; Providers says who each one is signed in
         // as (`providers::summary`, tested there).
     }
@@ -1000,7 +1000,7 @@ mod tests {
         }
         assert_eq!(tops[2] - tops[1], NAV_ROW, "rows 30 apart");
         assert!(NAV_ROW >= 30.0 && NAV_W >= 240.0, "bigger rows, a wider rail");
-        // Contract change (walk-r2 lane L, Reason 06): Settings opens on Overview, the first row, its group drawn with no label as Reason's top group; the next group's label is measured.
+        // Contract change (Reason 06): Settings opens on Overview, the first row, its group drawn with no label as Reason's top group; the next group's label is measured.
         assert!(cx.debug_bounds("settings-group-0").is_none(), "the first group has no label");
         let group = b(cx, "settings-group-1");
         assert!(f32::from(group.size.height) > nova_kit::typeface::Role::LABEL.size.ceil(), "group labels bigger than 11.5: {group:?}");
@@ -1069,9 +1069,8 @@ mod tests {
     /// Owner, 19:57Z: Tools setup says who the tools are for and what can access them: every connected tool card has a
     /// Who can use it row (the Pilots from 614b's switches). #771: a service the Connectors list draws has no card, and
     /// an unconnected card has no row.
-    /// Contract change (coordinator on the after shots, Max's rule, walk r6: "People aren't stupid... minimal
-    /// friction"; "cut 'For the 4 people in Harbor. Pilots use these tools for them...'"): no audience line under the
-    /// title; each card's Who can use it row says it.
+    /// Contract change (minimal friction: the audience line under the title repeated what each card's row says): no
+    /// audience line under the title; each card's Who can use it row says it.
     #[gpui::test]
     fn tools_say_who_they_are_for_and_who_can_use_each(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1079,11 +1078,11 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("settings-column").is_some(), "control: the page drew");
         assert!(cx.debug_bounds("tools-audience").is_none(), "no audience line under the title");
-        // A service with a row of its own (a connector, or one that comes through an agent: walk Nov 29 18:24) has no tile.
+        // A service with a row of its own (a connector, or one that comes through an agent) has no tile.
         let row = |brand: &str| nova_data::seq_shell::connectors::CATALOG.iter().any(|k| k.id == brand) || nova_data::seq_shell::through_agents::SERVICES.iter().any(|s| s.0 == brand);
         let cards = data::tools_for(1).into_iter().filter(|&i| !row(data::TOOLS[i].brand));
         let cards: Vec<usize> = cards.collect();
-        // Contract change (owner, walk Nov 29 18:24: "connect it through their agents"): Calendar is a row now, so of the
+        // Contract change (services connect through the person's agents): Calendar is a row now, so of the
         // tools with an account only X is still a tile (was two).
         assert!(!cards.is_empty(), "control: a tile to read");
         for i in cards {
@@ -1139,7 +1138,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 23 (copy Reason's Appearance overview): the theme tiles span the column the rows do, the code font is
+    /// After Reason's Appearance overview: the theme tiles span the column the rows do, the code font is
     /// part of Look rather than a section of its own, and no row shows a fixed value with nothing to choose.
     #[gpui::test]
     fn appearance_is_the_tiles_then_one_look_group(cx: &mut gpui::TestAppContext) {
@@ -1221,12 +1220,12 @@ mod tests {
         assert!(vcx.debug_bounds("section-head-Members").is_none(), "no section label says the title again");
         let (row, invite) = (vcx.debug_bounds("settings-title-row").unwrap(), vcx.debug_bounds("invite").unwrap());
         assert!(invite.top() >= row.top() && invite.bottom() <= row.bottom() + gpui::px(1.), "Invite sits in the title row: {row:?} {invite:?}");
-        // Contract change (owner, walk Nov 29 16:22, shot 31: "a little bit iffy"): the member list is the "People"
+        // Contract change (the member list read as uneven): the member list is the "People"
         // group card, the same card as Devices; still no label repeats "Members".
         assert!(vcx.debug_bounds("table-People").is_some() && vcx.debug_bounds("section-head-Devices").is_some());
     }
 
-    /// Owner, walk Nov 29 16:22, shot 31 (Members: "a little bit iffy"): the member list was an open table over a
+    /// Members read as uneven: the member list was an open table over a
     /// boxed Devices card, and its first line drew the one member twice (a face stack, then "Just you" adrift in the
     /// middle). Both lists are the same group card, edge to edge, and the count starts where the faces do.
     #[gpui::test]
@@ -1255,16 +1254,16 @@ mod tests {
 
     /// Orchestrator on after-617 (Nov 23): Devices says its name once (the list's head names what its switches mean),
     /// and a computer's presence has one source.
-    /// Contract change (owner, walk r6: "Connected" in green, "Offline, last seen 5m ago" in grey, beside the name): the
+    /// Contract change ("Connected" in green, "Offline, last seen 5m ago" in grey, beside the name): the
     /// state and when it was seen are the words beside the name, so the line says neither; it was "Seen ..." in the line.
-    /// Contract change (walk r6, owner: "Online just be a green status thing"): the state is a dot beside the name
+    /// Contract change (online is just a green status mark): the state is a dot beside the name
     /// and its words the dot's tip; the line says none of it (it said "Direct link", "Via relay").
     #[gpui::test]
     fn devices_says_its_name_once_and_presence_once(cx: &mut gpui::TestAppContext) {
         let mut vcx = drawn("devices", cx);
         assert!(vcx.debug_bounds("section-head-Devices").is_none(), "no section label says the title again");
         assert!(vcx.debug_bounds(where_::LIST_HEAD_SEL).is_some(), "the list's head says what its switches do");
-        // Contract change (walk r6, the bots are "Pilots", never "agents": "Where Pilots run", "Run Pilots on this
+        // Contract change (the bots are "Pilots", never "agents": "Where Pilots run", "Run Pilots on this
         // computer"): the head names the Pilots its switches let run there.
         assert!(where_::LIST_HEAD.contains("Pilots"), "{}", where_::LIST_HEAD);
         for d in data::devices() {
@@ -1280,7 +1279,7 @@ mod tests {
         assert_eq!(where_::presence_word(false, Some(3_600_000)).0, "Offline, last seen 1h ago", "the dot's tip: when it was seen");
     }
 
-    /// Max, Nov 23: "the light/dark switch is slow again". The crossfade redraws Appearance on every frame, and the
+    /// The light/dark switch had gone slow again. The crossfade redraws Appearance on every frame, and the
     /// Code font row asked the system for every installed font on each one (a CoreText walk, about 15 ms on the Mac:
     /// every fade frame went over 16 ms). The faces are listed once; later frames reuse them.
     #[gpui::test]
@@ -1352,7 +1351,7 @@ mod tests {
                 assert!(tile.right() <= grid.right() && tile.bottom() <= grid.bottom(), "shape {i} lies inside the grid: {tile:?} in {grid:?}");
             }
         }
-        // Contract change (owner, Nov 28 walk: "There's not enough colours to choose from"; was bm3's eight): the Pilot
+        // Contract change (too few colours to choose from; was bm3's eight): the Pilot
         // palette's eight, then the vivid row's ten, blue and red still out.
         // Contract change (owner, Nov 29 2026 17:13: "purples, pinks, greens need to be layered together... there
         // shouldn't be one long section and then four under. If we have 12, it should be six and six."): the eight are
@@ -1461,8 +1460,8 @@ mod tests {
         out
     }
 
-    /// Max's rule for every lane (walk r6, COMMON.md): "People aren't stupid. They can interpret things... minimal
-    /// friction for their interfaces."
+    /// The rule for every lane (COMMON.md): people can read an interface without help, so it carries minimal
+    /// friction.
     /// No empty-state filler ("No X yet") on Import, Profile, Members, Providers or Tools.
     #[test]
     fn settings_pages_say_no_empty_filler() {
@@ -1479,7 +1478,7 @@ mod tests {
         use gpui::FontWeight;
         use nova_kit::typeface::Role;
         assert_eq!((Role::PAGE_HEAD.size, Role::PAGE_HEAD.weight), (26.0, FontWeight::MEDIUM));
-        // Good Company type table, lighter (Max's walk, Nov 22 2026): heads 15/500, rows 14/420, the picked row 14/500.
+        // Good Company type table, lighter: heads 15/500, rows 14/420, the picked row 14/500.
         assert_eq!((Role::SECTION_HEAD.size, Role::SECTION_HEAD.weight), (15.0, FontWeight::MEDIUM));
         assert_eq!((ListRow::MARKED_ROLE.size, ListRow::MARKED_ROLE.weight), (14.0, FontWeight::MEDIUM));
         assert_eq!((Role::ROW.size, Role::ROW.weight), (14.0, nova_kit::typeface::UI_WEIGHT), "unselected rows at the row role");
@@ -1488,7 +1487,7 @@ mod tests {
         // Contract change (owner, Nov 17: copy reason-ref/09-settings): the title at the settings title role (17), the
         // section label the quiet 13 line.
         // Nov 23 2026: each line box is its BRAND 5 line, 17 on 22 and 12 on 16.
-        // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"): the title at 20.
+        // Contract change (the larger Settings did not read as larger): the title at 20.
         assert_eq!(h(&mut vcx, "settings-title"), nova_kit::typeface::line_of(ui::PAGE_TITLE), "the page title is drawn at 20, on its own line");
         assert_eq!(h(&mut vcx, "card-head-title"), nova_kit::typeface::line_of(ui::SECTION_TITLE), "a section label is drawn at 12, on its 16 line");
         assert_eq!((ui::SECTION_TITLE.size, ui::SECTION_TITLE.weight), (12.0, nova_kit::typeface::UI_WEIGHT));
@@ -1520,7 +1519,7 @@ mod tests {
         assert_eq!(vcx.update(|_, cx| cx.default_global::<super::NavFocus>().back_to.clone()), None, "no nav row to return focus to");
     }
 
-    /// Nov 27 walk: General said "Nova 0.2.0" (seq-shell's crate version) while the bundle said 0.1.0. General names the
+    /// General said "Nova 0.2.0" (seq-shell's crate version) while the bundle said 0.1.0. General names the
     /// version the bundle and `sequence --version` take, the native workspace's.
     #[test]
     fn general_names_the_bundle_version() {
@@ -1530,7 +1529,7 @@ mod tests {
         assert_eq!(general::version_title(None), format!("Nova {bundle}"));
     }
 
-    /// Max (Dec 1): "the version you want". The list holds every Nova release newest first with the running one; a newer
+    /// The person picks a version. The list holds every Nova release newest first with the running one; a newer
     /// pick downloads at once, an older one asks once, in place, before it goes back.
     #[gpui::test]
     fn the_version_list_downloads_a_newer_pick_and_asks_in_place_before_going_back(cx: &mut gpui::TestAppContext) {
@@ -1702,12 +1701,12 @@ mod tests {
         // Good Company: the question is the display size, 26 (BRAND.md section 4).
         assert_eq!((Role::QUESTION.size, Role::QUESTION.weight), (26.0, FontWeight::MEDIUM));
         assert_eq!((Role::CARD_HEAD.size, Role::CARD_HEAD.weight), (14.0, FontWeight::MEDIUM));
-        // Contract change (Max, Nov 25 2026): Step 0 opens with the Funnel Display arrival question (like the site's
+        // Contract change: Step 0 opens with the Funnel Display arrival question (like the site's
         // hl-arrival), while Steps 1..4 continue as chat bubbles in Role::MESSAGE (BRAND 16).
         describe::stage();
         let mut vcx = drawn("pilots/new", cx);
         let q = vcx.debug_bounds("describe-title").expect("the title");
-        // Contract change (Max, Dec 1: "The pop-ups are consistent... Typography is a big one there"): New Pilot's head
+        // Contract change (pop-ups read as one family, typography above all): New Pilot's head
         // is the one pop-up title (`controls::dialog::TITLE`), no longer the Funnel question.
         assert_eq!(f32::from(q.size.height), nova_kit::typeface::line_of(nova_kit::controls::dialog::TITLE), "the title reads at the pop-up title's line");
         assert!(vcx.debug_bounds("settings-title").is_none(), "no page title above it");
@@ -1751,8 +1750,8 @@ mod tests {
         // pages keep their explaining lines. Contract change (ui-r4 finding 17): the stepper card this test also read is
         // gone; the one flow's footer is `describe::tests::the_footer_is_one_decision_row_on_every_step`.
         // The Pilot page shows one part at a time (owner, Nov 19): the Model row is under "How it runs".
-        // Contract change (walk r6, COMMON rule 12, Max: "People aren't stupid. They can interpret things... minimal
-        // friction for their interfaces."): the Pilots list's tagline is gone (`pilots::setup_chat_tests`).
+        // Contract change (COMMON rule 12, minimal friction: people can read an interface without help): the Pilots
+        // list's tagline is gone (`pilots::setup_chat_tests`).
         cx.update(|cx| pilots::show_detail_tab(0, cx));
         for (slug, sel) in [("pilots/researcher/mark", "about-look"), ("pilots/researcher", "cap-model-researcher")] {
             let mut vcx = drawn(slug, cx);
@@ -1820,11 +1819,11 @@ mod tests {
             vcx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
         };
         let f = |p: gpui::Pixels| f32::from(p);
-        // Owner, walk Nov 29 16:22, shot 13: "I feel like it shouldn't be called Models". The page lists the providers
+        // "Models" was the wrong name for this page. The page lists the providers
         // a Pilot runs on (their accounts, programs and models), so the row and the page say Providers.
         let providers = GROUPS.iter().flat_map(|g| g.1.iter()).find(|r| r.0 == "providers").unwrap();
         assert_eq!(providers.3, "Providers");
-        // Contract change (owner, walk Nov 29 16:22: "Settings is okay, but I'd like it a little bit bigger"): the caps
+        // Contract change (Settings should be a little bigger): the caps
         // grow from 880 and 736 to 960 and 800.
         assert_eq!((ui::PAGE_INSET, ui::COLUMN_MAX, ui::ROWS_MAX, ui::SECTION_GAP, ui::SECTION_HEAD_GAP, ui::ROW_PAD, ui::RULE_INSET), (48., 960., 800., 32., 8., 16., 0.));
         // Contract change (owner, Nov 19: "section off settings a little bit better"): each section is one hairline
@@ -1839,8 +1838,8 @@ mod tests {
                 assert!((f(col.size.width) - ui::ROWS_MAX).abs() <= 1., "a wide window holds the 736 column of rows");
                 assert!((f(col.left() - body.left()) - f(body.right() - col.right())).abs() <= 1., "the capped column is centred");
             }
-            // Contract change (Max, Nov 27 walk: "look at their settings, look how clean it is... match it thing for
-            // thing"; reason-ref/09-settings): a section is its quiet label over one group card, 8 under the label, a
+            // Contract change (match a clean reference settings page item for item, reason-ref/09-settings): a section
+            // is its quiet label over one group card, 8 under the label, a
             // device-pixel hairline round the rows and none between them; the rows keep the card's 16 inset.
             for (above, next) in [("Look", "Sidebar"), ("Sidebar", "Threads")] {
                 let (sec, head) = (b(&mut vcx, &format!("table-{above}")), b(&mut vcx, &format!("section-head-{next}")));
@@ -1858,7 +1857,7 @@ mod tests {
             let (row, title, right) = (b(&mut vcx, "rows-per-section"), b(&mut vcx, "rows-per-section-title"), b(&mut vcx, "rows-per-section-right"));
             assert!((f(row.right() - right.right()) - ui::ROW_PAD).abs() <= 1. && (f(title.left() - row.left()) - ui::ROW_PAD).abs() <= 1., "title and controls keep the card's 16 inset");
         }
-        // The section label is the brand's 12 label at the 420 UI weight (lighter, Max's walk Nov 22 2026).
+        // The section label is the brand's 12 label at the 420 UI weight (lighter).
         assert_eq!((ui::SECTION_TITLE.size, ui::SECTION_TITLE.weight), (12.0, nova_kit::typeface::UI_WEIGHT));
         // People's sections stand 40 apart too.
         let mut vcx = drawn("people/asks", cx);
@@ -1957,7 +1956,7 @@ mod tests {
                 }
             }
         }
-        // Contract change (open rows, Max Nov 22): the last boxed sections on the nav pages (Pilots, Profile, Access,
+        // Contract change (open rows): the last boxed sections on the nav pages (Pilots, Profile, Access,
         // Devices, a workspace's limits) are open tables now, so no section card is left to round a wash against. The
         // rule above still holds any card that comes back; this says none is drawn.
         let mut cards = vec![];
@@ -1980,20 +1979,19 @@ mod tests {
         assert_eq!(icons.len(), 2, "Browser and Computer draw their icons: {}", icons.len());
         for (name, icon) in icons {
             let row = drawn.iter().find(|d| d.0 == name.trim_end_matches("-lead")).unwrap_or_else(|| panic!("{name}: its row")).1;
-            // Contract change (Nov 27 walk, reason-ref/09-settings): the rows sit in a group card, so the icon starts at
+            // Contract change (reason-ref/09-settings): the rows sit in a group card, so the icon starts at
             // the card's row padding.
             assert_eq!(f32::from(icon.left() - row.left()), ui::ROW_PAD, "{name}: the icon starts at the row padding");
             assert_eq!(f32::from(icon.size.width), tools::BUILTIN_TILE, "{name}: a painted tool tile leads the row");
-            // Owner, Nov 20 review 6: no line under a built-in row ("Ask each time already says it").
+            // No line under a built-in row ("Ask each time" already says it).
             let row_name = name.trim_end_matches("-lead");
             assert!(drawn.iter().any(|d| d.0 == format!("{row_name}-title")), "{row_name}: its title is drawn");
             assert!(!drawn.iter().any(|d| d.0 == format!("{row_name}-detail")), "{row_name}: no second line");
         }
     }
 
-    /// Browser leaves the rail (Max, Nov 29 23:58: "just taking a lot of setting space on the sidebar so that's why I'm
-    /// ... kind of pushing back against it"; the coordinator: "Remove the "Browser" entry from the Settings nav entirely.
-    /// ... The Browser row in Settings > Tools > Built in becomes the only way in"). Contract change: the rail lists no
+    /// Browser leaves the rail (its row took a lot of the Settings nav's space; the Browser row in Settings > Tools >
+    /// Built in is the only way in). Contract change: the rail lists no
     /// Browser row; the Browser detail is Tools' sub-page `tools/browser` and lights Tools; the old `browser` slug lands on
     /// the same detail.
     #[test]
@@ -2040,7 +2038,7 @@ mod tests {
         assert_eq!(f32::from(tile.size.width), account::DROP_TILE);
     }
 
-    /// Owner (Nov 17 walk: "fluid, animated and clean", T3 Code's slider): the rail's selected fill glides. Mid-move it
+    /// The rail's selected fill glides (fluid and animated, as T3 Code's slider). Mid-move it
     /// sits between the row it left and the row picked; once the move ends it rests on the picked row.
     #[gpui::test]
     fn the_settings_selection_glides_between_rows(cx: &mut gpui::TestAppContext) {

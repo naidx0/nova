@@ -140,7 +140,7 @@ reads "Guest link copied. It lets one person in for 24 hours; their prompts wait
 | Placeholder | Inter 400 | 14 / 20 | Third text |
 
 #### The hierarchy, after Reason
-Measured on demo.reasonmachines.com (computed styles, `~/dev/lanes/reason-ref/live/NOTES.md`), set in our faces.
+Measured on demo.reasonmachines.com (computed styles), set in our faces.
 - MUST draw a screen on four sizes and no more: 17 for a page's title, 14 for what is read or named (a message, the
   top-bar name, a sidebar row, a menu row), 13 for what sits under it (a section name, a status line, code), 12 for
   meta (a time, a day stamp, a Settings section label, a subline). Settings is a step bigger (rule 5): its title 20,

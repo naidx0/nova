@@ -162,14 +162,14 @@ pub enum Moment {
     RateLimit114,
     /// 102m: a formatted reply (Markdown), no reference PNG.
     Markdown102m,
-    /// 102fl (walk r4, shot 02): a reply naming files in code and a web link, T3 Code's link look.
+    /// 102fl: a reply naming files in code and a web link, T3 Code's link look.
     FileLinks102fl,
-    /// 102f3 and 102f6 (review 13 item 9): several files dropped at once draw as one group.
+    /// 102f3 and 102f6: several files dropped at once draw as one group.
     Files102f3,
-    /// Review 15: a person's inline mention, then a joining Pilot's shaped answer as plain text.
+    /// A person's inline mention, then a joining Pilot's shaped answer as plain text.
     GuestReply102gr,
     Files102f6,
-    /// 102x (review 15): a reply in the answer shape with a long output path, and a message sent with the old
+    /// 102x: a reply in the answer shape with a long output path, and a message sent with the old
     /// "Attached files" instruction, which draws as its chips.
     Review102x,
     /// 102ma (owner, Nov 29 12:50: "The @ isn't centred with the plus or the other icons"): 102x's channel, its box at
@@ -184,14 +184,14 @@ pub enum Moment {
     /// 105w: a direct thread's work folded into one quiet line among the bubbles.
     Work105w,
     /// 105v: Gmail failed through Codex, so the same turn went on through Claude, the next agent with Gmail. Each
-    /// Gmail step says which agent it went through, and the chat box carries the note (Max, Nov 29: "maybe one
-    /// connector fails, we can let people set up multiple connectors").
+    /// Gmail step says which agent it went through, and the chat box carries the note (when one
+    /// connector fails, people can set up more than one).
     Service105v,
     /// 105vr: the same run while it goes on through Claude: its call runs and the chat box carries the note, which goes
     /// when the run ends.
     Service105vr,
     /// 105o: the same chat with its Worked row opened: one row for the turn, every step in order, the one that opened a
-    /// thread pressable (Max, Nov 25 walk).
+    /// thread pressable.
     Work105o,
     /// 1127: a Pilot DM after `delegate` started a named coding sub-thread on the asked model.
     Delegate1127,
@@ -209,7 +209,7 @@ pub enum Moment {
     Person105p,
     /// 105h: an empty direct thread with a Pilot: Grok Bot's hero (mark, "Message Lead", four prompts).
     Hero105h,
-    /// 105m (walk r5, 12.png against Grok Bot's 07.png): a Pilot's long structured reply in its chat.
+    /// 105m (measured against Grok Bot): a Pilot's long structured reply in its chat.
     Reply105m,
     /// 105g (owner, Nov 15 night): a goal in a Pilot's DM, its tray over the DM composer while the Pilot works.
     Goal105g,
@@ -217,15 +217,15 @@ pub enum Moment {
     QuestionChannel106c,
     /// 201k: a coding thread's Pilot asks four questions: the first in the Ask tray on the chat box.
     Ask201k,
-    /// 201m (Nov 27 walk): the coding thread's box with several lines: the words on top, the controls under them.
+    /// 201m: the coding thread's box with several lines: the words on top, the controls under them.
     Lines201m,
     /// 201d: the coding thread's Details: Workspace, Usage and Context.
     Details201d,
     /// 201w: the coding thread past the warning mark (172k of 200k): the mark right of the model words.
     Warn201w,
-    /// 201f (walk-r2 lane L, Reason 03): the coding thread at rest on its first answer, Reason's status line under it.
+    /// 201f (Reason 03): the coding thread at rest on its first answer, Reason's status line under it.
     Done201f,
-    /// 201lv (walk r6 lane LR, Max's T3 Code shots of Nov 30 10:15): the coding thread's second run streaming, open:
+    /// 201lv (after T3 Code's work log): the coding thread's second run streaming, open:
     /// its thoughts, a read, its commands' group, the reasoning still coming. 201ld: that run just ended, folded to its
     /// line; 201lo: ended and opened again, the commands' group open.
     LiveRun201lv,
@@ -280,11 +280,11 @@ pub enum Moment {
     /// 102r: reactions under messages (the person's own highlighted) and the picker open from a hovered message.
     Reactions102r,
     Reactions105r,
-    /// 102e (walk r4, 52): a channel with nothing said yet: its mark, its name and how to start.
+    /// 102e: a channel with nothing said yet: its mark, its name and how to start.
     Empty102e,
-    /// 105t (walk r4, 23): a Pilot's open run with a tool load, a long path and a failed command, one calm line each.
+    /// 105t: a Pilot's open run with a tool load, a long path and a failed command, one calm line each.
     Tools105t,
-    /// 230r (walk r4 lane RA): a Pilot waiting on a sub-thread, then a report back: its summary first, its details
+    /// 230r: a Pilot waiting on a sub-thread, then a report back: its summary first, its details
     /// folded, inline code (a path, a list of code only) on its quiet wash.
     Report230r,
     /// 102u: 102r's pills, the Working pill on the person's post with its tooltip open (826).
@@ -327,8 +327,8 @@ pub enum Moment {
     /// 102mm: the timeline minimap in the left gutter, a strip hovered: its prompt and the opening of its answer
     /// (T3 Code's timeline minimap).
     Minimap102mm,
-    /// 102tt: a plain thread with one agent, drawn as T3 Code and Reason draw a thread (Max's review, Nov 23 2026,
-    /// 02.png): the person's bubbles on the right, each answer its closed "Worked for" line and plain words, a failed
+    /// 102tt: a plain thread with one agent, drawn as T3 Code and Reason draw a thread:
+    /// the person's bubbles on the right, each answer its closed "Worked for" line and plain words, a failed
     /// turn one notice, no summary line under the answer.
     Turns102tt,
     /// 102n: a Pilot's calls to Sequence's own tools (read the thread, posted, opened a sub-thread) as one quiet work
@@ -618,7 +618,7 @@ pub fn end_staged_run(cx: &mut App) {
     }
 }
 
-/// Scene 102x (review 15; walk r5 02): attachments as tiles, then a Pilot's reply with inline code and a file link.
+/// Scene 102x: attachments as tiles, then a Pilot's reply with inline code and a file link.
 pub(crate) fn items_review() -> Vec<data::Item> {
     use data::{t, Item, Who};
     vec![
@@ -664,7 +664,7 @@ pub(crate) fn items_service(retrying: bool) -> Vec<data::Item> {
     items
 }
 
-/// Scenes 104g and 104w: Lead and Shipper asked in #site-launch, each posting only its report (Max's 03.png); `live`, the
+/// Scenes 104g and 104w: Lead and Shipper asked in #site-launch, each posting only its report; `live`, the
 /// channel while Lead still works, its one line under Shipper's report.
 pub(crate) fn items_room(live: bool) -> Vec<data::Item> {
     use data::{at, t, Item, Who};
@@ -1026,7 +1026,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
             v.show_status(cx);
         }
         v.model.goal = match m {
-            // Max, Nov 26 walk: a channel draws no goal bar and no Queued chip. 106g keeps a goal in its thread to show
+            // A channel draws no goal bar and no Queued chip. 106g keeps a goal in its thread to show
             // it, with nothing waiting.
             QuestionGoal106g => Some(data::launch_goal()),
             Goal105g => Some(data::dm_goal()),
@@ -1366,21 +1366,21 @@ fn member_cluster(
         .into_any_element()
 }
 
-/// The Details toggle's glyph and the work panel's, never alike (walk 1739 K7: two near-identical panel icons). The
-/// work panel's door is the + (Max on r6: the </> button is dropped, Code is in the + menu).
+/// The Details toggle's glyph and the work panel's, never alike (two near-identical panel icons read as one). The
+/// work panel's door is the + (the </> button is dropped, Code is in the + menu).
 pub const DETAILS_GLYPH: &str = "info";
 pub const WORK_PANEL_GLYPH: &str = "plus";
-/// The header's icon buttons (Max on r5: "a bit bigger so they read as clickable"): the kit's 28 round icon button
+/// The header's icon buttons (a bit bigger, so they read as clickable): the kit's 28 round icon button
 /// with its hover fill, its glyph at the chat box's 18 (the kit's default is 16; the kit has no larger icon button).
 pub const HEADER_ICON: f32 = nova_kit::icons::BOX_ICON;
 
-/// The header's Details toggle, the same on every chat surface (Max, Nov 27 walk).
+/// The header's Details toggle, the same on every chat surface.
 pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
     let v = view.clone();
     details_button(move |_, cx| v.update(cx, |v, cx| v.toggle_details(cx)))
 }
 
-/// Details beside an open work panel (Max on r6, 22:03: one side panel at a time): `shut` puts the panel away, and
+/// Details beside an open work panel (one side panel at a time): `shut` puts the panel away, and
 /// Details opens in its place.
 pub fn details_instead(view: &Entity<ThreadView>, shut: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let v = view.clone();
@@ -1402,8 +1402,8 @@ pub(super) fn details_button(press: impl Fn(&mut Window, &mut App) + 'static) ->
         .into_any_element()
 }
 
-/// Reason's "..." in a session's top bar (walk-r2 lane L, Reason 03): the thread's own menu, the one its sidebar row and
-/// Details' More open; it names itself "Thread actions" (Max on r6: three buttons with distinct jobs).
+/// Reason's "..." in a session's top bar (Reason 03): the thread's own menu, the one its sidebar row and
+/// Details' More open; it names itself "Thread actions" (three buttons with distinct jobs).
 pub fn more_button(view: &Entity<ThreadView>) -> AnyElement {
     use nova_kit::overlays::KitTooltip;
     let v = view.clone();
@@ -1436,7 +1436,7 @@ pub const CLUSTER_RING: f32 = 2.0;
 pub const CLUSTER_OVERLAP: f32 = 6.0;
 
 /// How many faces the header shows for `count` members and what follows them (owner, Nov 5 2026: a whole company can
-/// be in a channel): every face up to 3, then 3 and "+N" (Max, Nov 26: five faces read busy), past 20 only "N people".
+/// be in a channel): every face up to 3, then 3 and "+N" (five faces read busy), past 20 only "N people".
 pub fn cluster_shape(count: usize) -> (usize, Option<String>) {
     match count {
         0..=3 => (count, None),
@@ -1520,7 +1520,7 @@ fn open_members(
             }
         }
     }
-    // Who is here, then the way to bring someone in (owner, Nov 19 review 5: adding a Pilot to a thread or a channel
+    // Who is here, then the way to bring someone in (adding a Pilot to a thread or a channel
     // is one press from the list of who is in it).
     if add {
         let v = view.clone();
@@ -1614,7 +1614,7 @@ pub fn coding(
     cx: &mut App,
 ) {
     // A Pilot's thread stays a Pilot thread, but beside the code pane its own panes stand in its column, never lifted
-    // into the bar over the pane's buttons (owner's walk, Nov 28, 39: the page beside it had no close).
+    // into the bar over the pane's buttons (the page beside it had no close).
     if let Some(mate) = pilot_dm(key, cx) {
         let view = thread(&format!("dm:{mate}"), cx);
         if view.read(cx).beside != beside {
@@ -1626,7 +1626,7 @@ pub fn coding(
         return;
     }
     let view = thread(key, cx);
-    // Max on r6, 22:03 ("The side panel should close when any other side panel opens up"): a work panel opening on a
+    // A side panel closes when any other side panel opens: a work panel opening on a
     // thread already drawn shuts its Details.
     let opening = beside && !view.read(cx).beside && view.read(cx).coding;
     if !view.read(cx).coding || view.read(cx).origin != origin || view.read(cx).beside != beside {
@@ -1641,11 +1641,11 @@ pub fn coding(
             if v.details_open {
                 v.details_usage = v.plan_windows(cx);
             }
-            // Max's review, Nov 23 2026: the model is in the chat box (T3 Code, Reason); the line under it says where the
+            // The model is in the chat box (T3 Code, Reason); the line under it says where the
             // thread runs.
             v.composer.update(cx, |c, cx| {
                 c.set_model_words(true, cx);
-                // Max, Nov 23: a coding thread's column is wider (T3 Code's), the chat box with it.
+                // A coding thread's column is wider (T3 Code's), the chat box with it.
                 c.set_column(nova_kit::units::chat_column(true), cx);
             });
             cx.notify();
@@ -1787,7 +1787,7 @@ pub fn channel(name: &str, window: &mut Window, cx: &mut App) -> Page {
     let rows = sessions::rows(&view.read(cx).model.items);
     // Owner, Nov 28 22:23 (shot 07): a channel's and a thread's title sits on the bar's left, discreet, as a coding
     // session's does; only a Pilot keeps the centred pill. A channel reads "#name" with no glyph (its "#" is its kind),
-    // a chat its bubble (an imported session is no channel: 836), a coding thread its laptop (Nov 22 walk, 08.png).
+    // a chat its bubble (an imported session is no channel: 836), a coding thread its laptop.
     let room = view.read(cx).room_kind(cx);
     let channel = !imported && room == nova_shell::Kind::Channel;
     // Owner, Nov 30 16:26: a thread wears where it runs, as its sidebar row does (`crate::computers`), never a bubble.
@@ -1990,7 +1990,7 @@ pub fn new_thread(window: &mut Window, cx: &mut App) -> Page {
             }
         });
     }
-    // LAYOUT.md call 4 (walk-r2 lane L, Reason 01): New's top bar is empty; the hero over the box names it.
+    // LAYOUT.md call 4 (Reason 01): New's top bar is empty; the hero over the box names it.
     Page {
         title: HeaderTitle::Custom(div().debug_selector(|| "new-top-bar".into()).into_any_element()),
         right: None,
@@ -2012,7 +2012,7 @@ pub const NO_PROVIDER: &str = "No provider is connected here.";
 /// The strip's button and the toast's action: the same noun as `NO_PROVIDER` (531).
 pub const CONNECT_PROVIDER: &str = "Connect a provider";
 /// Said on the bus when the person adds or removes a provider: open chats read again the model they start on, so the
-/// box never keeps "Connect a provider" until a relaunch (walk r3).
+/// box never keeps "Connect a provider" until a relaunch.
 pub const PROVIDERS_CHANGED: &str = "accounts://changed";
 
 /// Tells every open view that the person's providers changed ([`PROVIDERS_CHANGED`]).
@@ -2032,7 +2032,7 @@ const NOTICE_GLYPH: f32 = 20.;
 const NOTICE_GAP: f32 = sp_4;
 /// The glyph starts this far in: the tray's rows start their words on the same line.
 const NOTICE_SIDE: f32 = nova_kit::units::sp_7;
-/// A row of the notice: the kit's small pill (28 since review 14), so the line and a wrapped row of actions stand on one rhythm.
+/// A row of the notice: the kit's small pill (28 high), so the line and a wrapped row of actions stand on one rhythm.
 const NOTICE_ROW: f32 = nova_kit::controls::PillSize::Small.height();
 
 /// The notice's one action, at its right edge: a pill, as the onboarding provider step draws it.
@@ -2102,7 +2102,7 @@ pub(crate) fn failover_line(v: &serde_json::Value) -> SharedString {
     .into()
 }
 
-/// Review 8 ("a notice in the chat box"): the failover's line over the composer, as the other notices sit there, with
+/// A notice in the chat box: the failover's line over the composer, as the other notices sit there, with
 /// an X that puts it away. The end of the run takes it down too.
 pub(crate) fn failover_strip(
     note: SharedString,
@@ -2138,8 +2138,8 @@ pub(crate) fn too_long_strip(excess: usize, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// The access question on the chat box as the person starts typing (owner, walk r4 09: "It should request access when
-/// you start [typing in] the chat box"; he was asked mid-turn). Full access gives this chat's turns full access before
+/// The access question on the chat box as the person starts typing (it asks for access when the
+/// person starts typing, where it once asked mid-turn). Full access gives this chat's turns full access before
 /// they run; Keep asking leaves them as they are. Either answer is kept for the thread.
 pub(crate) fn access_strip(view: gpui::Entity<ThreadView>, cx: &App) -> AnyElement {
     let (keep_v, full_v) = (view.clone(), view);
@@ -2215,10 +2215,10 @@ pub(crate) fn notice(
                 .child(icon(glyph, 16., t.text2)),
         )
         .child(said.debug_selector(move || line_id.into()));
-    // Owner, Nov 20 review 7: a notice "should look the same way the goal or the queued prompts look, coming out of
-    // the page". It is the tray's shelf: the tray's fill and top corners, no outline, and the chat box covers its
+    // A notice looks the same way the goal and the queued prompts look, coming out of
+    // the page. It is the tray's shelf: the tray's fill and top corners, no outline, and the chat box covers its
     // bottom by the tray's overlap so the two read as one piece. It was a card of its own with a hairline and a gap.
-    // Max, Nov 27 walk (03.png): spanning the box's full width, the shelf's square foot showed around the pill's round
+    // Spanning the box's full width, the shelf's square foot showed around the pill's round
     // ends as a second outline. It stands in from each side as the Ask tray does, past the box's corners.
     // Owner ("you can tell transparency problems initially"): the box is translucent, so a
     // foot tucked under it showed through. The shelf ends on the box's top edge.
@@ -2240,8 +2240,8 @@ pub(crate) fn notice(
         .child(shelf_edge(NOTICE_RADIUS, false, t))
 }
 
-/// A shelf's edge over its top and sides, the box's hairline in dark where the shelf is the box's ground fill (Max: "our
-/// gray chat box ... a couple shades darker"), none in light; drawn over the shelf so it moves nothing. `round` closes
+/// A shelf's edge over its top and sides, the box's hairline in dark where the shelf is the box's ground fill (the gray
+/// chat box a couple of shades darker), none in light; drawn over the shelf so it moves nothing. `round` closes
 /// it all the way round for a shelf standing on its own (a tray over a docked card).
 pub(crate) fn shelf_edge(radius: f32, round: bool, t: &nova_kit::Theme) -> gpui::Div {
     let hair = nova_kit::units::hair(1.);
@@ -2419,7 +2419,7 @@ thread_local! {
     static ASK_CHANNEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The start block, the one Home and New both draw (owner, Nov 19 review 5: "they should be at least the same"): the
+/// The start block, the one Home and New both draw (they should be at least the same): the
 /// chosen kind's question, a group chat's people (nothing else over the box), the chat box, a thread's line under it
 /// (project, computer, worktree, branch), then what the page adds (`below`). A thread with a
 /// folder is a coding thread; without one it is a chat. `sel` names the column and the chat box for the page's tests.
@@ -2501,16 +2501,16 @@ pub fn start_block(
     // Nothing over a thread's chat box (as T3 Code): what it becomes is chosen from New, and a thread invites people
     // from its header once it exists. Only a group chat starts with its people there.
     let channel = v.new_kind == add::NewKind::Channel;
-    // Max, Nov 27 walk (03.png to 04.png): picking a folder moved the box sideways, wider. The New page keeps the
+    // Picking a folder moved the box sideways, wider. The New page keeps the
     // reading column whatever it becomes; the coding thread takes its own column once it exists.
-    // Reason 01 (walk-r2 lane L): New's box is Reason's small one, START_W wide, its words over a row of controls.
+    // Reason 01: New's box is Reason's small one, START_W wide, its words over a row of controls.
     let column = START_W;
     if v.composer.read(cx).column != column {
         v.composer.update(cx, |c, cx| c.set_column(column, cx));
     }
     v.composer.update(cx, |c, cx| c.set_tall(true, cx));
-    // New's place picks (Fable decision, Nov 23): computer, folder, workspace and branch, one row over the box (Max, Nov
-    // 27 2026: nothing under any box). A channel has none; the row keeps its height so choosing Channel moves nothing.
+    // New's place picks (Fable decision, Nov 23): computer, folder, workspace and branch, one row over the box
+    // (nothing under any box). A channel has none; the row keeps its height so choosing Channel moves nothing.
     let line = (!channel).then(|| {
         let press = |f: fn(nova_kit::overlays::Rect, &Entity<ThreadView>, &mut Window, &mut App)| -> Option<strip::Press> {
             let target = view.clone();
@@ -2594,13 +2594,13 @@ pub fn start_block(
         .into_any_element()
 }
 
-/// New > Chat channel's name field (walk r5, owner Nov 29: "it should ask you to make a channel name ... like a
-/// Discord, for example, Slack"): what it asks, and the button that makes the channel.
+/// New > Chat channel's name field (it asks for a channel name, as Discord or Slack do):
+/// what it asks, and the button that makes the channel.
 pub const CHANNEL_NAME_HINT: &str = "Name the channel";
 pub const CREATE_CHANNEL: &str = "Create";
 
-/// New's box width: the reading column every thread's box has (walk r5, owner Nov 29, 05: "vertically bigger, longer
-/// was the right one"; it was Reason's 668, NOTES.md 01-new-light).
+/// New's box width: the reading column every thread's box has (the bigger, longer box
+/// read right; it was Reason's 668, NOTES.md 01-new-light).
 pub const START_W: f32 = nova_kit::units::CONTENT_COLUMN;
 /// Reason's hero name over the box (its 20 / 420), on our type table's largest product size: 17 / 420, the page
 /// title's (BRAND 5 allows 12 to 17); its mark 20 before it, 16 over the box.
@@ -2612,8 +2612,8 @@ pub const HERO_MARK: f32 = 20.0;
 pub const START_KINDS: [&str; 2] = ["Coding thread", "Chat channel"];
 pub const HERO_GAP: f32 = 16.0;
 
-/// Reason's hero row over New's box (walk-r2 lane L, Reason 01), in our words (owner, Nov 28: "map to our actual
-/// product"): who answers on the left, the Pilot picked with its own mark and name, else nothing (no runner or provider
+/// Reason's hero row over New's box (Reason 01), in our words and mapped to our actual
+/// product: who answers on the left, the Pilot picked with its own mark and name, else nothing (no runner or provider
 /// names the screen; the box's model picker chooses the model); a channel names itself. On the right, where the
 /// work happens: our folder, workspace and branch picks (Reason's place switch is its own product's; a thread is a
 /// coding thread and a chat is a channel, so there is no mode to pick).
@@ -2624,11 +2624,11 @@ fn start_hero(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         (Some(c), _) => Some((nova_kit::overlays::menu::lead(&c.lead, HERO_MARK, t.text2, &t).into_any_element(), c.member.name.clone().into())),
         (None, _) => None,
     };
-    // Walk-r2 lane L, owner's third walk (Nov 28): "a selector like Reason's Cloud | Your computer" that picks what
+    // A selector like Reason's Cloud | Your computer that picks what
     // starts: a coding thread (in a project) or a chat channel, each with its kind's icon. Not the old Chat | Code mode
     // with a provider title.
     let at = usize::from(v.new_kind == add::NewKind::Channel);
-    // Walk r4 (20: "I don't like this square stuff. Never in our brand identity"): the kit's round pill tabs, no
+    // Square controls are not in the brand: the kit's round pill tabs, no
     // squared track and thumb.
     let kinds = nova_kit::controls::Segmented::view("start-kind", START_KINDS, at)
         .icons(&[add::NewKind::Code.icon(), add::NewKind::Channel.icon()])
@@ -2651,7 +2651,7 @@ fn start_hero(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
         .w_full()
         .min_h(u(HERO_ROW_H))
         .flex()
-        // Walk r3 TX: at 720 and Large the name and the switch do not fit side by side; the switch goes under it.
+        // At 720 and Large the name and the switch do not fit side by side; the switch goes under it.
         .flex_wrap()
         .items_center()
         .justify_between()
@@ -2886,7 +2886,7 @@ pub fn empty_state(
                 .child(label(model.name.clone(), Role::PAGE_HEAD, t.text1).mt(u(20.)))
                 .into_any_element()
         }
-        // A reply thread's panel shows its parent on top (Max, Nov 27 12:55 walk, 16.png: "# Thread" stood under it).
+        // A reply thread's panel shows its parent on top ("# Thread" stood under it).
         Kind::Channel if model.key.starts_with(thread_panel::KEY) => div().into_any_element(),
         Kind::Channel => div()
             .absolute()
@@ -2899,7 +2899,7 @@ pub fn empty_state(
             .justify_center()
             .px(u(16.))
             .flex_col()
-            // Walk r4 (owner, Nov 28, 52: "with a small chat like that it's difficult to communicate"): the channel's
+            // A small, bare empty channel was hard to start talking in: the channel's
             // mark (Details' head), its name, and one line on how to start. The name stays one line, cut with an
             // ellipsis at the column's width (T27: the wrapped giant title read as "a lot of fluff").
             .child(
@@ -3003,7 +3003,7 @@ mod tests {
         });
     }
 
-    /// Contract change (Max, Nov 26 walk): a channel draws no goal bar, so the goal's tests stand on a chat of turns.
+    /// Contract change: a channel draws no goal bar, so the goal's tests stand on a chat of turns.
     fn with_goal(view: &Entity<ThreadView>, cx: &mut App) {
         view.update(cx, |v, cx| {
             v.turns = true;
@@ -3012,7 +3012,7 @@ mod tests {
         });
     }
 
-    /// Contract change (Max, Nov 26 walk): the Queued chip is left on a group chat only, so its tests stand on one.
+    /// Contract change: the Queued chip is left on a group chat only, so its tests stand on one.
     fn with_group_goal(view: &Entity<ThreadView>, cx: &mut App) {
         view.update(cx, |v, cx| {
             v.model.kind = data::Kind::Group;
@@ -3189,7 +3189,7 @@ mod tests {
         assert!(vcx.debug_bounds("header-person-face").is_none() && vcx.debug_bounds("dm-title").is_some(), "control: a Pilot's DM wears the Pilot");
     }
 
-    /// Max, Nov 27 walk: the model control is the quiet words inside the box, on New, a coding thread and a Pilot's DM
+    /// The model control is the quiet words inside the box, on New, a coding thread and a Pilot's DM
     /// only. Contract change, owner Nov 28 (his words in DECISIONS.md, under the setup guide): the onboarding bot "should
     /// not be a model, when its a real chat then so be it". The live setup guide's box names none, and once the guide is
     /// let go its chat is a real chat whose box names the model it runs on. The surfaces come from the code: an exhaustive match on `data::Kind` (a new surface fails to compile here),
@@ -3576,7 +3576,7 @@ mod tests {
         assert!(add.left() == composer.left() && add.bottom() <= composer.top(), "a group chat's Add over its box: {add:?} {composer:?}");
     }
 
-    /// Max, Nov 27 walk: New shows the model it starts on inside the box, before send, never under it; a channel starts
+    /// New shows the model it starts on inside the box, before send, never under it; a channel starts
     /// with none.
     #[gpui::test]
     fn new_shows_its_model_inside_the_box(cx: &mut TestAppContext) {
@@ -3601,7 +3601,7 @@ mod tests {
     // a_new_coding_threads_line_holds_project_computer_worktree_and_branch is rewritten as
     // strip::tests::the_strip_reads_computer_folder_then_workspace_and_branch_at_the_right (Fable decision, Nov 23).
 
-    /// Review 5: a thread is a chat until it has a folder and a coding thread once it has one; the folder line says
+    /// A thread is a chat until it has a folder and a coding thread once it has one; the folder line says
     /// which, and choosing Channel takes the line away.
     #[gpui::test]
     fn a_threads_folder_decides_whether_it_codes(cx: &mut TestAppContext) {
@@ -3673,8 +3673,8 @@ mod tests {
     /// stands on the 4 px grid, Connect a provider is a pill whose right edge is the notice's content edge and sits
     /// centred in it, and the line never runs under the actions or out of the notice, at a wide window and at the
     /// narrowest chat column the minimum window leaves.
-    /// Contract change (owner, Nov 20 review 7: a notice "should look the same way the goal or the queued prompts
-    /// look, coming out of the page"): it is the tray's shelf, not a card with a hairline. The chat box covers its
+    /// Contract change (a notice looks the same way the goal and the queued prompts
+    /// look, coming out of the page): it is the tray's shelf, not a card with a hairline. The chat box covers its
     /// bottom by the tray's overlap, so what shows is measured to the chat box's top, and there is no hairline to
     /// count in the insets.
     #[gpui::test]
@@ -3718,7 +3718,7 @@ mod tests {
                 b(cx, boxsel),
             );
             let near = |a: gpui::Pixels, e: gpui::Pixels| (a - e).abs() <= px(1.);
-            // Contract change (Max, Nov 27 walk, 03.png; was the composer's full span): the shelf stands TRAY_INSET in
+            // Contract change (was the composer's full span): the shelf stands TRAY_INSET in
             // from each end, as the Ask tray does, so its square foot hides behind the pill's round ends.
             let inset = px(items::TRAY_INSET);
             assert!(
@@ -3796,8 +3796,8 @@ mod tests {
 
     /// 114 (owner pass, h1234): the rate limit is one notice row, a glyph, its line and the one quiet action on the
     /// right edge, not a pulled card of a 17 px title and two buttons. Contract change (BRAND.md 20: a notice is never
-    /// a bordered white card; the owner, Nov 20 review 7: a notice "should look the same way the goal or the queued
-    /// prompts look, coming out of the page"): the row is the shelf the chat box sits on, standing in from the box's
+    /// a bordered white card; a notice looks the same way the goal and the queued
+    /// prompts look, coming out of the page): the row is the shelf the chat box sits on, standing in from the box's
     /// sides by the tray's inset and ending on its top edge, not a card on the message column.
     #[gpui::test]
     fn the_rate_limit_is_one_quiet_row_on_the_column(cx: &mut TestAppContext) {
@@ -3997,7 +3997,7 @@ mod tests {
         let v = cx.update(|cx| thread("site-launch", cx));
         cx.update(|cx| {
             v.update(cx, |v, cx| {
-                // Contract change (Max, Nov 26 walk): 103's channel carries no goal, so the test brings its own.
+                // Contract change: 103's channel carries no goal, so the test brings its own.
                 v.model.goal = Some(data::launch_goal());
                 v.move_queued(2, 0, cx);
                 assert_eq!(
@@ -4016,7 +4016,7 @@ mod tests {
         });
     }
 
-    /// Owner (Nov 17 walk): a team thread (#site-launch) carries no goal bar; a code chat's goal bar says what it is,
+    /// A team thread (#site-launch) carries no goal bar; a code chat's goal bar says what it is,
     /// a goal icon and the word "Goal" before its title.
     #[test]
     fn the_pilot_panel_lists_the_runs_newest_steps_with_the_one_in_flight() {
@@ -4037,7 +4037,7 @@ mod tests {
         );
     }
 
-    /// Owner (Nov 17 walk): a DM never flips a stored message of the person's to the left; everyone else's stay on the
+    /// A DM never flips a stored message of the person's to the left; everyone else's stay on the
     /// left. Contract change (Good Company BRAND.md 10, Nov 19 2026; was "a channel post is a right-hand bubble"): a
     /// channel is rows, not bubbles, so the person's own post is a row on the left with their face, like anyone's.
     #[gpui::test]
@@ -4119,7 +4119,7 @@ mod tests {
         }
     }
 
-    /// Contract change (Max's review 15, Nov 24 2026; BRAND.md 16 amended; was a grey pill 24 high with the face): a
+    /// Contract change (BRAND.md 16 amended; was a grey pill 24 high with the face): a
     /// mention in a sent message is its name inline at the line's own height, no pill and no face, a Pilot's and a
     /// person's alike, in the person's post and in a Pilot's message; a Markdown body keeps the document renderer.
     #[gpui::test]
@@ -4341,7 +4341,7 @@ mod tests {
         );
     }
 
-    /// Max, Nov 26 walk (07.png, 106g): a channel is messaging, and agents work in its threads. With a goal and a
+    /// 106g: a channel is messaging, and agents work in its threads. With a goal and a
     /// message waiting in its thread, a channel draws no goal bar and no Queued chip and its + menu sets no goal; the
     /// message that waits is a ghost in the chat, as it is in a Pilot's chat. The same thread as a chat of turns has
     /// the bar and the menu row.
@@ -4700,7 +4700,7 @@ and pages"));
         cx.simulate_keystrokes("escape");
     }
 
-    /// W3 (Max's walkthrough, Nov 21 2026: "I'll check the run log..." was a bubble before "Worked for 4s"): words
+    /// W3 ("I'll check the run log..." was a bubble before "Worked for 4s"): words
     /// said before a step fold into the work line as a step of their own; only the answer after the last step is a
     /// bubble. A line between two steps folds into the same group.
     #[test]
@@ -4752,7 +4752,7 @@ and pages"));
 
     /// A direct thread's work is one quiet line among the bubbles (live and read back), opened by a click; a channel's
     /// live turn shows its steps.
-    /// Max's review, Nov 23 2026 (02.png): a failed turn is one notice. No "Failed" caption over it, and words that only
+    /// A failed turn is one notice. No "Failed" caption over it, and words that only
     /// repeat the error's raw detail fold into it; words of the agent's own stay (the control).
     #[test]
     fn a_failed_turn_is_one_notice() {
@@ -4767,7 +4767,7 @@ and pages"));
         match &run("Not logged in \u{00b7} Please run /login")[..] {
             [data::Item::Message { body, error: Some(e), .. }] => {
                 assert!(body.is_empty(), "the echoed detail is the notice: {body:?}");
-                // Contract change (walk r2 item 2): the card's sentence is "Claude is signed out." and its Sign in is the
+                // Contract change: the card's sentence is "Claude is signed out." and its Sign in is the
                 // way on, so "Connect it in Settings" is no longer in the notice.
                 assert_eq!((e.caption().as_ref(), e.text.as_ref(), e.sign_in.as_deref()), ("", "Claude is signed out.", Some("claude")));
             }
@@ -4938,7 +4938,7 @@ and pages"));
 
     /// Owner, Nov 5 2026: a channel can hold a whole company. Every face up to 3, then 3 and "+N", past 20 "N people";
     /// the list a click opens names everyone.
-    /// Contract change (Max, Nov 26; was every face up to 5): five faces read busy in the header, so the stack stops
+    /// Contract change (was every face up to 5): five faces read busy in the header, so the stack stops
     /// at three.
     #[test]
     fn the_member_cluster_shows_three_then_more_then_a_count() {
@@ -5107,7 +5107,7 @@ and pages"));
         });
     }
 
-    /// R10o (review 10): a thread a channel's hand-off opened shows there with its project's tile: on the folded chain
+    /// R10o: a thread a channel's hand-off opened shows there with its project's tile: on the folded chain
     /// in place of "From thread", and on the open hand-off row in place of the task.
     #[gpui::test]
     fn a_handoffs_thread_shows_with_its_project_tile(cx: &mut TestAppContext) {
@@ -5141,7 +5141,7 @@ and pages"));
         }
     }
 
-    /// R10f (review 10): at rest a doc chip is its glyph and name, cut to a length; its kind, pages and editor show only
+    /// R10f: at rest a doc chip is its glyph and name, cut to a length; its kind, pages and editor show only
     /// on hover, in the card over it.
     #[gpui::test]
     fn a_doc_chip_is_its_name_at_rest_and_its_details_on_hover(cx: &mut TestAppContext) {
@@ -5165,7 +5165,7 @@ and pages"));
         assert!(f32::from(name.size.width) <= super::items::DOC_NAME_MAX + 0.5, "the name is cut to a length: {name:?}");
     }
 
-    /// Review 15 sweep: a ticket's foot is its status in plain words: no pill, and no "Owner" naming the Pilot whose
+    /// A ticket's foot is its status in plain words: no pill, and no "Owner" naming the Pilot whose
     /// post it is.
     #[gpui::test]
     fn a_tickets_status_is_plain_words(cx: &mut TestAppContext) {
@@ -5201,7 +5201,7 @@ and pages"));
         }
         let preview = cx.debug_bounds("thread-preview").expect("103 shows the preview");
         let row = (0..40).find_map(|i| cx.debug_bounds(Box::leak(format!("replies-{i}").into_boxed_str()))).expect("the replies row");
-        // Contract change (walk r4 C, bottom-anchored talk): a row near the box aligns the card's foot with its own, so the
+        // Contract change (bottom-anchored talk): a row near the box aligns the card's foot with its own, so the
         // card stays off the box; otherwise it starts at its row's top.
         let foot = (f32::from(preview.bottom() - row.bottom())).abs() <= 1.5;
         assert!(foot || preview.top() >= row.top() - gpui::px(1.), "not above its row, over the message: {preview:?} vs {row:?}");
@@ -5267,7 +5267,7 @@ and pages"));
                     <= 1.5,
             "the card covers the chip: {card:?} against {chip:?}"
         );
-        // Review 6 (Nov 20: "too much shadow and a very big pill"): the card is the chip grown longer, its own height.
+        // Too much shadow and too big a pill before: the card is the chip grown longer, its own height.
         assert!(
             (f32::from(card.size.height - chip.size.height)).abs() <= 0.5,
             "the card is as tall as the chip: {card:?} against {chip:?}"
@@ -5294,7 +5294,7 @@ and pages"));
         );
     }
 
-    /// Review 6 (Nov 20: "From your brain" was "too prominent and thick, fold it in with the tool calls"): what the turn
+    /// "From your brain" was too prominent and thick, so it folds in with the tool calls: what the turn
     /// read from memory is one step row, a step's height, under the name and ahead of the words, as the coding thread's
     /// steps are; it was a line of its own under the words.
     #[gpui::test]
@@ -5337,7 +5337,7 @@ and pages"));
         );
     }
 
-    /// Review 8 (Nov 20 2026): no step claims the brain. A recall reads "Searched notes" with the search glyph, and a
+    /// No step claims the brain. A recall reads "Searched notes" with the search glyph, and a
     /// thinking step has the lightbulb; the brain glyph is kept for the brain's own settings.
     #[gpui::test]
     fn a_recall_reads_as_a_search_and_thinking_is_not_the_brain(cx: &mut TestAppContext) {
@@ -5368,14 +5368,14 @@ and pages"));
             (items::RECALL_WORDS, items::RECALL_GLYPH),
             ("Searched notes", "search")
         );
-        // Review 15 #7 (Max, Nov 24): no date after the words ("Searched notes Oct 23"); the chevron follows them, on
+        // No date after the words ("Searched notes Oct 23"); the chevron follows them, on
         // the steps' size and grey.
         let words = cx.debug_bounds(sel(format!("brain-words-{ix}"))).expect("the words");
         let chev = cx.debug_bounds(sel(format!("brain-chev-{ix}"))).expect("the chevron");
         assert!((f32::from(chev.left() - words.right()) - 4.0).abs() < 0.5, "nothing between the words and the chevron: {words:?} {chev:?}");
         let want = cx.update(|win, _| nova_kit::typeface::text_width(items::RECALL_WORDS, items::STEP_WORDS, win));
         assert!((f32::from(words.size.width) - want).abs() < 1.0, "at the steps' 14: {words:?} vs {want}");
-        // Contract change (walk-r2 lane R): Reason's body is 14 too, so the ramp is by colour; the steps keep the
+        // Contract change: Reason's body is 14 too, so the ramp is by colour; the steps keep the
         // working line's size and never read bigger than the message.
         assert!(items::STEP_WORDS.size == items::WORK_ROLE.size && items::WORK_ROLE.size <= nova_kit::typeface::Role::MESSAGE.size, "one ramp: the steps on the working line's size, never over the message");
         assert_eq!(real::glyph("think"), "lightbulb");
@@ -5394,7 +5394,7 @@ and pages"));
         );
     }
 
-    /// Owner (Nov 17 walk): a peer's report drops its output as a chip that says "Output" and hugs its content, not a
+    /// A peer's report drops its output as a chip that says "Output" and hugs its content, not a
     /// bar as wide as the column.
     #[gpui::test]
     fn a_handoffs_output_chip_says_output_and_hugs_its_content(cx: &mut TestAppContext) {
@@ -5425,7 +5425,7 @@ and pages"));
             f32::from(chip.size.width) < 360.,
             "the chip hugs its content, not the column: {chip:?}"
         );
-        // Owner (Nov 17 walk): the live line reads whole, never "Watching 4 pages for broken lin...".
+        // The live line reads whole, never "Watching 4 pages for broken lin...".
         let line = "Watching 4 pages for broken links";
         let need = cx.update(|window, _| {
             crate::pages::settings::ui::text_w(line, nova_kit::typeface::Role::SECONDARY, window)
@@ -5440,8 +5440,8 @@ and pages"));
     }
 
     /// Owner, Nov 17: the doc's preview shows the real doc (its own first lines, no skeleton) beside the chip; a click
-    /// puts the doc side by side and closes the preview. Rewritten for Max's walk, Nov 27 17:39 (17.png: "when hovering
-    /// it, I don't like the hover"): a hover no longer opens the preview; a scene's staged peek still draws it.
+    /// puts the doc side by side and closes the preview. Rewritten (the hover preview got in the way when
+    /// hovering it): a hover no longer opens the preview; a scene's staged peek still draws it.
     #[gpui::test]
     fn a_doc_chip_hover_opens_no_preview_and_a_click_opens_it(cx: &mut TestAppContext) {
         init(cx);
@@ -5564,7 +5564,7 @@ and pages"));
         assert!(
             ((f32::from(card.left() - row.right()) - 6.0).abs() <= 1.5
                 || (f32::from(row.left() - card.right()) - 6.0).abs() <= 1.5)
-                // Contract change (walk r4 C): or foot-aligned with the row when the box is under it.
+                // Contract change: or foot-aligned with the row when the box is under it.
                 && (f32::from(card.top() - row.top()).abs() <= 1.5 || f32::from(card.bottom() - row.bottom()).abs() <= 1.5),
             "the preview hugs the row, a 6 px gap beside it, top-aligned: {card:?} against {row:?}"
         );
@@ -6219,8 +6219,8 @@ and pages"));
         );
     }
 
-    /// Owner, Nov 20 2026 (review 10: "the time when it comes to the prompts like 10:44 and Shipper 10:51 should only
-    /// show when you hover"): no message shows its time at rest; hovering a message's row fades its time in beside its
+    /// Times beside prompts (10:44, Shipper 10:51) show only on hover:
+    /// no message shows its time at rest; hovering a message's row fades its time in beside its
     /// name, and only its own.
     #[gpui::test]
     fn a_messages_time_shows_only_while_its_row_is_hovered(cx: &mut TestAppContext) {
@@ -6288,7 +6288,7 @@ and pages"));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         // The person's own post (1) is a bubble whose open picker hangs over its pills, so its Working pill's tooltip is
-        // checked held open under 102u below (owner, Nov 17 walk: mine on the right).
+        // checked held open under 102u below (mine on the right).
         let cases = [
             ("reaction-0-0-mine", "Done"),
             ("reaction-0-1", "Seen"),
@@ -6865,7 +6865,7 @@ and pages"));
             // The kit paints a mark in a canvas of at least its 14 px floor, from the slot's top left.
             let painted = px(mark.size.height).max(nova_kit::marks::paint::MIN_PX);
             let (dx, dy) = reactions::ink_offset(who, painted);
-            // Contract change (walk r5, owner Nov 29, 01.png: "It should be just be the icon"): no frame, so the slot
+            // Contract change (just the icon): no frame, so the slot
             // runs from the count's gap to the reaction's own right edge, with no hairline or inset to take off.
             let slot = (
                 (px(count.right()) + reactions::PILL_GAP + px(pill.right()) - reactions::PILL_PAD) / 2.,
@@ -6904,7 +6904,7 @@ and pages"));
         );
     }
 
-    /// Walk r5 (owner, Nov 29, 12.png: "it looks so like raw and unstructured ... not very fluid"; 07.png, Grok Bot, is
+    /// A long reply read raw and unstructured, not fluid (Grok Bot's layout is
     /// the target): a Pilot's long structured reply in its chat reads as Markdown (a bold lead, a list) in a bubble no
     /// wider than the reading measure, never the 704 slab that ran across the column. Control: a short reply's bubble
     /// still hugs its words.
@@ -6929,7 +6929,7 @@ and pages"));
         assert!(cx.debug_bounds("md-list").is_some(), "its points are a list");
     }
 
-    /// Contract change (Max, Nov 27 12:55 walk, 10.png and 18.png; was owner 01:26Z and review 15): an answer in the
+    /// Contract change: an answer in the
     /// prompt's shape (core ANSWER_HOW) is no separate card. It drew raw backticks, ran off the column and cut chips out
     /// of its lines; now it is the reply's one Markdown body like every other, its outputs a list, and a page it names
     /// its chip under the words.
@@ -6958,7 +6958,7 @@ and pages"));
         assert_eq!(doc.0.last().map(last).as_deref(), Some("Next: point the main site at it."));
     }
 
-    /// Review 15 #2 (Max, Nov 24), rewritten for the one renderer (Nov 27 12:55 walk, 10.png): an output path too long
+    /// Rewritten for the one renderer: an output path too long
     /// for its line lists its last folder, never a cut middle of the path; a short one lists whole.
     #[test]
     fn a_long_output_path_shows_its_tail_never_a_cut() {
@@ -6969,7 +6969,7 @@ and pages"));
         assert!(md.contains("- `launch-site`") && md.contains("- `src/app.rs`") && !md.contains("C:/Users"), "{md}");
     }
 
-    /// Max's walk, Nov 27 17:39 (21.png): list items drawn as code. A prose line among an answer's outputs was taken
+    /// List items drawn as code. A prose line among an answer's outputs was taken
     /// for a file and wrapped in backticks whole ("Not checked: the running app..."), and a line that opened with a
     /// code word lost that backtick and ended on a stray one ("so I did not run it.`"). A note reads as written.
     #[test]
@@ -6989,7 +6989,7 @@ and pages"));
         assert!(item(4).iter().all(|r| r.style.code), "a path with a space is still a path: {:?}", item(4));
     }
 
-    /// Review 15 #7 (Max, Nov 24): an open run's finished steps read on the working line's size (14), so "Worked for", its
+    /// An open run's finished steps read on the working line's size (14), so "Worked for", its
     /// steps and the body are one ramp; they were 13.
     #[gpui::test]
     fn a_finished_step_reads_on_the_working_lines_size(cx: &mut TestAppContext) {
@@ -7017,7 +7017,7 @@ and pages"));
         assert_eq!(items::STEP_WORDS.size, items::WORK_ROLE.size, "one size with Worked for");
     }
 
-    /// Max, Nov 25 walk (23.png): opening a "Worked" row drew a whole HTML heredoc over the messages around it. A command
+    /// Opening a "Worked" row drew a whole HTML heredoc over the messages around it. A command
     /// step's text holds its newlines; the row is one line high, so the rest bled over what stood below. Every step is one
     /// line, in order, and the rows around the open run keep clear of it.
     #[gpui::test]
@@ -7084,7 +7084,7 @@ and pages"));
         assert_eq!(meta.as_deref(), Some("Ran cargo test"), "the Worked row's step has it too");
     }
 
-    /// Max, Nov 25 walk (22.png): "Opened a sub-thread" sat in the Worked row with nothing to press. A step that opened a
+    /// "Opened a sub-thread" sat in the Worked row with nothing to press. A step that opened a
     /// thread is a pressable row in a coding thread and in a Pilot chat alike, and it leads to that thread.
     #[gpui::test]
     fn an_opened_sub_thread_step_is_pressable_and_leads_to_its_thread(cx: &mut TestAppContext) {
@@ -7100,7 +7100,7 @@ and pages"));
                     duration: "23s".into(),
                     steps: vec![step("Opened a sub-thread", Some(77)), step("Used workspace", None)],
                     closing: None,
-                    // The run stands open in both, as the person opened it. Contract change (Max, DECISIONS, Coding
+                    // The run stands open in both, as the person opened it. Contract change (DECISIONS, Coding
                     // thread: "'Worked for Xs' collapsed"): a coding thread's runs start closed too, so the flag
                     // reads the other way only where the person's Steps choice opens runs (it read `coding`).
                     collapsed: crate::pages::settings::appearance::steps_open(coding),
@@ -7109,7 +7109,7 @@ and pages"));
             for _ in 0..3 {
                 cx.update(|window, cx| window.draw(cx).clear(cx));
             }
-            // Contract change (Max, Nov 30 10:15, T3 Code's work log): a coding thread's tool steps in a row are one
+            // Contract change (T3 Code's work log): a coding thread's tool steps in a row are one
             // group row, "Performed 2 other actions", that opens on them; the person opens it first.
             if coding {
                 let group = cx.debug_bounds("step-group-0-0").expect("coding: the two steps are one group row");
@@ -7138,7 +7138,7 @@ and pages"));
     /// Owner 23:30Z ("the tools chip and the attached-file clip look iffy"): one thin chip for every reference. A tool
     /// chip and a file chip in a message, the draft's chip and the same tool on a goal step are one line thin, the same
     /// height, and the same tool reads the same width in the message and on the step.
-    /// Max, Nov 23: a coding thread's messages and chat box take a wider column than a channel's (T3 Code's 46rem),
+    /// A coding thread's messages and chat box take a wider column than a channel's (T3 Code's 46rem),
     /// still centred; a channel keeps the reading column.
     #[gpui::test]
     fn a_coding_threads_column_and_chat_box_are_wider_and_centred(cx: &mut TestAppContext) {
@@ -7162,7 +7162,7 @@ and pages"));
         let (col, boxed) = (cx.debug_bounds("composer-column").unwrap(), cx.debug_bounds(Box::leak(format!("composer-{key}-box").into_boxed_str())).unwrap());
         assert_eq!(f32::from(col.size.width), CODING_COLUMN, "the coding column: {col:?}");
         assert_eq!(f32::from(boxed.size.width), CODING_COLUMN, "the chat box fills it: {boxed:?}");
-        // Contract change (walk r6, Max: the run card floats at a coding thread's right; coordinator's r6 review: the
+        // Contract change (the run card floats at a coding thread's right; the
         // column stays centred wherever its gutter holds the card, and moves left only as far as the card needs). At
         // 1400 the gutter is 260, short of the card's room, so the column keeps its width and stands clear of the card.
         let card = cx.debug_bounds("obs-card").expect("the run card");
@@ -7182,7 +7182,7 @@ and pages"));
         assert_eq!(f32::from(col.size.width), CHAT_COLUMN, "a channel keeps the reading column: {col:?}");
     }
 
-    /// Max, Nov 23: with its pane shut, the sample coding thread (201) reads in the coding column, not a fixed box.
+    /// With its pane shut, the sample coding thread (201) reads in the coding column, not a fixed box.
     #[gpui::test]
     fn the_sample_coding_thread_with_its_pane_shut_reads_in_the_coding_column(cx: &mut TestAppContext) {
         init(cx);
@@ -7195,7 +7195,7 @@ and pages"));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("pane-close").is_none(), "the pane is shut");
-        // Contract change (walk r6, Max: the run card floats at a coding thread's right and puts away to its rail):
+        // Contract change (the run card floats at a coding thread's right and puts away to its rail):
         // beside the card the reference window's column gives the card its room; put away, the thread reads in the
         // coding column.
         let (col, card) = (cx.debug_bounds("composer-column").unwrap(), cx.debug_bounds("obs-card").expect("the run card"));
@@ -7239,7 +7239,7 @@ and pages"));
         }
     }
 
-    /// Max, Nov 25 walk (27.png): in a coding thread the working row wore the Pilot's face (the Pilot chat's mark), and a
+    /// In a coding thread the working row wore the Pilot's face (the Pilot chat's mark), and a
     /// plain answer's hover buttons sat on its prose at the right edge. A coding thread has no Pilot face; the buttons
     /// hang under the answer's last line, never over its words.
     #[gpui::test]
@@ -7380,7 +7380,7 @@ and pages"));
                 queue: vec![],
                 paused: false,
             });
-            // Contract change (Max, Nov 26 walk): a channel draws no goal bar, so the step stands on a chat of turns.
+            // Contract change: a channel draws no goal bar, so the step stands on a chat of turns.
             v.turns = true;
             v.tray_open = true;
         });
@@ -7414,7 +7414,7 @@ and pages"));
         );
     }
 
-    /// Review 5 (Nov 19: "make sure you can add pilots in different threads, channels"): the list of who is in a
+    /// Pilots can be added in any thread or channel: the list of who is in a
     /// channel ends with the way to bring someone in, and pressing it opens the add menu in the list's place.
     #[gpui::test]
     fn the_member_list_ends_with_add_and_it_opens_the_add_menu(cx: &mut TestAppContext) {
@@ -7471,7 +7471,7 @@ and pages"));
         );
     }
 
-    /// Review 5 (Nov 19: "the skills and the tools that you use in the chat, we need to make sure that's rounded"):
+    /// The skills and tools used in the chat are rounded:
     /// a chip is a full pill in a message and in the draft, as BRAND.md asks of every chip. And at any width the comma
     /// after a chip stays on the chip's line: it never starts the next line alone.
     #[gpui::test]
@@ -7643,7 +7643,7 @@ name: old
                 assert!(matches!(&v.model.items[1], data::Item::Bubble { text, .. } if text.as_ref() == "Email, name and company"));
             })
         });
-        // Contract change (Max, Nov 26 2026): no card offers Reply in thread (it only prefilled the chat box with the
+        // Contract change: no card offers Reply in thread (it only prefilled the chat box with the
         // Pilot's name); the message's hover has the real one, so that half of this test is gone.
     }
 
@@ -7662,8 +7662,8 @@ name: old
         for _ in 0..3 {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
-        // Changed contract (owner, Nov 17 walk: the question pops up above the chat box): the asking post's card waits in
-        // the dock. Contract change (Max, Nov 26 2026; was the Pilot's 20 px face on the docked card): the Ask tray is
+        // Changed contract (the question pops up above the chat box): the asking post's card waits in
+        // the dock. Contract change (was the Pilot's 20 px face on the docked card): the Ask tray is
         // part of the chat box and draws no face; the top bar names the Pilot.
         assert!(
             cx.debug_bounds("question-dock").is_some(),
@@ -7756,13 +7756,13 @@ name: old
             cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("dm:Lead"), cx));
         put(&view, data::items_106(), cx);
         cx.run_until_parked();
-        // Contract change (Max, Nov 26 2026; was the card's foot with Send): the Ask tray asks with its rows alone.
+        // Contract change (was the card's foot with Send): the Ask tray asks with its rows alone.
         assert!(cx.debug_bounds("q-opt-1-0").is_some() && cx.debug_bounds("q-foot-1").is_none(), "the open tray asks, with no foot");
         assert!(
             cx.debug_bounds("q-answer-1").is_none(),
             "nothing answered yet"
         );
-        // Changed contract (owner, Nov 17 walk): an open question waits in the dock above the composer, not the timeline.
+        // Changed contract: an open question waits in the dock above the composer, not the timeline.
         let dock = cx
             .debug_bounds("question-dock")
             .expect("the open card waits in the dock");
@@ -8098,7 +8098,7 @@ name: old
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        // Contract change (Max, Nov 26): the stack stops at three faces, so the sample's five members draw its three
+        // Contract change: the stack stops at three faces, so the sample's five members draw its three
         // people and "+2". The Pilots' discs are checked on a channel of the person and the two Pilots.
         assert!(cx.debug_bounds("cluster-mark-2").is_some() && cx.debug_bounds("cluster-mark-3").is_none() && cx.debug_bounds("cluster-tile-0").is_none(), "five members: three faces");
         cx.update(|_, cx| {
@@ -8184,7 +8184,7 @@ name: old
 
     /// T62 (owner, Nov 6: "I love how the settings pops out on the agent; I don't like how it takes you to settings"):
     /// the rest of a Pilot's settings pop out over the thread and the route never changes. Contract change
-    /// (Max's walkthrough, Nov 21 2026: no second panel repeating Model and Autonomy over Details): "More settings"
+    /// (no second panel repeating Model and Autonomy over Details): "More settings"
     /// under Details' Autonomy opens the Pilot's own page in the Settings sheet over the thread, not a second card.
     #[gpui::test]
     fn agent_settings_pop_out_in_place_and_never_leave_the_thread(cx: &mut TestAppContext) {
@@ -8388,7 +8388,7 @@ name: old
                 "{}: one icon size",
                 s.text
             );
-            // Review 15 #7 (Max, Nov 24): a step's words are on the working line's size, 14, like the body.
+            // A step's words are on the working line's size, 14, like the body.
             if !s.running && !(s.glyph == "play") {
                 let w = cx.debug_bounds(sel(format!("step-words-{}", s.text))).unwrap_or_else(|| panic!("{}: its words", s.text));
                 let want = cx.update(|win, _| nova_kit::typeface::text_width(&s.text, items::STEP_WORDS, win));
@@ -8480,7 +8480,7 @@ name: old
             "under the message text"
         );
         let src = include_str!("items.rs");
-        // Max, Nov 30 11:38 ("not just snap change, but like stream shimmer change"): the line is drawn by
+        // A stage change streams in with a shimmer, not a snap: the line is drawn by
         // `staged_line`, whose shimmer can sweep a new stage word in; it still runs from third text.
         let live = src
             .split("fn staged_line")
@@ -8496,7 +8496,7 @@ name: old
 
     /// Owner (Nov 15 night): a file opens beside its channel's chat; in that narrow column the goal strip's step gives
     /// way with an ellipsis so its tools stay inside the strip, and the placeholder stays one line.
-    /// Contract change (Nov 19 review 5): the strip no longer counts the queue ("3 queued"); each message that waits
+    /// Contract change: the strip no longer counts the queue ("3 queued"); each message that waits
     /// is its own row under the strip, so the step now has to clear only the tools.
     #[gpui::test]
     fn beside_a_file_the_goal_strip_and_the_composer_fit_the_narrow_column(
@@ -8534,7 +8534,7 @@ name: old
             pause.right() <= row.right(),
             "the tools stay inside the strip: {pause:?} in {row:?}"
         );
-        // Contract change (Max, Nov 22): the messages that wait are one chip under the strip until it is pressed.
+        // Contract change: the messages that wait are one chip under the strip until it is pressed.
         let chip = cx
             .debug_bounds("queue-chip")
             .expect("the messages that wait show under the strip, shut or open");
@@ -8555,7 +8555,7 @@ name: old
             queued.bottom() <= chip.bottom() && queued.left() >= row.left() && queued.right() <= row.right(),
             "{queued:?} over the chip, inside the strip's width {row:?}"
         );
-        // Its words give way to its pill in this narrow column: they drew under it before (Nov 19 review 5).
+        // Its words give way to its pill in this narrow column: they drew under it before.
         let (words, pill) = (
             cx.debug_bounds("queue-text-0").expect("the queued words"),
             cx.debug_bounds("queue-pill-Steer now").expect("its pill"),
@@ -8632,8 +8632,8 @@ name: old
             Some("1 needs you")
         );
         assert_eq!(st::PANEL_W, 420.0, "the embedded thread gets the side thread's width");
-        // Contract change (owner, Nov 29 12:50 walk, 03: "When you tell a pilot to do something it just does it,
-        // delegates, you see everything under it systematically"): Shipper's reply comes first and the sub-threads hang
+        // Contract change (a Pilot told to do something does it and
+        // delegates, with everything under it in order): Shipper's reply comes first and the sub-threads hang
         // under it, so their rows are items 2 to 4, not 1 to 3.
         assert!(open.debug_bounds("sessions-row-i2").is_none() && open.debug_bounds("sessions-row-i3").is_none(), "no duplicate vertical row list");
         // Needs you wins over working and PR ready, whatever order the stream started them in; the other two are one
@@ -8654,7 +8654,7 @@ name: old
         assert!(open.debug_bounds("sessions-child-i2").is_some(), "one click switches the embedded sub-thread");
     }
 
-    /// Max, Nov 26 (j4c): the channel's box and the open sub-thread's box stand on one line; the strip under the
+    /// j4c: the channel's box and the open sub-thread's box stand on one line; the strip under the
     /// sub-thread's box names its folder and branch before the model, and the ring is the plus button's border, not in it; that box has no mic (the channel keeps the one
     /// on screen); and the switcher's pills end inside their row.
     #[gpui::test]
@@ -8670,7 +8670,7 @@ name: old
         let child = "session:site-launch:i3";
         let (host, pane) = (at(cx, "composer-site-launch-box"), at(cx, &format!("composer-{child}-box")));
         assert!(f32::from(host.bottom() - pane.bottom()).abs() < 0.5 && f32::from(host.top() - pane.top()).abs() < 0.5, "one baseline: {host:?} {pane:?}");
-        // Max, Nov 27 walk: its model is the words inside its own box, nothing under it, and no box has a mic.
+        // Its model is the words inside its own box, nothing under it, and no box has a mic.
         let model = at(cx, &format!("composer-{child}-model"));
         assert!(model.left() >= pane.left() && model.right() <= pane.right() && model.top() >= pane.top() && model.bottom() <= pane.bottom(), "the model is in the pane's box: {model:?} {pane:?}");
         for gone in ["thread-strip", "strip-folder", "strip-model"] {
@@ -8685,7 +8685,7 @@ name: old
         }
     }
 
-    /// Max, Nov 26 review ("the top of the sub-thread is just a lot to read"): the pane's head is the thread's mark, its
+    /// The top of the sub-thread was a lot to read: the pane's head is the thread's mark, its
     /// whole title, one state glyph and the quiet buttons, with no words beside the title; the switcher under it is one
     /// small pill a sub-thread (its mark and state, never a cut title) and shows only with more than one. The mark is
     /// the project's tile, the one the sidebar's row wears.
@@ -8737,7 +8737,7 @@ name: old
         assert!(cx.debug_bounds("sessions-head").is_some() && cx.debug_bounds("sessions-switcher").is_none(), "one sub-thread draws no switcher");
     }
 
-    /// Max, Nov 27 17:39 walk (06: an email, "Max", "56% left"; "Don't show the names"): Details' Usage is one row per
+    /// No names in Usage (it showed an email, the plan and "56% left"): Details' Usage is one row per
     /// window of the plan the thread runs on, as T3 Code's (07): its words, a bar with the even-pace tick, the percent.
     #[gpui::test]
     fn details_usage_is_a_row_per_window_with_no_account_name(cx: &mut TestAppContext) {
@@ -8764,9 +8764,9 @@ name: old
             assert!(cx.debug_bounds(gone).is_none(), "no account name or plan row: {gone}");
         }
         assert!(cx.debug_bounds("details-workspace-add").is_some(), "P2: Workspace adds project folders");
-        // Contract change (Max, Nov 30 23:53: "context is obviously under the wrong thing. We had it in some other
-        // screenshots"): as DECISIONS' "One Details panel" orders it, Context is its own section after Usage, its head
-        // saying "Context" once and its row not repeating the word (the 17:39 walk's "a heading that repeats its word").
+        // Contract change (Context sat under the wrong thing; earlier designs had it in
+        // its own place): as DECISIONS' "One Details panel" orders it, Context is its own section after Usage, its head
+        // saying "Context" once and its row not repeating the word (a heading that repeats its word reads twice).
         // Was: Context is the list's last row.
         let (usage, context) = (cx.debug_bounds("details-usage").expect("Usage"), cx.debug_bounds("details-context").expect("the Context row"));
         let head = cx.debug_bounds("details-head:Context").expect("Context's own head");
@@ -8783,7 +8783,7 @@ name: old
         let route = crate::pages::surfaces::scene_route("changes");
         let (_, cx) = cx.add_window_view(move |_, _| crate::Nova::new(route, nova_shell::Chrome::Mac));
         cx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_W), gpui::px(nova_kit::units::WINDOW_H)));
-        // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane
+        // Contract change (the pane took up almost 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
         cx.update(|w, cx| crate::pages::surfaces::widen_pane(w, cx));
@@ -9235,7 +9235,7 @@ name: old
         assert!(cx.debug_bounds("details-create-button").is_some(), "New routine stays the last row");
     }
 
-    /// Max's walkthrough, Nov 21 2026: the Model row opens one picker, in place, and it holds every connected agent's
+    /// The Model row opens one picker, in place, and it holds every connected agent's
     /// models under their names, not the thread's agent's alone; no second panel opens over it.
     #[gpui::test]
     fn the_details_model_row_opens_one_picker_with_every_connected_model(cx: &mut TestAppContext) {
@@ -9291,7 +9291,7 @@ name: old
         nova_kit::motion::run_out();
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
         draw(cx);
-        // Contract change (Max's walkthrough, Nov 21 2026: no second panel repeating Model and Autonomy over
+        // Contract change (no second panel repeating Model and Autonomy over
         // Details): the rest is the Pilot's own page in the Settings sheet over the thread, not a card.
         assert!(!cx.update(|_, cx| nova_kit::overlays::is_open(super::dm::ID, cx)), "More settings opens no card");
         assert_eq!(cx.update(|_, cx| crate::pages::settings::sheet::shown(cx)).as_deref(), Some("pilots/lead"), "More settings opens the Pilot's page");
@@ -9417,10 +9417,10 @@ name: old
                 "no arrow steals the title's width: {row:?}"
             );
         }
-        // Owner (Nov 17 walk): a session's state is an icon in its status colour, not only a word; a loop's last run
+        // A session's state is an icon in its status colour, not only a word; a loop's last run
         // reads as its words (audit r9: the glyph beside the time read as a second schedule glyph).
         let t = cx.update(|_, cx| nova_kit::ActiveTheme::theme(cx).clone());
-        // Contract change (walk r4, 17: "I don't like this little blue eye guy"): a sub-thread at work wears no state
+        // Contract change (the little blue eye read as noise): a sub-thread at work wears no state
         // glyph (no sky eyes); its face leads and its second line shimmers, as a working thread's row does (DECISIONS,
         // Sidebar). Every other state keeps its icon.
         for r in &rows {
@@ -9457,8 +9457,8 @@ name: old
                 "{file}: a state glyph goes through state_icon"
             );
         }
-        // Review 8 (Nov 20 2026): the block lists the Pilot's work, each with its state in words under its title.
-        // Contract change (Nov 25 walk): it is named "Sub-threads" and lists the threads the Pilot opened.
+        // The block lists the Pilot's work, each with its state in words under its title.
+        // Contract change: it is named "Sub-threads" and lists the threads the Pilot opened.
         assert_eq!(d::SUBAGENTS, "Sub-threads");
         assert_eq!(
             d::session_line(Some(nova_shell::SessionStatus::NeedsYou)).0,
@@ -9491,7 +9491,7 @@ name: old
                 l.id
             );
         }
-        // Contract change (owner, Nov 17 walk: T3 Code's switch): a loop row says how often it runs and carries an
+        // Contract change (T3 Code's switch): a loop row says how often it runs and carries an
         // on/off switch, not play or pause; the row click is the way to edit, so no pencil (audit r9).
         assert!(
             cx.debug_bounds("details-loop-every-triage").is_some(),
@@ -9529,7 +9529,7 @@ name: old
             cx.debug_bounds("details-loop-switch-on-triage").is_some(),
             "and it now reads on"
         );
-        // Owner (Nov 17 walk): a session row says whose it is: the Pilot's own or a sub-agent, with the doer's face.
+        // A session row says whose it is: the Pilot's own or a sub-agent, with the doer's face.
         let pilot = cx.update(|_, cx| view.read(cx).model.pilot.clone().unwrap().0);
         for r in &rows {
             let (_, sel) = d::session_line(r.status);
@@ -9563,8 +9563,8 @@ name: old
     }
 
     /// J3: a session this thread started draws as one session line: at most 520 wide, its mark, title, the state's
-    /// word, "3 files" and the chevron, all inside the line. Contract change (owner, Nov 29 12:50 walk, 03: "you see
-    /// everything under it systematically"): the line is a compact row on its Pilot's tree, a peer line's height, no
+    /// word, "3 files" and the chevron, all inside the line. Contract change (everything
+    /// under it reads in order): the line is a compact row on its Pilot's tree, a peer line's height, no
     /// longer a 40-tall card.
     #[gpui::test]
     fn a_started_session_draws_as_one_session_line(cx: &mut TestAppContext) {
@@ -9634,9 +9634,9 @@ name: old
             cx.debug_bounds("handoff-row-2").is_none(),
             "running, and still folded: no hand-off rows"
         );
-        // Contract change (owner, Nov 19 review 3): one Pilot leads. The lead posts at a person's size and the others'
+        // Contract change: one Pilot leads. The lead posts at a person's size and the others'
         // results are forwarded inside its post from the side thread; the line that opens the steps sits under them.
-        // Review 2 had one full post per Pilot; before that it was the line first with small result rows under it.
+        // It once had one full post per Pilot; before that it was the line first with small result rows under it.
         let said = cx
             .debug_bounds(format!("trace-said-{}", r.start).leak())
             .expect("what the Pilots reported stays in view");
@@ -9691,7 +9691,7 @@ name: old
                 items::FORWARD_FACE,
                 "smaller than the lead's"
             );
-            // Review 4: the hand-off arrow, not a rule, says the forward answers to the lead.
+            // The hand-off arrow, not a rule, says the forward answers to the lead.
             let arrow = cx
                 .debug_bounds(format!("trace-fwd-arrow-{}-{k}", r.start).leak())
                 .expect("a forward hangs off the arrow");
@@ -9767,7 +9767,7 @@ name: old
 
     /// Council 104r (Nov 6 2026): the handoff block's row is 32 tall, the block sits 8 px under the post above it and
     /// 8 px over the report after it.
-    /// Contract change (owner, Nov 19 review 5: "I thought we fixed the hierarchy lines, added arrows"): the block no
+    /// Contract change (the hierarchy lines take arrows): the block no
     /// longer sits behind a hairline 12 px out. Its rows start one arrow column in from the post's words; a peer's
     /// row draws the hand-off arrow in that column, and a hand-off row, which has its own arrow, leaves it empty.
     #[gpui::test]
@@ -9833,7 +9833,7 @@ name: old
         );
     }
 
-    /// Channels like Slack (Max, Nov 23 2026): a Pilot called into a channel carries a "Pilot" tag after its name, as
+    /// Channels like Slack: a Pilot called into a channel carries a "Pilot" tag after its name, as
     /// Slack tags an app; a person never does, and a DM, a group chat, a coding thread or a nested peer stays bare.
     #[gpui::test]
     fn a_pilot_in_a_channel_is_tagged_beside_its_name(cx: &mut TestAppContext) {
@@ -9890,7 +9890,7 @@ name: old
         assert!(tagged > 0, "control: 102 names a Pilot");
     }
 
-    /// Channels like Slack (Max, Nov 23 2026; BRAND 2): a mention's name and a replies row's count draw in the link
+    /// Channels like Slack (BRAND 2): a mention's name and a replies row's count draw in the link
     /// colour, deep sky on light and sky on dark; the replies row rests with no box and takes it under the pointer.
     #[test]
     fn mentions_and_reply_counts_take_the_link_colour_and_replies_box_only_on_hover() {
@@ -9903,8 +9903,8 @@ name: old
         }
     }
 
-    /// Review 5 (Nov 19): what a channel post starts hangs off it, not beside a rule. The side thread's card and the
-    /// peer's line each draw the hand-off line (review 8: a fluid elbow, once an arrow glyph), in one column that starts at the post's words, so the card and the
+    /// What a channel post starts hangs off it, not beside a rule. The side thread's card and the
+    /// peer's line each draw the hand-off line (a fluid elbow, once an arrow glyph), in one column that starts at the post's words, so the card and the
     /// peer's face line up; the brain line starts at the words too, with no rule beside it.
     #[gpui::test]
     fn a_posts_side_thread_and_peers_hang_off_arrows_in_one_column(cx: &mut TestAppContext) {
@@ -9966,7 +9966,7 @@ name: old
             card_arrow.top() >= card.top() && card_arrow.bottom() <= card.bottom(),
             "the card's column sits beside the card, not over it"
         );
-        // Review 8 (Nov 20): "the line was better, make it more fluid". Contract change: the corner-arrow glyph is one
+        // The line was better, made more fluid. Contract change: the corner-arrow glyph is one
         // line now. It rises out of the gap under the post, turns on a round corner into the card's middle, and stops
         // short of the card; the peer's line draws the same stroke from the same column.
         let line = b(cx, format!("replies-arrow-{ix}-line"));
@@ -10059,8 +10059,8 @@ name: old
 
     /// b10b and b10e: the effort flyout stood beside the model menu, never over it, on every frame it was drawn (the
     /// frame after the menu was first measured once drew it from the menu's earlier place, over its names). Contract
-    /// change (Max: "provider favorites models reasoning levels and then to the bottom you can see you know Permission
-    /// access modes"): the levels are the menu's own column. Over a coding thread's box and over New's box in a
+    /// change (provider, favorites, models, reasoning levels, and at the bottom the Permission
+    /// access modes): the levels are the menu's own column. Over a coding thread's box and over New's box in a
     /// 1000-wide window, with the keys staged in the levels, the column is right of the list and inside the menu on
     /// every frame it is drawn, and the menu is whole in the window.
     #[gpui::test]
@@ -10371,7 +10371,7 @@ name: old
             );
             assert_eq!(cx.debug_bounds("model-menu-save").is_some(), saves, "{m:?}");
             if saves {
-                // Contract change (Max: "and then to the bottom you can see you know Permission access modes"): Save
+                // Contract change (the Permission access modes at the bottom): Save
                 // stands in the bar under the list, beside the access button.
                 let (save, list) = (
                     cx.debug_bounds("model-menu-save").unwrap(),
@@ -10466,7 +10466,7 @@ name: old
     }
 }
 
-/// 102tt's thread, replayed from the stored events of Max's 02.png (Nov 23 2026) the way the store's rows read back.
+/// 102tt's thread, replayed from stored events the way the store's rows read back.
 fn turns_102tt() -> Vec<data::Item> {
     let mut b = real::Builder::new(false, Mark::Shipper);
     let mut items = vec![];

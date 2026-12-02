@@ -103,7 +103,7 @@ fn a_right_click_on_a_thread_opens_its_menu_at_the_pointer_and_its_items_work(cx
     assert_eq!(view.read_with(cx, |v, _| v.model.pinned.clone()), [Route::Channel("launch-film".into())]);
     let (title, row) = (at(cx, "pinned-title"), at(cx, "pinned-0"));
     assert!(title.y < row.y && row.y < at(cx, "section-title-0").y, "the block sits under the nav, above the sections");
-    // Contract change (walk-r2 lane L, owner Nov 28: Reason's rows show recent activity under their sections): the pinned channel is two lines, its title on the row's first line.
+    // Contract change (Reason's rows show recent activity under their sections): the pinned channel is two lines, its title on the row's first line.
     let pinned_row = cx.debug_bounds("pinned-0").expect("the pinned row");
     assert!(pinned_row.contains(&cx.debug_bounds("ch-launch-film-label").expect("its title").center()), "the row is drawn in the block");
     assert!(pinned_row.contains(&cx.debug_bounds("pin-glyph-0").expect("the pin").center()), "with the pin glyph on it");
@@ -164,9 +164,9 @@ fn move_to_changes_a_rows_project_and_leaves_it_in_its_list(cx: &mut TestAppCont
     assert!(cx.debug_bounds("sb-project-site-launch").is_none(), "and the row says none");
 }
 
-/// Max, Nov 19 ("allow people to change the icons, and just have a default local computer thread icon for this
-/// computer"): a coding thread draws the laptop until the person picks another from its menu; Default gives the
-/// laptop back. The choice is the row's, so a channel can take one too, and the menu offers brand icons only.
+/// People can change a row's icon, and a thread on this computer has a default local computer icon: a coding thread
+/// draws the laptop until the person picks another from its menu; Default gives the laptop back. The choice is the
+/// row's, so a channel can take one too, and the menu offers brand icons only.
 #[gpui::test]
 fn a_rows_icon_is_its_kinds_until_the_person_changes_it(cx: &mut TestAppContext) {
     use super::sidebar_menu::{icon_of, ICON_CHOICES, ICON_MENU};
@@ -202,7 +202,7 @@ fn a_section_menu_collapses_and_marks_its_threads_read(cx: &mut TestAppContext) 
     right_click(cx, "section-title-0");
     click(cx, "sidebar-section-menu-collapse");
     assert_eq!(view.read_with(cx, |v, _| v.collapsed[0]), true);
-    // Contract change (Max: "sizing"): the rows fold away on the section's spring, gone once it has run.
+    // Contract change (sizing): the rows fold away on the section's spring, gone once it has run.
     nova_kit::motion::run_out();
     cx.update(|w, cx| {
         w.refresh();
@@ -211,7 +211,7 @@ fn a_section_menu_collapses_and_marks_its_threads_read(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("ch-site-launch-label").is_none(), "its rows are folded away");
 }
 
-/// Max ("sizing"): every head folds its rows on the kit's size spring, Pilots and People as the sections do. Part way
+/// Sizing: every head folds its rows on the kit's size spring, Pilots and People as the sections do. Part way
 /// through, the head under it is part way up and the rows still draw, cut to what shows; once the spring rests the rows
 /// are gone and the head under sits where the fold puts it. The control: open, the head under sits lower still.
 #[gpui::test]
@@ -262,13 +262,13 @@ fn every_head_folds_its_rows_on_the_size_spring(cx: &mut TestAppContext) {
     nova_kit::motion::set_virtual_now(None);
 }
 
-/// Review 8 (Nov 20 2026, "the sidebar's sessions can be minimised even while running"): a section folds by its head
+/// The sidebar's sessions can be minimised even while running: a section folds by its head
 /// with a session in it at work, and opens again with that session still working.
 #[gpui::test]
 fn a_section_folds_while_a_session_in_it_is_working(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Chrome::Mac);
     settle(cx);
-    // Contract change (Max, Nov 26 walk): a working thread keeps its mark; its shimmering line says it is at work.
+    // Contract change: a working thread keeps its mark; its shimmering line says it is at work.
     assert!(cx.debug_bounds("sb-code-live").is_some(), "control: the session is at work");
     let si = view.read_with(cx, |v, _| v.model.sections.iter().position(|s| s.channels.iter().any(|c| c.key.as_ref() == "signup-form"))).expect("its section");
     let head: &'static str = Box::leak(format!("section-title-{si}").into_boxed_str());
@@ -302,7 +302,7 @@ fn a_pilot_row_pauses_opens_its_settings_and_is_removed_after_a_confirm(cx: &mut
     click(cx, "sidebar-dm-menu-remove");
     assert_eq!(open_id(cx).as_deref(), Some("sidebar-remove-pilot"), "Remove asks first");
     cx.simulate_keystrokes("escape");
-    // Contract change (walk-r2 lane L, owner's third walk Nov 28: People shows a second person and a group chat): six rows.
+    // Contract change (People shows a second person and a group chat): six rows.
     assert_eq!(view.read_with(cx, |v, _| v.model.direct.len()), 6, "Cancel keeps it");
     right_click(cx, "dm-name-1");
     click(cx, "sidebar-dm-menu-remove");
@@ -451,7 +451,7 @@ fn dragging_moves_direct_reorders_its_rows_and_pins_and_unpins(cx: &mut TestAppC
     assert!(at(cx, "dm-name-3").y < at(cx, "section-title-0").y, "with its rows");
     drag(cx, "dm-name-0", "dm-name-2");
     let names: Vec<String> = view.read_with(cx, |v, _| v.model.direct.iter().map(|d| d.key.to_string()).collect());
-    // Contract change (walk-r2 lane L, owner's third walk Nov 28): the sample's People adds Alex Kim and a group chat.
+    // Contract change: the sample's People adds Alex Kim and a group chat.
     assert_eq!(names, ["Scout", "Shipper", "Lead", "Priya Shah", "Alex Kim", "group-launch"], "moving down lands after the row dropped on");
     let saved = cx.update(|_, cx| cx.global::<Held>().0.clone());
     assert_eq!(saved.sections[0], "@direct");
@@ -785,11 +785,11 @@ fn the_open_direct_row_is_the_active_one(cx: &mut TestAppContext) {
     assert_eq!(nova_shell::dm_name_role(true).weight, gpui::FontWeight::MEDIUM, "an unread name at 500");
     assert_eq!(nova_shell::dm_name_role(false), nova_shell::sidebar::SB_ROW, "a read Direct row is a plain row");
     assert_eq!(nova_shell::dm_name_role(true).size, nova_shell::sidebar::SB_ROW.size);
-    // UX batch 3 (Max's Reason comparison): a sidebar row is 13 in the regular weight; unread alone rises to Medium.
+    // UX batch 3 (measured against Reason): a sidebar row is 13 in the regular weight; unread alone rises to Medium.
     assert_eq!((nova_shell::sidebar::SB_ROW.size, nova_shell::sidebar::SB_ROW.weight), (13.0, gpui::FontWeight::NORMAL));
 }
 
-/// Max, Nov 26 walk (03.png): Signup form wore the sky working eyes in the sidebar and its project's WE in the header.
+/// Signup form wore the sky working eyes in the sidebar and its project's WE in the header.
 /// A thread has one mark: at work or at rest its row leads with the tile its header's pill wears, the same letters at
 /// each tile's own size, and the row says it is working on its second line.
 #[gpui::test]
@@ -805,7 +805,7 @@ fn a_working_thread_wears_one_mark_in_the_sidebar_and_the_header(cx: &mut TestAp
     // Contract change (owner, Nov 27 23:32, Reason's sessions: no leading icon): the header's pill keeps the thread's
     // one mark; its sidebar row carries none, so the two never disagree.
     let (pill, row, name) = (b(cx, "header-tile"), b(cx, "sb-row-signup-form"), b(cx, "ch-signup-form-label"));
-    // Contract change (walk-r2 lane L, Reason 03): the session title's mark is 16 (was the pill's 20).
+    // Contract change (as Reason's session title): the session title's mark is 16 (was the pill's 20).
     assert_eq!(f32::from(pill.size.width), nova_shell::header::SESSION_GLYPH, "the header wears the tile");
     assert!(cx.debug_bounds("sb-tile-signup-form").is_none() && name.left() - row.left() < px(12.), "the row leads with its title: {name:?} in {row:?}");
     assert!(cx.debug_bounds("sb-working-signup-form").is_none(), "no working eyes in the mark's place");
@@ -823,8 +823,8 @@ fn reason_rows_are_30_inset_8_and_sessions_and_bots_are_two_lines(cx: &mut TestA
     let b = |cx: &mut VisualTestContext, sel: &'static str| cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is not drawn"));
     let side = b(cx, "sb-head");
     let w = nova_kit::units::sidebar_w();
-    // Contract change (walk r4 lane S, owner Nov 28, 43: "the left sidebar looks quite small compared to the whole
-    // space"): at rest it is a fifth of the window, 280 to 360 (was always 280).
+    // Contract change (the left sidebar looked small beside the whole window): at rest it is a fifth of the window,
+    // 280 to 360 (was always 280).
     assert_eq!(w, nova_kit::units::sidebar_default_w(nova_kit::overlays::root_size().0));
     assert_eq!(nova_kit::units::SIDEBAR_W, 280.0, "UX batch 3: the sidebar is 280 wide at its narrowest default");
     // Contract change (docs/sidebar-clean-plan.md slice 3): the nav is New and Home, its first and last rows.
@@ -837,7 +837,7 @@ fn reason_rows_are_30_inset_8_and_sessions_and_bots_are_two_lines(cx: &mut TestA
     }
     // UX batch 3: section rows share the nav rail; SECTION_INSET stays as the rail contract input.
     use nova_shell::sidebar::SECTION_INSET;
-    // Contract change (walk-r2 lane L, owner Nov 28: Reason's rows show recent activity under their sections): a channel is two lines, as a thread.
+    // Contract change (Reason's rows show recent activity under their sections): a channel is two lines, as a thread.
     for sel in ["sb-row-site-launch", "sb-row-launch-film"] {
         let r = b(cx, sel);
         assert_eq!(f32::from(r.size.height), TWO_LINE_H, "{sel}: two lines tall");
@@ -867,12 +867,12 @@ fn reason_rows_are_30_inset_8_and_sessions_and_bots_are_two_lines(cx: &mut TestA
     assert!(cx.debug_bounds("sb-meta-place-launch-email").is_some(), "a chat says it is a chat the same way");
     // Channels read lighter than Pilots: a 16 glyph and a regular name against the Pilot's 600.
     use nova_shell::sidebar::{CHANNEL_GLYPH, CHANNEL_ROLE};
-    // Contract change (walk-r2 lane L, owner Nov 28: Reason's rows show recent activity): a channel is two lines; its
+    // Contract change (Reason's rows show recent activity): a channel is two lines; its
     // # is its activity line's place glyph, as a chat's bubble is (was a 16 # before a one-line name).
     let _ = CHANNEL_GLYPH;
     assert!(cx.debug_bounds("sb-meta-place-site-launch").is_some() && cx.debug_bounds("sb-hash-site-launch").is_none(), "a channel's # opens its second line");
     assert!(CHANNEL_ROLE.weight < nova_kit::typeface::Role::NAME.weight, "a read channel is lighter than a Pilot's name");
-    // Review 3: a status line opens with its glyph (the branch, the pull request), and a channel's project is a tag
+    // A status line opens with its glyph (the branch, the pull request), and a channel's project is a tag
     // that never sits on the name.
     assert!(cx.debug_bounds("sb-status-git-branch-signup-form").is_some(), "a coding thread's line opens with the branch glyph");
     assert!(cx.debug_bounds("sb-status-git-pull-request-release-checklist").is_some(), "PR ready wears the pull request glyph");
@@ -900,7 +900,7 @@ fn reason_rows_are_30_inset_8_and_sessions_and_bots_are_two_lines(cx: &mut TestA
     use nova_shell::sidebar::tag_shows;
     assert!(cx.update(|w, _| tag_shows("ops", CHANNEL_ROLE, "App", true, w)), "a short name keeps a short tag");
     assert!(!cx.update(|w, _| tag_shows("a-channel-name-long-enough-to-fill-the-row", CHANNEL_ROLE, "App", true, w)), "planted: a long name drops the tag");
-    // Contract change (walk r4, train 9 follow-up: every Direct row is two lines, as Pilots and channels): Lead, Scout
+    // Contract change (every Direct row is two lines, as Pilots and channels): Lead, Scout
     // and Shipper (bots with a latest message) and Priya (a person) are all two lines; Priya's second line is her
     // presence, since she has no latest message.
     use nova_shell::sidebar::BOT_ROW_H;
@@ -924,13 +924,13 @@ fn reason_rows_are_30_inset_8_and_sessions_and_bots_are_two_lines(cx: &mut TestA
 fn counts_dots_and_badges_share_one_centre_column_and_their_labels_centre(cx: &mut TestAppContext) {
     let (_view, cx) = app(cx, Chrome::Mac);
     let b = |cx: &mut VisualTestContext, sel: &'static str| cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is not drawn"));
-    // Contract change (owner, Nov 19 review 3: "remove the numbers ... anything that's new should be that blue little
-    // light"): Activity and a mention carry the signal dot, not a figure, and Mission Control's ticket count is gone.
+    // Contract change (no numbers: anything new wears the small blue light): Activity and a mention carry the signal
+    // dot, not a figure, and Mission Control's ticket count is gone.
     // Contract change (docs/sidebar-clean-plan.md slices 1 and 3): Activity and Mission Control left the nav; Home's
     // row wears the light while Needs you holds anything, and no figure.
     // Contract change (owner, Nov 27: Search is a row under New), Home is nav 2.
     assert!(cx.debug_bounds("sb-count-nav-2").is_none(), "Home carries no figure");
-    // Contract change (walk-r2 lane L, owner Nov 28: Reason's rows show recent activity under their sections): a channel is two lines, so its light centres on its row, as a thread's does.
+    // Contract change (Reason's rows show recent activity under their sections): a channel is two lines, so its light centres on its row, as a thread's does.
     // Contract change (owner, Nov 30 19:28: "the status dot instead of middle is top right"): a two-line row's light
     // centres on its title line, still in the one column.
     let rows = [("sb-home-light", "nav-2-label"), ("sb-mention-launch-film", "sb-title-line-launch-film"), ("sb-dot-needs-factory-rules", "sb-title-line-factory-rules")];
@@ -963,11 +963,11 @@ fn pilots_sit_under_the_nav_and_direct_keeps_the_people(cx: &mut TestAppContext)
     assert!(b(cx, "sb-dm-3").top() > direct.bottom(), "the person is in Direct");
     // Owner, Nov 15 evening: the bare mark at its native size, no square tile around it.
     let tile = b(cx, "sb-bot-mark-Lead");
-    // Contract change (walk 23:21: "Make the Pilot face fill the two-line row (about 32 px at Default text, scaling with
-    // text size)"; was a 28 box, walk-r2 lane L). Contract change, walk r5 (owner, Nov 29, 02.png: "that's how big the
-    // pilots thing should be"): the mark inks a person's 32 disc (was 32). Contract change, walk r5 lane M1's flat tile
-    // (orchestrator, Nov 29: "Size the Pilot and People rows with the new marks in place"): it inks its box less a whole
-    // 2 px margin each side, so the box that inks 32 is 36 (was 40, sized for the old marks' 80 % ink).
+    // Contract change (the Pilot face fills the two-line row: about 32 px at Default text, scaling with text size;
+    // was a 28 box). Contract change (a Pilot's face is as big as a person's): the mark inks a person's 32 disc (was
+    // 32). Contract change (the flat tile: the Pilot and People rows are sized with the new marks in place): it inks
+    // its box less a whole 2 px margin each side, so the box that inks 32 is 36 (was 40, sized for the old marks' 80 %
+    // ink).
     assert_eq!((f32::from(tile.size.width), f32::from(tile.size.height)), (36.0, 36.0));
     assert_eq!(nova_shell::sidebar::pilot_face(nova_shell::sidebar::BOT_ROW_H), 36.0);
     assert_eq!(nova_shell::sidebar::mark_ink(36.0), 32.0, "the 36 box inks the 32 disc");
@@ -981,10 +981,9 @@ fn pilots_sit_under_the_nav_and_direct_keeps_the_people(cx: &mut TestAppContext)
     assert!(nova_shell::sidebar::UNREAD_ROLE.weight.0 <= 500.0 && nova_shell::dm_name_role(false).weight.0 <= 500.0, "500 to name, never heavier");
 }
 
-/// Walk r5 (owner, Nov 29, 02.png: "I like how big this people thing is, but that's how big the pilots thing should
-/// be. The pilots aren't fitting that description."): a Pilot row is a People row: the same row height, the face
-/// reading at the person's disc (a Pilot's mark inks [`nova_shell::sidebar::mark_ink`] of its box), one face column,
-/// and the name in one type on one edge, at Default and Large text.
+/// A Pilot's face reads as big as a person's on a People row, which it did not: a Pilot row is a People row: the
+/// same row height, the face reading at the person's disc (a Pilot's mark inks [`nova_shell::sidebar::mark_ink`] of its
+/// box), one face column, and the name in one type on one edge, at Default and Large text.
 #[gpui::test]
 fn a_pilot_row_is_the_size_of_a_people_row(cx: &mut TestAppContext) {
     let (_view, cx) = app(cx, Chrome::Mac);
@@ -1051,10 +1050,9 @@ fn one_format(rows: &[SpecRow]) -> Result<(), String> {
             return Err(format!("{s}: off the text edge: starts {:?}, second line {:?}, {} starts {:?}", r.edge, r.sub, first.section, first.edge));
         }
         let (above, below) = (f32::from(r.title.top() - r.row.top()), f32::from(r.row.bottom() - r.sub.bottom()));
-        // Contract change (Max, Nov 30: "spacing between those would be a little bit better"): the lines stand 4 apart
-        // for Reason's visible gap. Contract change (Max, Nov 30 23:53: "I don't mind a little bit of space for channels
-        // and threads, the same way you can kind of see the spacing for like pilots"): the row is 56, so the air over
-        // and under them is 9 (was 7 in a 52 row).
+        // Contract change (a little more space between the title and its second line): the lines stand 4 apart for
+        // Reason's visible gap. Contract change (channels and threads get some air, as Pilot rows have): the row is 56,
+        // so the air over and under them is 9 (was 7 in a 52 row).
         let least = nova_shell::sidebar::row::PAD_Y - 0.5;
         if above < least || below < least || r.sub.top() < r.title.bottom() + px(nova_shell::sidebar::row::LINE_GAP - 0.5) {
             return Err(format!("{s}: the lines crowd the row: {above} above, {below} below: {:?} {:?} in {:?}", r.title, r.sub, r.row));
@@ -1158,12 +1156,11 @@ fn reason_gap(title: gpui::Bounds<Pixels>, title_px: f32, sub: gpui::Bounds<Pixe
     Ok(gap)
 }
 
-/// Max, Nov 30 21:59 (2159-01.png, the #site and "Fix the typo in README" rows): "the Reason machines has better spacing
-/// here between the title and kind of the subtext as well because there's just too much going on here with this like
-/// title icon and description under so spacing between those would be a little bit better". The title-to-second-line
-/// pitch already matched Reason's, so the measure is the gap the eye sees: the title's baseline to the second line's
-/// capitals, on every two-line row kind (Pilots, People, Channels, Threads, a chat thread), at Default and Large text.
-/// Control: the old gap (the second line 2 higher) must fail.
+/// The #site and "Fix the typo in README" rows were crowded: a title, its icon and the line under it, with less space
+/// between the title and its second line than Reason's sidebar gives, so that space grows a little. The
+/// title-to-second-line pitch already matched Reason's, so the measure is the gap the eye sees: the title's baseline to
+/// the second line's capitals, on every two-line row kind (Pilots, People, Channels, Threads, a chat thread), at
+/// Default and Large text. Control: the old gap (the second line 2 higher) must fail.
 #[gpui::test]
 fn every_two_line_row_keeps_reasons_gap_between_its_lines(cx: &mut TestAppContext) {
     use nova_kit::typeface::{scaled, TextSize};
@@ -1224,10 +1221,9 @@ fn unit_gaps(rows: &[(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)], title_px: f3
     Ok((within, between))
 }
 
-/// Max, Nov 30 23:53, on Reason: "much tighter on the spacing... I don't want to be as tight... I don't mind a little
-/// bit of space for channels and threads, the same way you can kind of see the spacing for like pilots"; at Large it
-/// "still looks a little bit tight on the threads and channels"; and at 23:55 they "absolutely have to share... it's
-/// not like one universal thing they work together to make sure that's obviously consistent". Pilot rows read as units
+/// Reason's rows are much tighter; these are not as tight: channels and threads get a little space, as Pilot rows
+/// have, at Large text too, where they still read tight, and every row kind shares the one measure so they stay
+/// consistent together. Pilot rows read as units
 /// because each face groups its two lines; text-only rows need the space to do it. On Pilots, Channels and Threads, at
 /// Default and Large text: the gap between rows is at least twice the gap inside a row, and all three kinds share one
 /// height and both gaps. Control: the next row 4 higher (the 52 row before this lane) must fail.
@@ -1270,9 +1266,9 @@ fn channels_and_threads_read_as_units_like_pilots(cx: &mut TestAppContext) {
     cx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
 }
 
-/// The owner, Nov 29 14:09 (02.png, Reason's sidebar): "not just their reasons and threads are the same text size, but
-/// even their actual sidebar items". Reason's nav labels are its Reason titles, 14 / 420 (computed styles, Nov 29), so
-/// New, Search and Home are in a face row's title type. Control: a label measured in the old 13 must fail.
+/// In Reason's sidebar, not just the reasons and threads share a text size but the nav items too. Reason's nav
+/// labels are its Reason titles, 14 / 420 (computed styles, Nov 29), so New, Search and Home are in a face row's title
+/// type. Control: a label measured in the old 13 must fail.
 #[gpui::test]
 fn the_nav_labels_are_the_row_titles_type(cx: &mut TestAppContext) {
     use nova_kit::typeface::{text_width, Role};
@@ -1291,7 +1287,7 @@ fn the_nav_labels_are_the_row_titles_type(cx: &mut TestAppContext) {
     assert!(fits(f32::from(pilot.size.width), "Lead", row::TITLE, cx), "and the Pilot's title is the same type");
 }
 
-/// The owner, Nov 29 14:09 (01.png, the Channels and People heads circled): they look "on different lines". Every
+/// The Channels and People heads looked to sit on different lines. Every
 /// section head (Pilots, Channels, People, Threads) is one name type on one edge, as Reason's "Reasons" and "Sessions",
 /// and sits the same reading distance from the text above it and the text below it. Control: a head moved 4 down fails.
 #[gpui::test]
@@ -1315,8 +1311,8 @@ fn every_section_head_reads_on_one_line(cx: &mut TestAppContext) {
             (0..64).filter_map(|i| cx.debug_bounds(Box::leak(format!("dm-name-{i}").into_boxed_str()))).find(|n| (n.center().y - f.center().y).abs() < px(20.)).expect("the face's name")
         };
         // In drawn order: the head, its name, the last text line of the block above (none under the nav), its first title.
-        // Contract change (owner, Nov 29: "Threads should be [above] people and people should be at the bottom"; from
-        // Nov 28 walk r3 People sat between Channels and Threads): Threads under Channels, People last, under Threads.
+        // Contract change (Threads above People, People at the bottom; People had sat between Channels and Threads):
+        // Threads under Channels, People last, under Threads.
         let priya = dm_name(cx, "sb-face-Priya Shah");
         let heads = [
             ("Pilots", b(cx, "pilots-title"), None, b(cx, "dm-name-0")),
@@ -1445,10 +1441,10 @@ fn every_section_folds_from_its_head_and_remembers_it(cx: &mut TestAppContext) {
     }
 }
 
-/// Walk r5 (owner, Nov 29, 04.png: "the fading looks like it starts quite high. I'd love to hug the bottom left a
-/// little more"): the work line sits right on the profile row (was 8 over it).
-/// Contract change (walk r6, owner: "the bottom... not a lot of spacing here"): the disc stands one foot, 16,
-/// over the floor, as every chat box does and as far as it stands from the left edge (r5 had it 8 off the floor), so
+/// The fade started too high; the foot hugs the bottom left corner more: the work line sits right on the profile row
+/// (was 8 over it).
+/// Contract change (the foot had too little space under it): the disc stands one foot, 16,
+/// over the floor, as every chat box does and as far as it stands from the left edge (it had been 8 off the floor), so
 /// the busy foot is 78 tall (was 70).
 #[gpui::test]
 fn the_sidebar_foot_hugs_the_bottom_left_corner(cx: &mut TestAppContext) {
@@ -1464,7 +1460,7 @@ fn the_sidebar_foot_hugs_the_bottom_left_corner(cx: &mut TestAppContext) {
     assert!(f32::from(gear.center().y - disc.center().y).abs() <= 0.5, "the gear on the disc's line");
 }
 
-/// Walk r4 (owner shot 04; train 9 review: "tiny and jumbled, a face poking above the row"): a group's face stacks its
+/// A group's face was tiny and jumbled, a face poking above the row: a group's face stacks its
 /// members in the footprint a Pilot's face takes, the row driving the size: three faces, each whole inside the row and
 /// big enough to read.
 #[gpui::test]
@@ -1514,7 +1510,7 @@ fn a_groups_face_stacks_three_legible_faces_in_a_pilots_footprint(cx: &mut TestA
 
 /// Owner, Nov 16: "their initials icon isn't even centred". Every row's leading icon centres on its column: the nav
 /// and the profile share one x, and every row under a section header shares one x a `SECTION_INSET` further right
-/// (Max, Nov 16: headers flush left, their rows one level under). A spread over half a pixel fails.
+/// (headers flush left, their rows one level under). A spread over half a pixel fails.
 #[gpui::test]
 fn every_leading_icon_sits_on_one_centre_column(cx: &mut TestAppContext) {
     let (_view, cx) = app(cx, Chrome::Mac);
@@ -1522,8 +1518,8 @@ fn every_leading_icon_sits_on_one_centre_column(cx: &mut TestAppContext) {
     let top = ["sb-glyph-nav-0", "sb-glyph-nav-1", "sb-glyph-nav-2", "profile-mark"];
     // The Pilots' 38 marks are wider than the column allows inside their rows' fill: they sit one step in from the
     // row's edge instead (owner, Nov 17), checked in `pilots_sit_under_the_nav_and_direct_keeps_the_people`.
-    // Contract change (walk-r2 lane L, owner Nov 28: Reason's rows show recent activity under their sections): a channel's # is its second line's place glyph now, on the lead edge as a thread's; Direct keeps its face.
-    // Contract change (walk r4, train 9 review): a person's face is a Pilot's 32 now, set where a Pilot's sits, so it
+    // Contract change (Reason's rows show recent activity under their sections): a channel's # is its second line's place glyph now, on the lead edge as a thread's; Direct keeps its face.
+    // Contract change: a person's face is a Pilot's 32 now, set where a Pilot's sits, so it
     // leaves this column with the Pilots' (checked in `a_groups_face_stacks_three_legible_faces_in_a_pilots_footprint`).
     let nested: [&str; 0] = [];
     let xs: Vec<(&str, f32)> = top.iter().chain(&nested).map(|s| (*s, f32::from(b(cx, s).center().x))).collect();
@@ -1547,7 +1543,7 @@ fn a_section_is_its_name_and_count_on_the_pilots_line(cx: &mut TestAppContext) {
     assert!((channels.left() - pilots.left()).abs() < px(0.5) && (threads.left() - pilots.left()).abs() < px(0.5), "the titles start where Pilots starts");
     assert!(pilots.top() < channels.top() && channels.top() < threads.top(), "Pilots, Channels, Threads");
     assert!(cx.debug_bounds("section-icon-0").is_none(), "no folder before a section's name");
-    // Contract change (walk-r2 lane L, owner Nov 28: "section heads match Reason's"): a head is its name alone.
+    // Contract change (section heads match Reason's): a head is its name alone.
     let _ = (channels, threads);
     assert!(cx.debug_bounds("section-count-0").is_none() && cx.debug_bounds("section-count-1").is_none(), "no count by a section's name");
     // A channel says its project; a thread row does not carry one on the right.
@@ -1558,13 +1554,13 @@ fn a_section_is_its_name_and_count_on_the_pilots_line(cx: &mut TestAppContext) {
     assert!(b(cx, "sb-row-signup-form").top() > b(cx, "sb-row-release-notes").bottom(), "under every channel, never between them");
 }
 
-/// Walk-r2 lane R, Reason's sidebar: a section head at rest is its name and its count (BRAND 16 keeps the count);
+/// As in Reason's sidebar, a section head at rest is its name and its count (BRAND 16 keeps the count);
 /// the add and the fold chevron come in on the head's hover, and a folded section keeps its chevron.
 #[gpui::test]
 fn a_section_head_shows_its_tools_on_hover_only(cx: &mut TestAppContext) {
     let (_view, cx) = app(cx, Chrome::Mac);
     settle(cx);
-    // Contract change (walk-r2 lane L, owner Nov 28: "section heads match Reason's"): at rest the head is its name
+    // Contract change (section heads match Reason's): at rest the head is its name
     // alone (was its name and count).
     assert!(cx.debug_bounds("section-count-0").is_none(), "no count");
     assert!(cx.debug_bounds("sb-section-tools-0:rest").is_some(), "at rest the head is its name");
@@ -1576,9 +1572,9 @@ fn a_section_head_shows_its_tools_on_hover_only(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sb-section-tools-0:shown").is_some(), "hovered, its add and chevron show");
 }
 
-/// Walk r5 (owner, Nov 29, on Reason Machines' sidebar: "sectioned off... sessions, pilots, people, routines or
-/// automation"): every section reads as one clean group under one kind of head. Pilots and People, like Channels and
-/// Threads, are their name alone at rest, their + coming in on the head's hover (they kept a + always shown).
+/// As Reason Machines' sidebar sections off sessions, pilots, people, routines or automation, every section reads as
+/// one clean group under one kind of head. Pilots and People, like Channels and Threads, are their name alone at rest,
+/// their + coming in on the head's hover (they kept a + always shown).
 #[gpui::test]
 fn every_section_head_is_its_name_at_rest(cx: &mut TestAppContext) {
     let (_view, cx) = app(cx, Chrome::Mac);
@@ -1635,8 +1631,8 @@ fn message_a_pilot_opens_its_dm(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |n, _| n.route.clone()), Route::Dm("Lead".into()), "the pick opens Lead's DM");
 }
 
-/// Contract change (Max, Nov 30: "The avatar never drops. The name shows whole or hides; the full name goes in the
-/// avatar tooltip"; was: the name gave way to the pill with an ellipsis). At Large text and at the sidebar's least and
+/// Contract change (the avatar never drops; the name shows whole or hides, and the full name goes in the
+/// avatar tooltip; was: the name gave way to the pill with an ellipsis). At Large text and at the sidebar's least and
 /// default widths, with a short and a long name, the avatar draws clear of the pill and the name draws whole before the
 /// pill or not at all; hovering the avatar names the person.
 #[gpui::test]
@@ -1694,8 +1690,8 @@ fn at_every_width_the_avatar_stays_and_the_name_is_whole_or_hidden(cx: &mut Test
 }
 
 /// UX batch 3: the usage ring is its own quiet button inside the profile row's right end, with no Customize palette
-/// beside it; a click opens the usage popover. Contract change (Max, Nov 30: one small ring per signed-in provider, the
-/// popover "anchored to the pill"; was one ring and the plan with the least left in words): the pill holds a ring per
+/// beside it; a click opens the usage popover. Contract change (one small ring per signed-in provider, the
+/// popover anchored to the pill; was one ring and the plan with the least left in words): the pill holds a ring per
 /// provider, each centred on its line, and the popover opens over the pill.
 #[gpui::test]
 fn the_usage_ring_is_its_own_button_and_opens_the_usage_popover(cx: &mut TestAppContext) {
@@ -1727,8 +1723,8 @@ fn the_usage_ring_is_its_own_button_and_opens_the_usage_popover(cx: &mut TestApp
     assert!(see.bottom() <= btn.top() && row.left() >= btn.left() && row.left() <= btn.left() + px(16.), "the popover opens over the pill, on its left edge: {row:?} {see:?} {btn:?}");
 }
 
-/// The footer reads as one column. Contract change (walk-r2 lane L, owner's third walk, Nov 28: the "2 working" footer
-/// "definitely needs to be changed up"): the work row is a quiet line with no glyph, its words on the section heads'
+/// The footer reads as one column. Contract change (the "2 working" footer
+/// read poorly and had to change): the work row is a quiet line with no glyph, its words on the section heads'
 /// edge (was a glyph centred on the account disc, the words on the name's edge).
 #[gpui::test]
 fn the_work_row_lines_up_with_the_profile_row(cx: &mut TestAppContext) {
@@ -1745,13 +1741,13 @@ fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
 }
 
-/// Review 10 (Max: right-click "whatever T3 Code allows"): a thread's menu renames, pins, marks unread, forks, moves,
+/// Right-click offers whatever T3 Code allows: a thread's menu renames, pins, marks unread, forks, moves,
 /// changes its icon, copies its id, archives and deletes, in that order. Mark as unread brings a reply back, Copy thread
 /// ID fills the clipboard, and Fork lists the branch under the row and opens it.
 #[gpui::test]
 fn a_thread_menu_offers_what_t3_code_does_and_each_new_item_works(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Chrome::Mac);
-    // Contract change (owner, Nov 28 walk r3): a channel has its own menu (Slack's), so the thread menu is read on a
+    // Contract change: a channel has its own menu (Slack's), so the thread menu is read on a
     // thread, Launch email (it was read on the site-launch channel).
     right_click(cx, "ch-launch-email-label");
     // Contract change (owner, Nov 29 19:10: "right click, settle the thread... could also delete"): Settle takes the
@@ -1835,7 +1831,7 @@ fn on_the_persons_data_a_thread_marks_unread_copies_and_a_group_chat_renames(cx:
     assert!(view.read_with(cx, |v, _| v.model.direct.iter().any(|d| d.key.as_ref() == "gcrew" && d.name.as_ref() == "Launch crew two")), "and its row says so");
 }
 
-/// Nov 27 walk: a channel whose thread backs a chat renames the thread, not only the chat row the store keeps for its
+/// A channel whose thread backs a chat renames the thread, not only the chat row the store keeps for its
 /// members. The row, the store and the open header read the new name.
 #[gpui::test]
 fn on_the_persons_data_a_channel_rename_changes_the_thread(cx: &mut TestAppContext) {
@@ -2072,10 +2068,10 @@ fn the_threads_head_shows_with_no_threads_and_nothing_under_it(cx: &mut TestAppC
     assert!(under.is_empty(), "nothing under the empty head: {under:?}");
 }
 
-/// Review of the settle shots ("Max: no empty header. Hide a section's header when it has no rows; a collapsed section
-/// keeps its header and shows its notification dot"), with the owner's Threads call ("that header should always stay
-/// there, even if you don't have any open"): Channels with no row draws no head, Threads and People keep their heads
-/// empty, and a folded section with rows keeps its head and its light. Control: with their rows, every head is drawn.
+/// No empty header: a section's header hides when it has no rows, and a collapsed section keeps its header and shows
+/// its notification dot; the Threads header always stays, even with no thread open: Channels with no row draws no
+/// head, Threads and People keep their heads empty, and a folded section with rows keeps its head and its light.
+/// Control: with their rows, every head is drawn.
 #[gpui::test]
 fn an_empty_section_draws_no_head_but_threads_and_a_folded_one_do(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Chrome::Mac);
@@ -2136,7 +2132,7 @@ fn the_sidebar_list_ends_at_the_pages_foot_on_a_tall_canvas(cx: &mut TestAppCont
     assert!(shows(cx), "on the taller page the last head ({head}) shows");
 }
 
-/// Reason's sidebar section name (its demo, read in the page: ~/dev/lanes/reason-ref/live/NOTES.md): 13 on an 18 line
+/// Reason's sidebar section name (its demo, read in the page): 13 on an 18 line
 /// at 420, its ink at 40% in light and dark; on 03-session-thread-light.png a head's centre stands 16 under the block
 /// above it (14.5 under the nav) and its first row 14 under that centre.
 const REASON_SECTION: (f32, f32, f32) = (13.0, 18.0, 420.0);
@@ -2275,7 +2271,7 @@ fn one_icon_column(boxes: &[(String, gpui::Bounds<Pixels>)]) -> Result<(), Strin
 /// icon centres for every Pilot and person row are equal, and a badge or status dot doesn't change the centre"): the
 /// Pilots' marks (Lead working, Scout asleep, Shipper done) and the people's faces (Priya with her presence dot, Alex)
 /// ink one square on one centre (a Pilot's box is a little bigger so its mark, inside the kit's margin, inks a person's
-/// disc: walk r5, owner, Nov 29: "that's how big the pilots thing should be"), and a light on Scout's and Alex's rows
+/// disc, so a Pilot's face reads as big as a person's), and a light on Scout's and Alex's rows
 /// leaves every centre where it was. Inside that square the body keeps its place in every state, its note a badge (the
 /// kit's `a_held_body_keeps_its_rest_square_in_every_state_and_wears_its_note_as_a_badge`). Controls: a footprint 2 off
 /// or 2 wider fails.
@@ -3009,7 +3005,7 @@ fn the_sample_pilot_lines_are_whole_at_1404_and_720(cx: &mut TestAppContext) {
     }
 }
 
-/// Max (Nov 27 2026 walk, 05.png): "I'm not seeing the usage button at all in the bottom". It draws before any plan limit
+/// The usage button was missing from the bottom until a limit came in. It draws before any plan limit
 /// has arrived, as a bare track, and still opens Usage.
 #[gpui::test]
 fn the_usage_ring_stays_when_no_limit_has_arrived(cx: &mut TestAppContext) {
@@ -3024,7 +3020,7 @@ fn the_usage_ring_stays_when_no_limit_has_arrived(cx: &mut TestAppContext) {
     assert_eq!(open_id(cx).as_deref(), Some(crate::pages::foundations::usage_corner::POPOVER));
 }
 
-/// Max (Nov 27 2026 walk, 11.png): "The bottom left working doesn't shimmer nice". The count shimmers while work runs;
+/// The working count at the bottom left did not shimmer well. The count shimmers while work runs;
 /// a thread that needs the person is plain signal text, never shimmering.
 #[gpui::test]
 fn the_working_count_shimmers_only_while_nothing_needs_the_person(cx: &mut TestAppContext) {
@@ -3058,7 +3054,7 @@ fn the_working_count_shimmers_only_while_nothing_needs_the_person(cx: &mut TestA
     assert!(cx.debug_bounds("sb-working-words").is_some() && cx.debug_bounds("sb-working-shimmer").is_none(), "needs you does not shimmer");
 }
 
-/// Max (Nov 27 2026 walk, 12.png): "Gonna pin it when I pin it gets smaller for some reason." A pinned Pilot and a
+/// Pinning a row made it smaller. A pinned Pilot and a
 /// pinned coding thread keep their own row's height, face and second line.
 #[gpui::test]
 fn a_pinned_row_keeps_its_full_size(cx: &mut TestAppContext) {
@@ -3090,7 +3086,7 @@ fn a_pinned_row_keeps_its_full_size(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds(Box::leak(format!("sb-session-line-{thread}").into_boxed_str())).is_some(), "and its second line");
 }
 
-/// Walk Nov 27 1255 (S3, 14 vs 15 and 17): typing in a thread kept a draft and the row's `#` or chat glyph turned into a
+/// Typing in a thread kept a draft and the row's `#` or chat glyph turned into a
 /// small pencil, which read as rename. A row's glyph is its kind whatever the composer holds; the kept draft is a quiet
 /// pencil where the row's state trails, right of the name.
 #[gpui::test]
@@ -3127,7 +3123,7 @@ fn search_is_a_nav_row_under_new(cx: &mut TestAppContext) {
         let (g0, g1) = (cx.debug_bounds("sb-glyph-nav-0").unwrap(), cx.debug_bounds("sb-glyph-nav-1").unwrap());
         let (l0, l1) = (cx.debug_bounds("nav-0-label").unwrap(), cx.debug_bounds("nav-1-label").unwrap());
         assert_eq!((g1.left(), l1.left()), (g0.left(), l0.left()), "{chrome:?}: the same two edges as New");
-        // Contract change (walk r6 gap 25, owner: no key hints at rest, as Reason's sidebar; the hint shows on hover):
+        // Contract change (no key hints at rest, as Reason's sidebar; the hint shows on hover):
         // at rest Search draws no key, as New draws none.
         assert_eq!((cx.debug_bounds("sb-count-nav-0"), cx.debug_bounds("sb-count-nav-1")), (None, None), "{chrome:?}: no key at rest, as New");
         click(cx, "nav-slot-1");
@@ -3145,12 +3141,12 @@ fn every_sidebar_row_reads_on_two_edges(cx: &mut TestAppContext) {
     settle(cx);
     let b = |cx: &mut VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is not drawn"));
     let text = b(cx, "nav-0-label").left();
-    // Contract change (walk-r2 lane L, owner Nov 28: Reason's rows show recent activity under their sections): a channel's name is a two-line row's title, on the lead edge with the threads' titles.
-    // Contract change (walk 23:21: "Make the Pilot face fill the two-line row (about 32 px at Default text)"): a Pilot's
+    // Contract change (Reason's rows show recent activity under their sections): a channel's name is a two-line row's title, on the lead edge with the threads' titles.
+    // Contract change (the Pilot face fills the two-line row, about 32 px at Default text): a Pilot's
     // name starts one icon gap after its face, past the text edge (was on it beside a 28 box).
     for (s, k) in [("dm-name-0", "sb-dm-0"), ("dm-name-1", "sb-dm-1")] {
         let row = b(cx, Box::leak(k.to_string().into_boxed_str()));
-        // Contract change, walk r5 (owner, Nov 29, 02.png): the face box is the sidebar's Pilot face (40), so the name starts after it.
+        // Contract change: the face box is the sidebar's Pilot face (40), so the name starts after it.
         let face = (row.left() + px(nova_shell::sidebar::BOT_MARK_X + nova_shell::sidebar::pilot_face(nova_shell::sidebar::BOT_ROW_H) + nova_kit::units::nav::ICON_GAP));
         assert!((b(cx, s).left() - face).abs() < px(0.6) && b(cx, s).left() >= text, "{s} starts one gap after its face {face:?}: {:?}", b(cx, s));
     }
@@ -3163,7 +3159,7 @@ fn every_sidebar_row_reads_on_two_edges(cx: &mut TestAppContext) {
     assert!(b(cx, "ch-site-launch-label").left() > b(cx, "sb-meta-place-site-launch").right(), "a channel's name follows its glyph");
     // Reason's avatar size: a Pilot's mark is no wider than the gap from the lead edge to the text edge.
     let mark = cx.debug_bounds("sb-bot-mark-lead").or_else(|| cx.debug_bounds("sb-bot-mark-Lead")).expect("Lead's mark");
-    // Contract change (walk 23:21, the 32 face): the mark ends an icon gap before its own name (was: a 28 mark ending a
+    // Contract change (the 32 face): the mark ends an icon gap before its own name (was: a 28 mark ending a
     // 4 step before the text edge).
     let name = b(cx, "dm-name-0");
     assert!(mark.right() + px(nova_kit::units::nav::ICON_GAP) <= name.left() + px(0.5), "the mark ends a gap before its name: {mark:?} {name:?}");
@@ -3188,7 +3184,7 @@ fn a_thread_row_is_its_title_over_a_meta_line(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sb-status-git-branch-launch-email").is_none(), "nothing without data");
 }
 
-/// Owner, Nov 28 walk r3 ("channels must be easy to manage", Slack's): a channel's own menu renames, mutes (the row
+/// Channels must be easy to manage, as Slack's are: a channel's own menu renames, mutes (the row
 /// reads quieter and loses its unread dot), moves up and down (kept in the layout) and archives; the row's quiet
 /// "..." opens the same menu, and the Channels head offers New channel.
 #[gpui::test]
@@ -3270,9 +3266,9 @@ fn a_channel_menu_renames_mutes_moves_and_archives(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-section-menu-new-channel").is_some(), "the Channels head offers New channel");
 }
 
-/// Contract change (owner, Nov 29: "Threads should be [above] people and people should be at the bottom"; from Nov 28
-/// walk r3 People sat above Threads): the sidebar reads Pilots, Channels, Threads, People, drawn so, People last;
-/// dragging People above Threads places it there and a rebuild keeps it, and dragging it back to the end keeps that.
+/// Contract change (Threads above People, People at the bottom; People had sat above Threads): the sidebar reads
+/// Pilots, Channels, Threads, People, drawn so, People last; dragging People above Threads places it there and a
+/// rebuild keeps it, and dragging it back to the end keeps that.
 #[gpui::test]
 fn people_sit_last_and_a_drag_places_them(cx: &mut TestAppContext) {
     let (view, cx) = app(cx, Chrome::Mac);
@@ -3300,9 +3296,9 @@ fn people_sit_last_and_a_drag_places_them(cx: &mut TestAppContext) {
     assert_eq!(fresh.blocks(), [Some(0), Some(1), None], "and kept last");
 }
 
-/// Contract change (Max, Nov 30: "one small ring per signed-in provider, each ring around that provider's kit mark. Up
-/// to 3 rings, then +N, ordered nearest-to-limit first. No numbers by default. A ring at 90% or more turns to the
-/// warning tone, and only that provider's percent shows beside it"; was the plan with the least left in words, "Codex
+/// Contract change (one small ring per signed-in provider, each ring around that provider's kit mark; up
+/// to 3 rings, then +N, ordered nearest-to-limit first; no numbers by default; a ring at 90% or more turns to the
+/// warning tone, and only that provider's percent shows beside it; was the plan with the least left in words, "Codex
 /// 38%"). The sample signs in Claude (71% of its session used), Codex (33%), Cursor (no window) and Antigravity (100% of
 /// its Gemini week): Antigravity, Claude and Codex draw in that order, Cursor is "+1", and only Antigravity has a number.
 /// A new set of providers redraws the rings.
@@ -3362,7 +3358,7 @@ fn hover_nav(cx: &mut VisualTestContext, i: usize) {
     nova_kit::motion::run_out();
 }
 
-/// Walk r6, gap 25 (Reason's sidebar, `01-session.jpg` and `12-session-hover.jpg`, shows no key hints): at rest no
+/// As Reason's sidebar (`01-session.jpg` and `12-session-hover.jpg`) shows no key hints: at rest no
 /// sidebar row draws a key hint, in either chrome. Every nav row of the model is read, the keyed ones among them.
 /// Control: hovered, New draws its key, so the read finds a hint that is drawn.
 #[gpui::test]
@@ -3380,7 +3376,7 @@ fn no_sidebar_row_draws_a_key_hint_at_rest(cx: &mut TestAppContext) {
     }
 }
 
-/// Walk r6, gap 25: a nav row's key comes in while the row is hovered or holds the keyboard, and nothing in the row
+/// A nav row's key comes in while the row is hovered or holds the keyboard, and nothing in the row
 /// moves for it: its glyph and its label keep their x, and the key ends inside the row past the label. The row's
 /// tooltip names the key. Controls: at rest the key is not drawn, and it goes once the pointer leaves.
 #[gpui::test]
@@ -3446,7 +3442,7 @@ fn ink_after_label(cx: &mut VisualTestContext, i: usize) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// Walk r6, gap 25, on the Mac's text system so glyphs paint: at rest no nav row paints ink after its label; hovered,
+/// On the Mac's text system so glyphs paint: at rest no nav row paints ink after its label; hovered,
 /// New's key fades in on the kit's hover motion (part drawn 40 ms into its 120, whole once it lands). Control: the
 /// labels themselves paint ink, so the read sees glyphs.
 #[cfg(target_os = "macos")]
@@ -3482,7 +3478,7 @@ fn at_rest_no_nav_row_paints_a_key_and_a_hovered_ones_fades_in() {
     assert!(part > 0.0 && part < full * 0.9, "the key fades in on the kit's motion: {part} of {full} 40 ms in");
 }
 
-/// Walk r6, gap 25: the hovered-New scene (`i-nav-hover`) points at New, so its shot shows the key the row draws on
+/// The hovered-New scene (`i-nav-hover`) points at New, so its shot shows the key the row draws on
 /// hover. Control: before the pointer comes, the scene draws no key.
 #[gpui::test]
 fn the_nav_hover_scene_points_at_new(cx: &mut TestAppContext) {
