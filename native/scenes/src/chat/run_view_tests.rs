@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::data::{self, Item, Span, Who};
 use super::view::ThreadView;
 
-fn boot(tag: &str, cx: &mut TestAppContext) -> Arc<nova_data::Api> {
+pub(super) fn boot(tag: &str, cx: &mut TestAppContext) -> Arc<nova_data::Api> {
     cx.update(|cx| {
         nova_kit::theme::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
@@ -20,7 +20,7 @@ fn boot(tag: &str, cx: &mut TestAppContext) -> Arc<nova_data::Api> {
 }
 
 /// Runs the foreground until the turn is idle (the fake CLI answers on its own process), at most 60 s.
-fn wait_idle(cx: &mut VisualTestContext, view: &Entity<ThreadView>) {
+pub(super) fn wait_idle(cx: &mut VisualTestContext, view: &Entity<ThreadView>) {
     for _ in 0..600 {
         cx.run_until_parked();
         if view.read_with(cx, |v, _| v.turn.is_idle()) {
