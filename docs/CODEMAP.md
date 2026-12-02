@@ -332,6 +332,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/mem_repeats.rs` | a Pilot's repeated memory search in one run answered from the first, with no second request row; any write forgets them |
 | `crates/seq-shell/src/memsources.rs` | asks the switched-on memory sources over MCP HTTP for a turn (a short wait, errors to stderr, secrets from the vault) and sends new notes to a source set to save |
 | `crates/seq-shell/src/naming.rs` | names a chat after its first turn with a cheap model, in an empty folder |
+| `crates/seq-shell/src/github_import.rs` | a GitHub repository into a workspace on the GitHub sign-in: the account's repositories, a clone with the sign-in for that run only, its memory note |
 | `crates/seq-shell/src/new_project.rs` | new projects: clone a repository into an empty folder, or a new folder with git, a README and a first commit |
 | `crates/seq-shell/src/node.rs` | a linked environment with no window (`seq-node`): the app's back end without GPUI, linking by device code and a typed yes |
 | `crates/seq-shell/src/oauth.rs` | oauth_start, oauth_finish (sends oauth://done) and oauth_cancel for Settings > Providers |
