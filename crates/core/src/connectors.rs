@@ -1649,16 +1649,23 @@ fn stripped_var(key: &std::ffi::OsStr) -> bool {
         || crate::accounts::SECRET_VARS.contains(&k.as_str())
 }
 
-/// Why [`spawn_server`] could not start `program` (with the server's `env`), in words a person can act on.
+/// Why [`spawn_server`] could not start `program` (with the server's `env`), in words a person can act on. A script
+/// that starts under its interpreter ([`crate::detect::launch`]) and finds none names the interpreter, not the script.
 pub fn not_started(
     name: &str,
     program: &str,
-    _env: &[(String, String)],
+    env: &[(String, String)],
     e: &std::io::Error,
 ) -> String {
     match e.kind() {
         std::io::ErrorKind::NotFound => {
-            format!("{name} did not start: this computer has no command named {program}.")
+            let (started, lead) = crate::detect::launch(std::path::Path::new(program), env);
+            if lead.is_empty() {
+                format!("{name} did not start: this computer has no command named {program}.")
+            } else {
+                let interpreter = started.display();
+                format!("{name} did not start: it runs with {interpreter}, and this computer has no command named {interpreter}.")
+            }
         }
         std::io::ErrorKind::PermissionDenied => {
             format!("{name} did not start: {program} is not allowed to run.")
