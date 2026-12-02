@@ -802,3 +802,84 @@ fn requests_are_an_audit_table_with_details_and_filters(cx: &mut TestAppContext)
     draw(&mut vcx);
     assert!(drawn(&mut vcx, "memory-requests-none".into()), "nothing was changed: the table says so");
 }
+
+/// A busy day folds. With 120 requests in the log, the default view lists first the write whose note waits for the
+/// person, then one row for each Pilot doing one thing from one chat within the hour, saying how many it holds. A
+/// folded row opens the list of every request in it, each opening its own details, and a filter shows every matching
+/// request on a row of its own.
+#[gpui::test]
+fn a_busy_log_folds_routine_requests_and_puts_first_what_waits_for_the_person(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::memlayers::{Asker, Layer, MemOpts, Place, Who};
+    let api = boot(cx, "memory-page-fold");
+    let ws = northwind(&api);
+    let (mira, odin) = (hire(cx, &api, "Mira"), hire(cx, &api, "Odin"));
+    seed(&api, real::ME, None, "Use pnpm, never npm, in the web repos.");
+    let thread = dm(&api, &mira, &ws, None);
+    let waiting = {
+        let s = api.store.lock().unwrap();
+        let me = Who::Person(real::ME.into());
+        // Mira, in her direct messages: 14 notes added, then each changed, and 60 turns' recalls.
+        for wording in ["first", "second"] {
+            for i in 0..14 {
+                s.mem_remember_scoped(thread, "personal", &format!("rule {i}"), &format!("Rule {i}, {wording} wording."), None, "run-f").unwrap();
+            }
+        }
+        for _ in 0..60 {
+            s.mem_recall_turn("which package manager, pnpm or npm", 24_000, thread, None).unwrap();
+        }
+        // Odin: 31 searches from one chat.
+        let chat = s.create_thread_as("Release prep", "claude", None, "chat", None).unwrap();
+        for _ in 0..31 {
+            s.mem_search_as(&Asker::of(&me, Some(&odin)), Some(chat), &me, &Default::default(), "pnpm", |_| true, 5).unwrap();
+        }
+        // One note a run wrote that nobody has accepted: the row the person must answer.
+        let helper = Who::Bot("helper".into());
+        s.mem_set_home(&helper, None).unwrap();
+        let before = s.mem_last_id();
+        let e = s.mem_remember(&helper, &Place::default(), Layer::Bot, "Ship on Fridays.", &MemOpts { kind: "note".into(), source: "run:f1".into(), ..Default::default() }).unwrap();
+        s.mem_log_write(thread, &e, before);
+        e.uid
+    };
+    let reqs = api.store.lock().unwrap().mem_requests(1000).unwrap();
+    assert_eq!(reqs.len(), 120, "14 added, 14 changed, 60 recalls, 31 searches and the one that waits");
+    let wait = reqs.iter().find(|r| r.note.as_deref() == Some(waiting.as_str())).expect("the waiting write's row");
+    assert!(wait.unverified, "{wait:?}");
+    let of = |via: &str| reqs.iter().filter(|r| r.via == via && r.id != wait.id).collect::<Vec<_>>();
+    cx.update(|cx| show_part(3, cx));
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
+    let mut vcx = vcx.clone();
+    vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1200.)));
+    draw(&mut vcx);
+    let top = |vcx: &mut VisualTestContext, sel: String| vcx.debug_bounds(sel.clone().leak()).unwrap_or_else(|| panic!("{sel} drawn")).top();
+    // The default view: five rows for the 120 requests, each fold named for its newest request and saying its count.
+    let mut folds = Vec::new();
+    for (via, n) in [("update", 14), ("write", 14), ("turn", 60), ("search", 31)] {
+        let rows = of(via);
+        assert_eq!(rows.len(), n, "{via}");
+        assert!(drawn(&mut vcx, format!("memory-fold-{}:{n}", rows[0].id)), "{n} {via} requests fold into one row");
+        folds.push(top(&mut vcx, format!("memory-fold-{}", rows[0].id)));
+    }
+    assert_eq!(reqs.iter().filter(|r| drawn(&mut vcx, format!("memory-fold-{}", r.id))).count(), 4, "four folded rows");
+    assert_eq!(reqs.iter().filter(|r| drawn(&mut vcx, format!("memory-request-{}", r.id))).count(), 1, "one request on its own row");
+    assert!(drawn(&mut vcx, format!("memory-request-{}-waiting", wait.id)), "the note that waits says so on its row");
+    let first = top(&mut vcx, format!("memory-request-{}", wait.id));
+    assert!(folds.iter().all(|t| first < *t), "what waits for the person stands first: {first:?} before {folds:?}");
+    // Pressing a fold opens the list of every request in it; a line opens that request's details.
+    let changed = of("update");
+    click(&mut vcx, format!("memory-fold-{}", changed[0].id).leak());
+    draw(&mut vcx);
+    assert!(drawn(&mut vcx, "memory-fold-card".into()), "the fold's list");
+    for r in &changed {
+        assert!(drawn(&mut vcx, format!("memory-fold-line-{}", r.id)), "the list has request {}", r.id);
+    }
+    click(&mut vcx, format!("memory-fold-line-{}", changed[0].id).leak());
+    draw(&mut vcx);
+    assert!(drawn(&mut vcx, "memory-request-card".into()) && drawn(&mut vcx, "memory-request-before".into()), "that change's details");
+    click(&mut vcx, "memory-request-close");
+    draw(&mut vcx);
+    // A filter shows everything it matches, unfolded: Changed lists the 14 changes.
+    pick(&mut vcx, "memory-requests-action", 4);
+    draw(&mut vcx);
+    assert_eq!(changed.iter().filter(|r| drawn(&mut vcx, format!("memory-request-{}", r.id))).count(), 14, "every change on its own row");
+    assert_eq!(reqs.iter().filter(|r| drawn(&mut vcx, format!("memory-fold-{}", r.id))).count(), 0, "nothing folded under a filter");
+}

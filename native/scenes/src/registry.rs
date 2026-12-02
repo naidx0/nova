@@ -2822,6 +2822,19 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // A fold's list: a run's note changes, each opening its own details.
+    Scene {
+        id: "613f",
+        name: "settings-memory-requests-fold",
+        route: || {
+            crate::pages::memory::stage_fold();
+            nova_shell::sidebar::memory()
+        },
+        width: WINDOW_W,
+        height: 964.0,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // A request's details: a change, with what it replaced and the note it wrote.
     Scene {
         id: "613q",

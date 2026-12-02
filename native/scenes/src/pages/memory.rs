@@ -309,6 +309,15 @@ thread_local! {
     static REQUESTS_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Scenes: a request's details open over the Requests part.
     static REQUEST_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Scenes: a fold's list opens over the Requests part.
+    static FOLD_STAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Scenes: the page opens on its Requests part with the sample's fold of note changes open.
+#[cfg(any(test, feature = "catalog"))]
+pub fn stage_fold() {
+    REQUESTS_STAGE.with(|b| b.set(true));
+    FOLD_STAGE.with(|b| b.set(true));
 }
 
 /// Scenes: the page opens on its Requests part with the sample's change open.
@@ -924,6 +933,9 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
     }
     if REQUEST_STAGE.with(|b| b.replace(false)) {
         window.defer(cx, overview::open_sample_request);
+    }
+    if FOLD_STAGE.with(|b| b.replace(false)) {
+        window.defer(cx, overview::open_sample_fold);
     }
     let (notes, team) = read(cx);
     // A render has no home; the sample's folder reads from its paths' parent.
