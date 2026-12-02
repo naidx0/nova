@@ -308,6 +308,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/check_fix.rs` | a team check that fails at settle goes back to the agent as its next turn, at most FIX_TURNS in a row |
 | `crates/seq-shell/src/cli_job.rs` | the CLI update job: runs seq-clis updates in the background and emits events |
 | `crates/seq-shell/src/commands.rs` | the app's commands with no screen module of their own: threads, chats, projects, memory, approvals and Stop, failover, worktrees, automations, `run_agent` |
+| `crates/seq-shell/src/compact.rs` | where a thread's CLI compacts its session by itself, read from the CLI's own settings (Claude Code's settings.json `env`, Codex's config.toml), read-only |
 | `crates/seq-shell/src/computer/` | native computer use: one window at a time, coordinates owned by core, UI Automation on Windows, Accessibility and enigo on macOS; its saved frames back `Api::computer_frame` |
 | `crates/seq-shell/src/connectors.rs` | Settings > Connectors commands; secret values go straight to the OS credential store |
 | `crates/seq-shell/src/connectors_github_app_tests.rs` | tests for the GitHub row on Nova's GitHub sign-in: no token, Connected while signed in, the bridge sends the live token, Remove sticks |

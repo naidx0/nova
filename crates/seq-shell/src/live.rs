@@ -5647,6 +5647,21 @@ impl Live {
         sequence_core::settings::hosts_off(&s)
     }
 
+    /// The tokens at which thread `thread_id`'s CLI compacts by itself in a `window` it reported
+    /// ([`crate::compact::at`]): read from the CLI's own settings in its account's home and the thread's folder, the
+    /// provider's variables set in Settings, then Nova's own environment, which every session inherits.
+    pub fn compact_at(&self, thread_id: i64, provider: &str, window: u64) -> Option<u64> {
+        let home = self.account_for(thread_id, provider).config_dir;
+        let folder = self.thread_folder(thread_id).ok();
+        let vars = crate::provider_env::list(&self.store.lock().unwrap(), provider);
+        crate::compact::at(provider, window, &home, folder.as_deref(), &|key| {
+            vars.iter()
+                .find(|v| v.name == key)
+                .and_then(|v| v.value.clone())
+                .or_else(|| std::env::var(key).ok())
+        })
+    }
+
     /// The folder thread `tid`'s turns run in: its worktree while that is there, else its project.
     fn thread_folder(&self, tid: i64) -> crate::R<std::path::PathBuf> {
         let s = self.store.lock().unwrap();

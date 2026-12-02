@@ -665,13 +665,7 @@ impl ThreadView {
                     }
                 }
             }));
-            // The warning mark opens Details at Context; "2 working" opens the running sub-threads.
-            let context_view = weak_view.clone();
-            c.on_context = Some(std::rc::Rc::new(move |_, _, cx| {
-                if let Some(view) = context_view.upgrade() {
-                    view.update(cx, |v, cx| v.open_details_at_context(cx));
-                }
-            }));
+            // "2 working" opens the running sub-threads.
             let work_view = weak_view.clone();
             c.on_working = Some(std::rc::Rc::new(move |_, _, cx| {
                 if let Some(view) = work_view.upgrade() {
@@ -3084,15 +3078,6 @@ impl ThreadView {
         self.glide = Some(NewGlide { travel: nova_kit::motion::Transition::start(nova_kit::motion::ease::DEEPER), out: nova_kit::motion::Transition::start(nova_kit::motion::ease::POP_OUT), from, question });
     }
 
-    /// The box's warning mark: Details opens (or stays open) and shows its Context block.
-    pub(crate) fn open_details_at_context(&mut self, cx: &mut Context<Self>) {
-        if !self.details_open {
-            self.toggle_details(cx);
-        }
-        self.details_scroll.scroll_to_bottom();
-        cx.notify();
-    }
-
     /// The model the box's tail names, once the box has a model.
     pub(crate) fn strip_model(&self, cx: &mut App) -> Option<super::strip::ModelFacts> {
         let (mut name, runner, effort) = {
@@ -3140,6 +3125,22 @@ impl ThreadView {
         let p = list.provider(&r.agent)?;
         let m = r.model.as_deref().and_then(|id| p.model(id)).or_else(|| p.models.first())?;
         Some(m.label.clone().unwrap_or(m.name.clone()))
+    }
+
+    /// How full the context is against the room before the thread's CLI compacts by itself ([`super::obs::Fill`]).
+    /// A scene's thread reads Claude Code's default; a thread on a linked computer its CLI's default, since that
+    /// computer's settings are not read from here.
+    pub(crate) fn fill(&self, cx: &App) -> Option<super::obs::Fill> {
+        let c = self.context?;
+        let default = |agent: &str| seq_providers::compact_at(agent, c.window, &|_| None);
+        let compact_at = match self.model.real.as_ref() {
+            None => default("claude"),
+            Some(r) => match r.thread_id.filter(|_| self.place_name(cx).is_none()) {
+                Some(id) => super::obs::compact_at(id, &r.agent, c.window, cx),
+                None => default(&r.agent),
+            },
+        };
+        Some(super::obs::Fill { used: c.used, window: c.window, compact_at })
     }
 
     /// The linked computer this thread runs on, by name; `None` is this one.
@@ -3239,14 +3240,12 @@ impl ThreadView {
         Tail::None
     }
 
-    /// The box's tail and context mark, from this thread.
+    /// The box's tail, from this thread. The box says nothing about the thread's context.
     pub(crate) fn sync_tail(&self, cx: &mut Context<Self>) {
         let tail = self.tail(cx);
-        let context = if self.coding || self.pilot_dm() { self.context } else { None };
         let tall = self.two_layer();
         self.composer.update(cx, |c, cx| {
             c.set_tail(tail, cx);
-            c.set_context(context, cx);
             c.set_tall(tall, cx);
         });
     }

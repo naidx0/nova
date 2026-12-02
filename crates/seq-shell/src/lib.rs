@@ -22,6 +22,7 @@ pub mod chat;
 pub mod check_fix;
 pub mod cli_job;
 pub mod commands;
+pub mod compact;
 pub mod computer;
 pub mod connectors;
 pub mod control;

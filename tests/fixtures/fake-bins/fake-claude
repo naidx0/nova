@@ -9,6 +9,11 @@ id>.jsonl as an assistant line with message.usage (input 10, output 5, cache cre
 started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home."""
 import json, os, re as _re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import fake_shot
+except ImportError:  # copied alone into a test's own folder, without the helper: no shot mode there
+    class fake_shot:
+        on = staticmethod(lambda: False)
 a = sys.argv[1:]
 # The default home as the real CLI finds it (Node os.homedir): USERPROFILE on Windows, where Git Bash also sets HOME.
 _user_home = lambda: os.environ.get("USERPROFILE", "") if os.name == "nt" else os.environ.get("HOME") or os.environ.get("USERPROFILE", "")
@@ -412,6 +417,19 @@ for line in turns:
         for _k in range(0, len(_words), 2):
             if _k and _ms: time.sleep(_ms / 1000)
             out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": "".join(_words[_k:_k + 2])}]}})
+    elif fake_shot.on():
+        # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo. Its
+        # steps are announced as the CLI's own tools (Read, Edit or Write, Bash) with their results; nothing is run.
+        _steps, _answer = fake_shot.turn(text)
+        for _k, (_kind, _what, _detail) in enumerate(_steps):
+            _f = os.path.join(os.getcwd(), *_what.split("/"))
+            if _kind == "read": _tool, _input, _said = "Read", {"file_path": _f}, "     1\t" + _detail
+            elif _kind == "run": _tool, _input, _said = "Bash", {"command": _what}, _detail
+            elif _detail[0]: _tool, _input, _said = "Edit", {"file_path": _f, "old_string": _detail[0], "new_string": _detail[1], "replace_all": False}, f"The file {_f} has been updated successfully."
+            else: _tool, _input, _said = "Write", {"file_path": _f, "content": _detail[1] + "\n"}, f"File created successfully at: {_f}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}s{_k}", "content": [{"type": "tool_use", "id": f"tu_shot_{n}_{_k}", "name": _tool, "input": _input}]}})
+            out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": f"tu_shot_{n}_{_k}", "type": "tool_result", "content": _said}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _answer}]}})
     else:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": f"config_dir={os.environ.get('CLAUDE_CONFIG_DIR','')} got: {text}".replace("[[react:", "[ react:")}]}})
     log_usage(n)
@@ -425,6 +443,8 @@ for line in turns:
         return f if f.startswith(root + os.sep) else None
     # Only the new turn acts: a replayed <history> block is what already happened.
     new = _re.sub(r"<history>.*?</history>", "", text, flags=_re.S)
+    # In shot mode the hooks below act on the person's own words only, never on a word of the prompt Nova built.
+    if fake_shot.on(): new = fake_shot.ask(text)
     wrote = []
     for rel, body in _re.findall(r"^WRITE (\S+)\n(.*?)\nEND$", new, _re.S | _re.M):
         f = _inside(rel)
@@ -674,6 +694,7 @@ for line in turns:
             out({"type": "assistant", "message": {"id": f"msg_{n}y{k}", "content": [{"type": "text", "text": "\n\n" + words.replace("{AT}", "@")}]}})
     # A delegated run is told the end of the chat that asked, then "Your task:"; it acts on its own task only.
     task = text.split("Your task:")[-1]
+    if fake_shot.on(): task = new
     if os.environ.get("FAKE_WAKE_ASKS") and "The tasks you delegated have ended" in new:
         # FAKE_WAKE_ASKS: a lead woken by its threads' results uses a tool that asks, so the mode the wake runs in shows.
         out({"type": "control_request", "request_id": "perm-wake", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "git push"}}})
@@ -683,7 +704,7 @@ for line in turns:
         out({"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "git fetch"}}})
         r = json.loads(sys.stdin.readline())
         beh = r["response"]["response"]["behavior"]
-        out({"type": "assistant", "message": {"id": f"msg_{n}b", "content": [{"type": "text", "text": f"tool {beh}"}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}b", "content": [{"type": "text", "text": fake_shot.decided(beh == "allow") if fake_shot.on() else f"tool {beh}"}]}})
     _tree = _re.search(r"\bTREE (\d+) (\d+)\b", task)
     if _tree and int(_tree.group(1)) and "--mcp-config" in a:
         # "TREE <k> <m>": start <k> Claude helpers at once, each told "TREE <m> 0", then await them all (ticket 1054).

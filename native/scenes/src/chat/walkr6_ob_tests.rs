@@ -223,7 +223,7 @@ fn long_words_end_before_their_figures_inside_the_card(cx: &mut TestAppContext) 
             assert!(figures.right() <= card.right(), "{size:?}: {e} inside the card: {figures:?} in {card:?}");
         }
         // A script is a compact run button; its command is its tooltip.
-        for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-end", "obs-window-weekly-end"] {
+        for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-totals", "obs-window-weekly-end"] {
             let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
             assert!(b.right() <= card.right(), "{size:?}: {sel} ends inside the card: {b:?} in {card:?}");
         }
@@ -569,7 +569,9 @@ fn the_cards_sections_stand_apart_with_air_above_each_label(cx: &mut TestAppCont
     for (a, c, what) in [(repo, servers, "the block on top and Servers"), (servers, lineage, "Servers and Lineage"), (lineage, usage, "Lineage and Usage")] {
         assert!(gap(a, c) >= 16. - 0.5, "clear air between {what}: {}", gap(a, c));
     }
-    for sel in ["obs-head", "obs-head-servers", "obs-server-0", "obs-head-lineage", "obs-child-0", "obs-child-1", "obs-previous", "obs-head-usage", "obs-context"] {
+    // Contract change: Context is no longer one row (its figure, its totals, its bar, then Compact context), so it left
+    // this list; its lines are checked with the card's other Context tests.
+    for sel in ["obs-head", "obs-head-servers", "obs-server-0", "obs-head-lineage", "obs-child-0", "obs-child-1", "obs-previous", "obs-head-usage", "obs-head-context"] {
         let r = b(vcx, sel);
         assert!((f32::from(r.size.height) - obs::ROW_H).abs() < 0.5, "{sel} stands one row high: {r:?}");
     }

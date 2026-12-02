@@ -148,12 +148,12 @@ fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: 
     assert_eq!(read, Some(want), "opened again, the thread reads its last usage");
     assert_eq!(read.map(|c| c.percent()), Some(12));
     assert!(at(acx, "obs-card".into()).is_some(), "control: the panel is drawn");
-    let row = at(acx, "obs-context".into()).expect("the Context row in the panel");
-    // Contract change (Context in its own section; DECISIONS: "one thin bar, '124k /
-    // 200k', and Compact context"): the row's figure is the tokens, after the bar, and Compact context ends the row.
-    let end = at(acx, "obs-context-end".into()).expect("its count");
+    let row = at(acx, "obs-context".into()).expect("the Context block in the panel");
+    // Contract change: the block reads the share of the room first, the totals under it, one bar, and Compact context
+    // on its own line under the bar. The bar, the count and Compact stood on one row.
+    let end = at(acx, "obs-context-totals".into()).expect("its count");
     let compact = at(acx, "obs-compact".into()).expect("Compact context");
-    assert!(end.left() > row.left() && compact.left() >= end.right() && compact.right() <= row.right(), "the bar, the count, then Compact, inside the row: {end:?} {compact:?} in {row:?}");
+    assert!(row.contains(&end.center()) && compact.top() >= end.bottom() && compact.right() <= row.right(), "the count, then Compact under it, inside the block: {end:?} {compact:?} in {row:?}");
 
     let (none, ncx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&thread_key(idle)), cx));
     draw(ncx);

@@ -837,8 +837,8 @@ fn words_at(sel: String, words: gpui::Div) -> gpui::Div {
 /// The blocks every chat's Details ends with, each only when it has something: where the thread
 /// works, what runs under it, the accounts' windows and how full its context is. `working`: a Pilot lists its runs
 /// under Sub-threads already.
-pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, _window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    use super::strip::{BRANCH_ICON, COMPUTER_ICON, FOLDER_ICON};
+pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    use super::strip::BRANCH_ICON;
     let t = cx.theme().clone();
     let mut out = Vec::new();
 
@@ -848,11 +848,21 @@ pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, _wi
     // Project folders are added from here too, wherever work runs (not a person's DM or a group).
     let runs_work = !(v.model.kind == super::data::Kind::Group || (v.model.kind == super::data::Kind::Dm && v.model.pilot.is_none()));
     if folder.is_some() || branch.is_some() || v.workspace.pr.is_some() || v.place_name(cx).is_some() || runs_work {
-        let here: SharedString = v.place_name(cx).unwrap_or_else(|| super::run_on::here().into());
-        facts.push(fact("details-workspace-computer", COMPUTER_ICON, here, true, false, cx));
-        if let Some((name, path)) = folder {
-            facts.push(fact("details-workspace-folder", FOLDER_ICON, name, false, false, cx).tooltip(nova_kit::overlays::tooltip::Tooltip::text(path)));
-        }
+        // The thread's place on one row, as the coding thread's card reads it ([`super::obs::Place`]): the device's
+        // icon, then its folder's path, the whole path on hover; the computer's name while it has no folder.
+        let place = super::obs::place_of(v, cx);
+        let sel = if place.folder.is_some() { "details-workspace-folder" } else { "details-workspace-computer" };
+        let glyph = format!("details-place-icon-{}", place.icon);
+        let room = PANE_W - 2. * PANE_PAD - 2. * ROW_PAD - SESSION_FACE - ROW_GAP;
+        let words = place.words(room, window);
+        facts.push(
+            group_corners(row(sel.into(), true, cx), true, false)
+                .id(sel)
+                .h(u(ROW_H))
+                .tooltip(nova_kit::overlays::tooltip::Tooltip::text(place.tip()))
+                .child(lead_icon(place.icon, cx).debug_selector(move || glyph))
+                .child(words_at(sel.into(), label(words, Role::SECONDARY, t.text1))),
+        );
         if let Some(b) = branch {
             let mut r = fact("details-workspace-branch", BRANCH_ICON, b, false, false, cx);
             if let Some((plus, minus)) = v.workspace.diff.filter(|d| *d != (0, 0)) {
@@ -932,26 +942,19 @@ pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, _wi
         out.push(section(USAGE, meters(cx).debug_selector(|| "details-usage".into()).children(usage), cx).into_any_element());
     }
 
-    // Context, its own section after Usage, not under another block: its head
-    // says the word, its row the bar and the count, and Compact context where the thread's CLI compacts.
-    if let Some(c) = v.context {
+    // Context, its own section after Usage, the card's own lines ([`super::obs::context_lines`]): the share of the
+    // room before the CLI compacts, the totals, the bar with its tick, and Compact context on its own line.
+    if let Some(f) = v.fill(cx) {
         let host = view.clone();
-        let share = c.share();
-        // One quiet word at the row's end, its whole name on hover, never a row of its own.
         let compact = v.offers_compact().then(|| {
-            let word = Button::quiet_text("details-compact", COMPACT_WORD).on_click(move |_, _, cx| host.update(cx, |v, cx| v.compact(cx)));
-            div().id("details-compact-tip").flex_none().debug_selector(|| "details-compact".into()).tooltip(nova_kit::overlays::tooltip::Tooltip::text(super::strip::COMPACT)).child(word)
+            let word = Button::quiet_text("details-compact-button", super::strip::COMPACT).on_click(move |_, _, cx| host.update(cx, |v, cx| v.compact(cx)));
+            div().id("details-compact").flex_none().debug_selector(|| "details-compact".into()).child(word).into_any_element()
         });
-        let meter = meter_row("details-context".into(), String::new(), share, nova_kit::controls::composer::context_tone(share, &t), None, c.short(), cx)
-            .tooltip(nova_kit::overlays::tooltip::Tooltip::text(c.words()))
-            .children(compact);
-        out.push(section(CONTEXT, meters(cx).debug_selector(|| "details-context-block".into()).child(meter), cx).into_any_element());
+        let lines = super::obs::context_lines("details-context", f, ROW_PAD, compact, cx);
+        out.push(section(CONTEXT, meters(cx).debug_selector(|| "details-context-block".into()).child(lines), cx).into_any_element());
     }
     out
 }
-
-/// The Context row's action, short for [`super::strip::COMPACT`].
-pub const COMPACT_WORD: &str = "Compact";
 
 /// The Workspace block's last row.
 pub const ADD_FOLDER: &str = "Add project folder";

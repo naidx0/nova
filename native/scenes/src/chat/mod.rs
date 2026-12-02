@@ -4797,8 +4797,60 @@ and pages"));
             [data::Item::Message { error: Some(e), .. }] => assert!(!e.text.contains('|') && e.text.contains("another model"), "{}", e.text),
             other => panic!("{other:?}"),
         }
+        // Contract change: an error that is no limit no longer shows the CLI's own words either (the test below).
         match &run("API Error: 500 Internal server error")[..] {
-            [data::Item::Message { error: Some(e), .. }] => assert_eq!(e.text.as_ref(), "API Error: 500 Internal server error"),
+            [data::Item::Message { error: Some(e), .. }] => assert!(!e.text.contains("usage") && e.sign_in.is_none(), "control: a 500 is no limit: {}", e.text),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A failed turn's row showed the CLI's own text: a status line ("API Error: 500 Internal server error"), the first
+    /// line a crashed CLI left on stderr with its path, an agent's JSON. The row says what happened and what to do in
+    /// plain words, and the CLI's text stays whole in the row's detail, behind its disclosure. Each retry under it
+    /// reads the same way. Control: a line already written for a person is kept.
+    #[test]
+    fn a_failed_turn_says_what_happened_in_plain_words_and_keeps_the_raw_text_as_detail() {
+        let run = |messages: &[&str]| {
+            let mut b = real::Builder::new(false, Mark::Lead);
+            let mut items = vec![];
+            for m in messages {
+                b.event(&mut items, &serde_json::json!({"type":"error","message":m}), 10);
+            }
+            items
+        };
+        let crash = "Claude stopped unexpectedly: Error: ENOENT: no such file or directory, open 'C:\\Users\\dev\\AppData\\Local\\Temp\\settings-8f3a.json'\n    at Object.openSync (node:fs:573:18)";
+        let quota = r#"{"error":{"code":503,"status":"UNAVAILABLE","message":"The model is overloaded."}}"#;
+        for (raw, plain) in [
+            ("API Error: 500 Internal server error", "The model's service had a problem. Try again in a moment."),
+            ("unexpected status 500 Internal Server Error, url: https://api.example.com/v1/responses, request id: req_0123456789abcdef", "The model's service had a problem. Try again in a moment."),
+            ("API Error: 429 Rate limit reached for requests", "The model's service is busy right now. Try again in a moment."),
+            (crash, "Claude stopped unexpectedly. Try again."),
+            ("Codex stopped unexpectedly", "Codex stopped unexpectedly. Try again."),
+            ("Request exceeds the context window of this model", "The context is full. Send your message again and it carries on in a fresh session."),
+            ("error sending request for url (https://api.example.com/v1/messages): connection refused", "Couldn't reach the model's service. Check your connection and try again."),
+            (quota, "The reply stopped on an error. Try again."),
+            ("thread 'main' panicked at src/turn.rs:88:9", "The reply stopped on an error. Try again."),
+        ] {
+            match &run(&[raw])[..] {
+                [data::Item::Message { error: Some(e), .. }] => {
+                    assert_eq!(e.text.as_ref(), plain, "{raw}");
+                    assert_eq!(e.detail.as_ref(), raw, "the CLI's own text stays whole as the detail");
+                    for junk in ["Error:", "ENOENT", "://", "{", "req_", "\\", "500", "429", ".rs"] {
+                        assert!(!e.text.contains(junk), "no {junk:?} in the row: {}", e.text);
+                    }
+                }
+                other => panic!("{raw}: {other:?}"),
+            }
+        }
+        match &run(&["API Error: 500 Internal server error", crash])[..] {
+            [data::Item::Message { error: Some(e), .. }] => {
+                assert_eq!(e.attempts.len(), 1, "the second failure is an attempt under the first");
+                assert_eq!(e.attempts[0].text.as_ref(), "Claude stopped unexpectedly. Try again.", "an attempt reads plainly too");
+            }
+            other => panic!("{other:?}"),
+        }
+        match &run(&["This folder is read-only, so nothing was saved."])[..] {
+            [data::Item::Message { error: Some(e), .. }] => assert_eq!(e.text.as_ref(), "This folder is read-only, so nothing was saved.", "control: words for a person stay"),
             other => panic!("{other:?}"),
         }
     }
@@ -8719,7 +8771,7 @@ name: old
         assert!(cx.debug_bounds("details-context-words").is_none(), "the row does not say Context again");
     }
 
-    /// Max, Nov 27 walk: Details' Context block says the count ("124k / 200k") and offers "Compact context", which runs
+    /// Details' Context block says the count ("124k of 200k") and offers "Compact context", which runs
     /// what /compact runs: on the sample thread, the "Summarised up to" line.
     #[gpui::test]
     fn details_context_says_the_count_and_compacts(cx: &mut TestAppContext) {
@@ -8747,20 +8799,25 @@ name: old
         let view = cx.update(|_, cx| thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
         let lines = |v: &ThreadView, _: &App| v.model.items.iter().filter(|i| matches!(i, data::Item::System(s) if s.starts_with("Summarised up to"))).count();
         assert_eq!(view.read_with(cx, lines), 0, "control: nothing compacted yet");
-        view.update(cx, |v, cx| v.open_details_at_context(cx));
+        view.update(cx, |v, cx| {
+            if !v.details_open {
+                v.toggle_details(cx);
+            }
+            v.details_scroll.scroll_to_bottom();
+            cx.notify();
+        });
         draw(cx);
         nova_kit::motion::run_out();
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
         draw(cx);
         assert!(cx.debug_bounds("details-context").is_some(), "Details shows its Context block");
-        // Contract change (Max, Nov 30 23:53, Context its own section): the head names it, the row holds the count.
-        assert!(cx.debug_bounds("details-context-value").is_some(), "the count");
+        // Contract change: the block reads the share of the room, the totals under it, one bar, and Compact context on
+        // its own line under the bar. It sat quiet at the end of the count's row.
+        assert!(cx.debug_bounds("details-context-totals").is_some(), "the count");
         let compact = cx.debug_bounds("details-compact").expect("Compact context is its action");
-        // Walk r4, 33 ("the compact context ... not really clean"): the action sits quiet at the end of the Context row,
-        // not on a row of its own under it.
-        let row = cx.debug_bounds("details-context").expect("the Context row");
-        assert!(row.contains(&compact.center()), "Compact is in the Context row: {compact:?} in {row:?}");
-        assert!(compact.left() > cx.debug_bounds("details-context-value").expect("the count").right(), "after the count");
+        let row = cx.debug_bounds("details-context").expect("the Context block");
+        assert!(row.contains(&compact.center()), "Compact is in the Context block: {compact:?} in {row:?}");
+        assert!(compact.top() >= cx.debug_bounds("details-context-bar").expect("the bar").bottom(), "on its own line under the bar");
         cx.simulate_click(compact.center(), gpui::Modifiers::none());
         draw(cx);
         nova_kit::motion::run_out();

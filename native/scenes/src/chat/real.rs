@@ -72,6 +72,43 @@ pub fn short_error(message: &str) -> String {
     format!("{}\u{2026}", cut.trim_end_matches([',', ';', ':', '.', ' ']))
 }
 
+/// A failed turn's line in words for a person: what happened and what to do. The CLI's own text (a status line, what a
+/// crashed CLI left on stderr, a path, JSON) is never the line: it stays in the row's detail, behind its disclosure. A
+/// line already written for a person is kept, cut as [`short_error`] cuts it.
+pub fn error_line(message: &str) -> String {
+    let line = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    let lower = line.to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| lower.contains(k));
+    // The window filled: core's run log already starts the next prompt on a fresh session that reads on from it.
+    if nova_data::sequence_core::failover::is_context_full_message(line) {
+        return "The context is full. Send your message again and it carries on in a fresh session.".into();
+    }
+    // "Claude stopped unexpectedly: <its stderr line>" (seq-providers `crash_message`): who, never the stderr line.
+    if let Some((who, _)) = line.split_once(" stopped unexpectedly") {
+        return format!("{who} stopped unexpectedly. Try again.");
+    }
+    let json = line.starts_with('{');
+    if !json && has(&["429", "rate limit", "too many requests", "overloaded"]) {
+        return "The model's service is busy right now. Try again in a moment.".into();
+    }
+    if !json && has(&["internal server error", "bad gateway", "service unavailable", "gateway timeout", "status 5", "error: 5"]) {
+        return "The model's service had a problem. Try again in a moment.".into();
+    }
+    if !json && has(&["connection", "network", "timeout", " timed ", "dns error", "enotfound", "econnre", "unreachable"]) {
+        return "Couldn't reach the model's service. Check your connection and try again.".into();
+    }
+    // Anything else that is not a sentence for a person: JSON, a path, a URL, a code or a stack frame.
+    let code = |w: &str| w.len() >= 5 && w.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+    let raw = line.is_empty()
+        || ["{", "}", "://", "Error:", "error:", "Exception", "\\", "::", " at ", "0x", "panicked", "request id", "os error"].iter().any(|k| line.contains(k))
+        || line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(code)
+        || nova_data::plain_error(line).1.is_some();
+    if raw {
+        return "The reply stopped on an error. Try again.".into();
+    }
+    short_error(message)
+}
+
 /// A used-up plan says what happened and what to do in one line, beside its Retry: which limit,
 /// when it resets (the CLI's own words for the time), and that another model goes on now. `None` for any other error.
 pub fn limit_line(message: &str) -> Option<String> {
@@ -1064,7 +1101,7 @@ impl Builder {
                 // whose words only repeat the error's raw detail ("Not logged in, please run /login") is that notice.
                 // A lost sign-in says so plainly and offers Sign in; the provider's words stay folded.
                 let sign_in = nova_data::seq_shell::turn::signed_out("", &s("message"));
-                let text = sign_in.as_deref().map_or_else(|| limit_line(&s("message")).unwrap_or_else(|| short_error(&s("message"))), nova_data::seq_shell::turn::signed_out_line);
+                let text = sign_in.as_deref().map_or_else(|| limit_line(&s("message")).unwrap_or_else(|| error_line(&s("message"))), nova_data::seq_shell::turn::signed_out_line);
                 let info = ErrorInfo { text: text.into(), detail: s("message").into(), attempts: vec![], sign_in: sign_in.map(Into::into) };
                 match Self::last_reply(items) {
                     Some(Item::Message { error: e @ None, body, .. }) => {
@@ -1074,7 +1111,7 @@ impl Builder {
                         }
                         *e = Some(info)
                     }
-                    Some(Item::Message { error: Some(e), .. }) => e.attempts.push(Step { glyph: "refresh", text: short_error(&s("message")).into(), meta: None, running: false, failed: true, opens: None, call: None }),
+                    Some(Item::Message { error: Some(e), .. }) => e.attempts.push(Step { glyph: "refresh", text: error_line(&s("message")).into(), meta: None, running: false, failed: true, opens: None, call: None }),
                     _ => items.push(Item::Message {
                         who: Who::Pilot(self.speaker),
                         time: time_label(at),
