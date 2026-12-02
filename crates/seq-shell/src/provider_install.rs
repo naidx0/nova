@@ -92,6 +92,14 @@ fn set_state(state: ProviderInstallState, events: &Arc<dyn crate::Events>) {
     let _ = events.send(INSTALL_PROGRESS_TOPIC, &state);
 }
 
+/// The operation is over: a cancel finds it no longer running. Done before its last state is published, so whoever
+/// sees that state never cancels a finished operation.
+fn forget_cancel(operation: &str) {
+    if let Ok(mut ops) = OPERATIONS.lock() {
+        ops.cancels.remove(operation);
+    }
+}
+
 fn validator() -> impl Fn(&seq_clis::managed::ManagedExecutable, &str) -> Result<(), String> {
     |managed, expected| {
         let timeout = if managed.executable_path.to_string_lossy().contains("codex") {
@@ -303,6 +311,12 @@ impl Api {
             let provider = provider_owned;
             let operation = operation_for_thread;
             let mut emit_progress = |p: InstallProgress| {
+                if matches!(
+                    p.phase,
+                    InstallPhase::Succeeded | InstallPhase::Failed | InstallPhase::Cancelled
+                ) {
+                    forget_cancel(&operation);
+                }
                 set_state(
                     ProviderInstallState {
                         provider: provider.clone(),
@@ -322,6 +336,7 @@ impl Api {
                 } else {
                     InstallPhase::Failed
                 };
+                forget_cancel(&operation);
                 set_state(
                     ProviderInstallState {
                         provider: provider.clone(),
@@ -336,9 +351,7 @@ impl Api {
             }
             #[cfg(test)]
             test_hold_finished();
-            if let Ok(mut ops) = OPERATIONS.lock() {
-                ops.cancels.remove(&operation);
-            }
+            forget_cancel(&operation);
             crate::flows::READS.forget(crate::flows::invalidated_by(INSTALL_PROGRESS_TOPIC));
         });
         Ok(operation)
