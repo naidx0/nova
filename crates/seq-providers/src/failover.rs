@@ -499,8 +499,8 @@ async fn drive_inner(
         return text;
     }
     // An agent without a service the person asked for never gets the prompt: the turn starts on the next agent in
-    // their order for it, failover opt-in or not (Max, Nov 29: "maybe one connector fails, we can let people set up
-    // multiple connectors... to be ready and robust").
+    // their order for it, failover opt-in or not (one connector can fail, so a person can set up
+    // several to stay ready).
     let service = tokio::select! {
         biased;
         _ = &mut *stop => None,
@@ -940,7 +940,7 @@ async fn turn(
     // The first error this turn reported that is no limit (an API 500, a failed sign-in). The driver's Done after it
     // ends the turn as failed, and the turn guard does not continue it.
     let mut failed: Option<String> = None;
-    // Words after a step start a paragraph of their own in the reply's text (Max's walk, Nov 27 17:39: "the page.Built").
+    // Words after a step start a paragraph of their own in the reply's text (never "the page.Built").
     let mut after_step = false;
     // A continuation's answer (the completion gate's, a delegated task's) starts a paragraph of its own too: it is a new
     // reply in the same text, never glued onto the last word of the one before.
@@ -1688,7 +1688,7 @@ mod keep_tests {
         assert!(!probe.closed.load(Ordering::SeqCst));
     }
 
-    /// Max's walk, Nov 27 17:39 (21.png, 22.png): a reply's words before a tool call and after it were stored glued
+    /// A reply's words before a tool call and after it must not be stored glued
     /// ("then build the page.Built a one-page brief"). Words after a step start a paragraph of their own.
     #[tokio::test]
     async fn words_after_a_step_start_a_new_paragraph_of_the_reply() {

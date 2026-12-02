@@ -129,7 +129,7 @@ impl Side {
 }
 
 /// How far a native web view stands off a divider's hairline: the half of the grab strip on its side, so a press on
-/// the strip reaches the app, never the page (owner's walk, Nov 28, 34).
+/// the strip reaches the app, never the page.
 pub const WEB_CLEAR: f32 = EDGE_HIT / 2.0;
 
 /// The widths the person dragged to (`None`: at rest).
@@ -376,7 +376,7 @@ pub fn head(
 
 /// A pane's head around a written title (a sub-thread's): its mark, the whole title (it ends in a clean ellipsis only
 /// when the pane is too narrow, with the full words on hover), one small state mark right after it, then the quiet
-/// buttons and the X. Nothing else is written in the row (Max, Nov 26: "just a lot to read").
+/// buttons and the X. Nothing else is written in the row (it was a lot to read).
 #[allow(clippy::too_many_arguments)]
 pub fn titled_head(
     id: &'static str,
@@ -479,7 +479,7 @@ pub fn column(side: Side, pane: Pane, w: f32, lift: bool, right_of: f32, others:
                 .right_0()
                 .h(u(HEADER_H))
                 .debug_selector(move || format!("side-head-{name}"))
-                // Owner's walk, Nov 28, 40: nothing of the bar shows through the head.
+                // Nothing of the bar shows through the head.
                 .bg(t.bg)
                 .occlude()
                 .child(pane.head),
@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(fit(&[], 1400.0), (0, vec![]));
     }
 
-    /// Walk r4 C (shot 50): a pane at rest gives way so the chat keeps room for a 640 box, never under its least; a
+    /// A pane at rest gives way so the chat keeps room for a 640 box, never under its least; a
     /// dragged pane keeps its width; a wide page changes nothing.
     #[test]
     fn a_pane_at_rest_gives_the_chat_room_for_its_box() {

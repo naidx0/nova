@@ -1,4 +1,4 @@
-//! Guest links (Max, Nov 24 2026): on the machine that runs an agent, a prompt from someone its person trusts (a friend
+//! Guest links: on the machine that runs an agent, a prompt from someone its person trusts (a friend
 //! or a teammate) runs at once; a link guest's (anyone else in the chat) waits for the owner. Trust is local policy:
 //! nothing on the wire says who is trusted.
 use crate::common::{key, World};

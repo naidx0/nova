@@ -42,7 +42,7 @@ pub fn menu_label(text: impl Into<SharedString>, cx: &App) -> Div {
     div().h(u(28.)).px(u(10.)).flex().items_center().child(label(text, Role::HEAD, head_ink(t)).debug_selector(move || sel))
 }
 
-/// The kit's fading rule with 8 above and below, inset 10 (walk 1739 K9).
+/// The kit's fading rule with 8 above and below, inset 10.
 pub fn menu_divider(cx: &App) -> Div {
     div().py(u(4.)).px(u(10.)).child(super::rule::rule_h(cx))
 }
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(text.left() - row.left(), px(TEXT_X), "the label at {TEXT_X}");
         assert_eq!(div_.size.height, px(9.), "a hairline with 4 above and below");
         assert_eq!(row2.top(), div_.bottom());
-        // Contract change (walk-r2 lane R; was BRAND 16's 36 rows at 10 px corners): Reason's menus as its live app
+        // Contract change (was BRAND 16's 36 rows at 10 px corners): Reason's menus as its live app
         // computes them (demo.reasonmachines.com, Nov 27 2026): rows 32 at 6 px corners, a 16 glyph 8 in, the label at
         // 32, 14 px.
         const REASON: (f32, f32, f32, f32, f32, f32) = (32.0, 6.0, 16.0, 8.0, 32.0, 14.0);

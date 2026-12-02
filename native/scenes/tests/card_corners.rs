@@ -1,4 +1,4 @@
-//! Max's walk (Nov 22 2026, 01.png): the Providers list's selected first row filled a square corner inside the
+//! The Providers list's selected first row filled a square corner inside the
 //! rounded card. GPUI clips to rectangles, so every row's hover or selection fill carries the card's radius at the
 //! corners it shares with the card (`nova_kit::controls::edge_wash`), and only there.
 

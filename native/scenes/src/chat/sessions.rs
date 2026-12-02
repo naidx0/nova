@@ -142,7 +142,7 @@ pub fn child_view(v: &ThreadView, row: &Row, cx: &mut App) -> Option<Entity<Thre
     }
     let view = super::thread(&key, cx);
     if !view.read(cx).coding || !view.read(cx).beside {
-        // Max, Nov 26: the strip under a sub-thread's box names its branch beside the model, so the model never
+        // The strip under a sub-thread's box names its branch beside the model, so the model never
         // floats alone. A thread that already knows where it runs keeps that; a stored one reads it once, here.
         let origin = view.read(cx).origin.clone().or_else(|| match real {
             Some(id) => nova_data::api(cx).and_then(|api| crate::pages::surfaces::real::origin_of(&api, id)),
@@ -211,7 +211,7 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
     );
 
     // More than one sub-thread: each is its mark and its state, the name on hover. A row of cut titles was a lot to
-    // read and said less (Max, Nov 26); the picked one's whole title is the head.
+    // read and said less; the picked one's whole title is the head.
     let switcher = (rows.len() > 1).then(|| {
         let mut strip = div()
             .debug_selector(|| "sessions-switcher".into())

@@ -13,7 +13,7 @@ fn write(p: &Path, text: &str) {
 fn path_var_keeps_special_characters_and_adds_the_profile_install_folders() {
     let root = std::env::temp_dir().join(format!("seqc shell-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let profile = root.join("Max Smith");
+    let profile = root.join("Ana Ruiz");
     // Installed after the app started, so not on its PATH: native claude and an npm prefix.
     write(
         &profile.join(r".local\bin\claude.cmd"),

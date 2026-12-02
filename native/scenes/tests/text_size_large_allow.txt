@@ -1,4 +1,4 @@
-# What the smallest window at Large still cuts that Default draws whole (walk r3 TX, text_size_safe's sweep).
+# What the smallest window at Large still cuts that Default draws whole (text_size_safe's sweep).
 # Each block's reason is its first line; a fix that clears a line fails the sweep until the line is removed here.
 
 # Onboarding's provider list: the measure's line runs 1 px past its row; the Large shot (011) draws every line inside its row.

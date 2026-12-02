@@ -218,9 +218,9 @@ fn trim(mut runs: Vec<Run>) -> Vec<Run> {
     runs
 }
 
-/// Max's walk, Nov 27 17:39 (16.png, "**Memor"): a reply still streaming leaves its last block's `**`, `~~` or backtick
+/// A reply still streaming ("**Memor") leaves its last block's `**`, `~~` or backtick
 /// open. It is closed where the text ends, so the marker never draws and the words take its style; a lone backtick that
-/// ends the text is dropped (21.png, "run it.`").
+/// ends the text is dropped ("run it.`").
 fn close_open(text: &str) -> std::borrow::Cow<'_, str> {
     if text.matches("```").count() % 2 == 1 {
         return text.into();
@@ -449,8 +449,8 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://staging.example.com"));
     }
 
-    /// Max's walk, Nov 27 17:39 (16.png: "sessions: **Memor" in a bubble): a marker the stream has not closed yet is
-    /// never drawn; its words take the style it opens. A stray backtick that ends a reply is not drawn either (21.png).
+    /// "sessions: **Memor" in a bubble: a marker the stream has not closed yet is
+    /// never drawn; its words take the style it opens. A stray backtick that ends a reply is not drawn either.
     #[test]
     fn an_unclosed_marker_is_not_drawn() {
         let style_of = |src: &str, word: &str| {

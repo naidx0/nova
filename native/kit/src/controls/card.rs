@@ -35,11 +35,11 @@ pub const GLYPH: f32 = 16.0;
 /// Option rows: 36 tall, their fill inset to the card at 8 px corners.
 pub const ROW_H: f32 = 36.0;
 pub const ROW_RADIUS: f32 = 8.0;
-/// The footer's buttons, 8 apart. Review 14 (Max, Nov 24 2026: "like iMessage's box", thinner and longer): a card
+/// The footer's buttons, 8 apart. Like iMessage's box, thinner and longer: a card
 /// footer's pill is 32 (it was BRAND 16's 40).
 pub const PILL_H: f32 = 32.0;
 pub const PILL_GAP: f32 = 8.0;
-/// Max's Nov 26 2026 decision-row split: the one primary takes 60 parts, each quiet action 40.
+/// The decision-row split: the one primary takes 60 parts, each quiet action 40.
 pub const DECISION_PRIMARY_WEIGHT: f32 = 60.0;
 pub const DECISION_QUIET_WEIGHT: f32 = 40.0;
 /// Space above the footer and under it.
@@ -181,15 +181,15 @@ pub fn footer(primary: impl IntoElement, quiet: Option<AnyElement>) -> Div {
         .children(quiet)
 }
 
-/// Review 14 (Max, Nov 24 2026): a decision row's buttons stretch to fill it, like iMessage's box, [`PILL_GAP`] apart;
-/// never a short pill floating at the right of a wide card. Max's Nov 26 2026 rule: one button takes the whole width;
+/// A decision row's buttons stretch to fill it, like iMessage's box, [`PILL_GAP`] apart; never a short pill floating
+/// at the right of a wide card. The rule: one button takes the whole width;
 /// two buttons with one primary split 60/40, three buttons with one primary split 60:40:40 primary-to-quiet; anything
 /// else splits equally. Each button sits in a cell named `{id}-{i}`, the row is `{id}`.
 pub fn decision_row(id: &str, buttons: impl IntoIterator<Item = Button>) -> Div {
     decision_row_named(id, buttons.into_iter().enumerate().map(|(i, b)| (format!("{id}-{i}"), b)))
 }
 
-/// [`decision_row`] with each cell named by its caller (a test reads "first-continue:on"). Max's Nov 26 2026 rule:
+/// [`decision_row`] with each cell named by its caller (a test reads "first-continue:on"). The rule:
 /// one button takes the whole width; two buttons with one primary split 60/40, three buttons with one primary split
 /// 60:40:40 primary-to-quiet; anything else splits equally.
 pub fn decision_row_named(id: &str, cells: impl IntoIterator<Item = (String, Button)>) -> Div {
@@ -394,8 +394,8 @@ mod tests {
         }
     }
 
-    /// Review 14 (Max, Nov 24 2026: "like iMessage's box"): a button is 32 tall, and a decision row's buttons stretch
-    /// to fill it. Max's Nov 26 2026 rule weights one primary 60 to each quiet action's 40; rows without one primary
+    /// Like iMessage's box, a button is 32 tall, and a decision row's buttons stretch to fill it. The rule weights
+    /// one primary 60 to each quiet action's 40; rows without one primary
     /// stay equal.
     #[gpui::test]
     fn a_decision_rows_buttons_fill_its_width(cx: &mut TestAppContext) {
@@ -437,7 +437,7 @@ mod tests {
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"));
         let (card, title, r0, r1, r2) = (b(cx, "q-card"), b(cx, "q-title"), b(cx, "q-row-0"), b(cx, "q-row-1"), b(cx, "q-row-2"));
         let (go, quiet) = (b(cx, "q-primary"), b(cx, "q-quiet"));
-        // Contract change (walk-r2 lane R, owner Nov 27 "match it thing for thing"): a card rounds at Reason's 12,
+        // Contract change (match Reason thing for thing): a card rounds at Reason's 12,
         // the kit's card radius (BRAND 6's 20 before).
         assert_eq!(RADIUS, crate::units::radius::CARD, "the kit's card corners");
         assert_eq!(card.size.width, px(380.));

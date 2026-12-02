@@ -226,7 +226,7 @@ thread_local! {
 }
 
 /// Audit ui-r3 #14 (BRAND 16, #2234): the area's quiet actions beside its filled Merge, History and Ship, are one look.
-/// Walk-r2 lane L (owner, Nov 28: "hyper light grey trap boxes don't look really clean"; Reason's pane actions are bare
+/// Light grey boxes did not look clean (Reason's pane actions are bare
 /// words): that look is the kit's text button, no fill at rest and the hover fill (was the grey pill).
 fn head_button(id: &'static str, text: &'static str) -> Button {
     Button::frequent(id, text, ButtonKind::Text)
@@ -528,7 +528,7 @@ fn tree_row(st: &Entity<PaneState>, id: &str, path: SharedString, dir: bool, dep
             let p = p.clone();
             update(&st, w, cx, |s| if dir { s.toggle_dir(p) } else { s.open_file(p) })
         })
-        // Owner's walk, Nov 28, 38: a long name ran out of the row and under its "M"; it ends in an ellipsis before them.
+        // A long name ran out of the row and under its "M"; it ends in an ellipsis before them.
         .child(
             crow(7.5 + 14.0 * depth as f32, 15., 20.)
                 .right(u(if modified { TREE_BADGE_RIGHT } else { 10. }))
@@ -595,8 +595,8 @@ fn show_all(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> impl I
 mod split_tests {
     use super::*;
 
-    /// Audit ui-r3 #14: History and Ship beside Merge are one look, light and dark. Contract change (walk-r2 lane L,
-    /// owner Nov 28: no light-grey boxes; Reason's pane actions are bare words): no fill and no line at rest, the hover
+    /// Audit ui-r3 #14: History and Ship beside Merge are one look, light and dark. Contract change (no light-grey
+    /// boxes; Reason's pane actions are bare words): no fill and no line at rest, the hover
     /// fill under the pointer (was the grey pill at rest).
     #[test]
     fn history_and_ship_are_the_grey_pill() {

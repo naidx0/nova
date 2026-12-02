@@ -6,7 +6,7 @@
 mod turns_tests {
     use super::super::{thread_route, Open, SAMPLE_THREAD};
 
-    /// Contract change (Nov 19 review 5): the sample coding thread used to be a hand-drawn transcript (two agents as
+    /// Contract change: the sample coding thread used to be a hand-drawn transcript (two agents as
     /// plain turns, its own queue shelf), while a person's coding thread was drawn by the chat lane's view. They are
     /// one view now, so this measures the chat view as a coding thread: the person's words in a bubble on the right,
     /// the agent's reply across the column as one closed run line and no face column, one chat box, and under it one
@@ -29,16 +29,16 @@ mod turns_tests {
         // The agent's reply: its line of work from the column's left edge (no face column).
         let work = vcx.debug_bounds("work-row-3").expect("the agent's working line");
         assert!(f32::from(work.left()) - f32::from(column.left()) <= 1.0, "no face column beside the reply: {work:?} in {column:?}");
-        // Contract change (Max, Nov 30: "while working i dont mind it to be open actually like t3code, and as soon as its
-        // done it has to close or minimze asap"; was DECISIONS' "'Worked for Xs' collapsed" for a run still working too):
+        // Contract change (a working run stands open, as in T3 Code, and closes as soon as it is done; was DECISIONS'
+        // "'Worked for Xs' collapsed" for a run still working too):
         // the run that works stands open, its running edit drawn. The working line above is the control.
         assert!(vcx.debug_bounds("step-glyph-Editing src/signup/SignupForm.tsx").is_some(), "a coding thread's live run stands open");
-        // The message that waits is a ghost bubble over the chat box (Max, Nov 23 night, T3 Code), and the thread has no
+        // The message that waits is a ghost bubble over the chat box (as in T3 Code), and the thread has no
         // goal bar.
         let queued = vcx.debug_bounds("ghost-0").expect("the queued message's ghost");
         assert!(vcx.debug_bounds("queue-chip").is_none(), "no Queued chip");
         assert!(vcx.debug_bounds("tray-row").is_none(), "no goal bar");
-        // Max, Nov 27 walk: the model is the quiet words inside the box, and nothing stands under it; where the thread
+        // The model is the quiet words inside the box, and nothing stands under it; where the thread
         // runs is Details' Workspace.
         let boxed = vcx.debug_bounds(format!("composer-{SAMPLE_THREAD}-box").leak()).expect("the chat box");
         let model = vcx.debug_bounds(format!("composer-{SAMPLE_THREAD}-model").leak()).expect("the model in the box");
@@ -52,7 +52,7 @@ mod turns_tests {
         assert!(!code.contains("Reply in this thread"), "one composer: the thread has no reply box of its own");
     }
 
-    /// Review 5 (Nov 19, "what is reviewed must be what runs"): the Lead thread beside the browser (212) was a
+    /// What is reviewed must be what runs: the Lead thread beside the browser (212) was a
     /// hand-drawn column on the sample (a bubble, three rows and a pill placed by measured positions), while a
     /// person's was the chat lane's direct thread. The sample is that same view now: the person's bubble on the right
     /// of the one chat column, Lead's running work open under it, and the lane's own chat box.
@@ -75,7 +75,7 @@ mod turns_tests {
         }
         let pane = vcx.debug_bounds("dm-browser-pane").expect("the browser");
         assert!(pane.left() >= column.right(), "the browser is beside the chat, never over it: {pane:?} {column:?}");
-        // Review 8 (Nov 20 2026): Lead's top bar stays: its pill (which opens Details) centred over the chat column,
+        // Lead's top bar stays: its pill (which opens Details) centred over the chat column,
         // clear of the browser that reaches up into the header row.
         let pill = vcx.debug_bounds("dm-title").expect("Lead's title pill is in the header");
         let chat = vcx.debug_bounds("pane-chat").expect("the chat column");

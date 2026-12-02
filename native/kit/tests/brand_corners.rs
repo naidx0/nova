@@ -30,7 +30,7 @@ fn book() -> (f32, f32) {
 #[test]
 fn the_book_names_two_corners() {
     let (grey, group) = book();
-    // Contract change (walk-r2 lane R): the book now rounds both at Reason's 12 (was 20 and 16).
+    // Contract change: the book now rounds both at Reason's 12 (was 20 and 16).
     assert_eq!((grey, group), (12., 12.), "BRAND 16 today; this guard reads whatever it says");
     assert_eq!(radius::CARD, grey, "a grey card rounds as the book says");
     assert_eq!(radius::SETTINGS_CARD, group, "a settings section is a group of rows (BRAND 18)");

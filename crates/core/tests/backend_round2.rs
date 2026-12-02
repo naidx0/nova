@@ -40,11 +40,11 @@ fn mate(id: &str, name: &str, role: &str) -> Teammate {
 fn members_invite_accept_share_remove() {
     let s = store("members");
     let net = Loopback::default();
-    s.ensure_owner("proj", "max", "Max").unwrap();
+    s.ensure_owner("proj", "ana", "Ana").unwrap();
     assert_eq!(s.members("proj").unwrap()[0].role, Role::Owner);
 
     let inv = s
-        .invite(&net, "proj", "max", "kim@example.com", Role::Member)
+        .invite(&net, "proj", "ana", "kim@example.com", Role::Member)
         .unwrap();
     assert_eq!(inv.state, "pending");
     assert!(inv.code.starts_with("inv_"));
@@ -55,7 +55,7 @@ fn members_invite_accept_share_remove() {
         .accept_invite(&net, &inv.code, "kim", "Kim", std::slice::from_ref(&ada))
         .unwrap();
     assert_eq!(m.role, Role::Member);
-    assert_eq!(m.invited_by.as_deref(), Some("max"));
+    assert_eq!(m.invited_by.as_deref(), Some("ana"));
     assert_eq!(shared.len(), 1);
     assert_eq!(s.members("proj").unwrap().len(), 2);
     let agents = s.shared_agents("proj").unwrap();
@@ -74,7 +74,7 @@ fn members_invite_accept_share_remove() {
         s.invite(&net, "proj", "kim", "x", Role::Member),
         Err(MemberError::NotAllowed(_))
     ));
-    let v = s.invite(&net, "proj", "max", "vic", Role::Viewer).unwrap();
+    let v = s.invite(&net, "proj", "ana", "vic", Role::Viewer).unwrap();
     let (_, none) = s
         .accept_invite(&net, &v.code, "vic", "Vic", &[mate("zed", "Zed", "")])
         .unwrap();
@@ -82,14 +82,14 @@ fn members_invite_accept_share_remove() {
 
     // The last owner stays; removing a member takes their shared agents with them.
     assert!(matches!(
-        s.remove_member("proj", "max", "max"),
+        s.remove_member("proj", "ana", "ana"),
         Err(MemberError::LastOwner)
     ));
     assert!(matches!(
         s.remove_member("proj", "vic", "kim"),
         Err(MemberError::NotAllowed(_))
     ));
-    s.remove_member("proj", "max", "kim").unwrap();
+    s.remove_member("proj", "ana", "kim").unwrap();
     assert!(s.shared_agents("proj").unwrap().is_empty());
     assert!(s.member("proj", "kim").unwrap().is_none());
     s.remove_member("proj", "vic", "vic").unwrap();
@@ -100,10 +100,10 @@ fn members_invite_accept_share_remove() {
 fn invites_expire_and_revoke() {
     let s = store("expire");
     let net = Loopback::default();
-    s.ensure_owner("p", "max", "Max").unwrap();
-    let a = s.invite(&net, "p", "max", "a", Role::Admin).unwrap();
-    let b = s.invite(&net, "p", "max", "b", Role::Member).unwrap();
-    s.revoke_invite(&b.code, "max").unwrap();
+    s.ensure_owner("p", "ana", "Ana").unwrap();
+    let a = s.invite(&net, "p", "ana", "a", Role::Admin).unwrap();
+    let b = s.invite(&net, "p", "ana", "b", Role::Member).unwrap();
+    s.revoke_invite(&b.code, "ana").unwrap();
     assert_eq!(s.expire_invites(a.expires_at + 1).unwrap(), 1);
     assert!(matches!(
         s.accept_invite(&net, &a.code, "a", "A", &[]),
@@ -122,8 +122,8 @@ async fn two_teammates_and_a_person_reply_in_one_thread() {
     s.put_teammate(&mate("ada", "Ada", "Reviewer")).unwrap();
     // Bo is a teammate a project member shared, not one of this person's own.
     let net = Loopback::default();
-    s.ensure_owner("proj", "max", "Max").unwrap();
-    let inv = s.invite(&net, "proj", "max", "kim", Role::Member).unwrap();
+    s.ensure_owner("proj", "ana", "Ana").unwrap();
+    let inv = s.invite(&net, "proj", "ana", "kim", Role::Member).unwrap();
     s.accept_invite(
         &net,
         &inv.code,
@@ -139,10 +139,10 @@ async fn two_teammates_and_a_person_reply_in_one_thread() {
     s.add_message(t, "user", "text", "earlier note").unwrap();
     let child = s.create_thread("sub: research", "claude", Some(t)).unwrap();
 
-    s.add_thread_person(t, "max", "Max").unwrap();
-    s.add_thread_teammate(t, "ada", "max").unwrap().unwrap();
-    s.add_thread_teammate(t, "bo", "max").unwrap().unwrap();
-    assert!(s.add_thread_teammate(t, "ghost", "max").unwrap().is_none());
+    s.add_thread_person(t, "ana", "Ana").unwrap();
+    s.add_thread_teammate(t, "ada", "ana").unwrap().unwrap();
+    s.add_thread_teammate(t, "bo", "ana").unwrap().unwrap();
+    assert!(s.add_thread_teammate(t, "ghost", "ana").unwrap().is_none());
     assert_eq!(s.chat_members(&chat_id_of(t)).unwrap().len(), 3);
 
     let spec = |_: &Teammate, p: &str| {
@@ -152,21 +152,21 @@ async fn two_teammates_and_a_person_reply_in_one_thread() {
             .env("FAKE_AGENT_DELAY", "0")
     };
     // Models answer only when called on (owner, Nov 5 2026): each message names both teammates.
-    let r1 = group_turn(&s, t, "max", "@Ada @Bo plan the launch", spec)
+    let r1 = group_turn(&s, t, "ana", "@Ada @Bo plan the launch", spec)
         .await
         .unwrap();
     assert_eq!(r1.len(), 2);
     assert_eq!((r1[0].name.as_str(), r1[1].name.as_str()), ("Ada", "Bo"));
-    assert!(r1[0].prompt.contains("Max: @Ada @Bo plan the launch"));
+    assert!(r1[0].prompt.contains("Ana: @Ada @Bo plan the launch"));
     assert!(r1[0].prompt.contains("Reply once, as Ada."));
     // Bo sees Ada's reply.
     assert!(r1[1].prompt.contains(&format!("Ada: {}", r1[0].body)));
 
-    let r2 = group_turn(&s, t, "max", "@ada @bo and the date?", spec)
+    let r2 = group_turn(&s, t, "ana", "@ada @bo and the date?", spec)
         .await
         .unwrap();
     assert!(
-        r2[0].prompt.contains("Max: @Ada @Bo plan the launch"),
+        r2[0].prompt.contains("Ana: @Ada @Bo plan the launch"),
         "history kept"
     );
     assert!(r2[0].prompt.contains("Bo: "));
@@ -179,10 +179,10 @@ async fn two_teammates_and_a_person_reply_in_one_thread() {
         authors,
         vec![
             None,
-            Some("max"),
+            Some("ana"),
             Some("mate:ada"),
             Some("mate:bo"),
-            Some("max"),
+            Some("ana"),
             Some("mate:ada"),
             Some("mate:bo")
         ]
@@ -205,7 +205,7 @@ async fn a_group_the_app_made_runs_its_pilots_in_turn_and_streams_each_reply() {
     let t = s.create_thread("Launch", "claude", None).unwrap();
     s.create_chat("g1", "Launch").unwrap();
     let by = || AgentOrigin::AddedBy { by: "me".into() };
-    s.add_chat_member("g1", &ChatMember::person("me", "Max"))
+    s.add_chat_member("g1", &ChatMember::person("me", "Ana"))
         .unwrap();
     s.add_chat_member(
         "g1",
@@ -299,7 +299,7 @@ async fn a_chat_message_runs_only_the_agents_it_calls_on() {
     let t = s.create_thread("Launch", "claude", None).unwrap();
     s.create_chat("g2", "Launch").unwrap();
     let by = || AgentOrigin::AddedBy { by: "me".into() };
-    s.add_chat_member("g2", &ChatMember::person("me", "Max"))
+    s.add_chat_member("g2", &ChatMember::person("me", "Ana"))
         .unwrap();
     s.add_chat_member("g2", &ChatMember::person("kim", "Kim"))
         .unwrap();
@@ -374,7 +374,7 @@ async fn a_chat_message_runs_only_the_agents_it_calls_on() {
     // Just the person and the Pilot (owner, Nov 7 2026): every line is for them, no mention needed.
     let d = s.create_thread("Ada", "claude", None).unwrap();
     s.create_chat("d1", "Ada").unwrap();
-    s.add_chat_member("d1", &ChatMember::person("me", "Max"))
+    s.add_chat_member("d1", &ChatMember::person("me", "Ana"))
         .unwrap();
     s.add_chat_member(
         "d1",
@@ -412,7 +412,7 @@ async fn a_called_on_pilot_recalls_the_chat_and_confirms_the_ask_as_a_goal() {
     let t = s.create_thread("Pricing", "claude", None).unwrap();
     s.create_chat("g3", "Pricing").unwrap();
     let by = || AgentOrigin::AddedBy { by: "me".into() };
-    s.add_chat_member("g3", &ChatMember::person("me", "Max"))
+    s.add_chat_member("g3", &ChatMember::person("me", "Ana"))
         .unwrap();
     // A second person keeps the room rules: talk is read, not answered (alone, every line is Ada's —
     // owner, Nov 7 2026 — and then there is nothing unread for her to recall).
@@ -454,7 +454,7 @@ async fn a_called_on_pilot_recalls_the_chat_and_confirms_the_ask_as_a_goal() {
     assert_eq!(r.len(), 1);
     let p = &r[0].prompt;
     assert!(
-        p.contains("<memory>") && p.contains("Max: Decision: the zebra tier stays at three seats"),
+        p.contains("<memory>") && p.contains("Ana: Decision: the zebra tier stays at three seats"),
         "Ada recalls a line she never answered: {p}"
     );
     assert!(
@@ -499,21 +499,20 @@ fn fake_claude() -> PathBuf {
         .with_extension(if cfg!(windows) { "cmd" } else { "" })
 }
 
-/// The owner's golden fixture, its three-line stub copied verbatim
-/// (factory-status/grokbot/03-channel-to-work/01-nova-pricing-style-example.md).
-const STUB: &str = "Max: Fix the group-add bug and ship a Windows exe. UX King reports. X Assistant merges to main.
-Pilot A (reporter): Owns chat/group fix + Max updates. Asks Pilot B for merge status.
+/// A golden fixture: a three-line stub naming the reporter and the worker.
+const STUB: &str = "Ana: Fix the group-add bug and ship a Windows exe. UX King reports. X Assistant merges to main.
+Pilot A (reporter): Owns chat/group fix + Ana updates. Asks Pilot B for merge status.
 Pilot B (worker): Merges, runs tests, posts paths/results to Pilot A only.";
 
-/// A channel and its two Pilots, UX King (the reporter) and X Assistant (the worker), with the person "max".
+/// A channel and its two Pilots, UX King (the reporter) and X Assistant (the worker), with the person "ana".
 fn collabs(tag: &str) -> (Store, i64, String) {
     let s = store(tag);
     s.put_teammate(&mate("ux", "UX King", "")).unwrap();
     s.put_teammate(&mate("xa", "X Assistant", "")).unwrap();
     let t = s.create_thread("sequence-nova", "claude", None).unwrap();
-    s.add_thread_person(t, "max", "Max").unwrap();
-    s.add_thread_teammate(t, "ux", "max").unwrap().unwrap();
-    s.add_thread_teammate(t, "xa", "max").unwrap().unwrap();
+    s.add_thread_person(t, "ana", "Ana").unwrap();
+    s.add_thread_teammate(t, "ux", "ana").unwrap().unwrap();
+    s.add_thread_teammate(t, "xa", "ana").unwrap().unwrap();
     (s, t, chat_id_of(t))
 }
 
@@ -532,7 +531,7 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
     let spec = |m: &Teammate, prompt: &str| {
         let said = match m.id.as_str() {
             "ux" if prompt.contains("You report:") => {
-                "Report for Max: merged to main, tests green, exe in dist/.".to_string()
+                "Report for Ana: merged to main, tests green, exe in dist/.".to_string()
             }
             "ux" => format!("{} @X Assistant", lines[1]),
             _ => lines[2].to_string(),
@@ -546,7 +545,7 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
                 |f| f(s),
                 &chat,
                 t,
-                "max",
+                "ana",
                 &text,
                 &[],
                 spec,
@@ -556,7 +555,7 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
             .unwrap()
         }
     };
-    let said = lines[0].trim_start_matches("Max: ").to_string();
+    let said = lines[0].trim_start_matches("Ana: ").to_string();
     assert!(
         turn(said.clone()).await.is_empty(),
         "talk is read, not answered"
@@ -583,9 +582,9 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
         r[2].prompt.contains(lines[2]),
         "the report is written after reading the worker's answer"
     );
-    assert!(r[2].body.contains("Report for Max"));
+    assert!(r[2].body.contains("Report for Ana"));
     assert!(
-        r[0].prompt.contains(&format!("Max: {said}")),
+        r[0].prompt.contains(&format!("Ana: {said}")),
         "the reporter read the channel first"
     );
     assert!(r[0].body.contains(lines[1]) && r[1].body.contains(lines[2]));
@@ -622,8 +621,8 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
     assert_eq!(
         kinds,
         [
-            at("text", "max"),
-            at("text", "max"),
+            at("text", "ana"),
+            at("text", "ana"),
             at("text", "mate:ux"),
             at("handoff", "mate:ux"),
             at("text", "mate:xa"),
@@ -657,17 +656,16 @@ async fn the_golden_stub_runs_a_reporter_and_a_worker_in_the_same_channel() {
     );
 }
 
-/// A Pilot added mid-thread to a channel seeded with the owner's real transcript
-/// (factory-status/grokbot/01-transcripts/01-collabs-both-bots-handoff.md, Max's line as he wrote it) reads it all when
-/// called on, and adding it wipes nothing: the earlier lines and the thread's side thread stay.
+/// A Pilot added mid-thread to a channel seeded with a long, loosely typed request (lowercase, typos kept) reads it all
+/// when called on, and adding it wipes nothing: the earlier lines and the thread's side thread stay.
 #[tokio::test]
 async fn a_pilot_added_mid_thread_reads_the_seeded_transcript() {
-    const MAX: &str = "so you guys both just did analysis on features for sequecne, ux king i need all of your tips and information on ux and so on for sequence, and x assistant your gen ui work needs impkeenting as well, im going to give this all to an agent i need detailed hand off docs and the neccsaray infroamtion around with it, email it to myself work together go";
+    const ASK: &str = "so you both just did analysis on features for the app, ux king i need all of your tips and notes on ux and so on, and x assistant your gen ui work needs implmenting as well, im going to give this all to an agent so i need detailed hand off docs and the neccesary information with it, email it to me, work together go";
     let s = store("collabs-seed");
     s.put_teammate(&mate("ux", "UX King", "")).unwrap();
     let t = s.create_thread("Sequence Collabs", "claude", None).unwrap();
     let side = s.create_thread("sub: gen ui", "claude", Some(t)).unwrap();
-    s.add_thread_person(t, "max", "Max").unwrap();
+    s.add_thread_person(t, "ana", "Ana").unwrap();
     let chat = chat_id_of(t);
     let spec = |_: &Teammate, _: &str| {
         AgentSpec::for_cli(
@@ -683,7 +681,7 @@ async fn a_pilot_added_mid_thread_reads_the_seeded_transcript() {
                 |f| f(s),
                 &chat,
                 t,
-                "max",
+                "ana",
                 text,
                 &[],
                 spec,
@@ -693,12 +691,12 @@ async fn a_pilot_added_mid_thread_reads_the_seeded_transcript() {
             .unwrap()
         }
     };
-    assert!(turn(MAX).await.is_empty(), "no Pilot in the channel yet");
-    s.add_thread_teammate(t, "ux", "max").unwrap().unwrap();
+    assert!(turn(ASK).await.is_empty(), "no Pilot in the channel yet");
+    s.add_thread_teammate(t, "ux", "ana").unwrap().unwrap();
     let r = turn("@ux king your lane first").await;
     assert_eq!(r.len(), 1);
     assert!(
-        r[0].prompt.contains(&format!("Max: {MAX}")),
+        r[0].prompt.contains(&format!("Ana: {ASK}")),
         "it read the history it joined: {}",
         r[0].prompt
     );
@@ -712,7 +710,7 @@ async fn a_pilot_added_mid_thread_reads_the_seeded_transcript() {
         3,
         "nothing wiped, the reply in the same channel"
     );
-    assert_eq!(said[0].body, MAX);
+    assert_eq!(said[0].body, ASK);
     assert_eq!(
         s.thread(side).unwrap().unwrap().parent_id,
         Some(t),
@@ -833,9 +831,9 @@ async fn two_called_pilots_split_or_pair_on_one_ask() {
     s.put_teammate(&mate("ada", "Ada", "Builder")).unwrap();
     s.put_teammate(&mate("bo", "Bo", "Reviewer")).unwrap();
     let t = s.create_thread("Launch", "claude", None).unwrap();
-    s.add_thread_person(t, "max", "Max").unwrap();
-    s.add_thread_teammate(t, "ada", "max").unwrap().unwrap();
-    s.add_thread_teammate(t, "bo", "max").unwrap().unwrap();
+    s.add_thread_person(t, "ana", "Ana").unwrap();
+    s.add_thread_teammate(t, "ada", "ana").unwrap().unwrap();
+    s.add_thread_teammate(t, "bo", "ana").unwrap().unwrap();
     let spec = |_: &Teammate, p: &str| {
         AgentSpec::new(fake())
             .arg("-p")
@@ -843,7 +841,7 @@ async fn two_called_pilots_split_or_pair_on_one_ask() {
             .env("FAKE_AGENT_DELAY", "0")
     };
 
-    let r = group_turn(&s, t, "max", "@Ada @Bo split the launch page", spec)
+    let r = group_turn(&s, t, "ana", "@Ada @Bo split the launch page", spec)
         .await
         .unwrap();
     assert_eq!((r[0].name.as_str(), r[1].name.as_str()), ("Ada", "Bo"));
@@ -864,7 +862,7 @@ async fn two_called_pilots_split_or_pair_on_one_ask() {
         "Bo reads Ada's parts"
     );
 
-    let r = group_turn(&s, t, "max", "@Ada @Bo pair on the fix", spec)
+    let r = group_turn(&s, t, "ana", "@Ada @Bo pair on the fix", spec)
         .await
         .unwrap();
     assert!(r[0]
@@ -872,7 +870,7 @@ async fn two_called_pilots_split_or_pair_on_one_ask() {
         .contains("You do the work; Bo reviews it after you."));
     assert!(r[1].prompt.contains("Ada did the work above: review it."));
 
-    let r = group_turn(&s, t, "max", "@Ada @Bo what do you think?", spec)
+    let r = group_turn(&s, t, "ana", "@Ada @Bo what do you think?", spec)
         .await
         .unwrap();
     assert!(

@@ -111,7 +111,7 @@ impl Host for OneTurn {
     }
 }
 
-/// Max, Nov 25 walk (18.png): two agent messages in one turn (a commentary message, then the answer) ran together as
+/// Two agent messages in one turn (a commentary message, then the answer) must not run together as
 /// "...help with the project.Hi! What would you like...". The second starts a paragraph of its own; one message split
 /// into deltas stays whole.
 #[tokio::test]
@@ -569,7 +569,7 @@ async fn codex_is_told_initialized_before_the_thread_starts() {
     s.close().await;
 }
 
-/// Max, Nov 30 23:53, DECISIONS "One Details panel": Context's Compact context runs the CLI's own compaction. On Codex
+/// One Details panel: Context's Compact context runs the CLI's own compaction. On Codex
 /// the person's `/compact` is the app-server's `thread/compact/start` on the thread, never a turn of those words, and it
 /// ends as a turn does. Control: a plain prompt is a turn.
 #[tokio::test]

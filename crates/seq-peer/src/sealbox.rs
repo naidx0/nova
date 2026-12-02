@@ -194,14 +194,14 @@ mod tests {
 
     #[test]
     fn the_apps_seal_is_the_identitys_box() {
-        let (max, kim) = (
+        let (ana, kim) = (
             SealBoxIdentity(Identity::from_seed(&[7; 32])),
             SealBoxIdentity(Identity::from_seed(&[8; 32])),
         );
-        let sealed = max.seal(&kim.0.key().to_hex(), b"an invite").unwrap();
+        let sealed = ana.seal(&kim.0.key().to_hex(), b"an invite").unwrap();
         assert_eq!(kim.open(&sealed), Some(b"an invite".to_vec()));
-        assert_eq!(max.open(&sealed), None, "not for Max");
-        assert!(max.seal("not-hex", b"x").is_err());
-        assert!(max.seal(&"ab".repeat(32), b"x").is_err(), "not a real key");
+        assert_eq!(ana.open(&sealed), None, "not for Ana");
+        assert!(ana.seal("not-hex", b"x").is_err());
+        assert!(ana.seal(&"ab".repeat(32), b"x").is_err(), "not a real key");
     }
 }

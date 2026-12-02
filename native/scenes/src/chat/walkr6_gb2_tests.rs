@@ -1,7 +1,6 @@
-//! A message's files sit under its words, inside its block, on every chat surface (Max: "these file drops these should
-//! absolutely just sit under the message always"); "Seen" stands flush with the bubble it is under ("I don't know why
-//! that isn't just like center left"); two Pilots' talk is drawn as bubbles with the Markdown inside them ("it should
-//! just be in pills right... same way crockbot did that"). Each test fails on c5bb6a268 but the controls
+//! A message's files sit under its words, inside its block, on every chat surface; "Seen" stands flush with the
+//! bubble it is under; two Pilots' talk is drawn as bubbles with the Markdown inside them. Each test fails on
+//! c5bb6a268 but the controls
 //! (`a_file_after_someone_elses_message_keeps_its_row`).
 #![cfg(test)]
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
@@ -56,7 +55,7 @@ fn words(i: &Item) -> String {
 }
 
 /// Files that came as their own row of the turn join the Pilot's message in that turn, whether they came before its
-/// words (Max's 1626-02: the chips stood over "The plan is ready") or after them; nothing of the turn is a block of
+/// words (the chips once stood over "The plan is ready") or after them; nothing of the turn is a block of
 /// files alone.
 #[test]
 fn files_join_their_authors_message_in_the_turn() {
@@ -162,7 +161,7 @@ fn the_talk_is_bubbles() {
 }
 
 
-/// Max's 1626-04 (two "Open items" rows, one "No messages yet"): a Pilot's DM that asked two Pilots has one sub-thread
+/// There were two "Open items" rows, one "No messages yet": a Pilot's DM that asked two Pilots has one sub-thread
 /// each, and no other; the one that answered says its answer's first line, never "No messages yet".
 #[gpui::test]
 fn a_pilots_answered_sub_thread_says_its_answer_in_the_sidebar(cx: &mut TestAppContext) {

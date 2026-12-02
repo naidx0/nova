@@ -1,4 +1,4 @@
-//! Typed text through the platform's text input path (interaction review 9): a control that keeps
+//! Typed text through the platform's text input path: a control that keeps
 //! its own text (the palette's query, the model search, the terminal) registers a sink while it has
 //! focus, so characters from IME commits, the emoji panel and Unicode input (VK_PACKET) arrive as
 //! well as ordinary key presses. Its key handlers then leave printable keys alone (they come here);

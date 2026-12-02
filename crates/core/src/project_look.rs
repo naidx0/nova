@@ -8,8 +8,8 @@
 
 use crate::store::ProjectRow;
 
-/// The glyphs a project can wear: line icons the app already draws (the 001 catalogue). Review 10 (Max, Nov 20 2026:
-/// "add a couple more icons") added the last four.
+/// The glyphs a project can wear: line icons the app already draws (the 001 catalogue); the last four were added
+/// later.
 pub const PROJECT_GLYPHS: [&str; 16] = [
     "code",
     "globe",
@@ -198,7 +198,7 @@ mod tests {
         }
     }
 
-    /// Review 10: a plain tile's glyph reads at 3 to 1 and its letters at 4.5 on both pages, for every colour; a colour
+    /// A plain tile's glyph reads at 3 to 1 and its letters at 4.5 on both pages, for every colour; a colour
     /// that already reads keeps its own hex (navy on white), and one that does not is shifted (sky on white, navy on
     /// dark). The stored style is the look's.
     #[test]

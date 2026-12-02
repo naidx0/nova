@@ -69,7 +69,7 @@ pub struct Overlay {
     /// the caller guessed it was (687: a popover opened before its trigger's first draw, or a window resized).
     pub follow: Option<AnchorSlot>,
     /// The popover's size when its caller knows it (a menu's rows): placed and shown on its first frame instead of
-    /// one measuring frame later (review 15: the + menu lagged a frame).
+    /// one measuring frame later (the + menu lagged a frame).
     pub size: Option<Size>,
 }
 
@@ -156,7 +156,7 @@ impl Global for Opened {}
 
 /// Runs `f` on the view as each overlay (a sheet, the search palette, a menu, a picker) opens, before the layer draws
 /// it: a page closes its own transient popovers here (hover cards, tooltips it holds, reaction pickers), fading out
-/// on their close curve, so nothing it draws stands over the overlay (walk r6). The layer paints over them in
+/// on their close curve, so nothing it draws stands over the overlay. The layer paints over them in
 /// any case ([`PRIORITY`]).
 pub fn on_open<V: 'static>(cx: &mut gpui::Context<V>, f: impl Fn(&mut V, &mut gpui::Context<V>) + 'static) -> gpui::Subscription {
     cx.observe_global::<Opened>(move |v, cx| f(v, cx))

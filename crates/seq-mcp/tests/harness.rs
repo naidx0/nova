@@ -984,7 +984,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         "{}",
         desc("artifact")
     );
-    // W2 (Nov 27 walk, 10): a run said "no built-in browser tools are available" and published elsewhere: its id takes a
+    // W2: a run must not say "no built-in browser tools are available" and publish elsewhere: its id takes a
     // local page's path, shown in Nova's own Preview.
     let artifact = tools
         .iter()
@@ -2946,7 +2946,7 @@ async fn teammate_memory_is_refused_outside_a_teammate_run() {
     let (ok, v) = call(
         &c,
         "teammate_memory",
-        json!({"action":"add","text":"Max likes short answers","scope":"global"}),
+        json!({"action":"add","text":"Ana likes short answers","scope":"global"}),
     )
     .await;
     assert!(!ok);
@@ -3224,7 +3224,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
         computer: true,
         ..app
     };
-    // Changed contract (Nov 27 walk, W2): the `artifact` id takes a local page's path, shown in Nova's own Preview (a
+    // Changed contract (W2): the `artifact` id takes a local page's path, shown in Nova's own Preview (a
     // run said it had no browser); 3 to 7 tokens in every list. The ceilings that held no room sit just above it.
     // Changed contract (lane BR1, owner's call): the one `browser` tool became eight `browser_*` tools under a cap of
     // their own (2,560 bytes, tests/browser.rs); with the browser on, 2,315 and 1,588 measured, ceilings just above.
@@ -3333,7 +3333,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
     // the hole the merge slipped past the ceilings above. A read-only scope lists the reads alone (PR 1304). The slim
     // pass on the thread tools' descriptions and field docs measured 2,025, 1,312, 1,423 and 710; the whereami tool (workspace
     // contract W2) adds 47 to each scope that lists the thread tools (2,157 lead in a thread). Contract change (agents'
-    // settings tools, review 6): settings_read and settings_change, slimmed, add 232 to a writer and 48 to a read-only
+    // settings tools): settings_read and settings_change, slimmed, add 232 to a writer and 48 to a read-only
     // scope: 2,389, 1,683, 1,633 and 928 measured.
     // Contract change (docs/genui-plan.md slice 4): a card may be a form, so thread_post lists `fields`, slimmed; it adds
     // 30 to a writer and nothing to a read-only scope: 2,419 and 1,717 measured.
@@ -3808,7 +3808,7 @@ async fn a_run_asks_for_browser_or_computer_with_request_tools_and_the_answer_re
     assert!(!ok, "{r}");
 }
 
-/// #1051, review of PR 1256: `LocalHarness` holds no connector rows, so a connector call reaches its approver stamped
+/// #1051: `LocalHarness` holds no connector rows, so a connector call reaches its approver stamped
 /// with no scope and no "Never ask for sends" (`connectors::stamp_scope` with no row: a send that asks), whatever the
 /// asker claimed, and its card says so; any other tool's input reaches it untouched. Red before: the claimed `read`
 /// scope and never-ask went to the approver as sent.

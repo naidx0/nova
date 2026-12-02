@@ -1,6 +1,6 @@
-//! Walk r6, lane AT (Max, Nov 30 18:42). 1842-04: "I hate how this attached looks. That looks horrible": a file is
+//! Attachments: a file is
 //! one kit card everywhere (people DMs, Pilot DMs, channels, the watched talk), its kind and size without brackets, a
-//! long name cut inside it, and the sender's face beside their last bubble, not beside the file under it. 1842-03: the
+//! long name cut inside it, and the sender's face beside their last bubble, not beside the file under it. The
 //! watched Pilot talk gets a Close chat pill at its foot, and names each sender's run once, its face at the top.
 #![cfg(test)]
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
@@ -190,7 +190,7 @@ fn every_surface_draws_files_with_the_one_kit_card(cx: &mut TestAppContext) {
     }
     assert_eq!(made(vcx, "-thumb").len(), 1, "channel: the image is its thumbnail");
     let _ = std::fs::remove_dir_all(&dir);
-    // Several files dropped in one message (Review 102x's hero-final.png and launch-plan.pdf).
+    // Several files dropped in one message (scene 102x's hero-final.png and launch-plan.pdf).
     super::stage(super::Moment::Review102x);
     let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Channel("site-launch".into()), nova_shell::Chrome::Mac));
     vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
@@ -263,7 +263,7 @@ fn the_watched_talk_has_a_close_chat_pill_that_closes_it(cx: &mut TestAppContext
     let pill = at(vcx, "watch-close-chat".into());
     assert!((f(pill.center().x) - f(pane.center().x)).abs() <= 1.0, "centred: {pill:?} {pane:?}");
     assert!(f(pill.bottom()) <= 900.0, "on screen under a long talk: {pill:?}");
-    // Max, Nov 30 19:28 (1928-01: "Almost like the chat box but just with the chat box size"): the chat box's height,
+    // Sized like the chat box: the chat box's height,
     // corner, side inset and gap over the floor.
     let key = view.read_with(vcx, |v, _| v.model.key.to_string());
     let boxed = at(vcx, format!("composer-{key}-box"));
@@ -331,7 +331,7 @@ fn a_post_split_by_the_clock_still_draws_its_image(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Max, Nov 30 19:28 (1928-02: "Watch what this little blob is here"): an image stands on its own row over the post's
+/// An image is never a little blob beside the files: an image stands on its own row over the post's
 /// file cards, never beside them, and keeps its shape inside 320 by 240.
 #[gpui::test]
 fn an_image_stands_over_the_cards_in_its_own_shape(cx: &mut TestAppContext) {

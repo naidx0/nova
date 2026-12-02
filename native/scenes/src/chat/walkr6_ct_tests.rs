@@ -1,4 +1,4 @@
-//! Walk r6 CT: no work in channels, and a coding thread that reads right. The room side (a report has no "Worked for"
+//! No work in channels, and a coding thread that reads right. The room side (a report has no "Worked for"
 //! line; its name and face open the Pilot's own chat at the run) is walkr6_gc_tests.rs. Here: the Pilot's own chat and
 //! a coding thread keep their "Worked for" rows; a coding thread's run fills the panel's Context row from its usage
 //! event; and the coding thread's transcript, as the fake coder's real run leaves it, is one "Worked for" row with its
@@ -98,8 +98,8 @@ fn answer_words(items: &[Item]) -> Vec<String> {
         .collect()
 }
 
-/// Max, Nov 30 21:58 ("I shouldn't be seeing a work at all in channels... the work should be either in a sub-thread or
-/// like in its own personal piloting thing"): the work stays where it ran. The Pilot's own chat and a coding thread each
+/// A channel shows no work, which belongs in a sub-thread or the Pilot's own chat: the work stays where it ran. The
+/// Pilot's own chat and a coding thread each
 /// draw their run's "Worked for" row.
 #[gpui::test]
 fn a_pilots_own_chat_and_a_coding_thread_keep_their_worked_for_rows(cx: &mut TestAppContext) {
@@ -119,7 +119,7 @@ fn a_pilots_own_chat_and_a_coding_thread_keep_their_worked_for_rows(cx: &mut Tes
     }
 }
 
-/// Max, Nov 30 21:58 (2158-04, the coding thread's panel): a Context row in "This computer", the meter's style with its
+/// The coding thread's panel: a Context row in "This computer", the meter's style with its
 /// percent at the right, read from the run's own usage event. The fake coder's result says 24,000 of a 200,000 window:
 /// the open thread's row reads 12% as the run ends, and the thread opened again reads the same. Control: a coding thread
 /// with no run has the panel and no Context row.
@@ -149,7 +149,7 @@ fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: 
     assert_eq!(read.map(|c| c.percent()), Some(12));
     assert!(at(acx, "obs-card".into()).is_some(), "control: the panel is drawn");
     let row = at(acx, "obs-context".into()).expect("the Context row in the panel");
-    // Contract change (Max, Nov 30 23:53: "context is obviously under the wrong thing"; DECISIONS: "one thin bar, '124k /
+    // Contract change (Context in its own section; DECISIONS: "one thin bar, '124k /
     // 200k', and Compact context"): the row's figure is the tokens, after the bar, and Compact context ends the row.
     let end = at(acx, "obs-context-end".into()).expect("its count");
     let compact = at(acx, "obs-compact".into()).expect("Compact context");
@@ -185,8 +185,8 @@ fn stored_run(api: &nova_data::Api, coding: i64, folder: &std::path::Path) {
     s.add_message(coding, "agent", "exit", r#"{"type":"exit","code":0,"duration_ms":1200,"stderr_tail":""}"#).unwrap();
 }
 
-/// Max, Nov 30 21:58 (2158-03: " wrote README.md" ran on as the answer's own paragraph, and a wide gap stood above
-/// "Done"): the coding thread's transcript is one "Worked for" row holding the edit as a step, "Edited README.md +1 -1",
+/// Once, " wrote README.md" ran on as the answer's own paragraph, and a wide gap stood above
+/// "Done". Now the coding thread's transcript is one "Worked for" row holding the edit as a step, "Edited README.md +1 -1",
 /// then the plain answer; no raw tool line is an answer paragraph and no product chip stands for an edit; nothing stands
 /// under the answer.
 #[gpui::test]
@@ -221,7 +221,7 @@ fn a_coding_threads_edit_is_a_step_under_worked_for_then_the_plain_answer_and_no
     let text = at(vcx, format!("msg-text-{answer}")).expect("the answer's text");
     let worked = at(vcx, format!("work-row-{row}")).unwrap();
     assert!(*row <= answer && worked.bottom() <= text.top(), "the Worked for row stands above the answer: {worked:?} over {text:?}");
-    // Contract change (walk r6 CS2): no "Done" line under the answer; the idle composer says the run ended.
+    // Contract change: no "Done" line under the answer; the idle composer says the run ended.
     assert!(at(vcx, "session-status".into()).is_none(), "no Done line under the answer");
 
     // The run settled: its receipt comes after the answer, hidden in a coding thread ("Worked for" holds the run).

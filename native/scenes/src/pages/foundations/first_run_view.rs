@@ -585,7 +585,7 @@ fn model_offer(run: &Run, cx: &mut App) -> Vec<Found> {
 }
 
 /// Its model, then the access the model's provider offers (each provider's CLI has its own modes). The menu offers every
-/// provider the run lists (Max, Dec 1: "we want them to choose if they want to use those tools"); a model from one not
+/// provider the run lists (the person chooses which providers' tools to use); a model from one not
 /// signed in yet brings that provider's own sign-in row onto this step, so the person signs in here and carries on.
 fn model_step(run: &Run, night: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let (s, on) = (shape(run, cx), on());
@@ -799,7 +799,7 @@ const NOT_OFFERED: [&str; 1] = ["cursor"];
 /// Other's order after the apps on this computer: the most used first; any other app follows in the registry's order.
 const POPULAR: [&str; 6] = ["grok", "devin", "pi", "opencode", "kiro", "fx"];
 
-/// How many apps Other lists (Max: "around 3-5"); more than that, and its last row is More in Settings. Three keep
+/// How many apps Other lists (three to five); more than that, and its last row is More in Settings. Three keep
 /// Continue on a 900 px window with Other open.
 const OTHER_MAX: usize = 3;
 

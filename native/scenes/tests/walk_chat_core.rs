@@ -1,4 +1,4 @@
-//! The chat-core walk (Max, Nov 27 2026): Pilot DM bubbles wrap instead of clipping mid-word, and the boxes he types
+//! The chat core: Pilot DM bubbles wrap instead of clipping mid-word, and the boxes the person types
 //! in take the first click.
 
 use gpui::{TestAppContext, VisualTestContext};
@@ -40,8 +40,8 @@ fn one_line_h(cx: &mut TestAppContext) -> f32 {
     f32::from(vcx.debug_bounds("bubble-0").expect("bubble-0 is drawn").size.height)
 }
 
-/// 08.png and 10.png: a plain Pilot line with no page chip ran on one line inside its bubble and was cut mid-word
-/// ("I can spli"); the one with a chip (14.png) wrapped. Every Pilot bubble wraps, chip or not, one paragraph or many.
+/// A plain Pilot line with no page chip ran on one line inside its bubble and was cut mid-word
+/// ("I can spli"); the one with a chip wrapped. Every Pilot bubble wraps, chip or not, one paragraph or many.
 #[gpui::test]
 fn a_long_pilot_line_wraps_inside_its_bubble(cx: &mut TestAppContext) {
     let one = one_line_h(cx);
@@ -75,7 +75,7 @@ fn reply(text: &str, worked: bool) -> Item {
     m
 }
 
-/// 10.png: in the grown box (two lines or more) the + sat 14 in and 9 up, send 12 in. Each round button sits EDGE in
+/// In the grown box (two lines or more) the + sat 14 in and 9 up, send 12 in. Each round button sits EDGE in
 /// from the box's side and bottom, as in the pill, so it is concentric with its GROWN_R corner.
 #[gpui::test]
 fn the_grown_box_keeps_plus_and_send_in_its_corners(cx: &mut TestAppContext) {
@@ -132,7 +132,7 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-/// 03.png and 04.png: on the New thread with the import offer over the box, a press on the box took no typing, before
+/// On the New thread with the import offer over the box, a press on the box took no typing, before
 /// and after a folder was picked; and picking a folder made the column jump wider.
 #[gpui::test]
 fn the_new_thread_box_takes_one_click_and_keeps_its_width_with_the_import_offer(cx: &mut TestAppContext) {
@@ -147,7 +147,7 @@ fn the_new_thread_box_takes_one_click_and_keeps_its_width_with_the_import_offer(
     assert_eq!(
         (f32::from(offer.left() - before.left()), f32::from(before.right() - offer.right())),
         (inset, inset),
-        "03.png: the offer's square foot stands in from the pill's round ends, as the Ask tray does: {offer:?} on {before:?}"
+        "the offer's square foot stands in from the pill's round ends, as the Ask tray does: {offer:?} on {before:?}"
     );
     click_and_type(vcx, &view, before.center(), "hello there", "no folder, the box's middle");
     let left = gpui::point(before.left() + gpui::px(80.), before.center().y);
@@ -159,7 +159,7 @@ fn the_new_thread_box_takes_one_click_and_keeps_its_width_with_the_import_offer(
     click_and_type(vcx, &view, after.center(), "in a folder", "a folder picked");
 }
 
-/// 08.png: in a Pilot's thread one press on the box takes the typing (it took several).
+/// In a Pilot's thread one press on the box takes the typing (it took several).
 #[gpui::test]
 fn the_pilot_box_takes_one_click(cx: &mut TestAppContext) {
     let (_n, vcx) = nova(nova_shell::Route::Dm("Lead".into()), cx);
@@ -170,7 +170,7 @@ fn the_pilot_box_takes_one_click(cx: &mut TestAppContext) {
     click_and_type(vcx, &view, left, "again", "by the +");
 }
 
-/// 01.png: during the first run the line under the box said "0 working", peeking under the onboarding chat box. While
+/// During the first run the line under the box said "0 working", peeking under the onboarding chat box. While
 /// the run is live the box has no line under it.
 #[gpui::test]
 fn the_first_run_box_has_no_line_under_it(cx: &mut TestAppContext) {
@@ -189,13 +189,13 @@ fn the_first_run_box_has_no_line_under_it(cx: &mut TestAppContext) {
     let (_n, vcx) = cx.add_window_view(move |_, _| nova_scenes::Nova::new(nova_shell::Route::Dm(mate.clone().into()), nova_shell::Chrome::Mac));
     vcx.update(|w, _| w.activate_window());
     frames(vcx);
-    // Contract change (owner, Nov 29 walk: "step-like buttons for onboarding instead of a chat"): the run is steps with
+    // Contract change (step-like buttons for onboarding instead of a chat): the run is steps with
     // Back and Next at their foot, and no chat box.
     assert!(vcx.debug_bounds("first-run-focus").is_some() && vcx.debug_bounds("first-foot").is_some(), "the run's steps and their foot");
     assert!(vcx.debug_bounds("strip-live").is_none() && vcx.debug_bounds("thread-strip").is_none(), "no line under the steps");
 }
 
-/// 11.png and 14.png: a Pilot's line under the box said "0 working" while the Pilot itself was at work (its stop button
+/// A Pilot's line under the box said "0 working" while the Pilot itself was at work (its stop button
 /// up). The Pilot's own turn counts, as each live session under it does.
 #[gpui::test]
 fn a_working_pilot_never_reads_zero_working(cx: &mut TestAppContext) {
@@ -207,8 +207,8 @@ fn a_working_pilot_never_reads_zero_working(cx: &mut TestAppContext) {
     assert_eq!(vcx.update(|_, cx| idle.read(cx).live_word()).as_ref(), "0 working", "control: nothing at work");
 }
 
-/// 13.png: a coding sub-thread a Pilot opened had no model (its box had none picked). It shows the model its turns run
-/// on, the thread's own, else its agent's default, in its box (Max, Nov 27 walk: nothing under the box).
+/// A coding sub-thread a Pilot opened had no model (its box had none picked). It shows the model its turns run
+/// on, the thread's own, else its agent's default, in its box (nothing under the box).
 #[gpui::test]
 fn a_sub_thread_always_shows_its_model(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
@@ -229,8 +229,8 @@ fn a_sub_thread_always_shows_its_model(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds(leak(format!("composer-{key}-model-name"))).is_some(), "the model in the box");
 }
 
-/// 07.png: a Pilot's thread opened with no folder until its first turn named one. It shows the folder its turns work in
-/// from the start, the thread's own, else the first project on this computer, in Details' Workspace (Nov 27 walk).
+/// A Pilot's thread opened with no folder until its first turn named one. It shows the folder its turns work in
+/// from the start, the thread's own, else the first project on this computer, in Details' Workspace.
 #[gpui::test]
 fn a_pilot_thread_shows_its_folder_from_the_start(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
@@ -256,7 +256,7 @@ fn a_pilot_thread_shows_its_folder_from_the_start(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("details-workspace-folder").is_some(), "the folder its turns work in, before any turn");
 }
 
-/// 09.png: picking a model and its reasoning level in a Pilot's Details did not take: the row kept the old level and
+/// Picking a model and its reasoning level in a Pilot's Details did not take: the row kept the old level and
 /// the next turn ran without it. The pick (model and level) shows on the row at once, the menu checks it, the box
 /// takes it, and the thread's next turns run on it.
 #[gpui::test]

@@ -1,4 +1,4 @@
-//! The company corpus (docs/plans, `~/dev/lanes/central-brain-plan.md` slice 2): what a team's sources hold (meeting
+//! The company corpus: what a team's sources hold (meeting
 //! transcripts, chat history, documents, tables), imported into a separate `corpus.db` and searched on demand. One
 //! pipeline for every source:
 //!

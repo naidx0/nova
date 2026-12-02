@@ -35,7 +35,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 
 #[gpui::test]
 fn pane_tabs_switch_the_surface_and_close_hides_the_pane(cx: &mut TestAppContext) {
-    // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane first opens at
+    // Contract change (the pane usually takes up about 60 of the page): the pane first opens at
     // 40% of the page, where the tabs short of room go under More; this test is about the tab row with the room the pane
     // had, so the pane is widened to it first.
     let cx = open_wide(cx, scene_route("changes"));
@@ -56,10 +56,10 @@ fn pane_tabs_switch_the_surface_and_close_hides_the_pane(cx: &mut TestAppContext
 #[gpui::test]
 fn an_edit_row_opens_its_diff_and_a_read_row_its_file(cx: &mut TestAppContext) {
     let cx = open(cx, scene_route("file/docs/launch-plan.md"));
-    // Contract change (Max, DECISIONS, Coding thread: "'Worked for Xs' collapsed"): a coding thread's finished runs
-    // start closed (they stood open), so the person opens the first by its line, then (Max, Nov 30 10:15, T3 Code's work
-    // log) its five steps in a row by their group row. Contract change (Max, Nov 30: "while working i dont mind it to
-    // be open actually like t3code"): the run still working stands open, so its line is not pressed.
+    // Contract change (DECISIONS, Coding thread: "'Worked for Xs' collapsed"): a coding thread's finished runs
+    // start closed (they stood open), so the person opens the first by its line, then (as T3 Code's work
+    // log) its five steps in a row by their group row. Contract change (while working it may stay open, as in
+    // T3 Code): the run still working stands open, so its line is not pressed.
     assert!(cx.debug_bounds("step-open-Edited src/signup/useSignup.ts").is_none(), "control: the run starts closed");
     // Each opens on the kit's size motion: one frame starts it, then it runs out.
     let settle = |cx: &mut VisualTestContext| {
@@ -118,7 +118,7 @@ fn the_canvas_and_the_dm_browser_render_on_their_hosts(cx: &mut TestAppContext) 
 #[cfg(feature = "terminal")]
 #[gpui::test]
 fn a_click_starts_a_live_shell(cx: &mut TestAppContext) {
-    // Max, Nov 30 11:38: the pane first opens at 40%, where the other tabs fold under "..."; this test clicks a tab.
+    // The pane first opens at 40%, where the other tabs fold under "..."; this test clicks a tab.
     let cx = open_wide(cx, scene_route("terminal"));
     assert!(cx.debug_bounds("term-live").is_none());
     click(cx, "terminal");
@@ -157,12 +157,11 @@ fn links_move_between_hosts(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("origin-from").is_none(), "no bare # under the chat box");
 }
 
-/// T91, then contract changes: walk-r2 lane L (owner Nov 28, LAYOUT.md call 6, "I don't like how it's just doing the
-/// icons ... it looks too condensed") made a tab its word alone; the owner's third walk (Nov 28: "I don't mind the
-/// icons, but icons with the text is what I meant") makes it its 16 icon and its word. Tabs short of room go to More.
+/// T91, then contract changes: LAYOUT.md call 6 (icons alone looked too condensed) made a tab its word alone; then
+/// icons with their text were what was meant, so a tab is its 16 icon and its word. Tabs short of room go to More.
 #[gpui::test]
 fn the_files_tab_shows_the_folder_icon(cx: &mut TestAppContext) {
-    // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane first opens at
+    // Contract change (the pane usually takes up about 60 of the page): the pane first opens at
     // 40% of the page, where the tabs short of room go under More; this test is about the tab row with the room the pane
     // had, so the pane is widened to it first.
     let cx = open_wide(cx, scene_route("preview"));
@@ -186,7 +185,7 @@ fn the_files_tab_shows_the_folder_icon(cx: &mut TestAppContext) {
 /// button keeps its dots.
 #[gpui::test]
 fn the_terminal_and_browser_tabs_show_their_icons(cx: &mut TestAppContext) {
-    // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane first opens at
+    // Contract change (the pane usually takes up about 60 of the page): the pane first opens at
     // 40% of the page, where the tabs short of room go under More; this test is about the tab row with the room the pane
     // had, so the pane is widened to it first.
     let cx = open_wide(cx, scene_route("preview"));
@@ -220,7 +219,7 @@ fn the_open_menu_lists_the_detected_apps_with_their_icons(cx: &mut TestAppContex
     assert!(cx.debug_bounds("pane-open-in-menu-terminal").is_none(), "an app that is not installed is not listed");
 }
 
-/// Settings > Appearance > Diffs on 201 (Max, Nov 22): unified draws one column, split draws the old and the new side
+/// Settings > Appearance > Diffs on 201: unified draws one column, split draws the old and the new side
 /// by side, and compact rows are shorter than comfortable ones.
 #[gpui::test]
 fn the_diff_draws_as_the_diffs_setting_chose(cx: &mut TestAppContext) {
@@ -243,7 +242,7 @@ fn the_diff_draws_as_the_diffs_setting_chose(cx: &mut TestAppContext) {
     force_for_this_thread(None);
 }
 
-/// Appearance carries the Diffs card: layout, wrap, changed words and line height (Max, Nov 22).
+/// Appearance carries the Diffs card: layout, wrap, changed words and line height.
 #[gpui::test]
 fn appearance_holds_the_four_diff_choices(cx: &mut TestAppContext) {
     let cx = open(cx, Route::SettingsPage("appearance".into()));
@@ -252,8 +251,8 @@ fn appearance_holds_the_four_diff_choices(cx: &mut TestAppContext) {
     }
 }
 
-/// Owner's walk, Nov 28 (15 and 16): "unified layout for diffs ... show the previews the same way we show the preview
-/// in Appearance". Layout is two preview tiles, Unified then Split, each the theme tiles' height, side by side.
+/// The diff layout shows its previews the same way Appearance shows the theme's.
+/// Layout is two preview tiles, Unified then Split, each the theme tiles' height, side by side.
 #[gpui::test]
 fn diff_layout_is_picked_from_two_preview_tiles_like_the_theme(cx: &mut TestAppContext) {
     let cx = open(cx, Route::SettingsPage("appearance".into()));
@@ -263,7 +262,7 @@ fn diff_layout_is_picked_from_two_preview_tiles_like_the_theme(cx: &mut TestAppC
     assert_eq!((unified.size.height, split.size.height), (theme.size.height, theme.size.height), "the theme tiles' height");
 }
 
-/// Audit ui-r3 #13 (review 13 rule 3, no cut words in the header): at every window width, on the Mac and under the
+/// Audit ui-r3 #13 (no cut words in the header): at every window width, on the Mac and under the
 /// Windows caption, every pane tab, with its words or as its icon, ends before the first of the header's buttons,
 /// "Open in" with its words included, so no button paints over a tab's label ("Previe").
 #[gpui::test]
@@ -364,7 +363,7 @@ fn outside_the_canvas_column(drawn: &[(String, gpui::Bounds<gpui::Pixels>)]) -> 
         .collect()
 }
 
-/// Walk r5 P1: the canvas page (213) laid its 680 doc column centred in the room beside the sidebar; at the smallest
+/// The canvas page (213) laid its 680 doc column centred in the room beside the sidebar; at the smallest
 /// window that room is narrower than the column, so the column spilled left under the sidebar (its embed card began at
 /// x 169, under the 280 sidebar, and at Large crossed the sidebar's rows). At Default and Large, at the smallest window
 /// and the scene's own, everything the doc draws, the embed card too, lies right of the sidebar's edge.

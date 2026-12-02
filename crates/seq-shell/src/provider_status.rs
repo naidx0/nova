@@ -39,7 +39,7 @@ impl Api {
     }
 
     /// The models a check just read are the models the pickers list: Add provider's Default model and the model menu
-    /// read one list (Max's walk, Nov 25: the menu said "No models" for a signed-in Antigravity whose dialog had listed
+    /// read one list (the menu once said "No models" for a signed-in Antigravity whose dialog had listed
     /// them). The check wrote only its own row before; the menu reads the models cache.
     fn remember_models(&self, kind: &str, models: &[sequence_core::providers::Model]) {
         if models.is_empty() {
@@ -226,7 +226,7 @@ mod tests {
         );
     }
 
-    /// Max's walk (Nov 25, 14.png): a signed-in Antigravity's Default model dropdown listed its models while the model
+    /// A signed-in Antigravity's Default model dropdown listed its models while the model
     /// menu said "No models". The menu reads the models cache; the check now keeps what it read there, so both list
     /// the same models.
     #[cfg(unix)]
@@ -314,7 +314,7 @@ mod tests {
         );
     }
 
-    /// Review 12 (Max, Nov 24: "Gemini CLI still appears in providers and the model picker; it must not"): no list a
+    /// Gemini CLI must not appear in providers or the model picker: no list a
     /// person sees holds a hidden provider, derived over `providers::HIDDEN` and each list: the agents the app names
     /// (`detect::KNOWN`), the picker's registry, provider status, the accounts in Settings, the usage set, and what a
     /// direct adoption call would add. Claude is in each list (it is not empty by accident), and the run registry

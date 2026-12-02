@@ -208,8 +208,8 @@ fn the_chat_toggle_and_the_tools_row_read_and_write_one_browser_switch(cx: &mut 
     click(vcx, "builtin-browser-switch");
     settle(vcx, "the switch turning the browser on", |_| on(&api));
     assert!(vcx.debug_bounds("builtin-browser-choice").is_some(), "the row says which browser");
-    // Contract change (the coordinator, walk r6: "A row click opens Tools > Browser ... Drop the inline select and the
-    // gear; the choice lives on the detail page"): a click on the row opens `tools/browser`.
+    // Contract change (a row click opens Tools > Browser; the inline select and the gear are dropped, and the
+    // choice lives on the detail page): a click on the row opens `tools/browser`.
     click(vcx, "builtin-browser-title-label");
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::SettingsPage("tools/browser".into()), "the row opens Tools > Browser");
     assert!(vcx.debug_bounds("browser-switch").is_some(), "where the same switch is drawn");
@@ -246,8 +246,8 @@ fn the_tools_row_the_browser_page_and_the_chat_card_draw_one_stored_choice_and_s
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn")).size.width
     };
-    // Contract change (the coordinator, walk r6: "Browser row: icon, "Browser", the current choice as meta text ... Drop
-    // the inline select"): the Tools row says the stored choice in its own short words and picks nothing itself.
+    // Contract change (the Browser row is its icon, "Browser" and the current choice as meta text, with no inline
+    // select): the Tools row says the stored choice in its own short words and picks nothing itself.
     let (in_tools, in_page) = ("builtin-browser-choice", "choice-browser-choice-value");
     let now = |vcx: &mut VisualTestContext| vcx.update(|_, cx| browser_now(cx).word());
     // The choice in one window, as the person moves: Tools > Built in, its row's link to Settings > Browser, and back.
@@ -381,11 +381,11 @@ fn the_browser_tab_is_in_the_row_before_and_while_the_pilot_browses(cx: &mut Tes
     let api = boot(cx, "browser-tab-row");
     let id = api.store.lock().unwrap().create_thread("Plain thread", "claude", None).unwrap();
     let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(real_route(id, &Open::Changes), Chrome::Mac));
-    // Contract change (Max, 17:39 walk, 08 and 09: Browser hid in More while there was room): it stands in the row
+    // Contract change (Browser hid in More while there was room): it stands in the row
     // before the Pilot browses too, the least window included.
     vcx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_MIN_W), gpui::px(nova_kit::units::WINDOW_H)));
     vcx.run_until_parked();
-    // Contract change (walk-r2 lane L, owner Nov 28, LAYOUT.md call 6: "I don't like how it's just doing the icons ... it looks too condensed"): before it runs, the browser is in the row or under More (tabs keep their words).
+    // Contract change (LAYOUT.md call 6: icons alone looked too condensed): before it runs, the browser is in the row or under More (tabs keep their words).
     assert!(vcx.debug_bounds("pane-tab-More").is_some() || vcx.debug_bounds("pane-tab-Browser").is_some(), "the browser reachable before it runs");
     vcx.update(|_, cx| {
         nova_data::bus(cx).unwrap().update(cx, |_, cx| {
@@ -400,7 +400,7 @@ fn the_browser_tab_is_in_the_row_before_and_while_the_pilot_browses(cx: &mut Tes
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pane-tab-Browser").is_some(), "a running browser has its tab in the row");
-    // Contract change (walk-r2 lane L, owner Nov 28, LAYOUT.md call 6: "I don't like how it's just doing the icons ... it looks too condensed"): tabs keep their words, so in the least window the others may wait under More; the running
+    // Contract change (LAYOUT.md call 6: icons alone looked too condensed): tabs keep their words, so in the least window the others may wait under More; the running
     // browser never does (was: More empty).
     let _ = "and More has nothing left to offer";
 }

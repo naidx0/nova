@@ -1,6 +1,6 @@
-//! Nov 27 walk, lane `pilot`:
+//! The Pilot's look and focus:
 //! 1. From Details, the Pilot look editor picks one of the nine bot designs and a colour, and Save persists
-//!    the design and swatch across sidebar row, DM header and Details (walk r6).
+//!    the design and swatch across sidebar row, DM header and Details.
 //! 2. Chat surface focus: window deactivate/activate, clicks on non-interactive chat space, typing with nothing else
 //!    focused, and a single click in the box after sidebar/transcript/Details focus all land in the composer across
 //!    Pilot DM, channel, coding thread and sub-thread.
@@ -54,7 +54,7 @@ fn text(key: &str, vcx: &mut VisualTestContext) -> String {
 #[gpui::test]
 fn picking_each_swatch_recolours_the_mark_and_save_persists_it(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let booted = nova_data::testing::boot_temp("walk-1127-pilot-swatch");
+    let booted = nova_data::testing::boot_temp("pilot-look-swatch");
     cx.update(|cx| {
         nova_kit::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
@@ -157,7 +157,7 @@ fn picking_each_swatch_recolours_the_mark_and_save_persists_it(cx: &mut TestAppC
 #[gpui::test]
 fn chat_surfaces_keep_and_restore_composer_focus(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let booted = nova_data::testing::boot_temp("walk-1127-chat-focus");
+    let booted = nova_data::testing::boot_temp("pilot-chat-focus");
     cx.update(|cx| {
         nova_kit::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);

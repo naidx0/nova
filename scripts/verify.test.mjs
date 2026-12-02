@@ -2244,7 +2244,7 @@ test("planted queue: 2 light held, 4 heavy free, 6 light waiters: 4 start at onc
   assert.equal(waiting, 2, "the other two were still waiting in line when the test stopped them");
 });
 
-// Max, Nov 28 2026: "Run the test. Go. Go to the next guy... Use the PC." One line, seven workers: three on the Mac, four on the PC.
+// Every free worker starts at once, the PC included. One line, seven workers: three on the Mac, four on the PC.
 test("one line, two machines: 6 jobs and 7 free workers (3 Mac, 4 PC) all start at once, PC first", async () => {
   const { takeGateSlot } = await import("./verify.mjs");
   const dir = tmp("gate-one-line-"), now = () => 1_000_000, say = () => {}, alive = () => true;

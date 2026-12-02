@@ -103,7 +103,7 @@ pub fn limits_probe(cx: &App) {
     }
 }
 
-/// [`limits_probe`], waited for (the Usage refresh, Max, Nov 30: "click refresh"): one probe on the background
+/// [`limits_probe`], waited for (the Usage page's refresh): one probe on the background
 /// executor, done when its numbers are in. With one already running, the next starts when it ends, so the numbers are
 /// read after the press. A test's data never asks a real CLI: done at once.
 pub fn limits_probe_now(cx: &App) -> gpui::Task<()> {
@@ -161,7 +161,7 @@ pub fn bus(cx: &App) -> Option<Entity<Bus>> {
 pub fn install(booted: Booted, cx: &mut App) {
     let Booted { api, paths, events, instance, peer_start, test_dir } = booted;
     // A test boot's back end runs on seq-shell's tokio workers, which wake this app's tasks: GPUI's test scheduler is
-    // told so here, for every test that installs one (a loaded run read the wake as non-determinism, walk r3).
+    // told so here, for every test that installs one (a loaded run read the wake as non-determinism).
     #[cfg(any(test, feature = "test-support"))]
     if test_dir.is_some() {
         if let Some(d) = cx.background_executor().dispatcher().as_test() {
@@ -318,10 +318,10 @@ pub fn local_time(ms: i64) -> Option<(i16, i8, i8, u32, u32)> {
     Some((z.year(), z.month(), z.day(), z.hour() as u32, z.minute() as u32))
 }
 
-/// The name of [`default_folder`]: plain words for the person's work, never the product's name (walk r4, Nov 29).
+/// The name of [`default_folder`]: plain words for the person's work, never the product's name.
 pub const DEFAULT_FOLDER_NAME: &str = "Agent Work";
 
-/// Where [`default_folder`] is, without making it: what first run's folder question shows (review 12 section 1).
+/// Where [`default_folder`] is, without making it: what first run's folder question shows.
 pub fn default_folder_path() -> Option<std::path::PathBuf> {
     Some(dirs::document_dir()?.join(DEFAULT_FOLDER_NAME))
 }

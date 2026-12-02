@@ -1126,7 +1126,7 @@ mod tests {
         assert_eq!(title_of(&"é".repeat(70)).chars().count(), 60);
     }
 
-    /// Max, Nov 26 2026: the result card says what the run left and stops; its buttons already say what the person
+    /// The result card says what the run left and stops; its buttons already say what the person
     /// can do, so no closing line repeats them. The control is the readonly card, which never had one.
     #[test]
     fn a_result_card_says_what_changed_and_no_closing_line() {

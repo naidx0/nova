@@ -84,7 +84,7 @@ pub struct Theme {
     pub record: Hsla,
     pub scrim: Hsla,
     /// The backdrop behind a window-sized card (Settings): what it covers recedes, so no text cut at the card's edge
-    /// reads (walk r4, Nov 29). In light a pale wash (a black dim leaves black text as sharp as before); in dark a dim.
+    /// reads. In light a pale wash (a black dim leaves black text as sharp as before); in dark a dim.
     pub scrim_deep: Hsla,
     // Controls (7)
     pub toggle_on: Hsla,
@@ -207,7 +207,7 @@ impl Theme {
             bubble: hex(0x1f1f1f),
             // The pills and shelf buttons that borrow the composer's grey keep it.
             composer: hex(0x242424),
-            // Max: "our gray chat box ... a couple shades darker". The box was #242424, reading #1f1f1f at its 0.74 fill
+            // The grey chat box goes a couple of shades darker. The box was #242424, reading #1f1f1f at its 0.74 fill
             // over the ground (Grok's box, 07); it is two steps under the composer's grey on the dark ramp, the
             // ground's own, and stands off the page by its hairline as light's white box does. A shelf on it the same.
             composer_box: ground,
@@ -293,8 +293,8 @@ impl Theme {
     pub fn shadow_toast(&self) -> Vec<BoxShadow> {
         self.shadow_popover()
     }
-    /// An approval card's fill: ink at 3.5% on light, white at 5.5% on dark (owner, Nov 20 2026 review 10: "the light
-    /// grey is a little better ... but that hint is kind of cool"; review 8 had washed it in the signal). The hint of
+    /// An approval card's fill: ink at 3.5% on light, white at 5.5% on dark (the light grey reads
+    /// better, with a hint of the signal; it was once washed in the signal). The hint of
     /// the signal stays in its hairline ([`Theme::approval_line`]).
     pub fn approval_fill(&self) -> Hsla {
         match self.mode {
@@ -681,9 +681,9 @@ mod tests {
         assert_eq!((l.bubble, l.primary, l.signal), (hex(0xf5f5f5), hex(0x0b63bd), hex(0x7cc4ff)));
         assert_eq!((l.send, l.send_glyph), (hex(0x141414), hex(0xffffff)), "light send is the ink button");
         let d = Theme::dark();
-        // Contract change (walk-r2 lane R, owner Nov 27: "dark mode like Grok", Reason's dark as the reference): the
+        // Contract change (dark mode like Grok, Reason's dark as the reference): the
         // ground lifts from #0c0c0c to Reason's computed #121212 page and #141414 sidebar, the grey to its #1f1f1f surface.
-        // Contract change (owner, Nov 28 22:23, shot 06): the sidebar steps under the page to #0e0e0e (was Reason's #141414).
+        // Contract change: the sidebar steps under the page to #0e0e0e (was Reason's #141414).
         let r = reason_dark();
         assert_eq!((d.bg, d.sidebar, d.fill, d.selected), (r.0, hex(0x0e0e0e), r.2, r.3));
         assert_eq!((d.text1, d.text2, d.text3), (hex(0xf5f5f5), hex(0xb0b0b0), hex(0x8a8a8a)));
@@ -728,9 +728,9 @@ mod tests {
             match m {
                 Mode::Dark => {
                     assert!(lum(t.sidebar) < lum(t.bg), "{m:?}: the sidebar is darker than the page");
-                    // Contract change (walk r5, owner: "the dark mode still like the it looks too light"; it read
+                    // Contract change (the dark mode looked too light; it read
                     // #242424 at 1.2:1 or more): the box read Grok's #1f1f1f on its #121212 ground (07). Contract change
-                    // (Max: "our gray chat box ... a couple shades darker"): it is the ground's own fill and stands off
+                    // (the grey chat box a couple of shades darker): it is the ground's own fill and stands off
                     // the page by its hairline, as light's white box does on its edge (the next test).
                     assert_eq!(shown, t.bg, "{m:?}: the box reads the ground");
                     assert!(contrast(t.border_composer, t.bg) >= 1.2, "{m:?}: its edge stands off the page ({:.2}:1)", contrast(t.border_composer, t.bg));
@@ -758,8 +758,8 @@ mod tests {
         }
     }
 
-    /// Max: "I talked about our gray chat box because we just got a couple shades darker" (his shot: the dark box and
-    /// the failover note on it, both too light on the page). On the dark surface ramp (the sidebar, the ground, the grey,
+    /// The grey chat box goes a couple of shades darker (the dark box and the failover note on it were both too light
+    /// on the page). On the dark surface ramp (the sidebar, the ground, the grey,
     /// the composer's grey, the selected tint, the raised hover) the box's fill is two steps under the composer's grey:
     /// the ground. The note and the trays on it take the same fill, and the box and its shelves read by their hairline,
     /// as light's white box on its edge. Light keeps its white box, its grey shelves and no shelf edge.
@@ -826,10 +826,9 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 20 2026 (review 10: "the light grey is a little better ... but that hint is kind of cool"): an
-    /// approval card is the light grey again (ink at 3.5%, white at 5.5% on dark) and keeps the signal's hint in its
-    /// hairline; a person who picks another signal gets the hint in that one. Contract change: review 8 washed the fill
-    /// in the signal.
+    /// The light grey reads better, with a hint of the signal: an approval card is the light grey again (ink at 3.5%,
+    /// white at 5.5% on dark) and keeps the signal's hint in its hairline; a person who picks another signal gets the
+    /// hint in that one. Contract change: it once washed the fill in the signal.
     #[test]
     fn an_approval_is_light_grey_with_the_signal_as_its_hint() {
         for t in [Theme::light(), Theme::dark()] {
@@ -898,7 +897,7 @@ mod tests {
             sizes[0].0 < sizes[1].0 && sizes[1].0 < sizes[2].0,
             "Small, Medium, Large measure {sizes:?}"
         );
-        // Contract change (walk-r2 lane R): the probe is 14 reading text, which now sets Reason's 20 line (was 18).
+        // Contract change: the probe is 14 reading text, which now sets Reason's 20 line (was 18).
         assert_eq!(sizes[1].1, crate::typeface::MESSAGE_LINE, "Medium is the reference size, 14 on its 20 line");
         assert_eq!(
             TextSize::parse("default"),

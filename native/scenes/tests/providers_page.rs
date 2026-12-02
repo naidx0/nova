@@ -1,4 +1,4 @@
-//! Max, Nov 22: Providers is T3 Code's Providers page, master–detail. Each listed provider's row carries a live switch
+//! Providers is T3 Code's Providers page, master–detail. Each listed provider's row carries a live switch
 //! that never changes the selection; a click selects a provider and its detail (accounts, runtime, models) answers
 //! beside the list; the list holds what is set up and Add provider's grid the rest; Add provider is one dialog with a
 //! stepper over Provider, Identity and Config. Scene data only (no back end).
@@ -102,8 +102,8 @@ fn a_row_selects_its_provider_and_the_detail_lists_its_models(cx: &mut TestAppCo
     assert!(drawn(vcx, "provider-codex"), "the other providers stay in the list");
 }
 
-/// Max, Nov 22 ("logo spam"): the provider's logo once, on its row. Review 12 (contract change): an account row
-/// carries no mark of its own (no person, no key); the default wears the crown after its name. A model row is its name and its star (owner Nov 25: no switch, the
+/// No logo spam: the provider's logo once, on its row. Contract change: an account row
+/// carries no mark of its own (no person, no key); the default wears the crown after its name. A model row is its name and its star (no switch, the
 /// Shown dropdown is the one place a model is hidden), with move on hover and in its right-click menu, and no "Models 3" row over the list.
 #[gpui::test]
 fn accounts_carry_their_own_mark_and_model_rows_are_a_name_and_a_star(cx: &mut TestAppContext) {
@@ -134,7 +134,7 @@ fn add_providers_grid_shows_more_and_custom_walks_identity_then_config(cx: &mut 
     for k in ["claude", "codex", "antigravity", "cursor"] {
         assert!(drawn(vcx, &format!("add-cli-{k}")), "{k} is a featured tile");
     }
-    assert!(!drawn(vcx, "add-cli-gemini"), "Gemini CLI is no tile (review 12: Antigravity is Google's entry)");
+    assert!(!drawn(vcx, "add-cli-gemini"), "Gemini CLI is no tile (Antigravity is Google's entry)");
     assert!(!drawn(vcx, "add-custom"), "Custom waits behind Show more");
     let more = (0..20).map(|n| format!("add-more:{n}")).find(|s| drawn(vcx, s)).expect("Show more names how many it hides");
     click(vcx, &more, &mut t);
@@ -146,8 +146,8 @@ fn add_providers_grid_shows_more_and_custom_walks_identity_then_config(cx: &mut 
     click(vcx, "add-next", &mut t);
     assert!(drawn(vcx, "provider-add-stepper:3of3"), "Config");
     assert!(drawn(vcx, "add-url-field") && drawn(vcx, "add-key-field"), "the base URL and the key, together on one step");
-    // Coordinator on the after shots (Max's rule, walk r6: "minimal friction"): "cut 'An OpenAI-compatible endpoint.'
-    // and 'Optional for a local server. Kept in the keychain.' The placeholders already say it."
+    // Minimal friction: no "An OpenAI-compatible endpoint." and no "Optional for a local server. Kept in the
+    // keychain."; the placeholders already say it.
     assert!(!drawn(vcx, "add-url-desc") && !drawn(vcx, "add-key-desc"), "no grey line under either field");
     // The last step's primary says what it does: a custom endpoint is added (a CLI's says Connect).
     assert!(drawn(vcx, "add-go:Add"), "the last step adds the endpoint");
@@ -205,7 +205,7 @@ fn pick_missing_retry_found_setup_saved(cx: &mut TestAppContext) {
     std::fs::write(cfg.join(".signed-in"), "").unwrap();
     click(vcx, "add-retry-check:Retry", &mut t);
     wait_drawn(vcx, "add-continue:Continue with Claude", &mut t);
-    // Contract change (Max, Nov 27 2026 walk): Continue is the one-click setup, so no Name step sits between.
+    // Contract change: Continue is the one-click setup, so no Name step sits between.
     click(vcx, "add-continue:Continue with Claude", &mut t);
     assert!(drawn(vcx, "provider-add-stepper:3of3"), "Continue lands on Connect");
     wait_drawn(vcx, "add-run-test:Run test", &mut t);
@@ -226,7 +226,7 @@ fn pick_missing_retry_found_setup_saved(cx: &mut TestAppContext) {
     assert_eq!(claude.accounts[0].name, "Claude Code", "the label offered by default was saved");
 }
 
-/// Max, Nov 25 2026 walk ("Clicking test run, passed, then save. I don't like that. That's too much."): Save is
+/// Run test, passed, then Save was one step too many: Save is
 /// enabled as soon as the provider is signed in and a model is chosen; the test run is optional and never gates it.
 #[cfg(unix)]
 #[gpui::test]
@@ -256,7 +256,7 @@ fn save_does_not_wait_for_the_test_run(cx: &mut TestAppContext) {
     click(vcx, "provider-add", &mut t);
     click(vcx, "add-cli-claude", &mut t);
     wait_drawn(vcx, "add-continue:Continue with Claude", &mut t);
-    // Contract change (Max, Nov 27 2026 walk): Continue lands on the setup.
+    // Contract change: Continue lands on the setup.
     click(vcx, "add-continue:Continue with Claude", &mut t);
     wait_drawn(vcx, "add-run-test:Run test", &mut t);
     assert!(!drawn(vcx, "add-test-passed"), "no test run has been made");
@@ -267,9 +267,9 @@ fn save_does_not_wait_for_the_test_run(cx: &mut TestAppContext) {
     motion::set_virtual_now(None);
 }
 
-/// Contract change (owner, Nov 29 walk: "regular step-like buttons for onboarding instead of a chat"): the first step
+/// Contract change (step-like buttons for onboarding instead of a chat): the first step
 /// signs providers in inline, row by row, never through the Add provider pop-up. A Claude signed in on the computer is
-/// not reported as signed in here (owner: "it says signed in right away. Hope that's accurate"); Sign in runs Connect,
+/// not reported as signed in here (it said signed in right away, unchecked); Sign in runs Connect,
 /// which adds the account through Claude's own login, and only then does its row say so. Next moves on; the run no
 /// longer moves by itself, so a second provider can still be signed in on the same step.
 #[gpui::test]
@@ -302,7 +302,7 @@ fn a_first_run_sign_in_row_adds_its_provider_through_the_same_flow(cx: &mut Test
     assert!(drawn(vcx, "first-sign-in-claude-state:out"), "a login found on the computer is not an added account");
     click(vcx, "first-sign-in-claude-go", &mut t);
     assert!(!drawn(vcx, "provider-add-dialog"), "no modal pop-up opens over onboarding");
-    // Contract change (owner, Nov 28 walk: "Says I'm there. I don't need to sign in again ... it's there, use it"):
+    // Contract change (a login already on this computer is used, with no second sign-in):
     // Connect finds the login and adds it, with no Add this account? question.
     assert!(!drawn(vcx, "connect-yes-claude"), "no question about the login it found");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -319,7 +319,7 @@ fn a_first_run_sign_in_row_adds_its_provider_through_the_same_flow(cx: &mut Test
     motion::set_virtual_now(None);
 }
 
-/// Max (Nov 25 2026): "Continue with Antigravity" in Add provider's 3-button footer clipped because equal `flex_1`
+/// "Continue with Antigravity" in Add provider's 3-button footer clipped because equal `flex_1`
 /// shares starved the primary button beside Cancel. Growing from each label's width keeps the full label unclipped.
 #[gpui::test]
 fn continue_with_antigravity_fits_in_the_add_provider_footer(cx: &mut TestAppContext) {
@@ -350,13 +350,13 @@ fn continue_with_antigravity_fits_in_the_add_provider_footer(cx: &mut TestAppCon
     let cont = vcx.debug_bounds("add-continue:Continue with Antigravity").expect("Continue with Antigravity button");
     let needed = vcx.update(|window, _| nova_kit::typeface::text_width("Continue with Antigravity", nova_kit::typeface::Role::BODY, window) + 28.0);
     assert!(f32::from(cont.size.width) >= needed, "Continue with Antigravity ({:?}) fits its label ({needed} px)", cont.size.width);
-    // Contract change (Max, Dec 1: "The pop-ups are consistent... They follow our kind of protocols"): every pop-up's
-    // foot is the one decision row, the primary first (his approvals' "Approve, Always allow, Decline"), then the rest.
+    // Contract change (every pop-up follows one protocol): every pop-up's
+    // foot is the one decision row, the primary first (as approvals' "Approve, Always allow, Decline"), then the rest.
     assert!(cont.right() <= cancel.left() && cancel.right() <= manual.left(), "footer buttons never overlap, the primary first");
     motion::set_virtual_now(None);
 }
 
-/// Max (Nov 25 2026): when no provider is set up yet, Settings > Providers renders a direct single-card provider
+/// When no provider is set up yet, Settings > Providers renders a direct single-card provider
 /// picker instead of an empty 2-column split card, and clicking any tile opens Add provider on that provider.
 #[gpui::test]
 fn empty_providers_page_offers_direct_provider_tiles_without_a_split_card(cx: &mut TestAppContext) {
@@ -403,7 +403,7 @@ fn add_dialog_with_fake_claude<'a>(cx: &'a mut TestAppContext, name: &str, signe
         let cfg = home.join(".claude");
         std::fs::create_dir_all(&cfg).unwrap();
         std::fs::write(cfg.join(".signed-in"), "").unwrap();
-        std::fs::write(cfg.join(".fake-status.json"), r#"{"email": "max@example.com", "subscriptionType": "max"}"#).unwrap();
+        std::fs::write(cfg.join(".fake-status.json"), r#"{"email": "ana@example.com", "subscriptionType": "max"}"#).unwrap();
     }
     cx.update(|cx| {
         nova_kit::theme::init(cx);
@@ -420,7 +420,7 @@ fn add_dialog_with_fake_claude<'a>(cx: &'a mut TestAppContext, name: &str, signe
     (api, dir, vcx)
 }
 
-/// Max (Nov 27 2026 walk): "click more options, and it just kept going. Same as if I clicked continue with claude."
+/// More options did the same as Continue with Claude and just kept going.
 /// Continue is the one-click setup and lands on Connect; More options alone walks Name and the manual form.
 #[cfg(unix)]
 #[gpui::test]
@@ -438,7 +438,7 @@ fn continue_skips_name_and_more_options_walks_it(cx: &mut TestAppContext) {
     motion::set_virtual_now(None);
 }
 
-/// Max (Nov 27 2026 walk): "Connect and it didn't work ... First time you just kind of exited right away." Connect keeps
+/// Connect seemed not to work: the first time, the dialog exited right away. Connect keeps
 /// the dialog open and shows the sign-in there, because a provider with no account has no detail pane to show it on.
 #[cfg(unix)]
 #[gpui::test]
@@ -459,7 +459,7 @@ fn a_first_connect_shows_its_sign_in_inside_the_dialog_until_done(cx: &mut TestA
     motion::set_virtual_now(None);
 }
 
-/// Owner, Nov 28 walk: "Says I'm there. I don't need to sign in again. It's GPT free, it's there, use it." Contract
+/// A login already on this computer (here a free GPT plan) needs no second sign-in. Contract
 /// change (was: a found login asked "Add this account?" with Add and Sign in as someone else): Add provider on a CLI
 /// already signed in on this computer adds that login and finishes, with no question and no Done to press.
 #[cfg(unix)]
@@ -481,7 +481,7 @@ fn a_found_login_is_added_and_add_provider_finishes(cx: &mut TestAppContext) {
     motion::set_virtual_now(None);
 }
 
-/// Max (Nov 27 2026 walk): "Doesn't show me the email I signed in on." A saved account's row says the plan and email.
+/// The row did not show the signed-in email. A saved account's row says the plan and email.
 #[cfg(unix)]
 #[gpui::test]
 fn a_saved_account_row_shows_the_signed_in_email(cx: &mut TestAppContext) {

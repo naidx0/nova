@@ -339,7 +339,7 @@ fn a_model_change_writes_a_switch_and_the_next_prompt_retrieves() {
     let b = runlog::continue_note_for("claude", runlog::ContinueWhy::Model, Some("/l.jsonl"));
     assert_eq!(a, b);
     assert!(a.contains("The model changed"), "{a}");
-    // Max's live run (Nov 21 2026): a "hello" after a model switch made Codex tail the run log first. The note points at
+    // A "hello" after a model switch must not make Codex tail the run log first. The note points at
     // the log only for a request that needs earlier detail.
     assert!(a.contains("/l.jsonl"), "{a}");
     assert!(!a.contains("before asking"), "{a}");

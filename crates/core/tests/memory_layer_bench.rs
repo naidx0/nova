@@ -26,7 +26,7 @@ const NOTES: &[(&str, &str, &str)] = &[
     ("workspace", "approval-modes", "Approvals have three modes: Ask, Auto and Skip; unattended runs are always judged as Ask."),
     ("team", "code-review", "Every change gets two reviewers that did not write it, one for correctness and one for the user seat."),
     ("workspace", "ci-flaky", "The websocket relay test is flaky on CI under load; rerun it once before investigating."),
-    ("personal", "commit-author", "Commits are authored as Max with no co-author trailer; never push to main without asking."),
+    ("personal", "commit-author", "Commits are authored as Ana with no co-author trailer; never push to main without asking."),
 ];
 
 /// Topics of the 40 filler notes (meeting logs): words that overlap the queries only by accident.

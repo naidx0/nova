@@ -391,15 +391,15 @@ fn the_off_switch_and_track_contrast_with_page_and_card() {
 fn the_content_column_is_the_chat_column() {
     assert_eq!(units::CONTENT_COLUMN, units::CHAT_COLUMN);
     // Contract change (Good Company BRAND 6 and 16): the reading column is 680 and a card rounds 20.
-    // Contract change (Max, Nov 25): the reading column is 720.
-    // Contract change (Max, Nov 25 walk, "a bunch of blank space from left to right"): it is 880, and a coding
+    // Contract change: the reading column is 720.
+    // Contract change (a band of blank space was left either side): it is 880, and a coding
     // thread's is 120 wider.
     assert_eq!(units::CONTENT_COLUMN, 880.0);
-    // Contract change (owner, Nov 28 22:23, on ra-230s: "in the coding thread the chat box looks too long"; shot 01's
-    // channel box is the length he likes): a coding thread reads the one column, its box the channel's length.
+    // Contract change (the coding thread's chat box looked too long beside the channel's): a coding thread reads the
+    // one column, its box the channel's length.
     assert_eq!(units::CODING_COLUMN, units::CONTENT_COLUMN);
     assert_eq!(units::SETTING_CONTROL_W, 240.0);
-    // Contract change (walk-r2 lane R; was BRAND 16's 16): a settings section is a group of rows at Reason's 12.
+    // Contract change (was BRAND 16's 16): a settings section is a group of rows at Reason's 12.
     assert_eq!(radius::SETTINGS_CARD, 12.0);
 }
 

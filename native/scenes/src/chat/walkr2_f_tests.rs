@@ -1,4 +1,4 @@
-//! Round 2 after Max's Nov 27 walks, lane F: each test fails on main ccc532ec0.
+//! Each test fails on main ccc532ec0.
 #![cfg(test)]
 use nova_kit::icons::Mark;
 
@@ -52,7 +52,7 @@ fn f2_starting_a_sub_thread_is_one_row() {
     assert_eq!(steps(&items), ["Started a thread write the changelog"]);
 }
 
-/// F7 (Max's walk, Nov 27 17:39, 22.png: "I don't see its thinking threads inside of the sub thread whatsoever"): a
+/// A sub-thread's thinking shows inside it: a
 /// sub-thread's agent runs off this view (`seq-shell` live, `thread://event` on the bus), and its open view showed
 /// nothing until the run ended. The view draws the same live track a turn of its own does, and the stored thread when
 /// the run ends. The thread panel holds this same view (`thread_panel::child_view`).
@@ -85,7 +85,7 @@ fn f7_a_sub_thread_shows_its_agent_working_while_it_runs(cx: &mut gpui::TestAppC
     assert!(!state(&view, cx).0, "the run ended: no working line");
 }
 
-/// F10 (walk 1255 check C-4): in a channel a Pilot answers only when called (DECISIONS, Channel), so plain talk in a
+/// In a channel a Pilot answers only when called (DECISIONS, Channel), so plain talk in a
 /// channel with one Pilot is stored and nothing happens, and the box said only "Message #hi": a dead room to anyone who
 /// does not know the rule. With one Pilot (or one plain agent) to call, the box names it and how it answers; with
 /// several or none, and anywhere but a channel, it says what it said.

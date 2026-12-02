@@ -185,8 +185,8 @@ fn a_pilot_that_moves_away_and_back_draws_its_dm_again(cx: &mut TestAppContext) 
     }
 }
 
-/// Contract change (Good Company BRAND.md 8, 10 and 16, Nov 19 2026; was the owner's Nov 16 and 17 "Runs on" chip and
-/// Settings button at the header's right): the top bar holds the Pilot's name pill and, at its right, only the Details toggle (Nov 27 walk). The pill
+/// Contract change (Good Company BRAND.md 8, 10 and 16, Nov 19 2026; was the "Runs on" chip and
+/// Settings button at the header's right): the top bar holds the Pilot's name pill and, at its right, only the Details toggle. The pill
 /// opens Details, where the model and the Pilot's settings are rows of one height, the model led by its logo.
 #[gpui::test]
 fn the_dm_header_controls_are_one_uniform_row(cx: &mut TestAppContext) {
@@ -196,7 +196,7 @@ fn the_dm_header_controls_are_one_uniform_row(cx: &mut TestAppContext) {
     let b = |vcx: &mut VisualTestContext, s: &'static str| vcx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is not drawn"));
     let pill = b(vcx, "dm-title");
     assert_eq!(f32::from(pill.size.height), super::dm::PILL_H, "a 36 pill");
-    // Max, Nov 27 walk: the bar's right holds the Details toggle, the same on every chat surface, and nothing else.
+    // The bar's right holds the Details toggle, the same on every chat surface, and nothing else.
     let right = b(vcx, "header-right");
     let toggle = b(vcx, "hdr-pane");
     assert!(right.contains(&toggle.center()) && (f32::from(right.size.width) - f32::from(toggle.size.width)).abs() < 0.5, "only the Details toggle at the bar's right: {right:?} {toggle:?}");

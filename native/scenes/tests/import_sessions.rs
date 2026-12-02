@@ -118,7 +118,7 @@ fn every_agents_past_sessions_come_in_as_threads_and_never_twice(cx: &mut TestAp
     assert_eq!(imported(cx).len(), 3, "no session comes in twice");
 }
 
-/// Owner, walk Nov 29 16:22, shot 28: "Where is memory?" Import everything also brings Claude Code's memory notes and
+/// Memory was missing after an import: Import everything also brings Claude Code's memory notes and
 /// its CLAUDE.md rules into Memory, says so, and lists Memory among what came in.
 #[gpui::test]
 fn memory_comes_in_with_everything_and_says_where(cx: &mut TestAppContext) {

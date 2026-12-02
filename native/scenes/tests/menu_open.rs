@@ -18,7 +18,7 @@ fn at(t0: Instant, ms: u64) {
 #[gpui::test]
 fn opening_a_dropdown_redraws_the_layer_not_the_page(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
-    // Contract change (walk-r2 lane L, Reason 06): Settings opens on Overview, the first row; General is its own page.
+    // Contract change (Reason 06): Settings opens on Overview, the first row; General is its own page.
     let (_nova, cx) = cx.add_window_view(move |_, _| Nova::new(Route::SettingsPage("general".into()), Chrome::Mac));
     cx.run_until_parked();
     let t0 = Instant::now();

@@ -1,6 +1,6 @@
 //! #687: the Pilot's card in a direct chat hangs from what opens it and stays inside the window, at the default window,
-//! at 1000 px wide and at the app's least window (720 x 480, `native/app/src/main.rs`). Contract change (Max's
-//! walkthrough, Nov 21 2026: "no second panel repeating Model and Autonomy over Details"): the card is the Pilot's
+//! at 1000 px wide and at the app's least window (720 x 480, `native/app/src/main.rs`). Contract change (no
+//! second panel repeating Model and Autonomy over Details): the card is the Pilot's
 //! status, opened from its live face, so it hangs from the face (`dm::STATUS_PLACE`: over it, left edges together, or
 //! on the other side when the window has no room) and its settings rows and their lists are gone.
 

@@ -1,4 +1,4 @@
-//! Walk r6: a channel's Pilots think and work in their own chats and post only their reports. The person asks
+//! A channel's Pilots think and work in their own chats and post only their reports. The person asks
 //! `#site-launch`; Lead and Scout each read a file and answer, and Lead hands the links to Shipper. Through the real
 //! send path the channel shows the person's line, one quiet "Lead is working" row at its bottom while they work, then
 //! one report per Pilot that answered it, with no thinking, steps, handoff or "Worked for" line. Each report's name and
@@ -45,7 +45,7 @@ fn channel(api: &nova_data::Api, tag: &str) -> (i64, nova_data::testing::TestDir
         s.put_teammate(&t).unwrap();
     }
     let t = s.create_thread_as("site-launch", "claude", None, "project", Some(&folder.to_string_lossy())).unwrap();
-    s.add_thread_person(t, "me", "Max").unwrap();
+    s.add_thread_person(t, "me", "Ana").unwrap();
     for id in ["lead", "scout", "shipper"] {
         s.add_thread_teammate(t, id, "me").unwrap();
     }
@@ -149,8 +149,8 @@ fn a_channel_shows_each_pilots_report_and_its_name_and_face_open_its_own_chat_at
     cx.simulate_click(name.center(), Modifiers::none());
     assert_eq!(went.lock().unwrap().as_slice(), [Route::Dm("lead".into())]);
 
-    // Contract change (Max, Nov 30 21:58: "I shouldn't be seeing a work at all in channels... the work should be either
-    // in a sub-thread or like in its own personal piloting thing"): no report carries a "Worked for" line; the name
+    // Contract change (no work in channels; it belongs in a sub-thread or the Pilot's own chat): no report
+    // carries a "Worked for" line; the name
     // already pressed above opened Lead's own chat at that run, and its face does the same.
     for (ix, i) in end.iter().enumerate() {
         if let Item::Message { who: Who::Pilot(m), .. } = i {
@@ -228,7 +228,7 @@ fn a_pilots_own_chat_holds_its_run_says_a_handoff_once_and_names_the_peer(cx: &m
     assert!(!drawn("group-name", at(lead)) && !drawn("peer-face", at(lead)), "Lead's own report wears neither");
 }
 
-/// The room scenes' turn: Shipper's report, then Lead's live line, each a post of its own (Max's 03.png), never one
+/// The room scenes' turn: Shipper's report, then Lead's live line, each a post of its own, never one
 /// hung under the other.
 #[gpui::test]
 fn a_rooms_live_line_and_reports_stand_on_their_own(cx: &mut TestAppContext) {
@@ -338,7 +338,7 @@ fn the_worked_for_line_lands_on_its_run_unfolded(cx: &mut TestAppContext) {
     );
     let lead = end.iter().position(|i| matches!(i, Item::Message { who: Who::Pilot(m), .. } if m.name() == "Lead")).unwrap();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    // Max, Nov 30 21:58: no "Worked for" line in a room; the report's name lands in its Pilot's chat at the run.
+    // No "Worked for" line in a room; the report's name lands in its Pilot's chat at the run.
     let sel: &'static str = Box::leak(format!("pilot-chat-{lead}").into_boxed_str());
     let name = cx.debug_bounds(sel).expect("Lead's name over its report");
     cx.simulate_click(name.center(), Modifiers::none());

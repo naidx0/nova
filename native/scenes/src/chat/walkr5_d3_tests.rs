@@ -1,6 +1,5 @@
-//! Walk r5, lane D3 (Nov 29 12:50, 03): "When you tell a pilot to do something it just does it, delegates, you see
-//! everything under it systematically, and you see it in the sub-thread." A Pilot's delegated work hangs under that
-//! Pilot's own reply as its sub-thread tree (1228/01: Lead's reply, then the tree lines), never as loose cards under the
+//! A Pilot told to do something delegates, and everything it started reads under it and in the sub-thread: a Pilot's
+//! delegated work hangs under that Pilot's own reply as its sub-thread tree (the reply, then the tree lines), never as loose cards under the
 //! person's message. Each test fails on main 6aaa71fcf.
 #![cfg(test)]
 use gpui::{Modifiers, TestAppContext, VisualTestContext};

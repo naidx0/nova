@@ -1,4 +1,4 @@
-//! A changed file's lines as the person chose to read them (Settings > Appearance > Diffs, Max Nov 22): unified or
+//! A changed file's lines as the person chose to read them (Settings > Appearance > Diffs): unified or
 //! split, long lines wrapped or not, the changed words marked inside a changed line, comfortable or compact rows. The
 //! choices follow the code block and diff components of Vercel AI Elements (MIT); the look is ours (the 201 gutter,
 //! mono 13, the surface tokens).

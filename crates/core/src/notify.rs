@@ -234,8 +234,8 @@ impl Store {
         if route == Route::Off {
             return Ok(None);
         }
-        // One unread note per thread for a Pilot's finished turn (walk r4 C: a Pilot that waits on a sub-thread and is
-        // woken ends several turns; each made a note of its own).
+        // One unread note per thread for a Pilot's finished turn (a Pilot that waits on a sub-thread and is
+        // woken ends several turns; each would make a note of its own).
         if n.kind == "run_finished" {
             self.conn.execute(
                 "DELETE FROM notifications WHERE kind='run_finished' AND read=0 AND thread_id=?1",
@@ -637,7 +637,7 @@ mod tests {
         assert!(events.contains(&"notifications://read"));
     }
 
-    /// Walk r4 lane C (owner, Nov 28, 51: "I keep getting repeat notifications from my pilots"): a Pilot that ends
+    /// No repeat notifications from one Pilot: a Pilot that ends
     /// several turns in one thread (it waits on a sub-thread and is woken) leaves one unread note for that thread, the
     /// newest; once it is read, the next turn makes a new one.
     #[test]

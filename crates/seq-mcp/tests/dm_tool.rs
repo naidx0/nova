@@ -383,7 +383,7 @@ async fn a_dms_tool_list_stays_small() {
     assert!(tokens <= 625, "a DM's tool list is {tokens} tokens");
 }
 
-/// A Pilot's direct message keeps its thread's tools, read-only as the scope already makes them (the walk-1127
+/// A Pilot's direct message keeps its thread's tools, read-only as the scope already makes them (a slimmer
 /// delegate surface briefly hid them; they are the DM's own thread, harmless to read): `thread_read`, `whereami`,
 /// `settings_read` and `memory_query` list beside `delegate`/`await`/`workspace`/`teammate_memory`, the writes
 /// (`thread_post`, `thread_child`, `settings_change`, ...) stay unlisted and refused, and `delegate` remains the

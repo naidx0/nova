@@ -3503,7 +3503,7 @@ pub const ASK_BEFORE_CALLS: [(&str, Class, &[&str]); 12] = [
         Class::Connector,
         &["delete", "remove", "destroy", "drop"],
     ),
-    // A package install (npm, pnpm, yarn, pip, cargo, brew, `gh extension install`): Max's "installs still ask" under the
+    // A package install (npm, pnpm, yarn, pip, cargo, brew, `gh extension install`): installs still ask under the
     // Home autonomy switch, Skip included. `npm`/`pnpm`/`pip install` classify as Web, compound destructive+install
     // commands (e.g. `rm -rf node_modules && npm install`) as Destructive, and the rest as Term.
     ("install", Class::Web, &["install"]),
@@ -4751,7 +4751,7 @@ impl ApprovalHub {
         let st = states.entry(to.into()).or_default();
         st.policy = Some(p);
         st.parent = Some(from.into());
-        // A Full access lead's sub-thread is Full access too: it never asks what its lead would not (walk r4, 33).
+        // A Full access lead's sub-thread is Full access too: it never asks what its lead would not.
         st.on_its_own |= on_its_own;
         // The workspace's lists bind what its lead starts: the ceiling came with the policy above,
         // the connector, plugin and computer-use rules come with this.
@@ -6334,8 +6334,8 @@ mod tests {
     }
     /// A Pilot's own harness tools (its memory, the workspace's chats, its team) are not a capability chip: a setup list
     /// made of chips (Files, Terminal) never refuses them, while the mode still judges them. The "allows nothing"
-    /// sentinel still refuses everything (Max's live run, Nov 21 2026: "The setup h does not allow the tool
-    /// mcp__seq__workspace" on a plain hello).
+    /// sentinel still refuses everything (a plain hello was once refused with "The setup h does not allow the tool
+    /// mcp__seq__workspace").
     #[test]
     fn a_setup_list_never_refuses_the_pilots_own_harness_tools() {
         let (hub, _rx) = ApprovalHub::new(Mode::Skip);
@@ -9805,7 +9805,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert!(asks.try_recv().is_err(), "nothing else was asked");
     }
 
-    /// Max, Nov 30: "It should be easy to control planning." A planning run asks to go ahead with the approval card in
+    /// Planning is easy to control: a planning run asks to go ahead with the approval card in
     /// every mode: Claude Code's `ExitPlanMode` waits for the person in Auto and Skip too, and the person's no keeps
     /// it planning.
     #[tokio::test]
@@ -11065,7 +11065,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         asked[0]
     }
 
-    /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A run that is not a coding
+    /// Coding tasks route to coding threads wherever they start: a run that is not a coding
     /// thread is refused every call that changes files in every mode, Skip included, and told to delegate; it still
     /// reads, and the coding thread it starts is not held to it.
     #[tokio::test]
@@ -11243,8 +11243,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         }
     }
 
-    /// Walk r4, 33 (Max: "Full access for all these guys ... it keeps asking me again"): a Full access Pilot's
-    /// sub-thread runs on its own like its lead, in a chat whose mode still asks.
+    /// A Full access Pilot's sub-thread runs on its own like its lead, never asking again what the lead would not, in a chat whose mode still asks.
     #[tokio::test]
     async fn a_full_access_leads_sub_thread_asks_nobody() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
@@ -11271,7 +11270,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert!(asks_first(&hub, &mut asks, "Bash", &bash("touch notes.md")).await);
     }
 
-    /// The Home autonomy switch (Max: "spending and installs still ask"): with the "install" word on, a package install
+    /// The Home autonomy switch (spending and installs still ask): with the "install" word on, a package install
     /// asks under Skip whichever installer runs it, and a command that installs nothing still runs.
     #[tokio::test]
     async fn under_skip_a_package_install_asks_and_other_commands_run() {
@@ -11334,7 +11333,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
             (
                 "email",
                 "Bash",
-                bash("echo hi | mail -s report max@example.com"),
+                bash("echo hi | mail -s report ana@example.com"),
             ),
             (
                 "email",

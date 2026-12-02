@@ -1,4 +1,4 @@
-//! Walk r4 (owner, Nov 28, shot 04): a group's face is up to three member faces stacked as one, one behind at the top
+//! A group's face is up to three member faces stacked as one, one behind at the top
 //! and two in front overlapping below it, capped at three.
 
 use gpui::{div, px, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window};

@@ -1333,11 +1333,11 @@ mod tests {
     fn only_the_owner_reassigns_an_orphaned_bot() {
         let alex = Identity::from_seed(&[1; 32]);
         let ana = Identity::from_seed(&[2; 32]);
-        let max = Identity::from_seed(&[3; 32]);
+        let rae = Identity::from_seed(&[3; 32]);
         let c = Consent::acknowledge(&alex, 1);
         let mut log = TeamLog::create(&alex, &c, "acme", "Acme", "alex", "Alex", 1).unwrap();
         enroll_member(&mut log, &alex, &ana, "ana", "Ana", "code-1", 2);
-        enroll_member(&mut log, &alex, &max, "max", "Max", "code-2", 4);
+        enroll_member(&mut log, &alex, &rae, "rae", "Rae", "code-2", 4);
         let add = TeamLog::request(
             &ana,
             "acme",
@@ -1352,7 +1352,7 @@ mod tests {
             "acme",
             TeamOp::ReassignBot {
                 bot_id: "bot-a".into(),
-                to: "max".into(),
+                to: "rae".into(),
             },
             7,
         );
@@ -1363,11 +1363,11 @@ mod tests {
         let leave = TeamLog::request(&ana, "acme", TeamOp::Leave, 8);
         log.append(&alex, &leave, 8).unwrap();
         let steal = TeamLog::request(
-            &max,
+            &rae,
             "acme",
             TeamOp::ReassignBot {
                 bot_id: "bot-a".into(),
-                to: "max".into(),
+                to: "rae".into(),
             },
             9,
         );
@@ -1380,7 +1380,7 @@ mod tests {
             "acme",
             TeamOp::ReassignBot {
                 bot_id: "bot-a".into(),
-                to: "max".into(),
+                to: "rae".into(),
             },
             9,
         );
@@ -1389,7 +1389,7 @@ mod tests {
             log.team().bots,
             vec![TeamBot {
                 id: "bot-a".into(),
-                owner_id: "max".into(),
+                owner_id: "rae".into(),
                 assigned: true,
             }]
         );
@@ -1411,7 +1411,7 @@ mod tests {
             "acme",
             TeamOp::ReassignBot {
                 bot_id: "no-such".into(),
-                to: "max".into(),
+                to: "rae".into(),
             },
             10,
         );

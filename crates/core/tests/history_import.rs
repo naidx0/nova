@@ -488,7 +488,7 @@ fn each_secret_shape_is_redacted_in_imported_titles_and_turns() {
     }
 }
 
-// ---------- Round 3 (security review of PR 860) ----------
+// ---------- Round 3: credential-file hardening ----------
 
 #[cfg(unix)]
 const SENTINEL: &str = "CRED-SENTINEL-7781";
@@ -515,7 +515,7 @@ fn heard(source: Source, root: &Path) -> String {
     got.join("\n")
 }
 
-/// a1 (review 860): a hard link to Claude Code's credential file, named like a session, has a regular file's metadata;
+/// a1: a hard link to Claude Code's credential file, named like a session, has a regular file's metadata;
 /// the opened file's own link count refuses it, so its contents never reach a session.
 #[cfg(unix)]
 #[test]
@@ -538,7 +538,7 @@ fn a_hard_link_to_claudes_credential_file_named_as_a_session_is_never_read() {
     assert_eq!(read_session(Source::Claude, &named), Err("link"));
 }
 
-/// a2 (review 860): the same for Codex's `auth.json` named as a rollout.
+/// a2: the same for Codex's `auth.json` named as a rollout.
 #[cfg(unix)]
 #[test]
 fn a_hard_link_to_codexs_auth_file_named_as_a_rollout_is_never_read() {
@@ -551,7 +551,7 @@ fn a_hard_link_to_codexs_auth_file_named_as_a_rollout_is_never_read() {
     assert!(!got.contains(SENTINEL), "auth.json was read:\n{got}");
 }
 
-/// a5 (review 860): another process swaps the session for a link to the credential file while it is read. The open
+/// a5: another process swaps the session for a link to the credential file while it is read. The open
 /// itself refuses a link (O_NOFOLLOW) and the opened file's own metadata is checked, so there is no window between a
 /// check and the open: no timing can read the credential file. Bounded to 2 s (and the first hit): on broken code a
 /// shorter run can only find fewer hits, and on fixed code the result does not depend on timing, so it cannot flake.
@@ -647,7 +647,7 @@ fn project_folder(cwd: &str) -> String {
         .collect()
 }
 
-/// Finding 4 (review 860): Nova's own runs (its naming runs in `<temp>/sequence-title`, its `seq-*` run folders in the
+/// Nova's own runs (its naming runs in `<temp>/sequence-title`, its `seq-*` run folders in the
 /// system temp folder) bring nothing and are not counted; a person's own `~/tmp/seq-notes` session is theirs.
 #[test]
 fn novas_own_runs_are_neither_read_nor_counted_a_persons_tmp_folder_is() {
@@ -704,7 +704,7 @@ fn novas_own_runs_are_neither_read_nor_counted_a_persons_tmp_folder_is() {
     assert!(read_session(Source::Codex, &p).unwrap().is_some());
 }
 
-// Finding 3 (review 860): one test per secret shape. Values are built at run time so no literal looks like a credential.
+// One test per secret shape. Values are built at run time so no literal looks like a credential.
 
 fn token() -> String {
     "abcDEF123456".repeat(2)
@@ -781,9 +781,9 @@ fn a_hugging_face_token_is_redacted_from_its_real_length() {
     assert_eq!(redact_secrets(&short), short);
 }
 
-// ---------- Round 4 (security re-review of PR 860) ----------
+// ---------- Round 4: credential-file races ----------
 
-/// r13 (review 860): the session name is a hard link to the credential file when it is opened, and another process
+/// r13: the session name is a hard link to the credential file when it is opened, and another process
 /// renames a plain file over it before the check, so the opened file has one name again (its own). The check refuses a
 /// credential file by its id and re-reads the path and the fd, so no timing reads it: 0 hits. Bounded to 3 s and the
 /// first hit; on fixed code the result does not depend on timing, so the bound cannot make it flaky.
@@ -1165,7 +1165,7 @@ fn an_imported_thread_takes_no_new_message() {
     assert_eq!(stored(&s, mine).len(), 2);
 }
 
-// ---------- Review of PR 979 (ticket 836, slice 2b): what must hold before Import is wired ----------
+// ---------- Ticket 836, slice 2b: what must hold before Import is wired ----------
 
 const READ_ONLY: &str = "imported session: it is read-only";
 

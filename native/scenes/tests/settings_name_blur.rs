@@ -1,5 +1,5 @@
-//! The name field bottom-left closes when the person clicks away, keeping what they typed (Max, Nov 25 walk: "just
-//! standing there ... click Enter, finally it goes away"). Its own test binary: the kit's person is process-wide.
+//! The name field bottom-left closes when the person clicks away, keeping what they typed (it stood
+//! there until Enter). Its own test binary: the kit's person is process-wide.
 
 use gpui::{point, px, Modifiers, TestAppContext};
 use nova_scenes::Nova;
@@ -24,11 +24,11 @@ fn the_name_starts_as_text_and_clicking_away_saves_and_closes_the_field(cx: &mut
     cx.run_until_parked();
     let field = cx.debug_bounds("profile-name-field").expect("an inline field in place of the name");
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
-    cx.simulate_input("Max Rivera");
+    cx.simulate_input("Bo Chen");
     // Away from the field: well above it, in the sidebar's own rows.
     cx.simulate_click(point(field.center().x, field.top() - px(300.)), Modifiers::none());
     cx.run_until_parked();
     assert!(cx.debug_bounds("profile-name-field").is_none(), "a click away closes the field");
-    assert_eq!(SAVED.lock().unwrap().as_deref(), Some("Max Rivera"), "and keeps what was typed");
-    assert_eq!(nova_kit::platform::me().name.as_str(), "Max Rivera");
+    assert_eq!(SAVED.lock().unwrap().as_deref(), Some("Bo Chen"), "and keeps what was typed");
+    assert_eq!(nova_kit::platform::me().name.as_str(), "Bo Chen");
 }
