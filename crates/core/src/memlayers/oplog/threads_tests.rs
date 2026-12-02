@@ -12,13 +12,16 @@ fn pilot(id: &str, name: &str) -> crate::teammates::Teammate {
 fn sync(from: &Store, to: &Store) -> usize {
     let device = from.mem_device().unwrap();
     let after = to.mem_vector().unwrap().get(&device).copied().unwrap_or(0);
-    to.mem_apply(&from.mem_ops_since(&device, after).unwrap()).unwrap()
+    to.mem_apply(&from.mem_ops_since(&device, after).unwrap())
+        .unwrap()
 }
 
 /// The thread titled `title` on `s`.
 fn titled(s: &Store, title: &str) -> i64 {
     s.conn
-        .query_row("SELECT id FROM threads WHERE title=?1", [title], |r| r.get(0))
+        .query_row("SELECT id FROM threads WHERE title=?1", [title], |r| {
+            r.get(0)
+        })
         .unwrap_or_else(|_| panic!("no thread titled {title:?}"))
 }
 
@@ -30,7 +33,16 @@ fn state(s: &Store, id: i64) -> State {
         .query_row(
             "SELECT title, topic, color, pinned, archived, settled_at FROM threads WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .unwrap()
 }
@@ -61,7 +73,8 @@ fn dm_of(s: &Store, id: &str) -> Option<i64> {
 /// A DM opened here, as `seq_shell::dm::open` makes one: the thread, then both keys.
 fn open_dm(s: &Store, id: &str, name: &str) -> i64 {
     let t = s.create_thread(name, "codex", None).unwrap();
-    s.set_kv(&format!("teammate.{id}.dm"), &t.to_string()).unwrap();
+    s.set_kv(&format!("teammate.{id}.dm"), &t.to_string())
+        .unwrap();
     s.set_kv(&crate::teammates::dm_thread_key(t), id).unwrap();
     t
 }
@@ -85,20 +98,46 @@ fn a_threads_name_icon_colour_pin_and_settle_land_on_the_other_computer_and_back
     a.set_thread_pinned(t, true).unwrap();
     a.set_thread_settled(t, true, 1_800_000_000_000).unwrap();
     sync(&a, &b);
-    let want: State = ("Launch plan".into(), "plan".into(), Some("sky".into()), true, false, Some(1_800_000_000_000));
-    assert_eq!(state(&b, tb), want, "the PC's changes read the same on the Mac");
+    let want: State = (
+        "Launch plan".into(),
+        "plan".into(),
+        Some("sky".into()),
+        true,
+        false,
+        Some(1_800_000_000_000),
+    );
+    assert_eq!(
+        state(&b, tb),
+        want,
+        "the PC's changes read the same on the Mac"
+    );
     assert!(
-        b.mem_ops_since(&dev_b, 0).unwrap().iter().all(|o| o.kind != "thread"),
+        b.mem_ops_since(&dev_b, 0)
+            .unwrap()
+            .iter()
+            .all(|o| o.kind != "thread"),
         "taking the PC's changes logs nothing on the Mac: nothing echoes back"
     );
 
     // The Mac unsettles, renames and archives it: the PC follows.
     b.set_thread_settled(tb, false, 0).unwrap();
     b.rename_thread(tb, "Launch plan v2").unwrap();
-    b.set_archived(tb, true, crate::store::ArchiveSource::Menu).unwrap();
+    b.set_archived(tb, true, crate::store::ArchiveSource::Menu)
+        .unwrap();
     sync(&b, &a);
-    let want: State = ("Launch plan v2".into(), "plan".into(), Some("sky".into()), true, true, None);
-    assert_eq!(state(&a, t), want, "the Mac's changes read the same on the PC");
+    let want: State = (
+        "Launch plan v2".into(),
+        "plan".into(),
+        Some("sky".into()),
+        true,
+        true,
+        None,
+    );
+    assert_eq!(
+        state(&a, t),
+        want,
+        "the Mac's changes read the same on the PC"
+    );
     assert_eq!(state(&b, tb), want);
     assert_eq!(sync(&b, &a), 0, "the same changes again are nothing new");
     assert_eq!(sync(&a, &b), 0, "and the PC sends nothing back");
@@ -115,18 +154,31 @@ fn a_pilots_dm_on_one_computer_is_that_pilots_dm_on_the_other() {
         s.put_teammate(&pilot("shipper", "Donny")).unwrap();
     }
     let on_pc = open_dm(&pc, "shipper", "Donny");
-    pc.add_message(on_pc, "user", "text", "hi Donny, from the PC").unwrap();
+    pc.add_message(on_pc, "user", "text", "hi Donny, from the PC")
+        .unwrap();
     let on_mac = open_dm(&mac, "shipper", "Donny");
-    mac.add_message(on_mac, "user", "text", "hi Donny, from the Mac").unwrap();
+    mac.add_message(on_mac, "user", "text", "hi Donny, from the Mac")
+        .unwrap();
 
     sync(&pc, &mac);
     sync(&mac, &pc);
     let both = ["hi Donny, from the PC", "hi Donny, from the Mac"];
     for (s, dm, name) in [(&pc, on_pc, "PC"), (&mac, on_mac, "Mac")] {
         let got = bodies(s, dm);
-        assert!(both.iter().all(|w| got.contains(&w.to_string())), "the {name}'s Donny DM holds both: {got:?}");
-        assert_eq!(dm_of(s, "shipper"), Some(dm), "the {name}'s Donny opens the same DM");
-        assert_eq!(thread_count(s), 1, "no plain thread named Donny beside it on the {name}");
+        assert!(
+            both.iter().all(|w| got.contains(&w.to_string())),
+            "the {name}'s Donny DM holds both: {got:?}"
+        );
+        assert_eq!(
+            dm_of(s, "shipper"),
+            Some(dm),
+            "the {name}'s Donny opens the same DM"
+        );
+        assert_eq!(
+            thread_count(s),
+            1,
+            "no plain thread named Donny beside it on the {name}"
+        );
     }
 
     // A third computer with no DM yet: the DM it takes is Donny's there.
@@ -154,19 +206,29 @@ fn a_plain_copy_of_a_dm_folds_into_the_pilots_dm() {
         s.put_teammate(&pilot("shipper", "Donny")).unwrap();
     }
     let x = pc.create_thread("Donny", "codex", None).unwrap();
-    pc.add_message(x, "user", "text", "written before the DM was known").unwrap();
+    pc.add_message(x, "user", "text", "written before the DM was known")
+        .unwrap();
     let on_mac = open_dm(&mac, "shipper", "Donny");
-    mac.add_message(on_mac, "user", "text", "the Mac's own").unwrap();
+    mac.add_message(on_mac, "user", "text", "the Mac's own")
+        .unwrap();
     sync(&pc, &mac);
-    assert_eq!(thread_count(&mac), 2, "the PC's thread came as a plain copy");
+    assert_eq!(
+        thread_count(&mac),
+        2,
+        "the PC's thread came as a plain copy"
+    );
 
     pc.set_kv("teammate.shipper.dm", &x.to_string()).unwrap();
-    pc.set_kv(&crate::teammates::dm_thread_key(x), "shipper").unwrap();
+    pc.set_kv(&crate::teammates::dm_thread_key(x), "shipper")
+        .unwrap();
     pc.rename_thread(x, "Donny").unwrap();
     sync(&pc, &mac);
     assert_eq!(thread_count(&mac), 1, "the plain copy is gone");
     let got = bodies(&mac, on_mac);
-    assert!(got.contains(&"written before the DM was known".to_string()), "{got:?}");
+    assert!(
+        got.contains(&"written before the DM was known".to_string()),
+        "{got:?}"
+    );
     assert!(got.contains(&"the Mac's own".to_string()));
     // The fold is kept: a replay of the whole log does not bring the plain copy back.
     super::rebuild(&mac.conn).unwrap();
@@ -189,7 +251,10 @@ fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
         .unwrap();
     pc.add_message(side, "user", "text", "make a page").unwrap();
     sync(&pc, &mac);
-    let (ch_m, side_m) = (titled(&mac, "Pure 3SI"), titled(&mac, "Make a simple viewer"));
+    let (ch_m, side_m) = (
+        titled(&mac, "Pure 3SI"),
+        titled(&mac, "Make a simple viewer"),
+    );
     let kind: String = mac
         .conn
         .query_row("SELECT kind FROM threads WHERE id=?1", [ch_m], |r| r.get(0))
@@ -197,7 +262,9 @@ fn a_channel_and_its_side_thread_arrive_as_a_channel_and_a_side_thread() {
     assert_eq!(kind, "project", "a channel on the Mac too");
     let parent: Option<i64> = mac
         .conn
-        .query_row("SELECT parent_id FROM threads WHERE id=?1", [side_m], |r| r.get(0))
+        .query_row("SELECT parent_id FROM threads WHERE id=?1", [side_m], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(parent, Some(ch_m), "the side thread under its channel");
     assert_eq!(bodies(&mac, ch_m), ["hi"]);
@@ -219,7 +286,42 @@ fn a_thread_that_took_a_message_from_the_other_computer_is_newer_there() {
     sync(&pc, &mac);
     let at: i64 = mac
         .conn
-        .query_row("SELECT updated_at FROM threads WHERE id=?1", [tm], |r| r.get(0))
+        .query_row("SELECT updated_at FROM threads WHERE id=?1", [tm], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert!(at > 1, "updated when the message came: {at}");
+}
+
+/// A rename or a settle made here wakes the device sync (`on_mem_ops`), which logs it on its next pass and offers it:
+/// without the nudge it would wait for the next note or network event.
+#[test]
+fn a_thread_changed_here_wakes_the_device_sync_and_is_offered_on_its_next_pass() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let mut s = Store::memory_db().unwrap();
+    let t = s.create_thread("New chat", "claude", None).unwrap();
+    let device = s.mem_device().unwrap();
+    let before = s.mem_vector().unwrap().get(&device).copied().unwrap_or(0);
+    let heard = std::sync::Arc::new(AtomicUsize::new(0));
+    let h = heard.clone();
+    s.on_mem_ops(move || {
+        h.fetch_add(1, SeqCst);
+    })
+    .unwrap();
+    s.set_thread_settled(t, true, 1_800_000_000_000).unwrap();
+    assert_eq!(heard.load(SeqCst), 1, "the settle woke the sync");
+    let after = s.mem_vector().unwrap()[&device];
+    assert_eq!(after, before + 1, "its next pass logged one thread op");
+    let op = s.mem_ops_since(&device, before).unwrap();
+    assert_eq!(
+        op.iter().map(|o| o.kind.as_str()).collect::<Vec<_>>(),
+        ["thread"]
+    );
+    assert!(op[0].body.contains("1800000000000"));
+    s.create_workspace("Garden", "ann").unwrap();
+    assert_eq!(
+        s.mem_vector().unwrap()[&device],
+        after,
+        "nothing else changed: nothing more"
+    );
 }
