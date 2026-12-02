@@ -1,6 +1,6 @@
 //! A test that boots the real back end must tell GPUI's test scheduler: seq-shell's tokio workers wake the test's tasks,
 //! and without `allow_parking` a loaded machine sees that as non-determinism (test_scheduler.rs: "Detected activity on
-//! thread tokio-rt-worker"). rev1109, rev1122, rev1266_review and route_history each failed a gate that way (Nov 24).
+//! thread tokio-rt-worker"). model_menu_twin_ids, model_menu_opens_on_ids, back_forward and route_history each failed a gate that way (Nov 24).
 
 /// Each function (a test or the helper it boots through) that installs a `testing::boot*` store, and does not call
 /// `allow_parking` in the same body.

@@ -1,5 +1,5 @@
 // The person's seat after upgrading from origin/main (the interim build). Included at the end of
-// native/scenes/tests/settings_real.rs (`#[path = ..] mod rev1259;`). Temp app data only (`boot_temp`).
+// native/scenes/tests/settings_real.rs (`#[path = ..] mod upgrade;`). Temp app data only (`boot_temp`).
 use super::*;
 
 /// Rule 7: Tools says "Your tools are read only now". A connector the interim build saved carries an explicit

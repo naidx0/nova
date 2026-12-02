@@ -1,7 +1,7 @@
 // poke: press, scroll, hover and type into ONE app's own window by posting events to its pid. The real pointer never moves
 // and no other app is touched, so a walk can click its own test instance while the owner works.
 //
-//   clang -fobjc-arc -O2 -framework AppKit tools/walk/poke.m -o <dir>/poke   (tools/walk/poke.test.mjs builds and checks it)
+//   clang -fobjc-arc -O2 -framework AppKit tools/poke/poke.m -o <dir>/poke   (tools/poke/poke.test.mjs builds and checks it)
 //   poke <pid> info                          window number, frame (points, top-left origin), onscreen
 //   poke <pid> click x y [count]             left press and release; count 2 is a double click
 //   poke <pid> rclick x y                    right press and release
