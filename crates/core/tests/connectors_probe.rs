@@ -214,6 +214,34 @@ async fn a_missing_command_says_so() {
     assert!(err.contains("did not start"), "{err}");
 }
 
+/// Windows starts only `name.exe` by a bare name, and npm installs its commands as `name.cmd` (`npx` is `npx.cmd`).
+/// A server whose command is such a shim on the server's own PATH starts by its bare name and lists its tools.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_cmd_shim_on_the_path_starts_by_its_bare_name() {
+    let dir = std::env::temp_dir().join(format!("seq-probe-shim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let shim = dir.join("fake-mcp-shim.cmd");
+    std::fs::write(&shim, format!("@\"{}\" \"{}\" %*\r\n", node(), server())).unwrap();
+    let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let env = [("PATH".to_string(), path.to_string_lossy().into_owned())];
+    let args = ["--tools".to_string(), "2".to_string()];
+    let count = |program: String| {
+        let (args, env) = (args.clone(), env.clone());
+        async move { list_tools(&program, &args, &env, Duration::from_secs(20)).await }
+    };
+    // Positive control: the shim itself works when it is named in full.
+    let full = count(shim.to_string_lossy().into_owned()).await.unwrap();
+    assert_eq!(full.tools.len(), 2, "{:?}", full.tools);
+    let bare = count("fake-mcp-shim".into()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let bare = bare.expect("the shim starts by its bare name");
+    assert_eq!(bare.tools.len(), 2, "{:?}", bare.tools);
+}
+
 /// System design slice 9 over a stdio server: its 200 tools reach the agent as two, a search is answered by the
 /// wrapper, and a call by name is asked about and sent as the real call, a no included. A list that comes in pages is
 /// shown as the server sends it.
