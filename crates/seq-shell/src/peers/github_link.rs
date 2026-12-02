@@ -70,6 +70,10 @@ pub struct Entry {
     #[serde(default)]
     pub linked: usize,
     pub at: i64,
+    /// The relay this computer listens on (`https://...`, never a direct address): a linked computer that lost its
+    /// address dials it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 /// A device code `from` left for `to`.
@@ -416,6 +420,7 @@ impl Linker {
                     name,
                     linked,
                     at: now,
+                    relay: None,
                 });
                 changed = true;
             }
@@ -1206,5 +1211,53 @@ mod tests {
         w.round(&gh, &[]);
         w.round(&gh, &[]);
         assert!(w.m[0].github_findable().on, "on again everywhere");
+    }
+
+    /// Max's PC and Mac, linked by his account, never connected again: the link was made before linked computers
+    /// kept each other's address, both restarted, and with no address neither could dial the other ("Not
+    /// connected" for good, so nothing synced). Each computer's line on the account's list says which relay it
+    /// listens on (never a direct address), and a linked computer that has none or an old one takes it from there,
+    /// and keeps it.
+    #[test]
+    fn a_linked_computer_that_lost_the_others_address_finds_it_on_the_account_list() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_pc", "octo"), ("tok_mac", "octo")]);
+        let mut w = World::new(&net, &[("PC", Some("tok_pc")), ("Mac", Some("tok_mac"))]);
+        for _ in 0..2000 {
+            if w.linked(0, 1) && w.linked(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(0, 1) && w.linked(1, 0));
+        let mac = w.m[1].key();
+        // The PC restarted knowing no address of the Mac's.
+        w.m[0].dev.addrs.clear();
+        w.m[0].save_devices().unwrap();
+        // The Mac's line says where it listens, as the Mac writes it.
+        let relay = "https://use1-1.relay.n0.iroh.link./";
+        let mut r = fetch(&gh, "tok_mac").unwrap();
+        let line = (r.board.devices.iter_mut()).find(|e| e.key == mac.to_hex()).unwrap();
+        line.relay = Some(relay.into());
+        store(&gh, "tok_mac", &mut r).unwrap();
+        w.round(&gh, &[1]);
+        let known = w.m[0].dev.addrs.get(&mac).cloned();
+        assert_eq!(known.and_then(|a| a.relay).as_deref(), Some(relay), "the PC can dial the Mac again");
+        let kept: Vec<(KeyId, seq_peer::transport::PeerAddr)> =
+            w.m[0].db.get("device_addrs").unwrap().unwrap_or_default();
+        assert!(
+            kept.iter().any(|(k, a)| *k == mac && a.relay.as_deref() == Some(relay)),
+            "kept for the next start: {kept:?}"
+        );
+        // Only a relay ever goes on the list: no direct address, and nothing that is not https.
+        let raw = &gh.gists_of("octo")[0].1;
+        assert!(!raw.contains("127.0.0.1"), "{raw}");
+        let mut r = fetch(&gh, "tok_mac").unwrap();
+        let line = (r.board.devices.iter_mut()).find(|e| e.key == mac.to_hex()).unwrap();
+        line.relay = Some("http://evil.example/".into());
+        store(&gh, "tok_mac", &mut r).unwrap();
+        let read = fetch(&gh, "tok_pc").unwrap().board;
+        let line = (read.devices.iter()).find(|e| e.key == mac.to_hex()).unwrap();
+        assert_eq!(line.relay, None, "a relay that is not https is dropped as it is read");
     }
 }
