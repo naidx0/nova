@@ -221,7 +221,6 @@ pub struct Live {
     /// Account ids whose usage window crossed 100 % (`usage://threshold`); running turns that have
     /// failover enabled listen here.
     limits: broadcast::Sender<String>,
-    next: AtomicU64,
     /// How many side threads of one lead run at once (`sequence_core::team::TEAM_LIMIT`); the rest wait as queued.
     slots: sequence_core::team::TeamSlots,
     /// The `browser` harness tool: Edge or Chrome over DevTools, behind the approval policy (`crate::browser`).
@@ -955,7 +954,6 @@ impl Live {
             children: Default::default(),
             turn_spawns: Default::default(),
             limits: broadcast::channel(16).0,
-            next: AtomicU64::new(1),
             slots: Default::default(),
             computer: Default::default(),
             remote: Mutex::default(),
@@ -1129,8 +1127,16 @@ impl Live {
             model: label.map(String::from),
             ..TaskResult::new(task_id, TaskStatus::Running, "")
         });
-        self.tasks.lock().unwrap().insert(task_id.into(), rx);
-        self.task_order.lock().unwrap().push_back(task_id.into());
+        // A thread's next turn (`thread_message`) keeps its id: its receiver replaces the last turn's.
+        if self
+            .tasks
+            .lock()
+            .unwrap()
+            .insert(task_id.into(), rx)
+            .is_none()
+        {
+            self.task_order.lock().unwrap().push_back(task_id.into());
+        }
         self.evict_settled_tasks();
         tx
     }
@@ -1696,7 +1702,7 @@ impl Live {
             set_run_scratch_for(&live.hub, &run_id, &agent, &root);
             live.hub.set_run_root(&run_id, root);
         }
-        let task_id = format!("task-{}", live.next.fetch_add(1, Ordering::Relaxed));
+        let task_id = sequence_core::team::task_id(tid);
         let mate = teammate.as_ref().map(crate::teammates::view);
         let mut spawned = json!({ "parent": parent, "thread_id": tid, "agent": agent, "title": title, "prompt": prompt, "task_id": task_id, "model": run.model, "effort": run.effort, "model_label": run.label, "queued": permit.is_none(), "teammate": mate });
         // A writer in a git project gets its own worktree on this branch as it starts (polish 3.1).
@@ -6221,6 +6227,75 @@ impl AppHarness {
         mapped_run_thread(&self.0.runs, &caller.run_id)
     }
 
+    /// `await` for a task this process did not start: the app closed and started again since (Dec 2: a Pilot told
+    /// "unknown task" started the same work over). The thread its id names answers from the store, when it is one of
+    /// the caller's side threads: the report its lead got when it ended, or why it ended without one.
+    fn stored_task(&self, caller: &Caller, task_id: &str) -> Result<TaskResult, HarnessError> {
+        let unknown = || HarnessError::UnknownTask(task_id.into());
+        let child = sequence_core::team::task_thread(task_id).ok_or_else(unknown)?;
+        let lead = self.lead_of(&self.at(caller))?;
+        let s = self.0.store.lock().unwrap();
+        let t = sequence_core::team::owned(&s, lead, child).map_err(|_| unknown())?;
+        // As a turn of this process reports it: a stop is done, a failure failed, anything else still working.
+        let status = match sequence_core::sessions::state(&s, child).as_deref() {
+            Some("done" | "stopped") => TaskStatus::Done,
+            Some("failed") => TaskStatus::Failed,
+            _ => TaskStatus::Running,
+        };
+        let mut result = TaskResult {
+            thread_id: Some(child),
+            agent: Some(t.agent),
+            model: sequence_core::team::model_of(&s, child),
+            ..TaskResult::new(task_id, status, "")
+        };
+        if status == TaskStatus::Running {
+            return Ok(result);
+        }
+        match sequence_core::runs::stored_report(&s, lead, child) {
+            Some(r) => {
+                result.result = r.text;
+                result.agent = Some(r.agent);
+                result.model = r.model.or(result.model);
+                result.artifacts = r
+                    .artifacts
+                    .into_iter()
+                    .map(|a| a.title)
+                    .chain(
+                        r.pages
+                            .iter()
+                            .filter_map(|p| p["title"].as_str().map(String::from)),
+                    )
+                    .collect();
+                result.level = r.receipt.as_ref().map(|r| r.level_words());
+                result.meta = r.receipt.as_ref().and_then(|r| r.meta());
+            }
+            // Its turn ended with no report: the app closed under it, or a linked computer's result never came.
+            None => {
+                let why = sequence_core::runs::last_error(&s, child);
+                let said = s
+                    .last_answer(child)
+                    .ok()
+                    .flatten()
+                    .map(|w| format!("It last said: {w}"));
+                // A thread of this computer goes on where it stopped; a linked computer's cannot be messaged.
+                let local = s
+                    .remote_task(&format!("remote-{child}"))
+                    .ok()
+                    .flatten()
+                    .is_none();
+                let next = (status == TaskStatus::Failed && local).then(|| {
+                    format!("Send it thread_message (thread {child}) to go on rather than starting the work again.")
+                });
+                result.result = [why, said, next]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+            }
+        }
+        Ok(result)
+    }
+
     /// A run someone else's prompt started (a friend's or guest's in a shared channel, a paired computer's: the seat
     /// its turn was given, [`ApprovalHub::is_peer`]) waits for the owner's yes before it writes to the channel's coding
     /// threads; `ask` names the action and the thread (`approval::THREAD_TOOL`). The owner's own run goes on at once.
@@ -7415,7 +7490,7 @@ impl Harness for AppHarness {
         live.hub.inherit_run(&caller.run_id, &run_id);
         // `inherit_run` copied the lead's limits over the thread's own; its teammate's setup holds again.
         apply_thread_setup(&live.hub, &live.store.lock().unwrap(), &run_id, thread_id);
-        let task_id = format!("task-{}", live.next.fetch_add(1, Ordering::Relaxed));
+        let task_id = sequence_core::team::task_id(thread_id);
         let _ = live.events.send("thread://resumed", json!({ "parent": parent, "thread_id": thread_id, "task_id": task_id, "prompt": prompt, "queued": permit.is_none() }));
         let tx = live.register_task(&task_id, thread_id, &t.agent, run.label.as_deref());
         // A new turn asked for: it lifts the thread's own earlier stop, and a Stop from now on holds while it queues.
@@ -7452,18 +7527,24 @@ impl Harness for AppHarness {
 
     async fn await_task(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         task_id: &str,
         timeout_ms: u64,
     ) -> Result<TaskResult, HarnessError> {
-        let rx = self
-            .0
-            .tasks
-            .lock()
-            .unwrap()
-            .get(task_id)
-            .cloned()
-            .ok_or_else(|| HarnessError::UnknownTask(task_id.into()))?;
+        let rx = {
+            let tasks = self.0.tasks.lock().unwrap();
+            // A linked computer's child is opened as `remote-<thread>`; its thread's id names it as well.
+            tasks.get(task_id).cloned().or_else(|| {
+                let thread = sequence_core::team::task_thread(task_id)?;
+                tasks
+                    .values()
+                    .find(|rx| rx.borrow().thread_id == Some(thread))
+                    .cloned()
+            })
+        };
+        let Some(rx) = rx else {
+            return self.stored_task(caller, task_id);
+        };
         let thread = rx.borrow().thread_id;
         let live = self.0.clone();
         // Time the side thread waits on the person (its question shows in the lead's chat) or queued for a slot does
@@ -8830,17 +8911,36 @@ mod tests {
             .unwrap();
         let before = h.await_task(&caller, &finished, 30_000).await.unwrap();
         assert_eq!(before.status, TaskStatus::Done, "{before:?}");
-        // A child on a linked computer, still working when the app closed.
-        let (_, remote) = live
-            .store
-            .lock()
-            .unwrap()
-            .create_remote_task("on the laptop", "claude", lead, None, "make it there", "mate")
-            .unwrap();
+        // Two children still working when the app closed: one here, one on a linked computer.
+        let (cut, remote) = {
+            let s = live.store.lock().unwrap();
+            let cut = s
+                .create_thread_as("cut short", "claude", Some(lead), "chat", None)
+                .unwrap();
+            let said = json!({"type": "text", "delta": "Half the page is written."}).to_string();
+            s.add_message(cut, "agent", "text", &said).unwrap();
+            s.set_status(cut, "running").unwrap();
+            let (_, remote) = s
+                .create_remote_task(
+                    "on the laptop",
+                    "claude",
+                    lead,
+                    None,
+                    "make it there",
+                    "mate",
+                )
+                .unwrap();
+            (cut, remote)
+        };
         drop(h);
 
         // The app starts again on the same store; the person's Retry is a new run of the lead.
-        let again = live_app_on(&dir, live.store.clone(), vec![("claude", fake_bin("fake-claude"))]).live;
+        let again = live_app_on(
+            &dir,
+            live.store.clone(),
+            vec![("claude", fake_bin("fake-claude"))],
+        )
+        .live;
         let caller = lead_run(&again, "lead-run-2", lead);
         let h = AppHarness(again.clone());
         let after = h.await_task(&caller, &finished, 1_000).await;
@@ -8854,9 +8954,23 @@ mod tests {
         let unconfirmed = unconfirmed.unwrap_or_else(|e| panic!("{remote} after the restart: {e}"));
         assert_eq!(unconfirmed.status, TaskStatus::Failed, "{unconfirmed:?}");
         assert!(
-            unconfirmed.result.contains("result was confirmed"),
-            "it says why: {unconfirmed:?}"
+            unconfirmed.result.contains("result was confirmed")
+                && !unconfirmed.result.contains("thread_message"),
+            "it says why, and a linked computer's thread is not messaged: {unconfirmed:?}"
         );
+        let cut_id = sequence_core::team::task_id(cut);
+        let stopped = h.await_task(&caller, &cut_id, 1_000).await.unwrap();
+        assert_eq!(stopped.status, TaskStatus::Failed, "{stopped:?}");
+        for said in [
+            "This run ended when the app closed.",
+            "Half the page is written.",
+            "thread_message",
+        ] {
+            assert!(
+                stopped.result.contains(said),
+                "why, its last words and how to go on: {stopped:?}"
+            );
+        }
         let stranger = lead_run(&again, "other-run", other);
         assert!(
             h.await_task(&stranger, &finished, 1_000).await.is_err(),
@@ -8866,7 +8980,10 @@ mod tests {
             .delegate(&caller, &DelegateArgs::new("claude", "another page"))
             .await
             .unwrap();
-        assert_ne!(fresh, finished, "a new process never hands out an id it handed out before");
+        assert_ne!(
+            fresh, finished,
+            "a new process never hands out an id it handed out before"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

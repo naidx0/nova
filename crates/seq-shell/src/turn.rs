@@ -1138,6 +1138,10 @@ pub async fn start_turn_inner(
         )
         .prompt
     } else {
+        // A thread that started side threads is told the ones it has not put away: a Retry after the app closed under
+        // its turn is a fresh session that never saw those `delegate` calls, and started the same work again (Dec 2).
+        let open = sequence_core::team::open_note(&app.store.lock().unwrap(), thread_id);
+        let request = format!("{}{request}", open.unwrap_or_default());
         sequence_core::context::pack_turn(&history, &fresh_memory, &request)
     };
     let settlement_project = if peer { None } else { work.clone() };
@@ -1935,6 +1939,74 @@ mod peer_run_tests {
         ] {
             let (done, started) = run(thread);
             started.await.unwrap();
+            until("the turn ends", || done.lock().unwrap().is_some()).await;
+            let said = done.lock().unwrap().clone().unwrap();
+            assert!(said.starts_with(starts), "{said:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nova closed under a Pilot's turn after it had delegated (Dec 2). The person's Retry is a fresh session that never
+    /// saw that `delegate`, and it started the same work again in a new thread. A fresh session of a thread with side
+    /// threads it has not put away is told them first; a thread with none gets its request alone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fresh_turn_is_told_the_side_threads_it_already_started() {
+        let (hub, _asks) = ApprovalHub::new(Mode::Skip);
+        let dir = std::env::temp_dir().join(format!("seq-open-sides-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("project")).unwrap();
+        let folder = dir.join("project").to_string_lossy().into_owned();
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let app = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        let (lead, plain) = {
+            let s = store.lock().unwrap();
+            let lead = s
+                .create_thread_as("Donny", "fakelead", None, "chat", Some(&folder))
+                .unwrap();
+            let child = s
+                .create_thread_as("viewer page", "claude", Some(lead), "chat", Some(&folder))
+                .unwrap();
+            s.set_status(child, "failed").unwrap();
+            let plain = s
+                .create_thread_as("Other", "fakelead", None, "chat", Some(&folder))
+                .unwrap();
+            (lead, plain)
+        };
+        for (thread, starts) in [
+            (lead, "Prompt was: Sub-threads you started earlier"),
+            (plain, "Prompt was: ship it"),
+        ] {
+            let done: Arc<Mutex<Option<String>>> = Arc::default();
+            let d = done.clone();
+            let emit: crate::turn::Emit = Arc::new(move |e| {
+                if let AgentEvent::Done { summary } = e {
+                    *d.lock().unwrap() = Some(summary);
+                }
+                true
+            });
+            let turn = Turn {
+                thread_id: thread,
+                prompt: "ship it".into(),
+                agent: "fakelead".into(),
+                mode: Mode::Skip,
+                model: None,
+                effort: None,
+                project: Some(folder.clone()),
+                unattended: false,
+                role: None,
+                peer: false,
+                device: false,
+                teammate: None,
+                class: seq_usage::RunClass::ChatTurn,
+            };
+            start_turn(&app, turn, emit, None).await.unwrap();
             until("the turn ends", || done.lock().unwrap().is_some()).await;
             let said = done.lock().unwrap().clone().unwrap();
             assert!(said.starts_with(starts), "{said:?}");
