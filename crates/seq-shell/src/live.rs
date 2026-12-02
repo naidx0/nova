@@ -8794,6 +8794,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Nova closed while a Pilot waited on its sub-thread (Dec 2). Back up, its `await` said "unknown task": the id
+    /// lived only in the closed process, so the Pilot started the same work again in a new thread. After a restart an id
+    /// still answers from the store: a child that finished gives its own result, a linked computer's says its result
+    /// was never confirmed. The new process's ids never repeat an old one, and another lead's thread does not answer.
+    #[tokio::test]
+    async fn a_task_id_answers_after_the_app_restarts() {
+        let dir = scratch("await-restart");
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = app.live.clone();
+        let (lead, other) = {
+            let s = live.store.lock().unwrap();
+            let lead = s.create_thread("lead", "claude", None).unwrap();
+            (lead, s.create_thread("other", "claude", None).unwrap())
+        };
+        let lead_run = |live: &Arc<Live>, run: &str, thread: i64| {
+            live.runs.lock().unwrap().insert(run.into(), thread);
+            live.hub.set_run_mode(run, Mode::Auto);
+            Caller {
+                run_id: run.into(),
+                depth: 0,
+            }
+        };
+        let caller = lead_run(&live, "lead-run", lead);
+        let h = AppHarness(live.clone());
+        let finished = h
+            .delegate(
+                &caller,
+                &DelegateArgs {
+                    title: Some("viewer page".into()),
+                    ..DelegateArgs::new("claude", "make the viewer page")
+                },
+            )
+            .await
+            .unwrap();
+        let before = h.await_task(&caller, &finished, 30_000).await.unwrap();
+        assert_eq!(before.status, TaskStatus::Done, "{before:?}");
+        // A child on a linked computer, still working when the app closed.
+        let (_, remote) = live
+            .store
+            .lock()
+            .unwrap()
+            .create_remote_task("on the laptop", "claude", lead, None, "make it there", "mate")
+            .unwrap();
+        drop(h);
+
+        // The app starts again on the same store; the person's Retry is a new run of the lead.
+        let again = live_app_on(&dir, live.store.clone(), vec![("claude", fake_bin("fake-claude"))]).live;
+        let caller = lead_run(&again, "lead-run-2", lead);
+        let h = AppHarness(again.clone());
+        let after = h.await_task(&caller, &finished, 1_000).await;
+        let after = after.unwrap_or_else(|e| panic!("{finished} after the restart: {e}"));
+        assert_eq!(
+            (after.status, &after.result, after.thread_id),
+            (TaskStatus::Done, &before.result, before.thread_id),
+            "the finished child's own result: {after:?}"
+        );
+        let unconfirmed = h.await_task(&caller, &remote, 1_000).await;
+        let unconfirmed = unconfirmed.unwrap_or_else(|e| panic!("{remote} after the restart: {e}"));
+        assert_eq!(unconfirmed.status, TaskStatus::Failed, "{unconfirmed:?}");
+        assert!(
+            unconfirmed.result.contains("result was confirmed"),
+            "it says why: {unconfirmed:?}"
+        );
+        let stranger = lead_run(&again, "other-run", other);
+        assert!(
+            h.await_task(&stranger, &finished, 1_000).await.is_err(),
+            "another lead's thread does not answer"
+        );
+        let fresh = h
+            .delegate(&caller, &DelegateArgs::new("claude", "another page"))
+            .await
+            .unwrap();
+        assert_ne!(fresh, finished, "a new process never hands out an id it handed out before");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A Pilot on Codex started a coding thread naming no agent, and the thread ran Claude Code.
     /// Named no agent, the thread runs on the caller's own agent, model and effort, as its turn was opened.
     #[tokio::test]
@@ -13102,6 +13178,15 @@ first ask"
     }
 
     fn live_app(dir: &std::path::Path, clis: Vec<(&str, PathBuf)>) -> TestApp {
+        live_app_on(dir, Arc::new(Mutex::new(Store::memory_db().unwrap())), clis)
+    }
+
+    /// [`live_app`] on `store`: a second one on the first's store is the app started again after it closed.
+    fn live_app_on(
+        dir: &std::path::Path,
+        store: Arc<Mutex<Store>>,
+        clis: Vec<(&str, PathBuf)>,
+    ) -> TestApp {
         let heard = Arc::new(Heard::default());
         let (hub, asks) = ApprovalHub::new(Mode::Auto);
         let found: Vec<DetectedCli> = clis
@@ -13113,7 +13198,7 @@ first ask"
             })
             .collect();
         let live = Live::new_in(
-            Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            store,
             hub,
             Arc::new(sequence_core::runs::RunRegistry::default()),
             dir.join("approvals.sock"),
