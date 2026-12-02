@@ -1358,10 +1358,7 @@ impl ThreadView {
             return;
         }
         let at = self.run_now(cx);
-        let thinking = match self.model.items.last() {
-            Some(Item::Thinking { .. }) => self.model.items.pop(),
-            _ => None,
-        };
+        let (thinking, moved) = self.take_live_row();
         let before = self.model.items.len();
         for msg in &batch {
             if let Msg::Ev(v) = msg {
@@ -1390,7 +1387,17 @@ impl ThreadView {
         }
         self.live = Some(b);
         if let Some(last) = last_msg {
-            self.finish_turn_step(thinking, speaker, &last, before, cx);
+            self.finish_turn_step(thinking, speaker, &last, before, moved, cx);
+        }
+    }
+
+    /// The turn's live row, taken to be put back under the turn's newest rows, and where it stood. A row drawn under it
+    /// while the run went on (Nova's own thread tools write theirs as they happen) left it above them: taken only when
+    /// it was last, it was never put back, and the run's line went quiet for the rest of the run.
+    fn take_live_row(&mut self) -> (Option<Item>, usize) {
+        match self.thinking_ix() {
+            Some(ix) => (Some(self.model.items.remove(ix)), ix),
+            None => (None, self.model.items.len()),
         }
     }
 
@@ -1404,10 +1411,7 @@ impl ThreadView {
             self.note_context(v);
         }
         let at = self.run_now(cx);
-        let thinking = match self.model.items.last() {
-            Some(Item::Thinking { .. }) => self.model.items.pop(),
-            _ => None,
-        };
+        let (thinking, moved) = self.take_live_row();
         let before = self.model.items.len();
         let Some(mut b) = self.live.take() else { return };
         b.thinks = self.coding && !self.model.kind.direct();
@@ -1421,10 +1425,10 @@ impl ThreadView {
             }
         }
         self.live = Some(b);
-        self.finish_turn_step(thinking, speaker, &msg, before, cx);
+        self.finish_turn_step(thinking, speaker, &msg, before, moved, cx);
     }
 
-    fn finish_turn_step(&mut self, thinking: Option<Item>, speaker: Option<nova_kit::icons::Mark>, msg: &Msg, before: usize, cx: &mut Context<Self>) {
+    fn finish_turn_step(&mut self, thinking: Option<Item>, speaker: Option<nova_kit::icons::Mark>, msg: &Msg, before: usize, moved: usize, cx: &mut Context<Self>) {
         // A room hears only each Pilot's report: one quiet line at its foot says who is working. Under a report it folds
         // away (`items::trails_reply`), and it comes back for the next Pilot that works.
         let room = self.room();
@@ -1467,7 +1471,7 @@ impl ThreadView {
         self.message_arrivals(before, cx.reduce_motion());
         // A split reply's head took work or a product: it is measured again with the newest rows.
         let touched = self.live.as_mut().and_then(|b| b.touched.take()).unwrap_or(usize::MAX);
-        let from = before.saturating_sub(1).min(touched);
+        let from = before.saturating_sub(1).min(touched).min(moved);
         let old = (before + 1).min(self.list.item_count()) - from.min(self.list.item_count());
         // Motion spec 4.6: the tail is followed only while the reader is on it; a turn's new content
         // below a reader up the thread raises the "New messages" pill instead of a yank to the end.
