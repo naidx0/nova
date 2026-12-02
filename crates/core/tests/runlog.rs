@@ -639,6 +639,7 @@ mod continue_benchmark {
             kind: "text".into(),
             body,
             created_at: 0,
+            run_id: None,
         }
     }
 
