@@ -17,8 +17,8 @@ pub const TEAM_LIMIT: usize = 3;
 /// oldest-first and `note` says how many.
 pub const READ_PAGE_BYTES: usize = 64 * 1024;
 
-/// How many sub-threads one turn of a lead may start in all, and for how long after its first (walk r4, 32: "make sure
-/// it doesn't infinitely open sub-threads ... reopen ... or a time cap"). Past either, `delegate` is refused and says how
+/// How many sub-threads one turn of a lead may start in all, and for how long after its first, so a lead never
+/// opens sub-threads without end. Past either, `delegate` is refused and says how
 /// to reopen one it already has (`thread_message`), or to report and let the person ask again.
 pub const TURN_SPAWN_CAP: usize = 8;
 pub const TURN_SPAWN_WINDOW_MS: i64 = 30 * 60 * 1000;
@@ -389,7 +389,7 @@ const LEAD_CONTEXT_LINE: usize = 600;
 
 /// A side thread's first prompt: the chat that started it (its title and its last few said lines, streamed parts
 /// joined, oldest first, at most [`LEAD_CONTEXT_BYTES`]) and then `task`, so a run asked "ask Claude about this" knows
-/// what "this" is (walk r4, 49). `task` alone when that chat said nothing.
+/// what "this" is. `task` alone when that chat said nothing.
 pub fn with_lead_context(store: &Store, lead: i64, task: &str) -> String {
     let Ok(rows) = store.messages_before(lead, i64::MAX, 2_000) else {
         return task.to_string();
@@ -691,7 +691,7 @@ pub fn handoff_folder(
 mod tests {
     use super::*;
 
-    /// The walk r6 CT run (Max, Nov 30 21:58, the coding thread's card): a coding thread whose run left more than a
+    /// A coding thread whose run left more than a
     /// page of rows (its edit's steps, its answer, the check after the edit) still names the model it started on.
     #[test]
     fn a_long_thread_keeps_the_model_it_started_on() {
@@ -728,8 +728,7 @@ mod tests {
         std::fs::canonicalize(&d).unwrap()
     }
 
-    /// Max, Nov 30: "You hand off coding tasks no matter if it was made in a channel, be it in a pilot session, made on
-    /// a group chat." The folder a handoff works in: the one named (a project by name or path, or a folder that
+    /// Coding tasks hand off from a channel, a Pilot session or a group chat alike. The folder a handoff works in: the one named (a project by name or path, or a folder that
     /// exists), else the lead thread's, else the newest coding thread's.
     #[test]
     fn a_handoff_works_in_the_named_folder_else_the_threads_else_the_newest_coding_threads() {
@@ -858,7 +857,7 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// Walk r4 (lane RB): a finished sub-thread was archived with no one asking. Each archive now says who did it: the
+    /// A finished sub-thread could be archived with no one asking. Each archive now says who did it: the
     /// idle sweep, a lead's tool or the person's menu. A restore records nothing.
     #[test]
     fn every_archive_says_who_did_it() {
@@ -977,7 +976,7 @@ mod tests {
         assert!(read(&s, lead, 9999, 10).unwrap_err().contains("no thread"));
     }
 
-    /// Walk r4, 49 (Max: "Ask Claude ... with its context in this chat"): a run started from a chat gets that chat's title
+    /// "Ask Claude" in a chat carries that chat's context: a run started from a chat gets that chat's title
     /// and its last few messages before its task, oldest first and bounded; a chat that said nothing adds nothing.
     #[test]
     fn a_delegated_run_reads_the_end_of_the_chat_that_asked() {
@@ -1107,7 +1106,7 @@ mod tests {
         assert_eq!(title_of(&"x".repeat(80)).chars().count(), 48);
     }
 
-    /// Walk r2, finding 8: a long task's title stopped in the middle of a word ("...and say which pla").
+    /// A long task's title must not stop in the middle of a word ("...and say which pla").
     #[test]
     fn a_long_title_ends_on_a_word_with_an_ellipsis() {
         let t = title_of(

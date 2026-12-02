@@ -109,7 +109,7 @@ impl Web {
     }
 
     /// Hides it while an overlay is drawn over its place, whatever its surface says: a native child sits above GPUI,
-    /// so it painted over the Settings sheet opened beside it (walk r2 finding 5).
+    /// so it painted over the Settings sheet opened beside it.
     pub fn cover(&mut self, on: bool) {
         self.covered = on;
         self.apply();
@@ -120,7 +120,7 @@ impl Web {
         if on != self.visible {
             self.visible = on;
             if !on {
-                // A hidden page holding the keys left the window itself with them: every key beeped (walk 1739 K1).
+                // A hidden page holding the keys left the window itself with them: every key beeped.
                 let _ = self.view.focus_parent();
             }
             let _ = self.view.set_visible(on);

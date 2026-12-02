@@ -53,7 +53,7 @@ pub(crate) fn glyph(kind: &str) -> &'static str {
         "edit" => "code",
         "term" => "play",
         "web" => "globe",
-        // Review 8: thinking is not memory; the brain glyph read as "from your brain" on every turn.
+        // Thinking is not memory; the brain glyph read as "from your brain" on every turn.
         "think" => "lightbulb",
         "computer" => "monitor",
         // A tool call or a kind we have not seen: the wrench, never a default box.
@@ -183,10 +183,10 @@ pub fn child_ended(items: &mut [Item], child: i64) -> bool {
     hit
 }
 
-/// A turn's work is one row (Max, Nov 25 walk, 22.png and 24.png: "Worked", "Worked", "Worked for 23s": I want to just
-/// see one Worked for everything). The agent's own steps and the Pilot's calls to Sequence's tools came as separate
-/// work rows, and words said between them broke the fold: neighbouring work rows of one Pilot become one, its steps in
-/// order, the words between them a thought step, the longest of their times its time. Returns whether it merged any.
+/// A turn's work is one row (not "Worked", "Worked", "Worked for 23s": one Worked for everything). The agent's own
+/// steps and the Pilot's calls to Sequence's tools came as separate work rows, and words said between them broke the
+/// fold: neighbouring work rows of one Pilot become one, its steps in order, the words between them a thought step,
+/// the longest of their times its time. Returns whether it merged any.
 /// `step` is the quiet activity row Sequence's own MCP server leaves for a call the agent already drew. The stored
 /// row names only the act ("Looked up memory"); the agent's step can carry the arguments ("Looked up memory tree").
 /// One of the two stays, with the thread the activity row opened and the fuller words.
@@ -249,7 +249,7 @@ fn absorb_step(steps: &mut Vec<Step>, step: Step) {
 /// The words a step that starts a sub-thread begins with: the agent's own (`claude.rs`, `event.rs`) and Nova's MCP row.
 const STARTS_THREAD: [&str; 4] = ["Started a thread", "Started a subagent", "Opened a sub-thread", "Delegated to "];
 
-/// F2 (round 2 after the Nov 27 walks): a Pilot that starts a sub-thread drew a "Started a thread tree drawing" step and,
+/// A Pilot that starts a sub-thread drew a "Started a thread tree drawing" step and,
 /// beside it, the sub-thread's own session row. One event, one row: the step goes once its session row is in.
 fn drop_session_steps(items: &mut [Item]) -> bool {
     let sessions: Vec<(Option<i64>, String)> = items.iter().filter_map(|i| match i {
@@ -275,7 +275,7 @@ fn drop_session_steps(items: &mut [Item]) -> bool {
     dropped
 }
 
-/// owner's walk, Nov 28 (01.png): a page a turn published before its words were stored drew as a post of its own (the
+/// A page a turn published before its words were stored drew as a post of its own (the
 /// page's chip under a name) over the reply, whose words named the page again as a second chip. The page goes on the
 /// reply it belongs to, the next Pilot post before the person speaks again: one chip, under the words.
 fn fold_products(items: &mut Vec<Item>) -> bool {
@@ -316,8 +316,7 @@ fn fold_products(items: &mut Vec<Item>) -> bool {
 
 /// A Pilot's `agent_spawn` rows are stored before its reply, so they read in under the person's message. Each moves
 /// under the first reply of the Pilot that started it in the same turn, in the order they started, to hang on its
-/// tree (owner, Nov 29 12:50 walk, 03: "you see everything under it systematically"). A turn not answered yet keeps
-/// them where they are.
+/// tree, so everything it started reads under it. A turn not answered yet keeps them where they are.
 fn hang_sessions(items: &mut Vec<Item>) -> bool {
     let person = |i: &Item| matches!(i, Item::Message { who: Who::Person { .. }, .. } | Item::Bubble { .. });
     let says = |i: &Item, by: Mark| matches!(i, Item::Message { who: Who::Pilot(m), .. } | Item::PilotLine { mark: m, .. } if *m == by);
@@ -423,10 +422,10 @@ fn join_relays(items: &mut Vec<Item>) -> bool {
     changed
 }
 
-/// Max, Nov 30 (1626-02: "these file drops these should absolutely just sit under the message always"): a Pilot's
-/// files that came as a row of their own in a turn join that Pilot's last words in the turn, before or after them, so
-/// they draw under that message. Files with no words of their author in the turn stay where they are. Run where a draw
-/// ends (after the replies cards are read), not in [`fold_work`].
+/// A Pilot's file drops always sit under its message: a Pilot's files that came as a row of their own in a turn join
+/// that Pilot's last words in the turn, before or after them, so they draw under that message. Files with no words of
+/// their author in the turn stay where they are. Run where a draw ends (after the replies cards are read), not in
+/// [`fold_work`].
 pub fn fold_files(items: &mut Vec<Item>) -> bool {
     let person = |i: &Item| matches!(i, Item::Message { who: Who::Person { .. }, .. } | Item::Bubble { .. });
     let alone = |i: &Item| match i {
@@ -544,8 +543,8 @@ pub fn fold_work(items: &mut Vec<Item>) -> bool {
     merged
 }
 
-/// T11 (Max, Nov 27 17:54, 03 and 04: a lone "Always allow" pill between two "Worked for" rows): an answered approval
-/// is a quiet line in its turn's track ("Always allowed ls"), not a pill. Returns whether it moved any.
+/// An answered approval is a quiet line in its turn's track ("Always allowed ls"), never a lone "Always allow" pill
+/// between two "Worked for" rows. Returns whether it moved any.
 fn fold_answers(items: &mut Vec<Item>) -> bool {
     let mut moved = false;
     let mut i = 0;
@@ -567,7 +566,7 @@ fn fold_answers(items: &mut Vec<Item>) -> bool {
         let track = line.as_ref().and_then(|(mark, ..)| {
             items[..i].iter().rposition(|x| matches!(x, Item::Activity { mark: m, .. } if m == mark)).filter(|&a| !items[a..i].iter().any(|x| matches!(x, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. })))
         });
-        // Walk r2 F6: an answer that opens the turn has no track before it; it opens the track of the work after it.
+        // An answer that opens the turn has no track before it; it opens the track of the work after it.
         let after = line.as_ref().filter(|_| track.is_none()).and_then(|(mark, ..)| matches!(items.get(i + 1), Some(Item::Activity { mark: m, .. }) if m == mark).then_some(i));
         match (line, track, after) {
             (Some((_, declined, text)), Some(a), _) => {
@@ -611,7 +610,7 @@ pub struct Builder {
     /// The stored text since the last other row and how many rows it came in, for [`CODEX_ECHO_BEFORE`].
     echo: (String, usize),
     /// Reaction markers (`[[react:working]]`) are taken out of the agent's text as it streams, even when a chunk ends in
-    /// the middle of one (Max, Nov 25 walk, 27.png and 28.png).
+    /// the middle of one.
     react: nova_data::sequence_core::groupchat::ReactionFilter,
     /// Where a reply's words since its last step start (its row, its span, the byte): a step folds them into the work.
     said: Option<(usize, usize, usize)>,
@@ -621,8 +620,8 @@ pub struct Builder {
     open_call: Option<String>,
     /// A screenshot that came before any step of its call: the next step is that call.
     pending: Option<(Drove, Option<Shot>, Option<SharedString>)>,
-    /// A coding thread's live turn: the agent's reasoning streams into its run as thought rows (Max, Nov 30: "This is for
-    /// coding threads... I don't want to see this for Pilots").
+    /// A coding thread's live turn: the agent's reasoning streams into its run as thought rows (coding threads only,
+    /// never a Pilot's).
     pub thinks: bool,
     /// The files this run edited that were there before it ("Edited" steps): the pane keeps each one's artifact, the
     /// chat draws no chip for it.
@@ -672,9 +671,9 @@ impl Builder {
 
     /// A work product (a doc, sheet, diagram, CSV or artifact) lands in the chat as a chip anyone can open, on the
     /// speaker's reply (a message of its own when the speaker has none yet). Once per reply: a page published
-    /// again in a later reply carries its chip there too (walk r2, finding 8).
-    /// A file the run edited that was there before it: its artifact is the pane's, never a chip in the chat (Max,
-    /// Nov 30 10:05: "I don't think we need any diff in the chat at all").
+    /// again in a later reply carries its chip there too.
+    /// A file the run edited that was there before it: its artifact is the pane's, never a chip in the chat (no diff
+    /// belongs in the chat).
     fn edited(&self, path: &str) -> bool {
         !path.is_empty() && self.edited.iter().any(|e| e == path)
     }
@@ -699,7 +698,7 @@ impl Builder {
     }
 
     /// The speaker's reply in a channel: its newest message when nothing of anyone else's came after it, else a new
-    /// one. One message per reply (owner, Nov 5 2026): its text, its work row and its products, never split around them.
+    /// one. One message per reply: its text, its work row and its products, never split around them.
     fn reply<'a>(&mut self, items: &'a mut Vec<Item>, at: i64) -> Option<&'a mut Item> {
         let speaker = self.speaker;
         let open = matches!(items.last(), Some(Item::Message { who: Who::Pilot(m), error: None, rate_limit: None, .. }) if *m == speaker);
@@ -735,7 +734,7 @@ impl Builder {
         self.activity_at = None;
     }
 
-    /// An agent joined the thread: no row of its own (owner, Nov 5 2026); the header's member cluster shows it, and its
+    /// An agent joined the thread: no row of its own; the header's member cluster shows it, and its
     /// first post's first line says it joined.
     pub fn joined(&mut self, mark: Mark) {
         self.open_text = false;
@@ -843,7 +842,7 @@ impl Builder {
     }
 
     fn step(&mut self, items: &mut Vec<Item>, v: &Value, at: i64) {
-        // Max, Nov 27 12:55 walk (12.png): the question showed as an "Asked ..." row, its card and the live line.
+        // A question must not show three times: as an "Asked ..." row, its card and the live line.
         if v.get("label").and_then(Value::as_str) == Some("Asked")
             && v.get("target").and_then(Value::as_str).is_some_and(|t| asked_in(items, t))
         {
@@ -865,7 +864,7 @@ impl Builder {
             self.edited.push(s("target"));
         }
         // A finished write of a doc, sheet, diagram or CSV is a product (code stays a step row). An edit to a file that
-        // was there is a step too (Max, Nov 30 10:05: "I don't think we need any diff in the chat at all"): the
+        // was there is a step too (no diff belongs in the chat): the
         // run's +/- is its panel's.
         let made = (s("kind") == "edit" && s("label") == "Wrote" && !matches!(s("status").as_str(), "running" | "failed")).then(|| super::products::file_chip(&s("target"))).flatten();
         if text.trim().is_empty() && made.is_none() {
@@ -895,7 +894,7 @@ impl Builder {
             self.calls.push((id.clone(), step.text.clone()));
         }
         if !self.dm {
-            // A channel's reply carries its own work row (owner, Nov 5 2026), folded until someone opens it.
+            // A channel's reply carries its own work row, folded until someone opens it.
             let start = *self.activity_at.get_or_insert(at);
             let last = items.len().wrapping_sub(1);
             let plain = !matches!(items.last(), Some(Item::Message { id: Some(TAIL), .. }));
@@ -907,7 +906,7 @@ impl Builder {
                 w.duration = nova_kit::platform::duration(((at - start).max(0) / 1000) as u32).into();
             }
         } else {
-            // W3 (Max's walkthrough, Nov 21 2026): words said before a step are the work's own, a "thought" step inside
+            // Words said before a step are the work's own, a "thought" step inside
             // the folded "Worked for" line, never a bubble of their own; only the words after the last step are the
             // answer's bubble.
             let thought = match items.last() {
@@ -920,8 +919,8 @@ impl Builder {
                 items.pop();
             }
             let thought = thought.filter(|w| !w.is_empty()).map(|w| Step { glyph: "brain", text: w.into(), meta: None, running: false, failed: false, opens: None, call: None });
-            // T12 (Max, Nov 27 17:54, 05.png: "Worked for 1s", then "Worked for 18s"): a turn's steps go to its one track,
-            // whatever came between them.
+            // Not "Worked for 1s", then "Worked for 18s": a turn's steps go to its one track, whatever came between
+            // them.
             let track = self.activity_at.and(items.iter().rposition(|x| matches!(x, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. } | Item::Activity { .. })));
             let track = track.filter(|&k| matches!(&items[k], Item::Activity { mark, .. } if *mark == self.speaker));
             if let (Some(start), Some(Item::Activity { steps, duration, .. })) = (self.activity_at, track.and_then(|k| items.get_mut(k))) {
@@ -944,9 +943,9 @@ impl Builder {
         }
     }
 
-    /// Max, Nov 30 ("while it's working, you see thinking streams, you see commands being run... as soon as it's done,
-    /// condensed, hidden behind the work thing"): a coding run's reasoning is a thought row in its work, streaming while
-    /// the turn is live; the next piece of the same reasoning joins that row, and a step or the run's end closes it.
+    /// While it works, its thinking and commands stream; once done, they fold behind the work row: a coding run's
+    /// reasoning is a thought row in its work, streaming while the turn is live; the next piece of the same reasoning
+    /// joins that row, and a step or the run's end closes it.
     fn thinking(&mut self, items: &mut Vec<Item>, text: &str, at: i64) {
         if text.trim().is_empty() {
             return;
@@ -1057,11 +1056,11 @@ impl Builder {
                     self.open_text = false;
                     items.push(Item::PilotLine { mark: self.speaker, text: text.into(), citations: vec![], question, id: None, reactions: vec![] });
                 } else if let Some(mark) = self.reporter(v) {
-                    // Walk r4 round 2 (47): another Pilot's report speaks as that Pilot, nested under the one that asked;
+                    // Another Pilot's report speaks as that Pilot, nested under the one that asked;
                     // its first paragraph shows and the rest folds (`items::report_summary`).
                     self.open_text = false;
                     // "Message from" that Pilot; its face opens the two Pilots' talk. In a Pilot's DM the line is the
-                    // whole record (Max's Grok shot: the other Pilot's words live in the talk); elsewhere the answer
+                    // whole record (the other Pilot's words live in the talk); elsewhere the answer
                     // still posts under it.
                     items.push(Item::Relay { by: self.speaker, out: false, pilots: vec![(mark, v["thread_id"].as_i64())] });
                     if !self.dm {
@@ -1098,9 +1097,9 @@ impl Builder {
                 // One hierarchy node per failure (462): the plain reason on its header, each retry a
                 // child under it, the raw detail last - a second error on the same reply nests as an
                 // attempt rather than a ghost message of its own.
-                // Max's review, Nov 23 2026 (02.png): one notice says it, never a "Failed" caption over it, and a reply
+                // One notice says it, never a "Failed" caption over it, and a reply
                 // whose words only repeat the error's raw detail ("Not logged in, please run /login") is that notice.
-                // Walk r2 item 2: a lost sign-in says so plainly and offers Sign in; the provider's words stay folded.
+                // A lost sign-in says so plainly and offers Sign in; the provider's words stay folded.
                 let sign_in = nova_data::seq_shell::turn::signed_out("", &s("message"));
                 let text = sign_in.as_deref().map_or_else(|| limit_line(&s("message")).unwrap_or_else(|| error_line(&s("message"))), nova_data::seq_shell::turn::signed_out_line);
                 let info = ErrorInfo { text: text.into(), detail: s("message").into(), attempts: vec![], sign_in: sign_in.map(Into::into) };
@@ -1194,7 +1193,7 @@ impl Builder {
             }
             "done" | "exit" => {
                 self.open_text = false;
-                // The turn's work took from its first step to here, never a bare "Worked" (22.png).
+                // The turn's work took from its first step to here, never a bare "Worked".
                 if let Some(start) = self.activity_at.take() {
                     let took: SharedString = nova_kit::platform::duration((((at - start).max(0) + 999) / 1000).max(1) as u32).into();
                     match items.iter_mut().rev().find(|i| matches!(i, Item::Activity { .. } | Item::Message { work: Some(_), .. })) {
@@ -1214,8 +1213,8 @@ impl Builder {
     }
 }
 
-/// Walk r4 (26 to 28), as T3 Code: the words a reply said just before a step (`said`: its row, span and byte) are the
-/// work's own, a thought in "Worked for", so the folded reply shows only its answer.
+/// As T3 Code: the words a reply said just before a step (`said`: its row, span and byte) are the work's own, a
+/// thought in "Worked for", so the folded reply shows only its answer.
 fn said_thought(body: &mut Vec<super::data::Span>, said: Option<(usize, usize, usize)>, plain: bool, last: usize) -> Option<Step> {
     said.filter(|(row, _, _)| plain && *row == last).and_then(|(_, span, byte)| {
         let super::data::Span::Text(s) = body.get_mut(span)? else { return None };
@@ -1246,7 +1245,7 @@ fn add_step(steps: &mut Vec<Step>, step: Step, id: &str, was: Option<&str>) {
             let old = std::mem::replace(&mut steps[i], step);
             super::shots::keep(&mut steps[i], old);
         }
-        // T12 (Max, Nov 27 17:54, 05.png): Nova's own row for an act and the agent's row with its words are one row.
+        // Nova's own row for an act and the agent's row with its words are one row.
         None => absorb_step(steps, step),
     }
 }
@@ -1294,7 +1293,7 @@ pub(super) fn ui_read<T: Default>(api: &Api, f: impl FnOnce(&nova_data::sequence
     api.ui_store().lock().map(|s| f(&s)).unwrap_or_default()
 }
 
-/// The words after a replies row's count (walk r2, finding 8): how its side threads stand, in the session words the
+/// The words after a replies row's count: how its side threads stand, in the session words the
 /// tray uses (`nova_shell::SessionStatus::word`), and "Finished" for a clean end. One still at work or waiting for
 /// the person leads, then a failure, then a stop; `ago` is when the last of them spoke. A thread that has not run
 /// keeps "Last reply 2m ago".
@@ -1363,8 +1362,8 @@ pub fn chat_id(id: i64) -> String {
 }
 
 /// The one line a turn shows when the app's tools program (`seqd`, which serves an agent Sequence's workspace and memory
-/// tools) is not where the run engine starts it (owner, Nov 5 2026: his build had no seqd.exe beside it, so his Pilot
-/// said it could not see Sequence's tools and could not set things up). None when it is there.
+/// tools) is not where the run engine starts it (a build with no seqd.exe beside it left the Pilot saying it could not see
+/// Sequence's tools and could not set things up). None when it is there.
 pub fn tools_missing(seqd: &std::path::Path) -> Option<SharedString> {
     if seqd.is_file() {
         return None;
@@ -1691,7 +1690,7 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     }
     // The last turn's footer, when its run settled after everything stored (a newer turn has not begun).
     let settled = ui_read(api, |s| s.latest_settle_summary(id).ok().flatten()).filter(|p| p.created_at >= last);
-    // Max's walk, Nov 27 17:39 (17.png): no verdict row ("Not verified ...") under a turn; the run's record keeps it.
+    // No verdict row ("Not verified ...") under a turn; the run's record keeps it.
     if settled.is_some() {
         items.extend(receipt_item(api, id));
     }
@@ -2125,7 +2124,7 @@ pub fn new_thread_model(api: &Api) -> Option<(String, String)> {
 /// The agent, model and level a new thread starts on.
 fn new_thread_choice(api: &Api) -> Option<(String, String, Option<String>)> {
     let reg = Api::list_models();
-    // Walk 1739 and r2 K10: only a provider the person added, never one the registry happens to list first. With none
+    // Only a provider the person added, never one the registry happens to list first. With none
     // added there is no model to start on (`None`): the box says the way on and a send starts nothing.
     let added: Vec<String> = api.accounts_list().unwrap_or_default().into_iter().filter(|p| !p.accounts.is_empty()).map(|p| p.provider).collect();
     let listed = |a: &str, m: &str| reg.provider(a).filter(|_| added.iter().any(|x| x == a)).and_then(|p| p.models.iter().find(|x| x.id == m));
@@ -2145,8 +2144,8 @@ fn new_thread_choice(api: &Api) -> Option<(String, String, Option<String>)> {
     added.iter().find_map(|a| reg.provider(a).and_then(|p| p.models.first()).map(|m| (a.clone(), m.id.clone(), None)))
 }
 
-/// A test's person has added a provider, so New has an agent to start on (walk r2 K10: a program that is only found
-/// on the computer starts nothing).
+/// A test's person has added a provider, so New has an agent to start on (a program that is only found on the
+/// computer starts nothing).
 #[cfg(test)]
 pub(crate) fn add_test_provider(cx: &gpui::App) {
     let api = nova_data::api(cx).expect("a booted back end");
@@ -2183,7 +2182,7 @@ pub fn sole_agent(api: &Api, id: i64) -> Option<(String, String, Option<nova_dat
 /// A stored channel's member cluster: its group chat's members, else the person and every agent that spoke in it.
 /// What the chat box says while it is empty: "Message #name" in a channel (only a channel's name takes "#"), "Message
 /// name" anywhere else. In a channel a Pilot answers only when called (DECISIONS, Channel), so a channel with one Pilot
-/// or agent to call names it and how it answers (walk r2 F10, check C-4): plain talk there starts nothing.
+/// or agent to call names it and how it answers: plain talk there starts nothing.
 pub(crate) fn room_placeholder(channel: bool, name: &str, members: Option<&Members>) -> String {
     if !channel {
         return format!("Message {name}");
@@ -2257,7 +2256,7 @@ impl Real {
             Some(t) => (t.agent, model.or(t.model)),
             None => (agent, model),
         };
-        // Walk r4 (21, 22): a sub-thread shows the model it was started on, not only its agent.
+        // A sub-thread shows the model it was started on, not only its agent.
         let model = model.or_else(|| th.as_ref().filter(|t| t.parent_id.is_some()).and_then(|_| ui_read(api, |s| nova_data::sequence_core::team::asked_of(s, id).0)));
         let base = pilot.as_ref().map(|c| c.0).unwrap_or_else(|| agent_mark(&agent));
         let (mut items, drawn) = items_drawn(api, id, kind == Kind::Dm, base, None).unwrap_or_default();
@@ -2267,7 +2266,7 @@ impl Real {
         }
         let (goal, goal_id, queue_ids) = goal_of(api, id);
         let mut members = matches!(kind, Kind::Channel | Kind::Group).then(|| members_of(api, id, &items, base));
-        // No thread shows a model in its composer (owner, Nov 5 2026: "it's just a thread"): a Pilot's is in its
+        // No thread shows a model in its composer (it's just a thread): a Pilot's is in its
         // profile, a plain agent's on its chip in the header. A thread from before chats shows the agent it ran on as
         // that chip, read from its last switch. A handoff's thread runs nothing itself: no chip either.
         let chat = ui_read(api, |s| s.chat_members(&nova_data::sequence_core::groupchat::chat_id_of(id)).is_ok_and(|m| !m.is_empty())) || api.handoff_thread(id).is_ok();
@@ -2289,20 +2288,20 @@ impl Real {
         if let (Some(m), false) = (members.as_mut(), chat) {
             if m.agents.is_empty() {
                 let name = nova_data::sequence_core::detect::KNOWN.iter().find(|k| k.0 == agent).map_or(agent.as_str(), |k| k.1);
-                // What it runs and where (walk r4, 21): "Haiku 5.5 on Claude Code".
+                // What it runs and where: "Haiku 5.5 on Claude Code".
                 let name = if label.is_empty() || label.as_ref() == name { name.to_string() } else { format!("{label} on {name}") };
                 m.pilots.retain(|c| *c != base);
                 m.count = m.people.len() + m.pilots.len() + 1;
                 m.agents.push(super::data::AgentChip { id: agent.clone().into(), name: name.into(), agent: agent.clone().into(), model: label.clone() });
             }
         }
-        // Max, Nov 22 walk: a thread always shows its model and can change it. A chat with one agent (a thread made from
+        // A thread always shows its model and can change it. A chat with one agent (a thread made from
         // New) shows that agent's model in its chat box.
         let (label, icon) = match chat.then(|| sole_agent(api, id)).flatten() {
             Some((_, agent, Some(m))) => (m.label(&agent).into(), nova_kit::catalog::Provider::parse(&agent).map(|p| p.icon()).unwrap_or("")),
             _ => (label, icon),
         };
-        // Only a channel's name takes "#": a chat or coding thread is not one (Max's review, Nov 23 2026, 02.png).
+        // Only a channel's name takes "#": a chat or coding thread is not one.
         let channel = kind == Kind::Channel && th.as_ref().map_or(true, |t| crate::real::room_kind(t) == nova_shell::Kind::Channel);
         let placeholder = room_placeholder(channel, &name, members.as_ref());
         ThreadModel {
@@ -2421,7 +2420,7 @@ impl ChatSource for Real {
                 }
             }
         }
-        // Max, Nov 22 walk (07.png, "Add an agent to choose its model", stuck): a new thread starts on a model, as a
+        // A new thread never sits stuck on "Add an agent to choose its model": it starts on a model, as a
         // T3 Code chat does: the one picked last, else the first connected provider's first model. It shows in the
         // chat box and the first message brings that agent into the thread on it.
         let (agent, model, effort) = new_thread_choice(api).map_or((None, None, None), |(a, m, e)| (Some(a), Some(m), e));
@@ -2450,7 +2449,7 @@ impl ChatSource for Real {
         }
     }
 
-    /// Every Pilot on this computer, then every agent it found (owner, Nov 5 2026: "@" offers all of them; picking
+    /// Every Pilot on this computer, then every agent it found ("@" offers all of them; picking
     /// one not in the thread brings it in when the message is sent).
     fn mentions(&self) -> Vec<Mention> {
         let pilots = self.pilots().into_iter().map(|t| Mention { name: t.name.clone().into(), hint: "Pilot".into(), face: Face::Mark(mark_of(&t)), provider: t.agent.clone().into(), owner: "you".into(), detail: "".into(), insert: None });
@@ -2470,9 +2469,8 @@ impl ChatSource for Real {
         let settings = super::refs::setting_mentions();
         let sessions = super::refs::session_mentions(&listed);
         let devices = self.0.devices_list().map(|l| device_mentions(&l)).unwrap_or_default();
-        // Walk r5 (owner, Nov 29, 10.png and 11.png: "calling reasons or calling actual sessions ... a really cool format
-        // to actually be consistent with"): Reason's groups in our words, people and Pilots, then sessions, then tools
-        // and settings (walk r4 had left threads out).
+        // Reason's groups in our words, so calls are one consistent format: people and Pilots, then sessions, then
+        // tools and settings (threads included).
         super::data::channel_calls().into_iter().chain(people).chain(pilots).chain(agents).chain(devices).chain(sessions).chain(plugins).chain(settings).chain(routines).collect()
     }
 
@@ -2505,8 +2503,8 @@ pub fn person_mentions(friends: &[nova_data::peers::Friend]) -> Vec<Mention> {
         .collect()
 }
 
-/// The person's linked computers as "@" rows under Devices (owner: "When I type @ I should be able to
-/// link the devices."): the computers Run on offers, never this one, each saying whether it is on.
+/// The person's linked computers as "@" rows under Devices ("@" links the devices too): the computers Run
+/// on offers, never this one, each saying whether it is on.
 pub fn device_mentions(list: &nova_data::seq_shell::peers::devices::DeviceList) -> Vec<Mention> {
     super::run_on::choices(list)
         .into_iter()
@@ -2618,7 +2616,7 @@ mod tests {
         assert_eq!(faces, [Face::Device { online: true }, Face::Device { online: false }], "a computer's glyph, with its state");
     }
 
-    /// Walk 1739 K10: no provider is picked by default; a new thread starts on one the person added, never on Claude
+    /// No provider is picked by default; a new thread starts on one the person added, never on Claude
     /// because the registry lists it first.
     #[gpui::test]
     fn a_new_thread_starts_on_a_provider_the_person_added(cx: &mut gpui::TestAppContext) {
@@ -2634,7 +2632,7 @@ mod tests {
         assert_eq!(agent, "codex", "the provider the person added");
     }
 
-    /// Walk r2 K10: with nothing added no provider is favoured. New starts on no model, its box says the way on, and a
+    /// With nothing added no provider is favoured. New starts on no model, its box says the way on, and a
     /// pick kept from a provider that is no longer added does not come back; one added provider is the default.
     #[gpui::test]
     fn a_new_thread_with_nothing_added_starts_on_no_provider(cx: &mut gpui::TestAppContext) {
@@ -2726,10 +2724,9 @@ mod tests {
         assert_eq!(opened, (name.clone(), ix), "the picker opens on the last pick, at its level {}", levels[ix].label);
     }
 
-    /// Max's default is Full access ("I put my pilot on full access by default"): New with no access chosen for its
-    /// agent, nor for every chat, starts on Full access in its picker and in the mode its turns are given; Auto shows
-    /// only once it was the last choice. Max on the box ("I don't want to see that icon pop up in the chat box"): its
-    /// model words carry no access, either way.
+    /// The default is Full access: New with no access chosen for its agent, nor for every chat, starts on Full access
+    /// in its picker and in the mode its turns are given; Auto shows only once it was the last choice. The box shows no
+    /// access icon: its model words carry no access, either way.
     #[gpui::test]
     fn a_new_thread_with_no_access_chosen_starts_on_full_access(cx: &mut gpui::TestAppContext) {
         use nova_data::sequence_core::approval::Mode;
@@ -2761,7 +2758,7 @@ mod tests {
             // Every agent offered, whatever the fake CLIs' sign-in check has said by now.
             cx.update(|_, cx| crate::pages::foundations::composer::shared_picker(cx).update(cx, |p, _| p.connected = None));
             draw(cx);
-            // Contract change (Max's 03, the layered picker): the levels wait behind the bar's access button, which
+            // Contract change (the layered picker): the levels wait behind the bar's access button, which
             // names the lit one.
             let on = cx.debug_bounds(Box::leak(format!("model-menu-access:{word}").into_boxed_str())).is_some();
             cx.update(|w, cx| nova_kit::overlays::close(w, cx));
@@ -2780,9 +2777,8 @@ mod tests {
         assert!(!mark(cx), "the box: still the model words alone");
     }
 
-    /// Max on access ("when you're using that agent, it has to route properly to that agent's actual permission
-    /// systems"): a level of the CLI's own, Claude Code's Plan, is kept for the agent, its turns ask, and the picker
-    /// lights it; the box stays its model words ("I don't want to see that icon pop up in the chat box").
+    /// Access routes to the agent's own permission system: a level of the CLI's own, Claude Code's Plan, is kept for
+    /// the agent, its turns ask, and the picker lights it; the box stays its model words (no access icon in it).
     #[gpui::test]
     fn a_level_of_the_clis_own_is_kept_and_the_box_stays_its_model_words(cx: &mut gpui::TestAppContext) {
         use crate::chat::{data, view::ThreadView};
@@ -2831,12 +2827,12 @@ mod tests {
         assert_eq!(super::new_thread_model(&api), Some(("claude".to_string(), first)), "a kept pick comes first");
     }
 
-    /// Max, Nov 23 2026 ("the way text streaming works ... as smooth as you can make it"): a long live reply streams
-    /// into rows of at most a paragraph past [`super::TAIL_SPLIT`], so a token lays out only the newest rows (10k
-    /// deltas: 9.2 ms a token before, 1 ms after, headless); its work stays on its first row; no row starts inside a
-    /// code fence; and at the turn's end it is one message with every word, in order.
-    /// Review 15 #5: a Codex reply stored before the Oct 29 2026 dedupe (its deltas, then the whole text again) draws
-    /// once; the same rows stored after it, and a short repeated token, draw as they are.
+    /// Text streams as smoothly as it can: a long live reply streams into rows of at most a paragraph past
+    /// [`super::TAIL_SPLIT`], so a token lays out only the newest rows (10k deltas: 9.2 ms a token before, 1 ms after,
+    /// headless); its work stays on its first row; no row starts inside a code fence; and at the turn's end it is one
+    /// message with every word, in order.
+    /// A Codex reply stored before the Oct 29 2026 dedupe (its deltas, then the whole text again) draws once; the same
+    /// rows stored after it, and a short repeated token, draw as they are.
     #[test]
     fn a_codex_reply_stored_before_the_dedupe_draws_once() {
         use super::super::data::{Item, Span};
@@ -2884,9 +2880,9 @@ mod tests {
         assert_eq!(meta(&items, 1).as_deref(), Some("Running"));
         assert!(!super::child_pulse(&mut items, &nova_data::serde_json::json!({"parent": 1, "thread_id": 99, "state": "running", "step": null})), "a child with no step here changes nothing");
     }
-    /// Max, Nov 25 walk (22.png, 24.png): one turn drew "Worked", "Worked", "Worked for 23s, 2 commands". The agent's steps,
-    /// the Pilot's thread-tool calls and the words between them are one work row, its steps in order, with the turn's
-    /// time; another Pilot's work, or work after a person's line, is not merged.
+    /// One turn once drew "Worked", "Worked", "Worked for 23s, 2 commands". The agent's steps, the Pilot's thread-tool
+    /// calls and the words between them are one work row, its steps in order, with the turn's time; another Pilot's
+    /// work, or work after a person's line, is not merged.
     #[test]
     fn one_turn_is_one_work_row_with_its_time() {
         use super::super::data::{mcp_activity, Item};
@@ -2919,7 +2915,7 @@ mod tests {
         assert!(!super::fold_work(&mut two) && two.len() == 2);
     }
 
-    /// The live Antigravity sequence from the Nov 27 walk: tool updates, Sequence's own activity rows (whose author
+    /// A live Antigravity sequence: tool updates, Sequence's own activity rows (whose author
     /// marker is the same Pilot) and intermediate text. One turn stays one work row, the call's update coalesces, and
     /// no empty step ever leaves a bare chevron.
     #[test]
@@ -2949,7 +2945,7 @@ mod tests {
     }
 
 
-    /// Nov 27 walk (the gaps above "Worked for 2s"): stored or malformed rows whose steps are all blank are dropped
+    /// No gaps above "Worked for 2s": stored or malformed rows whose steps are all blank are dropped
     /// before folding, so no bare chevron or wordless rail survives even when several empty groups arrive in a row.
     #[test]
     fn empty_work_rows_are_dropped_before_folding() {
@@ -2978,7 +2974,7 @@ mod tests {
         assert_eq!(super::super::items::work_summary("").as_ref(), "Worked for 1s", "never a bare Worked");
     }
 
-    /// Max, Nov 25 walk (27.png, 28.png): "[[react:working]]I can see the project folder" was printed at the start of a
+    /// "[[react:working]]I can see the project folder" was printed at the start of a
     /// Pilot's answer. The marker never shows, whole or split across streamed chunks, in a DM or a channel; text that
     /// only looks like one is let go once the next event settles it.
     #[test]
@@ -3014,9 +3010,9 @@ mod tests {
         assert_eq!(draw(true, &["a list [[1, 2]] and [[re"]), "a list [[1, 2]] and [[re", "what only looks like a marker is let go");
     }
 
-    /// Walk r4 (26 to 28, 18:54 01), as T3 Code: a coding thread's or a channel reply's words before each step are the
-    /// work's own (a thought inside "Worked for"), so the folded reply shows only its answer and the opened work shows
-    /// the words and the steps in their order. Before, every "Next I'll ..." paragraph stacked under the work row.
+    /// As T3 Code: a coding thread's or a channel reply's words before each step are the work's own (a thought inside
+    /// "Worked for"), so the folded reply shows only its answer and the opened work shows the words and the steps in
+    /// their order. Before, every "Next I'll ..." paragraph stacked under the work row.
     #[test]
     fn a_replys_words_before_each_step_fold_into_its_work_and_only_the_answer_shows() {
         use super::super::data::{Item, Span};
@@ -3216,7 +3212,7 @@ mod tests {
         assert!(super::super::dm::runs_on(&def).default, "the header says Agent default");
     }
 
-    /// Max, Nov 27 walk (1033/02): "@" offers only shown providers that are on and connected. A detected CLI the
+    /// "@" offers only shown providers that are on and connected. A detected CLI the
     /// person never added (the planted Grok here) is not callable, and retired Gemini CLI is never listed.
     #[gpui::test]
     fn the_mention_list_offers_only_connected_agents(cx: &mut gpui::TestAppContext) {
@@ -3239,9 +3235,8 @@ mod tests {
         assert!(!names.iter().any(|n| n == "Gemini CLI"), "retired Gemini CLI is never offered: {names:?}");
     }
 
-    /// Contract change (walk r5, owner Nov 29, 10.png and 11.png: "you can see stuff like calling reasons or calling
-    /// actual sessions, and that's just a really cool format to actually be consistent with"; was walk r4 lane C, Nov
-    /// 28, 42: "Threads doesn't make sense"): "@" calls sessions again. Each thread is a Session row whose pick writes
+    /// Contract change (calling sessions keeps "@" one consistent format; it once left threads out): "@" calls
+    /// sessions again. Each thread is a Session row whose pick writes
     /// its chip, listed after the Pilots and before the settings, as Reason groups its rows; the workspace's people
     /// still come.
     #[gpui::test]
@@ -3552,7 +3547,7 @@ mod tests {
             (t, ask)
         };
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&thread_key(t)), cx));
-        // Contract change (Max, Nov 26 2026): only a Pilot chat and a coding thread dock a question; this stored thread
+        // Contract change: only a Pilot chat and a coding thread dock a question; this stored thread
         // is a coding thread.
         view.update(cx, |v, _| v.coding = true);
         let at = |title: &str, v: &ThreadView| v.model.items.iter().position(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if q.title.as_ref() == title));
@@ -3633,7 +3628,7 @@ mod tests {
         let input = json!({"questions": [{"question": "Which plan?", "options": [{"label": "Pro"}, {"label": "Team"}]}]});
         let asked = super::vendor_ask(nova_kit::icons::Mark::Lead, "AskUserQuestion", Some(&input), "ap7").expect("our card");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&thread_key(t)), cx));
-        // Contract change (Max, Nov 26 2026): only a Pilot chat and a coding thread dock a question; this stored thread
+        // Contract change: only a Pilot chat and a coding thread dock a question; this stored thread
         // is a coding thread.
         view.update(cx, |v, _| v.coding = true);
         let before = view.update(cx, |v, cx| {
@@ -3649,7 +3644,7 @@ mod tests {
         assert!(api.store.lock().unwrap().messages(t, 0, 100).unwrap().is_empty(), "nothing is stored in the thread");
     }
 
-    /// The Ask tray's chat box (Max, Nov 26 2026): words typed while a pick field waits answer it in place of a choice
+    /// The Ask tray's chat box: words typed while a pick field waits answer it in place of a choice
     /// (they win over a row picked before), a blank send takes what is picked, and the form is stored with the words
     /// as that field's answer and reads back answered.
     #[gpui::test]
@@ -3702,7 +3697,7 @@ mod tests {
         assert_eq!(read, [("Enterprise".to_string(), Some(0)), ("Home".to_string(), Some(0))], "the words read back as the pick's answer");
     }
 
-    /// Max, Nov 26 walk (05.png): the Ask tray answers by hand. A click on a tray row picks it and leaves the keys in
+    /// The Ask tray answers by hand. A click on a tray row picks it and leaves the keys in
     /// the chat box, so Enter answers with it (the row kept them, and Enter took the pick off again); words typed next
     /// and a click on the send circle answer the next field in their own place. The store keeps both for the Pilot
     /// that asked.
@@ -3789,7 +3784,7 @@ mod tests {
             (t, ask)
         };
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&thread_key(t)), cx));
-        // Contract change (Max, Nov 26 2026): only a Pilot chat and a coding thread dock a question; this stored thread
+        // Contract change: only a Pilot chat and a coding thread dock a question; this stored thread
         // is a coding thread.
         view.update(cx, |v, _| v.coding = true);
         let at = |title: &str, v: &ThreadView| v.model.items.iter().position(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if q.title.as_ref() == title));
@@ -4055,7 +4050,7 @@ mod tests {
         api.chat_add_member("gmvl2bcwi".into(), ChatMember::person("me", "pcuser")).unwrap();
         api.chat_add_member("gmvl2bcwi".into(), ChatMember::agent("codex", "Codex", "codex", by())).unwrap();
         api.chat_add_member("gmvl2bcwi".into(), ChatMember::agent("claude", "Claude Code", "claude", by())).unwrap();
-        // Max, Nov 22 walk: a thread always shows its model. A thread from before chats shows the agent it ran on in its
+        // A thread always shows its model. A thread from before chats shows the agent it ran on in its
         // box too; a people-only channel shows none, and a chat of two agents has one model per header chip and none in the box.
         for (key, chips, boxed) in [(thread_key(old), vec!["claude"], true), (thread_key(channel), vec![], false), (crate::real::group_key("gmvl2bcwi"), vec!["codex", "claude"], false)] {
             let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -4068,9 +4063,9 @@ mod tests {
         }
     }
 
-    /// Owner walk 2026-11-15 (shot 06): the "@" picker named a Pilot by the name it had when the thread opened
-    /// ("tester") while the sidebar read the renamed one ("Wren"): the composer's list was taken once. It is read again
-    /// each time the menu opens, from the Pilot's record, so a rename or a new Pilot shows at once.
+    /// The "@" picker once named a Pilot by the name it had when the thread opened ("tester") while the sidebar read
+    /// the renamed one ("Wren"): the composer's list was taken once. It is read again each time the menu opens, from
+    /// the Pilot's record, so a rename or a new Pilot shows at once.
     #[gpui::test]
     fn the_mention_picker_reads_a_pilots_current_name(cx: &mut gpui::TestAppContext) {
         use nova_data::sequence_core::teammates::Draft;
@@ -4374,7 +4369,7 @@ mod tests {
         assert!(format!("{all:?}").contains("Old plan"), "it comes with its rows");
     }
 
-    // ---- PR 1198's review tests (reviewer-written) ----
+    // ---- PR 1198: incremental draw against a full read ----
 
     /// The turn end's composition (prior items + `append_drawn` of `items_drawn(after)`) against a full read.
     fn rev1198_incremental(api: &nova_data::Api, t: i64, items: &mut Vec<Item>, d: super::Drawn) -> Option<String> {
@@ -4766,7 +4761,7 @@ mod tests {
         assert_eq!(r.entries.len(), 1, "{:?}", r.entries);
         assert_eq!(r.entries[0].glyph, nova_kit::catalog::Provider::parse("codex").unwrap().icon(), "the thread's provider glyph");
         assert!(r.entries[0].meta.starts_with("codex, "), "speaker and when: {}", r.entries[0].meta);
-        // Walk r2, finding 8: the row says how the side thread stands. One that has not run says only when it last spoke.
+        // The row says how the side thread stands. One that has not run says only when it last spoke.
         assert!(r.last.starts_with("Last reply "), "{}", r.last);
         let last = |status: &str| {
             api.store.lock().unwrap().set_status(sub, status).unwrap();
@@ -4833,9 +4828,8 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
 
-        // Contract change (walk r5, owner Nov 29, 11.png: "calling actual sessions"; walk r4 lane C had left every
-        // lane out): the `@` picker offers the other thread as a session, its pick the lane chip, and never the
-        // current thread itself.
+        // Contract change (the `@` picker calls sessions; it once left every lane out): the `@` picker offers the
+        // other thread as a session, its pick the lane chip, and never the current thread itself.
         let hits = |q: &str| {
             view.read_with(cx, |v, cx| {
                 v.composer
@@ -4900,10 +4894,10 @@ mod tests {
             let plain = s.create_thread("Plain", "claude", None).unwrap();
             let owned = s.create_thread("Owned", "claude", None).unwrap();
             let chat = s.ensure_thread_chat(owned).unwrap();
-            s.add_chat_member(&chat, &ChatMember::person("me", "Max")).unwrap();
+            s.add_chat_member(&chat, &ChatMember::person("me", "Ana")).unwrap();
             let legacy = s.create_thread_as("Design", "claude", None, "member", None).unwrap();
             s.create_chat("legacy-design", "Design").unwrap();
-            s.add_chat_member("legacy-design", &ChatMember::person("me", "Max")).unwrap();
+            s.add_chat_member("legacy-design", &ChatMember::person("me", "Ana")).unwrap();
             s.add_chat_member(
                 "legacy-design",
                 &ChatMember::agent("claude", "Claude", "claude", nova_data::sequence_core::group::AgentOrigin::LocalOf { owner: "me".into() }),

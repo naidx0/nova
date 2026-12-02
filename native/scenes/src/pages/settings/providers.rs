@@ -130,7 +130,7 @@ pub const HIDDEN_KEY: &str = "models.hidden";
 /// Where a model row's name starts (its `lead(.., 40., 64.)`): the search pill lines up with the names.
 const MODEL_X: f32 = super::master_detail::DETAIL_PAD;
 
-/// The Models lists (an opened provider lists its models right under it, Max Nov 22): their search fields, and the
+/// The Models lists (an opened provider lists its models right under it): their search fields, and the
 /// starred and hidden ids.
 #[derive(Default)]
 struct ModelPrefs {
@@ -153,7 +153,7 @@ struct ModelPrefs {
 }
 impl Global for ModelPrefs {}
 
-/// Providers the person turned off, kinds one a line (Review 10, R10n: T3 Code's per-provider "Enabled"). An off
+/// Providers the person turned off, kinds one a line (R10n: T3 Code's per-provider "Enabled"). An off
 /// provider keeps its accounts and sign-ins; the model pickers leave its models out until it is on again.
 pub const OFF_KEY: &str = "providers.off";
 
@@ -169,7 +169,7 @@ fn set_off(kind: &str, off: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// A set-up provider's live switch on its own row (Max Nov 22, T3 Code's Providers page): flips at once, no save step,
+/// A set-up provider's live switch on its own row (T3 Code's Providers page): flips at once, no save step,
 /// and never opens or closes the row (`provider-<kind>-on:<on|off>`).
 fn on_switch(kind: &str, cx: &mut App) -> gpui::AnyElement {
     let on = !prefs(cx).off.contains(kind);
@@ -562,10 +562,10 @@ fn save_order(ids: Vec<String>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The Default model Select's width (review 12 §2).
+/// The Default model Select's width.
 const DEFAULT_SELECT_W: f32 = 200.0;
 
-/// Review 12: a provider's default model is picked from a Select (Max: "as easy as the agents page"). It is the first
+/// A provider's default model is picked from a Select (as easy as the agents page). It is the first
 /// shown model in the person's order, the one the model menu offers first; a pick moves that model to the top.
 fn default_model_row(kind: &str, cx: &mut App) -> Option<Div> {
     let hidden = prefs(cx).hidden.clone();
@@ -593,7 +593,7 @@ fn shown_value(names: &[SharedString], total: usize, room: f32, width: impl Fn(&
         .unwrap_or_else(|| format!("{n} of {total}"))
 }
 
-/// Review 12 §2, owner Nov 25: "Shown in the model menu", a Select of checked rows and the one place a model is shown
+/// "Shown in the model menu", a Select of checked rows and the one place a model is shown
 /// or hidden: it reads the shown models' names ([`shown_value`]), each row checks (shows) or unchecks (hides) its model,
 /// and its star is the list's star.
 fn shown_models_row(kind: &str, window: &mut Window, cx: &mut App) -> Option<Div> {
@@ -770,8 +770,8 @@ fn custom_form(kind: &str, fields: [Entity<TextField>; 3], models: Vec<(String, 
     div().debug_selector(move || sel).pl(u(MODEL_X)).pr(u(sp_8)).py(u(sp_4)).flex().flex_col().gap(u(sp_4)).child(named("id", "Model id", id)).child(named("name", "Name", name)).child(named("efforts", "Effort", efforts)).children(error).child(footer)
 }
 
-/// A connected provider's models, right under its accounts (Max, Nov 22: no "Models 3" row, no repeated logo): a
-/// search pill, then one row a model in the person's order, its name ending in its star (owner Nov 25: no switch, the
+/// A connected provider's models, right under its accounts (no "Models 3" row, no repeated logo): a
+/// search pill, then one row a model in the person's order, its name ending in its star (no switch, the
 /// Shown Select hides a model; a hidden one stays here, dimmed). Move appears on the row under the pointer (a starred
 /// one keeps its star) and in its right-click menu, with remove for a custom one; then "Add custom model".
 fn models_fold(mut card: Div, kind: &str, window: &mut Window, cx: &mut App) -> Div {
@@ -1295,7 +1295,7 @@ pub fn checked_picks(cx: &App) -> Vec<String> {
 }
 
 /// The line of a Connect running for `kind`, as the first run's sign-in row draws it: its buttons at the talk's one
-/// title size (owner, Nov 28 walk, 03: "three, four different fonts, sizes").
+/// title size (not three or four different fonts and sizes).
 pub(crate) fn connect_line_for(kind: &str, cx: &App) -> Option<Div> {
     connecting(kind, cx).map(|c| connect_line_at(kind, &c, true, cx))
 }
@@ -1306,15 +1306,14 @@ fn follow(kind: String, rx: nova_data::async_channel::Receiver<Connect>, cx: &mu
     cx.spawn(async move |cx| {
         while let Ok(step) = rx.recv().await {
             let _ = cx.update(|cx| {
-                // A login the CLI already holds is used, never asked about (owner, Nov 28 walk: "Says I'm there. I don't
-                // need to sign in again ... it's there, use it").
+                // A login the CLI already holds is used, never asked about: the person need not sign in again.
                 if matches!(step, Connect::Already { .. }) {
                     cx.default_global::<Adopted>().0.push(kind.clone());
                     return adopt_login(kind.clone(), cx);
                 }
                 if let Connect::AwaitingCode { url } = &step {
                     code_field(&kind, cx);
-                    // The first run's chat box takes the code too (Max, Nov 25 walk); this row's field serves Settings.
+                    // The first run's chat box takes the code too; this row's field serves Settings.
                     let k = kind.clone();
                     crate::pages::foundations::first_run::ask_for_code(&kind, Some(url.clone()).filter(|u| !u.is_empty()), move |code, cx| submit_sign_in_code(&k, code, cx), cx);
                 } else if let Some(f) = cx.default_global::<CodeFields>().0.remove(&kind) {
@@ -1698,7 +1697,7 @@ const ACCT_X: f32 = super::master_detail::DETAIL_PAD;
 fn account_row(p: &Prov, a: &AccountRow, window: &mut Window, cx: &App) -> super::ui::Row {
     let t = cx.theme().clone();
     let (_, tip) = state_word(p, a);
-    // Only the account being signed in is "Checking"; every other row keeps its own state (12.png: both sat at Checking).
+    // Only the account being signed in is "Checking"; every other row keeps its own state (both sat at Checking).
     let target = cx.try_global::<ConnectTarget>().and_then(|c| c.0.get(&p.kind).cloned()).flatten();
     let is_target = match target {
         Some(id) => id == a.id,
@@ -1733,7 +1732,7 @@ fn account_row(p: &Prov, a: &AccountRow, window: &mut Window, cx: &App) -> super
     r.right(one).right(trail(tsel, (a.id != default_id(&p.kind)).then(|| more_menu(a))))
 }
 
-/// An account row's one state (review 12 §2), drawn at the right of the row: its plan (or how it is connected) while
+/// An account row's one state, drawn at the right of the row: its plan (or how it is connected) while
 /// signed in, a Sign in or Sign in again button when it cannot run, and Checking while a sign-in is under way.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowState {
@@ -1753,7 +1752,7 @@ pub fn row_state(a: &AccountRow, checking: bool) -> RowState {
     }
 }
 
-/// An account's name (review 12): the one it was given; a CLI sign-in adopted as "Default" (or unnamed) reads
+/// An account's name: the one it was given; a CLI sign-in adopted as "Default" (or unnamed) reads
 /// "<Provider> account", never "Default".
 pub fn account_name(p: &Prov, a: &AccountRow) -> String {
     match a.name.trim() {
@@ -1802,7 +1801,7 @@ fn more_menu(a: &AccountRow) -> gpui::AnyElement {
 /// The account's plan as quiet text (607: once, no pill), then the email the CLI's status reported.
 fn plan_quiet(a: &AccountRow, cx: &App) -> Div {
     let t = cx.theme().clone();
-    // Review 12 ranks: a known plan ("Max") at 13/600 in text; "Signed in" or "API key" in the state rank.
+    // The ranks: a known plan ("Max") at 13/600 in text; "Signed in" or "API key" in the state rank.
     let known = a.plan.as_ref().is_some_and(|p| !p.is_empty());
     // Tests read the plan the row shows (the CLI's own status read it back) from this selector.
     let psel = format!("acct-plan-{}:{}", a.id, a.plan.clone().unwrap_or_default());
@@ -1988,10 +1987,10 @@ pub fn summary(p: &Prov) -> (String, String) {
     (plan, status)
 }
 
-/// The providers most people use: listed first with any provider set up; "Show more" lists the rest (Max Nov 22).
+/// The providers most people use: listed first with any provider set up; "Show more" lists the rest.
 pub const POPULAR: [&str; 4] = ["claude", "codex", "antigravity", "cursor"];
 
-/// Review 12: Antigravity is Google's entry, so Gemini CLI is listed nowhere: not in Providers, its add tiles, the
+/// Antigravity is Google's entry, so Gemini CLI is listed nowhere: not in Providers, its add tiles, the
 /// model menu (it reads [`connected_kinds`]) or usage.
 pub const RETIRED: [&str; 1] = ["gemini"];
 
@@ -2020,7 +2019,7 @@ fn stage_custom(kind: &str, cx: &mut App) {
     }
 }
 
-/// The Add provider dialog (Max, Nov 22: T3 Code's `AddProviderInstanceDialog`, MIT, in the Pilots flow's 1-2-3
+/// The Add provider dialog (T3 Code's `AddProviderInstanceDialog`, MIT, in the Pilots flow's 1-2-3
 /// cadence): Provider, Name and Connect. Step 0 picks a tile (`pick`); Continue takes the quick path (the CLI's own
 /// sign-in, a preset's key), More options walks Name (the label) and Connect (sign-in method, key, program path or
 /// base URL), and Connect does it. A provider may have any number of instances (accounts): each add is one more.
@@ -2165,7 +2164,7 @@ fn open_dialog_overlay(window: &mut Window, cx: &mut App) {
         close_add_form(cx);
         cx.set_global(AfterSave(None));
     });
-    // Over the Settings sheet, not in its place: closing the dialog returns to the same page (Max, Nov 22).
+    // Over the Settings sheet, not in its place: closing the dialog returns to the same page.
     overlays::open_over(o, window, cx);
 }
 
@@ -2553,8 +2552,8 @@ fn provider_step(window: &mut Window, cx: &mut App) -> (Div, Div) {
             },
         ));
         // The pick's own check has not answered yet: its primary holds its place, disabled, instead of the footer showing
-        // one control and then swapping to another (Max's walk, Nov 25: Devin "shows configure manually and then it
-        // loads the configure Devin button").
+        // one control and then swapping to another (Devin showed "Configure manually" and then loaded the "Configure
+        // Devin" button).
         let waiting = matches!(p, AddPick::Cli(k) if nova_data::api(cx).is_some() && probe_row(k, cx).is_none());
         let ready = match p {
             AddPick::Cli(k) => !waiting && installed(k, cx),
@@ -2717,7 +2716,7 @@ pub(crate) fn start_code_login(kind: &str, cx: &mut App) {
                             cx.open_url(&url);
                         }
                         let field = cx.new(|cx| TextField::new("Paste authorization code or callback URL", Role::BODY, cx));
-                        // The first run's chat box takes the code (Max, Nov 25 walk); this panel's field serves Add provider.
+                        // The first run's chat box takes the code; this panel's field serves Add provider.
                         let (kind, sent, open) = (k2.clone(), h2.clone(), url.clone());
                         crate::pages::foundations::first_run::ask_for_code(&k2, Some(open), move |code, cx| {
                             sent.submit(code)?;
@@ -3134,7 +3133,7 @@ fn config_step(window: &mut Window, cx: &mut App) -> (Div, Div) {
                     }
                     _ => {}
                 }
-                // Max, Nov 25 walk: Save waits for a signed-in provider and a model, never for the test run.
+                // Save waits for a signed-in provider and a model, never for the test run.
                 setup_save = Some((kind.clone(), installed_probe && auth_status == Some(AuthStatus::Authenticated)));
                 ready = false;
             } else {
@@ -3185,7 +3184,7 @@ fn config_step(window: &mut Window, cx: &mut App) -> (Div, Div) {
                 let named = add_form(cx).map(|f| f.0.read(cx).text().trim().to_string()).unwrap_or_default();
                 let kind = nova_data::seq_accounts::Provider::custom(&named, "").id().to_string();
                 let boxed = |sel: &'static str, f: Entity<TextField>, cx: &App| div().debug_selector(move || sel.into()).child(super::master_detail::field_box(f, cx)).into_any_element();
-                // Max's rule (walk r6: "minimal friction"): the placeholders say what each field takes.
+                // Minimal friction: the placeholders say what each field takes.
                 body = body.child(md("add-url", "Base URL", None, Some(boxed("add-url-field", url, cx)), false, cx));
                 body = body.child(md("add-key", "API key", None, Some(boxed("add-key-field", key, cx)), true, cx));
                 let b = browsing(&kind, cx);
@@ -3326,7 +3325,7 @@ fn add_provider_button(open: &str, window: &mut Window, cx: &mut App) -> gpui::A
     div().id("provider-add-tip").tooltip(Tooltip::text("Add provider")).debug_selector(|| "provider-add".into()).child(b).into_any_element()
 }
 
-/// The providers the list shows (Max, Nov 22: T3 Code's master–detail): every one set up (an account, or a custom
+/// The providers the list shows (T3 Code's master–detail): every one set up (an account, or a custom
 /// one) or with its CLI on this computer, the set-up ones first. The rest wait in Add provider's grid.
 pub fn listed(list: Vec<Prov>) -> Vec<Prov> {
     list.into_iter().filter(added).collect()
@@ -3467,7 +3466,7 @@ fn list_item(p: &Prov, selected: bool, last: bool, window: &mut Window, cx: &mut
     div().debug_selector(move || said).child(super::master_detail::item(it, go, last, window, cx))
 }
 
-/// A version as the list draws it (review 12): cut at its first hyphen or plus, `2026.07.23-e383d2b` reads
+/// A version as the list draws it: cut at its first hyphen or plus, `2026.07.23-e383d2b` reads
 /// `2026.07.23`; the detail's head keeps the whole string.
 pub fn short_version(v: &str) -> &str {
     v.split(['-', '+']).next().unwrap_or(v)
@@ -3508,7 +3507,7 @@ fn providers_head(open: &str, list: &[Prov], window: &mut Window, cx: &mut App) 
 }
 
 /// The provider picked in the list, its detail on the right: master–detail (T3's), never a row that expands.
-/// When nothing is set up yet (Max, Nov 25 2026), skip the empty 2-column split and show the provider tiles directly.
+/// When nothing is set up yet, skip the empty 2-column split and show the provider tiles directly.
 fn providers_split(open: &str, all: Vec<Prov>, window: &mut Window, cx: &mut App) -> Div {
     let list = listed(all);
     if list.is_empty() {
@@ -3690,7 +3689,7 @@ fn detail(p: &Prov, window: &mut Window, cx: &mut App) -> Div {
     models_fold(d, &kind, window, cx)
 }
 
-/// Review 12: one small grey "Update" (the agents page's control) while a newer version exists; pressed, its word
+/// One small grey "Update" (the agents page's control) while a newer version exists; pressed, its word
 /// shimmers "Updating" until the new version is read and the button leaves (`provider-<kind>-update:<Update|Updating>`).
 fn update_button(kind: &str, tip: String, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     let t = cx.theme().clone();
@@ -3789,8 +3788,8 @@ pub fn page(open: &str, window: &mut Window, cx: &mut App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    /// Max, Nov 25 2026 walk (Devin): "It shows configure manually and then it loads the configure Devin button, which is
-    /// very annoying." While the pick's own check has not answered, the footer's primary holds its place, disabled; it is
+    /// Devin showed "Configure manually" and then loaded the "Configure Devin" button, a jarring swap.
+    /// While the pick's own check has not answered, the footer's primary holds its place, disabled; it is
     /// never absent and never two at once.
     #[gpui::test]
     fn the_continue_button_holds_its_place_while_the_pick_is_checked(cx: &mut gpui::TestAppContext) {
@@ -3807,8 +3806,8 @@ mod tests {
         assert_eq!(primaries(cx), [true, false], "checking: the held primary, and no other");
     }
 
-    /// Owner, walk Nov 29 16:22, shot 13: "I'd love a loading animation if it's showing checking, like a spinning
-    /// circle." While a provider is checked its head shows the working mark beside "Checking", and drops it after.
+    /// "Checking" wants a loading animation, like a spinning
+    /// circle. While a provider is checked its head shows the working mark beside "Checking", and drops it after.
     #[gpui::test]
     fn checking_a_provider_shows_the_working_mark(cx: &mut gpui::TestAppContext) {
         let (api, cx) = rev_window(cx, "p3-check-busy", "providers/claude");
@@ -3832,7 +3831,7 @@ mod tests {
         assert!(drawn(cx, "provider-claude-check-busy").is_none(), "done: the mark goes");
     }
 
-    /// Max (Nov 25 walk): Claude's sign-in ends on a code pasted back and nothing took it. When the login prints its
+    /// Claude's sign-in ends on a code pasted back and nothing took it. When the login prints its
     /// prompt the account row says it needs the code and the first run's bar is the paste target; the code goes to the
     /// login, which ends signed in, and the bar is a plain one again.
     #[gpui::test]
@@ -3876,8 +3875,8 @@ mod tests {
 
     use super::*;
 
-    /// Max: "Why are we offering cursor? Cursor is called... grok build", and at 15:24, "grok build rename could
-    /// actually take place as well". The entry that runs the `grok` CLI over ACP is Grok Build, with the xAI mark;
+    /// The entry offered as Cursor was really Grok Build, so it is renamed.
+    /// The entry that runs the `grok` CLI over ACP is Grok Build, with the xAI mark;
     /// Cursor's own agent (`cursor`, `cursor-agent`) keeps its name and is listed on Coding apps as Cursor Agent only
     /// where it is installed.
     #[test]
@@ -3944,7 +3943,7 @@ mod tests {
             &[],
         );
         assert!(!gone[0].cli, "an account without its CLI");
-        // Review 12: Gemini CLI is listed nowhere, whether it holds an account or is installed (Antigravity is Google's).
+        // Gemini CLI is listed nowhere, whether it holds an account or is installed (Antigravity is Google's).
         let gemini = vec![ProviderAccounts { provider: "gemini".into(), accounts: vec![acct("g", "gemini", "Key", None, ConnectedAs::ApiKey, true)], overrides: vec![] }];
         assert!(merge(gemini, &["gemini".into(), "antigravity".into()]).iter().all(|p| p.kind != "gemini"), "Gemini CLI is dropped");
         assert_eq!(merge(vec![], &["antigravity".into()])[0].kind, "antigravity", "control: Antigravity stays");
@@ -4030,7 +4029,7 @@ mod tests {
     fn a_provider_row_never_says_an_email_in_place_of_a_plan() {
         let mut p = sample()[0].clone();
         let mut a = acct("e", "claude", "Work", None, ConnectedAs::CliSignIn, true);
-        a.identity = Some("max@example.com".into());
+        a.identity = Some("ana@example.com".into());
         p.accounts = vec![a];
         assert_eq!(summary(&p), (String::new(), "Signed in".to_string()), "1034: no plan, an email: the head says neither");
         // Control: the plan still leads when there is one.
@@ -4133,7 +4132,7 @@ mod tests {
     fn xai_and_google_rows_have_openais_shape_with_their_three_sample_models() {
         let list = sample();
         let kinds: Vec<&str> = list.iter().map(|p| p.kind.as_str()).collect();
-        // Review 12: Gemini CLI left the list (Google's entry is Antigravity); xAI follows OpenAI.
+        // Gemini CLI left the list (Google's entry is Antigravity); xAI follows OpenAI.
         assert_eq!(kinds, ["claude", "codex", "grok", "cursor", "opencode", "pi", "devin"], "xAI joins the list after OpenAI, same order as the others");
         let xai = &list[2];
         assert_eq!(pname(xai), "xAI");
@@ -4153,7 +4152,7 @@ mod tests {
     #[test]
     fn onboarding_tiles_and_provider_rows_share_one_display_name() {
         let tiles = crate::pages::foundations::data::onboarding_providers(&nova_kit::Theme::light());
-        // Derived by kind: two catalog names that run on one program (Google and Antigravity, review 12) are one tile.
+        // Derived by kind: two catalog names that run on one program (Google and Antigravity) are one tile.
         let mut kinds = std::collections::BTreeSet::new();
         for p in nova_kit::catalog::Provider::ALL {
             let kind = clis::kind_of(p);
@@ -4174,7 +4173,7 @@ mod tests {
         }
     }
 
-    /// Review 12 §2: an account row draws exactly one state, derived over all four cases (signed in with its plan or
+    /// An account row draws exactly one state, derived over all four cases (signed in with its plan or
     /// without, signed out, expired, checking): the row never holds two state words, and a row that cannot run offers
     /// its one Sign in button. Rewrites 1034's dot test (the dot became words, the words became one state).
     #[gpui::test]
@@ -4320,7 +4319,7 @@ mod tests {
         found
     }
 
-    /// Max, Nov 22 (T3 Code's `AddProviderInstanceDialog`): Add provider is one dialog with a stepper over Provider,
+    /// T3 Code's `AddProviderInstanceDialog`: Add provider is one dialog with a stepper over Provider,
     /// Identity and Config. A tile picks (the dialog stays on Provider); Configure manually walks Identity's label and
     /// Config's sign-in method, where the CLI's own login is the default and an API key the second way in; Back walks
     /// back; Continue with X is the one-click path.
@@ -4402,7 +4401,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// Max's walk (Nov 25, 15.png): "Could not save the provider" with "zero reasons why" (the reason hid in a hover
+    /// "Could not save the provider" gave no reason why (the reason hid in a hover
     /// tooltip). The toast line now carries the cause as a sentence; a raw cause stays in the hover and the line says
     /// to try again.
     #[gpui::test]
@@ -4473,7 +4472,7 @@ mod tests {
         clis::Cli { kind: kind.into(), name: kind.to_string().into(), path: Some(format!("/usr/local/bin/{kind}").into()), version: Some("2.1.0".into()), sign_in, account: None, env: Vec::new(), cwd: None, install: None }
     }
 
-    /// B7 (Max's walk, Nov 22; T3 Code): a CLI found on this computer is offered to add, never switched on for the
+    /// B7 (T3 Code): a CLI found on this computer is offered to add, never switched on for the
     /// person. Until it is added it is not connected, so no picker offers it; added, its signed-in account counts; a
     /// CLI sign-in stops counting once the CLI says it is signed out, an API key does not.
     #[test]
@@ -4508,19 +4507,19 @@ mod tests {
         assert!(!connected(&p, Some(&clis::SignIn::Unknown)), "an unknown check leaves the stored state");
     }
 
-    /// Max's Mac (Nov 22): Claude Code signed in on its own (the keychain), accounts.db holding no Claude row. It is
+    /// A Mac where Claude Code signed in on its own (the keychain), accounts.db holding no Claude row. It is
     /// the person's own setup: one connected Claude row under `default-claude` with its email and plan, offered by the
     /// pickers, not "available to add". A found CLI that is signed out stays available to add.
     #[test]
     fn a_cli_signed_in_on_its_default_home_is_one_connected_row() {
         let found = |kind: &str| Prov { kind: kind.into(), accounts: vec![], cli: true, overrides: vec![], custom: None };
         let list = vec![found("claude"), found("codex")];
-        let signed_in = vec![("claude".to_string(), Some("max@example.com".to_string()), Some("Max 20x".to_string()))];
+        let signed_in = vec![("claude".to_string(), Some("ana@example.com".to_string()), Some("Max 20x".to_string()))];
         let list = with_default_sign_ins(list, &signed_in);
         let claude = list.iter().find(|p| p.kind == "claude").unwrap();
         assert_eq!(claude.accounts.len(), 1, "one row for the CLI's own sign-in");
         let a = &claude.accounts[0];
-        assert_eq!((a.id.as_str(), a.identity.as_deref(), a.plan.as_deref()), ("default-claude", Some("max@example.com"), Some("Max 20x")));
+        assert_eq!((a.id.as_str(), a.identity.as_deref(), a.plan.as_deref()), ("default-claude", Some("ana@example.com"), Some("Max 20x")));
         assert!(a.is_default && a.sign_in == SignIn::SignedIn && a.connected_as == ConnectedAs::CliSignIn);
         assert!(connected(claude, Some(&clis::SignIn::SignedIn)), "connected: the pickers offer it");
         assert_eq!(listed(list.clone()).iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), ["claude"], "in the providers list");
@@ -4559,7 +4558,7 @@ mod tests {
         assert_eq!(clis::auth_of("cursor", "anything"), None);
     }
 
-    /// Max's Mac through the page: Claude Code and Codex signed in on their own, accounts.db empty. Contract change
+    /// That Mac through the page: Claude Code and Codex signed in on their own, accounts.db empty. Contract change
     /// (provider add flow, Nov 24): a sign-in Nova never added stays off. No row, no picker offers it, nothing is
     /// offered to add, and Add provider is the way in; once added it is a connected row the pickers offer.
     #[gpui::test]
@@ -4750,7 +4749,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// R10n, Max Nov 22: T3 Code's per-provider switch sits on each set-up provider's own row. Off keeps the
+    /// R10n: T3 Code's per-provider switch sits on each set-up provider's own row. Off keeps the
     /// provider's accounts but marks its kind off for the pickers; on again takes the mark back.
     #[gpui::test]
     fn a_providers_row_switches_off_and_on_for_the_pickers(cx: &mut gpui::TestAppContext) {
@@ -4797,7 +4796,7 @@ mod tests {
         assert!(drawn(vcx, "provider-claude-program").is_none(), "a closed provider draws none");
     }
 
-    /// Review 12: a provider's name is never cut. In a narrow list a long build string ("v2026.07.23-e383d2b", Cursor's)
+    /// A provider's name is never cut. In a narrow list a long build string ("v2026.07.23-e383d2b", Cursor's)
     /// gives way first: the name keeps the width it has with no version, and the version draws narrower than its text.
     #[gpui::test]
     fn a_long_version_gives_way_before_the_providers_name(cx: &mut gpui::TestAppContext) {
@@ -4870,7 +4869,7 @@ mod tests {
         assert!(drawn(vcx, "one-status-glyph").is_none(), "control: no state, no glyph");
     }
 
-    /// Review 12 §2: an account shows its plan ("Max 20x") in the plan rank and never the word "Default": a CLI sign-in
+    /// An account shows its plan ("Max 20x") in the plan rank and never the word "Default": a CLI sign-in
     /// adopted as "Default" reads "<Provider> account", and the row's code draws no Default word (planted control).
     #[gpui::test]
     fn an_account_shows_its_plan_and_never_the_word_default(cx: &mut gpui::TestAppContext) {
@@ -4896,7 +4895,7 @@ mod tests {
         assert!(drawn(cx, &format!("acct-state-{work}:Plan(\"Max 20x\")")).is_some(), "and its one state");
     }
 
-    /// Review 12 §2 and amendment 3: the default account wears the crown where T3 marks its default (right after the
+    /// The default account wears the crown where T3 marks its default (right after the
     /// name), and only one account of a provider does. A property of the set: every sample provider, every account.
     #[gpui::test]
     fn the_default_account_wears_the_crown_and_only_one_does(cx: &mut gpui::TestAppContext) {
@@ -4924,7 +4923,7 @@ mod tests {
         assert!(seen >= 2, "control: the sample has defaults to crown ({seen})");
     }
 
-    /// Review 12 §2: no radio or check marks a default any more (the crown does). A source scan of the page's code,
+    /// No radio or check marks a default any more (the crown does). A source scan of the page's code,
     /// with a planted control.
     #[test]
     fn no_radio_or_check_marks_a_default() {
@@ -4934,7 +4933,7 @@ mod tests {
         assert!(marks("card::pick_mark(card::Pick::Radio, a.is_default, cx)"), "control: the scan finds a planted radio");
     }
 
-    /// 607, review 12: an account row is its name, the crown on the default, the plan as its state and one "..." menu
+    /// 607: an account row is its name, the crown on the default, the plan as its state and one "..." menu
     /// holding Set as default (T3's place for it), Rename and Remove — no pill, toggle, pencil or trash on the row. The menu's items only
     /// draw in the full window (the popover is a window overlay), so the menu part boots one.
     #[gpui::test]
@@ -4981,7 +4980,7 @@ mod tests {
         assert!(drawn(cx, &format!("acct-crown-{second}")).is_some() && drawn(cx, &format!("acct-crown-{id}")).is_none(), "the crown moves with it");
     }
 
-    /// Max, Nov 22 (T3 Code's master–detail; contract change from Nov 17's fold-out): a row selects its provider and the
+    /// T3 Code's master–detail (contract change from Nov 17's fold-out): a row selects its provider and the
     /// detail beside the list shows that provider's accounts alone. Selecting another swaps the detail; selecting the
     /// same one again keeps it (nothing folds). The expired one's detail offers Sign in again.
     #[gpui::test]
@@ -5053,13 +5052,13 @@ mod tests {
         for k in ["gemini", "opencode", "devin"] {
             assert!(drawn(cx, &format!("provider-{k}")).is_none(), "{k}: nothing set up, not listed");
         }
-        assert!(drawn(cx, "available-gemini").is_none(), "Gemini CLI is not offered either (review 12)");
+        assert!(drawn(cx, "available-gemini").is_none(), "Gemini CLI is not offered either");
         assert!(drawn(cx, "providers-add-item").is_some(), "Add provider closes the list");
         let tiles: Vec<String> = cx.update(|_, cx| add_tiles(cx).iter().map(|(p, _, _)| tile_id(p)).collect());
         for k in ["antigravity", "opencode", "devin", "grok"] {
             assert!(tiles.contains(&format!("add-cli-{k}")), "{k} is a tile in Add provider: {tiles:?}");
         }
-        assert!(!tiles.contains(&"add-cli-gemini".to_string()), "Gemini CLI is no tile (review 12): {tiles:?}");
+        assert!(!tiles.contains(&"add-cli-gemini".to_string()), "Gemini CLI is no tile: {tiles:?}");
         assert!(tiles.contains(&"add-preset-OpenRouter".to_string()) && tiles.last().map(String::as_str) == Some("add-custom"), "the presets, then Custom last: {tiles:?}");
     }
 
@@ -5136,7 +5135,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// Nov 25 walk: a pasted-code sign-in continues on the account rows' left edge, not indented under them.
+    /// A pasted-code sign-in continues on the account rows' left edge, not indented under them.
     #[gpui::test]
     fn the_pasted_code_row_starts_on_the_account_rows_left_edge(cx: &mut gpui::TestAppContext) {
         struct Page;
@@ -5436,7 +5435,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 22: Add provider never leaves Settings. Opened from the Settings sheet, the dialog stacks over the
+    /// Add provider never leaves Settings. Opened from the Settings sheet, the dialog stacks over the
     /// sheet; closing it (the x, or Escape) returns to the same sheet on the same page, and the screen under the
     /// sheet never changes.
     #[gpui::test]
@@ -5477,7 +5476,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// Review 12 §2: the list's lines hold five distinct ranks: no two of name, state, version, section name and row
+    /// The list's lines hold five distinct ranks: no two of name, state, version, section name and row
     /// action share size, weight, face and ink, in light and in dark (derived from the ranks the list draws with).
     #[test]
     fn provider_lines_hold_five_distinct_ranks() {
@@ -5497,7 +5496,7 @@ mod tests {
         assert_eq!((planted.0.size, planted.0.weight, (planted.1)(&t)), (ACTION_RANK.0.size, ACTION_RANK.0.weight, (ACTION_RANK.1)(&t)));
     }
 
-    /// Review 12 §2: Gemini CLI is listed nowhere: not in Providers (listed or available), its add tiles, the model
+    /// Gemini CLI is listed nowhere: not in Providers (listed or available), its add tiles, the model
     /// menu's providers (what `connected_kinds` reads) or the usage series. Derived over every list the page draws from.
     #[gpui::test]
     fn gemini_cli_is_listed_nowhere(cx: &mut gpui::TestAppContext) {
@@ -5524,7 +5523,7 @@ mod tests {
         assert!(retired("gemini") && !retired("antigravity"));
     }
 
-    /// Review 12 §2: a provider's update is one small "Update" button (not an icon), shimmering "Updating" while it runs,
+    /// A provider's update is one small "Update" button (not an icon), shimmering "Updating" while it runs,
     /// and gone once the new version is read.
     #[gpui::test]
     fn update_is_one_button_and_leaves_when_the_version_lands(cx: &mut gpui::TestAppContext) {
@@ -5558,7 +5557,7 @@ mod tests {
         assert!(drawn(cx, "provider-claude-version:v2.1.300").is_some(), "and the head names the new version");
     }
 
-    /// Review 12 §2 (Max: "models should be a dropdown"): a provider's default model is chosen from a Select; a pick
+    /// Models are a dropdown: a provider's default model is chosen from a Select; a pick
     /// makes that model the first the model menu offers (the person's order).
     #[gpui::test]
     fn models_are_chosen_from_a_select(cx: &mut gpui::TestAppContext) {
@@ -5580,7 +5579,7 @@ mod tests {
         assert_eq!(cx.update(|_, cx| prefs(cx).order.first().cloned()), Some(second.to_string()), "and leads the order the menu ranks by");
     }
 
-    /// Review 12 §2: "Shown in the model menu" is a Select of checked rows under Default model. Owner Nov 25: it reads the
+    /// "Shown in the model menu" is a Select of checked rows under Default model. It reads the
     /// shown models' names (was: how many); a row's pick unchecks (hides) or checks (shows) that model, and the menu
     /// stays open.
     #[gpui::test]
@@ -5620,7 +5619,7 @@ mod tests {
         assert_eq!(leads, [false, true]);
     }
 
-    /// Review 12 §2: a provider's name never clips and its version gives way first, at 320, 480 and 736 with the longest
+    /// A provider's name never clips and its version gives way first, at 320, 480 and 736 with the longest
     /// real version (Cursor's build string), and the state beside the version stays whole; the list cuts the version at its
     /// first hyphen, the detail keeps it whole.
     #[gpui::test]

@@ -118,7 +118,7 @@ test("negative control: lines that never cross fail chat back and the run", asyn
 test("negative control: a yes that never lands fails approve on both ends", async () => {
   const [m, j] = await run(fakePair({ approveLands: false }), { stepMs: 300 });
   assert.equal(m.approve, "Sam is not a friend after the yes");
-  assert.equal(j.approve, "Max's yes never arrived");
+  assert.equal(j.approve, "Ana's yes never arrived");
   for (const r of [m, j]) assert.equal(await quiet(() => report(r)), 1);
 });
 

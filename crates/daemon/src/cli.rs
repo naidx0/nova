@@ -2844,8 +2844,8 @@ fn profiles_list(p: &sequence_core::profiles::Profiles, as_json: bool) {
 
 #[cfg(test)]
 mod tests {
-    /// The Usage page fills from the CLIs' own logs before any account is added (Max's walkthrough, Nov 21 2026: Usage
-    /// showed nothing while ~/.claude and ~/.codex held sessions). A default home an account already covers is read once.
+    /// The Usage page fills from the CLIs' own logs before any account is added (Usage must not show
+    /// nothing while ~/.claude and ~/.codex hold sessions). A default home an account already covers is read once.
     #[test]
     fn usage_reads_the_default_cli_homes_unless_an_account_covers_them() {
         use std::path::Path;

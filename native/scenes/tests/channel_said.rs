@@ -1,4 +1,4 @@
-//! Walk r4 lane C (owner, Nov 28, 52: "No messages yet after I said hello"): a channel's sidebar line is its newest
+//! A channel said "No messages yet" after a hello: a channel's sidebar line is its newest
 //! message, whoever said it; a person's own words count in a channel where no Pilot answers.
 
 #[gpui::test]
@@ -55,7 +55,7 @@ fn empty_channel<'a>(cx: &'a mut TestAppContext, tag: &str) -> (std::sync::Arc<n
     (api, key, vcx)
 }
 
-/// Walk r4 (owner, Nov 28, 52: "with a small chat like that it's difficult to communicate"): an empty channel says what
+/// A bare empty chat is hard to start in: an empty channel says what
 /// it is and how to start, its mark, its name and one line, in the middle of the page.
 #[gpui::test]
 fn an_empty_channel_shows_its_mark_its_name_and_how_to_start(cx: &mut TestAppContext) {
@@ -67,7 +67,7 @@ fn an_empty_channel_shows_its_mark_its_name_and_how_to_start(cx: &mut TestAppCon
     assert!((f32::from(mark.center().x) - f32::from(hint.center().x)).abs() <= 1., "centred on one axis: {mark:?} {hint:?}");
 }
 
-/// Walk r4 (owner, Nov 28, 52: "No messages yet after I said hello"): New, Channel, a hello. The channel opens with the
+/// "No messages yet" after a hello: New, Channel, a hello. The channel opens with the
 /// hello in it on the next frame and no empty state behind it, and its sidebar row says the hello.
 #[gpui::test]
 fn a_hello_that_starts_a_channel_shows_in_it_at_once(cx: &mut TestAppContext) {

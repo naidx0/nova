@@ -65,7 +65,7 @@ pub enum Face {
     Person { initials: SharedString, fill: u32 },
     Icon(&'static str),
     /// One of the person's linked computers: the computer's tile, and while it is online the sidebar's small dot in green
-    /// on the row's right (owner: "Online just be a green status thing").
+    /// on the row's right (online is just a green status dot).
     Device { online: bool },
 }
 
@@ -430,8 +430,8 @@ pub struct Composer {
     pub blank_sends: bool,
     /// What the send circle says it does, as its tooltip, while the box answers a question (Next, Send).
     pub send_tip: Option<SharedString>,
-    /// A quiet word button in the mic's place, before send (Max, Nov 25 walk: "the skip button can replace the
-    /// microphone button"): the first run's Skip. A short word: its slot is [`ASIDE_W`] wide.
+    /// A quiet word button in the mic's place, before send (the Skip button takes the microphone's
+    /// place): the first run's Skip. A short word: its slot is [`ASIDE_W`] wide.
     pub aside: Option<(SharedString, AsideHook)>,
     /// When set, "+" opens the shared overlay menu through it instead of the built-in Add list.
     pub on_add: Option<AddHook>,
@@ -462,7 +462,7 @@ pub struct Composer {
     /// How wide the box may grow: [`CHAT_COLUMN`], or a coding thread's wider column.
     pub column: f32,
     model_slot: crate::overlays::AnchorSlot,
-    /// The picked row's runner (the agent that runs the model) and effort, when the menu said (review 12 §4).
+    /// The picked row's runner (the agent that runs the model) and effort, when the menu said.
     pub runner: Option<SharedString>,
     pub effort: Option<usize>,
     /// The prompt stash (T3 Code's composer stash): Cmd+S sets the draft aside; its tab over the box brings it back.
@@ -495,11 +495,11 @@ pub struct Composer {
     pub collapsed: bool,
     /// Sticky grown state (hysteresis between pill and box).
     grown: bool,
-    /// A start page's box (Reason's New, walk-r2 lane L): the grown box from the first frame, its words on top and the
+    /// A start page's box (Reason's New): the grown box from the first frame, its words on top and the
     /// + and the tail in a row under them, empty or not.
     tall: bool,
-    /// Folded to the one-line pill while the reader is up the thread (walk r5, owner Nov 29: "if you scroll up, the
-    /// chat box actually minimizes ... to that one line one"); focus or typing opens it again.
+    /// Folded to the one-line pill while the reader is up the thread (scrolled up, the
+    /// chat box minimizes to its one line); focus or typing opens it again.
     folded: bool,
     /// The box's height as drawn and its move to a new one: it grows on a spring, at once under reduced motion.
     drawn_h: f32,
@@ -561,7 +561,7 @@ impl Focusable for Composer {
     }
 }
 
-/// What the box holds between its words and send (Max, Nov 27 2026: "the model picker inside the chat box"): the
+/// What the box holds between its words and send (the model picker inside the chat box): the
 /// model and its effort as quiet words, a channel's running sub-threads, or nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Tail {
@@ -588,7 +588,7 @@ pub fn working_words(n: usize) -> String {
 /// Pill geometry (Good Company BRAND 16): a conversation's box at rest and while its words fit one row, and what it
 /// folds to while the reader is up the thread; a full pill with one hairline and no shadow, plus on the left, send on
 /// the right.
-// Owner, Nov 29 12:50 ("still too thick"): Reason's conversation box, computed: 46 high, a 1px edge and 8 padding round
+// Thinner, as Reason's: Reason's conversation box, computed: 46 high, a 1px edge and 8 padding round
 // 28 buttons (44 with the buttons 8 in before).
 pub const PILL_H: f32 = 46.0;
 /// The one-line box's round ends.
@@ -619,17 +619,16 @@ pub const GROWN_LEFT: f32 = sp_6;
 pub const ONE_LINE_H: f32 = GROWN_TOP + crate::controls::text_area::AreaStyle::MESSAGE.line + GROWN_BAR_H + 2.0 * LINE;
 /// The coding box's placeholder while a turn runs.
 pub const FOLLOW_UP: &str = "Send follow-up";
-/// Max, Nov 22: "the chat box looks too big ... Cursor's and Grok's are thinner, clean, with some translucency". Its
-/// fill lets the transcript under it show faintly through (round 2: 0.86 still read as a solid box).
+/// The chat box is thin and clean with some translucency, as Cursor's and Grok's are. Its
+/// fill lets the transcript under it show faintly through (0.86 still read as a solid box).
 pub const FILL_ALPHA: f32 = 0.74;
 /// The + and the right group sit on the pill's centre line; a child's place is measured inside the pill's hairline.
 pub const PLUS_TOP: f32 = (PILL_H - SEND_D) / 2.0 - LINE;
 /// The pill's hairline.
 const LINE: f32 = 1.0;
-/// The + and send are round buttons of one size, each as far in from the box's bottom and its end (walk r5, owner Nov
-/// 29: "the spacing for with the plus and the actual send is very uniform ... the icons are the same sizes"; walk r4 had
-/// 36). On the Pilot box ("the circle should get bigger"; Reason's was 28): 32, one size
-/// in every box.
+/// The + and send are round buttons of one size, each as far in from the box's bottom and its end (the plus and
+/// send spaced alike, their icons one size; it was 36). On the Pilot box ("the circle should get bigger"; Reason's was
+/// 28): 32, one size in every box.
 pub const SEND_D: f32 = 32.0;
 /// The + glyph: the send arrow's size and cut, so the two read as one pair.
 pub const PLUS_GLYPH: f32 = crate::icons::BOX_ICON;
@@ -637,7 +636,7 @@ pub const PLUS_GLYPH: f32 = crate::icons::BOX_ICON;
 pub const EDGE: f32 = (PILL_H - SEND_D) / 2.0;
 /// How far the + glyph moves down inside its button to sit on the pill's centre.
 pub const PLUS_DY: f32 = -0.5;
-// The bigger buttons (walk r4 C) give the words 8 after the plus, so a 360 box still holds the short placeholder.
+// The bigger buttons give the words 8 after the plus, so a 360 box still holds the short placeholder.
 const TEXT_X: f32 = EDGE + SEND_D + 8.0;
 const PILL_TEXT_W: f32 = 466.0;
 /// Where the words stop with nothing beside send: 10 before it.
@@ -669,7 +668,7 @@ impl Composer {
     pub fn new(id: impl Into<SharedString>, config: ComposerConfig, cx: &mut Context<Self>) -> Self {
         let area = cx.new(|cx| {
             let mut a = TextArea::new(config.placeholder.clone(), AreaStyle::MESSAGE, cx);
-            // Owner, Nov 28 23:21: the box's words were "too light gray"; its placeholder reads in the secondary ink.
+            // The box's words read too light a grey; its placeholder reads in the secondary ink.
             a.set_placeholder_secondary(true);
             a
         });
@@ -717,7 +716,7 @@ impl Composer {
             mode: ComposerMode::Compose,
             collapsed: false,
             grown: false,
-            // Owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner". As Reason's,
+            // Reason Machines' and Grok's boxes are much thinner. As Reason's,
             // a conversation's box rests as the one row and grows into two layers when its words need the room; only
             // New's box (set tall) is two layers at rest.
             tall: false,
@@ -1130,7 +1129,7 @@ impl Composer {
         self.sync_placeholder(cx);
     }
 
-    /// A coding thread (Max, Nov 22, after Grok's chat box): the model reads as words inside the box, at its right.
+    /// A coding thread (after Grok's chat box): the model reads as words inside the box, at its right.
     pub fn set_model_words(&mut self, on: bool, cx: &mut Context<Self>) {
         self.model_words = on;
         self.sync_placeholder(cx);
@@ -1406,7 +1405,7 @@ fn accent_send_blended(id: String, ready: f32, f: impl Fn(&mut Window, &mut App)
 }
 
 /// The send circle's fill and arrow at hover mix `h` (BRAND 2 and 16): the ink primary with a ground-colour arrow
-/// when there is something to send; empty, a fill one step off the box with a second-text arrow (Max, Nov 26: the solid
+/// when there is something to send; empty, a fill one step off the box with a second-text arrow (the solid
 /// second-text circle was too dark). The + wears a ring and the mic is bare, so the three still read apart. Never the
 /// theme's sky.
 /// How far the empty send circle sits from the box toward the ink.
@@ -1414,9 +1413,8 @@ pub const EMPTY_SEND: f32 = 0.08;
 
 pub fn send_ink(t: &crate::Theme, empty: bool, h: f32) -> (Hsla, Hsla) {
     if empty {
-        // Walk r5 (owner, Nov 29, 02 and 12: the faded ink disc's "colour on it's a little bit weird", "even the greyed
-        // out version just looks kind of iffy"): with nothing to send it is one quiet step off the box with a third-text
-        // arrow, the hover a step deeper; ready, the solid ink.
+        // The faded ink disc's colour looked off, greyed out or not: with nothing to send it is one quiet step off the
+        // box with a third-text arrow, the hover a step deeper; ready, the solid ink.
         (mix(t.composer_box, t.text1, EMPTY_SEND + 0.05 * h), t.text3)
     } else {
         (mix(t.text1, gpui::hsla(0., 0., 0.5, 1.), 0.12 * h), t.bg)
@@ -1429,13 +1427,13 @@ fn icon_button_at(id: String, glyph: &'static str, color: Hsla, dy: f32, ring: b
     let hs = hover_state(gpui::ElementId::Name(id.clone().into()), window, cx);
     let h = hover_mix(&hs, window, cx);
     let sel = id.clone();
-    // Owner, Nov 27 2026 (Reason's send bar): the + is a bare quiet glyph; its Nov 26 hairline ring is gone.
+    // After Reason's send bar: the + is a bare quiet glyph; its Nov 26 hairline ring is gone.
     let plus = ring && glyph == "plus";
     div()
         .id(gpui::ElementId::Name(id.into()))
         .debug_selector(move || sel)
         .flex_none()
-        // `ring`: a round button of the send circle's size (the + and the mic). No fill at rest (Max, Nov 26): send
+        // `ring`: a round button of the send circle's size (the + and the mic). No fill at rest: send
         // is the one filled circle, and the + alone wears a hairline. The rest stay the plain 28 icon button.
         .size(u(if ring { SEND_D } else { 28. }))
         .rounded(u(if ring { SEND_D / 2. } else { 6. }))
@@ -1446,14 +1444,14 @@ fn icon_button_at(id: String, glyph: &'static str, color: Hsla, dy: f32, ring: b
         .cursor_pointer()
         .on_hover(fade_listener(hs))
         .on_click(move |_, w, cx| f(w, cx))
-        // The + draws the send arrow's own cut and size (walk r5: "the icons are the same sizes").
+        // The + draws the send arrow's own cut and size (the icons are one size).
         .child(if ring { crate::icons::box_icon(glyph, color) } else { icon(glyph, PLUS_GLYPH, color) }.relative().top(u(dy)))
         .into_any_element()
 }
 
-/// A bar with the chat box's size and look holding one centred action in the body role (Max, Nov 30 19:28 on the watched
-/// talk's Close chat pill: "Almost like the chat box but just with the chat box size... just for consistency"): the
-/// box's height, its round ends, its translucent fill, edge and shadow; a hover washes it as the box's buttons do.
+/// A bar with the chat box's size and look holding one centred action in the body role (the watched
+/// talk's Close chat pill takes the chat box's size, for consistency): the box's height, its round ends, its
+/// translucent fill, edge and shadow; a hover washes it as the box's buttons do.
 pub fn bar(id: impl Into<SharedString>, text: impl Into<SharedString>, on_click: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
     let t = cx.theme().clone();
     let id: SharedString = id.into();
@@ -1582,7 +1580,7 @@ impl Composer {
                 .cursor_pointer()
                 .on_hover(fade_listener(hs))
                 .on_click(move |_, w, cx| f(w, cx))
-                // Quiet: the word darkens on hover, with no grey blob behind it (Max, Nov 25 walk, 02.png).
+                // Quiet: the word darkens on hover, with no grey blob behind it.
                 .child(label(word, Role::BUTTON, mix(t.text2, t.text1, h)))
                 .into_any_element()
         });
@@ -1646,7 +1644,7 @@ impl Composer {
                             let s = format!("{id}-model-name");
                             move || s
                         }).whitespace_nowrap())
-                        // The name in second text and its effort in third (DECISIONS, Nov 29 walk).
+                        // The name in second text and its effort in third (DECISIONS).
                         .children(level.map(|l| label(l, TAIL_WORD, t.text3).debug_selector({
                             let s = format!("{id}-model-level");
                             move || s
@@ -1680,12 +1678,12 @@ impl Composer {
         let slot = self.plus_slot.clone();
         // The + glyph's ink drew 0.5 below the pill's centre (measured on 101 at 2x: its art sits 0.25 low in its box); it sits on the centre.
         let button = icon_button_at(format!("{}-add", self.id), "plus", t.text2, PLUS_DY, true, |_, _| {}, window, cx);
-        // The menu opens on the press, as a native menu and T3's do (review 15: on the release it lagged the click).
+        // The menu opens on the press, as a native menu and T3's do (on the release it lagged the click).
         // A press while it is open lands on the layer's catcher, which closes it.
         div()
             .relative()
             .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                // The menu takes the keys; the + must not take focus after it (walk 1739 K1: Escape and typing were lost).
+                // The menu takes the keys; the + must not take focus after it (Escape and typing were lost).
                 w.prevent_default();
                 let hook = e.read(cx).on_add.clone();
                 match hook {
@@ -1795,7 +1793,7 @@ impl Composer {
                     let e = this.clone();
                     let e2 = this.clone();
                     let mut row = menu_row(gpui::ElementId::Name(format!("{id}-add-{i}").into()), *text, cx)
-                        // Owner (Nov 17 walk): what the add menu adds wears the painted tool tile, as tools do.
+                        // What the add menu adds wears the painted tool tile, as tools do.
                         .leading(div().debug_selector({ let sel = format!("{id}-add-tile-{i}"); move || sel }).child(crate::icons::tool_tile(glyph, MENU_TILE)))
                         .highlighted(self.highlight == i)
                         .on_enter(move |_, cx| e2.update(cx, |c, cx| {
@@ -1824,7 +1822,7 @@ impl Composer {
                     .occlude();
                 let mut rows = div().flex().flex_col();
                 for (i, m) in items.iter().enumerate() {
-                    // Reason's heads (walk r5, owner Nov 29, 10 and 11): each kind's rows under one head.
+                    // Reason's heads: each kind's rows under one head.
                     let group = mention_group(m);
                     if !group.is_empty() && (i == 0 || mention_group(&items[i - 1]) != group) {
                         let head_sel = format!("{id}-mention-head-{group}");
@@ -1833,7 +1831,7 @@ impl Composer {
                     let face_sel = format!("{id}-mention-face-{i}");
                     let face: AnyElement = match &m.face {
                         // The Pilot's tile beside the person's disc: one face slot (council 104r).
-                        // A Pilot is its bare mark (owner, Nov 15 night: no shape around a Pilot).
+                        // A Pilot is its bare mark (no shape around a Pilot).
                         Face::Mark(mk) => div().flex_none().size(u(MENTION_FACE)).flex().items_center().justify_center().debug_selector(move || face_sel.clone()).child(crate::icons::mark(*mk, MENTION_FACE - 2., &t)).into_any_element(),
                         Face::Person { initials, fill } => crate::marks::person_disc(initials.clone(), *fill, MENTION_FACE, face_sel.clone()).into_any_element(),
                         Face::Device { .. } => div()
@@ -1956,7 +1954,7 @@ impl Composer {
     }
 
     /// The open menu, and the one just closed while it leaves: each on the popover's surface, grown from the box's corner
-    /// as every kit menu grows from its anchor (walk r5, owner Nov 29, 12:50 image 1): from the scale of the shared
+    /// as every kit menu grows from its anchor: from the scale of the shared
     /// drop-in ([`present::POP`]) as it fades in, back toward it as it fades out, at once under
     /// reduced motion. GPUI has no transform, so the surface is sized to that share of the menu's measured size and the
     /// menu is pinned to the corner inside it, as the overlay layer's `scaled_frame` does.
@@ -1973,7 +1971,7 @@ impl Composer {
             }
         } else {
             if kind != std::mem::discriminant(&self.shown_menu) {
-                // Max ("people... open multiple times in a row"): the menu that just closed, opened
+                // People open things several times in a row: the menu that just closed, opened
                 // again while it leaves (an @ typed, cleared and typed again), turns back in from where it is, with its
                 // size; any other comes in fresh.
                 match self.menu_out.take() {
@@ -2114,7 +2112,7 @@ fn slash_rows(items: &[Command]) -> Vec<PickRow> {
                 CommandKind::Command => "Commands",
                 CommandKind::Slash => "Built in",
             };
-            // Reason's `/` list (owner, Nov 27: "take their pixel for pixel pilot/slash box"): a quiet line glyph, no tile.
+            // Reason's `/` list, pixel for pixel: a quiet line glyph, no tile.
             PickRow::new(format!("{i}"), c.name.clone()).lead(command_glyph(c)).desc(c.description.clone()).group(group)
         })
         .collect()
@@ -2133,7 +2131,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let this = cx.entity();
-        // A box folded to nothing opens no menu either: it would float over the pane beside it (walk r5, j4dn).
+        // A box folded to nothing opens no menu either: it would float over the pane beside it.
         let folded_away = (0.0..FOLDED_W).contains(&self.box_w.get());
         let overlay = if folded_away { None } else { self.menu_overlay(&this, window, cx) };
         let keys = {
@@ -2214,13 +2212,13 @@ impl Render for Composer {
         .top_0()
         .left_0()
         .size_full();
-        // Centred on its column whatever its own width (walk r5, owner Nov 29, 06: "left centred instead of middle centred").
+        // Centred on its column whatever its own width, never left-aligned.
         let base = keys.relative().w_full().max_w(u(self.column)).mx_auto().children(overlay).child(self.box_slot.probe()).child(width).children(tab);
         if let Some(start) = self.recording() {
             return base.child(self.recording_bar(start, &this, window, cx));
         }
         // A column folded narrower than the plus and send together (a pane beside it at the smallest window) draws no
-        // box: its controls would lie over whatever is beside it (walk r4 C).
+        // box: its controls would lie over whatever is beside it.
         if (0.0..FOLDED_W).contains(&self.box_w.get()) {
             return base;
         }
@@ -2229,7 +2227,7 @@ impl Render for Composer {
             move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
                 let f = a.read(cx).focus_handle_ref().clone();
                 window.focus(&f, cx);
-                // A focusable page under the box (a board) takes no focus from it (walk r5: the two-layer box's row
+                // A focusable page under the box (a board) takes no focus from it (the two-layer box's row
                 // under the words is box too, and a click there landed on the page).
                 window.prevent_default();
             }
@@ -2253,12 +2251,12 @@ impl Render for Composer {
         if self.focus_tween.active() || self.ready_tween.active() {
             window.request_animation_frame();
         }
-        // Focus is one quiet step, never a bright ring (walk 1739 K2: "It's so thick").
+        // Focus is one quiet step, never a bright, thick ring.
         let (a, b, k) = (t.border_composer, t.border_input, self.focus_tween.value());
         let border = gpui::hsla(b.h, b.s, a.l + (b.l - a.l) * k, a.a + (b.a - a.a) * k);
         let chips = self.chips(&this, cx);
-        // The box moves to a new height on a spring with a slight overshoot: it grows up as the words wrap (walk r5,
-        // owner Nov 29, 09: "when you start chatting, it kind of bounces up a little bit"). It folds and opens with the
+        // The box moves to a new height on a spring with a slight overshoot: it grows up as the words wrap, with a
+        // little bounce as a chat starts. It folds and opens with the
         // reader at once, as the thread's room under it does, and moves at once under reduced motion.
         let target = if grown { self.height(cx) } else { PILL_H };
         let refolded = std::mem::replace(&mut self.drawn_folded, self.folded) != self.folded;
@@ -2277,7 +2275,7 @@ impl Render for Composer {
             .relative()
             .w_full()
             .bg(t.composer_box.opacity(FILL_ALPHA))
-            // Reason's light box wears a 1px edge (owner, Nov 29); dark keeps the device hairline.
+            // Reason's light box wears a 1px edge; dark keeps the device hairline.
             .border(crate::units::hair(if t.mode == crate::theme::Mode::Light { 1.0 } else { 0.5 }))
             .border_color(border)
             .shadow(t.shadow_composer())
@@ -2316,7 +2314,7 @@ impl Render for Composer {
                             .flex()
                             .items_center()
                             .gap(u(6.))
-                            // Nothing of the line draws past its slot, behind the mic (Max, Nov 26 walk, 01.png).
+                            // Nothing of the line draws past its slot, behind the mic.
                             .overflow_hidden()
                             .children(chips)
                             .child(div().flex_1().min_w(u(80.)).overflow_hidden().debug_selector({
@@ -2366,7 +2364,7 @@ impl Render for Composer {
                 }).child(self.area.clone()))
                 .child(
                     // The + and send sit in the corners as they do in the pill, EDGE in from both edges, so each round
-                    // button is concentric with its GROWN_R corner (Max, Nov 27 walk, 10.png: 14 and 12 in, 9 up).
+                    // button is concentric with its GROWN_R corner (14 and 12 in, 9 up).
                     div()
                         .h(u(GROWN_BAR_H))
                         .pb(u(EDGE - LINE))
@@ -2400,7 +2398,7 @@ impl Composer {
     }
 }
 
-/// Reason's `@` heads (walk r5, owner Nov 29, 10 and 11): the head a row stands under; a person is under People
+/// Reason's `@` heads: the head a row stands under; a person is under People
 /// whatever their hint says (their status or role), and a kind with no head has none.
 fn mention_group(m: &Mention) -> &'static str {
     if matches!(m.face, Face::Person { .. }) {
@@ -2416,7 +2414,7 @@ fn kind_group(hint: &str) -> &'static str {
         "Pilot" | "Agent" => "Pilots",
         "Person" => "People",
         "Routine" => "Routines",
-        // Owner ("When I type @ I should be able to link the devices."): linked computers.
+        // Typing @ can link the devices: linked computers.
         "Device" => "Devices",
         "Plugin" => "Plugins",
         "Setting" => "Settings",
@@ -2429,9 +2427,9 @@ fn kind_group(hint: &str) -> &'static str {
 const MENTION_DETAIL_KEEP: f32 = 96.0;
 
 /// A mention row's words: the name, then its detail in the quiet ink. Both take their natural width when the row has
-/// room. When it has not, the name gives way first and ends in an ellipsis, so a short detail reads whole (walk r6: a
+/// room. When it has not, the name gives way first and ends in an ellipsis, so a short detail reads whole (a
 /// session's "Needs you" read "Ne..." beside a long title); a long detail keeps `MENTION_DETAIL_KEEP` and ends in an
-/// ellipsis at the row's width, never a letter cut (walk r5, C4's j5a: "Workin").
+/// ellipsis at the row's width, never a letter cut ("Workin").
 fn mention_text(name: &SharedString, detail: &SharedString, detail_sel: String, t: &crate::Theme, window: &Window) -> gpui::Div {
     let words = label(name.clone(), crate::controls::menu::TEXT, t.text1).flex_shrink(1.).min_w(px(0.)).overflow_hidden().text_ellipsis();
     let mut d = div().flex_1().flex().items_center().min_w(px(0.)).overflow_hidden().whitespace_nowrap().gap(u(sp_3)).child(words);
@@ -2446,7 +2444,7 @@ fn mention_text(name: &SharedString, detail: &SharedString, detail_sel: String, 
 mod tests {
     use super::*;
 
-    /// Owner ("When I type @ I should be able to link the devices."): a linked computer stands under
+    /// Typing @ can link the devices: a linked computer stands under
     /// its own Devices head.
     #[test]
     fn a_device_stands_under_devices() {
@@ -2455,8 +2453,8 @@ mod tests {
     }
 
     /// Reason's `/` and `@` menus as its live app computes them (demo.reasonmachines.com, Nov 27 2026): 360 wide, 28 px
-    /// rows (the kit list's), a 16 px lead, 13 in from the box and 8 above it, at most 320 tall. Contract change (walk
-    /// r5, owner Nov 29, 12:50 image 1: the kit's menu motion everywhere): it no longer rises Reason's 6 as it fades in;
+    /// rows (the kit list's), a 16 px lead, 13 in from the box and 8 above it, at most 320 tall. Contract change (the
+    /// kit's menu motion everywhere): it no longer rises Reason's 6 as it fades in;
     /// it grows from the box's corner as every kit menu does.
     #[test]
     fn the_slash_and_mention_menus_are_reasons() {
@@ -2559,7 +2557,7 @@ mod tests {
         assert_eq!(mention_matches(&rows, "").iter().map(|m| m.name.as_ref()).collect::<Vec<_>>(), ["Scout", "Ana"]);
     }
 
-    /// Contract change (owner, Nov 27: "take their pixel for pixel pilot/slash box"; was the Nov 17 tool tile on `/`
+    /// Contract change (Reason's `/` box pixel for pixel; was the Nov 17 tool tile on `/`
     /// rows): a `/` row leads with Reason's quiet line glyph, chosen by what it does; the add menu keeps its tiles.
     #[gpui::test]
     fn commands_and_the_add_menu_wear_tool_tiles(cx: &mut gpui::TestAppContext) {
@@ -2682,9 +2680,9 @@ mod tests {
         assert_eq!(stops.get(), 1, "the next Escape stops the turn");
     }
 
-    /// Walk r6 (owner, Nov 29: "it's very important how screens should open up"; coordinator: send and stop swapped in one
-    /// frame): when a turn starts the stop circle fades in over the send arrow on `ease::POP_IN`, and when it ends the
-    /// arrow fades back in; at rest nothing is in between, and under reduced motion the swap is at once.
+    /// How a screen opens matters (send and stop once swapped in one frame): when a turn starts the stop circle fades
+    /// in over the send arrow on `ease::POP_IN`, and when it ends the arrow fades back in; at rest nothing is in
+    /// between, and under reduced motion the swap is at once.
     #[gpui::test]
     fn send_and_stop_swap_with_a_fade(cx: &mut gpui::TestAppContext) {
         use std::time::Instant;
@@ -2721,7 +2719,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Review 12 §3: the box's numbers are BRAND 16's Composer row, read from the book (as details.rs reads its pane).
+    /// The box's numbers are BRAND 16's Composer row, read from the book (as details.rs reads its pane).
     /// Rewritten Nov 27 2026: 32 buttons 6 in, the tail's parts, no logo and no mic in the row.
     #[test]
     fn the_box_matches_brand_16() {
@@ -2742,14 +2740,13 @@ mod tests {
         assert_eq!(number_after("chevron"), TAIL_CHEVRON, "the tail's chevron");
         assert_eq!(number_after("dot"), TAIL_DOT, "the working dot");
         assert_eq!(TEXT_X, EDGE + SEND_D + 8.0, "the words start 8 after the plus");
-        // Contract change (walk r5, owner Nov 29: "neither of those do you see the logo. So the model picker should be
-        // more prominent, not the actual model inside of the chat box"; walk r4 had led the tail with its provider's
-        // logo): the tail is words and a chevron again, no logo.
+        // Contract change (the model picker is what stands out, not a logo inside the chat box; the tail was once led
+        // by its provider's logo): the tail is words and a chevron again, no logo.
         assert!(row.contains("at stroke 1.5") && row.contains("no logo") && row.contains("no mic"), "the stroke, no logo and no mic: {row}");
         assert!(!row.contains("provider's logo"), "no logo leads the tail: {row}");
     }
 
-    /// Walk 1739 K2 and K11 (Max: "It's so thick... if it was much thinner I wouldn't mind"): the box rests on a
+    /// A thick edge reads heavy, a much thinner one does not: the box rests on a
     /// hairline in the kit's composer border and focus eases one quiet step to the input border, never the bright
     /// `border_strong` ring.
     #[gpui::test]
@@ -2789,9 +2786,9 @@ mod tests {
         }
     }
 
-    /// Owner (Nov 18, reason-ref 04): the chat box stays darker than the cards around it.
-    /// Contract change (Max, Nov 26 review of #2298: "I liked when the plus had kind of a border around it"; Nov 18
-    /// had made it a bare glyph): the + wears one hairline ring again.
+    /// The chat box stays darker than the cards around it.
+    /// Contract change (the plus reads better with a border around it; Nov 18 had made it a bare
+    /// glyph): the + wears one hairline ring again.
     #[gpui::test]
     fn the_plus_is_a_ringed_glyph_on_a_darker_box(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -2813,14 +2810,13 @@ mod tests {
             .iter()
             .filter(|q| (q.bounds.origin.x.0 - f32::from(plus.origin.x) * scale).abs() < 0.6 && (q.bounds.origin.y.0 - f32::from(plus.origin.y) * scale).abs() < 0.6 && q.border_widths.top.0 > 0.0)
             .count();
-        // Contract change (owner, Nov 27 23:32, after Reason's send bar): the + is a bare glyph again, no ring.
+        // Contract change (after Reason's send bar): the + is a bare glyph again, no ring.
         assert_eq!(rings, 0, "the + draws no bordered quad");
-        // Contract change (Max, Nov 22, Grok's box): the + is a round button of the send circle's size. Since Nov 26 it
+        // Contract change (Grok's box): the + is a round button of the send circle's size. Since Nov 26 it
         // has no fill at rest (the_plus_and_mic_are_bare_and_a_box_can_drop_its_mic).
         assert_eq!(f32::from(plus.size.width), SEND_D, "the + is the round buttons' size");
-        // Contract change (owner, Nov 27 23:32: "You can see how their send bar looks compared to the actual black,
-        // dark theme. And let's go ahead and actually follow that"): the dark box lifts off the ground, as Reason's
-        // does; on Nov 18 it was held no lighter than a card.
+        // Contract change (follow how Reason's send bar sits on its black dark theme): the dark box lifts off the
+        // ground, as Reason's does; on Nov 18 it was held no lighter than a card.
         let d = crate::theme::Theme::dark();
         assert!(d.composer.l > d.bg.l + 0.05, "the dark chat box lifts off the ground");
     }
@@ -2855,11 +2851,11 @@ mod tests {
         assert!(cx.debug_bounds("cmp-mention-owner-1").is_none());
     }
 
-    /// Contract change (walk r5, owner Nov 29, 12:50 image 1: the kit's menu motion everywhere; the composer's own @, + and
+    /// Contract change (the kit's menu motion everywhere; the composer's own @, + and
     /// / menus rose 4 px and faded in over `POP_IN` and closed at once): each grows from its anchor (the box's corner) on
     /// the shared drop-in's scale (`POP.scale_from`) over `MENU_IN` as it fades in, shrinks back toward it over `MENU_OUT` as it fades
     /// out, is whole and gone at once under reduced motion, and asks for no frame at rest.
-    /// Contract change (Max: "if they would close and open it"): the growth rides the shared drop-in's
+    /// Contract change (people close and open it again): the growth rides the shared drop-in's
     /// spring, which turns back from where it is, so a menu is whole once that spring rests (`spring::POP_IN`, about
     /// 310 ms) rather than when the 160 ms fade ends.
     #[gpui::test]
@@ -2955,7 +2951,7 @@ mod tests {
         Low(cx.new(|cx| Composer::new("cmp", config, cx)))
     }
 
-    /// Max ("people... open multiple times in a row... if they would close and open it"): an @ typed,
+    /// People open things several times in a row, or close and open them again: an @ typed,
     /// cleared 40 % into the card's growth and typed again turns back from where it is. Its box never jumps on the way
     /// out and back in, and it is whole and asks for no frame within one settle. The control: a / list opened as the @
     /// card leaves comes in fresh (measured whole on its first frame, then from `POP.scale_from`), and the same check sees it.
@@ -3015,7 +3011,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Grok Bot's picker (owner, Nov 15 2026): one @ list for Pilots, routines and plugins; a row shows its quiet
+    /// Grok Bot's picker: one @ list for Pilots, routines and plugins; a row shows its quiet
     /// detail after the name and its kind at the right, and a plugin's pick puts its chip token in the draft, not @name.
     #[gpui::test]
     fn a_row_shows_its_detail_and_a_plugin_pick_writes_its_token(cx: &mut gpui::TestAppContext) {
@@ -3051,9 +3047,8 @@ mod tests {
     /// 460: the picker opens bigger (a 320 panel, 36 rows) and every row draws the same 22 px face
     /// slot — a person's initials disc, a Pilot's mark on its tint tile, an icon centred in the
     /// slot — with the provider and owner riding one chip on an ambiguous handle.
-    /// Owner ("Online just be a green status thing... a little status blob with the same [style
-    /// as the] blue ones we have"): an online computer's row wears the sidebar's small dot in green on its right and no
-    /// word; an offline one has no dot and says Offline.
+    /// Online is just a green status dot in the style of the blue ones: an online computer's row wears the sidebar's
+    /// small dot in green on its right and no word; an offline one has no dot and says Offline.
     #[gpui::test]
     fn an_online_computer_wears_the_green_dot(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -3106,7 +3101,7 @@ mod tests {
         assert_eq!(f32::from(panel.size.width), MENTION_W, "the panel fits a name, its detail and the kind on one line (Grok Bot's picker)");
         for i in 0..3 {
             let row = cx.debug_bounds(sel(format!("cmp-mention-row-{i}"))).unwrap_or_else(|| panic!("row {i}"));
-            // Contract change (walk-r2 lane R): Reason's 28 row and 16 lead (were 36 and 22), read from the kit.
+            // Contract change: Reason's 28 row and 16 lead (were 36 and 22), read from the kit.
             assert_eq!(f32::from(row.size.height), MENTION_ROW, "row {i}: the list's row");
             let face = cx.debug_bounds(sel(format!("cmp-mention-face-{i}"))).unwrap_or_else(|| panic!("face {i}"));
             assert_eq!((f32::from(face.size.width), f32::from(face.size.height)), (MENTION_FACE, MENTION_FACE), "face {i}: one slot for person, Pilot and icon");
@@ -3125,7 +3120,7 @@ mod tests {
         assert!(cx.debug_bounds("cmp-mention-owner-chip-1").is_none(), "the person's row carries no chip");
     }
 
-    /// Owner walkthrough, Nov 15 2026 ("look how bad you can't even scroll this one"): the `/` list is cut to a share of
+    /// A `/` list that could not scroll: the `/` list is cut to a share of
     /// the window, scrolls inside itself, and the arrow keys carry the lit row to the last command, scrolled into view.
     #[gpui::test]
     fn the_slash_list_is_bounded_and_the_arrows_reach_the_last_command(cx: &mut gpui::TestAppContext) {
@@ -3202,7 +3197,7 @@ mod tests {
         assert_eq!(whole, 1, "the short description shows whole; the two long ones are dropped, not cut");
     }
 
-    /// Rewritten (Max, Nov 27 2026): voice notes have no back end (the mic only posted a "Voice note" line), so the mic
+    /// Rewritten (Nov 27 2026): voice notes have no back end (the mic only posted a "Voice note" line), so the mic
     /// left the box on every surface until dictation ships; was the_mic_hides_when_voice_is_off.
     #[gpui::test]
     fn no_box_draws_a_mic(cx: &mut gpui::TestAppContext) {
@@ -3224,7 +3219,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 27 walk (201k): in a narrow box the tail drops its effort first ("Opus 5.5"), never a cut word, and the
+    /// In a narrow box the tail drops its effort first ("Opus 5.5"), never a cut word, and the
     /// dropped effort still shows: the tail's tooltip names the model and its effort at every width.
     #[gpui::test]
     fn a_dropped_effort_is_named_in_the_tails_tooltip(cx: &mut gpui::TestAppContext) {
@@ -3261,7 +3256,7 @@ mod tests {
         }
     }
 
-    /// Max (Nov 26 walk, 01.png: beside an open pane the Ask placeholder ran on behind the mic): at every width the
+    /// Beside an open pane the Ask placeholder ran on behind the mic: at every width the
     /// line's clip ends before the box's tail (the model words since Nov 27; the mic before), a placeholder that does
     /// not fit gives way to its short form, whole, and typed words that do not fit grow the box, the tail under them.
     #[gpui::test]
@@ -3286,8 +3281,8 @@ mod tests {
             let (clip, ink) = area.read_with(cx, |a, _| a.drawn).expect("the line drew");
             (clip, ink, cx.debug_bounds("cmp-model").expect("the model words"))
         };
-        // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much
-        // thinner"; walk r5 had run the line over the tail's row): at rest the box is Reason's one row, so the line runs
+        // Contract change (Reason Machines' and Grok's boxes are much thinner; the line once ran over the tail's
+        // row): at rest the box is Reason's one row, so the line runs
         // beside the tail, its clip ending before it, the placeholder that shows is whole, and a narrow box gives way to
         // the short form.
         for w in [1200.0, 480.0, 360.0] {
@@ -3320,10 +3315,10 @@ mod tests {
         assert!(clip.right() < send.left() && ink <= clip.size.width, "folded: the line ends whole before send: {clip:?} {send:?}");
     }
 
-    /// Walk-r2 lane L (Reason 01): a start page's box is the grown box at rest, the words on top and the + and tail in
+    /// As Reason's, a start page's box is the grown box at rest, the words on top and the + and tail in
     /// a row under them.
-    /// Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner";
-    /// every box had been tall from the start since walk r5): as Reason's, a plain box is the one row at rest and only a
+    /// Contract change (Reason Machines' and Grok's boxes are much thinner; every box had been tall from the start):
+    /// as Reason's, a plain box is the one row at rest and only a
     /// box set tall (New's, Reason's home) is two rows while empty.
     #[gpui::test]
     fn a_tall_box_is_two_rows_while_empty(cx: &mut gpui::TestAppContext) {
@@ -3350,7 +3345,7 @@ mod tests {
         assert!(h > PILL_H + 30.0, "its words over the row of controls: {h}");
     }
 
-    /// Max (Nov 25 walk, 02.png: a loose Skip under the pills; "the skip button can replace the microphone button"):
+    /// A loose Skip under the pills; the Skip button takes the microphone's place:
     /// a box given a word button draws it right before send, and a press runs it. Rewritten Nov 27 2026: the box has no
     /// mic for it to replace, so it stands one gap before send.
     #[gpui::test]
@@ -3372,8 +3367,8 @@ mod tests {
         let (aside, send) = (cx.debug_bounds("cmp-aside").expect("the word button"), cx.debug_bounds("cmp-send-slot").expect("send"));
         assert_eq!(f32::from(send.left() - aside.right()), MIC_GAP, "one gap before send");
         assert_eq!((f32::from(aside.size.width), f32::from(aside.size.height)), (ASIDE_W, SEND_D), "as tall as the round buttons");
-        // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much
-        // thinner"; walk r5 had stood the words over its row): at rest the box is Reason's one row, so the words stop
+        // Contract change (Reason Machines' and Grok's boxes are much thinner; the words once stood over its row):
+        // at rest the box is Reason's one row, so the words stop
         // before it on that row.
         let text = cx.debug_bounds("cmp-text").expect("the words");
         assert!(text.right() <= aside.left(), "the words stop before it: {text:?} {aside:?}");
@@ -3382,9 +3377,9 @@ mod tests {
         assert_eq!(pressed.get(), 1, "a press runs it");
     }
 
-    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a coding
+    /// Rewritten (no plan mode was ever implemented, so none is shown): a coding
     /// thread's box holds no Plan control; its model tail stands right before send with only the box's gap between.
-    /// Was a_plan_switch_stands_before_send_and_says_when_it_is_on (walk r6 RT, gap 5). Control: the tail and send are drawn.
+    /// Was a_plan_switch_stands_before_send_and_says_when_it_is_on. Control: the tail and send are drawn.
     #[gpui::test]
     fn a_coding_box_has_no_plan_control_between_its_tail_and_send(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -3403,9 +3398,9 @@ mod tests {
         assert!(f32::from(send.left() - model.right()) <= MIC_GAP + 0.5, "nothing between the tail and send: {model:?} {send:?}");
     }
 
-    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): the box
+    /// Rewritten (no plan mode was ever implemented, so none is shown): the box
     /// never names a plan, in its placeholder or a glyph. Was
-    /// the_plan_mode_shows_its_glyph_says_what_it_does_and_names_itself_in_the_placeholder (walk r6 CT). Control: the
+    /// the_plan_mode_shows_its_glyph_says_what_it_does_and_names_itself_in_the_placeholder. Control: the
     /// box keeps its own placeholder.
     #[gpui::test]
     fn the_box_never_names_a_plan(cx: &mut gpui::TestAppContext) {
@@ -3452,7 +3447,7 @@ mod tests {
 
     /// Chats r3 (105p): the send circle was filled with the theme's sky even while empty. BRAND 2 and 16: ink with a
     /// ground-colour arrow, never sky, in either theme.
-    /// Contract change (Max, Nov 26 review of #2298: "I don't like how dark the send button is now"; was the solid
+    /// Contract change (the send button read too dark; was the solid
     /// second-text ink while empty): with nothing to send the circle is the neutral selected fill with a third-text
     /// arrow, a step off the box and no more; ready, it is the one ink primary (UI-RULES 4).
     #[test]
@@ -3471,9 +3466,8 @@ mod tests {
             assert_eq!((fill, arrow), (t.text1, t.bg), "{:?}: ink with a ground-colour arrow", t.mode);
             assert!(contrast(fill, t.composer_box) >= 7.0 && contrast(fill, arrow) >= 7.0, "{:?}: ready reads as the primary", t.mode);
             let (fill, arrow) = send_ink(&t, true, 0.0);
-            // Contract change (walk r5, owner Nov 29, 02 and 12: the faded ink disc's "colour on it's a little bit weird",
-            // "The send button doesn't look very clean either ... even the greyed out version"; walk-r2 lane L had made
-            // empty the ink faded toward the box with a ground-colour arrow, 1.5 to 3.2:1 off it): empty is a solid circle
+            // Contract change (the faded ink disc's colour looked off and the send button unclean, greyed out or not;
+            // empty had been the ink faded toward the box with a ground-colour arrow, 1.5 to 3.2:1 off it): empty is a solid circle
             // one quiet step off the box with a third-text arrow, as Reason's disabled send.
             assert!(fill.a > 0.99 && arrow == t.text3, "{:?}: a solid circle with a third-text arrow", t.mode);
             let off = contrast(fill, t.composer_box);
@@ -3490,7 +3484,7 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 28 23:21 walk (01.png): "the text sometimes looks centered ... but the icons don't". The plus, the
+    /// The text read centred where the icons did not. The plus, the
     /// placeholder, the model's words and send share one centre line at Default and at Large: the words read from their
     /// drawn glyphs (cap to baseline, as the eye reads them; a descender hangs under the line), the plus and send from
     /// the buttons their glyphs are centred in.
@@ -3541,7 +3535,7 @@ mod tests {
                 let base = bottoms.iter().max_by_key(|b| bottoms.iter().filter(|x| x == b).count()).copied().unwrap_or(0) as f32;
                 (top + base) / 2.
             };
-            // Contract change (walk r5, owner Nov 29: every box is Reason's two layers, the placeholder on its own line
+            // Contract change (every box is Reason's two layers, the placeholder on its own line
             // over the row): the plus, the model's words and send share the row's centre line.
             let parts = [("cmp-add", true), ("cmp-model-name", false), ("cmp-send", true)];
             let ys: Vec<(&str, f32)> = parts.iter().map(|&(sel, icon)| {
@@ -3558,8 +3552,8 @@ mod tests {
         cx.update(|_, cx| crate::theme::set_text_size(TextSize::Default, cx));
     }
 
-    /// Owner, Nov 28 23:21 walk (01.png): the box's words were "too light gray". The placeholder and the model's name
-    /// draw in the kit's secondary text ink, in both themes. Contract change (DECISIONS, Nov 29 walk: "the model name
+    /// The box's words read too light a grey. The placeholder and the model's name
+    /// draw in the kit's secondary text ink, in both themes. Contract change (DECISIONS: "the model name
     /// in second text and its effort in third"; both read #525252): the effort draws in the third text ink.
     #[cfg(target_os = "macos")]
     #[test]
@@ -3588,8 +3582,8 @@ mod tests {
             assert_ne!(second, third, "{mode:?}: control, the two inks differ");
             let scale = vcx.update(|w, _| w.scale_factor());
             let glyphs = vcx.update(|w, _| w.painted_glyph_bounds());
-            // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much
-            // thinner"): the box rests as the one row again, its words in `cmp-text` (`cmp-words` in the two layers).
+            // Contract change (Reason Machines' and Grok's boxes are much thinner): the box rests as the one row again,
+            // its words in `cmp-text` (`cmp-words` in the two layers).
             for (sel, want) in [("cmp-text", second), ("cmp-model-name", second), ("cmp-model-level", third)] {
                 let r = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{mode:?}: {sel} is drawn"));
                 let inks: Vec<gpui::Hsla> = glyphs.iter().filter(|(b, _)| {
@@ -3603,7 +3597,7 @@ mod tests {
         }
     }
 
-    /// Walk r4 C (the smallest window at Large: a folded column's box laid its model words over the sidebar's footer):
+    /// The smallest window at Large (a folded column's box laid its model words over the sidebar's footer):
     /// a box narrower than its plus and send draws none of its controls, and draws them again once it has the room.
     #[gpui::test]
     fn a_folded_box_draws_no_controls(cx: &mut gpui::TestAppContext) {
@@ -3629,11 +3623,10 @@ mod tests {
         assert_eq!(draw(cx, 900.0), [true; 4], "with room: the plus, send, the model and the box");
     }
 
-    /// Owner, Nov 27 23:32 (after Reason's send bar): "the chat box and the plus just doesn't look settled, it looks
-    /// really bad ... You can see how their send bar looks compared to the actual black, dark theme. And let's go
-    /// ahead and actually follow that." Reason's box, measured on its dark focus mode at 2x: 46 high, a full pill, a
-    /// bare plus centred 23 in, the words from 48, send a 28 circle 9 in from the end, the model's words at 14, and in
-    /// dark a fill that reads #2f2f2f over the ground with an edge one step from it.
+    /// The chat box and the plus must look settled, as Reason's send bar does on its black dark theme. Reason's box,
+    /// measured on its dark focus mode at 2x: 46 high, a full pill, a bare plus centred 23 in, the words from 48, send
+    /// a 28 circle 9 in from the end, the model's words at 14, and in dark a fill that reads #2f2f2f over the ground
+    /// with an edge one step from it.
     #[gpui::test]
     fn the_send_bar_is_reasons(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -3648,8 +3641,8 @@ mod tests {
         cx.run_until_parked();
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
         let (boxed, plus, send) = (b(cx, "cmp-box"), b(cx, "cmp-add"), b(cx, "cmp-send"));
-        // Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner";
-        // walk r5 had rested every box as the two layers, 93): Reason's conversation box, computed at rest: one row 46
+        // Contract change (Reason Machines' and Grok's boxes are much thinner; every box had rested as the two layers,
+        // 93): Reason's conversation box, computed at rest: one row 46
         // high, a 1px edge and 8 padding round 28 buttons, so the plus and send stand 9 in and the plus is centred 23 in.
         assert_eq!(f32::from(boxed.size.height), 46.0, "at rest the box is Reason's 46 row");
         // Contract change (on the Pilot box: "the circle should get bigger"): a 32 circle, 7 in
@@ -3664,20 +3657,20 @@ mod tests {
         // Reason's two layers, measured on 09 at 2x and computed: the words 12 in and 12 down, then the row of round
         // buttons, one line making the box 93; New's box stands so at rest (Reason's home).
         _root.update(cx, |b, cx| b.0.update(cx, |c, cx| c.set_tall(true, cx)));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         motion::skip_ahead(motion::spring::GROW.settle * 2);
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let (boxed, send, words) = (b(cx, "cmp-box"), b(cx, "cmp-send"), b(cx, "cmp-words"));
         assert_eq!(f32::from(boxed.size.height), 93.0, "one line makes the tall box 93");
-        assert_eq!((f32::from(boxed.right() - send.right()), f32::from(boxed.bottom() - send.bottom())), (EDGE, EDGE), "its send EDGE in, as the row's (walk r6: 7, the bigger circle)");
+        assert_eq!((f32::from(boxed.right() - send.right()), f32::from(boxed.bottom() - send.bottom())), (EDGE, EDGE), "its send EDGE in, as the row's (7, the bigger circle)");
         let (clip, _) = area.read_with(cx, |a, _| a.drawn).expect("the line drew");
         assert_eq!(f32::from(words.left() - boxed.left()), 1.0, "the words' slot opens at the hairline");
         assert_eq!(f32::from(clip.left() - boxed.left()), 13.0, "the words start 12 in, inside the hairline");
         assert_eq!(f32::from(clip.top() - boxed.top()), 13.0, "and 12 down");
         _root.update(cx, |b, cx| b.0.update(cx, |c, cx| c.set_tall(false, cx)));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         motion::skip_ahead(motion::spring::GROW.settle * 2);
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let boxed = b(cx, "cmp-box");
         let scale = cx.update(|w, _| w.scale_factor());
         let quads = cx.update(|w, _| w.painted_quads());
@@ -3685,8 +3678,8 @@ mod tests {
         assert!(at_plus.iter().all(|q| q.border_widths.top.0 == 0.0 && !q.background.as_solid().is_some_and(|c| c.a > 0.0)), "the plus is bare at rest: no ring, no fill");
         assert_eq!(TAIL_WORD.size, 14.0, "the model's words are 14");
         // Dark: the fill over the ground reads #1f1f1f (31), and the edge sits within a step of it. Contract change
-        // (walk r5, owner: "the dark mode still like the it looks too light"; it read #242424): Grok's #1f1f1f box on its
-        // #121212 ground (07). Contract change (Max: "our gray chat box ... a couple shades darker"): the box is the
+        // (the dark mode looked too light; it read #242424): Grok's #1f1f1f box on its
+        // #121212 ground (07). Contract change (the grey chat box a couple of shades darker): the box is the
         // ground's own #121212 and its edge stands one step over it, as light's white box on its #ebebeb edge.
         let d = crate::theme::Theme::dark();
         let (fill, ground, edge) = (gpui::Rgba::from(d.composer_box), gpui::Rgba::from(d.bg), gpui::Rgba::from(d.border_composer));
@@ -3697,7 +3690,7 @@ mod tests {
         let l = gpui::Rgba::from(crate::theme::Theme::light().border_composer);
         let l_seen = 255.0 * (1.0 - l.a) + l.r * 255.0 * l.a;
         assert!((l_seen - 235.0).abs() <= 1.5, "the light edge reads #ebebeb: {l_seen}");
-        // Owner, Nov 29, on Reason's light box: "ours should be like reasons". The box as painted is Reason's: pure white
+        // Ours matches Reason's light box. The box as painted is Reason's: pure white
         // on a 1px edge (computed: #ffffff, 1px solid #ebebeb, no shadow).
         let at_box: Vec<_> = quads.iter().filter(|q| (q.bounds.origin.x.0 - f32::from(boxed.origin.x) * scale).abs() < 0.6 && (q.bounds.origin.y.0 - f32::from(boxed.origin.y) * scale).abs() < 0.6).collect();
         let filled = at_box.iter().find(|q| q.background.as_solid().is_some_and(|c| c.a > 0.0)).expect("the box paints its fill");
@@ -3715,7 +3708,7 @@ mod tests {
         assert_eq!(edge, scale, "the light box's edge is 1px (2 device px at 2x), as Reason's, not the device hairline");
     }
 
-    /// Max, Nov 26 review of #2298 ("I liked when the plus had kind of a border around it"): the + wears a hairline
+    /// The plus reads better with a border around it: the + wears a hairline
     /// ring in the control border and still no fill at rest; send wears none. Since Nov 27 2026 the box has no mic and
     /// the ring never carries the context.
     #[gpui::test]
@@ -3742,8 +3735,8 @@ mod tests {
             }).map(|q| (q.border_color, q.border_widths.top.0, q.background.as_solid().is_some_and(|c| c.a > 0.0)))
         };
         let (plus, send) = (cx.debug_bounds("cmp-add").expect("the +"), cx.debug_bounds("cmp-send").expect("send"));
-        // Contract change (owner, Nov 27 23:32, after Reason's send bar: "the plus just doesn't look settled"): the
-        // ring he asked for on Nov 26 is gone again; neither round button wears one.
+        // Contract change (after Reason's send bar, so the plus looks settled): the
+        // ring added on Nov 26 is gone again; neither round button wears one.
         let _ = line;
         assert!(ringed(plus).is_none(), "the + wears no ring");
         assert!(ringed(send).is_none(), "send wears no ring");
@@ -3778,7 +3771,7 @@ mod tests {
         };
         draw(cx);
         let (plus, send) = (cx.debug_bounds("cmp-add").expect("the +"), cx.debug_bounds("cmp-send").expect("send"));
-        // Contract change (owner's third walk, Nov 28: keep the circle): send is a filled circle empty or not, the control
+        // Contract change (keep the circle): send is a filled circle empty or not, the control
         // the + is read against.
         assert!(filled(cx, send), "empty, send is a filled circle");
         let composer = root.read_with(cx, |b, _| b.0.clone());
@@ -3791,7 +3784,7 @@ mod tests {
         assert_eq!(cx.debug_bounds("cmp-add"), Some(plus), "the + does not change");
     }
 
-    /// Max, Nov 27 walk: Details' Context line reads "229k / 1m".
+    /// Details' Context line reads "229k / 1m".
     #[test]
     fn the_context_reads_short_counts() {
         assert_eq!(ContextUse { used: 229_000, window: 1_000_000 }.short(), "229k / 1m");
@@ -3800,7 +3793,7 @@ mod tests {
         assert_eq!(tokens(640), "640");
     }
 
-    /// Max, Nov 27 2026: the model and its effort sit inside the box as quiet words with a chevron and no logo; a
+    /// The model and its effort sit inside the box as quiet words with a chevron and no logo; a
     /// channel's "N working" stands there only while work runs and a press opens it. Contract change: the warning mark
     /// past three quarters of the context is gone (the box says nothing about context), and its loop with it.
     #[gpui::test]
@@ -3851,7 +3844,7 @@ mod tests {
         assert_eq!(opened.get(), 1, "a press opens the running work");
     }
 
-    /// Nov 27 walk: the box's focus hairline and send button's empty-to-ready change ease on kit motion tokens
+    /// The box's focus hairline and send button's empty-to-ready change ease on kit motion tokens
     /// (`ease::RING`, `ease::HOVER`) instead of snapping.
     #[gpui::test]
     fn focus_ring_and_send_button_ease_on_kit_tokens(cx: &mut gpui::TestAppContext) {
@@ -3885,7 +3878,7 @@ mod tests {
         assert!(composer.read_with(cx, |c, _| !c.focus_tween.active() && !c.ready_tween.active()), "nothing moves at rest");
     }
 
-    fn walk_r5_box(cx: &mut gpui::TestAppContext) -> (Entity<Composer>, &mut gpui::VisualTestContext) {
+    fn model_box(cx: &mut gpui::TestAppContext) -> (Entity<Composer>, &mut gpui::VisualTestContext) {
         cx.update(crate::init);
         let (root, vcx) = cx.add_window_view(|_, cx| {
             let config = ComposerConfig { placeholder: "Message".into(), model_icon: "", model: "Opus 5.5".into(), mentions: Default::default(), commands: Default::default() };
@@ -3897,7 +3890,7 @@ mod tests {
         (composer, vcx)
     }
 
-    fn walk_r5_draw(cx: &mut gpui::VisualTestContext) {
+    fn settle_draw(cx: &mut gpui::VisualTestContext) {
         for _ in 0..3 {
             cx.update(|w, cx| {
                 w.refresh();
@@ -3913,34 +3906,34 @@ mod tests {
     /// then the version, where the words need the room.
     #[gpui::test]
     fn a_two_layer_box_says_the_whole_model_at_a_coding_threads_width(cx: &mut gpui::TestAppContext) {
-        let (composer, cx) = walk_r5_box(cx);
+        let (composer, cx) = model_box(cx);
         composer.update(cx, |c, cx| {
             c.set_column(380., cx);
             c.set_tall(true, cx);
         });
-        walk_r5_draw(cx);
+        settle_draw(cx);
         motion::skip_ahead(motion::spring::GROW.settle * 2);
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let boxed = cx.debug_bounds("cmp-box").expect("the box");
         assert!(f32::from(boxed.size.width) <= 381.0 && f32::from(boxed.size.height) > PILL_H + 30.0, "control: a narrow two-layer box: {boxed:?}");
         let words = composer.read_with(cx, |c, _| c.shown_tail_words());
         assert_eq!(words, ("Opus 5.5".to_string(), "Medium".to_string()), "the whole model and its effort");
         composer.update(cx, |c, cx| c.set_tall(false, cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let words = composer.read_with(cx, |c, _| c.shown_tail_words());
         assert_ne!(words, ("Opus 5.5".to_string(), "Medium".to_string()), "control: the one row at that width makes room for the words");
     }
 
-    /// Walk r5 (owner, Nov 29: "It should be the Reason Machines kind of double-layered thicker chat box ... universal
-    /// ... but if you scroll up, the chat box actually minimizes ... to that one line one"): every box is two layers at
+    /// A double-layered chat box as Reason Machines draws it, the same everywhere, minimized to its one line when the
+    /// reader scrolls up: every box is two layers at
     /// rest, its words over the row of the plus, the model and send; folded it is at once the one-line pill of the words and
     /// send, and focus or typing opens it again.
-    /// Contract change (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"):
-    /// as Reason's, the box rests as the one row and becomes the two layers only when its words need the room.
+    /// Contract change (Reason Machines' and Grok's boxes are much thinner): as Reason's, the box rests as the one row
+    /// and becomes the two layers only when its words need the room.
     #[gpui::test]
     fn a_box_rests_as_one_row_grows_two_layers_and_folds_to_the_one_line_pill(cx: &mut gpui::TestAppContext) {
-        let (composer, cx) = walk_r5_box(cx);
-        walk_r5_draw(cx);
+        let (composer, cx) = model_box(cx);
+        settle_draw(cx);
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
         let (boxed, plus, send, model) = (b(cx, "cmp-box"), b(cx, "cmp-add"), b(cx, "cmp-send"), b(cx, "cmp-model"));
         assert!(cx.debug_bounds("cmp-text").is_some(), "a plain box rests as the one row");
@@ -3949,9 +3942,9 @@ mod tests {
             assert!((f32::from(r.center().y) - f32::from(plus.center().y)).abs() < 0.5, "the plus, the model and send share its line");
         }
         composer.update(cx, |c, cx| c.set_text("one\ntwo", cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         motion::skip_ahead(motion::spring::GROW.settle * 2);
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let (boxed, plus, send, model) = (b(cx, "cmp-box"), b(cx, "cmp-add"), b(cx, "cmp-send"), b(cx, "cmp-model"));
         assert!(cx.debug_bounds("cmp-text").is_none(), "words that need the room make the two layers");
         assert_eq!(f32::from(boxed.size.height), GROWN_TOP + 2.0 * AreaStyle::MESSAGE.line + GROWN_BAR_H + 2.0 * LINE, "two lines over the row, in its hairline");
@@ -3959,7 +3952,7 @@ mod tests {
         assert!(plus.top() > boxed.top() + px(GROWN_TOP + 10.) && model.top() > boxed.top() + px(GROWN_TOP + 10.), "the plus and the model sit under the words");
         assert!((f32::from(plus.center().y) - f32::from(send.center().y)).abs() < 0.5, "the plus and send share the row");
         composer.update(cx, |c, cx| c.set_folded(true, cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let folded = b(cx, "cmp-box");
         assert_eq!(f32::from(folded.size.height), PILL_H, "folded at once: the one-line pill");
         assert!(cx.debug_bounds("cmp-text").is_some() && cx.debug_bounds("cmp-send").is_some(), "its words and send");
@@ -3968,23 +3961,22 @@ mod tests {
             let f = composer.read(cx).text_focus(cx);
             w.focus(&f, cx);
         });
-        walk_r5_draw(cx);
+        settle_draw(cx);
         assert!(!composer.read_with(cx, |c, _| c.folded()), "focus opens it");
         cx.update(|w, cx| w.blur(cx));
         composer.update(cx, |c, cx| c.set_folded(true, cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         composer.update(cx, |c, cx| c.area.update(cx, |a, cx| a.set_text("w", cx)));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         assert!(!composer.read_with(cx, |c, _| c.folded()), "typing opens it");
     }
 
-    /// Walk r5 (owner, Nov 29, 08 and 09: "the spacing for with the plus and the actual send is very uniform ... the
-    /// icons are the same sizes"): the plus and send are one size and stand the same distance in from the box's sides
-    /// and its foot; the corners are concentric with them.
+    /// The plus and send are spaced alike and their icons one size: the plus and send are one size and stand the same
+    /// distance in from the box's sides and its foot; the corners are concentric with them.
     #[gpui::test]
     fn the_plus_and_send_are_one_size_one_inset(cx: &mut gpui::TestAppContext) {
-        let (_composer, cx) = walk_r5_box(cx);
-        walk_r5_draw(cx);
+        let (_composer, cx) = model_box(cx);
+        settle_draw(cx);
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
         let (boxed, plus, send) = (b(cx, "cmp-box"), b(cx, "cmp-add"), b(cx, "cmp-send"));
         let dims = |r: gpui::Bounds<gpui::Pixels>| (f32::from(r.size.width), f32::from(r.size.height));
@@ -4000,23 +3992,23 @@ mod tests {
         assert_eq!(PLUS_GLYPH, crate::icons::BOX_ICON, "the plus glyph is send's size");
     }
 
-    /// Walk r5 (owner, Nov 29, 09: "when you start chatting, it kind of bounces up a little bit"): words that wrap grow
+    /// A chat box bounces up a little as a chat starts: words that wrap grow
     /// the box up on a spring that passes its new height a little and settles there; under reduced motion it is at its
     /// new height at once.
     #[gpui::test]
     fn the_box_grows_up_with_a_slight_bounce_and_at_once_under_reduced_motion(cx: &mut gpui::TestAppContext) {
-        let (composer, cx) = walk_r5_box(cx);
+        let (composer, cx) = model_box(cx);
         let t0 = std::time::Instant::now();
         motion::set_virtual_now(Some(t0));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let one = f32::from(cx.debug_bounds("cmp-box").expect("the box").size.height);
         composer.update(cx, |c, cx| c.set_text("one\ntwo\nthree", cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let target = composer.read_with(cx, |c, cx| c.height(cx));
         assert!(target > one + 40.0, "three lines want more room: {one} {target}");
         let at = |cx: &mut gpui::VisualTestContext, ms: u64| {
             motion::set_virtual_now(Some(t0 + std::time::Duration::from_millis(ms)));
-            walk_r5_draw(cx);
+            settle_draw(cx);
             let (b, send) = (cx.debug_bounds("cmp-box").expect("the box"), cx.debug_bounds("cmp-send").expect("send"));
             (f32::from(b.size.height), f32::from(b.bottom() - send.bottom()))
         };
@@ -4046,7 +4038,7 @@ mod tests {
         }
     }
 
-    /// Walk r5 (the factory board's prompt box: a click on the two-layer box's row took no words): a click anywhere on
+    /// The factory board's prompt box (a click on the two-layer box's row took no words): a click anywhere on
     /// the box, its row under the words included, gives the words focus, on a page that takes focus itself.
     #[gpui::test]
     fn a_click_on_the_boxs_row_gives_the_words_focus_on_a_focusable_page(cx: &mut gpui::TestAppContext) {
@@ -4056,20 +4048,20 @@ mod tests {
             OnPage(cx.new(|cx| Composer::new("cmp", config, cx)), cx.focus_handle())
         });
         cx.simulate_resize(gpui::size(px(900.), px(400.)));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let (composer, page) = root.read_with(cx, |p, _| (p.0.clone(), p.1.clone()));
         let (boxed, send) = (cx.debug_bounds("cmp-box").expect("the box"), cx.debug_bounds("cmp-send").expect("send"));
         let in_row = gpui::point(boxed.center().x, send.center().y);
         cx.simulate_click(in_row, gpui::Modifiers::none());
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let words = composer.read_with(cx, |c, cx| c.text_focus(cx));
         assert!(cx.update(|w, _| words.is_focused(w)), "the words have focus");
         cx.simulate_click(gpui::point(px(4.), px(4.)), gpui::Modifiers::none());
-        walk_r5_draw(cx);
+        settle_draw(cx);
         assert!(cx.update(|w, _| page.is_focused(w)), "control: a click on the page focuses the page");
     }
 
-    fn walk_r5_mentions() -> Vec<Mention> {
+    fn sample_mentions() -> Vec<Mention> {
         let m = |name: &str, hint: &str, detail: &str| Mention { name: name.to_string().into(), hint: hint.to_string().into(), face: Face::Icon("at"), provider: "".into(), owner: "".into(), detail: detail.to_string().into(), insert: None };
         vec![
             m("Fix the signup form validation", "Session", "Working on the form and its tests"),
@@ -4083,25 +4075,25 @@ mod tests {
         ]
     }
 
-    fn walk_r5_mention_menu(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
+    fn open_mention_menu(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
         let (root, cx) = cx.add_window_view(|_, cx| {
-            let config = ComposerConfig { placeholder: "Message".into(), model_icon: "", model: "".into(), mentions: Rc::new(walk_r5_mentions()), commands: Default::default() };
+            let config = ComposerConfig { placeholder: "Message".into(), model_icon: "", model: "".into(), mentions: Rc::new(sample_mentions()), commands: Default::default() };
             Boxed(cx.new(|cx| Composer::new("cmp", config, cx)))
         });
         cx.simulate_resize(gpui::size(px(900.), px(900.)));
         let composer = root.read_with(cx, |b, _| b.0.clone());
         composer.update(cx, |c, cx| c.set_text("@", cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         cx
     }
 
-    /// Walk r5 (owner, Nov 29, 10 and 11: Reason's `@` menu heads its kinds): the menu heads each kind's rows once, in
-    /// the order they come (owner, Nov 29 12:50: "sessions, pilots, people, routines"), and a row under a head draws no kind word of its own; a
-    /// kind with no head keeps its word.
+    /// Reason's `@` menu heads its kinds: the menu heads each kind's rows once, in
+    /// the order they come ("sessions, pilots, people, routines"), and a row under a head draws no kind word of its
+    /// own; a kind with no head keeps its word.
     #[gpui::test]
     fn the_mention_menu_heads_each_kind(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
-        let cx = walk_r5_mention_menu(cx);
+        let cx = open_mention_menu(cx);
         let top = |cx: &mut gpui::VisualTestContext, s: String| {
             let sel: &'static str = Box::leak(s.into_boxed_str());
             cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn")).top()
@@ -4140,15 +4132,14 @@ mod tests {
         Ok(())
     }
 
-    /// Owner, Nov 30, asked whether the section heads should be raised ("follow reason machines and go from there (i
-    /// think sizing might also play factors here apart from just color)"); DECISIONS, Nov 29: Search and @ "draw one
+    /// The section heads follow Reason Machines, in size as well as colour; DECISIONS, Nov 29: Search and @ "draw one
     /// list: the same rows and section heads" as Reason. Every head the @ menu draws (its kinds, read from the menu's own
     /// grouping) is Reason's section name. Control: a 12-px head fails the check.
     #[gpui::test]
     fn the_mention_menus_heads_are_reasons_section_name(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
-        let cx = walk_r5_mention_menu(cx);
-        let mut groups: Vec<&'static str> = walk_r5_mentions().iter().map(mention_group).filter(|g| !g.is_empty()).collect();
+        let cx = open_mention_menu(cx);
+        let mut groups: Vec<&'static str> = sample_mentions().iter().map(mention_group).filter(|g| !g.is_empty()).collect();
         groups.dedup();
         assert!(groups.len() >= 3, "{groups:?}");
         for g in &groups {
@@ -4169,14 +4160,14 @@ mod tests {
         }
     }
 
-    /// Walk r5 (C4's shot j5a: a session's state read "Workin", "PR reac"): a row's detail that does not fit ends whole
+    /// A session's state read "Workin", "PR reac": a row's detail that does not fit ends whole
     /// glyphs before the kind's room, with an ellipsis, never a letter cut through.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_mention_rows_detail_ends_in_an_ellipsis_not_a_cut() {
         let mut app = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, std::sync::Arc::new(gpui_apple::AppleTextSystem::new()));
         app.update(crate::init);
-        let cx = walk_r5_mention_menu(&mut app);
+        let cx = open_mention_menu(&mut app);
         let scale = cx.update(|w, _| w.scale_factor());
         let glyphs: Vec<(f32, f32, f32)> = cx.update(|w, _| w.painted_glyph_bounds()).into_iter().map(|(b, _)| (b.origin.x.0 / scale, (b.origin.x.0 + b.size.width.0) / scale, (b.origin.y.0 + b.size.height.0 / 2.) / scale)).collect();
         for i in [0usize, 1] {
@@ -4191,9 +4182,9 @@ mod tests {
         }
     }
 
-    /// Walk r6 (coordinator, from the j5a shot: a session's "Needs you" read "Ne..." beside "Rename the plans on the
-    /// launch page"): when the row has no room for both, the long name gives way and a short detail reads whole; with
-    /// room, a long detail reads whole too. Control: a long detail beside a long name keeps its share and ends in its row.
+    /// A session's "Needs you" read "Ne..." beside "Rename the plans on the launch page": when the row has no room for
+    /// both, the long name gives way and a short detail reads whole; with room, a long detail reads whole too. Control:
+    /// a long detail beside a long name keeps its share and ends in its row.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_short_detail_reads_whole_and_a_long_name_gives_way() {
@@ -4209,7 +4200,7 @@ mod tests {
         cx.simulate_resize(gpui::size(px(900.), px(900.)));
         let composer = root.read_with(cx, |b, _| b.0.clone());
         composer.update(cx, |c, cx| c.set_text("@", cx));
-        walk_r5_draw(cx);
+        settle_draw(cx);
         let at = |cx: &mut gpui::VisualTestContext, s: String| cx.debug_bounds(Box::leak(s.into_boxed_str())).expect("drawn");
         let natural = |cx: &mut gpui::VisualTestContext, s: &str| cx.update(|w, _| crate::typeface::text_width(s, pick_list::DESC, w));
         for (i, detail) in [(0, state), (1, said), (2, said)] {
@@ -4224,7 +4215,7 @@ mod tests {
         }
     }
 
-    /// Walk r5 (owner, Nov 29 12:50, 05: "The @ isn't centred with the plus or the other icons ... just a bug"): in the
+    /// The @ must be centred with the plus and the other icons: in the
     /// one-line pill the typed words and the placeholder sit on the plus's and send's centre line, at Default and Large.
     #[cfg(target_os = "macos")]
     #[test]
@@ -4245,7 +4236,7 @@ mod tests {
                 composer.update(cx, |c, cx| c.set_text(typed, cx));
                 cx.run_until_parked();
                 composer.update(cx, |c, cx| c.set_folded(true, cx));
-                walk_r5_draw(cx);
+                settle_draw(cx);
                 let scale = cx.update(|w, _| w.scale_factor());
                 let text = cx.debug_bounds("cmp-text").expect("the pill's words");
                 let gs: Vec<(f32, f32)> = cx.update(|w, _| w.painted_glyph_bounds()).into_iter().map(|(b, _)| (b.origin.x.0 / scale + b.size.width.0 / scale / 2., b.origin.y.0 / scale)).zip(cx.update(|w, _| w.painted_glyph_bounds()).into_iter().map(|(b, _)| (b.origin.y.0 + b.size.height.0) / scale)).filter(|((x, y), _)| {
@@ -4267,8 +4258,8 @@ mod tests {
         cx.update(|_, cx| crate::theme::set_text_size(TextSize::Default, cx));
     }
 
-    /// Owner, Nov 29 12:50 (05): "it's still too thick... Reason Machines and Grokbot were much thinner. The @ isn't
-    /// centred with the plus or the other icons... just a bug." Reason's box in a conversation, computed at rest: one
+    /// Reason Machines' and Grok's boxes are much thinner, and the @ must be centred with the plus and the other icons.
+    /// Reason's box in a conversation, computed at rest: one
     /// row 46 high, a 1px edge and 8 padding, the +, the words, the model, the mic and send all centred on one line. A
     /// conversation's box at rest, empty or with one line holding an @mention, is that row, unfolded.
     #[cfg(target_os = "macos")]
@@ -4278,7 +4269,7 @@ mod tests {
         let cx = &mut app;
         cx.update(crate::init);
         let (root, cx) = cx.add_window_view(|_, cx| {
-            let config = ComposerConfig { placeholder: "Message #site-launch".into(), model_icon: "", model: "Opus 5.5".into(), mentions: Rc::new(walk_r5_mentions()), commands: Default::default() };
+            let config = ComposerConfig { placeholder: "Message #site-launch".into(), model_icon: "", model: "Opus 5.5".into(), mentions: Rc::new(sample_mentions()), commands: Default::default() };
             Boxed(cx.new(|cx| Composer::new("cmp", config, cx)))
         });
         let composer = root.read_with(cx, |b, _| b.0.clone());
@@ -4286,7 +4277,7 @@ mod tests {
         cx.simulate_resize(gpui::size(px(900.), px(300.)));
         for typed in ["", "@Lead can you look at these?"] {
             composer.update(cx, |c, cx| c.set_text(typed, cx));
-            walk_r5_draw(cx);
+            settle_draw(cx);
             assert!(!composer.read_with(cx, |c, _| c.folded()), "at rest, not folded");
             let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{typed:?}: {s} is drawn"));
             let (boxed, plus, send, model) = (b(cx, "cmp-box"), b(cx, "cmp-add"), b(cx, "cmp-send"), b(cx, "cmp-model"));
@@ -4318,20 +4309,20 @@ mod tests {
         }
     }
 
-    /// Walk r5 (the smallest window at Large, j4dn: a channel's box folded to nothing beside its Details pane still
+    /// The smallest window at Large (a channel's box folded to nothing beside its Details pane still
     /// opened its `@` menu, over the pane): a box that draws nothing opens no menu; with room it does.
     #[gpui::test]
     fn a_box_folded_to_nothing_opens_no_menu(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (root, cx) = cx.add_window_view(|_, cx| {
-            let config = ComposerConfig { placeholder: "Message".into(), model_icon: "", model: "".into(), mentions: Rc::new(walk_r5_mentions()), commands: Default::default() };
+            let config = ComposerConfig { placeholder: "Message".into(), model_icon: "", model: "".into(), mentions: Rc::new(sample_mentions()), commands: Default::default() };
             Boxed(cx.new(|cx| Composer::new("cmp", config, cx)))
         });
         let composer = root.read_with(cx, |b, _| b.0.clone());
         composer.update(cx, |c, cx| c.set_text("@", cx));
         for (w, open) in [(FOLDED_W - 20.0, false), (0.0, false), (900.0, true)] {
             cx.simulate_resize(gpui::size(px(w), px(900.)));
-            walk_r5_draw(cx);
+            settle_draw(cx);
             assert_eq!(cx.debug_bounds("cmp-mention-menu").is_some(), open, "{w} wide: the menu opens {open}");
         }
     }

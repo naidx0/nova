@@ -60,7 +60,7 @@
       "owner": "browser tools",
       "date": "2026-11-06",
       "expires": "2026-12-14",
-      "renewed": "lane FX-5, Nov 30: the recorded red is fixed and a second load red is not. Fixed in b4df40477: the red in that report was 'profile left behind: ...\\browser\\profile-1676-1' at close; remove_profile gave up after 2 s of tries and now keeps trying up to 10 s (a profile held 3 s after the browser exits was left behind 10 of 10 before and removed 10 of 10 after, browser::chrome::tests::a_profile_held_after_the_browser_exits_is_still_removed). Still open: on the Mac under 20 busy loops the test was 0 of 40 red before that commit and 1 of 20 after it, and that red is not the profile: at load 127 the back from the other-domain page (tests.rs:262) got 'Runtime.evaluate did not answer in 30 s'. Lead, not a proven cause: page::back waits only for Page.loadEventFired, up to 8 s, and a back-forward-cache restore fires none, so every back waits the full 8 s (the three backs end at 10.0, 18.1 and 27.7 s of a 30 s run). Fixing it changes how every agent's back waits, which one red cannot settle safely. Logs: ~/dev/lanes/walk-r6/FX5/browser-ab.log, browser-before.log, browser-back-timing.log",
+      "renewed": "lane FX-5, Nov 30: the recorded red is fixed and a second load red is not. Fixed in b4df40477: the red in that report was 'profile left behind: ...\\browser\\profile-1676-1' at close; remove_profile gave up after 2 s of tries and now keeps trying up to 10 s (a profile held 3 s after the browser exits was left behind 10 of 10 before and removed 10 of 10 after, browser::chrome::tests::a_profile_held_after_the_browser_exits_is_still_removed). Still open: on the Mac under 20 busy loops the test was 0 of 40 red before that commit and 1 of 20 after it, and that red is not the profile: at load 127 the back from the other-domain page (tests.rs:262) got 'Runtime.evaluate did not answer in 30 s'. Lead, not a proven cause: page::back waits only for Page.loadEventFired, up to 8 s, and a back-forward-cache restore fires none, so every back waits the full 8 s (the three backs end at 10.0, 18.1 and 27.7 s of a 30 s run). Fixing it changes how every agent's back waits, which one red cannot settle safely. Logs: the lane's browser-ab.log, browser-before.log, browser-back-timing.log",
       "status": "open"
     },
     {
@@ -72,7 +72,7 @@
       "date": "2026-11-08",
       "expires": "2026-11-15",
       "status": "resolved",
-      "fixed": "5d41cf4dd and ccb93db91 (two causes. The test waited for 13 asks before the execution await, but the lead's own approve was the 13th, so it never waited for the sub-agent's question; and await charged each 50 ms poll by its end, so the person's time inside the poll they answered in, all of a poll that woke late, came off the task's 100 ms. await now charges only spans working at both ends (unit test: 10 of 10 red before, 10 of 10 green after); the test waits for the 14th ask, holds the answer until a 2 s await has outlived its timeout, asserts it is still blocked, then done. With the fake CLIs starved (SIGSTOP about 200 of every 230 ms, jittered), interleaved: 15 of 20 red before, every one task-13 'running', 0 of 20 after; logs ~/dev/lanes/walk-r6/FX5/mcp-ab-kids.log)"
+      "fixed": "5d41cf4dd and ccb93db91 (two causes. The test waited for 13 asks before the execution await, but the lead's own approve was the 13th, so it never waited for the sub-agent's question; and await charged each 50 ms poll by its end, so the person's time inside the poll they answered in, all of a poll that woke late, came off the task's 100 ms. await now charges only spans working at both ends (unit test: 10 of 10 red before, 10 of 10 green after); the test waits for the 14th ask, holds the answer until a 2 s await has outlived its timeout, asserts it is still blocked, then done. With the fake CLIs starved (SIGSTOP about 200 of every 230 ms, jittered), interleaved: 15 of 20 red before, every one task-13 'running', 0 of 20 after; the lane kept its mcp-ab-kids.log)"
     },
     {
       "kind": "cargo",
@@ -83,7 +83,7 @@
       "date": "2026-11-08",
       "expires": "2026-11-15",
       "status": "resolved",
-      "fixed": "9ee48243b (ticket 482, Nov 9: the repo dir is a tempfile::TempDir removed on drop; this entry was left open. Proof, lane FX-5: with seq-profile-create-<pid>-0/.claude/agents planted for the test process's own pid in an isolated TMPDIR, the old pid-counter helper was 20 of 20 red at the !exists() assert and the TempDir test 0 of 20, leaving nothing behind; unplanted, the old helper left its dir every run; logs ~/dev/lanes/walk-r6/FX5/profile-plant.log)"
+      "fixed": "9ee48243b (ticket 482, Nov 9: the repo dir is a tempfile::TempDir removed on drop; this entry was left open. Proof, lane FX-5: with seq-profile-create-<pid>-0/.claude/agents planted for the test process's own pid in an isolated TMPDIR, the old pid-counter helper was 20 of 20 red at the !exists() assert and the TempDir test 0 of 20, leaving nothing behind; unplanted, the old helper left its dir every run; the lane's profile-plant.log)"
     },
     {
       "kind": "node",
@@ -131,7 +131,7 @@
       "name": "watch::a_new_line_is_ingested_within_a_second_while_the_full_rescan_waits_ten_minutes",
       "status": "resolved",
       "date": "2026-11-30",
-      "reason": "macOS FSEvents lag under build load: write-to-ingest measured 38 ms to 9 s at load 10-28, some events lost (FX-3 logs in the walk-r6 FX3 lane folder); red in trains 40, 41 and 43 on lanes that do not touch the daemon, 13/30 red under load even with its setup race fixed",
+      "reason": "macOS FSEvents lag under build load: write-to-ingest measured 38 ms to 9 s at load 10-28, some events lost (FX-3 logs in its lane folder); red in trains 40, 41 and 43 on lanes that do not touch the daemon, 13/30 red under load even with its setup race fixed",
       "owner": "usage watcher (seq-usage, sequence-daemon)",
       "fixed": "6c1e0eb70 (the live tail also looks every second at the logs written in the last five minutes, so a late or lost FSEvents event costs about a second; the test is now watch::a_new_line_is_ingested_by_the_live_tail_in_seconds_while_the_full_rescan_waits_ten_minutes with a 3 s bound; with every file event dropped it was 10 of 10 red on the old tail and 0 of 10 on the new one, ingest at 999 to 1011 ms; 13 of 30 red under load before, 0 of 30 twice after at load 10 to 12)"
     },

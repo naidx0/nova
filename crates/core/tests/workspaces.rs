@@ -15,16 +15,16 @@ fn store(tag: &str) -> Store {
 #[test]
 fn create_rename_link_many_to_many_and_unlink() {
     let s = store("crud");
-    let acme = s.create_workspace("Acme Team", "max").unwrap();
+    let acme = s.create_workspace("Acme Team", "ana").unwrap();
     assert_eq!(
         (acme.id.as_str(), acme.name.as_str()),
         ("acme-team", "Acme Team")
     );
-    let again = s.create_workspace("Acme Team", "max").unwrap();
+    let again = s.create_workspace("Acme Team", "ana").unwrap();
     assert_eq!(again.id, "acme-team-2", "ids stay unique; names may repeat");
-    let side = s.create_workspace("Side", "max").unwrap();
+    let side = s.create_workspace("Side", "ana").unwrap();
     assert_eq!(
-        s.rename_workspace(&side.id, "max", "Side projects")
+        s.rename_workspace(&side.id, "ana", "Side projects")
             .unwrap()
             .name,
         "Side projects"
@@ -32,16 +32,16 @@ fn create_rename_link_many_to_many_and_unlink() {
 
     // One project and one repo in two workspaces: nothing is exclusive.
     for ws in [&acme.id, &side.id] {
-        s.workspace_link(ws, "max", LinkKind::Project, "site")
+        s.workspace_link(ws, "ana", LinkKind::Project, "site")
             .unwrap();
-        s.workspace_link(ws, "max", LinkKind::Repo, "/src/site")
+        s.workspace_link(ws, "ana", LinkKind::Repo, "/src/site")
             .unwrap();
     }
-    s.workspace_link(&acme.id, "max", LinkKind::Project, "api")
+    s.workspace_link(&acme.id, "ana", LinkKind::Project, "api")
         .unwrap();
-    s.workspace_link(&acme.id, "max", LinkKind::Workspace, &side.id)
+    s.workspace_link(&acme.id, "ana", LinkKind::Workspace, &side.id)
         .unwrap();
-    s.workspace_link(&acme.id, "max", LinkKind::Project, "api")
+    s.workspace_link(&acme.id, "ana", LinkKind::Project, "api")
         .unwrap(); // idempotent
     let a = s.workspace(&acme.id).unwrap().unwrap();
     assert_eq!(a.projects, ["api", "site"]);
@@ -52,14 +52,14 @@ fn create_rename_link_many_to_many_and_unlink() {
         [acme.id.clone(), side.id.clone()]
     );
     assert!(s
-        .workspace_link(&acme.id, "max", LinkKind::Workspace, &acme.id)
+        .workspace_link(&acme.id, "ana", LinkKind::Workspace, &acme.id)
         .is_err());
     assert!(s
-        .workspace_link(&acme.id, "max", LinkKind::Workspace, "ghost")
+        .workspace_link(&acme.id, "ana", LinkKind::Workspace, "ghost")
         .is_err());
 
     assert!(s
-        .workspace_unlink(&side.id, "max", LinkKind::Project, "site")
+        .workspace_unlink(&side.id, "ana", LinkKind::Project, "site")
         .unwrap());
     assert_eq!(
         s.workspaces_of_project("site").unwrap(),
@@ -80,7 +80,7 @@ fn create_rename_link_many_to_many_and_unlink() {
     // No one imports a project they are not a member of.
     s.ensure_owner("secret", "lee", "Lee").unwrap();
     assert!(matches!(
-        s.workspace_link(&acme.id, "max", LinkKind::Project, "secret"),
+        s.workspace_link(&acme.id, "ana", LinkKind::Project, "secret"),
         Err(MemberError::NotAllowed(_))
     ));
 }
@@ -89,21 +89,21 @@ fn create_rename_link_many_to_many_and_unlink() {
 fn access_follows_what_a_person_was_invited_to() {
     let s = store("scope");
     let net = Loopback::default();
-    let acme = s.create_workspace("Acme", "max").unwrap().id;
-    let other = s.create_workspace("Other", "max").unwrap().id;
-    s.workspace_link(&acme, "max", LinkKind::Project, "site")
+    let acme = s.create_workspace("Acme", "ana").unwrap().id;
+    let other = s.create_workspace("Other", "ana").unwrap().id;
+    s.workspace_link(&acme, "ana", LinkKind::Project, "site")
         .unwrap();
-    s.workspace_link(&acme, "max", LinkKind::Repo, "/src/site")
+    s.workspace_link(&acme, "ana", LinkKind::Repo, "/src/site")
         .unwrap();
-    s.workspace_link(&acme, "max", LinkKind::Workspace, &other)
+    s.workspace_link(&acme, "ana", LinkKind::Workspace, &other)
         .unwrap();
-    s.workspace_link(&other, "max", LinkKind::Project, "ops")
+    s.workspace_link(&other, "ana", LinkKind::Project, "ops")
         .unwrap();
-    s.ensure_owner("solo", "max", "Max").unwrap();
+    s.ensure_owner("solo", "ana", "Ana").unwrap();
 
     // Kim: invited to the workspace. Covers its projects and repos, not the referenced workspace, not other projects.
     let inv = s
-        .workspace_invite(&net, &acme, "max", "kim", Role::Member)
+        .workspace_invite(&net, &acme, "ana", "kim", Role::Member)
         .unwrap();
     s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
     assert_eq!(s.access("site", "kim").unwrap(), Some(Role::Member));
@@ -131,25 +131,25 @@ fn access_follows_what_a_person_was_invited_to() {
     );
 
     // Lee: invited to one project only.
-    let inv = s.invite(&net, "solo", "max", "lee", Role::Viewer).unwrap();
+    let inv = s.invite(&net, "solo", "ana", "lee", Role::Viewer).unwrap();
     s.accept_invite(&net, &inv.code, "lee", "Lee", &[]).unwrap();
     assert_eq!(s.access("solo", "lee").unwrap(), Some(Role::Viewer));
     assert_eq!(s.access("site", "lee").unwrap(), None);
     assert_eq!(s.repo_access("/src/site", "lee").unwrap(), None);
 
     // Unlinking the project ends Kim's access through the workspace.
-    s.workspace_unlink(&acme, "max", LinkKind::Project, "site")
+    s.workspace_unlink(&acme, "ana", LinkKind::Project, "site")
         .unwrap();
     assert_eq!(s.access("site", "kim").unwrap(), None);
 
     // A teammate Kim shares into the workspace reaches its linked projects.
-    s.workspace_link(&acme, "max", LinkKind::Project, "site")
+    s.workspace_link(&acme, "ana", LinkKind::Project, "site")
         .unwrap();
     let bo = serde_json::from_value(json!({"id": "bo", "name": "Bo", "agent": "claude"})).unwrap();
     s.share_agent(&sequence_core::workspaces::member_key(&acme), "kim", &bo)
         .unwrap();
     assert_eq!(s.resolve_mate("site", "kim", "mate:bo").unwrap().name, "Bo");
-    assert!(s.resolve_mate("solo", "max", "mate:bo").is_err());
+    assert!(s.resolve_mate("solo", "ana", "mate:bo").is_err());
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn a_version_10_database_migrates_to_11_with_workspaces() {
     .unwrap();
     drop(c);
     let s = Store::open(&path).unwrap();
-    s.create_workspace("Back", "max").unwrap();
+    s.create_workspace("Back", "ana").unwrap();
     s.add_contact("kim", "Kim", None).unwrap();
     drop(s);
     let v: i64 = rusqlite::Connection::open(&path)
@@ -184,14 +184,14 @@ fn bench_access_with_many_workspaces() {
     let s = store("bench");
     let net = Loopback::default();
     for i in 0..50 {
-        let w = s.create_workspace(&format!("W{i}"), "max").unwrap().id;
-        s.workspace_link(&w, "max", LinkKind::Project, "site")
+        let w = s.create_workspace(&format!("W{i}"), "ana").unwrap().id;
+        s.workspace_link(&w, "ana", LinkKind::Project, "site")
             .unwrap();
-        s.workspace_link(&w, "max", LinkKind::Project, &format!("p{i}"))
+        s.workspace_link(&w, "ana", LinkKind::Project, &format!("p{i}"))
             .unwrap();
         if i == 49 {
             let inv = s
-                .workspace_invite(&net, &w, "max", "kim", Role::Member)
+                .workspace_invite(&net, &w, "ana", "kim", Role::Member)
                 .unwrap();
             s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
         }
@@ -223,16 +223,16 @@ fn bench_access_with_many_workspaces() {
 fn workspace_human_roster_is_scoped_and_requires_membership() {
     let s = store("human-roster");
     let net = Loopback::default();
-    let acme = s.create_workspace("Acme", "max").unwrap().id;
-    let other = s.create_workspace("Other", "max").unwrap().id;
+    let acme = s.create_workspace("Acme", "ana").unwrap().id;
+    let other = s.create_workspace("Other", "ana").unwrap().id;
     let invite = s
-        .workspace_invite(&net, &acme, "max", "kim", Role::Member)
+        .workspace_invite(&net, &acme, "ana", "kim", Role::Member)
         .unwrap();
     s.accept_invite(&net, &invite.code, "kim", "Kim", &[])
         .unwrap();
 
     assert_eq!(
-        s.workspace_teammates(&acme, "max")
+        s.workspace_teammates(&acme, "ana")
             .unwrap()
             .iter()
             .map(|m| m.member_id.as_str())
@@ -240,7 +240,7 @@ fn workspace_human_roster_is_scoped_and_requires_membership() {
         ["kim"]
     );
     assert!(
-        s.workspace_teammates(&other, "max").unwrap().is_empty(),
+        s.workspace_teammates(&other, "ana").unwrap().is_empty(),
         "an empty workspace has no teammates"
     );
     assert!(
@@ -255,7 +255,7 @@ fn workspace_human_roster_is_scoped_and_requires_membership() {
         "membership gates access to shared records"
     );
     assert_eq!(
-        s.workspace_teammates(&acme, "max").unwrap().len(),
+        s.workspace_teammates(&acme, "ana").unwrap().len(),
         1,
         "switching away and back keeps the original roster"
     );
@@ -269,7 +269,7 @@ fn workspace_icon_defaults_on_create_and_legacy_migration() {
     let path = d.join("sequence.db");
     let s = Store::open(&path).unwrap();
     assert_eq!(
-        serde_json::to_value(s.create_workspace("New", "max").unwrap()).unwrap()["icon_id"],
+        serde_json::to_value(s.create_workspace("New", "ana").unwrap()).unwrap()["icon_id"],
         "initial"
     );
     drop(s);
@@ -290,7 +290,7 @@ fn workspace_icon_survives_reopen() {
     std::fs::create_dir_all(&d).unwrap();
     let path = d.join("sequence.db");
     let s = Store::open(&path).unwrap();
-    let id = s.create_workspace("Saved", "max").unwrap().id;
+    let id = s.create_workspace("Saved", "ana").unwrap().id;
     drop(s);
     let c = rusqlite::Connection::open(&path).unwrap();
     c.execute("UPDATE workspaces SET icon_id='sketch' WHERE id=?1", [&id])
@@ -301,9 +301,9 @@ fn workspace_icon_survives_reopen() {
         serde_json::to_value(s.workspace(&id).unwrap().unwrap()).unwrap()["icon_id"],
         "sketch"
     );
-    // Changed contract: Personal (the person's, "me") lists too, so read max's list.
+    // Changed contract: Personal (the person's, "me") lists too, so read ana's list.
     assert_eq!(
-        serde_json::to_value(&s.workspaces(Some("max")).unwrap()[0]).unwrap()["icon_id"],
+        serde_json::to_value(&s.workspaces(Some("ana")).unwrap()[0]).unwrap()["icon_id"],
         "sketch"
     );
 }

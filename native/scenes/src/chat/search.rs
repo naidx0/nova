@@ -743,7 +743,7 @@ mod tests {
         let net = MemNetwork::new();
         let vault = Arc::new(MemVault::default());
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let p: nova_data::Peers = Arc::new(start_with(&data.join("peers"), &*vault, f, "Max", None));
+        let p: nova_data::Peers = Arc::new(start_with(&data.join("peers"), &*vault, f, "Ana", None));
         api.live.get().unwrap().peers.set(p.clone()).ok().expect("the node is not up yet");
         peer_acknowledge(&p).expect("the yes on record");
         peer_host(&api, &p, "c1".into(), Some("Editor".into()), None, None).expect("host the chat");
@@ -755,13 +755,13 @@ mod tests {
         let hit = hits.iter().find(|h| h.go.as_ref() == Some(&peer)).unwrap_or_else(|| panic!("the peer chat's hit: {hits:?}"));
         assert_eq!((hit.snippet.as_ref(), hit.kind, n), ("the signup launch plan", Kind::Message, 1));
         assert_eq!(real_results(&api, "in:editor signup", None).1.len(), 1, "in: the peer chat's title");
-        assert_eq!(real_results(&api, "from:max signup", None).1.len(), 1, "from: the member's name");
+        assert_eq!(real_results(&api, "from:ana signup", None).1.len(), 1, "from: the member's name");
         assert!(real_results(&api, "in:parser signup", None).1.is_empty());
         p.shutdown();
     }
 }
 
-/// The review of PR 1249 (#1241): its failing tests, kept.
+/// #1241: search cases that once failed, kept.
 #[cfg(test)]
 mod rev1249 {
     use super::*;
@@ -846,7 +846,7 @@ mod rev1249 {
         let net = MemNetwork::new();
         let vault = Arc::new(MemVault::default());
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let p: nova_data::Peers = Arc::new(start_with(&data.join("peers"), &*vault, f, "Max", None));
+        let p: nova_data::Peers = Arc::new(start_with(&data.join("peers"), &*vault, f, "Ana", None));
         api.live.get().unwrap().peers.set(p.clone()).ok().expect("the node is not up yet");
         peer_acknowledge(&p).expect("the yes on record");
         peer_host(&api, &p, "c1".into(), Some("Editor".into()), None, None).expect("host the chat");

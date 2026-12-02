@@ -3,9 +3,8 @@
 //! The definition is open-bot-avatar's v1 contract (MIT, Dominik Scholz; notice in `assets/marks/bodies/LICENSE`): one
 //! filled path in a 0..100 box plus an eye pair. [`validate`] follows its `validate.ts` and refuses everything else, with
 //! input size and path command count bounded so a hostile definition cannot hang or grow memory. [`still`] draws the
-//! outline flat in the Pilot's ink with the eyes in [`super::palette::eye`] (owner, Nov 29 2026: "a lot of the edges
-//! look rough"), its straight sides and resting eyes hinted onto whole pixels at the size it draws (walk r6: "We should
-//! go back to the original one").
+//! outline flat in the Pilot's ink with the eyes in [`super::palette::eye`] (so the edges never
+//! look rough), its straight sides and resting eyes hinted onto whole pixels at the size it draws.
 
 use serde_json::Value;
 
@@ -31,8 +30,8 @@ pub const SIDE_SHADE: f32 = -0.22;
 /// or left thinner; all in the 48 unit box at every body's scale.
 /// Whether a body is cut with the previous edition's slanted slots. Off: BRAND 7 allows the outline and the eyes only.
 pub const SLOTS: bool = false;
-/// Whether a body of the cast draws as the house tile ([`super::house`], walk r5). Off (owner, Nov 29 2026 16:22: "I
-/// don't like how the pilots are square... We should go back to the original one"): every Pilot wears its own shape.
+/// Whether a body of the cast draws as the house tile ([`super::house`]). Off (square Pilots were dropped for the
+/// originals): every Pilot wears its own shape.
 pub const TILE: bool = false;
 /// Whether a house Pilot that picked nothing wears its cast body ([`brand`]). Off (owner, Nov 29 2026 17:13, the
 /// onboarding look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood: "the best pilots we had"): it
@@ -149,7 +148,7 @@ pub const CAST: [(&str, u32); 18] = [
     ("receipt", 0xf4f4f4),
     ("chat", 0x1fb85c),
     ("ghost", 0xf4f4f4),
-    // More to choose from (owner, Nov 28 walk: "They had more things to choose"): object bodies in the cast's own
+    // More to choose from: object bodies in the cast's own
     // style, never the retired faces or animals; each in a palette colour until a swatch is picked.
     ("lightbulb", 0xfacc15),
     ("mug", 0xa8693f),
@@ -750,7 +749,7 @@ pub fn build(body: &Body, size: f32) -> Volume {
 /// A side this close to level or upright (rise over run) is drawn straight on the grid.
 pub(crate) const STRAIGHT: f32 = 0.02;
 
-/// Puts flat polygons in px onto the pixel grid (walk r6): all of them move under half a pixel so the longest level and
+/// Puts flat polygons in px onto the pixel grid: all of them move under half a pixel so the longest level and
 /// upright sides land on whole pixels, then every level or upright side 0.4 px or longer goes onto its nearest whole
 /// pixel. Returns the shift. Curves keep their shape; only the straight runs move.
 pub(crate) fn snap(polys: &mut [Vec<P>]) -> P {
@@ -797,7 +796,7 @@ pub(crate) fn snap(polys: &mut [Vec<P>]) -> P {
     (dx, dy)
 }
 
-/// Hints a flat body onto the pixel grid of its frame (walk r6: the originals back, as crisp as the r5 tile): the whole
+/// Hints a flat body onto the pixel grid of its frame (the originals, as crisp as the house tile): the whole
 /// outline moves under half a pixel so its longest level and upright sides land on whole pixels, then every level or
 /// upright side half a pixel long or more goes onto its nearest whole pixel, and the resting eyes take whole pixel sizes and
 /// edges. Curves keep their shape; only the straight runs and the eyes move.
@@ -1154,7 +1153,7 @@ pub fn body_scale(bang: f32, dots: f32) -> f32 {
 /// How much bigger a mark draws at 24 px and under than its upstream share of the body.
 pub const SMALL_MARK: f32 = 0.4;
 /// A mark's unit as shares of the frame: held between these; grown, the dots go no further than [`DOTS_MAX`]. The floor is
-/// 0.58 of the frame so the dots read on a flat original as compact as the ghost (walk r6).
+/// 0.58 of the frame so the dots read on a flat original as compact as the ghost.
 const MARK_UNIT: (f32, f32) = (0.58, 0.62);
 const DOTS_MAX: f32 = 0.82;
 

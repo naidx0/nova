@@ -95,14 +95,14 @@ pub const PROVIDERS: &[&str] = &[
 ];
 
 /// A provider Add provider offers: the ones above, and every other CLI in the registry (Devin, Kiro, fx run over ACP and
-/// were refused here as "unsupported provider", Max's walk, Nov 25).
+/// must not be refused here as "unsupported provider").
 fn is_builtin(id: &str) -> bool {
     PROVIDERS.contains(&id) || sequence_core::providers::registry().provider(id).is_some()
 }
 
 /// The providers whose CLI's default home [`Accounts::detect`] looks in for a saved sign-in. Antigravity's sign-in
 /// lives in the OS credential store for its default home, so a default-home `agy` is never detected as signed in here.
-/// Gemini CLI is not here (review 12): it is hidden (`sequence_core::providers::HIDDEN`), so it is never found or adopted.
+/// Gemini CLI is not here: it is hidden (`sequence_core::providers::HIDDEN`), so it is never found or adopted.
 pub const DETECTED: &[&str] = &["claude", "codex", "opencode", "pi"];
 
 /// The stand-in `SSH_CONNECTION` an Antigravity account's runs get when none is set (T3 Code's

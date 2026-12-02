@@ -36,7 +36,7 @@ pub fn ring_shape(radius: f32) -> FocusRingShape {
 }
 
 thread_local! {
-    /// Whether Tab (or Shift+Tab) moved focus since the pointer last pressed (walk r4 S, 08): only then does a focused
+    /// Whether Tab (or Shift+Tab) moved focus since the pointer last pressed: only then does a focused
     /// control draw its ring, so a shortcut after a click never paints one.
     static TABBED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Debug builds only (tests and stage shots read it); a release build records nothing.

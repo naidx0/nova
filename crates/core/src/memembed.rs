@@ -1,4 +1,4 @@
-//! The semantic channel of the layered memory (brain plan slice 1, `~/dev/lanes/brain-plan.md`): an [`Embedder`]
+//! The semantic channel of the layered memory (brain plan slice 1): an [`Embedder`]
 //! turns entry text into a vector, `mem_vec` keeps one vector per entry uid and model (f32 little-endian bytes), and
 //! [`crate::memlayers::Store::mem_recall`] fuses the full-text ranking with a cosine ranking over the vectors of the
 //! entries the seat may read (reciprocal rank fusion, k 60). With no embedder set nothing is stored and the recall is

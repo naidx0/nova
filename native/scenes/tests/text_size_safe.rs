@@ -1,4 +1,4 @@
-//! Review 12, amendment 5 (Max: text size "be careful"): the busiest screens (a coding thread, Settings > Providers,
+//! Text size needs care: the busiest screens (a coding thread, Settings > Providers,
 //! Usage > Limits) are drawn in the real shell at Small and Large, and neither size may clip or overlap anything that
 //! Default draws apart. A clip is a named element running past the right edge of the nearest named element holding it;
 //! an overlap is two named leaves (elements holding no other) crossing each other. Default is the control: what it
@@ -31,7 +31,7 @@ fn area(b: &Bounds<Pixels>) -> f32 {
 }
 
 /// Two faces of one group's stack (kit `face_stack`): they overlap by design, the front one cut over the one behind
-/// (walk r4, owner Nov 28: "they stack them three"). Walk r5's lower sidebar foot first brought a group row into view
+/// (stacked three deep). The lower sidebar foot first brought a group row into view
 /// on these screens.
 fn stacked(a: &str, b: &str) -> bool {
     a.starts_with("face-stack-") && b.starts_with("face-stack-")
@@ -48,14 +48,14 @@ fn own_end(a: &str, b: &str) -> bool {
 
 /// A name and its `<name>-clip` are one element: the row's own cut of its title (`clip_line`), which overlaps the box it
 /// cuts by design. Under a window's foot GPUI's mask leaves the label between them too thin to measure, so the two met
-/// as leaves (628's last run row at Large, walk Nov 29).
+/// as leaves (628's last run row at Large).
 fn own_clip(a: &str, b: &str) -> bool {
     a.strip_suffix("-clip") == Some(b) || b.strip_suffix("-clip") == Some(a)
 }
 
 /// A `<name>-clip` (`clip_line`) reaches `INK_OVERHANG` above and below its line for the descenders. Cut by a window's
 /// foot to no more than that, what shows is the band alone, no line: nothing to cross (Memory's last note row under the
-/// 964 window at Large, walk r6, where the detail's band met the title above it).
+/// 964 window at Large, where the detail's band met the title above it).
 fn band_only(n: &str, b: &Bounds<Pixels>) -> bool {
     n.ends_with("-clip") && b.size.height <= px(nova_kit::typeface::INK_OVERHANG)
 }
@@ -92,11 +92,11 @@ pub fn faults(drawn: &[(String, Bounds<Pixels>)]) -> BTreeSet<String> {
 }
 
 /// The regions that clip what scrolls inside them (the sidebar's list scrolls under its profile footer; a Pilot's home
-/// scrolls its cards above the chat box and what stands on it, walk r5; a ticket's talk scrolls above its chat box).
+/// scrolls its cards above the chat box and what stands on it; a ticket's talk scrolls above its chat box).
 const SCROLLERS: [&str; 3] = ["sidebar-scroll", "dm-home", "ticket-scroll"];
 
 /// The transcript's viewport: a row that starts above it is scrolled up under the top bar, and what shows is the part
-/// inside it (Max, Nov 25 walk: chat prose follows the text size, so a transcript is taller at Large and its first row
+/// inside it (chat prose follows the text size, so a transcript is taller at Large and its first row
 /// scrolls further up).
 const TRANSCRIPT: &str = "thread-rows";
 
@@ -107,7 +107,7 @@ const OVERLAYS: [&str; 5] = ["chat-top-fade", "chat-bottom-fade", "sb-foot-fade"
 /// The solid foot of the transcript's bottom fade under the "Scroll to end" pill: the page's fill, opaque.
 const SOLID: &str = "chat-bottom-solid";
 
-/// What shows of the transcript's rows over the solid band (walk r4 C, 102se): a row painted before the band and
+/// What shows of the transcript's rows over the solid band (102se): a row painted before the band and
 /// reaching into it is cut at its top, and one wholly under it is not seen; what paints after it (the pill) is kept.
 fn under_solid(drawn: Vec<(String, Bounds<Pixels>)>) -> Vec<(String, Bounds<Pixels>)> {
     let solid = drawn.iter().position(|(n, _)| n == SOLID).map(|i| (i, drawn[i].1));
@@ -197,7 +197,7 @@ fn is_box_menu(name: &str) -> bool {
 const OVER: &str = "overlay-layer";
 
 /// The faults of the page and of what paints over it, each measured alone: a sheet over the sidebar covers it, it does
-/// not collide with it (walk r3 TX: most of the first sweep's findings were a dialog "overlapping" the rows under it).
+/// not collide with it (most of the first sweep's findings were a dialog "overlapping" the rows under it).
 pub fn layered(drawn: Vec<(String, Bounds<Pixels>)>) -> BTreeSet<String> {
     let mut layers: Vec<Vec<(String, Bounds<Pixels>)>> = vec![Vec::new()];
     for e in drawn {
@@ -210,7 +210,7 @@ pub fn layered(drawn: Vec<(String, Bounds<Pixels>)>) -> BTreeSet<String> {
     let mut page = layers.remove(0);
     let mut over = if layers.is_empty() { Vec::new() } else { layers.remove(0) };
     // The chat box's `@` and `/` lists paint over the page in the app (deferred, over everything); scenes draw them in
-    // the page's flow only so a stitched shot holds them (walk r4 C). Measured with what paints over the page.
+    // the page's flow only so a stitched shot holds them. Measured with what paints over the page.
     // A list's own parts are those painted after its frame and inside it (a row's face tip is named for its Pilot).
     let frames: Vec<(usize, Bounds<Pixels>)> =
         page.iter().enumerate().filter(|(_, (n, _))| is_box_menu(n) && (n.ends_with("-mention-menu") || n.ends_with("-slash-menu"))).map(|(i, (_, b))| (i, *b)).collect();
@@ -258,7 +258,7 @@ fn drawn_list(cx: &mut TestAppContext, route: Route, w: f32, h: f32, text: TextS
         list = next;
     }
     // Each screen is measured alone: a window left open keeps its views and their state, and the next screen's
-    // frame read another's DM panel and queued message (walk r3 TX: 101c is clean drawn alone).
+    // frame read another's DM panel and queued message (101c is clean drawn alone).
     let visible: Vec<Bounds<Pixels>> = vcx.debug_selectors_visible().into_iter().map(|(_, b)| b).collect();
     // The overlay layer is the app's, not the window's: a sheet a screen opened would draw over the next one.
     vcx.update(|w, cx| {
@@ -385,7 +385,7 @@ fn the_measure_finds_a_planted_clip_and_overlap() {
     assert!(faults(&seen(home.clone())).is_empty(), "as seen, the home's card ends at its foot: {:?}", faults(&seen(home)));
 }
 
-/// Review 12 §5: every place that offers the text size offers the three sizes the kit draws, by their words (Small,
+/// Every place that offers the text size offers the three sizes the kit draws, by their words (Small,
 /// Default, Large), never "Medium". Derived from `TextSize::ALL`, so a list that drifts from the kit fails.
 #[test]
 fn every_text_size_choice_offers_small_default_large() {
@@ -464,7 +464,7 @@ fn the_measure_cuts_a_scrolled_row_to_the_transcript_and_still_finds_an_overlap_
     assert!(faults(&seen(crossed)).contains("overlap msg-row-1 x msg-row-2"), "two rows crossing inside the transcript still show");
 }
 
-/// Controls for the solid band under the "Scroll to end" pill (walk r4 C): a row reaching under the band is cut at its
+/// Controls for the solid band under the "Scroll to end" pill: a row reaching under the band is cut at its
 /// top and clears the pill on it; without the band the same row crosses the pill; two rows crossing above it still show.
 #[test]
 fn the_measure_hides_rows_under_the_solid_band_and_still_finds_an_overlap_above_it() {
@@ -583,7 +583,7 @@ fn the_measure_reads_what_shows_and_still_finds_a_hard_cut() {
     assert!(faults(&shown(hard, &hard_vis)).contains("clip open past card"), "a plain box's cut still shows");
 }
 
-/// Walk r3 TX: what the smallest window at Large cuts that the same window at Default draws whole, on every registry
+/// What the smallest window at Large cuts that the same window at Default draws whole, on every registry
 /// screen whose id starts with one of `heads`. Each finding is "<id> <name>: <fault>".
 fn swept(cx: &mut TestAppContext, heads: &[&str]) -> (Vec<&'static str>, Vec<String>) {
     cx.update(|cx| {
@@ -615,12 +615,12 @@ fn swept(cx: &mut TestAppContext, heads: &[&str]) -> (Vec<&'static str>, Vec<Str
     (subjects.iter().map(|s| s.id).collect(), bad)
 }
 
-/// What the sweep may still find, each block under its reason (walk r3 TX).
+/// What the sweep may still find, each block under its reason.
 const ALLOWED: &str = include_str!("text_size_large_allow.txt");
 
 /// Every cut the sweep finds is listed with its reason, and every listed cut on these screens is still found: a fix
 /// that clears one takes its line out, so Large stays at least as clean as today. Each screen is read alone, at rest,
-/// once two frames agree and by what shows, so a run alone and one under the full suite read the same (walk r3 TX).
+/// once two frames agree and by what shows, so a run alone and one under the full suite read the same.
 fn sweep_holds(cx: &mut TestAppContext, heads: &[&str]) {
     let (ids, bad) = swept(cx, heads);
     assert!(!ids.is_empty(), "read no screens under {heads:?}");
@@ -687,7 +687,7 @@ fn one(raw: &[(String, Bounds<Pixels>)], name: &str) -> Bounds<Pixels> {
     raw.iter().find(|(n, _)| n == name).map(|(_, b)| *b).unwrap_or_else(|| panic!("{name} not drawn"))
 }
 
-/// Walk r3 TX 1: New's "Coding thread | Chat channel" switch ran off the right edge at 720 and Large; it goes under the
+/// New's "Coding thread | Chat channel" switch ran off the right edge at 720 and Large; it goes under the
 /// name when the row has no room.
 #[gpui::test]
 fn news_kind_switch_stays_inside_the_window_at_large(cx: &mut TestAppContext) {
@@ -697,7 +697,7 @@ fn news_kind_switch_stays_inside_the_window_at_large(cx: &mut TestAppContext) {
     assert!(hero.right() <= px(nova_kit::units::WINDOW_MIN_W), "the row {hero:?} runs past the window");
 }
 
-/// Walk r3 TX 2: a doc's link card kept Open about 12 px past its right edge at Large (its words were labels that never
+/// A doc's link card kept Open about 12 px past its right edge at Large (its words were labels that never
 /// shrink), and it reached the window's edge.
 #[gpui::test]
 fn the_link_card_keeps_open_inside_at_large(cx: &mut TestAppContext) {
@@ -707,7 +707,7 @@ fn the_link_card_keeps_open_inside_at_large(cx: &mut TestAppContext) {
     assert!(card.right() <= px(nova_kit::units::WINDOW_MIN_W - 16.), "the card {card:?} reaches the window's edge");
 }
 
-/// Walk r3 TX 5: the model menu's "Save as this Pilot's model" was 250 wide in its 220 row at Large: the menu grows
+/// The model menu's "Save as this Pilot's model" was 250 wide in its 220 row at Large: the menu grows
 /// with the type.
 #[gpui::test]
 fn the_model_menus_save_fits_its_row_at_large(cx: &mut TestAppContext) {
@@ -716,7 +716,7 @@ fn the_model_menus_save_fits_its_row_at_large(cx: &mut TestAppContext) {
     assert!(words.left() >= row.left() - px(0.5) && words.right() <= row.right() + px(0.5), "Save's words {words:?} past its row {row:?}");
 }
 
-/// Walk r3 TX: a Factory card's status line was a fixed 16 px row and its words 19 tall at Large; every line of a card
+/// A Factory card's status line was a fixed 16 px row and its words 19 tall at Large; every line of a card
 /// grows with the type and its card with them.
 #[gpui::test]
 fn a_factory_cards_lines_hold_their_words_at_large(cx: &mut TestAppContext) {
@@ -731,7 +731,7 @@ fn a_factory_cards_lines_hold_their_words_at_large(cx: &mut TestAppContext) {
     assert!(seen > 2, "read only {seen} status lines");
 }
 
-/// Walk r3 TX (shot, 201p at 720 and Large): the PR pane's watch line ran under its switch and its description off the
+/// At 720 and Large (201p): the PR pane's watch line ran under its switch and its description off the
 /// pane's edge; both wrap.
 #[gpui::test]
 fn the_pr_panes_words_wrap_inside_it_at_large(cx: &mut TestAppContext) {
@@ -743,7 +743,7 @@ fn the_pr_panes_words_wrap_inside_it_at_large(cx: &mut TestAppContext) {
     assert!(desc.right() <= view.right() + px(0.5), "the description {desc:?} runs past the pane {view:?}");
 }
 
-/// Walk r3 TX: a PR whose reviewer asked for changes put "Address the review" past its grey card at Large; the words
+/// A PR whose reviewer asked for changes put "Address the review" past its grey card at Large; the words
 /// beside it wrap so the button stays inside.
 #[gpui::test]
 fn the_pr_action_stays_inside_its_card_at_large(cx: &mut TestAppContext) {

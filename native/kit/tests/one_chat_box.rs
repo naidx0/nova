@@ -1,8 +1,8 @@
 //! One chat box on every chat surface (DECISIONS "The chat box": "a coding thread, a sub-thread, a Pilot chat, a people
-//! DM, a group chat, a channel, the Pilot-to-Pilot room and New draw the kit's one composer"; "No mic (Nov 27 walk)").
+//! DM, a group chat, a channel, the Pilot-to-Pilot room and New draw the kit's one composer"; "No mic").
 //! The drawn one-row box with its mic is gone from the kit, and no native source builds it.
 //!
-//! Contract change (walk r6, gap 5): this file tested that drawn box's grey send. The pages that drew it (the setup
+//! Contract change: this file tested that drawn box's grey send. The pages that drew it (the setup
 //! chat, a ticket's follow-up, the overlay scenes' backdrop) now draw the kit composer, whose empty send is tested in
 //! `kit/src/controls/composer.rs` (`send_ink`).
 

@@ -3150,7 +3150,7 @@ mod tool_count {
 
     /// Every listed tool's definition rides in every turn of every run. A lead with every capability lists 12,308 bytes
     /// (Nov 20 2026, about 3,100 tokens; docs/memory-research-agenda.md section 7). The listing may shrink, never grow:
-    /// lower the cap when it shrinks. Changed contract (walk 1127): delegate and thread_child say which of the two
+    /// lower the cap when it shrinks. Changed contract: delegate and thread_child say which of the two
     /// starts work, then the delegate wording slimmed to what picks the tool: 12,342 measured bytes; the cap sits
     /// just above (lane W's artifact id wording, about 17 bytes, still fits). Changed contract (lane BR1, owner's
     /// call): the one `browser` tool became eight `browser_*` tools, which hold a cap of their own (2,560 bytes as

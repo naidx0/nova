@@ -699,7 +699,7 @@ impl TextArea {
         cx.emit(TextAreaEvent::Escape);
     }
     /// Tab is the owner's only while it captures it (the composer, picking from an open menu); otherwise it goes on to
-    /// the root's focus keys, so Tab leaves the box like any field (walk r2 finding 3: it was swallowed here).
+    /// the root's focus keys, so Tab leaves the box like any field (it was swallowed here).
     fn tab(&mut self, _: &Tab, _: &mut Window, cx: &mut Context<Self>) {
         cx.propagate();
     }
@@ -1039,7 +1039,7 @@ impl EntityInputHandler for TextArea {
 impl Render for TextArea {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // An overlay takes focus while the window draws, when focus cannot ask for a redraw, and the page around the
-        // area may be a cached view: the area draws itself again once it loses focus, or its caret stays (walk round 2).
+        // area may be a cached view: the area draws itself again once it loses focus, or its caret stays.
         if self.blurred.is_none() {
             self.blurred = Some(cx.on_blur(&self.focus, window, |_, _, cx| cx.notify()));
         }
@@ -1813,7 +1813,7 @@ mod key_tests {
         });
     }
 
-    /// Walk round 2, finding 16: the chat box behind the open palette kept drawing its caret. The overlay layer takes
+    /// The chat box behind the open palette kept drawing its caret. The overlay layer takes
     /// focus while the window draws, when focus cannot ask for a redraw, and the page the box is in is a cached view:
     /// nothing drew the box again. An area that loses focus draws itself again, without its caret.
     #[gpui::test]

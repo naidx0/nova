@@ -591,8 +591,8 @@ pub async fn preferred_login_flow(
         .unwrap_or(default))
 }
 
-/// One access level an agent's CLI has, as the model picker offers it (Max: "when you're using that agent, it has to
-/// route properly to that agent's actual permission systems"): the id Sequence keeps for the agent, its words, and the
+/// One access level an agent's CLI has, as the model picker offers it (an agent's run goes
+/// through that agent's own permission system): the id Sequence keeps for the agent, its words, and the
 /// approval mode the hub judges the run's calls by. Each driver turns the level into its CLI's own setting
 /// ([`claude::permission_mode`], [`codex::thread_start_params`]); the CLI still asks the hub before it acts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -959,8 +959,7 @@ mod access_tests {
         access_levels(provider).iter().map(|l| l.id).collect()
     }
 
-    /// Max on access ("when you're using that agent, it has to route properly to that agent's actual permission
-    /// systems"): each agent offers exactly its CLI's levels, and each level reaches the CLI as the CLI's own setting
+    /// An agent's run goes through that agent's own permission system: each agent offers exactly its CLI's levels, and each level reaches the CLI as the CLI's own setting
     /// on the driver's own start path (Claude Code's argv, Codex's `thread/start`), the CLI still asking the hub.
     #[test]
     fn each_access_level_reaches_its_cli_as_the_clis_own_setting() {

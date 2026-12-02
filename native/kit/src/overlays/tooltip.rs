@@ -120,7 +120,7 @@ mod tests {
 
     /// UI-RULES 5 (PR 1285, finding 4): the drawn chip is ink on ground (a `text1` fill quad over
     /// the page), and it shows only after the 300 ms token, never sooner.
-    /// Max ("every state change moves"): it fades in on the shared drop-in rather than popping on, so
+    /// Every state change moves: it fades in on the shared drop-in rather than popping on, so
     /// the ink is read once it has settled.
     #[gpui::test]
     fn the_rendered_tooltip_is_ink_on_ground_after_300_ms(cx: &mut gpui::TestAppContext) {
@@ -180,7 +180,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// Walk r6 (Nov 30): a tooltip showing as an overlay opens is gone from the overlay's first frame, the pointer
+    /// A tooltip showing as an overlay opens is gone from the overlay's first frame, the pointer
     /// still on its control (GPUI kept a tooltip while the pointer was inside its control, covered or not, and draws it
     /// over everything), and stays gone as the pointer moves on the covered control. The control: before the sheet,
     /// the chip draws.

@@ -31,7 +31,7 @@ pub enum HeaderTitle {
     /// `sub` is the quiet second part of the pill (the channel a coding thread belongs to).
     /// `tile`: a coding thread's project tile, drawn in place of `icon` (plan section 14).
     Room { icon: &'static str, name: SharedString, sub: Option<SharedString>, within: Option<f32>, tile: Option<nova_kit::project_tile::ProjectTile> },
-    /// A coding session's title as Reason draws it (walk-r2 lane L, Reason 03): plain words on the bar's left, its mark
+    /// A coding session's title as Reason draws it: plain words on the bar's left, its mark
     /// first, no pill. `within` keeps it inside the chat column when a pane stands beside it.
     Session { icon: &'static str, name: SharedString, sub: Option<SharedString>, within: Option<f32>, tile: Option<nova_kit::project_tile::ProjectTile> },
 }
@@ -50,8 +50,8 @@ pub fn back_link(cx: &mut App) -> FocusHandle {
     h
 }
 
-/// The header title's role: Reason's name in the top-bar pill, 14 / 500 (demo.reasonmachines.com, Nov 27 2026; walk-r2
-/// lane R, was the 17 / 500 screen title). A breadcrumb's parent is its regular weight.
+/// The header title's role: Reason's name in the top-bar pill, 14 / 500 (demo.reasonmachines.com, Nov 27 2026; was
+/// the 17 / 500 screen title). A breadcrumb's parent is its regular weight.
 pub const TITLE: Role = Role::NAME;
 /// The name pill in the centre of the top bar (BRAND 16): 36 tall, 16 of padding, the kind icon 18 then 10.
 pub const NAME_PILL_H: f32 = 36.0;
@@ -64,7 +64,7 @@ fn name_pill(icon_name: Option<&'static str>, name: SharedString, t: &nova_kit::
 pub const PILL_GLYPH: f32 = 20.0;
 
 /// The pill's height: [`NAME_PILL_H`], or more when a larger text size makes the name's line and its ink overhang
-/// taller than that, so the name's clip stays inside the pill (review 12, amendment 5: Large clips nothing).
+/// taller than that, so the name's clip stays inside the pill (Large clips nothing).
 pub fn pill_h() -> f32 {
     NAME_PILL_H.max(nova_kit::typeface::line_px(TITLE) + 2. * nova_kit::typeface::INK_OVERHANG)
 }
@@ -88,7 +88,7 @@ fn room_pill(icon_name: Option<&'static str>, tile: Option<nova_kit::project_til
             None => icon_name.map(|n| icon(n, PILL_GLYPH, t.text1).into_any_element()),
         })
         // A long name ends in an ellipsis, cut sideways only: the label clipped its own 17 px line box, which took
-        // the tail off every g, p and y in the pill (owner, Nov 20 review 7: "the g isn't even rendering").
+        // the tail off every g, p and y in the pill.
         .child(nova_kit::typeface::clip_line(label(name, TITLE, t.text1), 0.).w_auto().flex_shrink(1.).min_w_0().debug_selector(|| "header-name-clip".into()))
         .children(sub.map(|s| nova_kit::typeface::parted(s, PARENT, t.text3).flex_none()))
         .into_any_element()
@@ -210,7 +210,7 @@ pub fn header(title: HeaderTitle, right: Option<AnyElement>, chrome: Chrome, win
                 .items_center()
                 .gap(u(12.))
                 .when(room > 0.0, |d| {
-                    // Reason's focus mode keeps Back and Forward in the top bar (walk-r2 lane R), after the frame's one
+                    // Reason's focus mode keeps Back and Forward in the top bar, after the frame's one
                     // sidebar button (lane M2): the row starts clear of it, so they never sit under it. Their room opens
                     // and closes with the slide, as the button's does, so the title never jumps.
                     let h = cx.try_global::<crate::History>().cloned().unwrap_or_default();
@@ -252,13 +252,13 @@ pub fn header(title: HeaderTitle, right: Option<AnyElement>, chrome: Chrome, win
 
 #[cfg(test)]
 mod tests {
-    /// Good Company BRAND 5 and 16 (lighter, Max's walk Nov 22 2026): the room's name sits at 500 in a 36 pill in the
-    /// centre, and no rule runs under the top bar. Contract change (walk-r2 lane R): the name is Reason's 14 / 500 pill
+    /// Good Company BRAND 5 and 16 (lighter): the room's name sits at 500 in a 36 pill in the
+    /// centre, and no rule runs under the top bar. Contract change: the name is Reason's 14 / 500 pill
     /// name, the kit's name role (was the 17 / 22 screen title).
     #[test]
     fn the_name_is_14_500_in_a_centred_pill_on_one_ground() {
         assert_eq!(super::TITLE, nova_kit::typeface::Role::NAME);
-        // Contract change (walk-r2 lane R): Reason's top-bar name, 14 / 500 (was 17 / 500).
+        // Contract change: Reason's top-bar name, 14 / 500 (was 17 / 500).
         assert_eq!((super::TITLE.size, super::TITLE.weight), (14.0, gpui::FontWeight::MEDIUM));
         assert_eq!(super::NAME_PILL_H, 36.0);
         let src = include_str!("header.rs");
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(body.matches(".flex_1().flex_basis(gpui::px(0.))").count(), 2, "an equal column each side centres the name");
     }
 
-    /// Walk-r2 lane L (Reason 03): a coding session's title is plain words on the bar's left at 14 / 400, its mark 16
+    /// As Reason draws it, a coding session's title is plain words on the bar's left at 14 / 400, its mark 16
     /// first, with no pill around it.
     #[test]
     fn a_session_title_is_plain_words_on_the_left() {

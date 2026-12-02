@@ -1,4 +1,4 @@
-//! 230s (walk r4 lane RA): a sub-thread a Pilot started, open on the back end's own data (a shot run with
+//! 230s: a sub-thread a Pilot started, open on the back end's own data (a shot run with
 //! `SEQUENCE_SHOT_FAKES`): its whole chat, its renamable title and "Working" at its top right. The shot seeds a Pilot,
 //! its DM and the sub-thread in the throwaway store before the first frame; without a store the scene shows the sample
 //! coding thread.

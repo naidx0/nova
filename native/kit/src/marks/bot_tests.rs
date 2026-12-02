@@ -205,9 +205,10 @@ fn bot_colours_come_only_from_the_8_pilot_swatches() {
 #[test]
 fn ids_match_the_asset_manifest() {
     assert_eq!(BotDesign::ALL.len(), 9, "the approved set less the visor (owner, Nov 13)");
-    // The designer's manifest is optional on CI; check ids only when the lane checkout is present.
-    let Ok(m) =
-        std::fs::read_to_string("/Users/devuser/dev/lanes/design/bots/assets/manifest.json")
+    // The designer's manifest is optional; check ids only when NOVA_BOT_MANIFEST names a readable file.
+    let Some(m) = std::env::var("NOVA_BOT_MANIFEST")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
     else {
         return;
     };
@@ -259,7 +260,7 @@ fn every_polygon_of_a_mark_winds_one_way() {
     }
 }
 
-/// Walk r6 (owner, Nov 29 2026 17:13): the bot designs are the cast, and the picker offers twelve colours. A bot draws
+/// The bot designs are the cast, and the picker offers twelve colours. A bot draws
 /// in whichever offered colour was picked; with none picked it keeps its seed's swatch (worn as its nearest offered).
 #[test]
 fn a_bot_draws_in_any_offered_colour() {
@@ -318,8 +319,8 @@ fn missing_states(body: &super::body::Body) -> Vec<&'static str> {
     out
 }
 
-/// Owner, Nov 29 2026 17:13 (the look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood: "the best
-/// pilots we had"), and the walk r6 review of the 003 sheet: every state draws on the new looks, not only on the old
+/// The look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood ("the best pilots we had"), as the 003
+/// sheet showed them: every state draws on the new looks, not only on the old
 /// bodies. Each bot design, posed by the state engine, holds its eyes on its body and draws every state's mark. The
 /// planted control is a design whose eyes were moved off the body.
 #[test]

@@ -1,5 +1,5 @@
-//! The person's own chats as an agent in one of their chats reads them (ticket 80, the owner's walkthrough of Oct 31:
-//! "can you see my chats in this app" came back declined). Read-only: `list` the newest chats, `search` titles and
+//! The person's own chats as an agent in one of their chats reads them ("can you see my chats in this app" must not
+//! come back declined). Read-only: `list` the newest chats, `search` titles and
 //! messages, `read` one chat's newest messages. Every answer names each chat by id and title so the agent can cite where
 //! a line came from, and every text passes through [`crate::proof::redact`] like a memory read. Only this person's store
 //! is read (peer chats live elsewhere), and who may call it at all is the harness's question: never a peer's run, never a

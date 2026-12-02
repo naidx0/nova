@@ -35,7 +35,7 @@ pub const NAME_FIELD_W: f32 = 280.0;
 /// A two-line row (a sub-agent, a routine): 60 high (56 until Nov 20 2026; owner, Nov 17: "the spacing is very narrow").
 pub const LOOP_H: f32 = TWO_LINE_ROW_H + 12.0;
 const RUN_DOTS: usize = 5;
-/// R10h (review 10, Nov 20 2026: "only shows like three routines at a time ... and then you can expand"): the routines
+/// Details shows three routines at a time, and the rest expand: the routines
 /// Details lists before its Show all row.
 pub const LOOPS_SHOWN: usize = 3;
 /// The face that leads a sub-agent row: 24 (20 until Nov 20 2026).
@@ -49,9 +49,9 @@ pub const SECTION_GAP: f32 = sp_12;
 pub const TITLE_GAP: f32 = sp_4;
 pub const PANE_PAD: f32 = sp_10;
 
-/// The block's name. Nov 25 walk: "Sub-agents" became "Sub-threads", and the block lists the threads the Pilot
+/// The block's name. "Sub-agents" became "Sub-threads", and the block lists the threads the Pilot
 /// opened (its child threads in the store, with the sessions it started), each row opening its thread. It was
-/// "Sessions" (review 8, Nov 20), then "Sub-agents".
+/// "Sessions", then "Sub-agents".
 pub const SUBAGENTS: &str = "Sub-threads";
 
 /// A sub-thread row's line under its title: its state in words (the doer's face leads the row, so the name is not
@@ -61,7 +61,7 @@ pub fn session_line(status: Option<SessionStatus>) -> (&'static str, &'static st
 }
 
 /// A Sub-threads row's words: its state in the one word the sidebar and the sub-thread's own top right use.
-/// Its live step stays in the thread itself (lane RB's walk: a running row read "Ran" while the sidebar said Working).
+/// Its live step stays in the thread itself (a running row once read "Ran" while the sidebar said Working).
 pub fn row_words(status: Option<SessionStatus>, _step: Option<SharedString>) -> SharedString {
     session_line(status).0.into()
 }
@@ -100,9 +100,9 @@ pub fn last_words(a: &Automation) -> String {
     }
 }
 
-/// The icon a session's state wears in the Details pane (owner, Nov 17 walk: an icon for working or needs you, not
-/// words alone) and its ink. Needs you is the exclamation in its words' ink (owner, Nov 30 walk r6: the hand "just
-/// doesn't fit"), and Failed the circle with an x so the two never read alike.
+/// The icon a session's state wears in the Details pane (an icon for working or needs you, not words alone) and its
+/// ink. Needs you is the exclamation in its words' ink (the hand did not fit), and Failed the circle with an x so the
+/// two never read alike.
 pub fn state_glyph(st: Option<SessionStatus>, t: &nova_kit::Theme) -> (&'static str, gpui::Hsla) {
     match st {
         // BRAND 8 and 14: no colour on a state; the one that waits for the person wears the needs-you glyph.
@@ -209,7 +209,7 @@ pub(super) fn group(cx: &App) -> gpui::Div {
     div().flex().flex_col().rounded(u(GROUP_RADIUS)).bg(cx.theme().fill).overflow_hidden()
 }
 
-/// A row's corners where it meets its group's (W2, Max's walkthrough, Nov 21 2026: the Board row's hover turned the
+/// A row's corners where it meets its group's (the Board row's hover once turned the
 /// group's corner sharp). GPUI clips a child to a rectangle, so a row that washes on hover rounds its own outer corners.
 pub(super) fn group_corners<E: Styled>(d: E, first: bool, last: bool) -> E {
     let r = u(GROUP_RADIUS);
@@ -263,7 +263,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
         .on_click(move |_, window, cx| super::dm::change_look(&look, window, cx))
         .child(super::items::head_face("details-face", m, state, MARK, window, cx));
     // The name is pressed and becomes the field right here: Enter saves it, Esc leaves, and a name the core refuses
-    // stays in the field with its reason under it (Max, Nov 25 walk: "nothing there I can touch"). At rest it is plain
+    // stays in the field with its reason under it. At rest it is plain
     // title text, no grey pill or pencil (the grey pill read heavy); the hover grey says it can be pressed.
     let editing = slot.read(cx).clone();
     let (start_slot, start_problem) = (slot.clone(), problem.clone());
@@ -423,12 +423,12 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
                         // The row is its way into the session's thread (audit r4: title + status, like ref 05's rows —
             // the arrow stole the width a needs-you title needs).
             let (open_v, thread) = (view.downgrade(), r.thread);
-            // Owner (Nov 17 walk): whose session it is reads at a glance: the doer's face leads the row. Review 8: the
+            // Whose session it is reads at a glance: the doer's face leads the row, and the
             // line under the title is its state in words.
             let (_, sel) = session_line(r.status);
             let who_line = row_words(r.status, r.thread.and_then(|t| v.details_live.get(&t)).and_then(|(_, step)| step.clone()));
             let ix = r.ix;
-            // Walk r4 (17: "I don't like this little blue eye guy"): at work the row keeps its face and its line
+            // At work the row keeps its face and its line
             // shimmers, as a working thread's row does; no sky eyes stand in for it.
             let working = r.status == Some(SessionStatus::Working);
             let line: AnyElement = if working {
@@ -493,7 +493,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
                 let id = l.id.clone();
                 move || format!("details-loop-every-{id}")
             });
-            // T3 Code's switch (owner, Nov 17 walk): on or off at a glance, instead of a play or pause button.
+            // T3 Code's switch: on or off at a glance, instead of a play or pause button.
             let switch = div().debug_selector({
                 let id = l.id.clone();
                 move || format!("details-loop-switch-{}-{id}", if on { "on" } else { "off" })
@@ -573,7 +573,7 @@ fn body(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut
 
 /// A name at the head of Details (BRAND.md 10): plain title text that becomes its field on a press (Enter saves, Esc
 /// leaves). No grey pill or pencil at rest (the pill read heavy); the hover grey says it can be pressed. While
-/// it is edited the field sits in the grey pill. A long name ends in an ellipsis inside the pane (owner's walk, Nov 28).
+/// it is edited the field sits in the grey pill. A long name ends in an ellipsis inside the pane.
 fn name_title(id: &'static str, name: SharedString, editing: Option<Entity<nova_kit::controls::TextArea>>, start: impl Fn(&mut Window, &mut App) + 'static, t: &nova_kit::Theme) -> gpui::Stateful<gpui::Div> {
     let hover = t.hover;
     div().id(id).debug_selector(move || id.into()).mt(u(sp_2)).h(u(NAME_H)).max_w_full().flex().items_center().map(|d| match editing {
@@ -613,7 +613,7 @@ pub(crate) fn save_room_name(view: &Entity<ThreadView>, name: &str, cx: &mut App
     }
 }
 
-/// A stored thread's title renames in its own top bar (walk r4, 19), with a channel's check and save.
+/// A stored thread's title renames in its own top bar, with a channel's check and save.
 pub(crate) fn start_session_rename(view: &Entity<ThreadView>, slot: Entity<Option<Entity<nova_kit::controls::TextArea>>>, problem: Entity<Option<String>>, window: &mut Window, cx: &mut App) {
     super::dm::start_rename_with(view, slot, problem, window, cx, checked_room_name, save_room_name);
 }
@@ -722,7 +722,7 @@ fn save_thread_name(view: &Entity<ThreadView>, name: &str, cx: &mut App) {
 /// The Thread block's title.
 pub const THREAD: &str = "Thread";
 
-/// Walk r4 lane S, 45 ("edit the coding thread by opening the details on the right and just touching it there"): a
+/// A coding thread is edited by opening Details on the right and touching it there: a
 /// coding thread's name, model and effort, and project, each changed in place. The name becomes a field (Enter saves,
 /// Esc leaves), the model opens the box's own model menu, the project the Move to project menu.
 fn thread_block(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -781,7 +781,7 @@ fn thread_block(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, 
 fn plain_pane(v: &ThreadView, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let thread = v.coding.then(|| thread_block(v, view, window, cx));
     let blocks = more(v, view, true, window, cx);
-    // A person's DM runs no plan (17:39 walk, P1): its Details is who it is with, as Reason's teammate pane (05).
+    // A person's DM runs no plan: its Details is who it is with, as Reason's teammate pane (05).
     let person = (v.model.kind == super::data::Kind::Dm && v.model.pilot.is_none()).then(|| {
         let t = cx.theme();
         let name = v.model.name.clone();
@@ -822,8 +822,8 @@ fn fact(sel: &'static str, lead: &'static str, words: SharedString, first: bool,
         .child(words_at(sel.into(), label(words, Role::SECONDARY, t.text1)))
 }
 
-/// A row's 16 glyph in a slot as wide as a face, so every row's words start on one edge (Nov 27 walk, j4d: the
-/// Channel and Workspace words started a face's width left of the People and Working names).
+/// A row's 16 glyph in a slot as wide as a face, so every row's words start on one edge (the
+/// Channel and Workspace words once started a face's width left of the People and Working names).
 fn lead_icon(name: &'static str, cx: &App) -> gpui::Div {
     div().flex_none().w(u(SESSION_FACE)).flex().justify_center().child(nova_kit::icons::icon(name, 16., cx.theme().text2))
 }
@@ -834,7 +834,7 @@ fn words_at(sel: String, words: gpui::Div) -> gpui::Div {
     words.flex_1().min_w_0().whitespace_nowrap().text_ellipsis().overflow_hidden().debug_selector(move || sel)
 }
 
-/// Max, Nov 27 walk: the blocks every chat's Details ends with, each only when it has something: where the thread
+/// The blocks every chat's Details ends with, each only when it has something: where the thread
 /// works, what runs under it, the accounts' windows and how full its context is. `working`: a Pilot lists its runs
 /// under Sub-threads already.
 pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -845,7 +845,7 @@ pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, win
     let folder = v.strip_folder(cx);
     let branch = v.origin.as_ref().and_then(|o| o.branch.clone());
     let mut facts: Vec<gpui::Stateful<gpui::Div>> = Vec::new();
-    // Max, 17:39 walk (P2): project folders are added from here too, wherever work runs (not a person's DM or a group).
+    // Project folders are added from here too, wherever work runs (not a person's DM or a group).
     let runs_work = !(v.model.kind == super::data::Kind::Group || (v.model.kind == super::data::Kind::Dm && v.model.pilot.is_none()));
     if folder.is_some() || branch.is_some() || v.workspace.pr.is_some() || v.place_name(cx).is_some() || runs_work {
         // The thread's place on one row, as the coding thread's card reads it ([`super::obs::Place`]): the device's
@@ -869,7 +869,7 @@ pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, win
                 let s = crate::pages::surfaces::tokens(cx);
                 let hover = cx.theme().hover;
                 let host = view.clone();
-                // Max, Nov 30 10:05 (the panel shows "what plus minus changes"): the branch row with its +/- opens the
+                // The panel shows the plus and minus of the changes: the branch row with its +/- opens the
                 // thread's Changes pane in one press.
                 r = r
                     .child(div().debug_selector(|| "details-workspace-diff".into()).flex_none().flex().gap(u(ROW_GAP)).child(label(format!("+{plus}"), Role::META, s.ok_diff)).child(label(format!("\u{2212}{minus}"), Role::META, s.bad_diff)))
@@ -985,7 +985,7 @@ fn add_project_folders(window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// A meter row's height in Details' Usage and Context blocks (T3 Code's thread usage, Max's 07, Nov 27 17:39 walk).
+/// A meter row's height in Details' Usage and Context blocks (T3 Code's thread usage).
 pub const METER_ROW_H: f32 = 36.0;
 /// The words' column, so every meter in a block starts on one edge.
 pub const METER_LABEL_W: f32 = 112.0;
@@ -1056,7 +1056,7 @@ fn window_tip(w: &crate::pages::home::limits::LimitWindow, now: i64) -> String {
 
 const SPAN_WORDS: [&str; 6] = ["session", "weekly", "monthly", "5-hour", "quota", "monthly credit limit"];
 
-/// The windows Details' Usage shows (Max, Nov 27 17:39 walk, 06 and 07: "Don't show the names"): those of the account
+/// The windows Details' Usage shows, without their names: those of the account
 /// the thread runs on, as its CLI reported them, and of the windows that count only some models, the ones that count
 /// the thread's model. No account, or none read: nothing, never an invented number.
 pub fn plan_windows(all: &[crate::pages::home::limits::AccountLimits], account: &str, model: Option<&str>) -> Vec<crate::pages::home::limits::LimitWindow> {
@@ -1161,7 +1161,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 27 walk: a channel renames where its Details names it. Pressing the name swaps it for the field;
+    /// A channel renames where its Details names it. Pressing the name swaps it for the field;
     /// Escape leaves, a blank name stays with its reason, and Enter writes the thread, the header and the sidebar.
     #[gpui::test]
     fn a_channel_is_renamed_in_details(cx: &mut gpui::TestAppContext) {
@@ -1237,7 +1237,7 @@ mod tests {
             let item = super::super::data::spawned_item(who, who, "Check the launch", Some(42), None, None);
             let rows = sessions::rows(&[item]);
             assert_eq!(rows.len(), 1);
-            // Contract change (review 8, Nov 20 2026): the line under a sub-agent's title is its state, not "Sub-agent,
+            // Contract change: the line under a sub-agent's title is its state, not "Sub-agent,
             // {name}"; the doer's face says who.
             assert_eq!(session_line(rows[0].status), (rows[0].status.map_or("Done", |s| s.word()), "sub"));
         }
@@ -1335,7 +1335,7 @@ mod usage_tests {
         super::plan_windows(&sample(0), account, model).into_iter().map(|w| w.label).collect()
     }
 
-    /// Max, 17:39 walk (P2): a folder added from Details' Workspace block is a project of the current workspace, as
+    /// A folder added from Details' Workspace block is a project of the current workspace, as
     /// Settings' Add project makes it; a path that is no folder says so.
     #[test]
     fn a_folder_added_from_details_is_a_project_of_the_workspace() {
@@ -1350,7 +1350,7 @@ mod usage_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Max, Nov 27 17:39 walk (06, 07): Usage is the windows of the plan the thread runs on, the model's own window
+    /// Usage is the windows of the plan the thread runs on, the model's own window
     /// only for that model, and nothing for an account nothing was read for.
     #[test]
     fn details_usage_is_the_threads_plan_windows() {

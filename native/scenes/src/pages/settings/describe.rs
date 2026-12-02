@@ -32,7 +32,7 @@ pub const SAMPLE_SENTENCE: &str = "Watch our competitors' launch pages and tell 
 pub const WAKES: [&str; 5] = ["On message", "Every day 9:00", "Weekdays 9:00", "Mondays 9:00", "Every hour"];
 /// The tools a draft can name.
 pub const TOOLS: [&str; 5] = ["Browser", "Files", "Terminal", "GitHub", "Mail"];
-/// How much a Pilot does on its own (Max's walk, Nov 22: "permission modes, not specific tool calls"), as T3 Code's
+/// How much a Pilot does on its own (permission modes, not specific tool calls), as T3 Code's
 /// runtime modes name them, in the core `permission` words: (word, name, what it means). Narrowest to widest, with
 /// read only last: it is the rare one.
 pub const MODES: [(&str, &str, &str); 4] = [
@@ -250,7 +250,7 @@ pub fn draft(sentence: &str, seen: &Seen, attempt: usize) -> Draft {
     }
 }
 
-/// A colour for a new Pilot (owner, Nov 28 walk: "Give me a random color for him"): one of the offered colours, drawn
+/// A colour for a new Pilot, at random: one of the offered colours, drawn
 /// from the clock and a counter so two drafts in a row differ.
 fn random_colour() -> usize {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -615,14 +615,14 @@ fn undo(api: &nova_data::Api, id: &str, e: String) -> String {
 
 /// Makes the Pilot on the person's data: the preset it starts from, its name, mark and agent, then its
 /// instructions, asks and permission, routine and connector grants: every part the card showed. The form asks how
-/// much it can do, not which tools (Max's walk, Nov 22), so no hidden tool list is saved, and Full access lifts a
+/// much it can do, not which tools, so no hidden tool list is saved, and Full access lifts a
 /// preset's (`Store::pilot_set`). A step that fails takes the part-made Pilot with it, so nothing half-set is left.
 fn make_real(api: &nova_data::Api, d: &Draft) -> Result<String, String> {
     let presets = api.pilot_defaults_get().map(|x| x.presets).unwrap_or_default();
     let preset = d.preset.as_deref().and_then(|p| presets.iter().find(|t| t.id == p));
     let model = d.model.as_ref().map(|m| m.1.as_str());
     let id = super::real::hire_as(api, preset, &created_spec(&d), &d.name, Some(&d.runs_on), model, d.effort.as_deref())?;
-    // Full access never stops to ask (Nov 25 walk, "Full access means no asks"): it keeps no ask-before words.
+    // Full access never stops to ask (Full access means no asks): it keeps no ask-before words.
     let asks: &[String] = if d.permission == FULL { &[] } else { &d.asks_before };
     let profile = serde_json::json!({ "instructions": saved_instructions(d), "ask_before": asks, "permission": d.permission });
     api.pilot_set(&id, &profile).map_err(|e| undo(api, &id, e.message))?;
@@ -778,9 +778,8 @@ mod tests {
         vcx.update(|w, cx| w.root::<crate::Nova>().flatten().map(|n| n.read(cx).route.clone()).unwrap())
     }
 
-    /// Contract change (coordinator relay, Nov 29: "Max dropped chat-style setup. Replace that dialog with the same
-    /// 'Make it yours' form as your onboarding step 4"): New Pilot is one card holding the first run's form, with no
-    /// talk, and every choice arrives filled, so Create Pilot is live at once.
+    /// Contract change (chat-style setup gave way to the same 'Make it yours' form as onboarding step 4): New Pilot
+    /// is one card holding the first run's form, with no talk, and every choice arrives filled, so Create Pilot is live at once.
     #[gpui::test]
     fn new_pilot_is_the_first_runs_form_with_create(cx: &mut TestAppContext) {
         let mut vcx = open(Some(true), "pilots/new", cx);
@@ -898,7 +897,7 @@ mod tests {
         assert!(vcx.debug_bounds("describe-card").is_none(), "Cancel closes it");
     }
 
-    /// Owner, Nov 28 walk (06): "Give me a random color for him." Each new draft wears a colour drawn from the
+    /// Each new draft wears a colour drawn from the
     /// offered ones, its look drawn in it, and Create hands that colour on.
     #[test]
     fn a_new_pilot_gets_a_random_offered_colour() {

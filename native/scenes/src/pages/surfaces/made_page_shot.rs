@@ -1,4 +1,4 @@
-//! Shot evidence for the work panel on real data (Nov 27 walk, W1 to W4): with SEQUENCE_SHOT_FAKES set, one fake-Claude
+//! Shot evidence for the work panel on real data (W1 to W4): with SEQUENCE_SHOT_FAKES set, one fake-Claude
 //! run in a throwaway folder outside Git writes a page; the scene opens the panel on it. Without fakes it is the sample.
 
 use super::{real_route, scene_route, Open};

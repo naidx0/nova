@@ -40,7 +40,7 @@ test("optical 16/24/32/48/64 SVGs exist and 24/48 are marked unreviewed", () => 
 test("transparent marks declare even-odd holes and no tile fill", () => {
   const mark = read("docs/brand/pilot/states/default/svg/pilot-default-mark.svg");
   assert.match(mark, /fill-rule="evenodd"/);
-  // Changed contract (Max, Nov 16 2026: the locked Nova owl, docs/brand/nova): the tile is the violet tile, not #DAD3EA.
+  // Changed contract (the locked Nova owl, docs/brand/nova): the tile is the violet tile, not #DAD3EA.
   assert.doesNotMatch(mark, /#5636e6/);
   assert.doesNotMatch(mark, /drop-shadow|feDropShadow|flood-opacity/);
   const tile = read("docs/brand/pilot/states/default/svg/pilot-default-tile-master.svg");

@@ -146,7 +146,7 @@ fn a_list_row_decision_is_the_28_outline(cx: &mut TestAppContext) {
 }
 
 /// A thread approval card's decisions are 28 (UI-RULES section 3: both actions in a thread approval row): the real
-/// question card's footer, Send and the row it sits in, are 28 tall. Contract change (Max, Nov 26 2026): a Pilot chat
+/// question card's footer, Send and the row it sits in, are 28 tall. Contract change: a Pilot chat
 /// docks its question in the Ask tray, which has no footer, so the card measured is a channel's; Reply in thread is on
 /// no card.
 #[gpui::test]
@@ -337,8 +337,8 @@ fn the_held_read_row_keeps_the_ask_rows_rhythm(cx: &mut TestAppContext) {
     assert!((0. ..=16.).contains(&edge), "Always is {edge} px from the right edge");
 }
 
-/// The confirm sheet (People's and Devices' code preview): its footer is 32, the primary first (contract change,
-/// Max, Dec 1 night: "The pop-ups are consistent. They follow our kind of protocols": every pop-up's foot is the one primary first, then the quiet actions).
+/// The confirm sheet (People's and Devices' code preview): its footer is 32, the primary first (contract change:
+/// the pop-ups are consistent, every pop-up's foot the one primary first, then the quiet actions).
 #[gpui::test]
 fn the_confirm_sheets_footer_is_32(cx: &mut TestAppContext) {
     let vcx = page(cx, Route::SettingsPage("people".into()), |w, cx| nova_scenes::pages::settings::sample_preview(false, w, cx));
@@ -399,7 +399,7 @@ fn walk_rows(dir: &Path, root: &Path, out: &mut Vec<String>, seen: &mut usize) {
     }
 }
 
-/// Max, Nov 26 ("let's go to our 60:40 flow again"): every row of decision buttons in the scenes (approval and ask
+/// The 60:40 flow: every row of decision buttons in the scenes (approval and ask
 /// cards, the channel's model card, sheet feet, dialog feet, Home's deck and detail) goes through the kit's one
 /// stretched 60:40 row. The subject set is every function in the scenes' source.
 #[test]

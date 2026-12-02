@@ -483,7 +483,7 @@ mod tests {
         assert_eq!(s.next_deadline(), None, "so nothing is scheduled");
     }
 
-    /// Walk Dec 1 (06.png): Members > Invite toasted the core's refusal as its JSON body,
+    /// Members > Invite toasted the core's refusal as its JSON body,
     /// `{"code":"not_allowed","detail":"Personal cannot be shared"}`. A toast never shows a JSON body: its words are the
     /// refusal's detail as a sentence, or a plain line for a bare code, in the title and the hover detail alike.
     #[test]

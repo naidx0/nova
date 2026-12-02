@@ -69,7 +69,7 @@ fn inside(cx: &mut VisualTestContext, parts: &[&'static str], composer: &'static
     let row = cx.debug_bounds("import-offer").expect("the row");
     let c = cx.debug_bounds(composer).expect("the composer");
     let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 1.;
-    // Contract change (Max, Nov 27 walk, 03.png; was the composer's full span): the shelf stands TRAY_INSET in from
+    // Contract change (was the composer's full span): the shelf stands TRAY_INSET in from
     // each side, as the Ask tray does, so its square foot hides behind the pill's round ends.
     let inset = px(nova_scenes::chat::items::TRAY_INSET);
     assert!(near(row.left(), c.left() + inset) && near(row.right(), c.right() - inset), "the row stands in from the composer's ends: {row:?} {c:?}");
@@ -183,10 +183,10 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     assert!(b(cx, "notice-glyph-download").is_some() && b(cx, "notice-glyph-plug").is_none(), "the import row leads with the download glyph");
     let composer = b(cx, composer_sel).expect("the composer");
     let near = |a: Pixels, e: f32| (f32::from(a) - e).abs() <= 1.;
-    // UX batch 3: the sidebar is 280 and the chat column centred in what is left. Contract change (Max, Nov 25):
-    // the column is 720, it was 680. Contract change (Max, Nov 25 walk): 880.
-    // Contract change (Max, Nov 27 walk, 03.png; was 402.5 to 1282.5, the composer's span): TRAY_INSET in from each end.
-    // Contract change (walk-r2 lane L, Reason 01): New's box is Reason's START_W (668), centred where the 880 was.
+    // UX batch 3: the sidebar is 280 and the chat column centred in what is left. Contract change: the
+    // column is 720, it was 680. Contract change: 880.
+    // Contract change (was 402.5 to 1282.5, the composer's span): TRAY_INSET in from each end.
+    // Contract change (Reason 01): New's box is Reason's START_W (668), centred where the 880 was.
     let (mid, half) = ((402.5 + 1282.5) / 2.0, nova_scenes::chat::START_W / 2.0);
     assert!(near(row.left(), mid - half + nova_scenes::chat::items::TRAY_INSET) && near(row.right(), mid + half - nova_scenes::chat::items::TRAY_INSET), "the notice's span at {WINDOW_W} wide: {row:?}");
     assert!(said.right() <= all.left() && all.right() <= row.right(), "found on the left, the button on the right: {said:?} {all:?} {row:?}");
@@ -224,7 +224,7 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     assert!(b(cx, "import-offer").is_some() && b(cx, "import-offer-all").is_none(), "the row stays while it runs, without its button");
     let status = b(cx, "import-offer-status").expect("the import's line in the button's place");
     assert!(status.right() <= b(cx, "import-offer").unwrap().right() && said.right() <= status.left(), "on the right, after what was found");
-    // Owner, walk Nov 29 16:22, shot 28 ("show progress while importing"): the working mark before the line.
+    // Progress shows while importing: the working mark before the line.
     let busy = b(cx, "import-offer-busy").expect("the working mark while it runs");
     assert!(said.right() <= busy.left() && busy.right() <= status.left(), "between what was found and the line: {busy:?} {status:?}");
     cx.update(|_, cx| {
@@ -348,7 +348,7 @@ fn the_first_new_thread_offers_import_everything_until_an_import_or_a_send(cx: &
     assert!(f32::from(said.size.height) < 28., "\"Found Claude Code, Cursor\" is one line at 720 px: {said:?} {row:?}");
 }
 
-/// Max, Nov 27 walk (03.png, 04.png): on the first New thread, with the offer over the box, one press on the box takes
+/// On the first New thread, with the offer over the box, one press on the box takes
 /// the typing, before and after a folder is picked, on the real back end (no staged moment).
 #[gpui::test]
 fn the_box_under_the_offer_takes_one_press(cx: &mut TestAppContext) {

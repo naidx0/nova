@@ -327,10 +327,10 @@ async fn widgets_stream_and_persist() {
     assert_eq!(n, 2);
 }
 
-/// Walk r6 CT (Max, Nov 30 21:58, of a coding thread whose answer ended in " wrote README.md"): the fake coder edits
+/// A coding thread's answer must not end in a raw " wrote README.md": the fake coder edits
 /// the way real Claude Code does. Its WRITE block is an Edit tool call with its result, never a raw tool line in the
 /// answer; the answer is its REPLY alone. (Its result's context fill is read by seq-providers, the app's parser: the
-/// scenes' walkr6_ct_tests.)
+/// scenes' coding thread tests.)
 #[tokio::test]
 async fn the_fake_coder_edits_through_an_edit_call_and_answers_in_plain_words() {
     let dir = tempfile::tempdir().unwrap();

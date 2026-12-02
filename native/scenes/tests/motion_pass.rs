@@ -69,7 +69,7 @@ fn near(a: Pixels, b: Pixels) -> bool {
     (f32::from(a) - f32::from(b)).abs() < 1.0
 }
 
-/// Contract change (walk r6, gap 11: "one look to switch a view, the track"): the Providers page's tabs are the kit's
+/// Contract change (one look to switch a view, the track): the Providers page's tabs are the kit's
 /// view switch, so the chosen pill glides to the picked tab where the underline did, and no underline is drawn.
 #[gpui::test]
 fn the_providers_tabs_chosen_pill_glides_to_the_picked_tab(cx: &mut TestAppContext) {
@@ -92,9 +92,9 @@ fn the_providers_tabs_chosen_pill_glides_to_the_picked_tab(cx: &mut TestAppConte
     assert!(near(end.left(), tab1.left()) && near(end.size.width, tab1.size.width), "it lands on the second tab: {end:?} vs {tab1:?}");
 }
 
-/// Walk r3 (owner, Nov 28): the highlight morphs like the sidebar's selection: early in the move it keeps the width of
-/// the tab it leaves while it travels, and takes the picked tab's width as it lands. Contract change (walk r6, gap 11:
-/// "one look to switch a view, the track"): the highlight is the view switch's chosen pill, on its own ease.
+/// The highlight morphs like the sidebar's selection: early in the move it keeps the width of
+/// the tab it leaves while it travels, and takes the picked tab's width as it lands. Contract change (one look
+/// to switch a view, the track): the highlight is the view switch's chosen pill, on its own ease.
 #[gpui::test]
 fn the_providers_tabs_pill_morphs_holding_its_width_then_landing(cx: &mut TestAppContext) {
     let (_nova, cx, mut clk) = open(cx, Route::SettingsPage("providers".into()));
@@ -113,7 +113,7 @@ fn the_providers_tabs_pill_morphs_holding_its_width_then_landing(cx: &mut TestAp
     assert!(near(end.left(), tab1.left()) && near(end.size.width, tab1.size.width), "it lands on the second tab: {end:?} vs {tab1:?}");
 }
 
-/// Walk r3 (owner, Nov 28: "the coding pane's tab highlight still jumps"): one highlight travels from the open tab to the
+/// The coding pane's tab highlight jumped: one highlight travels from the open tab to the
 /// picked one and morphs into its size as it lands; at rest it is the open tab's own box.
 #[gpui::test]
 fn the_pane_tab_highlight_morphs_to_the_picked_tab(cx: &mut TestAppContext) {
@@ -447,7 +447,7 @@ fn reopen(cx: &mut VisualTestContext, clk: &mut Instant) {
     settle(cx, clk);
 }
 
-/// Walk round 2 (owner: "opening up the sidebar is a little bit buggy sometimes"): the header's title moved in one
+/// Opening the sidebar was a little buggy: the header's title moved in one
 /// frame when the sidebar started to slide. Shut, the header makes room for the window buttons and the sidebar
 /// button; that room now opens and closes with the slide, so on the first frame of a toggle the title is where it was.
 #[gpui::test]
@@ -534,7 +534,7 @@ fn cmd_b_toggles_the_sidebar_each_press_even_mid_slide(cx: &mut TestAppContext) 
     reopen(cx, &mut clk);
 }
 
-/// Lane V's repro (walk round 2): the button sat in the sidebar's head while open and jumped to the top bar shut, so a
+/// The button sat in the sidebar's head while open and jumped to the top bar shut, so a
 /// second click in the same place hit nothing. It stays in one place, beside the window buttons; two quick clicks
 /// there, in either state, toggle twice.
 #[gpui::test]
@@ -560,8 +560,8 @@ fn the_sidebar_button_stays_in_one_place_and_two_quick_clicks_toggle_twice(cx: &
     reopen(cx, &mut clk);
 }
 
-/// Max, Nov 29 2026: "when clicking things getting some sort of click feedback, where that is a bounce on that button
-/// shockwave like". Contract changed in walk r6 (owner, Nov 29, shot 17, on this very button: "a big chalk wave"): an
+/// A click gives feedback, a bounce on its button. Contract changed (on this very button a ring past its edge read
+/// as a big chalk wave): an
 /// icon button's press stays inside its own shape, a wash of its ink at M3's pressed state layer, and sends no ring past
 /// its edge (the filled buttons keep theirs). It presses in, its click still toggles the sidebar once on release, and
 /// it springs back to rest.

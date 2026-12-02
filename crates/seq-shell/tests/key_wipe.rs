@@ -260,7 +260,7 @@ fn add_custom_provider_wipes_its_copy_of_the_key() {
     );
 }
 
-/// Review of #965. A new account that is never added (the database did not open, `Api::accounts_add`) still wipes
+/// #965: a new account that is never added (the database did not open, `Api::accounts_add`) still wipes
 /// its key: `Key` itself is the wiping owner.
 #[test]
 fn a_new_account_dropped_unadded_wipes_its_key() {

@@ -387,7 +387,7 @@ async fn nothing_reads_the_cli_credential_files() {
     fs::remove_dir_all(&env_dir).unwrap();
 }
 
-/// Owner, walk Nov 29 18:24: "connect it through their agents". Tools reads which Google services come through Claude
+/// Google services connect through the person's agents. Tools reads which Google services come through Claude
 /// from the CLI's own `mcp list`, run as Nova runs it: a real capture (tests/fixtures/claude/mcp-list.txt) names them
 /// "claude.ai Gmail", and all three read as connected via Claude. Signed out, or with no CLI, nothing is.
 #[tokio::test]
@@ -439,8 +439,8 @@ async fn tools_read_the_google_services_claude_connects() {
     }
 }
 
-/// Owner: "Codex through its own MCP config... Show any connector found through any agent... If it's
-/// connected via Claude and via Codex, show both... Save the choice." Codex's own `config.toml` (a fixture under the
+/// Codex connects through its own MCP config; any connector found through any agent shows, one connected via
+/// Claude and via Codex shows both, and the choice is saved. Codex's own `config.toml` (a fixture under the
 /// rig's home) sets up Gmail and Calendar; with Claude's three, each service lists every agent it comes through, and
 /// Connect's pick moves that agent first. With no Claude CLI, Codex's alone still show.
 #[tokio::test]
@@ -588,7 +588,7 @@ fn only_codex_lost_gmail(h: &TwoAgents, claude: &[u8], codex: &str) -> Result<()
     }
 }
 
-/// Owner, on Manage: "if you delete just Claude or Codex or whatever that actually specifically means". In a fake home
+/// Manage's delete of just Claude or Codex means exactly that one. In a fake home
 /// with both agents' own configs, removing Codex from Gmail runs Codex's own `mcp remove` on its gmail entry alone:
 /// Claude's config is byte-identical, Codex's other servers are as they were, and Gmail still comes through Claude.
 /// Removing Claude from Gmail then takes Claude's own gmail entry out and leaves Codex's config untouched. The control:
