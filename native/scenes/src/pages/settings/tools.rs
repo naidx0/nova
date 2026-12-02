@@ -954,7 +954,12 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
             right = right.child(div().debug_selector(move || format!("connector-remove-{id}")).child(b));
         }
     }
-    let row = list_row(ElementId::Name(format!("connector-{id}").into()), name, brand(logo, ROW_ICON, cx)).sub(does).right(right).last(last);
+    // R2: once the agents are read and none is on this computer, no agent offers the service: the row says so, and
+    // where to add one, where it says what the service does.
+    let a = cx.default_global::<Agents>();
+    let none_here = a.seen.is_some() && a.on.is_empty() && vias.is_empty() && own != Some(ToolState::Connected);
+    let sub: SharedString = if none_here { format!("No agent on this computer offers {name}. Add one under Providers.").into() } else { does.into() };
+    let row = list_row(ElementId::Name(format!("connector-{id}").into()), name, brand(logo, ROW_ICON, cx)).sub(sub).right(right).last(last);
     div().debug_selector(move || format!("connector-{id}")).child(row)
 }
 
@@ -1711,67 +1716,76 @@ mod tests {
 
     /// #720: an HTTP connector signing in reads Waiting for sign-in, and its Connect line (the browser out at the
     /// sign-in host) is drawn under its row, across the row's width; a row with no sign-in draws none.
+    /// Contract change (R2, decided: Slack comes through the person's agent, and Nova's own Slack sign-in waits): this #720
+    /// sign-in test drew Slack, which no longer signs in on its own; Linear signs in the same way (its server's own
+    /// sign-in, over HTTP), so it is the example now.
     #[gpui::test]
     fn an_http_connector_signing_in_draws_its_connect_line_under_its_row(cx: &mut gpui::TestAppContext) {
         use nova_data::seq_shell::providers::Connect;
         use nova_shell::Route;
-        let line = Connect::Browser { url: "https://api.slack.com/oauth/authorize".into(), host: Some("api.slack.com".into()) };
-        super::stage_sign_in("slack", Some(line));
+        let line = Connect::Browser { url: "https://linear.app/oauth/authorize".into(), host: Some("linear.app".into()) };
+        super::stage_sign_in("linear", Some(line));
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
         cx.run_until_parked();
-        let state = cx.debug_bounds("connector-slack-state").expect("Slack's state");
-        assert!(f32::from(state.size.width) > 40.0, "Slack reads Waiting for sign-in");
-        let row = cx.debug_bounds("connector-slack").expect("Slack's row");
-        let l = cx.debug_bounds("connector-slack-line").expect("the Connect line");
+        let state = cx.debug_bounds("connector-linear-state").expect("Linear's state");
+        assert!(f32::from(state.size.width) > 40.0, "Linear reads Waiting for sign-in");
+        let row = cx.debug_bounds("connector-linear").expect("Linear's row");
+        let l = cx.debug_bounds("connector-linear-line").expect("the Connect line");
         assert!(l.origin.y >= state.origin.y + state.size.height, "under the row");
         let right = |b: gpui::Bounds<gpui::Pixels>| f32::from(b.origin.x + b.size.width);
         assert!((right(l) - right(row)).abs() <= 1.0, "across the row: {} vs {}", right(l), right(row));
         assert!(cx.debug_bounds("connector-github-line").is_none(), "no sign-in, no line");
     }
 
-    /// Slack waiting for its sign-in keeps the paste-a-token route under its row (the field, Get a token,
+    /// Linear waiting for its sign-in keeps the paste-a-token route under its row (the field, Get a token,
     /// Save token) beside its Sign in, and its tile above reads the row's state, not "Not connected".
     /// Contract change (sign in, never go searching for codes): the paste route stays, folded under Advanced; Sign in
     /// is the row's way in.
+    /// Contract change (R2, decided: Slack comes through the person's agent, and Nova's own Slack sign-in waits): this #720
+    /// sign-in test drew Slack, which no longer signs in on its own; Linear signs in the same way (its server's own
+    /// sign-in, over HTTP), so it is the example now.
     #[gpui::test]
     fn a_waiting_http_connector_keeps_its_paste_route_and_one_state(cx: &mut gpui::TestAppContext) {
         use nova_shell::Route;
-        super::stage_sign_in("slack", None);
+        super::stage_sign_in("linear", None);
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
         cx.run_until_parked();
-        let row = cx.debug_bounds("connector-slack").expect("Slack's row");
-        assert!(cx.debug_bounds("connector-slack-token").is_none(), "no token field until Advanced is opened");
-        let adv = cx.debug_bounds("connector-slack-advanced").expect("Advanced under the row");
+        let row = cx.debug_bounds("connector-linear").expect("Linear's row");
+        assert!(cx.debug_bounds("connector-linear-token").is_none(), "no token field until Advanced is opened");
+        let adv = cx.debug_bounds("connector-linear-advanced").expect("Advanced under the row");
         cx.simulate_click(adv.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        let paste = cx.debug_bounds("connector-slack-token").expect("the paste-a-token route");
+        let paste = cx.debug_bounds("connector-linear-token").expect("the paste-a-token route");
         assert!(paste.origin.y > row.origin.y, "under the row");
-        assert!(cx.debug_bounds("connector-slack-sign-in").is_some(), "Sign in beside it");
-        assert!(cx.debug_bounds("tile-slack").is_none(), "#771: Slack is drawn once, by its row, with its one state");
+        assert!(cx.debug_bounds("connector-linear-sign-in").is_some(), "Sign in beside it");
+        assert!(cx.debug_bounds("tile-linear").is_none(), "#771: Linear is drawn once, by its row, with its one state");
         assert!(cx.debug_bounds("connector-github-token").is_none(), "a connected row has no paste field");
     }
 
     /// A sign-in the server refused leaves the paste-a-token route under the row's line.
+    /// Contract change (R2, decided: Slack comes through the person's agent, and Nova's own Slack sign-in waits): this #720
+    /// sign-in test drew Slack, which no longer signs in on its own; Linear signs in the same way (its server's own
+    /// sign-in, over HTTP), so it is the example now.
     #[gpui::test]
     fn a_refused_sign_in_leaves_the_paste_route(cx: &mut gpui::TestAppContext) {
         use nova_data::seq_shell::providers::Connect;
         use nova_shell::Route;
-        super::stage_sign_in("slack", Some(Connect::Failed { reason: super::REFUSED_SAMPLE.into() }));
+        super::stage_sign_in("linear", Some(Connect::Failed { reason: super::REFUSED_SAMPLE.into() }));
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
         cx.run_until_parked();
-        let line = cx.debug_bounds("connector-slack-line").expect("the refusal");
+        let line = cx.debug_bounds("connector-linear-line").expect("the refusal");
         // Contract change (one-click setups): the paste route is under
         // Advanced, which sits under the refusal.
-        let adv = cx.debug_bounds("connector-slack-advanced").expect("Advanced under the refusal");
+        let adv = cx.debug_bounds("connector-linear-advanced").expect("Advanced under the refusal");
         assert!(adv.origin.y >= line.origin.y + line.size.height, "under the refusal");
         cx.simulate_click(adv.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        let paste = cx.debug_bounds("connector-slack-token").expect("the paste-a-token route");
+        let paste = cx.debug_bounds("connector-linear-token").expect("the paste-a-token route");
         assert!(paste.origin.y >= line.origin.y + line.size.height, "under the refusal");
-        assert!(cx.debug_bounds("connector-slack-sign-in").is_some(), "Sign in again");
+        assert!(cx.debug_bounds("connector-linear-sign-in").is_some(), "Sign in again");
     }
 
     /// Contract change (the person's agents drive every connection; it replaces #1051's Google client form). Gmail,
@@ -2178,6 +2192,49 @@ mod tests {
         assert!(cx.debug_bounds(connect).is_none(), "and offers no Connect");
     }
 
+    /// R2, decided: "Slack connects the way Gmail and Drive do: Connect opens the person's own agent's connection page
+    /// and reads again on return." Slack through Claude reads "via" with Claude's mark and Manage, and Nova's own Slack
+    /// sign-in (Sign in, Advanced, the token field) is offered nowhere. An agent that does not bring it yet is offered
+    /// through Connect, as for Gmail.
+    #[gpui::test]
+    fn slack_comes_through_the_persons_agent_never_a_sign_in_of_novas_own(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![("slack", "claude")], vec!["claude", "codex"]);
+        let cx = tools_window(cx);
+        assert!(cx.debug_bounds("connector-slack-via-claude").is_some(), "Slack through Claude shows Claude's mark");
+        assert!(cx.debug_bounds("connector-manage-slack").is_some(), "and Manage");
+        for none in ["connector-slack-sign-in", "connector-slack-advanced", "connector-slack-token", "connector-slack-line"] {
+            assert!(cx.debug_bounds(none).is_none(), "{none}: no sign-in of Nova's own");
+        }
+    }
+
+    /// The control: with agents here and none bringing Slack yet, its row offers Connect (to an agent's page), not Sign
+    /// in, and says what it does.
+    #[gpui::test]
+    fn slack_through_no_agent_yet_offers_connect(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![], vec!["claude", "codex"]);
+        let cx = tools_window(cx);
+        assert!(cx.debug_bounds("connector-connect-slack").is_some(), "Connect");
+        assert!(cx.debug_bounds("connector-slack-sign-in").is_none(), "not Sign in");
+        assert!(cx.debug_bounds("connector-slack-via").is_none(), "through no agent yet");
+    }
+
+    /// R2: "When no agent the person has offers Slack, the row says so in plain words." With no agent on this computer
+    /// the row says none offers it and where to add one, instead of what it does; Connect leads to Providers.
+    #[gpui::test]
+    fn with_no_agent_here_slacks_row_says_none_offers_it(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![], vec![]);
+        let cx = tools_window(cx);
+        super::super::ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx)
+        });
+        let said = super::super::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().map(|(_, s, _)| s.clone()).collect::<Vec<_>>());
+        let plain = "No agent on this computer offers Slack. Add one under Providers.";
+        assert!(said.iter().any(|s| s == plain), "{plain:?} in {said:?}");
+        assert!(cx.debug_bounds("connector-connect-slack").is_some(), "Connect, to Providers");
+    }
+
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
@@ -2230,26 +2287,32 @@ mod tests {
     }
 
     /// #720 round 3: while the browser is out the line offers Cancel, and no second Sign in.
+    /// Contract change (R2, decided: Slack comes through the person's agent, and Nova's own Slack sign-in waits): this #720
+    /// sign-in test drew Slack, which no longer signs in on its own; Linear signs in the same way (its server's own
+    /// sign-in, over HTTP), so it is the example now.
     #[gpui::test]
     fn an_open_sign_in_offers_cancel_on_its_line(cx: &mut gpui::TestAppContext) {
         let url = "https://example.test/authorize".into();
-        super::stage_sign_in("slack", Some(nova_data::seq_shell::providers::Connect::Browser { url, host: None }));
+        super::stage_sign_in("linear", Some(nova_data::seq_shell::providers::Connect::Browser { url, host: None }));
         let cx = tools_window(cx);
-        let line = cx.debug_bounds("connector-slack-line").expect("the browser line");
-        let cancel = cx.debug_bounds("connector-slack-cancel").expect("Cancel while the browser is out");
+        let line = cx.debug_bounds("connector-linear-line").expect("the browser line");
+        let cancel = cx.debug_bounds("connector-linear-cancel").expect("Cancel while the browser is out");
         assert!(cancel.origin.y >= line.origin.y && cancel.origin.y < line.origin.y + line.size.height, "on the line");
-        assert!(cx.debug_bounds("connector-slack-sign-in").is_none(), "no second Sign in while one is open");
+        assert!(cx.debug_bounds("connector-linear-sign-in").is_none(), "no second Sign in while one is open");
     }
 
     /// #720 round 3: a row whose saved sign-in was not renewed says why, in the code's own words, and offers Sign in.
+    /// Contract change (R2, decided: Slack comes through the person's agent, and Nova's own Slack sign-in waits): this #720
+    /// sign-in test drew Slack, which no longer signs in on its own; Linear signs in the same way (its server's own
+    /// sign-in, over HTTP), so it is the example now.
     #[gpui::test]
     fn a_failed_renew_says_why_under_its_row(cx: &mut gpui::TestAppContext) {
         let why = nova_data::seq_shell::connectors::not_renewed(nova_data::seq_shell::connectors::REFRESH_REFUSED);
-        super::stage_not_renewed("slack", why);
+        super::stage_not_renewed("linear", why);
         let cx = tools_window(cx);
-        assert!(cx.debug_bounds("connector-slack-renew").is_some(), "why the saved sign-in was not renewed");
-        assert!(cx.debug_bounds("connector-slack-sign-in").is_some(), "Sign in under a failed renew");
-        assert!(cx.debug_bounds("connector-slack-cancel").is_none(), "no Cancel without an open sign-in");
+        assert!(cx.debug_bounds("connector-linear-renew").is_some(), "why the saved sign-in was not renewed");
+        assert!(cx.debug_bounds("connector-linear-sign-in").is_some(), "Sign in under a failed renew");
+        assert!(cx.debug_bounds("connector-linear-cancel").is_none(), "no Cancel without an open sign-in");
     }
 
     /// #1051 slice 4: 614b's grant row is read only at first, a pill click turns its scope on, and at 720 px the row
@@ -2456,12 +2519,15 @@ mod tests {
     }
 
     /// The same for a connector that waits for its sign-in: its words carry the waiting glyph.
+    /// Contract change (R2, decided: Slack comes through the person's agent, and Nova's own Slack sign-in waits): this #720
+    /// sign-in test drew Slack, which no longer signs in on its own; Linear signs in the same way (its server's own
+    /// sign-in, over HTTP), so it is the example now.
     #[gpui::test]
     fn a_waiting_connector_says_so_with_a_glyph_and_its_words(cx: &mut gpui::TestAppContext) {
         let url = "https://example.test/authorize".into();
-        super::stage_sign_in("slack", Some(nova_data::seq_shell::providers::Connect::Browser { url, host: None }));
+        super::stage_sign_in("linear", Some(nova_data::seq_shell::providers::Connect::Browser { url, host: None }));
         let cx = tools_window(cx);
-        is_a_glyph_and_a_word(cx, "connector-slack");
+        is_a_glyph_and_a_word(cx, "connector-linear");
     }
 
     /// The same for Plugins: each is the kit's list row, and one already added says so with a glyph and the word. It
