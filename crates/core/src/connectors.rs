@@ -1580,15 +1580,17 @@ fn stripped_var(key: &std::ffi::OsStr) -> bool {
 /// wrapper's run secret or an account key does not leak into the person's server by accident; `env` goes in after, so
 /// a connector that needs one of those names sets it itself. A same-user process can still read its parent's
 /// environment: this stops accidental leaks, not a hostile server. A bare command name is looked up as an agent's CLI
-/// is ([`crate::detect::resolve_program`]): Windows itself starts only `name.exe`, and `npx` is `npx.cmd` there.
+/// is ([`crate::detect::resolve_program`]): Windows itself starts only `name.exe`, and `npx` is `npx.cmd` there. A
+/// script with a `#!` line, such as a plugin's entry, starts under its interpreter there ([`crate::detect::launch`]).
 pub fn spawn_server(
     program: &str,
     args: &[String],
     env: &[(String, String)],
 ) -> std::io::Result<Box<dyn ChildWrapper>> {
-    let program = crate::detect::resolve_program(std::path::Path::new(program), env);
+    let (program, lead) = crate::detect::launch(std::path::Path::new(program), env);
     let mut c = CommandWrap::with_new(program, |cmd| {
-        cmd.args(args)
+        cmd.args(lead)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
