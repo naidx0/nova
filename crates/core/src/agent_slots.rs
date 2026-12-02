@@ -275,14 +275,17 @@ impl AgentSlots {
             Slot(self.clone(), inner)
         })
     }
-    /// Wait for a slot for a CLI of `thread` at `depth`; the thread reads as waiting meanwhile, and each time it finds
-    /// none free it first closes the least recently used idle CLI ([`AgentSlots::on_wait`]).
+    /// Wait for a slot for a CLI of `thread` at `depth`; the thread reads as waiting meanwhile. Finding none free, it
+    /// closes the least recently used idle CLI ([`AgentSlots::on_wait`]) and waits for that one to exit before it
+    /// closes another, up to [`RECLAIM_GRACE`].
     pub async fn acquire(self: &Arc<Self>, thread: i64, depth: u32) -> Slot {
         if let Some(slot) = self.try_acquire(depth) {
             return slot;
         }
         // Marked waiting before reclaiming: a session parked after this reads the waiter and closes itself.
         let _waiting = self.waiting(thread);
+        // While the CLI this turn closed is still exiting, until when it is given to.
+        let mut closing_until: Option<tokio::time::Instant> = None;
         loop {
             let freed = self.freed.notified();
             tokio::pin!(freed);
@@ -294,10 +297,18 @@ impl AgentSlots {
             if let Some(slot) = self.try_acquire(depth) {
                 return slot;
             }
-            self.reclaim_one();
+            let now = tokio::time::Instant::now();
+            if closing_until.is_none_or(|until| now >= until) && self.reclaim_one() {
+                closing_until = Some(now + RECLAIM_GRACE);
+            }
             // A dead process does not notify this waiter itself (its driver may be hung before it emits Exit), so the
-            // reap probes again at the same cadence the drivers poll their children.
-            let _ = tokio::time::timeout(Duration::from_millis(250), freed).await;
+            // reap probes again at the same cadence the drivers poll their children. A freed slot ends the close.
+            if tokio::time::timeout(Duration::from_millis(250), freed)
+                .await
+                .is_ok()
+            {
+                closing_until = None;
+            }
         }
     }
 }
@@ -400,7 +411,10 @@ mod tests {
     }
 
     /// Two idle CLIs hold both slots; each close frees its slot only when its process exits, `exit` later.
-    fn idle_pool(s: &Arc<AgentSlots>, exit: Duration) -> (Arc<Mutex<Vec<Slot>>>, Arc<Mutex<usize>>) {
+    fn idle_pool(
+        s: &Arc<AgentSlots>,
+        exit: Duration,
+    ) -> (Arc<Mutex<Vec<Slot>>>, Arc<Mutex<usize>>) {
         let depth = MAX_DEPTH as u32;
         let idle: Vec<Slot> = (0..2).map(|_| s.try_acquire(depth).unwrap()).collect();
         let idle = Arc::new(Mutex::new(idle));
