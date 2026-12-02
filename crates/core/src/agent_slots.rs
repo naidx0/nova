@@ -410,15 +410,16 @@ mod tests {
         assert_eq!(s.running(), 0, "the reaped claim frees nothing twice");
     }
 
-    /// Two idle CLIs hold both slots. Closing one sends its slot out: it frees when the receiver drops it, as a closed
-    /// CLI's does when its process exits.
-    fn idle_pool(
-        s: &Arc<AgentSlots>,
-    ) -> (
+    /// The idle CLIs' slots, how many were closed, and the slots of closed CLIs still exiting.
+    type IdlePool = (
         Arc<Mutex<Vec<Slot>>>,
         Arc<Mutex<usize>>,
         tokio::sync::mpsc::UnboundedReceiver<Slot>,
-    ) {
+    );
+
+    /// Two idle CLIs hold both slots. Closing one sends its slot out: it frees when the receiver drops it, as a closed
+    /// CLI's does when its process exits.
+    fn idle_pool(s: &Arc<AgentSlots>) -> IdlePool {
         let depth = MAX_DEPTH as u32;
         let idle: Vec<Slot> = (0..2).map(|_| s.try_acquire(depth).unwrap()).collect();
         let idle = Arc::new(Mutex::new(idle));
