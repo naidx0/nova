@@ -1214,7 +1214,7 @@ fn json(
             Err(e) => notice(format!("Not valid JSON: {e}"), cx).into_any_element(),
             Ok(doc) => {
                 // Each gutter row is one line of the run beside it, at the run's own line height (the text size scales it).
-                let row_h = px(nova_kit::typeface::line_px(super::widgets::MONO13));
+                let row_h = u(nova_kit::typeface::line_px(super::widgets::MONO13));
                 // The text is one run that selects across its lines, as Raw's does; the gutter beside it holds the line
                 // numbers and the fold toggles, so a drag over the words selects and never folds.
                 let lines: Vec<JsonLine> = json_lines(&doc, &folded).into_iter().take(5000).collect();
@@ -1223,7 +1223,7 @@ fn json(
                     .map(|l| super::widgets::expand_tabs(&format!("{}{}", "  ".repeat(l.indent), l.text)))
                     .collect::<Vec<_>>()
                     .join("\n");
-                let mut col = div().flex().flex_col().w_full();
+                let mut col = div().debug_selector(|| "json-gutter".into()).flex().flex_col().w_full();
                 for (i, l) in lines.into_iter().enumerate() {
                     let row = div().relative().h(row_h).w_full().child(
                         div()
@@ -1446,10 +1446,27 @@ mod tests {
         vcx.run_until_parked();
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         let run = vcx.debug_bounds("sel:json-tree:data/launches.json").expect("the Tree's text is a selectable run");
-        let row = gpui::px(nova_kit::typeface::line_px(super::super::widgets::MONO13));
+        let row = nova_kit::u(nova_kit::typeface::line_px(super::super::widgets::MONO13));
         let (from, to) = (gpui::point(run.left() + gpui::px(1.), run.top() + row / 2.), gpui::point(run.left() + gpui::px(200.), run.top() + row * 2.5));
         let picked = drag(vcx, from, to).expect("the drag selected the Tree's words");
         assert!(picked.starts_with("[\n  {\n") && picked.contains("\"page\""), "across the lines: {picked:?}");
+    }
+
+    /// The Tree's line numbers bunched up at the top under a zoom: the gutter's rows were sized in raw pixels while
+    /// the text beside them was zoomed. Each gutter row is one line of the text at any zoom.
+    #[gpui::test]
+    fn a_json_trees_gutter_keeps_to_its_lines_at_any_zoom(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        nova_kit::units::set_zoom(2.0);
+        let route = super::super::scene_route("file/config/site.json");
+        let (_nova, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, nova_shell::Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(2800.), gpui::px(1800.)));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let run = vcx.debug_bounds("sel:json-tree:config/site.json").expect("the Tree's text");
+        let gutter = vcx.debug_bounds("json-gutter").expect("the Tree's gutter");
+        nova_kit::units::set_zoom(1.0);
+        assert!((gutter.size.height - run.size.height).abs() < gpui::px(1.), "gutter {gutter:?} beside text {run:?}");
     }
 
     /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).
