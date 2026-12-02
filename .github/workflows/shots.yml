@@ -93,6 +93,17 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash
         run: cargo build --locked -p sequence-daemon --target-dir native/target
+      # The runner's screen is 1024 by 768 and Windows clamps a window to its screen, but a scene is drawn in tiles the
+      # size of the app's window (1404 by 864): on the small screen each tile came out cut, with black bands between.
+      # A screen that stayed small fails here, not as a wrong picture.
+      - name: a screen the app's window fits
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "the screen is $($screen.Width) by $($screen.Height)"
+          if ($screen.Width -lt 1920 -or $screen.Height -lt 1080) { throw "the screen stayed too small to render on" }
       - name: render the after
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash

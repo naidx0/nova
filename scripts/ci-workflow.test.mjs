@@ -134,6 +134,17 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
   assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
   assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
+  // The runner's screen is smaller than the app's window, and Windows clamps a window to its screen: a scene's tiles
+  // came out with black bands between them. A step before the first render sets a screen the window fits, and fails
+  // the job if the screen stayed small.
+  const units = fs.readFileSync(path.join(ROOT, "native", "kit", "src", "units.rs"), "utf8");
+  const [w, h] = ["W", "H"].map((d) => Number(new RegExp(`pub const WINDOW_${d}: f32 = (\\d+)`).exec(units)[1]));
+  const screen = render.steps.find((s) => /Set-DisplayResolution/.test(s.run ?? ""));
+  assert.ok(screen, "the render job sets the screen's size");
+  const [, sw, sh] = /Set-DisplayResolution -Width (\d+) -Height (\d+) -Force/.exec(screen.run).map(Number);
+  assert.ok(sw > w && sh > h, `a ${w} by ${h} window and its frame fit a ${sw} by ${sh} screen`);
+  assert.ok(screen.run.includes(`-lt ${sw}`) && screen.run.includes(`-lt ${sh}`) && /\bthrow\b/.test(screen.run), "a screen that stayed small fails the job");
+  assert.ok(render.steps.indexOf(screen) < render.steps.findIndex((s) => /render head/.test(s.run ?? "")), "before the first render");
   assert.equal(render.steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2);
   // It restores caches and never saves one: a pull request's cache would crowd out main's.
   assert.ok(!render.steps.some((s) => /actions\/cache\/save@|actions\/cache@/.test(s.uses ?? "")));
