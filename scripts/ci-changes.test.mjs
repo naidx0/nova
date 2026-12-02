@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS, crateClosure, inputs, literals, touching, verdict } from "./ci-changes.mjs";
+import { TARGETS, crateClosure, inputs, literals, macosOnly, touching, verdict } from "./ci-changes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "ci-changes.mjs");
@@ -40,6 +40,10 @@ function repo() {
   for (const n of ["b", "c", "d", "t"]) crate(`crates/${n}`, n);
   crate("crates/shell", "seq-shell", 'b = { path = "../b" }\n', 'c = { path = "../c" }\n');
   write("crates/shell/tests/t.rs", 'const F: &str = "tests/fixtures/shell.json";\n');
+  write("crates/shell/src/lib.rs", "pub mod browser;\npub mod live;\n");
+  write("crates/shell/src/browser/mod.rs", "pub mod tab;\n");
+  write("crates/shell/src/browser/tab.rs", "pub fn open() {}\n");
+  write("crates/shell/src/live.rs", "pub fn turn() {}\n");
   write("native/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["app"]\n');
   crate("native/app", "app", 'a = { path = "../../crates/a" }\n', 't = { path = "../../crates/t" }\n');
   // What the app's sources name: a folder glued to the crate's own folder, a file a test finds from the repository
@@ -53,11 +57,17 @@ function repo() {
     'pub const SITE: &str = "https://example.test/docs/guide.md";',
     "",
   ].join("\n"));
+  write("native/app/src/main.rs", ['#[cfg(target_os = "macos")]', "mod mac;", "mod plain;", "mod apple;", "fn main() {}", ""].join("\n"));
+  write("native/app/src/mac.rs", "pub mod deep;\npub fn menu() {}\n");
+  write("native/app/src/mac/deep.rs", "pub fn bar() {}\n");
+  write("native/app/src/plain.rs", "pub fn page() {}\n");
+  write("native/app/src/apple.rs", 'pub fn dock() {\n    if cfg!(target_os = "macos") {}\n}\n');
+  write("native/vendor/ui/src/lib.rs", "pub fn draw() {}\n");
   // A crate below the app: its src compiles into the app, its tests never run there.
   write("crates/b/src/lib.rs", 'pub const API: &str = include_str!("../../../docs/API.md");\n');
   write("crates/b/tests/t.rs", 'const F: &str = "tests/fixtures/only-b.json";\n');
   for (const f of ["assets/icons/a.svg", "assets/other/b.svg", "docs/brand/BRAND.md", "docs/guide.md", "docs/API.md", "fixtures/page.json", "tests/fixtures/only-b.json", "tests/fixtures/shell.json", "README.md", "scripts/used.mjs", "scripts/unused.mjs", "Cargo.lock", "native/Cargo.lock", ".config/nextest.toml"]) write(f, "x\n");
-  write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - run: node scripts/used.mjs\n");
+  write(".github/workflows/ci.yml", "env:\n  MACOS_TESTS: >-\n    package(seq-shell) & (test(/^browser::/) | test(/^keys::/))\njobs:\n  a:\n    steps:\n      - run: node scripts/used.mjs\n");
   git("add", "-A");
   git("commit", "-q", "-m", "base");
   return { dir, git, write };
@@ -104,39 +114,83 @@ test("the command: a docs-only change skips both jobs, a change to a linked crat
   const r = repo();
   try {
     const base = r.git("rev-parse", "HEAD");
-    const commit = (f) => { r.write(f, "changed\n"); r.git("add", "-A"); r.git("commit", "-q", "-m", f); return r.git("rev-parse", "HEAD"); };
+    // A manifest keeps parsing: a comment is added to it. Any other file is replaced.
+    const commit = (f) => { r.write(f, f.endsWith("Cargo.toml") ? fs.readFileSync(path.join(r.dir, f), "utf8") + "# changed\n" : "changed\n"); r.git("add", "-A"); r.git("commit", "-q", "-m", f); return r.git("rev-parse", "HEAD"); };
     const out = path.join(r.dir, "..", `${path.basename(r.dir)}.out`);
     const say = (args) => {
       fs.writeFileSync(out, "");
       const p = cli(r.dir, args, { GITHUB_OUTPUT: out });
       assert.equal(p.status, 0, p.stderr);
       const text = fs.readFileSync(out, "utf8");
-      const m = /^native=(true|false)\ndesktop=(true|false)\n$/.exec(text);
+      const m = /^native=(true|false)\nmacos=(true|false)\ndesktop=(true|false)\n$/.exec(text);
       assert.ok(m, `one line for each answer: ${text}`);
       for (const line of text.trim().split("\n")) assert.ok(p.stdout.includes(`${line} (`), "the log says the same, and why");
-      return { native: m[1] === "true", desktop: m[2] === "true", log: p.stdout };
+      return { native: m[1] === "true", macos: m[2] === "true", desktop: m[3] === "true", log: p.stdout };
     };
     const answers = (args) => { const s = say(args); return [s.native, s.desktop]; };
     const docs = commit("docs/guide.md");
     assert.deepEqual(answers(["reach", base, docs]), [false, false], "docs only: both skipped");
     const app = commit("native/app/src/lib.rs");
     assert.deepEqual(answers(["reach", docs, app]), [true, false], "the app only: the desktop job is skipped");
-    const tested = commit("crates/c/src/lib.rs");
+    const tested = commit("crates/c/Cargo.toml");
     assert.deepEqual(answers(["reach", app, tested]), [false, true], "a crate only the package's tests link");
-    const linked = commit("crates/b/src/lib.rs");
+    const linked = commit("crates/b/Cargo.toml");
     const hit = say(["reach", tested, linked]);
     assert.deepEqual([hit.native, hit.desktop], [true, true], "a crate both link");
-    assert.match(hit.log, /native=true \(1 of 1 changed files reach it: crates\/b\/src\/lib\.rs\)/);
+    assert.match(hit.log, /native=true \(1 of 1 changed files reach it: crates\/b\/Cargo\.toml\)/);
     assert.deepEqual(answers(["reach", linked, linked]), [false, false], "nothing changed");
     // Doubt: no pull request to compare, a base git does not have, a manifest cargo cannot read.
-    assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
-    assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\ndesktop=true \(could not tell/);
+    assert.match(say(["reach"]).log, /^native=true \(not a pull request: the job runs\)\nmacos=true \(not a pull request: the job runs\)\ndesktop=true \(not a pull request/);
+    assert.match(say(["reach", "0".repeat(40), linked]).log, /^native=true \(could not tell .*\nmacos=true \(could not tell .*\ndesktop=true \(could not tell/);
     r.write("native/Cargo.toml", "not toml [");
     const broken = say(["reach", base, docs]);
     assert.match(broken.log, /^native=true \(could not tell/, "the job whose crates cannot be read runs");
     assert.equal(broken.desktop, false, "the other is still answered");
     fs.rmSync(out, { force: true });
     assert.equal(cli(r.dir, []).status, 2, "no command is a usage error");
+  } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+test("macOS runs only for macOS-only code: a cfg naming macOS, a module declared under one, the build's own files, the macOS tests' modules", () => {
+  const r = repo();
+  try {
+    const base = r.git("rev-parse", "HEAD");
+    const commit = (f, text = "changed\n") => { r.write(f, text); r.git("add", "-A"); r.git("commit", "-q", "-m", f); return r.git("rev-parse", "HEAD"); };
+    const out = path.join(r.dir, "..", `${path.basename(r.dir)}.out`);
+    const answers = (a, b) => {
+      fs.writeFileSync(out, "");
+      const p = cli(r.dir, ["reach", a, b], { GITHUB_OUTPUT: out });
+      assert.equal(p.status, 0, p.stderr);
+      return Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")).map(([k, v]) => [k, v === "true"]));
+    };
+    const cases = [
+      // [file, a new text, native, macos, desktop, why]
+      ["native/app/src/plain.rs", "pub fn page2() {}\n", true, false, false, "plain app code: Linux and Windows build it the same"],
+      ["native/app/src/mac.rs", "pub mod deep;\npub fn menu2() {}\n", true, true, false, "a module only macOS declares"],
+      ["native/app/src/mac/deep.rs", "pub fn bar2() {}\n", true, true, false, "a module inside one only macOS declares"],
+      ["native/app/src/apple.rs", "pub fn dock() {}\n", true, true, false, "it named a macOS cfg before the change"],
+      ["native/app/src/plain.rs", '#[cfg(target_os = "macos")]\npub fn page3() {}\n', true, true, false, "it names a macOS cfg after the change"],
+      ["native/vendor/ui/src/lib.rs", "pub fn draw2() {}\n", true, true, false, "a vendored crate: the build's own code"],
+      ["native/Cargo.lock", "y\n", true, true, false, "the lock file: any dependency may be macOS's"],
+      ["native/app/Cargo.toml", null, true, true, false, "a manifest"],
+      ["assets/icons/a.svg", "<svg/>\n", true, false, false, "data a test reads: read the same on every desktop"],
+      ["crates/b/src/lib.rs", 'pub const API: &str = include_str!("../../../docs/API.md");\npub fn more() {}\n', true, false, false, "a linked crate's plain code"],
+      ["crates/shell/src/browser/tab.rs", "pub fn open2() {}\n", false, false, true, "a module the macOS tests filter names (browser::)"],
+      ["crates/shell/src/live.rs", "pub fn turn2() {}\n", false, false, false, "the package's code the macOS tests leave to Linux"],
+      [".github/workflows/ci.yml", null, true, true, true, "the workflow: any doubt runs the job"],
+    ];
+    let at = base;
+    for (const [f, text, native, macos, desktop, why] of cases) {
+      const next = commit(f, text ?? fs.readFileSync(path.join(r.dir, f), "utf8") + "\n# touched\n");
+      assert.deepEqual(answers(at, next), { native, macos, desktop }, `${f}: ${why}`);
+      at = next;
+    }
+    // A file the change deletes is judged by what it held.
+    r.git("rm", "-q", "native/app/src/mac/deep.rs");
+    r.git("commit", "-q", "-m", "rm");
+    const gone = r.git("rev-parse", "HEAD");
+    assert.equal(answers(at, gone).macos, true, "a deleted module that only macOS declared");
+    fs.rmSync(out, { force: true });
   } finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
 });
 
@@ -178,4 +232,12 @@ test("this repository: the app links the core and the shell crates and reads the
   for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock"]) assert.ok(!reach(native, f), `${f} does not reach the native app`);
   for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
   for (const f of ["native/kit/src/lib.rs", "native/scenes/src/chat/view.rs", "native/Cargo.lock", "README.md", "docs/USING.md", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
+  // Of what reaches them, the macOS jobs take only the macOS-only part.
+  const mac = (target, files) => macosOnly(ROOT, target, files, { base: "HEAD", head: "HEAD" });
+  const nativeMac = ["native/scenes/src/computers.rs", "native/Cargo.lock", "native/Cargo.toml", "native/app/build.rs", "native/vendor/gpui-pre-macos/src/lib.rs", "native/tools/bundle_macos_test.py", ".github/workflows/ci.yml"];
+  const nativeNot = ["native/scenes/src/chat/view.rs", "native/kit/src/lib.rs", "crates/core/src/approval.rs", "assets/icons/more-h.svg"];
+  assert.deepEqual(mac(TARGETS.macos, [...nativeMac, ...nativeNot]), nativeMac);
+  const desktopMac = ["crates/seq-shell/src/browser/cdp.rs", "crates/seq-shell/src/subscription.rs", "Cargo.lock", ".github/workflows/ci.yml"];
+  const desktopNot = ["crates/seq-shell/src/live.rs", "crates/core/src/approval.rs"];
+  assert.deepEqual(mac(TARGETS.desktop, [...desktopMac, ...desktopNot]), desktopMac);
 });

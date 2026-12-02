@@ -2,12 +2,13 @@
 // CI only: says which of the long jobs a pull request reaches, so a change that reaches none of what a job builds or
 // reads (docs, a script, a crate it never links) skips it; and gives the `checks` job its verdict.
 //
-//   node scripts/ci-changes.mjs reach [<base> <head>]   prints native=true|false and desktop=true|false, and writes
-//                                                       both to $GITHUB_OUTPUT
+//   node scripts/ci-changes.mjs reach [<base> <head>]   prints native=, macos= and desktop=true|false, and writes
+//                                                       them to $GITHUB_OUTPUT
 //   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
 //
-//   native    the native app's jobs: the whole native workspace
-//   desktop   the root tests that need a desktop, on macOS: one package of the root workspace
+//   native    the native app's jobs on Linux and Windows: the whole native workspace
+//   macos     the native app's job on macOS: the part of the same that only macOS builds (`macosOnly`)
+//   desktop   the root tests that need a desktop, on macOS: one package of the root workspace, its macOS-only part
 //
 // Nothing here is a hand-kept list. What a job reads is derived from the tree:
 //   - its crates (cargo metadata, no network): the workspace's members or the named package, and every crate they
@@ -28,9 +29,12 @@ import { fileURLToPath } from "node:url";
  *  jobs to these (the native jobs build the manifest; the desktop job tests the package). */
 export const TARGETS = {
   native: { manifest: "native/Cargo.toml" },
-  desktop: { manifest: "Cargo.toml", packages: ["seq-shell"] },
+  macos: { manifest: "native/Cargo.toml", mac: true },
+  desktop: { manifest: "Cargo.toml", packages: ["seq-shell"], mac: true },
 };
 const WORKFLOWS = ".github/workflows";
+/** A Rust source that names a macOS or Apple cfg (`#[cfg(...)]`, `cfg!(...)`, a target table). */
+const MAC_CFG = /target_os\s*=\s*"(?:macos|ios)"|target_vendor\s*=\s*"apple"/;
 
 const run = (cmd, args, cwd) => {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
@@ -149,6 +153,87 @@ export function touching(inputs, changed) {
   return changed.filter((f) => inputs.paths.some((p) => under(p, f)));
 }
 
+/** Whether `text` declares the module `name` under a cfg that names macOS (on the line itself or the attributes above). */
+function macDeclared(text, name) {
+  const lines = text.split(/\r?\n/);
+  const decl = new RegExp(`(?:^|[\\s\\]])(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${name}\\s*[;{]`);
+  for (let i = 0; i < lines.length; i++) {
+    if (!decl.test(lines[i])) continue;
+    if (MAC_CFG.test(lines[i])) return true;
+    for (let j = i - 1; j >= 0 && /^\s*(#\[|\/\/)/.test(lines[j]); j--) if (MAC_CFG.test(lines[j])) return true;
+  }
+  return false;
+}
+
+/** Whether a Rust source holds macOS-only code: it names a macOS cfg, or it is a module (or inside one) that its parent
+ *  declares under such a cfg. `read(f)` is the file's text or null. */
+function macRust(read, f) {
+  let file = f;
+  for (let depth = 0; depth < 32; depth++) {
+    const text = read(file);
+    if (text === null) return depth > 0 ? false : true;
+    if (depth === 0 && MAC_CFG.test(text)) return true;
+    const dir = path.posix.dirname(file), stem = path.posix.basename(file, ".rs");
+    if (["lib", "main"].includes(stem)) return false;
+    const name = stem === "mod" ? path.posix.basename(dir) : stem;
+    const up = stem === "mod" ? path.posix.dirname(dir) : dir;
+    // Rust 2018 and later: `a/b.rs` is declared in `a.rs` or `a/mod.rs`, or at the crate root.
+    const parent = [`${up}/mod.rs`, `${up}/lib.rs`, `${up}/main.rs`, `${up}.rs`].find((p) => {
+      const t = read(p);
+      return t !== null && new RegExp(`\\bmod\\s+${name}\\s*[;{]`).test(t);
+    });
+    if (!parent) return false;
+    if (macDeclared(read(parent), name)) return true;
+    file = parent;
+  }
+  return true;
+}
+
+/** A changed file that is not plain Rust source reaches the macOS build when it is the build's own: a manifest, the
+ *  lock file, a build script, build settings, a workflow or a script, a vendored crate, or anything named for the Mac
+ *  (the bundle, its plist and icon). Data a test reads (icons, fixtures, docs) is read the same on every desktop. */
+function macBuild(f) {
+  const b = path.posix.basename(f);
+  return b === "Cargo.toml" || b === "Cargo.lock" || b === "build.rs" || /(^|\/)\.(config|cargo)\//.test(f) || under(WORKFLOWS, f) ||
+    under("scripts", f) || /(^|\/)vendor\//.test(f) || /mac|apple|darwin|\.plist$|\.icns$/i.test(f);
+}
+
+/** The modules a workflow's MACOS_TESTS filter runs on macOS alone (`test(/^browser::/)`): their files are macOS's. */
+export function macTestModules(workflow) {
+  const m = /MACOS_TESTS:\s*>-?\s*\n((?:[ \t]+.*\n?)+)/.exec(workflow);
+  return m ? [...m[1].matchAll(/test\(\/\^(\w+)::\//g)].map((x) => x[1]) : null;
+}
+
+/** Of `changed` (files that reach `target`), those only a macOS build or test can check (see `macRust` and `macBuild`),
+ *  judged at both `base` and `head` so a change that adds or removes macOS-only code counts. A desktop package also
+ *  counts the modules its macOS tests run. */
+export function macosOnly(repo, target, changed, { base, head }) {
+  const cache = new Map();
+  const at = (rev) => (f) => {
+    const k = `${rev}:${f}`;
+    if (!cache.has(k)) {
+      const r = spawnSync("git", ["show", k], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+      cache.set(k, r.status === 0 ? r.stdout : null);
+    }
+    return cache.get(k);
+  };
+  let modules = [];
+  if (target.packages) {
+    const names = macTestModules(at(head)(`${WORKFLOWS}/ci.yml`) ?? "");
+    if (names === null) return changed;
+    const members = crateClosure(repo, target).members;
+    modules = members.flatMap((m) => names.flatMap((n) => [`${m}/src/${n}.rs`, `${m}/src/${n}`]));
+  }
+  return changed.filter((f) => {
+    if (modules.some((m) => under(m, f))) return true;
+    if (macBuild(f)) return true;
+    if (!f.endsWith(".rs")) return false;
+    const there = [at(base)(f), at(head)(f)];
+    if (there.every((t) => t === null)) return true;
+    return [base, head].some((rev, i) => there[i] !== null && macRust(at(rev), f));
+  });
+}
+
 /** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
  *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
  *  answer is "false". */
@@ -183,9 +268,11 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     let reached = true, why = `${noDiff}: the job runs`;
     if (changed) {
       try {
-        const hit = touching(inputs(repo, target), changed);
+        let hit = touching(inputs(repo, target), changed);
+        const what = target.mac ? "reach its macOS-only code" : "reach it";
+        if (target.mac) hit = macosOnly(repo, target, hit, { base, head });
         reached = hit.length > 0;
-        why = reached ? `${hit.length} of ${changed.length} changed files reach it: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files reaches it`;
+        why = reached ? `${hit.length} of ${changed.length} changed files ${what}: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files ${target.mac ? "reaches its macOS-only code" : "reaches it"}`;
       } catch (e) {
         why = `could not tell (${String(e.message).trim().split("\n")[0]}): the job runs`;
       }
