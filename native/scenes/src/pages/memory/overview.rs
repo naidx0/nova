@@ -37,7 +37,10 @@ const PILOT_X: f32 = 176.0;
 const ACTION_X: f32 = 320.0;
 const NOTES_X: f32 = 408.0;
 const WHERE_X: f32 = 668.0;
-const WHERE_W: f32 = crate::pages::home::COLUMN - 2. * ROW_PAD - WHERE_X;
+/// The least room the Where column keeps: a page narrower than the table with it stacks each row on two lines.
+const WHERE_MIN: f32 = 140.0;
+/// The narrowest card that holds the table's five columns.
+pub const TABLE_MIN: f32 = 2. * ROW_PAD + WHERE_X + WHERE_MIN;
 /// The filters' first choices: no filter.
 const ALL_PILOTS: &str = "All Pilots";
 const ALL_ACTIONS: &str = "All actions";
@@ -610,7 +613,10 @@ fn notes_x(window: &Window) -> f32 {
     NOTES_X.max(ACTION_X + widest.ceil() + 12.)
 }
 
-pub fn requests_part(window: &Window, cx: &mut App) -> (String, Option<AnyElement>, Div) {
+/// The Requests part in a column `width` wide: the table at [`TABLE_MIN`] and over; narrower, each row stacks its
+/// facts on two lines (the Pilot and the action, the time at the end; the notes and the chat under them), so nothing
+/// runs past the page.
+pub fn requests_part(width: f32, window: &Window, cx: &mut App) -> (String, Option<AnyElement>, Div) {
     let reqs = requests(cx);
     let t = cx.theme().clone();
     let (who, via) = {
@@ -633,7 +639,9 @@ pub fn requests_part(window: &Window, cx: &mut App) -> (String, Option<AnyElemen
     // No filter: what waits for the person first, and a run's routine folded. A filter shows every row it matches.
     let notes_at = notes_x(window);
     let lines: Vec<Vec<&Request>> = if who.is_none() && via.is_none() { folded(&reqs) } else { shown.into_iter().map(|r| vec![r]).collect() };
-    sec = sec.child(table_head(&[(0., "When"), (PILOT_X, "Pilot"), (ACTION_X, "Action"), (notes_at, "Notes"), (WHERE_X, "Where")], cx).mx(u(ROW_PAD)));
+    let narrow = width < TABLE_MIN;
+    let where_w = width - 2. * ROW_PAD - WHERE_X;
+    sec = sec.when(!narrow, |s| s.child(table_head(&[(0., "When"), (PILOT_X, "Pilot"), (ACTION_X, "Action"), (notes_at, "Notes"), (WHERE_X, "Where")], cx).mx(u(ROW_PAD))));
     let now = requests_now(cx);
     // A cell's words end in an ellipsis at its column's edge.
     let fit = |l: Div| clip_line(l, 0.).w_auto().flex_shrink(1.).min_w_0();
@@ -641,7 +649,7 @@ pub fn requests_part(window: &Window, cx: &mut App) -> (String, Option<AnyElemen
         // A fold reads as its newest request, with how many it holds where a row says its notes.
         let (r, n) = (g[0], g.len());
         let who = asker_name(r, cx);
-        let pilot = div().min_w_0().flex().items_center().gap(u(sp_4)).child(div().flex_none().child(asker_face(r, super::READER_MARK, cx))).child(fit(label(who, Role::BODY, t.text1)));
+        let pilot = div().min_w_0().flex().items_center().gap(u(sp_4)).child(div().flex_none().child(asker_face(r, super::READER_MARK, cx))).child(fit(label(who.clone(), Role::BODY, t.text1)));
         let sel = format!("memory-request-{}-action:{}", r.id, r.via);
         let action = label(action_word(&r.via), Role::BODY, t.text1).debug_selector(move || sel);
         let waits = r.unverified.then(|| {
@@ -649,10 +657,18 @@ pub fn requests_part(window: &Window, cx: &mut App) -> (String, Option<AnyElemen
             div().flex_none().debug_selector(move || sel).child(StatusMark::neutral(format!("memory-waiting-{}", r.id), "Unverified"))
         });
         let said = if n > 1 { fold_word(&r.via, n) } else { notes_word(r) };
-        let notes = div().min_w_0().flex().items_center().gap(u(sp_4)).children(waits).child(fit(label(said, Role::BODY, t.text2)));
-        let place = clip_line(label(where_word(r).to_string(), Role::BODY, t.text2), WHERE_W);
+        let notes = div().min_w_0().flex().items_center().gap(u(sp_4)).children(waits).child(fit(label(said.clone(), Role::BODY, t.text2)));
         let id = if n > 1 { format!("memory-fold-{}", r.id) } else { format!("memory-request-{}", r.id) };
-        let line = row(id, when_word(r.at, now)).flush().role(Role::BODY).title_color(t.text2).col(PILOT_X, pilot).col(ACTION_X, action).col(notes_at, notes).col(WHERE_X, place);
+        let line = if narrow {
+            // Stacked: the Pilot, then the action beside it and the time at the end; the notes and the chat under them.
+            let face = asker_face(r, super::READER_MARK, cx);
+            let under = format!("{said}   {}", where_word(r));
+            let l = row(id, who).flush().role(Role::BODY).lead(face, 0., super::READER_MARK + sp_4).after(action).right(meta(when_word(r.at, now), cx)).sub(under);
+            if r.unverified { l.sub_lead("Unverified ", t.text3) } else { l }
+        } else {
+            let place = clip_line(label(where_word(r).to_string(), Role::BODY, t.text2), where_w);
+            row(id, when_word(r.at, now)).flush().role(Role::BODY).title_color(t.text2).col(PILOT_X, pilot).col(ACTION_X, action).col(notes_at, notes).col(WHERE_X, place)
+        };
         if n > 1 {
             let (all, sel): (Vec<Request>, _) = (g.into_iter().cloned().collect(), format!("memory-fold-{}:{n}", r.id));
             sec = sec.child(div().debug_selector(move || sel).child(line.on_click(move |_, w, cx| open_fold(all.clone(), w, cx))));

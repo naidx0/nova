@@ -946,6 +946,8 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
     let tid = team.as_ref().map(|t| t.id.as_str());
     let (mine, shared) = (side(&notes, tid, false), side(&notes, tid, true));
     let part = cx.default_global::<Part>().0.min(PARTS.len() - 1);
+    // Requests fits the page beside the sidebar, down to the smallest window, so it never scrolls sideways.
+    let width = if part == 3 { home::ui::fit(home::COLUMN) } else { home::COLUMN };
     let switch = Segmented::view("memory-part", PARTS, part).on_change(|i, w, cx| {
         cx.default_global::<Part>().0 = i;
         w.refresh();
@@ -980,7 +982,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
             parts.push(gap(graph_section(&all, team.as_ref(), window, cx).into_any_element()));
         }
         _ => {
-            let (n, filters, list) = overview::requests_part(window, cx);
+            let (n, filters, list) = overview::requests_part(width, window, cx);
             (count, tools) = (Some(n), filters);
             parts.push(gap(list.into_any_element()));
         }
@@ -990,11 +992,13 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
         .flex()
         .items_center()
         .justify_between()
+        // A narrow page puts the filters and the count on a line of their own under the switch.
+        .flex_wrap()
         .gap(u(sp_4))
         .child(switch)
-        .child(div().flex().items_center().gap(u(sp_6)).children(tools).children(count.map(|c| meta(c, cx).debug_selector(|| "memory-part-count".into()))));
+        .child(div().flex().flex_wrap().items_center().gap(u(sp_6)).children(tools).children(count.map(|c| meta(c, cx).debug_selector(|| "memory-part-count".into()))));
     parts.insert(0, head.into_any_element());
-    let body = home::ui::column("memory-page", home::COLUMN, home::TOP, parts).into_any_element();
+    let body = home::ui::column("memory-page", width, home::TOP, parts).into_any_element();
     Page { title: HeaderTitle::Custom(home::view_switch(MEMORY_VIEW)), right: None, body }
 }
 

@@ -883,3 +883,55 @@ fn a_busy_log_folds_routine_requests_and_puts_first_what_waits_for_the_person(cx
     assert_eq!(changed.iter().filter(|r| drawn(&mut vcx, format!("memory-request-{}", r.id))).count(), 14, "every change on its own row");
     assert_eq!(reqs.iter().filter(|r| drawn(&mut vcx, format!("memory-fold-{}", r.id))).count(), 0, "nothing folded under a filter");
 }
+
+/// At the smallest window and at 720 points, at Default and at Large text, the Requests page fits its window: the
+/// page's column, the part's switch and filters, the card and every row end inside it, so nothing is cut off and the
+/// page never scrolls sideways. A row there stacks its facts on two lines and keeps its action; at full width the
+/// table keeps its columns.
+#[gpui::test]
+fn the_requests_page_fits_a_narrow_window(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::memlayers::{Asker, Who};
+    use nova_kit::typeface::TextSize;
+    let api = boot(cx, "memory-page-narrow");
+    let ws = northwind(&api);
+    let (mira, odin) = (hire(cx, &api, "Mira"), hire(cx, &api, "Odin"));
+    seed(&api, real::ME, None, "Use pnpm, never npm, in the web repos.");
+    let thread = dm(&api, &mira, &ws, None);
+    {
+        let s = api.store.lock().unwrap();
+        s.mem_recall_turn("which package manager, pnpm or npm", 24_000, thread, None).unwrap();
+        let chat = s.create_thread_as("Release prep for the spring launch", "claude", None, "chat", None).unwrap();
+        let who = Who::Person(real::ME.into());
+        s.mem_search_as(&Asker::of(&who, Some(&odin)), Some(chat), &who, &Default::default(), "pnpm", |_| true, 5).unwrap();
+        s.mem_remember_scoped(thread, "personal", "deploy window", "Deploys go out on Tuesdays after the release checklist is green.", None, "run-n1").unwrap();
+    }
+    let reqs = api.store.lock().unwrap().mem_requests(10).unwrap();
+    assert_eq!(reqs.len(), 3);
+    cx.update(|cx| show_part(3, cx));
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
+    let mut vcx = vcx.clone();
+    let at = |vcx: &mut VisualTestContext, sel: String| vcx.debug_bounds(sel.clone().leak()).unwrap_or_else(|| panic!("{sel} drawn"));
+    for size in [TextSize::Default, TextSize::Large] {
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
+        for w in [nova_kit::units::WINDOW_MIN_W, 720.] {
+            vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(964.)));
+            draw(&mut vcx);
+            draw(&mut vcx);
+            let edge = gpui::px(w);
+            let mut inside = vec!["home-page-column".to_string(), "memory-part".into(), "memory-part-count".into(), "memory-requests".into()];
+            for r in &reqs {
+                inside.push(format!("memory-request-{}", r.id));
+                inside.push(format!("memory-request-{}-action:{}", r.id, r.via));
+            }
+            for sel in inside {
+                let b = at(&mut vcx, sel.clone());
+                assert!(b.right() <= edge, "{size:?} at {w}: {sel} ends inside the window: {b:?}");
+            }
+            assert!(!drawn(&mut vcx, "table-head-where".into()), "{size:?} at {w}: no column heads, the rows stack");
+        }
+    }
+    vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(964.)));
+    draw(&mut vcx);
+    assert!(drawn(&mut vcx, "table-head-where".into()), "at full width the table keeps its columns");
+}
