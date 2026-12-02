@@ -85,6 +85,10 @@ fn an_edit_row_opens_its_diff_and_a_read_row_its_file(cx: &mut TestAppContext) {
     click(cx, "step-open-Edited src/signup/useSignup.ts");
     assert!(cx.debug_bounds("change-on-src/signup/useSignup.ts").is_some(), "Edited src/signup/useSignup.ts opens its diff in Changes");
     assert!(cx.debug_bounds("diff-lines:unified").is_some() && cx.debug_bounds("file-tree").is_none(), "the diff in the default unified style, not the editor");
+    // Contract change (Dec 2 review: a group opens only on a press, never as its step runs): the working run's group,
+    // where the read is, is opened by its row.
+    click(cx, "step-group-3-0");
+    settle(cx);
     click(cx, "step-open-Read src/signup/SignupForm.tsx");
     assert!(cx.debug_bounds("file-tree").is_some(), "Read src/signup/SignupForm.tsx opens the code editor with the tree");
     assert!(cx.debug_bounds("step-open-Ran npm test").is_none() && cx.debug_bounds("step-open-Searched for signup").is_none(), "a command and a search open nothing");
