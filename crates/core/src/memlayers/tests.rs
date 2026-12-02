@@ -4956,3 +4956,44 @@ fn a_request_says_when_its_note_still_waits_for_the_person() {
         .unwrap();
     assert!(!s.mem_requests(3).unwrap()[2].unverified, "accepted");
 }
+
+/// An import is one row in the log: the person ran it (`via: "import"`), by the words they picked the mail with, with
+/// how many notes it wrote and the first of them, and its source where a chat's name stands (no chat ran it). The
+/// notes open from the row.
+#[test]
+fn an_import_is_one_row_with_its_source_and_its_notes() {
+    let s = Store::memory_db().unwrap();
+    let me = p("me");
+    let uids: Vec<String> = (0..25)
+        .map(|i| {
+            s.mem_remember(
+                &me,
+                &Place::default(),
+                Layer::Person,
+                &format!("Imported mail {i}"),
+                &opts(),
+            )
+            .unwrap()
+            .uid
+        })
+        .collect();
+    s.mem_log_import("Gmail", "label:Clients", &uids).unwrap();
+    let rows = s.mem_requests(10).unwrap();
+    let r = &rows[0];
+    assert_eq!(
+        (
+            r.via.as_str(),
+            r.asker.kind.as_str(),
+            r.asker.id.as_str(),
+            r.query.as_str()
+        ),
+        ("import", "person", "me", "label:Clients")
+    );
+    assert_eq!(
+        (r.hits, r.notes.len(), r.place.as_deref(), r.thread),
+        (25, REQUEST_NOTES_MAX, Some("Gmail"), None)
+    );
+    let notes = s.mem_request_notes("me", r.id).unwrap();
+    assert_eq!(notes.len(), REQUEST_NOTES_MAX);
+    assert_eq!(notes[0].text, "Imported mail 0");
+}
