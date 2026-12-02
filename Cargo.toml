@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/seq-guards", "crates/daemon", "crates/seq-providers", "crates/seq-accounts", "crates/seq-usage", "crates/seq-clis", "crates/seq-mcp", "crates/seq-peer", "crates/seq-relay", "crates/seq-vault", "crates/seq-http-bridge", "crates/seq-shell", "crates/seq-sync", "crates/seq-corpus-net", "crates/seq-id", "crates/seq-idd"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 license = "MIT"
 
