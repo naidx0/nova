@@ -9,6 +9,9 @@
 //! - `mod FILE NAME`: every `pub const` of `pub mod NAME` in FILE.
 //! - `consts`: a row cites a file and a constant, and its value is that constant's.
 //! - `lines`: a row cites a file and a line of code, and the file holds that line.
+//!
+//! The brand's `tokens.json` lists the main colour roles too. A second test reads those against the same source, so the
+//! json cannot keep an older value.
 
 use seq_guards::repo_root;
 use std::collections::BTreeMap;
@@ -17,6 +20,7 @@ use std::path::Path;
 const PAGE: &str = "docs/design/TOKENS.md";
 const THEME: &str = "native/kit/src/theme.rs";
 const TYPEFACE: &str = "native/kit/src/typeface.rs";
+const JSON: &str = "docs/brand/concepts/good-company/tokens.json";
 
 /// `typeface::line_of`'s code, comments dropped: [`line_of`] here mirrors it, so a change to one asks for the other.
 const LINE_OF: &str = "let size = role.size.round() as u32; if role.mono { return match size { 0..=11 => 14.0, 12 => 16.0, _ => 20.0, }; } match size { 0..=12 => 16.0, 14 if role.weight == FontWeight::NORMAL => MESSAGE_LINE, 13 | 14 => 18.0, 15 => 24.0, 16 => 22.0, 17 => 24.0, n => (n as f32).max(28.0), }";
@@ -714,6 +718,232 @@ fn the_token_page_says_what_the_code_says() {
     assert!(
         found.is_empty(),
         "{PAGE} and the code disagree. Change the page to say what the code says:\n{}",
+        found.join("\n")
+    );
+}
+
+/// A role of the json's `colour.roles` and the `Theme` role it is.
+const JSON_ROLES: [(&str, &str); 13] = [
+    ("ground", "bg"),
+    ("sidebar", "sidebar"),
+    ("grey", "fill"),
+    ("selected", "selected"),
+    ("text", "text1"),
+    ("text2", "text2"),
+    ("text3", "text3"),
+    ("link", "primary"),
+    ("ok", "ok"),
+    ("warn", "warn"),
+    ("bad", "bad"),
+    ("hairline", "hairline"),
+    ("border", "border_card"),
+];
+
+/// A colour of the json's `colour.core`, and the role and mode that draw it.
+const JSON_CORE: [(&str, &str, bool); 6] = [
+    ("ink", "text1", false),
+    ("paper", "bg", false),
+    ("grey", "fill", false),
+    ("skyDeep", "primary", false),
+    ("night", "bg", true),
+    ("sky", "primary", true),
+];
+
+/// The `"key": "value"` lines of the object at `path` in the json. Read as text: this crate has no parser, and the
+/// objects it reads hold no object of their own.
+fn json_object(src: &str, path: &[&str]) -> Result<Vec<(String, String)>, String> {
+    let mut at = src;
+    for key in path {
+        at = at
+            .split_once(&format!("\"{key}\": {{"))
+            .ok_or_else(|| format!("{JSON} has no `{}`", path.join(".")))?
+            .1;
+    }
+    let body = at.split_once('}').map_or(at, |(body, _)| body);
+    Ok(body
+        .lines()
+        .filter_map(|l| {
+            let (k, v) = l.trim().trim_end_matches(',').split_once(": ")?;
+            Some((
+                k.trim_matches('"').to_string(),
+                v.trim_matches('"').to_string(),
+            ))
+        })
+        .collect())
+}
+
+/// A colour as the json writes it: a hex, or "ink at 6%" and "white at 7%".
+fn json_colour(v: &str, ink: u32) -> Option<Colour> {
+    match v.split_once(" at ") {
+        Some((base, alpha)) => {
+            let base = match base {
+                "ink" => ink,
+                "white" => 0xffffff,
+                _ => return None,
+            };
+            Some((base, float(alpha.strip_suffix('%')?)? / 100.0))
+        }
+        None => Some((hex6(v)?, 1.0)),
+    }
+}
+
+fn same(a: Colour, b: Colour) -> bool {
+    a.0 == b.0 && (a.1 - b.1).abs() < 0.0005
+}
+
+/// Every colour the brand's json and the theme disagree on.
+fn json_problems(json: &str, root: &Path) -> Vec<String> {
+    let src = read(root, THEME);
+    let code = match theme(&src) {
+        Ok(code) => code,
+        Err(e) => return vec![e],
+    };
+    let of = |role: &str, dark: bool| {
+        code.iter()
+            .find(|(n, ..)| n == role)
+            .map(|(_, l, d)| if dark { *d } else { *l })
+    };
+    let mut bad = vec![];
+    if !json.contains("\"status\": \"adopted") {
+        bad.push(format!(
+            "{JSON}: `status` does not say adopted, and the app draws from these values"
+        ));
+    }
+    let core = json_object(json, &["colour", "core"]).unwrap_or_else(|e| {
+        bad.push(e);
+        vec![]
+    });
+    let ink = core
+        .iter()
+        .find(|(k, _)| k == "ink")
+        .and_then(|(_, v)| hex6(v))
+        .unwrap_or(0);
+    for (key, role, dark) in JSON_CORE {
+        let said = core.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        let (Some(want), Some(said)) = (of(role, dark), said) else {
+            bad.push(format!(
+                "{JSON}: `colour.core` has no `{key}`, or `Theme` no `{role}`"
+            ));
+            continue;
+        };
+        if !json_colour(said, ink).is_some_and(|got| same(got, want)) {
+            bad.push(format!(
+                "{JSON}: `colour.core.{key}` is {said}; `{role}` is {}",
+                show(want)
+            ));
+        }
+    }
+    let fills = consts(&src);
+    for (mode, dark) in [("light", false), ("dark", true)] {
+        let rows = match json_object(json, &["colour", "roles", mode]) {
+            Ok(rows) => rows,
+            Err(e) => {
+                bad.push(e);
+                continue;
+            }
+        };
+        for (key, role) in JSON_ROLES {
+            if !rows.iter().any(|(k, _)| k == key) {
+                bad.push(format!(
+                    "{JSON}: `colour.roles.{mode}` has no `{key}` (the theme's `{role}`)"
+                ));
+            }
+        }
+        for (key, said) in &rows {
+            let want = if key == "approvalFill" {
+                // Not a field: `Theme::approval_fill` draws ink, or white in dark, at one of two constants.
+                let name = if dark {
+                    "APPROVAL_FILL_DARK"
+                } else {
+                    "APPROVAL_FILL_LIGHT"
+                };
+                let alpha = fills
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .and_then(|(_, v)| float(v));
+                alpha.map(|a| (if dark { 0xffffff } else { ink }, a))
+            } else {
+                let Some(&(_, role)) = JSON_ROLES.iter().find(|(k, _)| *k == key.as_str()) else {
+                    bad.push(format!(
+                        "{JSON}: `colour.roles.{mode}.{key}` is a role token_map does not know: add it to JSON_ROLES with the `Theme` role it is"
+                    ));
+                    continue;
+                };
+                of(role, dark)
+            };
+            let Some(want) = want else {
+                bad.push(format!(
+                    "{JSON}: the code has no value for `colour.roles.{mode}.{key}`"
+                ));
+                continue;
+            };
+            if !json_colour(said, ink).is_some_and(|got| same(got, want)) {
+                bad.push(format!(
+                    "{JSON}: `colour.roles.{mode}.{key}` is {said}; the code draws {}",
+                    show(want)
+                ));
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn the_brand_json_lists_the_colours_the_theme_draws() {
+    let root = repo_root();
+    let json = read(&root, JSON);
+    // Controls: each planted drift is caught, and named. (what the json says, what it is changed to, what the problem
+    // names)
+    let planted = [
+        (
+            "\"hairline\": \"ink at 6%\"",
+            "\"hairline\": \"ink at 8%\"",
+            "roles.light.hairline",
+        ),
+        (
+            "\"hairline\": \"white at 7%\"",
+            "\"hairline\": \"white at 8%\"",
+            "roles.dark.hairline",
+        ),
+        (
+            "\"night\": \"#121212\"",
+            "\"night\": \"#0c0c0c\"",
+            "core.night",
+        ),
+        (
+            "\"border\": \"#303030\"",
+            "\"border\": \"white at 14%\"",
+            "roles.dark.border",
+        ),
+        ("\"warn\": \"#a8560c\",", "", "has no `warn`"),
+        (
+            "\"ok\": \"#14753f\",",
+            "\"ok\": \"#14753f\",\n        \"made_up\": \"#000000\",",
+            "`colour.roles.light.made_up`",
+        ),
+        (
+            "\"approvalFill\": \"ink at 3.5%\"",
+            "\"approvalFill\": \"ink at 4%\"",
+            "roles.light.approvalFill",
+        ),
+        (
+            "\"status\": \"adopted",
+            "\"status\": \"concept, not adopted",
+            "`status`",
+        ),
+    ];
+    for (says, changed, names) in planted {
+        assert!(json.contains(says), "control: the json says {says:?}");
+        let found = json_problems(&json.replacen(says, changed, 1), &root);
+        assert!(
+            found.iter().any(|p| p.contains(names)),
+            "control: {says:?} changed to {changed:?} is caught: {found:#?}"
+        );
+    }
+    let found = json_problems(&json, &root);
+    assert!(
+        found.is_empty(),
+        "{JSON} and the theme disagree. Change the json to say what the code says:\n{}",
         found.join("\n")
     );
 }

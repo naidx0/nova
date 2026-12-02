@@ -148,7 +148,7 @@ pub fn detail(store: &Entity<Store>, id: &str, window: &mut Window, cx: &mut App
                 .relative()
                 .h(u(if last { RUN_ROW_LAST_H } else { RUN_ROW_H }))
                 .when(i + 1 < n, |d| d.border_b(u(1.)).border_color(t.hairline))
-                .bg(mix(gpui::hsla(0., 0., 0., 0.), t.fill, h))
+                .bg(mix(gpui::transparent_black(), t.fill, h))
                 .cursor_pointer()
                 .on_hover(row_fade_listener(hs))
                 .on_click(move |_, window, cx| go(&format!("run/{aid}/{i}"), window, cx))

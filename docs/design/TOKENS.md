@@ -16,7 +16,7 @@ that test fails until this page says the same; add or remove one and it fails un
    means "needs you"; one filled button per area). The spacing, type, icon and motion guards read their lists from it.
 3. **`docs/brand/concepts/good-company/tokens.json` is the same values for tools outside the app** (the site, a
    design file). Where it differs from the Rust, the json is the one that is wrong; the known differences are at the
-   end of this page.
+   end of this page. Its colours have none: the same test reads `colour.core` and `colour.roles` against `theme.rs`.
 
 ## How to use a token
 
@@ -29,7 +29,8 @@ let t = cx.theme();
 div().bg(t.fill).rounded(u(radius::CARD)).p(u(sp_4)).child(label("Ready", Role::NAME, t.text1))
 ```
 
-- A colour is a field of the theme (`t.text2`), never a hex in a screen.
+- A colour is a field of the theme (`t.text2`), never a hex in a screen. No colour at all is
+  `gpui::transparent_black()`.
 - Text is a role (`Role::NAME`) passed to `label`, never a size and a weight set by hand.
 - A length goes through `u()`, which is a CSS pixel at the reference size. A gap is a step of the scale (`sp_4`).
 - A corner is a `radius::` name.
@@ -181,6 +182,8 @@ A few values are a share of a role, or a colour kept beside the control that own
 ### Other palettes
 
 These hold colours of their own, outside `theme.rs`. Each is one thing's palette, not a place to add a screen's colour.
+Every other file's raw colours are counted in `crates/seq-guards/raw-colours-allow.txt`, each with why it is there;
+that list may only shrink.
 
 <!-- check: lines -->
 | Palette | In | The line | What it's for |
@@ -581,6 +584,7 @@ may only shrink.
 
 | Family | Guard | What it holds |
 |---|---|---|
+| Colour | `crates/seq-guards/tests/raw_colours.rs` | No hex, `hsla(..)` or named colour outside the palette files. |
 | Type | `native/kit/tests/brand_type.rs` | Every text size and line height is one the brand book's table names. |
 | Type | `crates/seq-guards/tests/type_sizes.rs` | No `Role { size: .. }` written outside `typeface.rs`. |
 | Space | `native/kit/tests/brand_space.rs` | Every gap, padding and margin is on the brand book's scale. |
@@ -591,9 +595,9 @@ may only shrink.
 | Icons | `native/kit/tests/brand_icons.rs` | Every icon is drawn at one of the six sizes. |
 | Motion | `native/kit/tests/brand_motion.rs` | No duration or curve is written outside `motion.rs`; nothing loops at rest. |
 | Motion | `crates/seq-guards/tests/duration_literals.rs` | A duration in the kit is a named constant. |
-| This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's. |
+| This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's, and so is every colour of `tokens.json`. |
 
-Colour, corners (beyond the card), faces, shadows and layers have no guard yet.
+Corners (beyond the card), faces, shadows and layers have no guard yet.
 
 ## Known differences from tokens.json and BRAND.md
 
@@ -601,9 +605,6 @@ Kept by hand. A row leaves in the pull request that fixes it.
 
 | What | The code | tokens.json | BRAND.md |
 |---|---|---|---|
-| Status | Adopted: the app draws from these values | "concept, not adopted" | "The brand and UI source of truth" |
-| Dark ground | `#121212` | `core.night` is `#0c0c0c`; `roles.dark.ground` is right | `#121212` |
-| Hairline | Ink at 6% in light, white at 7% in dark | 8% in both | 8% in both |
 | Weights | 400 to read, 420 to scan, 500 to name or press | 400, 500, 600 | 400, 420, 500 |
 | Sender, button and mark weight | 500 | 600 | 500 |
 | Small button label | 14 | 13 | 13 |
@@ -617,4 +618,3 @@ Kept by hand. A row leaves in the pull request that fixes it.
 | Chat box buttons | 32 | 28, and a mic | 32, no mic |
 | Icon sizes and stroke | Six sizes, stroke 1.25 | Four sizes, stroke 1.5 | Six sizes, stroke 1.25 |
 | Motion | 33 eases and 10 springs | "four things move, nothing else" | "Every change moves" |
-| Colour roles | 65 | 13 a mode; `warn` is not among them | The surfaces, text and status colours |

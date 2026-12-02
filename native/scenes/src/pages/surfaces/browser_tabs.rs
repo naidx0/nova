@@ -796,7 +796,7 @@ fn chip(
     let id = ElementId::Name(format!("browser-tab-{}", tab.id).into());
     let hs = hover_state(id.clone(), window, cx);
     let h = hover_mix(&hs, window, cx);
-    let clear = gpui::hsla(0., 0., 0., 0.);
+    let clear = gpui::transparent_black();
     let fill = if active { t.selected } else { mix(clear, t.hover, h) };
     let under = mix(s.pane, fill, 1.);
     let ink = if active { t.text1 } else { mix(t.text2, t.text1, h) };

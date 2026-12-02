@@ -50,6 +50,8 @@ mod outbound_hosts;
 mod perf_probe_drift;
 #[path = "pinned_actions.rs"]
 mod pinned_actions;
+#[path = "raw_colours.rs"]
+mod raw_colours;
 #[path = "row_parts.rs"]
 mod row_parts;
 #[path = "sample_only_draws.rs"]

@@ -210,7 +210,7 @@ fn pick(ws: &SharedString, kind: Kind, list: &Option<Vec<String>>, window: &mut 
             .flex()
             .items_center()
             .rounded(u(nova_kit::units::radius::ROW))
-            .bg(mix(gpui::hsla(0., 0., 0., 0.), t.hover, h))
+            .bg(mix(gpui::transparent_black(), t.hover, h))
             .border(nova_kit::units::hair(0.5))
             .border_color(t.border_control)
             .cursor_pointer()

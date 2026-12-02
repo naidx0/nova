@@ -834,7 +834,7 @@ mod tests {
         };
         let same = |b: gpui::Bounds<gpui::Pixels>, q: &gpui::Quad| inside(b, q) && (q.bounds.size.width.0 / scale - f32::from(b.size.width)).abs() < 1.0;
         let status = vcx.debug_bounds("pr-status").expect("the state");
-        let dots = quads.iter().filter(|q| inside(status, q) && q.background != gpui::Background::from(gpui::hsla(0., 0., 0., 0.))).count();
+        let dots = quads.iter().filter(|q| inside(status, q) && q.background != gpui::Background::from(gpui::transparent_black())).count();
         assert_eq!(dots, 0, "the state is words alone: no dot, no chip");
         for sel in ["pr-action-row", "pr-watch"] {
             let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} draws"));
