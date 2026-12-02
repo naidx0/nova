@@ -164,3 +164,29 @@ test("a shot turn's permission ask reads as an agent's, allowed or refused", asy
     assert.ok(!/tool (allow|deny)/.test(text), text);
   }
 });
+
+test("a fake copied alone into a test's own folder still runs, with no shot mode", async () => {
+  // Tests install one fake by copying its file into a folder of their own, without the helper beside it. Every fake
+  // that uses the helper is a subject; the control is the helper's use itself, so the scan cannot go empty unseen.
+  const { spawnSync } = await import("node:child_process");
+  const os = await import("node:os");
+  const using = fs.readdirSync(BINS, { withFileTypes: true }).filter((f) => f.isFile() && !f.name.includes(".")).map((f) => f.name)
+    .filter((f) => /fake_shot/.test(fs.readFileSync(path.join(BINS, f), "utf8")));
+  assert.ok(using.includes("fake-claude") && using.length >= 5, `control: the fakes that use the helper: ${using}`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-alone-"));
+  try {
+    for (const fake of using) {
+      fs.copyFileSync(path.join(BINS, fake), path.join(dir, fake));
+      for (const shot of [false, true]) {
+        const e = { ...process.env, CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
+        delete e.FAKE_SHOT;
+        if (shot) e.FAKE_SHOT = "1";
+        const r = spawnSync(PY, [path.join(dir, fake), "--version"], { input: "", encoding: "utf8", timeout: 20000, windowsHide: true, env: e });
+        assert.ok(!/No module named|Traceback/.test(r.stderr ?? ""), `${fake} alone${shot ? " with FAKE_SHOT" : ""}: ${r.stderr}`);
+        assert.equal(r.status, 0, `${fake} alone${shot ? " with FAKE_SHOT" : ""} exits ${r.status}: ${r.stderr}`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -17,6 +17,8 @@ Set `FAKE_SHOT=1` and the fakes answer the way an agent would:
 - a believable context size with the turn: Claude 24,000 of 200,000 tokens, Codex 41,000 of 272,000, Pi 18,000 of
   200,000. ACP agents and Grok report none, as the real ones do not.
 
+Shot mode lives in `fake_shot.py`, beside the fakes. A test that copies one fake alone into its own folder gets the echo, with or without `FAKE_SHOT`.
+
 The answer follows the first line of what the person typed: a greeting, a fix, a test run, a review, a question, a plan,
 something to build. In a group chat a Pilot answers the last message, in the chat's answer shape (the verdict, `Did:`,
 what to check, `Next:`). `fake-bins/fake_shot.py` is the whole table; add a line there when a shot needs another

@@ -16,7 +16,11 @@ output 8, reasoning 2), the lines seq-usage counts. Only when CODEX_HOME is set,
 that removes stale.txt and removes it only on a yes."""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import fake_shot
+try:
+    import fake_shot
+except ImportError:  # copied alone into a test's own folder, without the helper: no shot mode there
+    class fake_shot:
+        on = staticmethod(lambda: False)
 a = sys.argv[1:]
 def model_arg():
     for i, x in enumerate(a):
