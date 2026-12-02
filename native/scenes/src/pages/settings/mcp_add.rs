@@ -1,5 +1,5 @@
 //! Settings > Tools "Add MCP server" (the dialog 614's bar button opens): the person's own MCP server added by hand,
-//! in the same step dialog as Add provider (`master_detail::dialog`, Max, Nov 22: one shared component). Server: a name
+//! in the same step dialog as Add provider (`master_detail::dialog`: one shared component). Server: a name
 //! and the way it is reached; Connection: a Command plus its arguments, or an https URL; Secrets: any it needs (a name
 //! and a value each: the values go straight to the OS credential store as `SecretValue`, never into the store's
 //! profile, a log or a drawn-back field). Save adds the connector (`connector_add`) off the UI thread, then counts its tools

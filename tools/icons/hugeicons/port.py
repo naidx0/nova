@@ -30,7 +30,7 @@ for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'map.t
     for size, sw in ((14, '1.25'), (12, '1')):
         p = f'{icons}/{ours}.{size}.svg'
         if os.path.exists(p): open(p, 'w').write(port(theirs, size, sw))
-    # Review 12 (BRAND 16): the chat box's plus, mic, arrow-up and stop draw at 1.5 on the 20 grid.
+    # BRAND 16: the chat box's plus, mic, arrow-up and stop draw at 1.5 on the 20 grid.
     p = f'{icons}/{ours}.box.svg'
     if os.path.exists(p): open(p, 'w').write(port(theirs, 20, '1.5'))
 print('ok')

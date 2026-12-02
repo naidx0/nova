@@ -1,6 +1,6 @@
 //! CM1 (council, Nov 6): a Pilot is a persona that runs on an agent. Its model comes from that agent and the agent's
 //! failover chain; the Pilot sets its own model only when the person picks one, otherwise it reads "Agent default".
-//! The list shows the agent and its real model; a Pilot's page has one Model row (no Runs on, Max's walk Nov 22) and a
+//! The list shows the agent and its real model; a Pilot's page has one Model row (no Runs on) and a
 //! Failover row that opens Models > Agents, the one place the loop is edited.
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -35,7 +35,7 @@ fn mate(api: &Api, id: &str) -> nova_data::sequence_core::teammates::Teammate {
     api.store.lock().unwrap().teammates().unwrap().into_iter().find(|t| t.id == id).unwrap()
 }
 
-/// The modal's Provider and Model steps were one "Runs on" step. Contract change (ui-r4 finding 17, Max's walk Nov 22):
+/// The modal's Provider and Model steps were one "Runs on" step. Contract change:
 /// the one flow asks no Runs on step at all; the Pilot runs on the first installed agent with no model of its own, and
 /// its page's one Model row moves it.
 #[test]
@@ -47,8 +47,8 @@ fn new_pilot_runs_on_the_first_installed_agent_without_a_step() {
     }
     let seen = describe::Seen { agents: vec!["codex".into(), "claude".into()], taken: vec![] };
     assert_eq!(describe::draft("Review each pull request", &seen, 0).runs_on, "codex", "the first installed agent");
-    // Contract change (Max, Nov 27 2026 walk): the form offers a Model row; until one is picked, none is passed.
-    // Contract change (owner, Nov 29: chat-style setup is dropped): the row is the shared "Make it yours" form's, named
+    // Contract change: the form offers a Model row; until one is picked, none is passed.
+    // Contract change (chat-style setup is dropped): the row is the shared "Make it yours" form's, named
     // by the prefix New Pilot gives it.
     let form = include_str!("../src/pages/foundations/pilot_form.rs");
     assert!(form.contains("format!(\"{p}-model\")") && src.contains("prefix: \"describe\""), "a Model row");
@@ -66,8 +66,8 @@ fn the_list_column_shows_the_agent(cx: &mut TestAppContext) {
         assert!(!r.agent.is_empty() && r.model.is_empty(), "{}: agent {:?}, no model pick {:?}", r.slug, r.agent, r.model);
         assert!(vcx.debug_bounds(Box::leak(format!("pilot-agent-{}", r.slug).into_boxed_str())).is_some(), "{} draws its agent", r.slug);
     }
-    // Contract change (walk r6, COMMON rule 12, Max: "People aren't stupid. They can interpret things... minimal
-    // friction for their interfaces."): the list has no intro line over it.
+    // Contract change (COMMON rule 12: people can interpret things, so minimal
+    // friction in their interfaces): the list has no intro line over it.
     assert!(vcx.debug_bounds("about-pilot").is_none(), "no intro line");
 }
 
@@ -148,7 +148,7 @@ fn a_pilot_is_made_on_an_agent_and_picks_a_model_only_when_asked(cx: &mut TestAp
         assert_eq!(pilots::failover_text("Claude Code", cx), "Claude Code \u{2192} Codex \u{2192} OpenCode");
     });
     cx.update(|cx| cx.global_mut::<Ui>().reload());
-    // The Pilot page shows one part at a time (owner, Nov 19). Max's walk (Nov 22, 10.png): no Runs on row; one Model
+    // The Pilot page shows one part at a time. No Runs on row; one Model
     // row names the provider and the model it really runs.
     cx.update(|cx| pilots::show_detail_tab(1, cx));
     let vcx = open(cx, &format!("pilots/{id}"));

@@ -188,7 +188,7 @@ mod tests {
         let now = nova_data::now_ms();
         let net = MemNetwork::new();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let mut m = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Max", f, now).unwrap();
+        let mut m = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Ana", f, now).unwrap();
         m.acknowledge(now).unwrap();
         let post = MemPost::default();
         m.set_mailboxes(Box::new(post.client()));

@@ -1150,7 +1150,7 @@ mod tests {
     #[gpui::test]
     fn three_tabs_are_as_wide_as_their_words_and_shrink_alike_when_cut(cx: &mut TestAppContext) {
         let vcx = scene(cx, "ob-tabs-3");
-        // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane
+        // Contract change (the pane usually takes up about 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
         vcx.update(|w, cx| crate::pages::surfaces::widen_pane(w, cx));
@@ -1298,7 +1298,7 @@ mod tests {
     #[gpui::test]
     fn a_title_that_fits_shows_whole_at_rest_hovered_and_open(cx: &mut TestAppContext) {
         let vcx = scene(cx, "ob-tabs-3");
-        // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): the pane
+        // Contract change (the pane usually takes up about 60% of the page): the pane
         // first opens at 40% of the page; this test is about the pane with the room it had, so it is widened to it
         // first.
         vcx.update(|w, cx| crate::pages::surfaces::widen_pane(w, cx));

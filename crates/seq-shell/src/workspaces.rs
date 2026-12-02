@@ -208,16 +208,16 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let s = Store::open(d.join("sequence.db")).unwrap();
         let net = Loopback::default();
-        let ws = s.create_workspace("Acme", "max").unwrap().id;
-        link_in(&s, &ws, "max", LinkKind::Project, "site").unwrap();
-        link_in(&s, &ws, "max", LinkKind::Repo, "/src/site").unwrap();
-        let inv = invite_in(&s, &net, &ws, "max", "kim", None).unwrap();
+        let ws = s.create_workspace("Acme", "rae").unwrap().id;
+        link_in(&s, &ws, "rae", LinkKind::Project, "site").unwrap();
+        link_in(&s, &ws, "rae", LinkKind::Repo, "/src/site").unwrap();
+        let inv = invite_in(&s, &net, &ws, "rae", "kim", None).unwrap();
         s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
         assert_eq!(list_in(&s, Some("kim")).unwrap().len(), 1);
         assert!(s.access("site", "kim").unwrap().is_some());
-        assert!(unlink_in(&s, &ws, "max", "project", "site").unwrap());
+        assert!(unlink_in(&s, &ws, "rae", "project", "site").unwrap());
         assert!(s.access("site", "kim").unwrap().is_none());
-        assert!(unlink_in(&s, &ws, "max", "bogus", "x").is_err());
+        assert!(unlink_in(&s, &ws, "rae", "bogus", "x").is_err());
         assert!(invite_in(&s, &net, &ws, "kim", "lee", Some("member")).is_err());
     }
     #[test]
@@ -227,25 +227,25 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let s = Store::open(d.join("sequence.db")).unwrap();
         let net = Loopback::default();
-        let first = s.create_workspace("First", "max").unwrap().id;
-        let other = s.create_workspace("Other", "max").unwrap().id;
-        let inv = invite_in(&s, &net, &first, "max", "kim", None).unwrap();
+        let first = s.create_workspace("First", "rae").unwrap().id;
+        let other = s.create_workspace("Other", "rae").unwrap().id;
+        let inv = invite_in(&s, &net, &first, "rae", "kim", None).unwrap();
         s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
-        s.ensure_owner("site", "max", "Max").unwrap();
-        let inv = s.invite(&net, "site", "max", "lee", Role::Member).unwrap();
+        s.ensure_owner("site", "rae", "Rae").unwrap();
+        let inv = s.invite(&net, "site", "rae", "lee", Role::Member).unwrap();
         s.accept_invite(&net, &inv.code, "lee", "Lee", &[]).unwrap();
-        link_in(&s, &first, "max", LinkKind::Project, "site").unwrap();
-        link_in(&s, &first, "max", LinkKind::Workspace, &other).unwrap();
+        link_in(&s, &first, "rae", LinkKind::Project, "site").unwrap();
+        link_in(&s, &first, "rae", LinkKind::Workspace, &other).unwrap();
         assert_eq!(
-            teammates_in(&s, &first, "max")
+            teammates_in(&s, &first, "rae")
                 .unwrap()
                 .iter()
                 .map(|m| m.member_id.as_str())
                 .collect::<Vec<_>>(),
             ["kim"]
         );
-        assert!(teammates_in(&s, &other, "max").unwrap().is_empty());
-        let inv = invite_in(&s, &net, &other, "max", "sam", None).unwrap();
+        assert!(teammates_in(&s, &other, "rae").unwrap().is_empty());
+        let inv = invite_in(&s, &net, &other, "rae", "sam", None).unwrap();
         s.accept_invite(&net, &inv.code, "sam", "Sam", &[]).unwrap();
         assert_eq!(
             teammates_in(&s, &first, "kim")
@@ -253,10 +253,10 @@ mod tests {
                 .iter()
                 .map(|m| m.member_id.as_str())
                 .collect::<Vec<_>>(),
-            ["max"]
+            ["rae"]
         );
         assert!(teammates_in(&s, &first, "lee").is_err());
-        assert_eq!(teammates_in(&s, &first, "max").unwrap().len(), 1);
+        assert_eq!(teammates_in(&s, &first, "rae").unwrap().len(), 1);
     }
 
     #[test]
@@ -266,18 +266,18 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let s = Store::open(d.join("sequence.db")).unwrap();
         let net = Loopback::default();
-        let first = s.create_workspace("First", "max").unwrap().id;
-        let second = s.create_workspace("Second", "max").unwrap().id;
-        let inv = invite_in(&s, &net, &first, "max", "kim", None).unwrap();
+        let first = s.create_workspace("First", "rae").unwrap().id;
+        let second = s.create_workspace("Second", "rae").unwrap().id;
+        let inv = invite_in(&s, &net, &first, "rae", "kim", None).unwrap();
         s.accept_invite(&net, &inv.code, "kim", "Kim", &[]).unwrap();
-        s.ensure_owner("site", "max", "Max").unwrap();
-        let inv = s.invite(&net, "site", "max", "lee", Role::Member).unwrap();
+        s.ensure_owner("site", "rae", "Rae").unwrap();
+        let inv = s.invite(&net, "site", "rae", "lee", Role::Member).unwrap();
         s.accept_invite(&net, &inv.code, "lee", "Lee", &[]).unwrap();
-        link_in(&s, &first, "max", LinkKind::Project, "site").unwrap();
-        assert_eq!(teammates_in(&s, &first, "max").unwrap()[0].member_id, "kim");
-        assert!(teammates_in(&s, &second, "max").unwrap().is_empty());
-        assert_eq!(teammates_in(&s, &first, "kim").unwrap()[0].member_id, "max");
-        assert_eq!(teammates_in(&s, &first, "max").unwrap().len(), 1);
+        link_in(&s, &first, "rae", LinkKind::Project, "site").unwrap();
+        assert_eq!(teammates_in(&s, &first, "rae").unwrap()[0].member_id, "kim");
+        assert!(teammates_in(&s, &second, "rae").unwrap().is_empty());
+        assert_eq!(teammates_in(&s, &first, "kim").unwrap()[0].member_id, "rae");
+        assert_eq!(teammates_in(&s, &first, "rae").unwrap().len(), 1);
         assert!(teammates_in(&s, &first, "stranger").is_err());
         assert!(s.access("site", "lee").unwrap().is_some());
         assert!(teammates_in(&s, &first, "lee").is_err());

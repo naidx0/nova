@@ -38,6 +38,8 @@ mod no_cube_icon;
 mod no_doc_tests;
 #[path = "no_middle_dot.rs"]
 mod no_middle_dot;
+#[path = "no_person.rs"]
+mod no_person;
 #[path = "no_tauri.rs"]
 mod no_tauri;
 #[path = "no_token_reads.rs"]

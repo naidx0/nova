@@ -86,7 +86,7 @@ fn a_fresh_dms_hero_is_the_face_and_the_name_with_no_line_under(cx: &mut TestApp
     assert!(at(vcx, "dm-hero-sub").is_none(), "no line about earlier threads");
 }
 
-/// Max's walkthrough, Nov 21 2026 (no second panel repeating Model and Autonomy over Details): the card from
+/// No second panel repeats Model and Autonomy over Details: the card from
 /// the Pilot's live face says what it is doing (its state, the run's newest steps, Stop) and sets nothing.
 #[gpui::test]
 fn the_pilots_card_says_what_it_is_doing_and_sets_nothing(cx: &mut TestAppContext) {
@@ -180,7 +180,7 @@ fn the_rate_limit_is_the_shelf_on_the_chat_box(cx: &mut TestAppContext) {
     assert!(shelf.left() >= boxed.left() - px(1.0) && shelf.right() <= boxed.right() + px(1.0), "within the box's width: {shelf:?} {boxed:?}");
 }
 
-/// British spelling, as DECISIONS quotes Max ("colour").
+/// British spelling, as DECISIONS asks ("colour").
 #[test]
 fn chat_copy_is_british() {
     assert!(super::DM_PROMPTS.contains(&"Summarise what changed in my channels today"), "{:?}", super::DM_PROMPTS);

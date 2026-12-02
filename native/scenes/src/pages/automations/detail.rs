@@ -200,11 +200,11 @@ fn ask_card(store: &Entity<Store>, id: &str, cx: &mut App) -> Div {
         cx,
     );
     let answer = store.read(cx).answer.clone().filter(|(a, _, _)| a == id);
-    // The field's placeholder says "Ask about this routine"; a label over it said it again (review 10: no doubled UI).
+    // The field's placeholder says "Ask about this routine"; a label over it said it again (no doubled UI).
     let mut col = div().debug_selector(|| "auto-ask-block".into()).flex().flex_col().gap(u(10.)).child(
         div()
             .debug_selector(|| "auto-ask".into())
-            // The send sits in the pill, as in the chat box (Max, Nov 24: one send, the New thread's).
+            // The send sits in the pill, as in the chat box: one send, the New thread's.
             .child(nova_kit::controls::pill_host(&field, None, false, cx).pr(u(ASK_SEND_INSET)).gap(u(sp_4)).child(send)),
     );
     if let Some((_, verdict, did)) = answer {

@@ -36,7 +36,7 @@ impl Pc {
         let net = net.clone();
         let factory: NetFactory =
             Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
-        let m = Machine::open(&dir, &MemVault::default(), "Max", factory, now_ms()).unwrap();
+        let m = Machine::open(&dir, &MemVault::default(), "Rae", factory, now_ms()).unwrap();
         Pc {
             peers: Arc::new(PeersApp::on(m)),
             dir,

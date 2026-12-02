@@ -39,8 +39,8 @@ pub fn page_inset() -> f32 {
 /// The book asks for 736 (BRAND 18); the table and master-detail pages (Devices, Workspaces, Providers) still need
 /// a wider cap to hold their columns; 960 since the owner asked for settings "a little bit bigger" (it was 880).
 pub const COLUMN_MAX: f32 = 960.0;
-/// BRAND 18: a page of plain rows (a name and a line on the left, one control on the right); 800 at most since the owner
-/// asked for settings "a little bit bigger" (walk Nov 29 16:22; it was 736).
+/// BRAND 18: a page of plain rows (a name and a line on the left, one control on the right); 800 at most so settings
+/// read a little bigger (it was 736).
 pub const ROWS_MAX: f32 = 800.0;
 /// Between sections on every settings page: space, not rule lines, separates them (grok-ref 7a, 7b).
 pub const SECTION_GAP: f32 = 32.0;
@@ -291,15 +291,15 @@ pub fn section(title: impl Into<SharedString>, glyph: Option<&'static str>, righ
     div().relative().flex().flex_col().child(surface).child(head)
 }
 
-/// Review 7 (owner, Nov 20 2026): a list that grows (a workspace's projects, its connected tools) is "more like a table
-/// view ... doesn't have to have these super soft borders", and its add "can just be ... text with a plus". The rows
+/// A list that grows (a workspace's projects, its connected tools) is more like a table
+/// view, without super soft borders, and its add can be just text with a plus. The rows
 /// sit flush on the page under the section's quiet head, a hairline above the first and under each, no card around
 /// them; the last thing in it is [`add_row`]. The rows and the add are the children that follow.
 pub fn table(title: impl Into<SharedString>, cx: &App) -> Div {
     open_section(title, None, cx)
 }
 
-/// The open-row section every settings page uses (Max, Nov 22: "open rows with hairlines, not cards"): a [`table`]
+/// The open-row section every settings page uses (open rows with hairlines, not cards): a [`table`]
 /// whose head can carry a right slot (an add, a filter) like a boxed [`section`] could. Its rows are [`open_line`]s
 /// or [`Row::flush`] rows; a block that is not a row (a list, a preview) sits on the page under the hairline.
 pub fn open_section(title: impl Into<SharedString>, right: Option<AnyElement>, cx: &App) -> Div {
@@ -322,7 +322,7 @@ fn grouped(title: SharedString, right: Option<AnyElement>, list: bool, cx: &App)
     let (body_sel, rule_sel) = (format!("table-{title}"), format!("table-{title}-top"));
     let head_h = head_h(right.is_some(), list);
     let head = head(title, right, list, cx);
-    // reason-ref/09-settings (Max, Nov 27 walk: "look at their settings, look how clean it is"): the rows sit in one
+    // reason-ref/09-settings (as clean as Reason's settings): the rows sit in one
     // quiet group card under the label, a device-pixel hairline round it and none between them.
     let surface = card(cx)
         .debug_selector(move || rule_sel)
@@ -385,12 +385,12 @@ fn head(title: SharedString, right: Option<AnyElement>, list: bool, cx: &App) ->
 pub const GROUP_PAD: f32 = nova_kit::units::sp_4;
 
 /// A settings row's own height: one line.
-/// Owner, walk Nov 29 17:13 ("more room per row"): 52, was 44.
+/// More room per row: 52, was 44.
 pub const ONE_LINE_H: f32 = 52.0;
 
 /// A two-line row in a group card (reason-ref/09-settings): the 40 two-line block (13 / 18 over 13 / 18, 4 apart) with
-/// Reason's 10 above and under it, on the 4 grid. The kit's 48 left 5 and the rows read tight (Nov 27 walk); 56 held
-/// the older 38 block (walk-r2 lane R).
+/// Reason's 10 above and under it, on the 4 grid. The kit's 48 left 5 and the rows read tight; 56 held
+/// the older 38 block.
 pub const GROUP_TWO_LINE_H: f32 = 68.0;
 
 /// A group card's ground (reason-ref/09-settings: the rows sit on a quiet card that reads against the page): the
@@ -512,11 +512,11 @@ pub struct Row {
     on_click: Option<OnClick>,
 }
 
-/// A setting row's label: 15 / 400, one step over its description (owner, walk Nov 29 16:22: "a little bit bigger", and
-/// 17:13: "I can't really tell if it got bigger"; it was
-/// Reason's Settings row title, 13 / 400 on 18, from demo.reasonmachines.com, Nov 27 2026; walk-r2
-/// lane R, was the 14 / 420 row role). It was 600 (BRAND 16's Settings row) until the owner's review 7 (Nov 20 2026):
-/// "font weight ... must not be loud"; Reason keeps it lighter still and lets colour carry the rank.
+/// A setting row's label: 15 / 400, one step over its description (a little bigger, then bigger again so the change
+/// shows; it was
+/// Reason's Settings row title, 13 / 400 on 18, from demo.reasonmachines.com, Nov 27 2026; that
+/// was the 14 / 420 row role). It was 600 (BRAND 16's Settings row) until a font weight
+/// must not be loud; Reason keeps it lighter still and lets colour carry the rank.
 pub const ROW_LABEL: Role = Role::SETTINGS_ROW;
 /// A Settings page's title.
 pub const PAGE_TITLE: Role = Role::SETTINGS_PAGE;
@@ -687,7 +687,7 @@ impl RenderOnce for Row {
         // A two-line row stands one grid step taller (the card rule, ticket 506); in a group card it keeps Reason's air.
         // A row that sets its own height keeps it (Tools' 52 rows hold the #771 fold).
         // At a larger text size the two lines outgrow those heights: the row keeps a grid step of air above and under
-        // them, so one row's ink never reaches the next (walk Nov 29: 15 over 14 at Large filled a 56 row).
+        // them, so one row's ink never reaches the next (15 over 14 at Large filled a 56 row).
         let held = line_px(self.title_role) + card::DETAIL_GAP + line_px(self.sub_role) + 2. * nova_kit::units::sp_2;
         let two = match (grouped, self.height <= ONE_LINE_H) {
             (true, true) => GROUP_TWO_LINE_H.max(held),
@@ -769,7 +769,7 @@ impl RenderOnce for Row {
                         None => rest,
                     })
                 }
-                // A caution lead with nothing after it ("Needs a work folder", walk r6).
+                // A caution lead with nothing after it ("Needs a work folder").
                 (None, Some(lead)) => Some(div().min_w_0().flex().child(lead)),
                 (None, None) => None,
             },
@@ -799,8 +799,8 @@ impl RenderOnce for Row {
             .flex()
             .items_center()
             // The wash rounds the corners the row shares with its section card.
-            // It stops above the row's own rule: the hairline keeps its pixel at rest and under the pointer (Nov 25
-            // walk: "the row's hover hides its border").
+            // It stops above the row's own rule: the hairline keeps its pixel at rest and under the pointer (the row's
+            // hover hid its border).
             .child({
                 let washbox = format!("{sel}-washbox");
                 div().debug_selector(move || washbox).absolute().top_0().left_0().right_0().bottom(u(if ruled { 1.0 } else { 0.0 })).child(nova_kit::controls::edge_wash(format!("{sel}-wash"), wash))
@@ -1233,16 +1233,16 @@ mod tests {
 
     use super::*;
 
-    /// Review 7 (owner, Nov 20 2026): "font weight ... must not be loud". A settings row's label is read to scan, so it
-    /// scans at the UI weight, 420 since Max's walk (Nov 22 2026: "everything reads bold"; it was 600, then 500), the
+    /// A font weight must not be loud. A settings row's label is read to scan, so it
+    /// scans at the UI weight, 420 since everything read bold (it was 600, then 500), the
     /// row role the sidebar uses.
     #[test]
     fn a_settings_row_label_scans_at_the_ui_weight() {
-        // Contract change (walk-r2 lane R, owner Nov 27 "look at how well Reason Machines does font hierarchies"):
+        // Contract change (Reason Machines' font hierarchy):
         // Reason's Settings row is 13 / 400 over a 13 / 400 description (was the 14 / 420 row role over 12).
-        // Contract change (owner, walk Nov 29 16:22: "Settings is okay, but I'd like it a little bit bigger"): the label
+        // Contract change (Settings a little bit bigger): the label
         // steps up to the 14 / 400 body size; its description keeps Reason's 13 / 400, one step under it.
-        // Owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger": the label rose to 15, its
+        // Bigger again so the change shows: the label rose to 15, its
         // description to the 14 body size, still one step under it.
         const REASON_ROW: (f32, gpui::FontWeight) = (14.0, gpui::FontWeight::NORMAL);
         assert_eq!((ROW_LABEL.size, ROW_LABEL.weight), (15.0, gpui::FontWeight::NORMAL), "a row label is at the body weight, not a name");
@@ -1250,7 +1250,7 @@ mod tests {
         assert_eq!(row("r", "Theme").title_role, ROW_LABEL, "a plain row takes it");
     }
 
-    /// Review 7 (owner, Nov 20 2026): one logo fill. A vendor whose mark is a `brand-` file (Discord, Sentry, Stripe,
+    /// One logo fill. A vendor whose mark is a `brand-` file (Discord, Sentry, Stripe,
     /// Supabase) takes the same gradient as the vendors with a `logo-` file; Discord drew in ink beside filled rows.
     #[test]
     fn a_vendor_mark_without_a_logo_file_takes_the_logo_fill() {
@@ -1293,14 +1293,14 @@ mod tests {
         let (_v, cx) = cx.add_window_view(|_, _| Probe);
         cx.run_until_parked();
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"));
-        // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"; "more room per row"):
+        // Contract change (bigger so the change shows; more room per row):
         // the one-line row is ONE_LINE_H (52, was 44).
         assert_eq!(b(cx, "probe-two").size.height, px(ONE_LINE_H + 4.), "two-line rows stand one grid step taller");
         assert_eq!(b(cx, "probe-one").size.height, px(ONE_LINE_H), "the one-line row keeps its height");
         assert_eq!(b(cx, "probe-two-detail").top() - b(cx, "probe-two-title").bottom(), px(card::DETAIL_GAP), "the detail on the fixed gap");
     }
 
-    /// Owner, walk Nov 29 ("Settings is okay, but I'd like it a little bit bigger"): rows rose to 52 and their words to
+    /// Settings a little bigger: rows rose to 52 and their words to
     /// 15 over 14. A two-line row keeps a grid step of air above and under its two lines at every text size, so at Large
     /// one row's ink never reaches the next (text_size_safe found 610's model rows touching at 720).
     #[gpui::test]
@@ -1342,7 +1342,7 @@ mod tests {
         cx.run_until_parked();
         let b = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"));
         let (r, title, detail, clip, switch) = (b(cx, "probe-col"), b(cx, "probe-col-title"), b(cx, "probe-col-detail"), b(cx, "probe-col-detail-clip"), b(cx, "probe-col-switch"));
-        // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"; "more room per row"):
+        // Contract change (bigger so the change shows; more room per row):
         // the one-line row is ONE_LINE_H (52, was 44).
         assert_eq!(r.size.height, px(ONE_LINE_H), "one line high");
         assert!((detail.left() - (r.left() + px(DETAIL_X))).abs() < px(0.5), "the detail at the column: {detail:?} {r:?}");
@@ -1361,7 +1361,7 @@ mod tests {
         }
     }
 
-    /// Nov 27 walk (reason-ref/09-settings, "match it thing for thing"): a two-line row in a group card had 5 above and
+    /// reason-ref/09-settings, matched thing for thing: a two-line row in a group card had 5 above and
     /// under its two lines, tight against its neighbours. It keeps Reason's 8 at least, on the 4 grid; a one-line row
     /// keeps its 44, and a two-line row outside a group card keeps the kit's 48.
     #[gpui::test]
@@ -1377,7 +1377,7 @@ mod tests {
         // Reason's rows keep nearly the same air round two lines as round one; ours had 5 against the one-line 13.
         assert!(above >= one_air - 4. && under >= one_air - 4., "two lines keep near the one-line row's {one_air}: {above} above, {under} under");
         assert_eq!(f32::from(two.size.height) % 4., 0., "on the 4 grid");
-        // Contract change (owner, walk Nov 29 17:13: "Settings, I can't really tell if it got bigger"; "more room per row"):
+        // Contract change (bigger so the change shows; more room per row):
         // the one-line row is ONE_LINE_H (52, was 44).
         assert_eq!(b(cx, "group-one").size.height, px(ONE_LINE_H), "the one-line row keeps its height");
     }
@@ -1392,7 +1392,7 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
-    /// Nov 27 walk (reason-ref/09-settings: the rows sit on a quiet card that reads against the page): the group card
+    /// reason-ref/09-settings (the rows sit on a quiet card that reads against the page): the group card
     /// takes a kit surface that stands off the page in both modes, a row's hover still reads on it, and the text on it
     /// keeps its contrast.
     #[test]

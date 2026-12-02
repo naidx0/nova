@@ -153,7 +153,7 @@ mod win {
     #[test]
     fn exe_and_cmd_are_found_and_the_extensionless_npm_script_is_not() {
         let d = tmp("ext");
-        let (a, b) = (d.join("Max Smith").join("bin"), d.join("npm"));
+        let (a, b) = (d.join("Ana Ruiz").join("bin"), d.join("npm"));
         touch(&a.join("claude.exe"));
         touch(&b.join("codex.cmd"));
         // npm's sh script and its PowerShell twin must not count on their own.
@@ -235,7 +235,7 @@ fn machine_wide_installs_of_gh_are_found_without_a_profile() {
     );
 }
 
-/// Review 6 ("add all the providers T3 Code has"): Kiro's `kiro-cli` and fx's `fx` on PATH are found as the agents
+/// Every provider T3 Code has: Kiro's `kiro-cli` and fx's `fx` on PATH are found as the agents
 /// `kiro` and `fx`, named as T3 Code names them, next to the ones Sequence knew.
 #[cfg(unix)]
 #[test]

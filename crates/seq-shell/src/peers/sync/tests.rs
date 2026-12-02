@@ -32,7 +32,7 @@ impl Pc {
         let dir = std::env::temp_dir().join(format!("seq-sync-glue-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let m = Machine::open(&dir, &MemVault::default(), "Max", factory, now_ms()).unwrap();
+        let m = Machine::open(&dir, &MemVault::default(), "Rae", factory, now_ms()).unwrap();
         let key = m.key();
         Pc {
             peers: Arc::new(PeersApp::on(m)),

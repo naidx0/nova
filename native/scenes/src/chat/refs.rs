@@ -139,7 +139,7 @@ pub fn tool_token(name: &str) -> String {
 pub fn skill_token(name: &str) -> String {
     format!("[[/{name}]]")
 }
-/// R10l (review 10, Nov 20 2026: "commands, tools, skills ... inline in the chat box and the chat"): a workspace command
+/// Commands, tools and skills read inline in the chat box and the chat: a workspace command
 /// picked from the "+" list goes in as its chip too; the send keeps it as `[[code:/name]]`, which an agent reads as
 /// `/name` (core `plain_refs`), the slash command it runs.
 pub fn command_token(name: &str) -> String {
@@ -385,7 +385,7 @@ pub fn setting_mentions() -> Vec<nova_kit::controls::composer::Mention> {
     controls.chain(pages).collect()
 }
 
-/// The `@` list's Session rows (walk r5, owner Nov 29, 11.png: "calling actual sessions"): each top-level thread by
+/// The `@` list's Session rows (to call actual sessions): each top-level thread by
 /// its title, its state or its project's folder as the quiet words beside it; a pick writes its chip
 /// (`[[lane:tID|Title]]`), which opens the thread. A channel is not a session.
 pub fn session_mentions(threads: &[nova_data::sequence_core::store::Thread]) -> Vec<nova_kit::controls::composer::Mention> {
@@ -492,7 +492,7 @@ pub fn ref_route(kind: RefKind, name: &str) -> Option<nova_shell::Route> {
 /// the paths.
 pub fn attached(text: &str) -> (String, Vec<PathBuf>) {
     let mut paths = Vec::new();
-    // Review 15 #6: the retired harness wrote "Attached files, read them with your tools:" and then `@<path>` (on the
+    // The retired harness wrote "Attached files, read them with your tools:" and then `@<path>` (on the
     // line or one a line). That instruction is for the agent only; the message shows each file as its chip.
     let mut listed: Vec<PathBuf> = Vec::new();
     let mut in_list = false;
@@ -622,7 +622,7 @@ pub fn flow(ix: usize, spans: &[Span], view: &Entity<ThreadView>, window: &mut W
     let t = cx.theme().clone();
     let all: String = spans.iter().map(|s| match s { Span::Text(x) => x.to_string(), Span::Mention { name, .. } => format!("@{name}") }).collect();
     let (_, files) = attached(&all);
-    // Review 13 item 9: two or more files dropped at once draw as one attachment group under the words, never a
+    // Two or more files dropped at once draw as one attachment group under the words, never a
     // chip each in the line.
     let dropped = dropped_files(spans);
     let grouped = dropped.len() >= GROUP_AT;
@@ -689,7 +689,7 @@ pub fn flow(ix: usize, spans: &[Span], view: &Entity<ThreadView>, window: &mut W
         .into_any_element()
 }
 
-/// Scenes 102f3 and 102f6 (review 13 item 9): Priya drops `n` files into the channel at once, with a line of words.
+/// Scenes 102f3 and 102f6: Priya drops `n` files into the channel at once, with a line of words.
 pub fn items_dropped(n: usize) -> Vec<super::data::Item> {
     use super::data::{t, Item, Who};
     const NAMES: [&str; 6] = ["launch-plan.pdf", "signup-copy.md", "checklist.xlsx", "hero-final.png", "faq.md", "press-kit.zip"];
@@ -701,7 +701,7 @@ pub fn items_dropped(n: usize) -> Vec<super::data::Item> {
     ]
 }
 
-/// Scene `102gr`: a person calls a Pilot in by name, and its first reply is a shaped answer (review 15 #1 and #3): the
+/// Scene `102gr`: a person calls a Pilot in by name, and its first reply is a shaped answer: the
 /// mention reads inline, and the reply is one name line and plain text.
 pub fn items_guest_reply() -> Vec<super::data::Item> {
     use super::data::{t, Item, Span, Who};
@@ -715,11 +715,11 @@ pub fn items_guest_reply() -> Vec<super::data::Item> {
     vec![Item::message(Who::me(), "10:43", ask), reply]
 }
 
-/// From this many files in one message, they draw as one group (review 13 item 9).
+/// From this many files in one message, they draw as one group.
 pub const GROUP_AT: usize = 2;
 /// Files the closed group shows before its "+N more" tile; the tile takes the last slot of two rows.
 pub const GROUP_SHOWN: usize = 4;
-/// A file in a chat is the kit's attachment card (Max, Nov 30 1842-04, replacing the 32 high grey chip): its height
+/// A file in a chat is the kit's attachment card (replacing the 32 high grey chip): its height
 /// and corner, two to a row in a group.
 pub const FILE_TILE_H: f32 = nova_kit::controls::attachment::ATTACH_H;
 pub(crate) const FILE_TILE_R: f32 = nova_kit::units::radius::BUBBLE;
@@ -765,7 +765,7 @@ pub fn group_slots(count: usize, open: bool) -> (usize, usize) {
     }
 }
 
-/// Several files dropped at once (review 13 item 9): the count, then the files as grey tiles two to a row. Past four
+/// Several files dropped at once: the count, then the files as grey tiles two to a row. Past four
 /// the last tile reads "+N more" and opens the group to the whole list; the count then offers "Show less".
 fn file_group(ix: usize, names: &[String], files: &[PathBuf], view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
@@ -850,7 +850,7 @@ fn closes(word: &str) -> bool {
     word.starts_with([',', '.', ';', ':', '!', '?', ')'])
 }
 
-/// A mention in a sent message (review 15, Nov 24 2026; BRAND.md 16 amended): the name inline at the text's own height,
+/// A mention in a sent message (BRAND.md 16 amended): the name inline at the text's own height,
 /// in [`mention_ink`] at 600, with no pill and no face. The composer keeps its chip; a sent line reads as words.
 pub fn mention_chip(ix: usize, name: &SharedString, t: &nova_kit::Theme) -> gpui::Div {
     let k = name.to_string();
@@ -918,7 +918,7 @@ pub const CHIP_TILE: f32 = 14.0;
 /// (the kit text area's atoms: 8 in, 5 between, a 12 glyph, a full pill, a hairline).
 pub const CHIP_TEXT: f32 = 14.0;
 pub const CHIP_ICON: f32 = 12.0;
-/// 8, so the glyph clears the round cap of the pill (owner, Nov 19 review 5: the skills and tools in the chat are rounded).
+/// 8, so the glyph clears the round cap of the pill (the skills and tools in the chat are rounded).
 pub const CHIP_PAD: f32 = 8.0;
 pub const CHIP_GAP: f32 = 5.0;
 
@@ -999,7 +999,7 @@ fn chip(ix: usize, n: usize, icon_name: &str, name: &str, files: &[PathBuf], vie
 mod tests {
     use super::*;
 
-    /// Review 15: a sent mention is plain words, so the space before it is the run's own: an inline run keeps the space
+    /// A sent mention is plain words, so the space before it is the run's own: an inline run keeps the space
     /// it ends on (attachment lines still go); a run of only spaces or attachments stays empty.
     #[test]
     fn a_run_keeps_the_space_before_a_mention() {
@@ -1026,7 +1026,7 @@ mod tests {
         (0..12).filter(|n| vcx.debug_bounds(Box::leak(format!("file-tile-{ix}-{n}").into_boxed_str())).is_some()).count()
     }
 
-    /// Review 13 item 9: several documents dropped at once are one attachment group with a count, never a
+    /// Several documents dropped at once are one attachment group with a count, never a
     /// card or chip each. Three draw whole; six draw three and "+3 more", which opens to all six and "Show less" closes.
     /// Tiles are the kit's attachment card (since Nov 30, half the group's width as before), two to a row; no file of the
     /// group is also a chip in the line.
@@ -1040,7 +1040,7 @@ mod tests {
             assert!((0..8).all(|k| vcx.debug_bounds(Box::leak(format!("ref-{ix}-{k}-file").into_boxed_str())).is_none()), "{n} files: no file is also an inline chip");
             assert!(vcx.debug_bounds(Box::leak(format!("file-group-count-{ix}").into_boxed_str())).is_some(), "{n} files: the group says how many");
             let (a, b) = (vcx.debug_bounds(Box::leak(format!("file-tile-{ix}-0").into_boxed_str())).unwrap(), vcx.debug_bounds(Box::leak(format!("file-tile-{ix}-1").into_boxed_str())).unwrap());
-            // Contract change (Max, Nov 30 18:42, 1842-04: "I hate how this attached looks"): each file is the kit's
+            // Contract change (the old attachment look read poorly): each file is the kit's
             // attachment card, its height, each still half the group's row.
             assert!((f32::from(a.size.height) - FILE_TILE_H).abs() < 0.5 && a.origin.y == b.origin.y && a.right() <= b.left(), "{n} files: attachment cards, two to a row: {a:?} {b:?}");
             let group = vcx.debug_bounds(Box::leak(format!("file-group-{ix}").into_boxed_str())).unwrap();
@@ -1149,7 +1149,7 @@ mod tests {
         assert!(!has_refs(&[Span::Text("see [plan]".into())]));
     }
 
-    /// Review 15 #6 (Max, Nov 24): a message sent with the old wording ("Attached files, read them with your tools:"
+    /// A message sent with the old wording ("Attached files, read them with your tools:"
     /// then `@C:\...` paths) shows each file as its chip; the instruction and the raw paths never reach the drawn text.
     #[test]
     fn the_old_attached_files_instruction_draws_as_chips_not_raw_text() {

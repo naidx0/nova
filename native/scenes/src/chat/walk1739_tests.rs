@@ -1,4 +1,4 @@
-//! Max's walk, Nov 27 17:39 and 17:54, lane T (the transcript): each test fails on main 2285f44ee.
+//! The transcript: each test fails on main 2285f44ee.
 #![cfg(test)]
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use nova_kit::icons::Mark;
@@ -292,7 +292,7 @@ fn t6_inline_code_shows_on_a_bubble() {
     }
 }
 
-/// Walk r6, 05 (coordinator on burst-light-1): the reply streamed while a "Thinking" row trailed under it. Once the
+/// The reply streamed while a "Thinking" row trailed under it. Once the
 /// Pilot's words arrive the live row folds away: the reply is the turn's live line, and the box's stop says it runs.
 #[gpui::test]
 fn the_thinking_row_folds_away_once_the_reply_streams(cx: &mut TestAppContext) {

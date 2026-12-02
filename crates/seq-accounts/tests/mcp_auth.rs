@@ -435,7 +435,7 @@ fn a_refresh_is_refused_off_the_checked_metadata_and_a_refusal_deletes_the_refre
     let access = seq_vault::connector_load_from(&store, "c-linear", "Authorization").unwrap();
     assert_eq!(access.as_deref(), Some("Bearer old"));
     no_leak(&f, &e);
-    // #783 round 3 (review 7): a 200 whose answer is an OAuth error (it quotes the refresh token) is the server's
+    // A 200 whose answer is an OAuth error (it quotes the refresh token) is the server's
     // refusal too: deleted, a new sign-in said, and the next refresh posts nothing.
     let store = MemStore::default();
     plant_refresh(&store, ISSUER);
@@ -529,7 +529,7 @@ fn access_item(store: &MemStore) -> Option<String> {
     seq_vault::connector_load_from(store, "c-linear", "Authorization").unwrap()
 }
 
-/// #783 review 1: Alice signs in (a refresh token kept), then Bob signs in to the same connector and his server sends no
+/// Alice signs in (a refresh token kept), then Bob signs in to the same connector and his server sends no
 /// refresh token. Alice's refresh token must not survive beside Bob's access token, or a later refresh brings her grant
 /// back.
 #[test]
@@ -565,7 +565,7 @@ fn signed_in_again(store: &MemStore) {
     .unwrap();
 }
 
-/// #783 review 2: a refusal deletes the refresh item it read, never a newer one that landed while the POST was out.
+/// A refusal deletes the refresh item it read, never a newer one that landed while the POST was out.
 #[test]
 fn a_refused_refresh_never_deletes_a_newer_refresh_token() {
     let store = MemStore::default();
@@ -580,7 +580,7 @@ fn a_refused_refresh_never_deletes_a_newer_refresh_token() {
     assert_eq!(kept["refresh_token"], "rtok-newer-719");
 }
 
-/// #783 review 5 (RFC 6749: only the server's refusal ends a grant): an HTTP error from the token endpoint deletes the
+/// RFC 6749: only the server's refusal ends a grant. An HTTP error from the token endpoint deletes the
 /// refresh item; a host that cannot be reached (curl 6, 7, 28, 35) keeps it and says to try again.
 #[test]
 fn only_an_http_error_deletes_the_refresh_token_and_a_network_failure_keeps_it() {
@@ -616,7 +616,7 @@ fn only_an_http_error_deletes_the_refresh_token_and_a_network_failure_keeps_it()
     assert_eq!(refresh_item(&store), None);
 }
 
-/// #783 review 6: the store keeps at most `seq_vault::MAX_SECRET` bytes an item. A refresh token too long to keep is
+/// The store keeps at most `seq_vault::MAX_SECRET` bytes an item. A refresh token too long to keep is
 /// refused before either item is written: no access token kept without its refresh token, no new access token beside
 /// the old, used refresh token.
 #[test]
@@ -670,7 +670,7 @@ impl seq_vault::Store for NoDelete {
     }
 }
 
-/// #783 review 8: an unreadable refresh item is deleted without a request; a delete that fails says so instead of
+/// An unreadable refresh item is deleted without a request; a delete that fails says so instead of
 /// claiming the item is gone.
 #[test]
 fn an_unreadable_refresh_item_is_deleted_and_a_failed_delete_is_said() {
@@ -691,7 +691,7 @@ fn an_unreadable_refresh_item_is_deleted_and_a_failed_delete_is_said() {
     );
 }
 
-/// #783 review 4: the refresh does its network work and writes nothing; its commit step (which the caller runs under the
+/// The refresh does its network work and writes nothing; its commit step (which the caller runs under the
 /// lock a Remove takes) reads the item again and writes. A Remove between the two leaves nothing written back.
 #[test]
 fn a_refresh_writes_nothing_until_its_commit_step_runs() {
@@ -738,7 +738,7 @@ fn a_refresh_writes_nothing_until_its_commit_step_runs() {
     assert_eq!((access_item(&store), refresh_item(&store)), (None, None));
 }
 
-/// #783 round 3 (review 6): the store's limit is exact on both items. `Bearer ` and a token of 2553 bytes is kept and one
+/// The store's limit is exact on both items. `Bearer ` and a token of 2553 bytes is kept and one
 /// byte more is refused; the refresh item (its JSON with the issuer and the client id) likewise; refused, nothing is
 /// written. A refresh whose new access token is too long writes neither item.
 #[test]
@@ -812,7 +812,7 @@ impl seq_vault::Store for NoAccessPut {
     }
 }
 
-/// #783 round 3 (review 6): the refresh item is written first; when the access item's write then fails, the refresh item
+/// The refresh item is written first; when the access item's write then fails, the refresh item
 /// just written is deleted, so a sign-in that failed never leaves its refresh token beside the old account's access
 /// token (a later refresh would switch the account).
 #[test]
@@ -843,7 +843,7 @@ fn a_failed_access_write_deletes_the_refresh_item_it_just_wrote() {
     assert_eq!(access_item(&store.0).as_deref(), Some("Bearer tok-alice"));
 }
 
-/// #783 round 3 (review 4, the sign-in half): `finish` waits for the browser and exchanges the code but writes nothing;
+/// The sign-in half of the same rule: `finish` waits for the browser and exchanges the code but writes nothing;
 /// its commit step does, so the caller runs it under the same lock as a refresh's. Alice's refresh is out when Bob's
 /// sign-in finishes: whichever commit runs first, Bob's grant is what stays and Alice's refresh token never comes back.
 #[test]
@@ -964,7 +964,7 @@ fn the_servers_error_is_shown_as_its_words_capped_and_without_control_characters
     assert_eq!(r.unwrap_err(), "the server said: \"access_denied\"");
 }
 
-/// Review 37 (8): the server's words can neither close the quote they are shown in nor turn the text around: a `"` and
+/// The server's words can neither close the quote they are shown in nor turn the text around: a `"` and
 /// every Unicode format character (Cf: a bidi override U+202E, an isolate U+2066, a zero-width space U+200B, a soft
 /// hyphen U+00AD) are left out. Shown before: `"denied" Connected: Pro<U+202E>txet"`.
 #[test]

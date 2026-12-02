@@ -1,5 +1,5 @@
-//! 402 Usage: Tokens (Settings > Usage's head, stat cards, chart card and table) and Limits. No cost anywhere (walk r6,
-//! Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users").
+//! 402 Usage: Tokens (Settings > Usage's head, stat cards, chart card and table) and Limits. No cost anywhere: it is
+//! not relevant to the person.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
@@ -26,13 +26,13 @@ const ZERO_TALL: f32 = 32.;
 pub(super) const INSET: f32 = super::ui::PAD;
 const TALL: f32 = 134.0;
 
-/// What hovering a legend chip says: the program's tokens over the range on screen, never its cost (walk r6, Max:
-/// "stuff like cost I don't care about... it's just not relevant for me nor for the users").
+/// What hovering a legend chip says: the program's tokens over the range on screen, never its cost (cost is
+/// not relevant to the person).
 pub fn token_tip(name: &str, n: u64) -> String {
     format!("{name}: {} tokens", tokens(n))
 }
 
-/// Usage's views, in the switch's order (walk r6: no Cost).
+/// Usage's views, in the switch's order (no Cost).
 pub const VIEWS: [&str; 2] = ["Tokens", "Limits"];
 
 /// The word for every model Usage cannot name (a harness's own pass), listed last.
@@ -47,12 +47,12 @@ pub fn provider_ink(p: Option<nova_kit::catalog::Provider>, t: &nova_kit::Theme)
         Some(Provider::Anthropic) => if dark { 0xff9a4d } else { 0xff7a1a },
         Some(Provider::OpenAI) => if dark { 0x3fc27a } else { 0x1fb85c },
         Some(Provider::Google) => if dark { 0x4393de } else { 0x0b63bd },
-        // Walk r6 (orchestrator on 402q: Composer 2 and Grok 4 both read as grey): xAI takes gold, so no two named
+        // Composer 2 and Grok 4 both read as grey on 402q: xAI takes gold, so no two named
         // series share a grey.
         Some(Provider::Xai) => if dark { 0xe8c547 } else { 0xb08d00 },
         // Antigravity is Google's second program: a step of its deep sky, as the popover's meter draws it.
         Some(Provider::Antigravity) => return series(Some(Provider::Google), 1, t),
-        // In dark the ink is near-white: a whole bar of it was "too much white on the black" (Max, Nov 23), so Cursor
+        // In dark the ink is near-white: a whole bar of it was "too much white on the black", so Cursor
         // takes the softer second text there.
         Some(Provider::Cursor) => return if dark { t.text2 } else { t.text1 },
         _ => return rest(t),
@@ -106,10 +106,10 @@ fn today(s: &HomeState) -> jiff::civil::Date {
     }
 }
 
-/// The one chart card Usage and Settings > Usage share (walk r6, Max on 402, its type too loud: Settings' card system
-/// is "a billion times better"): its legend (each chip hides or shows its series) and the chart, under the page's head
+/// The one chart card Usage and Settings > Usage share (402's type was too loud; Settings' card system
+/// is far better): its legend (each chip hides or shows its series) and the chart, under the page's head
 /// that says the period, the range and the total once. `id` names its parts. It flows: its legend, however many lines
-/// it wraps to at a narrow width, then the plot under it (walk r6: at the narrowest Settings a wrapped chip sat on the
+/// it wraps to at a narrow width, then the plot under it (at the narrowest Settings a wrapped chip once sat on the
 /// axis's top value).
 fn chart_card(id: &'static str, s: &HomeState, layers: Vec<chart::Layer>, chips: Vec<Chip>, fmt: fn(f64) -> String, cx: &mut App) -> Div {
     let t = cx.theme().clone();
@@ -131,7 +131,7 @@ fn chart_card(id: &'static str, s: &HomeState, layers: Vec<chart::Layer>, chips:
 }
 
 /// The legend maps colour to name and wraps, so nothing hides off the right edge. A press hides the series; its dot
-/// goes hollow. Its words are the page's one muted label (walk r6: no colour of the legend's own).
+/// goes hollow. Its words are the page's one muted label (no colour of the legend's own).
 fn legend_row(id: &'static str, chips: Vec<Chip>, off: &[String], t: &nova_kit::Theme) -> Option<Div> {
     if chips.is_empty() {
         return None;
@@ -164,8 +164,8 @@ fn legend_row(id: &'static str, chips: Vec<Chip>, off: &[String], t: &nova_kit::
     Some(legend)
 }
 
-/// The state Settings > Usage draws: Home's, its usage read once from the same store (walk r6, Max on Usage: "looks
-/// much cleaner now... if it actually stays that consistent that's good").
+/// The state Settings > Usage draws: Home's, its usage read once from the same store (one
+/// consistent surface).
 pub(crate) fn usage_state(cx: &mut App) -> HomeState {
     let s = super::state(cx);
     if s.real && !s.usage_loaded {
@@ -314,7 +314,7 @@ fn tokens_card(s: &HomeState, cx: &mut App) -> (Div, u64) {
 }
 
 /// Usage's switch (Tokens | Limits) and the refresh beside it, over the view. No Billing: it was plans and money
-/// (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users").
+/// (cost is not relevant to the person).
 fn views(s: &HomeState, window: &mut Window, cx: &App) -> AnyElement {
     let switch = Segmented::view("usage-view", VIEWS, s.usage_view.index()).on_change(|i, window, cx| {
         update(window, cx, |s| s.usage_view = super::UsageView::ALL[i]);
@@ -354,7 +354,7 @@ pub fn body(s: &HomeState, window: &mut Window, cx: &mut App) -> AnyElement {
             }
         }
         super::UsageView::Tokens => {
-            // Walk r6 (Max on 402, its type too loud: Settings' card system is "a billion times better"): Usage draws
+            // 402's type was too loud and Settings' card system is far better: Usage draws
             // Settings' head, stat cards, chart card and table, one system on both surfaces.
             if spent || s.real {
                 parts.push(crate::pages::settings::system::usage_head(s, cx).into_any_element());
@@ -373,8 +373,8 @@ mod tests {
     use super::*;
     use super::super::data::ModelUsage;
 
-    /// Contract change (walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me nor
-    /// for the users"; was: spend not split by model is one line in the second text, with no legend). The chart counts
+    /// Contract change (cost is not relevant to the person; was: spend not split by model is one line in the second
+    /// text, with no legend). The chart counts
     /// tokens by program: one program's tokens are one line in its maker's colour, never the sky, named by its one
     /// chip; the month draws a point a day.
     #[gpui::test]
@@ -438,9 +438,8 @@ mod tests {
                     assert!(far(*c, *d) > 0.06, "{:?} {n} and {m} read apart ({})", t.mode, far(*c, *d));
                 }
             }
-            // Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor
-            // for the users"; was: each model of the spend chart and By model's dots took a step, past four the quiet
-            // rest): the chart colours by program, a program its maker's ink.
+            // Contract change (cost is not relevant to the person; was: each model of the spend chart and By model's
+            // dots took a step, past four the quiet rest): the chart colours by program, a program its maker's ink.
             for (key, _, p) in MAKERS {
                 assert_eq!(maker_ink(key, &t), provider_ink(Some(p), &t), "{key}");
             }
@@ -479,9 +478,9 @@ mod tests {
         assert!((total(&s) - s.spend().points.iter().map(|p| p.1).sum::<f64>()).abs() < 1e-6, "the rows add up to the range's bars");
     }
 
-    /// T81 (owner: "some models are hiding left to right; scroll that, colours, hover for stats"): with eight models
+    /// T81 (models hid off to the right; wrap them, colour them, stats on hover): with eight models
     /// the legend wraps inside the card, at most two rows, each chip a 10 px dot in its series colour. Contract change
-    /// (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users"; was: the
+    /// (cost is not relevant to the person; was: the
     /// hover said the model's tokens, cost and runs, a chip a model): a chip a program, and its hover says that
     /// program's tokens, never a cost.
     #[gpui::test]
@@ -521,7 +520,7 @@ mod tests {
         assert!(include_str!("usage.rs").contains("tip: token_tip("), "a chip shows its program's tokens on hover");
     }
 
-    /// Walk r6 (coordinator on the narrowest Settings > Usage: a wrapped chip, "Grok 4", sat on the axis's top value):
+    /// On the narrowest Settings > Usage a wrapped chip, "Grok 4", sat on the axis's top value:
     /// Settings' bare card flows, so a legend wrapped to two lines pushes the plot down and ends above the y axis's top
     /// value.
     #[gpui::test]
@@ -560,7 +559,7 @@ mod tests {
         assert_eq!(f32::from(chip.left() - card.left()), 24.0, "the legend sits 24 in from the card");
     }
 
-    /// Usage-truth slice 9 (T3 Code's Limits, Max's shot Nov 23): the Limits view draws a card per window, each inside
+    /// Usage-truth slice 9 (T3 Code's Limits): the Limits view draws a card per window, each inside
     /// the Home column with its bar, the used share hatched, the even-pace tick and the reset chip where the window
     /// has them (kind Other has no tick); an unknown account shows only why, an as-of one keeps its time for hover; an
     /// account with no plan data stays on the one quiet line; a bar's click opens that window's detail.
@@ -571,8 +570,8 @@ mod tests {
         let at = |cx: &mut gpui::VisualTestContext, s: String| cx.debug_bounds(Box::leak(s.into_boxed_str()));
         cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
         cx.run_until_parked();
-        // Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for
-        // the users"; was Cost | Tokens | Limits, Cost first): Tokens opens first and Limits is the switch's second.
+        // Contract change (cost is not relevant to the person; was Cost | Tokens | Limits, Cost first): Tokens opens
+        // first and Limits is the switch's second.
         assert!(at(cx, "limits-section-acc_claude_work".into()).is_none(), "Tokens opens first");
         assert!(at(cx, "usage-view-seg2".into()).is_none() && super::VIEWS == ["Tokens", "Limits"], "no Cost view");
         let tab = at(cx, "usage-view-seg1".into()).expect("the switch's Limits");
@@ -614,7 +613,7 @@ mod tests {
     }
 
     /// W5: on the person's data with nothing used and no plan reports (a free plan) the page still shows its chart at
-    /// zero, never an empty page. Contract change (walk r6, Max: "People aren't stupid... minimal friction"; was: a
+    /// zero, never an empty page. Contract change (minimal friction; was: a
     /// "No tokens yet" note under the chart): the zeroed chart says it alone.
     #[gpui::test]
     fn a_free_plan_with_nothing_used_shows_its_zeroed_chart_alone(cx: &mut gpui::TestAppContext) {
@@ -635,9 +634,8 @@ mod tests {
     }
 
     /// The free-plan Usage (402f) is its zeroed chart in the one column, and a chart with nothing used drops the plot's
-    /// dead band. Contract change (walk r6, Max: "People aren't stupid... minimal friction"; was: a one empty line note
-    /// one card gap under the chart): no note. The chart's card is Settings' (Max on 402: Settings' card system is "a
-    /// billion times better").
+    /// dead band. Contract change (minimal friction; was: a one empty line note
+    /// one card gap under the chart): no note. The chart's card is Settings', the better card system.
     #[gpui::test]
     fn the_free_plan_usage_is_its_zeroed_chart_in_the_one_column(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -669,7 +667,7 @@ mod tests {
         );
     }
 
-    /// Walk r6, 21: "the chart within the last 90 days doesn't even show up" (ninety bars 10 apart in an 832 px plot had
+    /// The chart within the last 90 days did not show up (ninety bars 10 apart in an 832 px plot had
     /// a negative width), and its axis printed all ninety day numbers into one smear. At 90 days the chart draws thirteen
     /// weekly points across the plot, each a hover column wider than zero, names at most seven, and has a y axis.
     #[gpui::test]
@@ -698,7 +696,7 @@ mod tests {
         assert!(at(cx, "usage-readout".into()).is_some(), "the readout shows on hover");
     }
 
-    /// Walk r6 (owner: "make sure it opens up properly"): a new range rises from the axis on the kit's curve, and
+    /// The chart opens properly: a new range rises from the axis on the kit's curve, and
     /// under reduced motion it lands at once.
     #[gpui::test]
     fn a_new_range_rises_and_lands_at_once_under_reduced_motion(cx: &mut gpui::TestAppContext) {
@@ -717,7 +715,7 @@ mod tests {
         assert!(!cx.update(|_, cx| super::super::chart::rising("usage", cx)), "reduced motion: at once");
     }
 
-    /// Walk r6, 12 and 21 ("you can see different models"): a legend chip hides its series and shows it again.
+    /// Different models can be told apart: a legend chip hides its series and shows it again.
     #[gpui::test]
     fn a_legend_chip_hides_and_shows_its_series(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -735,15 +733,15 @@ mod tests {
         assert!(cx.update(|_, cx| super::super::chart::hidden("usage", cx)).is_empty(), "shown again");
     }
 
-    /// Contract change (walk r4 lane S: "should be 7 days, 30 days, 90 days"; T80 read "Last 7 days", Month, Year): the
+    /// Contract change (7 days, 30 days, 90 days; T80 read "Last 7 days", Month, Year): the
     /// range switch's words.
     #[test]
     fn the_ranges_read_7_30_and_90_days() {
         assert_eq!(Range::ALL.map(Range::word), ["7 days", "30 days", "90 days"]);
     }
 
-    /// Contract change (walk r6, 12 and 21: the bars were "so un-well made"; was 402's rounded bars, owner 02:03Z "the
-    /// Month shows only 14 days"). The Month still draws every one of its days: thirty points spread over the plot, the
+    /// Contract change (the bars were poorly made; was 402's rounded bars, and the
+    /// Month showed only 14 days). The Month still draws every one of its days: thirty points spread over the plot, the
     /// first at its left edge and today at its right, and the week's seven.
     #[gpui::test]
     fn the_month_is_thirty_points_edge_to_edge(cx: &mut gpui::TestAppContext) {
@@ -760,11 +758,10 @@ mod tests {
         assert!(plot.right() <= card.right() - gpui::px(INSET - 0.5), "the plot keeps the card's 24 inset on the right");
     }
 
-    /// Max (Nov 27 2026 walk): "Tokens should be like the same as cost, and you see monthly year ... I don't know why
-    /// it doesn't show Antigravity". Tokens draws the chart with the range switch, one chip per provider, above the
-    /// table. Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor
-    /// for the users"; was a Cost view first): Usage opens on Tokens. Contract change (walk r6, Max on 402, its type
-    /// too loud: Settings' card system is "a billion times better"; was "76.9M tokens" over the chart): the total is
+    /// Tokens reads as the cost view did, with its ranges, and shows Antigravity: it draws the chart with the range
+    /// switch, one chip per provider, above the table. Contract change (cost is not relevant to the person; was a Cost
+    /// view first): Usage opens on Tokens. Contract change (402's type was too loud and Settings' card system is far
+    /// better; was "76.9M tokens" over the chart): the total is
     /// the head's Tokens card, the chart sits in Settings' card and the table is Settings'.
     #[gpui::test]
     fn tokens_draws_the_chart_with_ranges_and_every_provider(cx: &mut gpui::TestAppContext) {
@@ -784,7 +781,7 @@ mod tests {
             tokens_panel(&s, cx).1
         });
         assert!(at(cx, &format!("usage-stat-tokens:{used}")).is_some(), "the Tokens card says the chart's total, {used}");
-        // Contract change (walk r6, 12: the bars were "so un-well made"): the chart's points, where it had bars.
+        // Contract change (the bars were poorly made): the chart's points, where it had bars.
         assert!(at(cx, "usage-point-0").is_some(), "its points");
         for p in ["claude", "codex", "antigravity"] {
             assert!(at(cx, &format!("usage-chip-{p}")).is_some(), "{p} is in the legend");
@@ -799,8 +796,8 @@ mod tests {
         assert!(at(cx, "usage-point-12").is_some() && at(cx, "usage-point-13").is_none(), "ninety days by week");
     }
 
-    /// Walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me nor for the users";
-    /// then on 402, its type too loud: Settings' card system is "a billion times better". Usage's table is Settings':
+    /// Cost is not relevant to the person, and 402's type was too loud next to Settings' better card system.
+    /// Usage's table is Settings':
     /// Name, Tokens and Last used, no cost column, no colour dot beside a model (the chart's legend says the colours),
     /// and no word of the page's switch is a cost.
     #[gpui::test]
@@ -816,8 +813,8 @@ mod tests {
         assert!(VIEWS.iter().all(|v| !v.contains("Cost") && !v.contains("Spend")), "{VIEWS:?}");
     }
 
-    /// Contract change (walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me nor
-    /// for the users"; was: Billing's only door was the popover's footer, and Usage kept it). Billing was plans and
+    /// Contract change (cost is not relevant to the person; was: Billing's only door was the popover's footer, and
+    /// Usage kept it). Billing was plans and
     /// money, so the page is gone and Usage's row is the switch, Tokens | Limits, and the refresh: no third view and
     /// no link under Billing's old id.
     #[gpui::test]

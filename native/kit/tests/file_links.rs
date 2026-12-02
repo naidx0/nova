@@ -1,4 +1,4 @@
-//! Walk r4 (owner, Nov 28: "this underline under links ... too squared off, too robotic", shot 02 from T3 Code): a link
+//! An underline under links read too squared off and robotic (T3 Code's is the reference): a link
 //! is the link colour with no underline until the pointer is on it, then a soft one; a file link shows its kind's icon
 //! and the file's name, the whole path in its tooltip, and a copy gives the path as written.
 

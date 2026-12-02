@@ -88,7 +88,7 @@ pub mod radius {
     pub const POPOVER: f32 = 12.0;
     pub const TOOLTIP: f32 = 10.0;
     pub const PILL_TAG: f32 = PILL;
-    /// A bubble rounds 18 (Reason's, walk-r2 lane R; was 20) with one 6 px corner on the sender's side ([`BUBBLE_TAIL`]).
+    /// A bubble rounds 18 (Reason's; was 20) with one 6 px corner on the sender's side ([`BUBBLE_TAIL`]).
     pub const BUBBLE: f32 = 18.0;
     pub const BUBBLE_TAIL: f32 = 6.0;
     pub const TRAY: f32 = 20.0;
@@ -117,8 +117,8 @@ pub const WINDOW_H: f32 = 864.0;
 /// The narrowest window the app opens at (its `window_min_size`).
 pub const WINDOW_MIN_W: f32 = 720.0;
 /// The sidebar at its narrowest default, the reference and the smallest windows (Reason R2's 260 plus room; header 51,
-/// TOKENS 3). On a larger window it takes [`SIDEBAR_SHARE`] of it, up to [`SIDEBAR_GROWN_MAX`] (walk r4 lane S, 43: "the
-/// left sidebar looks quite small compared to the whole space").
+/// TOKENS 3). On a larger window it takes [`SIDEBAR_SHARE`] of it, up to [`SIDEBAR_GROWN_MAX`] (a fixed
+/// sidebar looked small beside the whole space).
 pub const SIDEBAR_W: f32 = 280.0;
 pub const SIDEBAR_SHARE: f32 = 0.2;
 pub const SIDEBAR_GROWN_MAX: f32 = 360.0;
@@ -152,7 +152,7 @@ thread_local! {
     static SIDEBAR_DRAWN: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
-/// How far open the sidebar is drawn this frame: 0 shut, 1 open, between while it slides (walk round 2: the header's
+/// How far open the sidebar is drawn this frame: 0 shut, 1 open, between while it slides (the header's
 /// room beside the sidebar button follows the slide instead of jumping on its first frame).
 pub fn sidebar_drawn() -> f32 {
     SIDEBAR_DRAWN.with(|c| c.get())
@@ -188,18 +188,18 @@ pub fn set_sidebar_w(w: f32) -> f32 {
 }
 /// The top bar (BRAND 16): 56 high, no rule under it.
 pub const HEADER_H: f32 = 56.0;
-/// The one reading column (Max, Nov 25 2026 walk: "stretch the overall workspace wider, there's a bunch of blank space
-/// from left to right"; was 720, T3 Code's is 46 rem and its wide setting 72 rem): chat, peer, group, automations,
-/// home, waiting and usage sit in `min(CONTENT_COLUMN, pane - 2 * gutter)`, centred and top-aligned, so it grows with
-/// the pane up to this; the composer shares it. Boards, settings detail and tables fill the pane instead.
+/// The one reading column (wider, so no band of blank space is left either side; was 720, T3 Code's is 46 rem and its
+/// wide setting 72 rem): chat, peer, group, automations, home, waiting and usage sit in `min(CONTENT_COLUMN, pane - 2 *
+/// gutter)`, centred and top-aligned, so it grows with the pane up to this; the composer shares it. Boards, settings
+/// detail and tables fill the pane instead.
 pub const CONTENT_COLUMN: f32 = 880.0;
 /// Chat column and composer width (TOKENS 3): the same length as [`CONTENT_COLUMN`], kept so callers move over in a
 /// later batch.
 pub const CHAT_COLUMN: f32 = CONTENT_COLUMN;
-/// A coding thread's message column and chat box: the one reading column (owner, Nov 28 22:23: the coding thread's box
-/// "looks too long", the channel's is the length he likes; it was 120 wider from Nov 25).
+/// A coding thread's message column and chat box: the one reading column (the coding thread's box
+/// looked too long beside the channel's; it was 120 wider from Nov 25).
 pub const CODING_COLUMN: f32 = CONTENT_COLUMN;
-/// The one width rule for a thread's message column and its chat box (Max, Nov 25 walk): the same token for both, by what
+/// The one width rule for a thread's message column and its chat box: the same token for both, by what
 /// the thread is. A coding thread reads [`CODING_COLUMN`]; a channel, a Pilot chat and a New thread that is not code
 /// read [`CONTENT_COLUMN`]. Callers ask this; none holds a number of its own.
 pub const fn chat_column(coding: bool) -> f32 {
@@ -210,8 +210,8 @@ pub const fn chat_column(coding: bool) -> f32 {
     }
 }
 /// BRAND §6 "Reading column" (680 at most; a coding thread 800): how wide a thread's prose reads inside its column. The
-/// column itself grows with the pane ([`chat_column`]); its words stop here (Max's walk, Nov 27 17:39, 03.png: "some of
-/// the text looks either too big or too wide").
+/// column itself grows with the pane ([`chat_column`]); its words stop here (so no text reads too
+/// big or too wide).
 pub const fn reading_measure(coding: bool) -> f32 {
     // Reason's prose stops near 684 in a session and a DM alike (a 740 column less its 24 and 32 sides); a coding
     // thread's column stays wider for code, its words do not (was 800).

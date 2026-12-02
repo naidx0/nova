@@ -677,7 +677,7 @@ impl Circle {
         };
         // A computer is never made of a paper key, nor a paper key of a computer: an add of a key does not count on
         // top of ANY enrolment of it, nor an enrolment on top of any add of it, counted or not. A fact of the entry's
-        // own ancestors, so nothing later changes it (review 935, G: under a rule that read only counted entries, an
+        // own ancestors, so nothing later changes it (under a rule that read only counted entries, an
         // add slept beneath an enrolment and woke when a backdated removal voided the enrolment).
         let clash = |i: usize| match &es[i].1.op {
             CircleOp::Add { key, .. } => of(key).2 & anc[i] != 0,
@@ -1227,7 +1227,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- review 945 hostile cases (the reviewer's hostile945_tests.rs) ----
+    // ---- hostile cases from an adversarial review ----
     fn names(c: &Circle) -> Vec<String> {
         let mut v: Vec<String> = c.members().map(|m| m.name.clone()).collect();
         v.sort();
@@ -1371,7 +1371,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- review 950 round 3 (hostile950r3_tests.rs): the round 2 breaks and searches, restated for amendment 2 ----
+    // ---- a later adversarial round: the earlier breaks and searches, restated for amendment 2 ----
     // Paste inside `mod tests` of circle.rs. Fixed throwaway seeds only (`id(n)`), no real key.
     //
     // Amendment 2: a removal counts when its signer is a member in the fold of the removal's own ancestors; it takes
@@ -1918,7 +1918,7 @@ mod tests {
     }
 
     // An entry of this computer that the circle does not take (here an add whose name is too long to open) is an
-    // error, never "added": nothing was signed into the log. Until the review of PR 983 the entry here was a removal
+    // error, never "added": nothing was signed into the log. Until ticket 978 the entry here was a removal
     // with marks too long to open; `remove` now keeps the marks that fit (the next test), so that removal goes in.
     #[test]
     fn t978_an_own_entry_that_was_not_taken_is_an_error() {
@@ -1956,7 +1956,7 @@ mod tests {
         }
     }
 
-    // 978 (review of PR 983, F1): a removal never carries more marks than `open` takes. It keeps the lowest device
+    // 978: a removal never carries more marks than `open` takes. It keeps the lowest device
     // ids, whatever order they were given in, at most 16 and fewer when the entry would be over 2048 bytes (counting
     // the parents it names), and the computer is removed in every case.
     #[test]
@@ -2012,7 +2012,7 @@ mod tests {
         assert_eq!(last_seen(&c), vec![mark_of("da".into(), 5)]);
     }
 
-    // 978 (review of PR 983, F1c): a removal that left its target in is an error, not "removed"; the entry it signed
+    // 978: a removal that left its target in is an error, not "removed"; the entry it signed
     // is in the log, and the next removal takes the computer out.
     // Changed contract (ticket 971 item 2): the first specimen here (16 heads of a stranger that sort below the
     // target's add) no longer hides the add, because a removal names its target's adds itself, so that removal now
@@ -2304,7 +2304,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- 971b: follow-ups from the review of PR 998 (the reviewer's probes B, C and D) ----
+    // ---- 971b: follow-ups (probes B, C and D) ----
     /// A circle from `make(t)` whose first head sorts in the upper half, so that heads below it are cheap to find.
     fn high_tip(make: impl Fn(i64) -> Circle) -> (Circle, String) {
         (0..)
@@ -3009,7 +3009,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- rev935: independent security review of PR 935 at 20ffcf92a. Paste inside `mod tests` of
+    // ---- rev935: takeover probes. Paste inside `mod tests` of
     // crates/seq-peer/src/circle.rs. Fixed throwaway seeds only (`id(n)`, `paper(n)`), no real key.
     // A test named `rev935_takeover_*` asserts the property the owner requires; it FAILS while the hole is open.
 
@@ -3586,7 +3586,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- rev935b: independent security review of PR 935 ROUND 2 at 2942f629d. Paste inside `mod tests` of
+    // ---- rev935b: takeover probes, round 2. Paste inside `mod tests` of
     // crates/seq-peer/src/circle.rs (before its last brace). Fixed made-up seeds only (`id(n)`, `paper(n)`).
     // Run: cargo test -p seq-peer --lib -- circle::tests::rev935b_ --nocapture   (read the REV935B lines)
 
@@ -4261,7 +4261,7 @@ mod tests {
         same_every_order(&c);
     }
 
-    // ---- rev935c: independent security review of PR 935 ROUND 3 at a53469464. Paste inside `mod tests` of
+    // ---- rev935c: takeover probes, round 3. Paste inside `mod tests` of
     // crates/seq-peer/src/circle.rs (before its last brace). Fixed made-up seeds only (`id(n)`, `paper(n)`).
     // Run: cargo test -p seq-peer --lib -- rev935c --nocapture   (read the REV935C lines)
 

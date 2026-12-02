@@ -1,5 +1,5 @@
-//! One type and spacing system for every screen and pop-up (Max, Dec 1: "make sure screens are consistent. The pop-ups
-//! are consistent. They follow our kind of protocols. Typography is a big one there").
+//! One type and spacing system for every screen and pop-up: screens and pop-ups are consistent and follow one set of
+//! rules, typography above all.
 //!
 //! - Every pop-up the app opens (a sheet, a card over the screen) is drawn on the kit's one shell,
 //!   `controls::dialog`: one title, one padding, one radius, one button row, one x.
@@ -211,7 +211,7 @@ fn on_the_shell(src: &str) -> bool {
 }
 
 /// Pop-ups in files other lanes own until they merge, each with why: an entry goes when its file is on the shell.
-/// Empty since walk r6 lane CS2 put the sandbox sheets and the search palette on it.
+/// Empty since the sandbox sheets and the search palette moved onto it.
 const OWED_SHELL: [(&str, &str); 0] = [];
 
 /// Raw sizes, corners and pop-up spacing in files other lanes own, with how many: the count may only fall.
@@ -338,7 +338,7 @@ fn the_shell_is_measured_from_the_book() {
     assert_eq!((dialog::CLOSE, dialog::CLOSE_INSET), (28., 12.));
 }
 
-/// A toast follows the shell's rules (Max, Dec 1: "The pop-ups are consistent. They follow our kind of protocols"):
+/// A toast follows the shell's rules (pop-ups are consistent and follow one set of rules):
 /// a floating surface's corners, the same inset on both sides, its text on its role's own line, and its buttons one
 /// pill size with the decision first and the quiet Later after it, as the shell's foot orders them.
 #[gpui::test]

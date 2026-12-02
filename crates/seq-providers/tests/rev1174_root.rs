@@ -1,4 +1,4 @@
-//! Review of PR 1174: a session opened with no folder takes the process's working directory (`SessionSpec::new`), which
+//! A session opened with no folder takes the process's working directory (`SessionSpec::new`), which
 //! is `/` for an app started from Finder or the Dock. Copied to crates/seq-providers/tests/rev1174_root.rs (its own
 //! binary: it changes the process cwd).
 use seq_providers::{AccountEnv, Error, SessionSpec};

@@ -91,7 +91,7 @@ fn the_table_lists_every_automation_and_opens_them(cx: &mut TestAppContext) {
     assert_eq!(route(&nova, cx), Route::Automation("detail/uptime-alert".into()));
 }
 
-/// R10i (review 10): the table sorts by any column (rising, falling, then the person's order) and filters by Pilot.
+/// The table sorts by any column (rising, falling, then the person's order) and filters by Pilot.
 #[test]
 fn the_table_sorts_by_a_column_and_filters_by_pilot() {
     use super::list::{next_sort, table_rows, TableView, COLS};
@@ -347,7 +347,7 @@ fn every_automations_text_field_is_a_pill(cx: &mut TestAppContext) {
 fn asking_about_an_automation_shows_an_answer_card(cx: &mut TestAppContext) {
     let (_nova, s, cx) = open(cx, "detail/site-check");
     assert!(drawn(cx, "auto-ask"), "the direct ask field is on the page");
-    // Review 10 (no doubled UI): the placeholder names the field, so nothing sits over it saying the same words.
+    // No doubled UI: the placeholder names the field, so nothing sits over it saying the same words.
     let (block, field) = (cx.debug_bounds("auto-ask-block").expect("the ask block"), cx.debug_bounds("auto-ask").expect("the field"));
     assert_eq!(block.top(), field.top(), "the field is the first thing in its block, with no label over it");
     assert!(!drawn(cx, "auto-answer"));
@@ -530,7 +530,7 @@ fn the_form_has_one_runner_pick(cx: &mut TestAppContext) {
     }
 }
 
-/// Review 9 (Nov 20 2026): lists of things are open tables like Plugins and Tools, not a boxed card. The routines'
+/// Lists of things are open tables like Plugins and Tools, not a boxed card. The routines'
 /// groups and the table under them are drawn by `list` and `table_card`; neither boxes its rows in a card.
 #[test]
 fn the_routines_list_and_table_are_open_not_boxed() {
@@ -570,7 +570,7 @@ fn routine_forms_put_no_box_in_a_box_and_templates_are_grey_cards() {
     for (src, name) in [(form, "name_card"), (form, "picker"), (widgets, "render"), (widgets, "value_field"), (widgets, "boxed_field")] {
         assert_eq!(boxed(body(src, name)), None, "{name} draws a box inside its group");
     }
-    // Contract change (walk r6 audit gap 11): the kit says which control it is, and the trigger switches a view.
+    // Contract change: the kit says which control it is, and the trigger switches a view.
     assert!(body(form, "page").contains("Segmented::view(\"auto-trigger\""), "the trigger is a kit segment");
     let tpl = body(list, "template_card");
     assert_eq!(boxed(tpl), None, "a template card has no line");
@@ -579,7 +579,7 @@ fn routine_forms_put_no_box_in_a_box_and_templates_are_grey_cards() {
     assert_eq!(boxed("div().border(u(0.5))"), Some("border("), "the scan finds a planted box");
 }
 
-/// Review 14: the draft card's Test run and Turn on split its decision row equally, 8 apart, instead of two short pills
+/// The draft card's Test run and Turn on split its decision row equally, 8 apart, instead of two short pills
 /// at its right end.
 #[gpui::test]
 fn the_draft_cards_decisions_split_its_row(cx: &mut TestAppContext) {
@@ -591,7 +591,7 @@ fn the_draft_cards_decisions_split_its_row(cx: &mut TestAppContext) {
     assert!(f32::from(test.size.width) > 200., "each takes half the card: {test:?}");
 }
 
-/// Audit r4 (review 15, bloat): the draft card carries the one Draft tag; the header's right end is the close alone.
+/// No bloat: the draft card carries the one Draft tag; the header's right end is the close alone.
 #[gpui::test]
 fn the_draft_says_draft_once(cx: &mut TestAppContext) {
     let (_nova, _s, cx) = open(cx, "draft");
@@ -634,7 +634,7 @@ fn the_draft_and_its_composer_fit_at_720_and_keep_their_place_wide(cx: &mut Test
         if w > 1400. {
             assert_eq!(f32::from(col.size.width), nova_kit::units::CHAT_COLUMN, "the column keeps its reference width");
             assert_eq!(f32::from(refine.size.width), nova_kit::units::CHAT_COLUMN, "the composer keeps its reference width");
-            // The New thread's send (Max, Nov 24): centred in the box, as far from its right edge as from its top.
+            // The New thread's send: centred in the box, as far from its right edge as from its top.
             let (right, top) = (f32::from(refine.right() - send.right()), f32::from(send.top() - refine.top()));
             assert!((right - top).abs() <= 0.5 + 0.01, "the send is centred (within the border) in the composer: {send:?} in {refine:?}");
         }

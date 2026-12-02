@@ -189,7 +189,7 @@ pub fn global_key(ev: &KeyDownEvent, actions: &Actions, window: &mut Window, cx:
             (actions.run)(Act::Go(Route::Settings), window, cx);
             return true;
         }
-        // Reason's focus mode (walk-r2 lane R): the sidebar and the Details panel go; the key again brings the sidebar.
+        // Reason's focus mode: the sidebar and the Details panel go; the key again brings the sidebar.
         Some("Focus mode") => {
             overlays::close(window, cx);
             if let Some(Some(root)) = window.root::<Nova>() {
@@ -198,7 +198,7 @@ pub fn global_key(ev: &KeyDownEvent, actions: &Actions, window: &mut Window, cx:
             window.refresh();
             return true;
         }
-        // T3 Code's Mod+B: the sidebar slides shut or open from where it is, each press (walk round 2).
+        // T3 Code's Mod+B: the sidebar slides shut or open from where it is, each press.
         Some("Toggle sidebar") => {
             nova_shell::toggle_sidebar(window);
             return true;

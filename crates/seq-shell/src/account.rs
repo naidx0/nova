@@ -781,7 +781,7 @@ mod tests {
         set_url(&store, &format!("http://127.0.0.1:{port}")).unwrap();
 
         // First computer: code sign-in joins and self-admits, bound at once.
-        signin_start(&store, &http, "max@example.com").unwrap();
+        signin_start(&store, &http, "rae@example.com").unwrap();
         let (sec1, kv1) = (
             seq_vault::MemStore::default(),
             crate::peers::testing::MemVault::default(),
@@ -794,7 +794,7 @@ mod tests {
             &http,
             &ev,
             Some(&peers1),
-            "max@example.com",
+            "rae@example.com",
             &code(&mail),
         )
         .unwrap();
@@ -808,7 +808,7 @@ mod tests {
             crate::peers::testing::MemVault::default(),
         );
         let peers2 = peer_machine(&kv2, "Mini");
-        signin_start(&store, &http, "max@example.com").unwrap();
+        signin_start(&store, &http, "rae@example.com").unwrap();
         let s2 = signin_finish(
             &store,
             &sec2,
@@ -816,7 +816,7 @@ mod tests {
             &http,
             &ev,
             Some(&peers2),
-            "max@example.com",
+            "rae@example.com",
             &code(&mail),
         )
         .unwrap();
@@ -912,7 +912,7 @@ mod tests {
         )
         .unwrap();
         assert!(!s.signed_in && s.url.is_none());
-        assert!(signin_start(&store, &TcpId(1), "max@example.com")
+        assert!(signin_start(&store, &TcpId(1), "rae@example.com")
             .unwrap_err()
             .contains("Set the account server"));
         set_url(&store, "http://example.com").unwrap_err();

@@ -26,7 +26,7 @@ pub struct Policy {
     #[serde(default)]
     pub per_member: BTreeMap<String, Inbound>,
     /// A link guest's prompt: someone in the chat who is neither a friend nor a teammate of this machine's person
-    /// (Max, Nov 24 2026: trusted people prompt at once, a guest's prompt waits for the owner). Default `hold`.
+    /// (trusted people prompt at once, a guest's prompt waits for the owner). Default `hold`.
     #[serde(default = "hold")]
     pub guests: Inbound,
 }

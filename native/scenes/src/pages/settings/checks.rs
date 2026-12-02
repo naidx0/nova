@@ -38,7 +38,7 @@ const BRANCH: &str = "main";
 const TIMEOUT: u32 = 120;
 /// The sheet's two events, in the order its control lists them: what the person reads, what the store keeps.
 pub const EVENTS: [(&str, &str); 2] = [("On push", "push"), ("On merge", "merge")];
-/// The line under the title: what a check is, in the words a person would use (review 6: "clear and easy to set up").
+/// The line under the title: what a check is, in the words a person would use (clear and easy to set up).
 pub const ABOUT: &str = "A check is a command, such as your tests, that runs when a branch is pushed or merged.";
 
 /// What the page shows for one project.
@@ -283,7 +283,7 @@ fn new_check(s: &Suggestion) -> nova_data::serde_json::Value {
     })
 }
 
-/// R10m (review 10, Nov 20 2026: "git hooks should be way easier to add ... huge pills"): a check's name from the
+/// Checks are easy to add: a check's name from the
 /// command typed in the quick row: its last word that is not the runner ("npm run lint" is Lint, "cargo test" is Test,
 /// "pytest" is Pytest); the command itself when every word is a runner.
 pub fn check_name(command: &str) -> String {
@@ -566,7 +566,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
     // The checks.
     col = col.child(gap(super::ui::CARD_GAP, label(ABOUT, Role::BODY, t.text2).w_full().min_w_0().whitespace_normal().debug_selector(|| "checks-about".into())));
     let mut checks = open_section("Checks", None, cx);
-    // No checks: the section's quick add row alone (walk r6: no empty-state filler); the handle marks it.
+    // No checks: the section's quick add row alone (no empty-state filler); the handle marks it.
     if data.gates.is_empty() {
         checks = checks.debug_selector(|| "checks-none".into());
     }
@@ -776,10 +776,10 @@ mod tests {
             let (run, sw) = (cx.debug_bounds(format!("check-run-{i}").leak()).expect("Run"), cx.debug_bounds(format!("check-sw-{i}").leak()).expect("its switch"));
             assert!(run.right() <= sw.left() && sw.right() <= row.right() && run.top() >= row.top() && run.bottom() <= row.bottom(), "Run then the switch, in the row: {run:?} {sw:?} {row:?}");
         }
-        // Contract change (R10m, review 10): no Add pill in the header; the card's last row adds a check, under the rows.
+        // Contract change: no Add pill in the header; the card's last row adds a check, under the rows.
         assert!(cx.debug_bounds("check-last-0").is_some() && cx.debug_bounds("check-add").is_none() && cx.debug_bounds("checks-project").is_some());
         let quick = cx.debug_bounds("check-quick").expect("the quick add row");
-        // Contract change (owner, walk Nov 29 17:13: "more room per row"): the add row is a one-line row, now 52.
+        // Contract change (more room per row): the add row is a one-line row, now 52.
         assert!(quick.top() >= rows[2].bottom() - gpui::px(1.) && quick.size.height == gpui::px(super::super::ui::ONE_LINE_H), "the card's last row: {quick:?}");
         let hooks = cx.debug_bounds("checks-hooks-row").expect("the hooks row");
         assert!(hooks.top() >= rows[2].bottom(), "under the checks");
@@ -794,7 +794,7 @@ mod tests {
         // A suggestion's command and a run's push sit in one column down the page, as Settings' other lists.
         let (command, pushed) = (cx.debug_bounds("check-suggest-0-detail").expect("the command's column"), cx.debug_bounds("check-run-row-4-detail").expect("a run's detail"));
         assert!((command.left() - pushed.left()).abs() < gpui::px(0.5), "one column: {command:?} {pushed:?}");
-        // Contract change (owner, walk Nov 29 17:13: "more room per row"): a one-line row is ONE_LINE_H, now 52.
+        // Contract change (more room per row): a one-line row is ONE_LINE_H, now 52.
         assert_eq!(cx.debug_bounds("check-run-row-4").expect("the run's row").size.height, gpui::px(super::super::ui::ONE_LINE_H), "a run is one line");
         assert!(cx.debug_bounds("check-run-output").is_none(), "no output until a run is pressed");
         click(cx, "check-run-row-2");

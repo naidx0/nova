@@ -1,6 +1,5 @@
-//! "Needs you" wears a clean exclamation, not the hand (walk r6, Nov 30 11:03, on the Sub-threads rows: "this hand I
-//! circled is just kind of broken ... maybe like um a shield an exclamation mark i don't know something nice and
-//! clean"). Every session state's glyph and ink; the Sub-threads row draws it; no hand means needs you in a native crate.
+//! "Needs you" wears a clean exclamation, not the hand (on the Sub-threads rows the hand read broken). Every session
+//! state's glyph and ink; the Sub-threads row draws it; no hand means needs you in a native crate.
 #![cfg(test)]
 use std::path::Path;
 
@@ -47,7 +46,7 @@ fn settle(vcx: &mut VisualTestContext) {
     }
 }
 
-/// The row Max circled (107d, the Pilot's Details with three sub-threads): the one that needs you draws the
+/// The row in question (107d, the Pilot's Details with three sub-threads): the one that needs you draws the
 /// exclamation, never the hand.
 #[gpui::test]
 fn the_sub_thread_that_needs_you_draws_the_exclamation(cx: &mut TestAppContext) {

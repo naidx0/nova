@@ -25,7 +25,7 @@ pub fn apply(api: &Api, id: i64, made: &str, named: &Named) -> Option<String> {
     if stored.title != made {
         return None;
     }
-    // A coding thread stays one: the namer's kind only picks a chat's icon (Nov 27 walk, 05: "hello" in a folder was
+    // A coding thread stays one: the namer's kind only picks a chat's icon ("hello" in a folder was once
     // filed as Chat).
     if stored.topic != "code" {
         let _ = api.thread_set_topic(id, named.topic.clone());
@@ -45,7 +45,7 @@ pub fn names_again(title: &str, text: &str) -> bool {
 /// The store key set once [`repair_greeting_titles`] has run on it.
 pub const GREETING_REPAIR: &str = "repairs.greeting-titles";
 
-/// Max's 17:39 walk (01): a thread started with "hello" before the greeting rule kept the title the namer took from the
+/// A thread started with "hello" before the greeting rule kept the title the namer took from the
 /// agent's aside ("Project folder check"). Once per store, such a chat takes its greeting back as its title, so its
 /// next real ask names it ([`names_again`]); a title that came from a real ask is left alone, and the marker keeps a
 /// later rename by the person from ever being undone. Returns how many it renamed.
@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(api.store.lock().unwrap().thread(id).unwrap().unwrap().title, "Mine");
     }
 
-    /// Max's 17:39 walk (01): an old chat named from the aside to its "hello" takes the greeting back once; one named
+    /// An old chat named from the aside to its "hello" takes the greeting back once; one named
     /// from a real ask keeps its name, and a rename after the repair is never undone.
     #[gpui::test]
     fn an_old_thread_named_from_a_greeting_takes_it_back_once(cx: &mut gpui::TestAppContext) {
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(title(hello), "Folder notes", "the person's rename stays");
     }
 
-    /// Walk Nov 27 1255 (S4, 05/06): a coding thread started with "hello" in a folder was filed under Chat, because the
+    /// A coding thread started with "hello" in a folder was filed under Chat, because the
     /// namer's kind for the greeting ("chat") replaced the code topic New gave it. It stays a coding thread.
     #[gpui::test]
     fn a_coding_thread_stays_one_whatever_kind_the_namer_says(cx: &mut gpui::TestAppContext) {
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(apply(&api, id, "hello", &next).as_deref(), Some("Signup login redirect"));
     }
 
-    /// Contract change (Max, Nov 30 19:28: "Make sure Agent's also configured the title"; it tested the agent list a
+    /// Contract change (each agent names its own threads; it tested the agent list a
     /// title was asked of, which named a Codex thread on Claude whenever both were signed in): on a fresh install
     /// (the fake CLIs found, no account added, no title model set up), the first reply's end names each thread by its
     /// own agent, the fake Claude in sentence case and the fake Codex in title case; the person's pick in Settings

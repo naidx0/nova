@@ -82,7 +82,7 @@ mod tests {
     use super::*;
 
     /// Voice notes have no back end in the app yet (the mic only posted a "Voice note" line). Rewritten Nov 27 2026
-    /// (Max: what is reviewed is what runs): no box draws a mic, the scenes' samples included; was
+    /// (what is reviewed is what runs): no box draws a mic, the scenes' samples included; was
     /// the_composer_mic_is_scenes_only.
     #[gpui::test]
     fn no_composer_draws_a_mic(cx: &mut gpui::TestAppContext) {

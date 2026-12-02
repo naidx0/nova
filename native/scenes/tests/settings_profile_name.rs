@@ -1,5 +1,5 @@
-//! The owner: "change my name to Max, didn't save, so the name changing didn't work at
-//! all." Settings' Profile and Overview drew the person's name as a plain row, so the place the person goes to rename
+//! A changed name did not save, so renaming did not work at
+//! all. Settings' Profile and Overview drew the person's name as a plain row, so the place the person goes to rename
 //! themselves could not. The name is a field there: Enter saves it through the app's own store, every surface that
 //! names the person follows, and a restart reads it back. Its own test binary: the kit's person is process-wide.
 
@@ -43,13 +43,13 @@ fn the_profile_row_renames_the_person_and_the_name_survives_a_restart(cx: &mut T
     let _ = nova_scenes::launch_appearance(nova_kit::Mode::Light);
     let (nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("account".into()), Chrome::Mac));
     frames(cx);
-    rename_at(cx, "account-me-field", "Max");
-    assert_eq!(nova_kit::platform::me().name, "Max", "the app names the person Max at once");
-    assert_eq!(settings::get("me.name").as_deref(), Some("Max"), "saved in the app's store");
+    rename_at(cx, "account-me-field", "Rae");
+    assert_eq!(nova_kit::platform::me().name, "Rae", "the app names the person Rae at once");
+    assert_eq!(settings::get("me.name").as_deref(), Some("Rae"), "saved in the app's store");
     let first = nova_scenes::pages::settings::data::members().into_iter().next().expect("the person");
-    assert_eq!((first.name.as_ref(), first.initials.as_ref()), ("Max", "MA"), "Members names the person by it too");
+    assert_eq!((first.name.as_ref(), first.initials.as_ref()), ("Rae", "RA"), "Members names the person by it too");
     // The sidebar's foot names the person too (WIP run: it kept the launch name until a restart).
-    assert!(cx.debug_bounds("profile-name:Max").is_some(), "the sidebar's foot says Max");
+    assert!(cx.debug_bounds("profile-name:Rae").is_some(), "the sidebar's foot says Rae");
     assert!(cx.debug_bounds("profile-name:Jordan Lee").is_none(), "not the old name");
 
     // Overview carries the same field.

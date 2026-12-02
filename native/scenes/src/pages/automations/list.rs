@@ -340,7 +340,7 @@ pub fn list(store: &Entity<Store>, table_path: bool, window: &mut Window, cx: &m
     Page { title, right, body: column("auto-list", 720., 19.5, children).into_any_element() }
 }
 
-/// Review 9 (Nov 20 2026): lists of things are open tables like Plugins and Tools, not a boxed card; a group's rows
+/// Lists of things are open tables like Plugins and Tools, not a boxed card; a group's rows
 /// and the table under the list sit between two hairlines, each row with its own hairline under it.
 fn open_list(cx: &App) -> Div {
     let t = cx.theme();
@@ -379,7 +379,7 @@ fn table_fold(open: bool, on_path: bool, cx: &mut App) -> impl IntoElement {
         .child(label("Table view", Role::META, t.text3))
 }
 
-/// R10i (review 10, Nov 20 2026: "more like a database table where you can sort"): the table's columns, in order; a
+/// The table's columns, in order, like a database table you can sort; a
 /// click on a head sorts by it, rising, then falling, then back to the person's own order.
 pub const COLS: [(f32, &str); 5] = [(44., "Name"), (254., "Trigger"), (334., "When"), (484., "Pilot"), (584., "Last")];
 

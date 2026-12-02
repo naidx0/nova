@@ -1306,7 +1306,7 @@ mod worktree_md {
         worktree::discard(&wt, true).unwrap();
     }
 
-    /// Review of #1454: a tracked AGENTS.md is never edited and never marked in the index, so the
+    /// A tracked AGENTS.md is never edited and never marked in the index, so the
     /// person's later edit shows in `git status` and the worktree finishes and merges normally.
     #[test]
     fn a_tracked_agents_md_is_left_alone_and_the_persons_edits_stay_visible() {

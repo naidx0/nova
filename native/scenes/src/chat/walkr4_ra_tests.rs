@@ -1,4 +1,4 @@
-//! Walk r4, lane RA: how a Pilot's work on its sub-threads and their reports read in its chat. Each test fails on main
+//! How a Pilot's work on its sub-threads and their reports read in its chat. Each test fails on main
 //! 3064321e2.
 #![cfg(test)]
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -57,8 +57,8 @@ fn a_nested_report_shows_its_summary_and_opens_its_details(cx: &mut TestAppConte
     let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
     let person = Who::Person { name: "Sam".into(), initials: "S".into(), fill: 0 };
     let body = "The app could borrow the idea of asking a shared repository from a server.\n\nDid: checked the plan and the workspace code. The app already exchanges Git status.\n\n- Peer chat plan\n- workspace.rs\n\nNext: I can outline a small service.";
-    // Contract change, walk r6: in a room a Pilot's report is a post of its own ("they report back in the group
-    // chat", Max); a peer's report hangs under the Pilot that handed it the work, so the turn hands it on first, and
+    // Contract change: in a room a Pilot's report is a post of its own (Pilots report back in the group
+    // chat); a peer's report hangs under the Pilot that handed it the work, so the turn hands it on first, and
     // its hand-off chain is open.
     let handed = Item::Handoff { from: Mark::Lead, to: Mark::Reviewer, task: "Ask about a shared repository".into(), thread: None, made: None };
     view.update(vcx, |v, _| {
@@ -94,7 +94,7 @@ fn awaiting(items: &[Item]) -> bool {
     items.iter().any(|i| matches!(i, Item::Message { work: Some(w), .. } if w.steps.iter().any(|s| s.running && s.text.as_ref() == super::items::AWAITED)))
 }
 
-/// Walk r4 round 2 (230r: "Waiting on a sub-thread" while the report is already back below it): once another Pilot's
+/// 230r ("Waiting on a sub-thread" while the report is already back below it): once another Pilot's
 /// report is in the turn, the wait reads as over.
 #[test]
 fn a_wait_reads_as_over_once_the_report_is_in() {
@@ -117,22 +117,22 @@ fn report(pilot: Option<nova_data::serde_json::Value>) -> nova_data::serde_json:
     v
 }
 
-/// Walk r4 round 2 (47, lane RB's `pilot` on a report): a stored report another Pilot made speaks as that Pilot (its
+/// With its `pilot` on it, a stored report another Pilot made speaks as that Pilot (its
 /// face and name), nested under the Pilot that asked, its summary first.
 #[test]
 fn a_stored_report_speaks_as_the_pilot_that_did_the_work() {
-    let ada = nova_kit::icons::pilot("walkr4-ra-ada", "Ada", nova_kit::marks::MarkSpec::from_seed(7));
+    let ada = nova_kit::icons::pilot("pilot-ada", "Ada", nova_kit::marks::MarkSpec::from_seed(7));
     let person = Item::message(Who::Person { name: "Sam".into(), initials: "S".into(), fill: 0 }, "6:48 PM", vec![data::t("ask Ada")]);
     let mut items = vec![person, Item::message(Who::Pilot(Mark::Lead), "6:50 PM", vec![data::t("Asked Ada.")])];
     let mut b = super::real::Builder::new(false, Mark::Lead);
     b.names = vec![("Ada".into(), Some(ada))];
-    b.event(&mut items, &report(Some(nova_data::serde_json::json!({"id": "walkr4-ra-ada", "name": "Ada"}))), 1_000);
+    b.event(&mut items, &report(Some(nova_data::serde_json::json!({"id": "pilot-ada", "name": "Ada"}))), 1_000);
     let Some(Item::Message { who: Who::Pilot(m), body, .. }) = items.last() else { panic!("the report is a message: {:?}", items.last()) };
     assert_eq!((*m, m.name()), (ada, "Ada"), "Ada's face and name");
     let said: String = body.iter().map(|s| match s { Span::Text(x) => x.to_string(), _ => String::new() }).collect();
     assert!(said.starts_with("The docs fall in three groups."), "its words: {said}");
-    // Contract change (Max: "if you click on who had messaged ... you can actually observe that
-    // conversation"): a "Message from" line now stands over the report, so the report is the row after it.
+    // Contract change (a press on who messaged opens that conversation to
+    // observe): a "Message from" line now stands over the report, so the report is the row after it.
     assert!(matches!(&items[2], Item::Relay { out: false, .. }), "Message from Ada over it: {:?}", items[2]);
     assert!(super::items::nested(&items, 3), "nested under the Pilot that asked");
     assert!(super::items::report_summary(body).is_some(), "summary first, details folded");
@@ -142,7 +142,7 @@ fn a_stored_report_speaks_as_the_pilot_that_did_the_work() {
     assert!(plain.is_empty(), "control: a report with no other Pilot is the asking Pilot's to tell, as before");
 }
 
-/// Walk r4 round 2 (lane RB's walk, b: Details said "Ran" while the sidebar said Working): a working sub-thread's row
+/// Details once said "Ran" while the sidebar said Working: a working sub-thread's row
 /// says Working, the one word the sidebar and its top right use, whatever step it is on.
 #[test]
 fn a_working_sub_threads_row_says_working_not_its_step() {

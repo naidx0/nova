@@ -74,7 +74,7 @@ async fn a_session_never_starts_in_a_folder_that_holds_the_settings() {
             );
         }
     }
-    // A test profile asks no model server on this computer either (walk r2: Settings > Models listed the machine's own
+    // A test profile asks no model server on this computer either (Settings > Models must not list the machine's own
     // Ollama). Red before the fix on a machine where Ollama runs; the port cannot be faked from here.
     for provider in ["ollama", "lmstudio"] {
         let got = seq_providers::local::local_models(provider);

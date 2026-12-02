@@ -1455,7 +1455,7 @@ impl Api {
                     .cloned()
                     .ok_or("Peer chats are not running on this computer.")?;
                 let mode = crate::live::setup_mode(mode, t.approval);
-                // The turn's own pick runs there (walk r6), not the linked computer's Pilot default.
+                // The turn's own pick runs there, not the linked computer's Pilot default.
                 let pick = crate::peers::devices::DevicePick {
                     provider: agent.clone(),
                     model: model.clone(),
@@ -2235,7 +2235,7 @@ mod archive_source_tests {
         }
     }
 
-    /// Walk r4 (lane RB): the person's Archive says so in the store and on the event the app hears; the sweep's and a
+    /// The person's Archive says so in the store and on the event the app hears; the sweep's and a
     /// lead's tool's events name theirs.
     #[test]
     fn the_menus_archive_says_so_in_the_store_and_on_its_event() {

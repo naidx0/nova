@@ -1,4 +1,4 @@
-//! R4 (Reason side panel, `~/dev/lanes/reason-ref/SOT.md` "Side panel", 02): the pane's first tab when the thread's
+//! R4 (Reason side panel): the pane's first tab when the thread's
 //! work can land. The sample draws its pull request; a thread of the person's that works in its own worktree draws
 //! the same view as its branch, from its real changes. Status chip, where it lives, the title, the branch chips, files
 //! and +/-, one ink Merge, then small pill tabs (Changes, Description, Checks) over the description.
@@ -594,7 +594,7 @@ pub fn view(st: &Entity<PaneState>, ws: &dyn Workspace, window: &mut Window, cx:
                 // A grey card (BRAND "Card": fill, corners 20, no line); it was a white card with a hairline.
                 .rounded(u(nova_kit::units::radius::CARD))
                 .bg(t.fill)
-                // Walk r3 TX: at Large in a narrow pane the words wrap and the button keeps its size inside the card.
+                // At Large in a narrow pane the words wrap and the button keeps its size inside the card.
                 .child(label(action.clone(), Role::SECONDARY, t.text2).whitespace_normal().flex_shrink(1.).min_w_0())
                 .child(acts.flex_none()),
         );

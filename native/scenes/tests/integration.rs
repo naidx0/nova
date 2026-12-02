@@ -187,8 +187,8 @@ mod surfaces;
 mod two_line_cards;
 #[path = "walk_chat_core.rs"]
 mod walk_chat_core;
-#[path = "walkr4_ra.rs"]
-mod walkr4_ra;
+#[path = "sub_thread_reports.rs"]
+mod sub_thread_reports;
 
 #[test]
 fn every_test_file_is_registered() {

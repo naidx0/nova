@@ -27,7 +27,7 @@ pub struct Navigator(pub Rc<dyn Fn(Route, &mut Window, &mut App)>);
 impl Global for Navigator {}
 
 /// Back and Forward as the app can take them now (None: nowhere to go), set each frame by the root view. The top bar
-/// draws them beside the sidebar's button while the sidebar is closed (Reason's focus mode, walk-r2 lane R).
+/// draws them beside the sidebar's button while the sidebar is closed (Reason's focus mode).
 #[derive(Clone, Default)]
 pub struct History {
     pub back: Option<sidebar::HistoryStep>,
@@ -99,7 +99,7 @@ fn end_edge_drag(cx: &mut App) {
 /// The window with the sidebar beside `main`, the column [`main_column`] lays out (the app draws it as a view of its own).
 /// The sidebar's right edge is draggable (220 to 420, a double-click puts it back to 267).
 /// BRAND 10: the one sidebar button. At the top of the sidebar while it is open, in the top bar while it is closed.
-/// Walk round 2 (owner: "opening up the sidebar is a little bit buggy sometimes"): it was in the sidebar's head while
+/// Opening the sidebar was sometimes buggy: it was in the sidebar's head while
 /// open and in the top bar while shut, so a second click in the same place hit nothing. Now it stays in one place, as
 /// macOS apps keep theirs beside the window buttons, drawn once by the frame over the sidebar and the top bar alike. It
 /// toggles the state when it is pressed, never the state it was drawn in (two presses before a redraw toggle twice).
@@ -190,7 +190,7 @@ pub fn frame_main(sidebar: impl IntoElement, main: impl IntoElement, window: &mu
                 let ground = cx.theme().bg;
                 let clear = gpui::Hsla { a: 0.0, ..ground };
                 // The page's edge is the sidebar's edge now (`k`), never where it was a shutter ago: the page and the
-                // header title move with the slide every frame (walk r4 S: a 360 sidebar's title stepped 97 px while
+                // header title move with the slide every frame (a 360 sidebar's title stepped 97 px while
                 // the page trailed the blur). The blur ramp is drawn over the page across the shutter's sweep.
                 d.child(
                     div()

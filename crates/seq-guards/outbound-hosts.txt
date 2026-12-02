@@ -15,7 +15,7 @@ api.openai.com	crates/seq-accounts/src/lib.rs
 api.slack.com	crates/seq-shell/src/connectors.rs
 auth.openai.com	native/scenes/src/pages/settings/providers.rs
 # cloudcode-pa.googleapis.com and daily-cloudcode-pa.googleapis.com: Antigravity's quota service (T3 Code's
-# antigravityUsageLimits.ts), asked with the person's own agy sign-in only; tos_lint's one exception (Max, Nov 22 2026).
+# antigravityUsageLimits.ts), asked with the person's own agy sign-in only; tos_lint's one exception.
 cloudcode-pa.googleapis.com	crates/seq-shell/src/antigravity_limits.rs
 cdn.agentclientprotocol.com	crates/seq-providers/src/registry.rs
 # chatgpt.com and claude.ai: browser links Settings > Tools opens to an agent's own connectors page, not app traffic.

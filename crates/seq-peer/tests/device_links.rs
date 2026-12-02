@@ -55,23 +55,23 @@ fn settle(ms: &mut [&mut Machine], now: i64) {
 fn join(code: &seq_peer::code::Code, who: u8, name: &str, now: i64) -> RedeemStep {
     RedeemStep::join(
         code,
-        joiner_card(&id(who), code, "max", name, None, None, now),
+        joiner_card(&id(who), code, "ana", name, None, None, now),
     )
 }
 
 /// Home (1) makes the code, the laptop (2) redeems it, home says yes: the admission names the laptop, the laptop learns it
 /// is in, and both sides link the other. Returns the two machines, linked.
 fn pair(hub: &MemHub) -> (Machine, Machine) {
-    let mut home = machine(hub, 1, "Max");
-    let mut laptop = machine(hub, 2, "Max");
-    let mut book = CodeBook::new(id(1), "max", "Max's home PC");
+    let mut home = machine(hub, 1, "Ana");
+    let mut laptop = machine(hub, 2, "Ana");
+    let mut book = CodeBook::new(id(1), "ana", "Ana's home PC");
     let (code, open) = book
-        .create(CodeSpec::device("Max's home PC"), 0, T0)
+        .create(CodeSpec::device("Ana's home PC"), 0, T0)
         .unwrap();
     let r = book.redeem(
         &open.id,
         id(2).key(),
-        &join(&code, 2, "Max's laptop", T0),
+        &join(&code, 2, "Ana's laptop", T0),
         T0,
     );
     let RedeemReply::Pending { request, .. } = r else {
@@ -92,7 +92,7 @@ fn pair(hub: &MemHub) -> (Machine, Machine) {
     }));
     assert!(laptop.s.link_device(DeviceLink {
         key: home.id.key(),
-        name: "Max's home PC".into(),
+        name: "Ana's home PC".into(),
         since: T0,
         host: false,
         kind: DeviceKind::Computer,
@@ -105,14 +105,14 @@ fn pair(hub: &MemHub) -> (Machine, Machine) {
 /// Home (1) makes a remote code, the phone page (2) redeems it, home says yes: a link with `kind: remote` and no
 /// circle (544, docs/design/device-to-device.md "A remote is not a member"). The page links the PC as a computer.
 fn pair_remote(hub: &MemHub) -> (Machine, Machine) {
-    let mut home = machine(hub, 1, "Max");
-    let mut phone = machine(hub, 2, "Max");
-    let mut book = CodeBook::new(id(1), "max", "Max's home PC");
+    let mut home = machine(hub, 1, "Ana");
+    let mut phone = machine(hub, 2, "Ana");
+    let mut book = CodeBook::new(id(1), "ana", "Ana's home PC");
     let (code, open) = book
-        .create(CodeSpec::remote("Max's home PC"), 0, T0)
+        .create(CodeSpec::remote("Ana's home PC"), 0, T0)
         .unwrap();
     let want = Some(Target::Device {
-        name: "Max's home PC".into(),
+        name: "Ana's home PC".into(),
         kind: DeviceKind::Remote,
     });
     // The offer (what the page peeked), the pending request and the admission all carry the kind, so the yes shows it.
@@ -125,7 +125,7 @@ fn pair_remote(hub: &MemHub) -> (Machine, Machine) {
     let r = book.redeem(
         &open.id,
         id(2).key(),
-        &join(&code, 2, "Max's phone", T0),
+        &join(&code, 2, "Ana's phone", T0),
         T0,
     );
     let RedeemReply::Pending { request, .. } = r else {
@@ -148,7 +148,7 @@ fn pair_remote(hub: &MemHub) -> (Machine, Machine) {
     ));
     assert!(phone.s.link_device(DeviceLink {
         key: home.id.key(),
-        name: "Max's home PC".into(),
+        name: "Ana's home PC".into(),
         since: T0,
         host: false,
         kind: DeviceKind::Computer,
@@ -171,9 +171,9 @@ fn remote_link(key: seq_peer::id::KeyId, name: &str, host: bool) -> DeviceLink {
 
 #[test]
 fn a_device_code_is_an_invitation_that_lives_ten_minutes_and_always_waits_for_a_yes() {
-    let mut book = CodeBook::new(id(1), "max", "Max's home PC");
+    let mut book = CodeBook::new(id(1), "ana", "Ana's home PC");
     // Asking for auto-accept or a day changes nothing for a device code.
-    let spec = CodeSpec::device("Max's home PC")
+    let spec = CodeSpec::device("Ana's home PC")
         .auto_accept(true)
         .ttl(24 * 3600 * 1000);
     let (code, open) = book.create(spec, 0, T0).unwrap();
@@ -196,7 +196,7 @@ fn a_device_code_is_an_invitation_that_lives_ten_minutes_and_always_waits_for_a_
     assert_eq!(
         target,
         Some(Target::Device {
-            name: "Max's home PC".into(),
+            name: "Ana's home PC".into(),
             kind: DeviceKind::Computer
         })
     );
@@ -214,7 +214,7 @@ fn a_device_code_is_an_invitation_that_lives_ten_minutes_and_always_waits_for_a_
     let r = book.redeem(
         &open.id,
         id(2).key(),
-        &join(&code, 2, "Max's laptop", T0),
+        &join(&code, 2, "Ana's laptop", T0),
         T0,
     );
     assert!(matches!(r, RedeemReply::Pending { .. }), "{r:?}");
@@ -232,7 +232,7 @@ fn a_device_code_is_an_invitation_that_lives_ten_minutes_and_always_waits_for_a_
 
 #[test]
 fn a_device_code_expires_after_ten_minutes() {
-    let mut book = CodeBook::new(id(1), "max", "Max's home PC");
+    let mut book = CodeBook::new(id(1), "ana", "Ana's home PC");
     let (code, open) = book.create(CodeSpec::device("Home"), 0, T0).unwrap();
     let late = T0 + DEVICE_TTL_MS;
     assert_eq!(
@@ -256,7 +256,7 @@ fn a_device_code_expires_after_ten_minutes() {
 
 #[test]
 fn a_device_code_is_single_use_and_a_card_is_not_replayed_at_another_code() {
-    let mut book = CodeBook::new(id(1), "max", "Max's home PC");
+    let mut book = CodeBook::new(id(1), "ana", "Ana's home PC");
     let (code, open) = book.create(CodeSpec::device("Home"), 0, T0).unwrap();
     let first = join(&code, 2, "Laptop", T0);
     assert!(matches!(
@@ -410,7 +410,7 @@ fn only_a_linked_computer_asks_with_a_mode_or_answers_an_approval() {
         since: T0,
         addr: None,
     };
-    let (fh, ff) = (f(&home, "Max"), f(&friend, "Bo"));
+    let (fh, ff) = (f(&home, "Ana"), f(&friend, "Bo"));
     home.s.add_friend(ff);
     friend.s.add_friend(fh);
     settle(&mut [&mut home, &mut laptop, &mut friend], T0 + 2);
@@ -457,7 +457,7 @@ fn only_a_linked_computer_asks_with_a_mode_or_answers_an_approval() {
     );
 }
 
-/// Walk r6: a linked computer tells the other its work folder, now and when it changes; a friend's same frame is
+/// A linked computer tells the other its work folder, now and when it changes; a friend's same frame is
 /// dropped and names nothing.
 #[test]
 fn only_a_linked_computer_tells_its_work_folder() {
@@ -486,7 +486,7 @@ fn only_a_linked_computer_tells_its_work_folder() {
         since: T0,
         addr: None,
     };
-    let (fl, ff) = (f(&laptop, "Max"), f(&friend, "Bo"));
+    let (fl, ff) = (f(&laptop, "Ana"), f(&friend, "Bo"));
     laptop.s.add_friend(ff);
     friend.s.add_friend(fl);
     settle(&mut [&mut home, &mut laptop, &mut friend], T0 + 4);
@@ -510,7 +510,7 @@ fn only_a_linked_computer_tells_its_work_folder() {
     assert!(ev.iter().any(|e| matches!(e, SocialEvent::Dropped { from, why: "not a linked computer" } if *from == friend.id.key())), "{ev:?}");
 }
 
-/// Max, Dec 1: "you can also change obviously the name of the machines". A computer renamed here tells its linked
+/// A computer's name can be changed. A computer renamed here tells its linked
 /// computers the new name, now and again whenever it changes; the other side shows it over the name it linked under.
 /// A name that is not one plain line is not taken.
 #[test]
@@ -520,7 +520,7 @@ fn a_renamed_computer_tells_its_linked_computers_its_new_name() {
     let hk = home.id.key();
     assert_eq!(
         laptop.s.device_name(&hk),
-        "Max's home PC",
+        "Ana's home PC",
         "control: the name it linked under"
     );
     assert_eq!(laptop.s.told_name_of(&hk), None);
@@ -539,10 +539,10 @@ fn a_renamed_computer_tells_its_linked_computers_its_new_name() {
         "a name on two lines is never sent"
     );
     let kept = laptop.s.told_names();
-    let mut again = machine(&hub, 9, "Max");
+    let mut again = machine(&hub, 9, "Ana");
     again.s.link_device(DeviceLink {
         key: hk,
-        name: "Max's home PC".into(),
+        name: "Ana's home PC".into(),
         since: T0,
         host: false,
         kind: DeviceKind::Computer,
@@ -578,12 +578,12 @@ fn a_remote_signs_no_circle_entry_and_is_sent_nothing_but_chat_frames() {
     assert!(phone.s.profile_of(&home.id.key()).is_none());
     assert!(home.s.profile_of(&rk).is_none());
     // A computer linking after founds the circle without the remote, and the entries never reach it.
-    let mut laptop = machine(&hub, 3, "Max");
+    let mut laptop = machine(&hub, 3, "Ana");
     let lk = laptop.id.key();
     assert!(home.s.admit_device(
         DeviceLink {
             key: lk,
-            name: "Max's laptop".into(),
+            name: "Ana's laptop".into(),
             since: T0 + 2,
             host: true,
             kind: DeviceKind::Computer,
@@ -594,7 +594,7 @@ fn a_remote_signs_no_circle_entry_and_is_sent_nothing_but_chat_frames() {
     ));
     assert!(laptop.s.link_device(DeviceLink {
         key: home.id.key(),
-        name: "Max's home PC".into(),
+        name: "Ana's home PC".into(),
         since: T0 + 2,
         host: false,
         kind: DeviceKind::Computer,
@@ -805,7 +805,7 @@ fn a_stored_link_with_no_kind_reads_as_a_computer() {
     assert_eq!(r2, r);
 }
 
-/// Walk r6: a linked computer's ask carries the model and effort its person picked; a name that is not a
+/// A linked computer's ask carries the model and effort its person picked; a name that is not a
 /// short id travels as none, and an older computer's frame with neither still reads.
 #[test]
 fn a_device_ask_carries_the_picked_model_and_effort() {

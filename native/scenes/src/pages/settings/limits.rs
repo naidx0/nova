@@ -326,7 +326,7 @@ mod tests {
         let vcx = open(cx, &ws);
         assert!(vcx.debug_bounds("ws-limits").is_some(), "the section draws");
         assert!(vcx.debug_bounds("ws-limits-who").is_none(), "a manager is not told who sets them");
-        // Owner, Nov 20 review 6: the grey line under Highest permission "is just too much". The row is its title.
+        // No grey line under Highest permission: it was too much. The row is its title.
         assert!(vcx.debug_bounds("ws-limit-mode-title").is_some() && vcx.debug_bounds("ws-limit-mode-detail").is_none(), "no second line under Highest permission");
         for sel in ["ws-limit-mode-pick", "ws-limit-agents-pick", "ws-limit-tools-pick"] {
             assert!(vcx.debug_bounds(sel).is_some(), "{sel} is a control");

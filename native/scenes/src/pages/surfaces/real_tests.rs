@@ -291,7 +291,7 @@ fn every_block_page() -> nova_data::serde_json::Value {
         {"kind": "file", "data": {"path": "data/export.csv"}},
         {"kind": "web", "data": {"url": "http://localhost:4391/", "title": "The app"}},
         {"kind": "code", "data": {"language": "rust", "text": "fn main() {}"}},
-        {"kind": "quote", "data": {"text": "Ship the small thing.", "by": "Max"}},
+        {"kind": "quote", "data": {"text": "Ship the small thing.", "by": "Ana"}},
         {"kind": "divider", "data": {}},
         {"kind": "drawing", "data": {"strokes": [{"color": "#2f6bff", "points": [[0, 0], [40, 30], [80, 10]]}]}}
     ]})
@@ -473,7 +473,7 @@ fn minimising_the_preview_restores_the_chat_width(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    // Contract change (Max, Nov 30 11:38: the pane "usually takes up almost like 60 of the page"): at its first 40% the
+    // Contract change (the pane usually takes up about 60% of the page): at its first 40% the
     // pane leaves this window's chat its whole column; widened to the room it had, it takes some of it.
     cx.update(|w, cx| super::widen_pane(w, cx));
     cx.run_until_parked();
@@ -489,12 +489,12 @@ fn minimising_the_preview_restores_the_chat_width(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("pane-tabs").is_none(), "minimised");
     // Framed by its pane, the thread is a coding thread (BRAND 9, 10) and stays one minimised: it gets the coding
-    // column back, never the pane's narrow one (Max, Nov 23: a coding thread's column is 800 since Nov 24).
+    // column back, never the pane's narrow one (a coding thread's column is 800 since Nov 24).
     assert_eq!(composer_width(cx), nova_kit::units::CODING_COLUMN.max(before), "the chat column is a coding thread's full width again");
 }
 
-/// Review 5: a thread with a folder is a coding thread from the start; on its own page, before any pane frames it, its
-/// column is the coding column (Max, Nov 24: 800). A thread with no folder is a chat and reads at 680.
+/// A thread with a folder is a coding thread from the start; on its own page, before any pane frames it, its
+/// column is the coding column (800). A thread with no folder is a chat and reads at 680.
 #[gpui::test]
 fn a_thread_with_a_folder_reads_in_the_coding_column_before_any_pane(cx: &mut TestAppContext) {
     let api = boot(cx, "surfaces-folder-column");
@@ -709,7 +709,7 @@ fn the_files_tab_lists_the_project_folder_and_previews_the_selected_file(cx: &mu
     assert!(cx.debug_bounds("file-other").is_some() && cx.debug_bounds("file-open").is_some(), "a file nothing can show: name, size and an Open pill");
 }
 
-/// Owner's walk, Nov 28, 38: "certain things are not shaped properly", a file list's long names ran out of the tree
+/// A file list's long names ran out of the tree
 /// and under its "M". A name longer than the tree ends in a clean ellipsis inside its row.
 #[gpui::test]
 fn a_long_file_name_ends_inside_its_tree_row(cx: &mut TestAppContext) {
@@ -741,8 +741,8 @@ fn a_big_folder_lists_500_entries_then_a_show_all_row(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tree-show-all").is_none());
 }
 
-/// W1 (Nov 27 walk, 19 to 21): a run in a plain folder (no git) writes a page; the panel lists it in Files, opens it in
-/// Preview, and the result card's Open goes to Preview, not the file's source. Max saw "Nothing made in this thread
+/// W1: a run in a plain folder (no git) writes a page; the panel lists it in Files, opens it in
+/// Preview, and the result card's Open goes to Preview, not the file's source. The panel said "Nothing made in this thread
 /// yet" and "No preview yet" beside a thread that had just made `tree-sketch.html`.
 #[gpui::test]
 fn a_page_a_run_writes_in_a_plain_folder_shows_in_files_and_preview(cx: &mut TestAppContext) {
@@ -807,7 +807,7 @@ fn a_page_a_run_writes_in_a_plain_folder_shows_in_files_and_preview(cx: &mut Tes
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// W1 and W4 (Nov 27 walk, 19 to 21): a page a shell command or script wrote (no Write call, so no artifact) still
+/// W1 and W4: a page a shell command or script wrote (no Write call, so no artifact) still
 /// shows: Files lists it, Preview opens it from the disk, and Changes in a folder outside Git says so plainly and lists
 /// the files the thread touched, a new one with its lines. A file older than the thread is not the thread's.
 #[gpui::test]
@@ -836,7 +836,7 @@ fn a_page_a_command_wrote_shows_in_files_and_preview_and_changes_says_no_git(cx:
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Walk r3 (owner, Nov 28: "whatever's open or in use, it shows"): like the browser, Terminal and Preview stand in the
+/// Whatever is open or in use shows: like the browser, Terminal and Preview stand in the
 /// row only while open or in use, a shell that ran or runs, a page loaded; otherwise they wait under More.
 #[gpui::test]
 fn terminal_and_preview_stand_in_the_row_only_while_in_use(cx: &mut TestAppContext) {

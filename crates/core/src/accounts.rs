@@ -76,7 +76,7 @@ pub struct AccountRow {
 }
 
 impl AccountRow {
-    /// The one state an account row shows (review 12: a row read "Signed in" and "Signed out" at once, the chip's
+    /// The one state an account row shows (a row once read "Signed in" and "Signed out" at once, the chip's
     /// fallback beside the sign-in word): "Expired" or "Signed out" when it cannot run, else its plan ("Max", "Claude
     /// Pro"), else how it is connected.
     pub fn state(&self) -> String {
@@ -162,7 +162,7 @@ pub fn by_provider(
 
 #[cfg(test)]
 mod tests {
-    /// Review 12: one state per account row, never "Signed in" and "Signed out" together.
+    /// One state per account row, never "Signed in" and "Signed out" together.
     #[test]
     fn an_account_row_has_one_state() {
         let row = |sign_in, plan: Option<&str>| AccountRow {

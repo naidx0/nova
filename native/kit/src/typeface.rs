@@ -36,7 +36,7 @@ pub fn register(cx: &mut App) {
 }
 
 /// The person's text size (Settings > General > Text size): every [`Role`] drawn through [`styled`] scales by it;
-/// lengths, icons and marks do not (owner, 22:51Z: "text size small/medium/large does nothing"). Review 12 §5: the
+/// lengths, icons and marks do not (a text size that changed nothing was a bug). The
 /// words are Small / Default / Large; a saved "medium" still reads as Default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TextSize {
@@ -68,8 +68,8 @@ impl TextSize {
         }
     }
 
-    /// How much the type grows: Small 13.4/14, Large 16/14 of the body size (review 12 §5: 0.957, 1, 1.143). Small was
-    /// 13/14 (Max's walk, Nov 22 2026: "too small"); Large was 15/14, which Max found hard to see.
+    /// How much the type grows: Small 13.4/14, Large 16/14 of the body size (0.957, 1, 1.143). Small was
+    /// 13/14, too small; Large was 15/14, hard to see.
     pub fn scale(self) -> f32 {
         match self {
             TextSize::Small => 13.4 / 14.0,
@@ -172,12 +172,12 @@ pub struct Role {
     pub mono: bool,
 }
 
-/// The UI weight (Reason R1, SOT Tokens): rows, labels and titles, at 420 as the SOT writes it (Max's walk, Nov 22 2026:
-/// "everything reads bold"; it had drifted to 500). Body and chat text are 400; the one strong level in a block is 500.
+/// The UI weight (Reason R1, SOT Tokens): rows, labels and titles, at 420 as the SOT writes it (at 500
+/// everything read bold). Body and chat text are 400; the one strong level in a block is 500.
 pub const UI_WEIGHT: FontWeight = FontWeight(420.0);
 
 /// The line of a wrapped message (Reason R1, SOT: chat body 14/20; measured again on demo.reasonmachines.com Nov 27 2026,
-/// owner's walk: "some of the text looks either too big or too wide"; was 15/24).
+/// where 15/24 read too big and too wide).
 pub const MESSAGE_LINE: f32 = 20.0;
 
 /// BRAND §5 "Size / line": the line a run of `role` text sets when it wraps (message 14/20, row 14/18, step 13/18,
@@ -199,7 +199,7 @@ pub fn line_of(role: Role) -> f32 {
         13 | 14 => 18.0,
         15 => 24.0,
         16 => 22.0,
-        // Reason's page title, 17 on 24 (walk-r2 lane R; was 22).
+        // Reason's page title, 17 on 24 (was 22).
         17 => 24.0,
         n => (n as f32).max(28.0),
     }
@@ -217,13 +217,13 @@ impl Role {
     /// Page title (Reason R1, SOT Type scale: the settings page title 17): 17/420, at the UI weight; hierarchy by
     /// colour, not by bold.
     pub const PAGE_TITLE: Role = role(17.0, UI_WEIGHT);
-    /// A Pilot's name in its chat's top bar: the screen title's 17 at the name's 500 (walk r4 lane S, 13: "the CTO kind of
-    /// small").
+    /// A Pilot's name in its chat's top bar: the screen title's 17 at the name's 500 (smaller read
+    /// too small).
     pub const PILOT_TITLE: Role = role(17.0, FontWeight::MEDIUM);
     /// Settings page titles are the page title (UI-RULES 10, batch 2).
     pub const SETTINGS_TITLE: Role = Role::PAGE_TITLE;
-    /// Settings' own page title, row label and rail label, a step over the rest (owner, walk Nov 29: "Settings is okay,
-    /// but I'd like it a little bit bigger", then "I can't really tell if it got bigger"): 20, and 15 over a 14 line.
+    /// Settings' own page title, row label and rail label, a step over the rest, big enough that the
+    /// step shows: 20, and 15 over a 14 line.
     pub const SETTINGS_PAGE: Role = role(20.0, UI_WEIGHT);
     pub const SETTINGS_ROW: Role = role(15.0, FontWeight::NORMAL);
     pub const SETTINGS_NAV: Role = role(15.0, UI_WEIGHT);
@@ -258,9 +258,9 @@ impl Role {
     pub const BODY: Role = role(14.0, FontWeight::NORMAL);
     /// Names, card titles: 14/500.
     pub const NAME: Role = role(14.0, FontWeight::MEDIUM);
-    /// A list item's own name (review 12 §2: a provider's name at 600 over its 500 row action).
+    /// A list item's own name (a provider's name at 600 over its 500 row action).
     pub const ITEM_NAME: Role = role(14.0, FontWeight::SEMIBOLD);
-    /// An account's plan ("Max"), its one signed-in state (review 12 §2: 13 at 600 in text).
+    /// An account's plan ("Max"), its one signed-in state (13 at 600 in text).
     pub const PLAN: Role = role(13.0, FontWeight::SEMIBOLD);
     /// 001 "Secondary 13/400"; menu rows, settings labels, chip labels.
     pub const SECONDARY: Role = role(13.0, FontWeight::NORMAL);
@@ -340,7 +340,7 @@ pub fn label(s: impl Into<SharedString>, role: Role, color: Hsla) -> Div {
 }
 
 /// A channel's name as it reads everywhere (header, mentions, search, places): "#" against the name, no space
-/// between (owner, Nov 28 22:23 walk).
+/// between.
 pub fn channel_name(name: &str) -> String {
     format!("#{}", channel_input(name))
 }
@@ -378,7 +378,7 @@ thread_local! {
 }
 
 /// Every role text took while `f` ran ([`styled`], and text that sets a role's size itself and says so with [`seen`]),
-/// so a screen's test can hold it to its few roles (walk r4, shot 03: "three, four different fonts, sizes").
+/// so a screen's test can hold it to its few roles (never three or four different fonts and sizes).
 pub fn roles_in<R>(f: impl FnOnce() -> R) -> (R, Vec<Role>) {
     let outer = SEEN.with(|s| s.borrow_mut().replace(Vec::new()));
     let out = f();
@@ -549,16 +549,16 @@ mod tests {
         );
     }
 
-    /// Good Company BRAND 5 (contract change from Reason R1, Nov 19 2026; lighter, Max's walk Nov 22 2026: "everything
-    /// reads bold"): sizes 12, 13, 14, 15 and 17 only, weights 400 to read, 420 to scan and 500 to name or press, one
-    /// strong level per block; Funnel Display (26 and up) for the hero, the question and the
+    /// Good Company BRAND 5 (contract change from Reason R1, Nov 19 2026; lighter, so
+    /// not everything reads bold): sizes 12, 13, 14, 15 and 17 only, weights 400 to read, 420 to scan and 500 to name
+    /// or press, one strong level per block; Funnel Display (26 and up) for the hero, the question and the
     /// stat; mono 13 for code and the record (the mono label at 11 is the one exception the table allows).
     #[test]
     fn roles_follow_the_good_company_table() {
         let pair = |r: Role| (r.size, r.weight, r.mono);
         assert_eq!(UI_WEIGHT, FontWeight(420.0), "rows scan at 420");
         assert_eq!(pair(Role::ROW), (14.0, UI_WEIGHT, false), "sidebar row 14/420");
-        // Contract change (walk-r2 lane R, owner Nov 27 "look at how well Reason Machines does font hierarchies"): the
+        // Contract change (Reason Machines' font hierarchy as the reference): the
         // page title is Reason's Settings title, 17 / 420 on 24 (was 17 / 500 on 22); hierarchy by size, not weight.
         assert_eq!((pair(Role::PAGE_TITLE), line_of(Role::PAGE_TITLE)), ((REASON_PAGE_TITLE.0, UI_WEIGHT, false), REASON_PAGE_TITLE.1), "page title");
         assert_eq!(pair(Role::SECTION), (12.0, UI_WEIGHT, false), "section name 12/420");
@@ -592,7 +592,7 @@ mod tests {
         }
     }
 
-    /// Review 12 §5: the choice reads Small / Default / Large; a saved "medium" (the old word) still parses to Default.
+    /// The choice reads Small / Default / Large; a saved "medium" (the old word) still parses to Default.
     #[test]
     fn text_size_reads_small_default_large() {
         assert_eq!(TextSize::ALL.map(TextSize::word), ["Small", "Default", "Large"]);
@@ -604,7 +604,7 @@ mod tests {
         }
     }
 
-    /// Review 12 §5 (rewrites Nov 22's "Large at most a step over"): Small keeps 13.4/14, a 12 label stays legible at
+    /// Rewrites the earlier "Large at most a step over": Small keeps 13.4/14, a 12 label stays legible at
     /// 11.5; Large rises to 16/14, since 15/14 was hard to see. The scales are 0.957, 1 and 1.143.
     #[test]
     fn the_scales_are_0_957_1_and_1_143() {

@@ -562,7 +562,7 @@ impl Flow {
                             .child(
                                 div().flex_1().min_w_0().child(card::title_detail(
                                     label(title, Role::NAME, t.text1),
-                                    // Max, Nov 21 2026: a clip at the 12 px line box cut the g of "agent"; the clip
+                                    // A clip at the 12 px line box cut the g of "agent"; the clip
                                     // reaches past it (INK_OVERHANG), so descenders draw whole.
                                     Some(div().flex().child(nova_kit::typeface::clip_fill(label(line, Role::META, t.text3).debug_selector(move || format!("onb-first-{key}-text"))).debug_selector(move || format!("onb-first-{key}-clip")))),
                                 )),
@@ -972,7 +972,7 @@ pub(crate) mod tests {
         assert_eq!(Flow::new(2, Actions { mac: false, ..actions() }).devices[0].name, "This PC");
         assert_eq!(f.devices.len(), 1, "only devices the app knows: no fixture Mac mini or phone");
         let names: Vec<String> = onboarding_providers(&nova_kit::Theme::light()).iter().map(|p| p.name.to_string()).collect();
-        // Review 12: Google's models are offered through Antigravity, its one entry.
+        // Google's models are offered through Antigravity, its one entry.
         assert!(names.contains(&"Antigravity".to_string()) && !names.contains(&"Google".to_string()), "Google is offered as Antigravity: {names:?}");
     }
 
@@ -1063,7 +1063,7 @@ pub(crate) mod tests {
         // one-off styling. Since UI-RULES 4 they are one ink primary per step (`ink`, a pill by construction) and ghost
         // or outline pills (`Button::new` with the text or quiet kind).
         let code = include_str!("onboarding.rs").split("#[cfg(test)]\npub(crate) mod tests").next().unwrap();
-        // Nov 26 2026 (Max): Try a demo and Skip are the decision row's quiet pills (`card::quiet`, a pill by construction).
+        // Try a demo and Skip are the decision row's quiet pills (`card::quiet`, a pill by construction).
         let (inks, quiets, others) = (code.matches("ink(\"onb-").count(), code.matches("card::quiet(\"onb-").count(), code.matches("Button::new(\"onb-").count());
         let pills = code.matches(".pill()").count() + inks + quiets;
         assert_eq!(inks + quiets + others, pills, "every onboarding button is a pill through the shared Button");
@@ -1444,7 +1444,7 @@ pub(crate) mod tests {
         nova_kit::motion::set_virtual_now(Some(std::time::Instant::now() + std::time::Duration::from_secs(20)));
         redraw(cx);
         assert!(cx.debug_bounds("onb-first").is_some(), "back on the first question");
-        // Max, Nov 21 2026: the clip under each choice's line reaches past its 12 px line box, so the g of "agent" draws
+        // The clip under each choice's line reaches past its 12 px line box, so the g of "agent" draws
         // whole (a clip at the line box cut it).
         let o = nova_kit::typeface::INK_OVERHANG - 0.5;
         for f in First::ALL {
@@ -1456,7 +1456,7 @@ pub(crate) mod tests {
         assert_eq!(at(cx), provider_top, "the dots sit at the same height on both steps");
         // The preview says where the first screen opens, and the answer names it.
         assert!(cx.debug_bounds("onb-preview-landing-line").is_some(), "the main pane is not empty");
-        // Max, Nov 21 2026: the preview is the brand, not empty bars: the app icon heads the sidebar, the n with eyes
+        // The preview is the brand, not empty bars: the app icon heads the sidebar, the n with eyes
         // holds the main pane, and a Pilot's shape waits under People.
         // The logos are rasterised on the first frame, not loaded later: a picture element is drawn under each.
         for sel in ["onb-preview-app-icon", "onb-preview-mark", "onb-preview-pilot-shape", "onb-preview-app-icon-img", "onb-preview-mark-img"] {
@@ -1581,7 +1581,7 @@ pub(crate) mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    // #769 round 2 (review of PR 844): the reviewer's tests, ported with assertions where they printed.
+    // #769 round 2: adversarial tests, ported with assertions where they printed.
 
     fn named(kind: &str, name: &str, s: clis::SignIn) -> clis::Cli {
         clis::Cli { kind: kind.into(), name: name.into(), path: Some(std::path::PathBuf::from(format!("/x/{kind}"))), ..cli(true, None, s) }
@@ -1895,7 +1895,7 @@ pub(crate) mod tests {
 
     // UI-RULES 8: the side-by-side flow. The choice on the left, a live skeleton of the app on the right.
 
-    /// Max's Nov 26 2026 call: first run's answers are one stretched decision row, 60:40:40 (Try a demo and Skip were
+    /// First run's answers are one stretched decision row, 60:40:40 (Try a demo and Skip were
     /// bare words beside a short Continue).
     #[gpui::test]
     fn the_provider_steps_answers_are_one_stretched_sixty_forty_row(cx: &mut gpui::TestAppContext) {

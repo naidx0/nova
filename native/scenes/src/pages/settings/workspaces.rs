@@ -654,7 +654,7 @@ fn look_picker(path: &SharedString, look: &ProjectLook, cx: &App) -> Div {
         let p = path.clone();
         look_option(format!("ws-look-color-{c}"), &with(glyph, c, plain), c == color, titled(c).into(), cx, move |w, cx| set_look(p.clone(), glyph, c, plain, w, cx))
     });
-    // Review 10 (Max: "they don't have to choose a colored background"): Filled, or Plain (the glyph in the colour).
+    // A coloured background is optional: Filled, or Plain (the glyph in the colour).
     let styles = [(false, "filled", "Filled"), (true, "plain", "Plain, no background")].map(|(on, key, tip)| {
         let p = path.clone();
         look_option(format!("ws-look-style-{key}"), &with(glyph, color, on), on == plain, tip.into(), cx, move |w, cx| set_look(p.clone(), glyph, color, on, w, cx))
@@ -684,7 +684,7 @@ fn look_picker(path: &SharedString, look: &ProjectLook, cx: &App) -> Div {
 /// T5 (owner: "where do you add a project ... how do we pull them back"): the workspace's folders with Add project and
 /// Remove, and under them the removed ones with Add back.
 ///
-/// Review 7 (owner, Nov 20 2026): a table, not a card of pills: the folders flush on the page with a hairline under
+/// A table, not a card of pills: the folders flush on the page with a hairline under
 /// each, Remove as quiet text, and "+ Add project" as the list's last line.
 fn projects_card(ws: &SharedString, window: &mut Window, cx: &mut App) -> Div {
     let rows: Option<Vec<ProjectRow>> = ui(cx).real.as_ref().map(|r| r.api.projects_list().unwrap_or_default());
@@ -748,7 +748,7 @@ fn projects_card(ws: &SharedString, window: &mut Window, cx: &mut App) -> Div {
             let act = Button::quiet_text(ElementId::Name(sel.clone().into()), if removed { "Add back" } else { "Remove" }).on_click(move |_, w, cx| relink(ws.clone(), p.clone(), removed, w, cx));
             r = r.right(div().debug_selector(move || sel).child(act));
         }
-        // Review 10 (Max: right-click "whatever T3 Code allows"): the row's own menu, unless the page is asking.
+        // Right-click offers what T3 Code's does: the row's own menu, unless the page is asking.
         let held = |r: super::ui::Row| {
             let (ws, p) = (ws_menu.clone(), path.clone());
             div()
@@ -783,7 +783,7 @@ fn file_manager() -> &'static str {
     }
 }
 
-/// A project row's right-click menu (review 10, after T3 Code's): its icon and colour, Copy path, the folder in the
+/// A project row's right-click menu (after T3 Code's): its icon and colour, Copy path, the folder in the
 /// file manager, and Remove (Add back on a removed one).
 fn project_menu(ws: SharedString, path: SharedString, removed: bool, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) {
     let mut entries = Vec::new();
@@ -909,8 +909,8 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         settings = settings.child(r.right(c));
     }
 
-    // Review 7 (owner, Nov 20 2026: "you can connect more tools than just these four ... make sure that's very
-    // straightforward"): the same table as Projects, and its last line connects another tool on the Tools page.
+    // More tools than these four can connect, and that must be straightforward: the same table as Projects, and its
+    // last line connects another tool on the Tools page.
     let mut tools_card = super::ui::table("Connected tools", cx);
     let list = tools(cx);
     for (key, text, b) in list.into_iter() {
@@ -1059,7 +1059,7 @@ mod tests {
         );
     }
 
-    /// Review 10's workspace controls: Main's page holds the guardrails ("Ask before") beside Permissions and the spend
+    /// The workspace controls: Main's page holds the guardrails ("Ask before") beside Permissions and the spend
     /// limit; a switch saves the store's set, the same one Needs you's Controls card edits. Another workspace draws none.
     #[gpui::test]
     fn mains_settings_hold_the_guardrails_and_a_switch_saves_them(cx: &mut TestAppContext) {
@@ -1084,7 +1084,7 @@ mod tests {
         assert!(vcx.debug_bounds("ws-guardrails").is_none(), "another workspace draws no guardrails");
     }
 
-    /// Review 10 (Max: right-click "whatever T3 Code allows"): a project row's right-click opens its own menu: icon and
+    /// Right-click offers what T3 Code's does: a project row's right-click opens its own menu: icon and
     /// colour, Copy path, the folder in the file manager, Remove. Copy path fills the clipboard, Remove moves the row to
     /// Removed, and the removed row's menu offers Add back, which brings it back.
     #[gpui::test]
@@ -1125,7 +1125,7 @@ mod tests {
         assert!(vcx.update(|_, cx| ui(cx).ws_projects.iter().any(|(p, gone)| p.as_ref() == first && !*gone)), "Add back brought it back");
     }
 
-    /// Review 7 (owner, Nov 20 2026): a workspace's Projects and Connected tools are tables, not cards of pills: rows
+    /// A workspace's Projects and Connected tools are tables, not cards of pills: rows
     /// flush on the page with a hairline under each, no card behind them, Remove as quiet text on the table's right
     /// edge, the folder in its own column, and each list's last line a plus and its words that adds one. "+ Connect a
     /// tool" opens the Tools page, where more than the four shown connect.
@@ -1141,12 +1141,12 @@ mod tests {
             assert!(vcx.debug_bounds(leak(format!("section-card-{title}"))).is_none(), "{title} has no card behind it");
             assert!(vcx.debug_bounds(leak(format!("table-{title}"))).is_some(), "{title} is a table");
         }
-        // Contract change (Max, Nov 22: "open rows with hairlines, not cards"): the fixed settings are open rows too.
+        // Contract change (open rows with hairlines, not cards): the fixed settings are open rows too.
         assert!(vcx.debug_bounds("section-card-Settings").is_none() && vcx.debug_bounds("table-Settings").is_some(), "the settings are open rows too");
         let table = at(vcx, "table-Projects");
         let top = at(vcx, "table-Projects-top");
         let (p0, p1) = (at(vcx, "ws-project-0-0"), at(vcx, "ws-project-0-1"));
-        // Contract change (Max, Nov 27 walk: "look at their settings... match it thing for thing"): the rows sit in the
+        // Contract change (Reason's settings, matched thing for thing): the rows sit in the
         // section's group card, which spans the table, with no line between them.
         assert!(top.top() <= p0.top() && p0.left() == top.left() && p0.right() == top.right() && top.right() == table.right(), "rows span the card: {p0:?} in {top:?}");
         for (k, r) in [(0, p0), (1, p1)] {
@@ -1416,7 +1416,7 @@ mod tests {
         // The options are the sets themselves: the letters and every glyph, and every colour.
         let icons: Vec<String> = std::iter::once("letters").chain(PROJECT_GLYPHS).map(|g| format!("ws-look-glyph-{g}")).collect();
         let colours: Vec<String> = PROJECT_COLORS.iter().map(|c| format!("ws-look-color-{}", c.0)).collect();
-        // Review 10: the style, filled or plain.
+        // The style, filled or plain.
         let styles: Vec<String> = ["filled", "plain"].iter().map(|k| format!("ws-look-style-{k}")).collect();
         for sel in icons.iter().chain(&colours).chain(&styles) {
             let b = vcx.debug_bounds(leak(sel.clone())).unwrap_or_else(|| panic!("{sel} is offered"));
@@ -1430,7 +1430,7 @@ mod tests {
         let navy = gpui::rgb(project_look::color_hex("navy").unwrap()).into();
         assert_eq!(worn(vcx).map(|t| (t.glyph, t.fill)), Some((Some("globe"), navy)), "the sidebar's coding thread wears it");
         assert!(vcx.debug_bounds("ws-look").is_some(), "the picker stays open for the next press");
-        // Review 10 (Max: "they don't have to choose a colored background"): Plain keeps the glyph and colour, drops the
+        // A coloured background is optional: Plain keeps the glyph and colour, drops the
         // fill, and the sidebar's coding thread wears it; Filled brings the fill back.
         click(vcx, "ws-look-style-plain");
         let kept = api.projects_list().unwrap().into_iter().find(|r| r.path == path).expect("the project");
@@ -1471,8 +1471,8 @@ mod tests {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
     }
 
-    /// Plan section 16, Q2 (owner, Nov 20 2026, review 8: "new projects like T3 Code: clone a git URL ... new
-    /// folders"): Add project offers a folder, a clone and a new project, in that order. Clone opens its card beside the
+    /// Plan section 16, Q2 (new projects like T3 Code's: clone a git URL, new
+    /// folders): Add project offers a folder, a clone and a new project, in that order. Clone opens its card beside the
     /// newest project; a source that is not a repository keeps the card open with git's words, and a real one lands
     /// in the workspace with its icon and colour picker open.
     #[gpui::test]

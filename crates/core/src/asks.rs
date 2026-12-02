@@ -218,7 +218,7 @@ impl crate::Store {
     }
 
     /// The trend a Pilot last showed in `thread` (a `show` card of kind `trend`), when core can draw it: what a waiting
-    /// ask's card on Home shows beside the question (Fable home digest, Max's amendment: the chart inside the card).
+    /// ask's card on Home shows beside the question (the chart sits inside the card).
     pub fn shown_trend(&self, thread: i64) -> rusqlite::Result<Option<Value>> {
         let mut s = self.conn.prepare_cached(
             "SELECT body FROM messages WHERE thread_id=?1 AND kind='widget' \

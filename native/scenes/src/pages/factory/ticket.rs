@@ -499,7 +499,7 @@ mod tests {
         }
     }
 
-    /// Review 14: a card's decision fills its row, never a short pill at one side of a wide card.
+    /// A card's decision fills its row, never a short pill at one side of a wide card.
     #[gpui::test]
     fn merge_fills_its_card(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -544,7 +544,7 @@ mod tests {
         assert!(cx.debug_bounds(Box::leak(format!("ticket-asked-{id}").into_boxed_str())).is_some(), "the card says who asked");
     }
 
-    /// Walk r6, gap 5 (AU: "a second chat box, with a mic, still ships on real pages"; DECISIONS: "One box on every chat
+    /// No second chat box with a mic ships on real pages (DECISIONS: "One box on every chat
     /// surface", "No mic"): the ticket's talk ends in the kit's chat box on the sample as on the person's data, never
     /// a drawn one-row box with a mic.
     #[gpui::test]

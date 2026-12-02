@@ -1,4 +1,4 @@
-//! Memory dreams while the app is open (Max, Nov 27 2026: "auto set a routine they can observe and turn off easy").
+//! Memory dreams while the app is open, on a routine the person can see and turn off easily.
 //! A dream is the core's rule pass, then one short session on a cheap model of a connected agent
 //! (`sequence_core::naming::cheap_model`) that names the notes saying the same thing and the ones about a finished
 //! task. With no cheap model connected only the rules run. The session is the one a chat is named in: an empty folder,
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(notes(&s).len(), 8);
     }
 
-    /// The schedule's own check (Max: "auto set a routine they can observe and turn off easy"): a due dream runs once,
+    /// The schedule's own check (a routine the person can see and turn off easily): a due dream runs once,
     /// is not due again until its day is out, and with the switch off no dream runs however long it has been.
     #[tokio::test]
     async fn the_scheduled_check_dreams_when_due_and_never_while_off() {
