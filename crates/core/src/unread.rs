@@ -211,11 +211,24 @@ impl Store {
     /// from its stored `{"type":"text","delta":..}` (a reply folds into one such row when its turn ends). Rows the
     /// person wrote after it are passed over; `None` when no agent has spoken.
     pub fn last_reply(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        self.newest_words(thread_id, "")
+    }
+
+    /// The words the newest agent message ended on, for a thread's sidebar line: [`Store::last_reply`] from the run's
+    /// last step on. What it said on the way to a tool call ("Let me look at the folder first.") is its work's, not
+    /// its answer. A run that ends on a step, or says only blanks after it, gives its words before that step.
+    pub fn last_answer(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
+        self.newest_words(thread_id, "step")
+    }
+
+    /// A thread's newest agent text rows, joined: back to the row before them that is a turn's end, another author's
+    /// words or of kind `cut` (`""`: no such kind).
+    fn newest_words(&self, thread_id: i64, cut: &str) -> rusqlite::Result<Option<String>> {
         let mut st = self.conn.prepare_cached(
             "SELECT role, kind, author, body FROM messages
-             WHERE thread_id=?1 AND kind IN ('text','exit') ORDER BY id DESC LIMIT ?2",
+             WHERE thread_id=?1 AND kind IN ('text','exit',?3) ORDER BY id DESC LIMIT ?2",
         )?;
-        let rows = st.query_map(params![thread_id, ROWS_MAX], |r| {
+        let rows = st.query_map(params![thread_id, ROWS_MAX, cut], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -235,15 +248,15 @@ impl Store {
                 }
                 None => {}
                 Some(a) if agent_text && *a == author => parts.push(text_of(&body)),
+                // Only blanks since the cut: the words before it.
+                Some(_) if kind == cut && parts.iter().all(|p| p.trim().is_empty()) => {
+                    parts.clear();
+                    who = None;
+                }
                 Some(_) => break,
             }
         }
         Ok(who.map(|_| parts.into_iter().rev().collect()))
-    }
-
-    /// The words the newest agent message ended on, for a thread's sidebar line.
-    pub fn last_answer(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
-        self.last_reply(thread_id)
     }
 
     /// The newest message of a thread whoever said it, the person included (a channel's sidebar line). `None` when
