@@ -33,8 +33,9 @@ concurrency:
 # for a desk, not a fresh runner.
 env:
   CARGO_TERM_COLOR: always
-  # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::).
-  # They run on macOS; Linux runs every other one.
+  # The root tests that need a desktop: a browser that starts (seq-shell browser::) and the OS keyring (subscription::,
+  # whose imports keep this machine's peer key; a Linux runner has no Secret Service). They run on macOS; Linux runs
+  # every other one. A change to a module these tests name runs them too (scripts/ci-changes.mjs).
   MACOS_TESTS: >-
     package(seq-shell) & (test(/^browser::/) | test(/^subscription::/))
   CARGO_INCREMENTAL: "0"

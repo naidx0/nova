@@ -204,9 +204,12 @@ export function macTestModules(workflow) {
   return m ? [...m[1].matchAll(/test\(\/\^(\w+)::\//g)].map((x) => x[1]) : null;
 }
 
+/** A manifest's package name. */
+const pkgName = (toml) => /^\s*name\s*=\s*"([^"]+)"/m.exec(toml ?? "")?.[1] ?? "";
+
 /** Of `changed` (files that reach `target`), those only a macOS build or test can check (see `macRust` and `macBuild`),
  *  judged at both `base` and `head` so a change that adds or removes macOS-only code counts. A desktop package also
- *  counts the modules its macOS tests run. */
+ *  counts the modules its macOS tests run, and the modules of the package those tests name. */
 export function macosOnly(repo, target, changed, { base, head }) {
   const cache = new Map();
   const at = (rev) => (f) => {
@@ -221,8 +224,18 @@ export function macosOnly(repo, target, changed, { base, head }) {
   if (target.packages) {
     const names = macTestModules(at(head)(`${WORKFLOWS}/ci.yml`) ?? "");
     if (names === null) return changed;
-    const members = crateClosure(repo, target).members;
-    modules = members.flatMap((m) => names.flatMap((n) => [`${m}/src/${n}.rs`, `${m}/src/${n}`]));
+    const files = run("git", ["ls-tree", "-r", "--name-only", head], repo).split("\n").filter((f) => f.endsWith(".rs"));
+    for (const m of crateClosure(repo, target).members) {
+      const ident = pkgName(at(head)(`${m}/Cargo.toml`)).replace(/-/g, "_");
+      // The tests the filter names: a module of the crate, or an integration test of that name under tests/.
+      const own = names.flatMap((n) => [`${m}/src/${n}.rs`, `${m}/src/${n}`, `${m}/tests/${n}.rs`, `${m}/tests/${n}`]);
+      // And every module of the crate those tests name: they check it, so a change to it runs them.
+      const used = new Set();
+      for (const f of files.filter((f) => own.some((o) => under(o, f)))) {
+        for (const u of (at(head)(f) ?? "").matchAll(new RegExp(`\\b(?:crate|${ident})::(\\w+)`, "g"))) used.add(u[1]);
+      }
+      modules.push(...own, ...[...used].flatMap((n) => [`${m}/src/${n}.rs`, `${m}/src/${n}`]));
+    }
   }
   return changed.filter((f) => {
     if (modules.some((m) => under(m, f))) return true;
