@@ -170,7 +170,7 @@ pub fn card(window: &mut Window, cx: &mut App) -> Div {
                     cx.default_global::<State>().all = true;
                     cx.refresh_windows();
                 });
-                c.child(div().debug_selector(|| "import-github-more".into()).px(u(super::ui::ROW_PAD)).py(u(10.)).child(show))
+                c.child(div().debug_selector(|| "import-github-more".into()).px(u(super::ui::ROW_PAD)).py(u(nova_kit::units::sp_5)).child(show))
             })
         }
     }
