@@ -171,6 +171,8 @@ pub struct ToolRow {
     pub covers: Vec<(core::connectors::Scope, Vec<&'static str>)>,
     /// Rule 6: sends through it run without asking each time.
     pub never_ask_sends: bool,
+    /// Why its server failed when it was last asked; none while it answers, or before it was asked.
+    pub broken: Option<SharedString>,
 }
 
 impl ToolRow {
@@ -353,7 +355,9 @@ pub fn connectors(api: &Api) -> Vec<ToolRow> {
     s.connectors()
         .unwrap_or_default()
         .into_iter()
-        .map(|c| ToolRow {
+        .map(|c| (nova_data::seq_shell::connectors::broken_reason(&c), c))
+        .map(|(broken, c)| ToolRow {
+            broken: broken.map(Into::into),
             catalog: c.extra.get("catalog").and_then(|v| v.as_str()).map(|k| SharedString::from(k.to_string())),
             covers: covers_of(&c),
             brand: c.name.to_lowercase().split_whitespace().next().unwrap_or("").to_string().into(),

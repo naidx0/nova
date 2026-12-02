@@ -2536,6 +2536,29 @@ Event `connectors://changed` after every change. Checks (core `validate`, mirror
 1 to 40 characters, unique; a stdio command; an `https://` URL (or `http://localhost`, `127.0.0.1`, `[::1]`); at most 16 secrets,
 each name letters, digits, `-` and `_` (at most 64), unique, with a value; headers only for HTTP.
 
+**A row's state is its server's last answer.** Reading the catalogue (`tools_catalog`) also starts `tools_probe`: every
+connector whose `checked_at` is absent or 10 minutes old is counted again in the background, one at a time, as
+`connector_test` counts it. Each answer sets `checked_at` and the tools or `last_error`, keeps a 401 for the row's
+sign-in (the row then reads `needs_sign_in`), and sends `connectors://changed`. A connector being asked is not asked
+twice. A test and a run on a debug profile (`SEQUENCE_DEBUG_PROFILE`) reach only this machine: there only an HTTP server
+at `localhost` or a `127.` address is asked, and no command is started.
+
+A catalogue row's `state` (`tools_catalog`) is `available` (not set up), `connected`, `needs_sign_in` (a secret it names
+is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` (set up and signed in, and the last answer
+failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
+CLI reports as connected still reads `connected`.
+
+**What one agent gets** (`connectors::agent_servers`; the app command comes with the page that draws it). One `AgentServer` per server in that agent's run config, Nova's own first:
+`{ "server": "seqc_github", "name": "GitHub", "from": "connector", "connector": "c-github", "answer": "ok", "tools":
+["create_issue"], "tool_count": 26, "checked_at": 1792600000000, "error": "..." }`. `from` is `nova` (the `seq` server,
+with its tool count and no list), `connector` (each connector switched on for the agent; a teammate's own switch and
+delegated runs are not read here) or `agent` (a server the agent's own CLI last reported: a name and a state, never a
+list). `answer` is what the server last said: `ok`, `needs_sign_in` (a kept 401, a last answer that asked for a sign-in,
+or a named secret the credential store does not keep), `broken` (`error` says why) or `not_asked`. `tools` and
+`tool_count` are filled only for `ok`: a run gets no tool from a server that is down or signed out. `connector` and
+`error` are left out when absent. The read starts nothing and asks no server, so it answers for the one computer it runs
+on.
+
 **Who gets it** (`connectors::for_run`): a teammate's own switch wins over its agent's, and an agent's own entry in
 `providers` over `all_agents` (Tools' Connect and its switch set both; an agent the row has no entry for follows
 `all_agents`). Once per store, where the app opens it (`connectors::flip_old_agents`, app_kv

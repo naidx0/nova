@@ -1,5 +1,5 @@
 // A tiny fake MCP stdio server for the connector tests (crates/core/tests/connectors_probe.rs, seqd connector-run).
-// Usage: node server.mjs [--tools N] [--pages P] [--pidfile PATH] [--silent] [--record FILE] [--http]
+// Usage: node server.mjs [--tools N] [--pages P] [--pidfile PATH] [--silent] [--record FILE] [--http [--port N]]
 //   --tools N    serve N tools (tool_0 .. tool_{N-1}); default 3
 //   --pages P    split tools/list into P pages (nextCursor)
 //   --pidfile F  start a grandchild that sleeps, and write "<own pid> <grandchild pid>" to F (the tree-kill check)
@@ -28,7 +28,7 @@ const tools = Array.from({ length: n }, (_, i) => ({ name: `tool_${i}`, descript
 const per = Math.ceil(n / pages) || 1;
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 
-// --http: a streamable HTTP server on a free port instead (prints "PORT <n>" first). initialize answers JSON with a
+// --http: a streamable HTTP server on a free port (or --port N) instead (prints "PORT <n>" first). initialize answers JSON with a
 // session id, every other request answers as an event stream; it checks that requests after initialize carry the
 // session id and, with FAKE_HEADER set, that header's value.
 if (argv.includes("--http")) {
@@ -52,7 +52,7 @@ if (argv.includes("--http")) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n\n`);
     });
-  }).listen(0, "127.0.0.1", function () { process.stdout.write(`PORT ${this.address().port}\n`); });
+  }).listen(Number(opt("--port", "0")), "127.0.0.1", function () { process.stdout.write(`PORT ${this.address().port}\n`); });
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {
