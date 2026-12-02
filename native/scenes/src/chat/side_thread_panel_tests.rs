@@ -67,9 +67,11 @@ fn a_coding_sub_thread_beside_a_chat_starts_with_its_card_on_the_rail(cx: &mut T
     let column = at(vcx, "composer-column").expect("the sub-thread's chat box");
     assert!(f32::from(column.size.width) >= f32::from(panel.size.width) - f32::from(rail.size.width) - 64.0, "the thread has the panel's width: {column:?} in {panel:?}");
     assert!(!super::obs::minimized(), "the person's own choice for the card is untouched");
-    // Control: as its own page the coding thread stands its card.
-    let (_page, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(crate::pages::surfaces::scene_route("changes"), Chrome::Mac));
-    vcx.simulate_resize(size(px(1404.), px(864.)));
+    // Control: as its own page the coding thread stands its card (the run card's scene).
+    let s = crate::registry::find("ob-card").expect("the run card's scene");
+    let route = (s.route)();
+    let (_page, vcx) = cx.add_window_view(move |_, _| crate::Nova::new(route, Chrome::Mac));
+    vcx.simulate_resize(size(px(s.width), px(s.height)));
     settle(vcx);
     assert!(at(vcx, "obs-card").is_some(), "control: on its own page the card stands");
 }
