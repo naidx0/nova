@@ -252,8 +252,55 @@ pub fn target(key: &str, folder: Option<&Path>) -> Target {
     match inside {
         Some(_) if folder.is_some() && matches!(kind_of(path), Some((_, "Page"))) => Target::Page(abs),
         Some(rel) if pane_shows(&rel) => Target::Pane(format!("file/{rel}")),
+        // A file named by its whole path outside the folder opens in the pane too, by that path; a page outside stays
+        // `System` for the caller to show beside the chat.
+        None if p.is_absolute() && pane_shows(path) && !matches!(kind_of(path), Some((_, "Page"))) => {
+            Target::Pane(format!("file/{}", nova_data::seq_clis::strip_verbatim(p).to_string_lossy().replace('\\', "/")))
+        }
         _ => Target::System(abs),
     }
+}
+
+/// Whether the pane shows the file at `path` (every kind but office files and drawings).
+pub fn shows_in_pane(path: &Path) -> bool {
+    pane_shows(&path.to_string_lossy())
+}
+
+/// The file a bare or relative name `rel` stands for on a thread working in `folder`, whose runs touched `touched`
+/// (whole paths, oldest first). `None` keeps the name as it is.
+pub fn resolve(rel: &str, folder: Option<&Path>, touched: &[String]) -> Option<PathBuf> {
+    let r = Path::new(rel);
+    if rel.is_empty() || r.is_absolute() || r.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    if folder.is_some_and(|f| f.join(r).exists()) {
+        return None;
+    }
+    let whole: Vec<&Path> = touched.iter().rev().map(Path::new).filter(|p| p.is_absolute()).collect();
+    // A file of that name the run read or wrote, newest first; else that name beside (or under a folder above) one.
+    whole.iter().find(|p| p.ends_with(r) && p.is_file()).map(|p| p.to_path_buf()).or_else(|| {
+        whole.iter().find_map(|p| p.ancestors().skip(1).filter(|d| d.parent().is_some()).map(|d| d.join(r)).find(|c| c.is_file()))
+    })
+}
+
+/// The paths a thread's runs read and wrote, oldest first, from its stored rows: each read or edit step's target and
+/// each artifact's path.
+pub fn touched_paths(rows: &[nova_data::sequence_core::store::Message]) -> Vec<String> {
+    use nova_data::serde_json::Value;
+    let mut out = Vec::new();
+    for m in rows.iter().filter(|m| matches!(m.kind.as_str(), "step" | "artifact")) {
+        let Ok(v) = crate::json_from_str::<Value>(&m.body) else { continue };
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
+        let path = match s("type") {
+            "step" if matches!(s("kind"), "read" | "edit") => s("target"),
+            "artifact" => s("path"),
+            _ => "",
+        };
+        if !path.is_empty() {
+            out.push(path.to_string());
+        }
+    }
+    out
 }
 
 /// The extension a published artifact of `kind` is written out with.
@@ -397,16 +444,78 @@ mod tests {
             Target::Pane("file/out/pages.csv".into()),
             "an absolute path in the folder opens in the pane"
         );
+        // Was `Target::System`: a file the pane can show opened in another app when it sat outside the folder.
+        // Every file Nova can show opens in its own pane,
+        // by its whole path; only what it cannot show (a spreadsheet, a Word file) goes to the system app.
         let outside = std::env::temp_dir().join("elsewhere.md");
+        let whole = outside.to_string_lossy().replace('\\', "/");
         assert_eq!(
             target(&format!("file/{}", outside.display()), f),
-            Target::System(outside)
+            Target::Pane(format!("file/{whole}"))
         );
+        assert_eq!(
+            target(&format!("file/{whole}"), None),
+            Target::Pane(format!("file/{whole}")),
+            "with no folder too"
+        );
+        let sheet = std::env::temp_dir().join("elsewhere.xlsx");
+        assert_eq!(target(&format!("file/{}", sheet.display()), f), Target::System(sheet), "control: a spreadsheet outside still goes to its app");
         assert_eq!(
             target("artifact/tiers", f),
             Target::Artifact("tiers".into())
         );
         assert_eq!(target("canvas", f), Target::Pane("canvas".into()));
+    }
+
+    /// "Source `launch-brief.md`" opened the pane on "Cannot read launch-brief.md":
+    /// the name was read against the thread's folder (Agent Work) while the run had worked on
+    /// `Studio/docs/launch-brief.html` by its whole path. A bare or relative name resolves against where the run that
+    /// said it worked: the folder when the file is there, else a file of that name the run read or wrote, else that
+    /// name beside a file the run touched. Never a guessed root: nowhere known leaves the name as it was.
+    #[test]
+    fn a_bare_file_name_resolves_against_where_the_run_worked() {
+        let dir = std::env::temp_dir().join(format!("resolve-{}", std::process::id()));
+        let (folder, docs) = (dir.join("Agent Work"), dir.join("Studio").join("docs"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("launch-brief.md"), "# brief").unwrap();
+        std::fs::write(docs.join("launch-brief.html"), "<h1>page</h1>").unwrap();
+        std::fs::write(docs.join("notes.md"), "n").unwrap();
+        std::fs::write(folder.join("here.md"), "h").unwrap();
+        let f = Some(folder.as_path());
+        let page = docs.join("launch-brief.html").to_string_lossy().into_owned();
+        let notes = docs.join("notes.md").to_string_lossy().into_owned();
+
+        assert_eq!(resolve("launch-brief.md", f, std::slice::from_ref(&page)), Some(docs.join("launch-brief.md")), "beside the page the run wrote");
+        assert_eq!(resolve("docs/launch-brief.md", f, std::slice::from_ref(&page)), Some(docs.join("launch-brief.md")), "a relative path under a folder the run touched");
+        assert_eq!(resolve("notes.md", f, &[notes.clone(), page.clone()]), Some(docs.join("notes.md")), "a file of that name the run read");
+        assert_eq!(resolve("here.md", f, std::slice::from_ref(&page)), None, "control: in the folder, the folder's (kept as it is)");
+        assert_eq!(resolve("missing.md", f, std::slice::from_ref(&page)), None, "control: nowhere known, never guessed");
+        assert_eq!(resolve("launch-brief.md", f, &[]), None, "control: nothing touched, nothing guessed");
+        assert_eq!(resolve(&page, f, &[]), None, "control: a whole path is kept");
+        assert_eq!(resolve("../Studio/docs/notes.md", f, &[page]), None, "control: never climbs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The paths a thread's runs read and wrote, oldest first, from its stored rows: each read or edit step's target
+    /// and each artifact's path; words, commands and searches are not paths.
+    #[test]
+    fn the_paths_a_run_touched_come_from_its_step_rows() {
+        use nova_data::sequence_core::store::Message;
+        let row = |id: i64, kind: &str, body: &str| Message { id, thread_id: 1, role: "assistant".into(), kind: kind.into(), body: body.into(), created_at: id };
+        let rows = [
+            row(1, "text", "Here it is"),
+            row(2, "step", r#"{"type":"step","kind":"read","label":"Read","target":"C:\\w\\Studio\\docs\\launch-brief.md","status":"done"}"#),
+            row(3, "step", r#"{"type":"step","kind":"term","label":"Ran","target":"cargo test","status":"done"}"#),
+            row(4, "step", r#"{"type":"step","kind":"search","label":"Searched","target":"model factory","status":"done"}"#),
+            row(5, "step", r#"{"type":"step","kind":"edit","label":"Wrote","target":"C:\\w\\Studio\\docs\\launch-brief.html","status":"done"}"#),
+            row(6, "artifact", r#"{"type":"artifact","key":"k","title":"t","path":"C:\\w\\out\\plan.md","kind":"markdown"}"#),
+            row(7, "step", r#"{"type":"step","kind":"read","label":"Read","target":"","status":"done"}"#),
+        ];
+        assert_eq!(
+            touched_paths(&rows),
+            [r"C:\w\Studio\docs\launch-brief.md", r"C:\w\Studio\docs\launch-brief.html", r"C:\w\out\plan.md"]
+        );
     }
 
     /// Only a page inside the thread's folder is a Preview target. One outside is marked `System` here so a caller can

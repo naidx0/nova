@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use gpui::{div, uniform_list, AnyElement, App, Div, Font, FontWeight, IntoElement, ParentElement, Styled, StyledText, TextRun};
+use gpui::{div, px, uniform_list, AnyElement, App, Div, Font, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, TextRun};
 use nova_kit::typeface::{label, styled, MONO};
 use nova_kit::{u, ActiveTheme, Theme};
 
@@ -238,7 +238,7 @@ fn colour(tok: Tok, t: &Theme) -> gpui::Hsla {
 }
 
 /// One 22 tall row: the number right-aligned to 36, the code at 52 (the editor's gutter, 209).
-fn row(i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
+fn row(key: &str, i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
     let line = &doc.lines[i];
     let font = Font { family: MONO.into(), features: Default::default(), fallbacks: None, weight: FontWeight::NORMAL, style: gpui::FontStyle::Normal };
     let spans = match doc.lang {
@@ -249,7 +249,7 @@ fn row(i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
         .iter()
         .map(|(r, tok)| TextRun { len: r.len(), font: font.clone(), color: colour(*tok, t), background_color: None, underline: None, strikethrough: None, font_size: None })
         .collect();
-    let code = styled(MONO13, t.text1).child(StyledText::new(line.clone()).with_runs(runs));
+    let code = styled(MONO13, t.text1).child(nova_kit::selectable::selectable(format!("src:{key}:{i}"), StyledText::new(line.clone()).with_runs(runs)));
     div()
         .relative()
         .h(u(ROW_H))
@@ -258,18 +258,84 @@ fn row(i: usize, doc: &Doc, open: &mut bool, t: &Theme) -> Div {
         .child(div().absolute().left(u(52.)).h(u(ROW_H)).flex().items_center().child(code))
 }
 
-/// The file's lines, a screen at a time; `top` pads the first row.
+/// A file this many lines or fewer is laid out whole, as one run of text that selects across its lines; a longer one
+/// is drawn a screen of lines at a time, each line selecting on its own.
+pub const WHOLE_LINES: usize = 2000;
+
+/// The file's lines; `top` pads the first row. Its text selects for Copy.
 pub fn view(id: &str, doc: Arc<Doc>, top: f32, cx: &App) -> AnyElement {
-    let _ = cx;
+    if doc.lines.len() <= WHOLE_LINES {
+        return whole(id, &doc, top, cx);
+    }
+    let key = id.to_string();
     let n = doc.lines.len();
     uniform_list(gpui::ElementId::Name(id.to_string().into()), n, move |range, _, cx| {
         let t = cx.theme().clone();
         let mut open = doc.opens.get(range.start).copied().unwrap_or(false);
-        range.map(|i| row(i, &doc, &mut open, &t)).collect::<Vec<_>>()
+        range.map(|i| row(&key, i, &doc, &mut open, &t)).collect::<Vec<_>>()
     })
     .size_full()
     .pt(u(top))
     .into_any_element()
+}
+
+/// `text` (not a file: a page's markup beside a chat) in the code view, read as a file called `name`; split into lines
+/// once per text.
+pub fn text_view(id: &str, text: &str, name: &str, top: f32, cx: &App) -> AnyElement {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static CACHE: std::cell::RefCell<HashMap<String, (u64, Arc<Doc>)>> = Default::default();
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    let sum = h.finish();
+    let doc = CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(d) = c.get(id).filter(|v| v.0 == sum).map(|v| v.1.clone()) {
+            return d;
+        }
+        if c.len() >= 16 {
+            c.clear();
+        }
+        let d = Arc::new(Doc::new(text, name));
+        c.insert(id.to_string(), (sum, d.clone()));
+        d
+    });
+    view(id, doc, top, cx)
+}
+
+/// The whole file as one selectable run beside its line numbers, in a scroll, on the mono role's own line.
+fn whole(id: &str, doc: &Doc, top: f32, cx: &App) -> AnyElement {
+    let t = cx.theme();
+    let font = Font { family: MONO.into(), features: Default::default(), fallbacks: None, weight: FontWeight::NORMAL, style: gpui::FontStyle::Normal };
+    let run = |len: usize, color| TextRun { len, font: font.clone(), color, background_color: None, underline: None, strikethrough: None, font_size: None };
+    let (mut text, mut runs) = (String::new(), Vec::new());
+    let mut open = false;
+    for (i, line) in doc.lines.iter().enumerate() {
+        if i > 0 {
+            text.push('\n');
+            runs.push(run(1, t.text1));
+        }
+        match doc.lang {
+            Some(lang) => runs.extend(tokens(line, lang, &mut open).into_iter().map(|(r, tok)| run(r.len(), colour(tok, t)))),
+            None if !line.is_empty() => runs.push(run(line.len(), t.text1)),
+            None => {}
+        }
+        text.push_str(line);
+    }
+    let numbers = (1..=doc.lines.len()).fold(div().flex_none().w(u(36.)).flex().flex_col().items_end(), |c, i| {
+        c.child(div().h(u(nova_kit::typeface::line_of(MONO13))).flex().items_center().child(label(i.to_string(), MONO13, t.text3)))
+    });
+    let code = styled(MONO13, t.text1)
+        .whitespace_nowrap()
+        .child(nova_kit::selectable::selectable(format!("src:{id}"), StyledText::new(text).with_runs(runs)));
+    div()
+        .id(gpui::ElementId::Name(id.to_string().into()))
+        .size_full()
+        .overflow_y_scroll()
+        .pt(u(top))
+        .child(div().flex().child(numbers).child(div().ml(u(16.)).flex_1().min_w(px(0.)).overflow_hidden().child(code)))
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -304,6 +370,39 @@ mod tests {
         assert_eq!((t[0].1, &doc.lines[2][t[0].0.clone()]), (Tok::Comment, "three */"));
         assert_eq!(t.last().map(|x| x.1), Some(Tok::Plain));
         assert!(!open);
+    }
+
+    struct Host(Arc<Doc>);
+
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().child(view("src-test", self.0.clone(), 0., cx))
+        }
+    }
+
+    /// A JSON file in the pane selected nothing. A file's text in the viewer
+    /// selects like any text: a drag from one line into the next picks the words across both, for Copy.
+    #[gpui::test]
+    fn a_files_text_selects_across_lines_for_copy(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_kit::selectable::bind_keys(cx);
+        });
+        let doc = Arc::new(Doc::new("{\n  \"name\": \"site\",\n  \"pages\": 3\n}\n", "config/site.json"));
+        let (_, vcx) = cx.add_window_view(|_, _| Host(doc));
+        vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(400.)));
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let run = vcx.debug_bounds("sel:src:src-test").expect("the file's text is a selectable run");
+        let row = gpui::px(nova_kit::typeface::line_of(MONO13));
+        let (from, to) = (gpui::point(run.left() + gpui::px(1.), run.top() + row / 2.), gpui::point(run.left() + gpui::px(60.), run.top() + row * 1.5));
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let picked = vcx.update(|_, cx| nova_kit::selectable::selected_text(cx)).expect("the drag selected the file's words");
+        assert!(picked.starts_with("{\n") && picked.contains("\"na"), "across both lines: {picked:?}");
     }
 
     #[test]

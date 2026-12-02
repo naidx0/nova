@@ -618,6 +618,33 @@ fn lines(
     }
 }
 
+/// A Markdown file's blocks, parsed once and kept while its size and time on disk stay the same (the Read view read
+/// and parsed the whole file on every frame).
+fn md_doc(ws: &dyn Workspace, file: &str) -> Result<Arc<Vec<Block>>, String> {
+    type Cache = HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, u64, Arc<Vec<Block>>)>;
+    thread_local! {
+        static CACHE: std::cell::RefCell<Cache> = Default::default();
+    }
+    let Some(path) = ws.abs(file) else {
+        return read_text(ws, file).map(|text| Arc::new(parse::markdown(&text)));
+    };
+    let meta = std::fs::metadata(&path).map_err(|e| format!("Cannot read {file}: {e}"))?;
+    let stamp = (meta.modified().ok(), meta.len());
+    if let Some(d) = CACHE.with(|c| c.borrow().get(&path).filter(|v| (v.0, v.1) == stamp).map(|v| v.2.clone())) {
+        return Ok(d);
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {file}: {e}"))?;
+    let doc = Arc::new(parse::markdown(&String::from_utf8_lossy(&bytes)));
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 16 {
+            c.clear();
+        }
+        c.insert(path, (stamp.0, stamp.1, doc.clone()));
+    });
+    Ok(doc)
+}
+
 fn read_text(ws: &dyn Workspace, file: &str) -> Result<String, String> {
     ws.read(file)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -657,12 +684,12 @@ fn markdown(st: &Entity<PaneState>, ws: &dyn Workspace, file: &str, cx: &mut App
     let seg = Segmented::view("md-mode", ["Read", "Source"], source as usize)
         .on_change(move |i, w, cx| update(&st2, w, cx, |s| s.md_source = i == 1))
         .into_any_element();
-    let body: AnyElement = match read_text(ws, file) {
+    let body: AnyElement = match md_doc(ws, file) {
         _ if source => lines(st, ws, file, "md-source", cx),
         Err(e) => notice(e, cx).into_any_element(),
-        Ok(text) => scroll("md-read")
+        Ok(blocks) => scroll("md-read")
             .debug_selector(|| "md-read".into())
-            .child(reader(&parse::markdown(&text), cx))
+            .child(reader(&blocks, cx))
             .into_any_element(),
     };
     with_toolbar(Kind::Markdown.glyph(), file, Some(seg), body, cx)
@@ -720,7 +747,7 @@ fn inline_runs(runs: &[Inline], weight: FontWeight, color: gpui::Hsla, cx: &App)
 }
 
 fn reader(blocks: &[Block], cx: &App) -> Div {
-    md_blocks(blocks, cx)
+    md_blocks("md-read", blocks, cx)
         .pl(u(sp_16))
         .pr(u(sp_16))
         .pt(u(sp_12))
@@ -728,11 +755,14 @@ fn reader(blocks: &[Block], cx: &App) -> Div {
 }
 
 /// Markdown blocks laid out as the reader lays them, with no padding of their own (a Page's text block uses it too).
-pub(super) fn md_blocks(blocks: &[Block], cx: &App) -> Div {
+pub(super) fn md_blocks(key: &str, blocks: &[Block], cx: &App) -> Div {
+    use nova_kit::selectable::selectable;
     let t = cx.theme();
     let mut col = div().flex().flex_col();
     let mut prev: Option<&Block> = None;
-    for b in blocks {
+    for (i, b) in blocks.iter().enumerate() {
+        // Each block's words select for Copy.
+        let sel = |part: usize| format!("{key}:{i}:{part}");
         let gap = match (prev, b) {
             (None, _) => 0.0,
             (Some(_), Block::Heading(..)) => 20.0,
@@ -750,18 +780,18 @@ pub(super) fn md_blocks(blocks: &[Block], cx: &App) -> Div {
                     .line_height(u(lh))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text1)
-                    .child(inline_runs(runs, FontWeight::SEMIBOLD, t.text1, cx))
+                    .child(selectable(sel(0), inline_runs(runs, FontWeight::SEMIBOLD, t.text1, cx)))
                     .into_any_element()
             }
             Block::Paragraph(runs) => div()
                 .text_size(u(MD_BODY))
                 .line_height(u(nova_kit::typeface::line_of(Role::MESSAGE)))
                 .text_color(t.text2)
-                .child(inline_runs(runs, FontWeight::NORMAL, t.text2, cx))
+                .child(selectable(sel(0), inline_runs(runs, FontWeight::NORMAL, t.text2, cx)))
                 .into_any_element(),
             Block::Bullets(items) => {
                 let mut list = div().flex().flex_col();
-                for item in items {
+                for (j, item) in items.iter().enumerate() {
                     list = list.child(
                         div()
                             .flex()
@@ -781,7 +811,7 @@ pub(super) fn md_blocks(blocks: &[Block], cx: &App) -> Div {
                                     .text_size(u(MD_BODY))
                                     .line_height(u(nova_kit::typeface::line_of(Role::MESSAGE)))
                                     .text_color(t.text2)
-                                    .child(inline_runs(item, FontWeight::NORMAL, t.text2, cx)),
+                                    .child(selectable(sel(j), inline_runs(item, FontWeight::NORMAL, t.text2, cx))),
                             ),
                     );
                 }
@@ -795,7 +825,7 @@ pub(super) fn md_blocks(blocks: &[Block], cx: &App) -> Div {
                 .line_height(u(22.))
                 .font_family(nova_kit::typeface::MONO)
                 .text_color(t.text1)
-                .child(code.trim_end().to_string())
+                .child(selectable(sel(0), StyledText::new(code.trim_end().to_string())))
                 .into_any_element(),
         };
         col = col.child(div().mt(u(gap)).child(el));
@@ -1321,6 +1351,24 @@ mod tests {
         assert_eq!(f[1].text, "\"pages\": [ 3 items ],");
         assert_eq!(f.len(), 5);
         assert_eq!(f[1].opens.as_deref(), Some("/pages"));
+    }
+
+    /// The Read view read and parsed the whole file again on every
+    /// frame. A Markdown file is parsed once and kept while it is unchanged on disk; a change is read again.
+    #[test]
+    fn a_markdown_file_is_parsed_once_until_it_changes() {
+        let dir = std::env::temp_dir().join(format!("md-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("brief.md"), "# Launch Brief\n\nThe idea.\n").unwrap();
+        let ws = super::super::data::DiskWorkspace::folder(&dir);
+        let first = md_doc(&ws, "brief.md").expect("it reads");
+        assert!(matches!(first.first(), Some(Block::Heading(1, _))), "{first:?}");
+        assert!(Arc::ptr_eq(&first, &md_doc(&ws, "brief.md").unwrap()), "parsed once");
+        std::fs::write(dir.join("brief.md"), "# Launch Brief\n\nThe idea, longer now.\n\n## Next\n").unwrap();
+        let again = md_doc(&ws, "brief.md").unwrap();
+        assert!(!Arc::ptr_eq(&first, &again) && again.len() > first.len(), "read again once it changed: {again:?}");
+        assert!(md_doc(&ws, "gone.md").is_err(), "control: a missing file says so");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).

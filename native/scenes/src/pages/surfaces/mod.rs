@@ -36,6 +36,7 @@ mod remote;
 pub(crate) use remote::drive_control;
 pub mod revert;
 mod source;
+pub use source::text_view;
 pub mod stream;
 mod terminal;
 #[cfg(feature = "terminal")]

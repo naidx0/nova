@@ -58,7 +58,10 @@ impl DiskWorkspace {
     }
 
     fn resolve(&self, rel: &str) -> Option<PathBuf> {
-        // Paths come from our own listings, but never leave the root.
+        // A file a run named by its whole path is read where it is; a relative name never leaves the root.
+        if let Some(p) = whole(rel) {
+            return Some(p);
+        }
         if rel.split('/').any(|seg| seg == "..") || Path::new(rel).is_absolute() {
             return None;
         }
@@ -100,17 +103,26 @@ impl Workspace for NoFolder {
         SharedString::default()
     }
 
-    fn read(&self, _: &str) -> std::io::Result<Vec<u8>> {
-        Err(std::io::ErrorKind::NotFound.into())
+    fn read(&self, rel: &str) -> std::io::Result<Vec<u8>> {
+        match whole(rel) {
+            Some(p) => cached(&p, || std::fs::read(&p).map_err(|e| e.to_string())).map_err(std::io::Error::other),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        }
     }
 
     fn list(&self, _: &str) -> Vec<Entry> {
         Vec::new()
     }
 
-    fn abs(&self, _: &str) -> Option<PathBuf> {
-        None
+    fn abs(&self, rel: &str) -> Option<PathBuf> {
+        whole(rel).filter(|p| p.exists())
     }
+}
+
+/// `rel` when it is a whole path (a file a run named outside its folder): read where it is. Never a folder listing.
+fn whole(rel: &str) -> Option<PathBuf> {
+    let p = Path::new(rel);
+    (p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir)).then(|| p.to_path_buf())
 }
 
 /// A per-thread cache of file reads and listings that lives one second.
@@ -496,6 +508,27 @@ mod tests {
         let names: Vec<&str> = signup.iter().map(|e| file_name(&e.path)).collect();
         assert_eq!(names, ["EmailField.tsx", "fields.ts", "SignupForm.tsx", "useSignup.ts"]);
         assert!(ws.read("../Cargo.toml").is_err(), "never leaves the root");
+    }
+
+    /// A file a run named by its whole path outside the thread's folder reads in the pane, in a folder or none; a relative
+    /// name still never climbs out of the folder.
+    #[test]
+    fn a_file_named_by_its_whole_path_reads_in_any_workspace() {
+        let dir = std::env::temp_dir().join(format!("ws-abs-{}", std::process::id()));
+        let (root, other) = (dir.join("Agent Work"), dir.join("Studio").join("docs"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let file = other.join("launch-brief.md");
+        std::fs::write(&file, "# Launch Brief\n").unwrap();
+        let whole = file.to_string_lossy().replace('\\', "/");
+        let ws = DiskWorkspace::folder(&root);
+        assert_eq!(ws.read(&whole).unwrap(), b"# Launch Brief\n");
+        assert_eq!(ws.abs(&whole).map(|p| p.exists()), Some(true));
+        assert_eq!(NoFolder.read(&whole).unwrap(), b"# Launch Brief\n", "a thread with no folder reads it too");
+        assert!(NoFolder.abs(&whole).is_some());
+        assert!(ws.read("../Studio/docs/launch-brief.md").is_err(), "control: a relative name never leaves the folder");
+        assert!(NoFolder.read("launch-brief.md").is_err(), "control: no folder, no relative names");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

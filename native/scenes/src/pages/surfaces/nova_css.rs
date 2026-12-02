@@ -137,13 +137,46 @@ pub fn icon_rules(html: &str) -> String {
     out
 }
 
+/// What a page says about light and dark: `Some(true)` dark only, `Some(false)` light only (said, or a design of its
+/// own made for a browser's white ground), `None` both or nothing said (it follows the app).
+fn page_scheme(html: &str) -> Option<bool> {
+    let lower = html.to_ascii_lowercase();
+    if lower.contains("prefers-color-scheme") {
+        return None;
+    }
+    let (mut light, mut dark) = (false, false);
+    for (i, _) in lower.match_indices("color-scheme") {
+        // In a tag (`<meta name="color-scheme" content="dark">`, either attribute first) the whole tag; in a style
+        // sheet the declaration.
+        let open = lower[..i].rfind('<').filter(|&o| lower[..i].rfind('>').is_none_or(|c| c < o));
+        let said = match open {
+            Some(o) => &lower[o..lower[i..].find('>').map_or(lower.len(), |e| i + e)],
+            None => &lower[i..lower[i..].find([';', '}', '<']).map_or(lower.len(), |e| i + e)],
+        };
+        light |= said.contains("light");
+        dark |= said.contains("dark");
+    }
+    match (light, dark) {
+        (true, true) => None,
+        (false, true) => Some(true),
+        (true, false) => Some(false),
+        // Its own colours and no word on dark: it was made for the white ground a browser gives it.
+        (false, false) => ((lower.contains("<style") || lower.contains("style=")) && lower.contains("color")).then_some(false),
+    }
+}
+
 /// `html` with Nova's tokens first in its head (or before it all, for a fragment); a page that has them already is
-/// left as it is.
+/// left as it is. The tokens are the app's theme unless the page was made for one ground: then that ground's.
 pub fn with_tokens(html: &str, t: &Theme) -> String {
     if html.contains(MARK) {
         return html.to_string();
     }
-    let style = format!("{MARK}{}{}</style>", sheet(t), icon_rules(html));
+    let own = match page_scheme(html) {
+        Some(true) if t.mode != Mode::Dark => Some(Theme::dark()),
+        Some(false) if t.mode == Mode::Dark => Some(Theme::light()),
+        _ => None,
+    };
+    let style = format!("{MARK}{}{}</style>", sheet(own.as_ref().unwrap_or(t)), icon_rules(html));
     let lower = html.to_ascii_lowercase();
     let at = lower
         .find("<head")
@@ -214,6 +247,45 @@ mod tests {
             assert!(!body[0].contains(cap), "the body box is capped ({cap}): {}", body[0]);
         }
         assert!(body[0].contains("680px"), "a plain page still reads in its 680 column: {}", body[0]);
+    }
+
+    /// The ground and ink a page is given, from its injected sheet.
+    fn ground(page: &str) -> (bool, String) {
+        let dark = page.contains("color-scheme:dark;");
+        let bg = page.split("--seq-bg:").nth(1).and_then(|r| r.split(';').next()).unwrap_or_default().to_string();
+        (dark, bg)
+    }
+
+    /// A page styled for a light ground (its own dark ink, no ground of its own, as a browser
+    /// shows it on white) was given the dark app's ground and colour scheme, and read as dark text on dark. A page
+    /// renders as its author styled it: one with its own design and no word on dark gets the light ground, one that
+    /// asks for dark only gets dark, one that supports both and a plain page follow the app.
+    #[test]
+    fn a_page_keeps_the_scheme_its_author_styled_it_for() {
+        let (light, dark) = (Theme::light(), Theme::dark());
+        let (light_bg, dark_bg) = (css(light.bg), css(dark.bg));
+        let authored = "<html><head><style>body{color:#1a1a1a;font:16px sans-serif}.box{border:1px solid #e5e5e5}</style></head><body><h1>Launch Brief</h1></body></html>";
+        assert_eq!(ground(&with_tokens(authored, &dark)), (false, light_bg.clone()), "a light page in the dark app keeps a light ground");
+        assert_eq!(ground(&with_tokens(authored, &light)), (false, light_bg.clone()));
+        let inline = "<p style=\"color:#222\">Plan</p>";
+        assert_eq!(ground(&with_tokens(inline, &dark)), (false, light_bg.clone()), "inline colours are a design too");
+
+        let dark_only = "<html><head><meta name=\"color-scheme\" content=\"dark\"><style>body{background:#0b0b0c;color:#fff}</style></head></html>";
+        assert_eq!(ground(&with_tokens(dark_only, &light)), (true, dark_bg.clone()), "a dark page in the light app stays dark");
+        let dark_css = "<style>:root{color-scheme: dark}body{color:#eee}</style><p>x</p>";
+        assert_eq!(ground(&with_tokens(dark_css, &light)), (true, dark_bg.clone()));
+        let meta_first = "<meta content='dark' name='color-scheme'><style>body{color:#eee}</style>";
+        assert_eq!(ground(&with_tokens(meta_first, &light)), (true, dark_bg.clone()), "attribute order does not matter");
+
+        let both = "<style>body{color:#111}@media (prefers-color-scheme: dark){body{color:#eee}}</style><p>x</p>";
+        assert_eq!(ground(&with_tokens(both, &dark)), (true, dark_bg.clone()), "a page that supports both follows the app");
+        assert_eq!(ground(&with_tokens(both, &light)), (false, light_bg.clone()));
+        let both_meta = "<meta name=\"color-scheme\" content=\"light dark\"><style>body{color:CanvasText}</style>";
+        assert_eq!(ground(&with_tokens(both_meta, &dark)), (true, dark_bg.clone()));
+
+        let plain = "<h1>Plan</h1><p>No design of its own.</p>";
+        assert_eq!(ground(&with_tokens(plain, &dark)), (true, dark_bg), "control: a plain page follows the app's dark");
+        assert_eq!(ground(&with_tokens(plain, &light)), (false, light_bg));
     }
 
     /// Tokens go first in the head, wrap a fragment, and are never added twice.

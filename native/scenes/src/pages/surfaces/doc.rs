@@ -398,7 +398,7 @@ pub fn block(
                 .pt(u(sp_4))
                 .into_any_element()
         }
-        "text" => super::files::md_blocks(&super::parse::markdown(str_of(d, "text")), cx)
+        "text" => super::files::md_blocks(&format!("page-text-{i}"), &super::parse::markdown(str_of(d, "text")), cx)
             .into_any_element(),
         "controls" => {
             let mut row = div()
