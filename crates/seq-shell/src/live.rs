@@ -1588,6 +1588,12 @@ impl Live {
             title,
             teammate.as_ref().map(|t| t.name.as_str()),
         );
+        // Titled from its task's first words, it is named once made, as a new thread is.
+        let from_task = asked_title
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty);
+        let (task_words, made) = (prompt.clone(), title.clone());
         // #1042: a side thread for a Pilot at or over its spend limit is never made; the lead's call gets why.
         if let Some(t) = &teammate {
             crate::home::pilot_cap(&live.store.lock().unwrap(), Some(&live.data), &t.id)?;
@@ -1742,7 +1748,35 @@ impl Live {
             tx,
             isolate,
         });
+        if from_task {
+            live.name_side(tid, task_words, made);
+        }
         Ok((tid, task_id))
+    }
+
+    /// Names side thread `tid`, made as `made` from its task's first words, from `task` as a new thread is named
+    /// ([`crate::naming::name_on`]), in the background: the name lands only while the title is still `made`.
+    fn name_side(self: &Arc<Self>, tid: i64, task: String, made: String) {
+        let live = self.clone();
+        crate::rt::spawn(async move {
+            let Some(title) = crate::naming::name_on(&live, tid, &task, "").await.title else {
+                return;
+            };
+            let renamed = {
+                let s = live.store.lock().unwrap();
+                s.thread(tid)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.title == made)
+                    && s.rename_thread(tid, &title).unwrap_or(false)
+            };
+            if renamed {
+                let _ = live.events.send(
+                    "thread://renamed",
+                    json!({ "thread_id": tid, "title": title }),
+                );
+            }
+        });
     }
 
     /// A side thread of `parent` for a teammate on another of the person's computers (docs/PEER-CHATS-PLAN.md 17d): made
@@ -14453,6 +14487,69 @@ with your Edit or Write tools, run tests with the project's own test command, an
             told.lock().unwrap().as_slice(),
             [json!({"thread_id": parent, "after": 4, "upto": 6})]
         );
+    }
+
+    /// A Pilot's side thread kept its task's first words as its name ("In the Pure3SI project folder, make a
+    /// simple..."): one titled from its task is named once made, as a new thread is (the fake namer takes the task's
+    /// first words that say what the work is). Control: a title its lead gave stays.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn a_side_thread_titled_from_its_task_gets_a_short_name() {
+        let dir = scratch("side-named");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        let lead = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread_as(
+                "lead",
+                "claude",
+                None,
+                "chat",
+                Some(&project.to_string_lossy()),
+            )
+            .unwrap();
+        let spawn = |title: Option<&str>, prompt: &str| {
+            live.spawn_side(SideSpawn {
+                parent: lead,
+                agent: "claude".into(),
+                run: Default::default(),
+                prompt: prompt.into(),
+                title: title.map(Into::into),
+                depth: 1,
+                judge: Judge::Mode(Mode::Auto),
+                teammate: None,
+                capped: false,
+            })
+            .unwrap()
+            .0
+        };
+        let task =
+            "In the Pure3SI project folder, make a simple page that shows the research document.";
+        let named = spawn(None, task);
+        let kept = spawn(
+            Some("Viewer page"),
+            "Build the viewer page for the research document.",
+        );
+        let title = |t: i64| live.store.lock().unwrap().thread(t).unwrap().unwrap().title;
+        assert_eq!(
+            title(named),
+            delegation_title(task),
+            "control: made from the task's first words"
+        );
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while title(named) == delegation_title(task) && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            title(named),
+            "Pure3si project folder make",
+            "named as a new thread is"
+        );
+        assert_eq!(title(kept), "Viewer page", "a title the lead gave stays");
     }
 
     #[cfg(any(windows, target_os = "linux"))]
