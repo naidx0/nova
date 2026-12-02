@@ -274,7 +274,12 @@ struct ConnEntry {
     tx: tokio::sync::mpsc::Sender<Vec<u8>>,
     /// Who dialed: on a double connection both ends send on the one the lower key dialed.
     dialer: KeyId,
+    since: Instant,
 }
+
+/// A connection this old is not the other half of two dials that crossed: when its peer dials again, it is dead on
+/// the peer's side.
+const SUPERSEDED_AFTER: Duration = Duration::from_secs(5);
 
 struct Dialing {
     busy: bool,
@@ -531,6 +536,31 @@ impl Shared {
     }
 
     fn register(&self, k: KeyId, entry: ConnEntry) {
+        // A machine dials only while it has no connection here (`start_dial`). So a connection `k` has just dialed
+        // means the older ones are gone on its side (it restarted), though they have not timed out here yet: they
+        // close now and the new one is announced as a new link, so sessions sync over it. Left alone, this side kept
+        // writing to the dead one and nothing said the link was back.
+        let stale: Vec<ConnEntry> = if entry.dialer == k {
+            let mut conns = lock(&self.conns);
+            match conns.get_mut(&k) {
+                Some(v) => {
+                    let (old, young) = std::mem::take(v)
+                        .into_iter()
+                        .partition(|c| c.since.elapsed() >= SUPERSEDED_AFTER);
+                    *v = young;
+                    old
+                }
+                None => vec![],
+            }
+        } else {
+            vec![]
+        };
+        for c in &stale {
+            c.conn.close(VarInt::from_u32(0), b"superseded");
+        }
+        if !stale.is_empty() && !self.connected(&k) {
+            self.broadcast(LinkEvent::PeerDown(k));
+        }
         let first = {
             let mut conns = lock(&self.conns);
             let v = conns.entry(k).or_default();
@@ -1231,6 +1261,7 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             conn: conn.clone(),
             tx,
             dialer,
+            since: Instant::now(),
         },
     );
     let writer = async {
