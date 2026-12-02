@@ -1772,6 +1772,11 @@ pub fn shimmer_weight(x: f32, phase: f32) -> f32 {
     }
 }
 
+/// The shimmer's brightness (0..1) on letter `i` of a text of `n` letters, `t` after its loop began.
+pub fn shimmer_at(i: usize, n: usize, t: Duration) -> f32 {
+    shimmer_weight((i as f32 + 0.5) / n.max(1) as f32, shimmer_phase(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
