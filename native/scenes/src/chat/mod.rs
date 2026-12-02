@@ -39,31 +39,31 @@ pub mod refs;
 mod rev1077_tests;
 mod rev1182_tests;
 mod rev1216_tests;
-mod walk1255_tests;
-mod walk1739_tests;
+mod run_track_tests;
+mod turn_track_tests;
 mod view_cache_tests;
-mod walkr2_f_tests;
-mod walkr2_b_tests;
-mod walkr2_l_tests;
-mod walkr4_s_tests;
-mod walkr4_ra_tests;
-mod walkr4_f1_tests;
-mod walkr5_d3_tests;
-mod walkr5_k1_tests;
-mod walkr6_ob_tests;
-mod walkr6_m2_picture_tests;
-mod walkr6_gc_tests;
-mod walkr6_fl3_tests;
-mod walkr6_gb_tests;
-mod walkr6_at_tests;
-mod walkr6_rt_tests;
+mod sub_thread_rows_tests;
+mod thread_panel_fit_tests;
+mod session_layout_tests;
+mod chrome_settings_tests;
+mod sub_thread_reports_tests;
+mod tool_rows_tests;
+mod delegation_tree_tests;
+mod file_link_gap_tests;
+mod run_card_tests;
+mod own_picture_tests;
+mod channel_reports_tests;
+mod pilot_dm_details_tests;
+mod pilot_talk_tests;
+mod attachment_card_tests;
+mod coding_routing_tests;
 mod chatpage_tests;
-mod walkr6_ct_tests;
-mod walkr6_cx_tests;
-mod walkr6_gb2_tests;
-mod walkr6_lr_tests;
-mod walkr6_lr2_tests;
-mod walkr6_ny_tests;
+mod coding_thread_work_tests;
+mod context_panel_tests;
+mod message_files_tests;
+mod live_run_fold_tests;
+mod live_run_stage_tests;
+mod needs_you_glyph_tests;
 mod run_preview_tests;
 mod run_view_tests;
 mod workspace_chats_tests;
@@ -3596,7 +3596,7 @@ mod tests {
     }
 
     // a_new_channels_name_field_has_no_empty_band_under_it went with the name row (owner: "maybe
-    // a pop-up will be cleaner") asks the name in a dialog, walkr2_l_tests::r6_chat_channel_asks_its_name_in_a_dialog.
+    // a pop-up will be cleaner") asks the name in a dialog, session_layout_tests::r6_chat_channel_asks_its_name_in_a_dialog.
 
     // a_new_coding_threads_line_holds_project_computer_worktree_and_branch is rewritten as
     // strip::tests::the_strip_reads_computer_folder_then_workspace_and_branch_at_the_right (Fable decision, Nov 23).

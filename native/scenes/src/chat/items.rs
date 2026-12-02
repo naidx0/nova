@@ -8622,7 +8622,7 @@ mod route_tests {
 
     /// Contract change (no diff in the chat at all): a finished coding run no longer says which files
     /// it changed under its line (Round 3's "2 files changed | +30 -5"); the thread's panel carries its +/- instead
-    /// (`walkr6_lr_tests`). Its words for a group of steps in a row are T3 Code's.
+    /// (`live_run_fold_tests`). Its words for a group of steps in a row are T3 Code's.
     #[test]
     fn a_group_of_steps_says_what_it_did_in_t3_codes_words() {
         let step = |glyph: &'static str| Step { glyph, text: "x".into(), meta: None, running: false, failed: false, opens: None, call: None };

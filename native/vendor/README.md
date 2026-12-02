@@ -149,7 +149,7 @@ their selector in the real window, never with the OS pointer. Shipped builds hav
 every image (polychrome sprite) in the last frame's scene, beside `painted_quads`.
 
 **Why.** Your own photo drew as a square where every face is a circle: a rounded parent does not clip an image, only the
-image's own corner radii do. `native/scenes/src/chat/walkr6_m2_picture_tests.rs` checks the photo paints in the
+image's own corner radii do. `native/scenes/src/chat/own_picture_tests.rs` checks the photo paints in the
 initials' circle at their bounds in each place it shows. Shipped builds have no `test-support`, so no such method.
 
 **Dropping it.** When upstream exposes the rendered frame's sprites on `Window`.
