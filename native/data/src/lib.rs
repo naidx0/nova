@@ -321,12 +321,12 @@ pub fn local_time(ms: i64) -> Option<(i16, i8, i8, u32, u32)> {
 /// The name of [`default_folder`]: plain words for the person's work, never the product's name.
 pub const DEFAULT_FOLDER_NAME: &str = "Agent Work";
 
-/// Where [`default_folder`] is, without making it: what first run's folder question shows. A debug profile keeps it
-/// inside the profile: on Windows Documents is a known folder no HOME moves, so a throwaway run would work in the
-/// person's real one.
+/// Where [`default_folder`] is, without making it: what first run's folder question shows. A debug profile reads
+/// Documents in the home its environment names (`USERPROFILE`, `HOME`), as the agent CLIs it runs do: on Windows
+/// Documents is a known folder no variable moves, so a throwaway run would otherwise work in the person's real one.
 pub fn default_folder_path() -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("SEQUENCE_DEBUG_PROFILE").filter(|v| !v.is_empty()) {
-        return Some(std::path::PathBuf::from(p).join("Documents").join(DEFAULT_FOLDER_NAME));
+    if std::env::var_os("SEQUENCE_DEBUG_PROFILE").is_some_and(|v| !v.is_empty()) {
+        return Some(sequence_core::fakeguard::user_home().ok()?.join("Documents").join(DEFAULT_FOLDER_NAME));
     }
     Some(dirs::document_dir()?.join(DEFAULT_FOLDER_NAME))
 }

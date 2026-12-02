@@ -689,16 +689,18 @@ fn the_default_folder_has_a_neutral_name() {
     assert!(!name.contains(sequence_core::brand::PRODUCT) && !name.contains("Sequence"), "no product name: {name}");
 }
 
-/// A debug profile (a verify run, a lane's capture) keeps a chat's default folder inside the profile: on Windows
-/// Documents is a known folder that no HOME or USERPROFILE moves, so a Pilot's DM would otherwise work in the person's
-/// real Documents (AGENTS.md rule 12).
+/// A debug profile (a verify run, a lane's capture) keeps a chat's default folder in the home its environment names,
+/// as the run's world sets it: on Windows Documents is a known folder that no HOME or USERPROFILE moves, so a Pilot's
+/// DM would otherwise work in the person's real Documents (AGENTS.md rule 12).
 #[test]
 fn a_debug_profile_keeps_the_default_folder_inside_it() {
-    let _g = crate::testing::EnvGuard::new(&["SEQUENCE_DEBUG_PROFILE"]);
+    let _g = crate::testing::EnvGuard::new(&["SEQUENCE_DEBUG_PROFILE", "HOME", "USERPROFILE"]);
     let profile = crate::testing::TestDir::new(format!("nova-default-folder-profile-{}", std::process::id()));
     std::env::set_var("SEQUENCE_DEBUG_PROFILE", &*profile);
+    std::env::set_var("HOME", profile.join("home"));
+    std::env::set_var("USERPROFILE", profile.join("home"));
     let path = super::default_folder_path().expect("a debug profile has a default folder");
-    assert!(path.starts_with(&*profile), "inside the debug profile: {}", path.display());
+    assert!(path.starts_with(profile.join("home")), "inside the debug profile's home: {}", path.display());
     assert_eq!(path.file_name().and_then(|n| n.to_str()), Some(super::DEFAULT_FOLDER_NAME));
     let made = super::default_folder().expect("it is made on the first ask");
     assert!(std::path::Path::new(&made).is_dir() && std::path::Path::new(&made).starts_with(&*profile), "{made}");
