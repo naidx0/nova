@@ -661,6 +661,45 @@ pub struct Mapper {
     calls: HashMap<String, (sequence_core::StepKind, String, String)>,
     titles: HashMap<String, String>,
     inputs: HashMap<String, serde_json::Value>,
+    /// A call's file changes (its `diff` content) until it ends: a later update with a status alone settles them.
+    diffs: HashMap<String, Vec<FileEdit>>,
+    /// A call's output so far (the text of its `content`) until it ends.
+    outputs: HashMap<String, String>,
+    /// The calls that are commands: of kind `execute`, or showing a terminal.
+    commands: std::collections::HashSet<String>,
+}
+
+/// One file a call changed, as its edit step says it.
+struct FileEdit {
+    path: String,
+    label: &'static str,
+    patch: Option<String>,
+    added: u32,
+    removed: u32,
+}
+
+impl FileEdit {
+    /// An ACP `diff`: a new file (`oldText` null) is written whole, as Claude's `Write`; any other is an `Edit`.
+    fn of(d: &agent_client_protocol::schema::v1::Diff) -> Self {
+        let (tool, input, label) = match &d.old_text {
+            None => ("Write", serde_json::json!({"content": d.new_text}), "Wrote"),
+            Some(old) => (
+                "Edit",
+                serde_json::json!({"old_string": old, "new_string": d.new_text}),
+                "Edited",
+            ),
+        };
+        let (patch, added, removed) = sequence_core::event::edit_patch(tool, &input)
+            .map(|(p, a, r)| ((!p.is_empty()).then_some(p), a, r))
+            .unwrap_or((None, 0, 0));
+        Self {
+            path: d.path.to_string_lossy().into_owned(),
+            label,
+            patch,
+            added,
+            removed,
+        }
+    }
 }
 
 impl Mapper {
@@ -671,6 +710,138 @@ impl Mapper {
             self.titles.get(id).filter(|t| !t.is_empty()).cloned(),
             self.inputs.get(id).cloned(),
         )
+    }
+
+    /// Every event one update of session `session` makes: the agent's plan, its slash commands, its mode and model, and
+    /// each tool call as its step, a call's file changes as edit steps and its output kept on its step.
+    pub fn events(&mut self, session: &str, u: &SessionUpdate) -> Vec<AgentEvent> {
+        match u {
+            SessionUpdate::Plan(p) => vec![AgentEvent::Plan {
+                items: plan_items(p),
+            }],
+            SessionUpdate::AvailableCommandsUpdate(c) => vec![AgentEvent::Commands {
+                commands: c.available_commands.iter().map(agent_command).collect(),
+            }],
+            SessionUpdate::CurrentModeUpdate(m) => vec![AgentEvent::Mode {
+                mode: m.current_mode_id.to_string(),
+            }],
+            SessionUpdate::ConfigOptionUpdate(c) => config_events(session, &c.config_options),
+            SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_) => self.tool_events(u),
+            _ => self.map(u).into_iter().collect(),
+        }
+    }
+
+    fn tool_events(&mut self, u: &SessionUpdate) -> Vec<AgentEvent> {
+        use agent_client_protocol::schema::v1::{ToolCallContent, ToolKind};
+        let (id, kind, content, status) = match u {
+            SessionUpdate::ToolCall(t) => (
+                t.tool_call_id.to_string(),
+                Some(t.kind),
+                Some(&t.content),
+                Some(t.status),
+            ),
+            SessionUpdate::ToolCallUpdate(x) => (
+                x.tool_call_id.to_string(),
+                x.fields.kind,
+                x.fields.content.as_ref(),
+                x.fields.status,
+            ),
+            _ => return vec![],
+        };
+        if kind == Some(ToolKind::Execute) {
+            self.commands.insert(id.clone());
+        }
+        // An update's content replaces the call's whole content.
+        if let Some(content) = content {
+            let (mut edits, mut text) = (vec![], String::new());
+            for c in content {
+                match c {
+                    ToolCallContent::Diff(d) => edits.push(FileEdit::of(d)),
+                    ToolCallContent::Terminal(_) => {
+                        self.commands.insert(id.clone());
+                    }
+                    ToolCallContent::Content(c) => {
+                        if let ContentBlock::Text(t) = &c.content {
+                            text.push_str(&t.text);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !edits.is_empty() {
+                self.diffs.insert(id.clone(), edits);
+            }
+            if !text.is_empty() {
+                self.outputs.insert(id.clone(), text);
+            }
+        }
+        let ev = self.map(u);
+        let status = status.map(step_status);
+        let ended = matches!(
+            status,
+            Some(sequence_core::StepStatus::Done | sequence_core::StepStatus::Failed)
+        );
+        let out = if let Some(edits) = self.diffs.get(&id) {
+            if ev.is_none() && content.is_none() {
+                return vec![];
+            }
+            let status = status.unwrap_or(sequence_core::StepStatus::Running);
+            edits
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let mut step = tool_step(e.label.into(), e.path.clone(), status);
+                    if let AgentEvent::Step {
+                        kind,
+                        id: sid,
+                        added,
+                        removed,
+                        patch,
+                        ..
+                    } = &mut step
+                    {
+                        *kind = sequence_core::StepKind::Edit;
+                        *sid = Some(match i {
+                            0 => id.clone(),
+                            _ => format!("{id}:{}", e.path),
+                        });
+                        (*added, *removed, *patch) =
+                            (Some(e.added), Some(e.removed), e.patch.clone());
+                    }
+                    step
+                })
+                .collect()
+        } else {
+            let Some(mut ev) = ev else { return vec![] };
+            if let AgentEvent::Step {
+                kind,
+                status,
+                detail,
+                output,
+                output_hash,
+                output_bytes,
+                ..
+            } = &mut ev
+            {
+                if *kind == sequence_core::StepKind::Tool && self.commands.contains(&id) {
+                    *kind = sequence_core::StepKind::Term;
+                }
+                if let Some(text) = self.outputs.get(&id) {
+                    *output_hash = Some(sequence_core::proof::sha256_hex(text.as_bytes()));
+                    *output = Some(sequence_core::proof::keep_output(text));
+                    *output_bytes = Some(text.len() as u64);
+                    if *status == sequence_core::StepStatus::Failed {
+                        *detail = Some(crate::claude::first_error_line(text));
+                    }
+                }
+            }
+            vec![ev]
+        };
+        if ended {
+            self.diffs.remove(&id);
+            self.outputs.remove(&id);
+        }
+        out
     }
 
     pub fn map(&mut self, u: &SessionUpdate) -> Option<AgentEvent> {
@@ -861,6 +1032,74 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
         }),
         _ => None,
     }
+}
+
+/// An ACP plan as the agent's to-do list: `in_progress` is active, `completed` done, anything else pending; an empty
+/// entry is dropped.
+fn plan_items(p: &agent_client_protocol::schema::v1::Plan) -> Vec<sequence_core::event::PlanItem> {
+    use agent_client_protocol::schema::v1::PlanEntryStatus as S;
+    use sequence_core::event::{PlanItem, PlanStatus};
+    p.entries
+        .iter()
+        .filter(|e| !e.content.trim().is_empty())
+        .map(|e| PlanItem {
+            text: e.content.trim().to_string(),
+            status: match e.status {
+                S::InProgress => PlanStatus::Active,
+                S::Completed => PlanStatus::Done,
+                _ => PlanStatus::Pending,
+            },
+        })
+        .collect()
+}
+
+fn agent_command(
+    c: &agent_client_protocol::schema::v1::AvailableCommand,
+) -> sequence_core::AgentCommand {
+    use agent_client_protocol::schema::v1::AvailableCommandInput;
+    sequence_core::AgentCommand {
+        name: c.name.clone(),
+        description: c.description.clone(),
+        hint: match &c.input {
+            Some(AvailableCommandInput::Unstructured(u)) => Some(u.hint.clone()),
+            _ => None,
+        },
+    }
+}
+
+/// The agent's changed options as the picker's events: its model as the session event that names it at start, and its
+/// mode (a select of category `mode`) by the value's id.
+fn config_events(session: &str, options: &[SessionConfigOption]) -> Vec<AgentEvent> {
+    use agent_client_protocol::schema::v1::SessionConfigKind;
+    let current = |o: &SessionConfigOption| match &o.kind {
+        SessionConfigKind::Select(s) => Some(s.current_value.clone()),
+        _ => None,
+    };
+    let mut out = vec![];
+    if let Some(o) = config_for(options, "model") {
+        let name = current(o).and_then(|v| {
+            select_options(o)
+                .into_iter()
+                .find(|x| x.value == v)
+                .map(|x| x.name.clone())
+        });
+        if let Some(model) = name {
+            out.push(AgentEvent::Session {
+                session_id: session.to_string(),
+                model,
+            });
+        }
+    }
+    let mode = options
+        .iter()
+        .find(|o| o.category == Some(SessionConfigOptionCategory::Mode))
+        .and_then(current);
+    if let Some(mode) = mode {
+        out.push(AgentEvent::Mode {
+            mode: mode.to_string(),
+        });
+    }
+    out
 }
 
 fn step_status(s: ToolCallStatus) -> sequence_core::StepStatus {
@@ -1155,8 +1394,11 @@ impl AcpSession {
                                 (sink.0)(record);
                             }
                         }
-                        let ev = mapper.lock().unwrap().map(&n.update);
-                        if let Some(ev) = ev {
+                        let evs = mapper
+                            .lock()
+                            .unwrap()
+                            .events(&n.session_id.to_string(), &n.update);
+                        for ev in evs {
                             let _ = ntx.send(ev).await;
                         }
                         Ok(())
@@ -1958,6 +2200,291 @@ mod tests {
             context(UsageUpdate::new(41_000, 0)),
             (41_000, 0),
             "no window: never a guess"
+        );
+    }
+
+    /// One `session/update` as the agent writes it on the wire.
+    fn up(v: serde_json::Value) -> SessionUpdate {
+        serde_json::from_value(v).expect("an ACP session update")
+    }
+
+    type Row = (
+        StepKind,
+        String,
+        String,
+        sequence_core::StepStatus,
+        Option<String>,
+        Option<u32>,
+        Option<u32>,
+        Option<String>,
+    );
+    fn rows(evs: &[AgentEvent]) -> Vec<Row> {
+        evs.iter()
+            .map(|e| match e {
+                AgentEvent::Step {
+                    kind,
+                    label,
+                    target,
+                    status,
+                    id,
+                    added,
+                    removed,
+                    patch,
+                    ..
+                } => (
+                    *kind,
+                    label.clone(),
+                    target.clone(),
+                    *status,
+                    id.clone(),
+                    *added,
+                    *removed,
+                    patch.clone(),
+                ),
+                other => panic!("not a step: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Dropped before: an ACP agent's `plan` is the same to-do list Claude's TodoWrite and Codex's plan make, replaced
+    /// whole, an empty entry left out.
+    #[test]
+    fn an_acp_plan_is_the_agents_to_do_list() {
+        use sequence_core::event::{PlanItem, PlanStatus};
+        let mut m = Mapper::default();
+        let got = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "plan", "entries": [
+                {"content": "Read the form", "priority": "high", "status": "completed"},
+                {"content": "Fix the label", "priority": "medium", "status": "in_progress"},
+                {"content": "Run the tests", "priority": "low", "status": "pending"},
+                {"content": "  ", "priority": "low", "status": "pending"}
+            ]})),
+        );
+        let item = |text: &str, status| PlanItem {
+            text: text.into(),
+            status,
+        };
+        assert_eq!(
+            got,
+            vec![AgentEvent::Plan {
+                items: vec![
+                    item("Read the form", PlanStatus::Done),
+                    item("Fix the label", PlanStatus::Active),
+                    item("Run the tests", PlanStatus::Pending),
+                ]
+            }]
+        );
+    }
+
+    /// Dropped before: a tool call's `diff` content is an edit step per file with its counts and patch, as Codex's file
+    /// changes are. The first file keeps the call's id, so the call's row becomes the edit; a later status alone settles
+    /// the same edits.
+    #[test]
+    fn a_diff_in_a_tool_call_is_an_edit_step_with_its_patch() {
+        use sequence_core::StepStatus::{Done, Running};
+        let mut m = Mapper::default();
+        m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit src/main.rs", "kind": "edit", "status": "pending"})),
+        );
+        let got = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "in_progress", "content": [
+                {"type": "diff", "path": "/w/src/main.rs", "oldText": "fn main() {\n    println!(\"one\");\n}\n", "newText": "fn main() {\n    println!(\"two\");\n}\n"},
+                {"type": "diff", "path": "/w/src/new.ts", "oldText": null, "newText": "export const a = 1\n"}
+            ]})),
+        );
+        let want = |status| -> Vec<Row> {
+            vec![
+                (
+                    StepKind::Edit,
+                    "Edited".into(),
+                    "/w/src/main.rs".into(),
+                    status,
+                    Some("e1".into()),
+                    Some(1),
+                    Some(1),
+                    Some(
+                        " fn main() {\n-    println!(\"one\");\n+    println!(\"two\");\n }\n"
+                            .into(),
+                    ),
+                ),
+                (
+                    StepKind::Edit,
+                    "Wrote".into(),
+                    "/w/src/new.ts".into(),
+                    status,
+                    Some("e1:/w/src/new.ts".into()),
+                    Some(1),
+                    Some(0),
+                    Some("+export const a = 1\n".into()),
+                ),
+            ]
+        };
+        assert_eq!(rows(&got), want(Running));
+        let done = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed"})),
+        );
+        assert_eq!(
+            rows(&done),
+            want(Done),
+            "the status alone settles the edits"
+        );
+        // Control: a call with no diff stays the tool step it was.
+        let plain = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call", "toolCallId": "r1", "title": "Read README.md", "kind": "read", "status": "completed"})),
+        );
+        let plain = rows(&plain);
+        assert_eq!(
+            (plain[0].0, plain[0].1.as_str(), plain[0].5, &plain[0].7),
+            (StepKind::Tool, "Read README.md", None, &None)
+        );
+    }
+
+    /// Dropped before: a command's output (the text of its call's content) is kept on its step as Codex's is, its hash
+    /// for the proof record, and a failed one says why. A call of kind `execute`, or one showing a terminal, is a
+    /// command. A terminal is the client's, and Nova offers none, so no output is made up for it.
+    #[test]
+    fn a_commands_output_is_kept_on_its_step() {
+        let mut m = Mapper::default();
+        let start = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "cargo test", "kind": "execute", "status": "in_progress"})),
+        );
+        assert_eq!(
+            rows(&start)[0].0,
+            StepKind::Term,
+            "a command is a term step"
+        );
+        let out = "Exit code 101\nerror: test failed, to rerun pass `--lib`\n";
+        let done = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "failed", "content": [
+                {"type": "content", "content": {"type": "text", "text": out}}
+            ]})),
+        );
+        let [AgentEvent::Step {
+            kind,
+            label,
+            status,
+            id,
+            detail,
+            output,
+            output_hash,
+            output_bytes,
+            ..
+        }] = done.as_slice()
+        else {
+            panic!("one step: {done:?}")
+        };
+        assert_eq!(
+            (*kind, label.as_str(), *status, id.as_deref()),
+            (
+                StepKind::Term,
+                "cargo test",
+                sequence_core::StepStatus::Failed,
+                Some("c1")
+            )
+        );
+        assert_eq!(output.as_deref(), Some(out));
+        assert_eq!(
+            output_hash.as_deref(),
+            Some(sequence_core::proof::sha256_hex(out.as_bytes()).as_str())
+        );
+        assert_eq!(*output_bytes, Some(out.len() as u64));
+        assert_eq!(
+            detail.as_deref(),
+            Some("error: test failed, to rerun pass `--lib`")
+        );
+
+        let term = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "npm run dev", "kind": "other", "status": "in_progress",
+                "content": [{"type": "terminal", "terminalId": "term-1"}]})),
+        );
+        let [AgentEvent::Step {
+            kind,
+            output,
+            output_hash,
+            ..
+        }] = term.as_slice()
+        else {
+            panic!("one step: {term:?}")
+        };
+        assert_eq!(*kind, StepKind::Term, "a terminal is a command's");
+        assert_eq!((output, output_hash), (&None, &None), "never made up");
+    }
+
+    /// Dropped before: the agent's own slash commands, the whole list on every update, each with its argument's hint.
+    #[test]
+    fn available_commands_are_the_agents_slash_list() {
+        use sequence_core::AgentCommand;
+        let mut m = Mapper::default();
+        let got = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "review", "description": "Review the branch"},
+                {"name": "search", "description": "Search the web", "input": {"hint": "query to search for"}}
+            ]})),
+        );
+        assert_eq!(
+            got,
+            vec![AgentEvent::Commands {
+                commands: vec![
+                    AgentCommand {
+                        name: "review".into(),
+                        description: "Review the branch".into(),
+                        hint: None,
+                    },
+                    AgentCommand {
+                        name: "search".into(),
+                        description: "Search the web".into(),
+                        hint: Some("query to search for".into()),
+                    },
+                ]
+            }]
+        );
+    }
+
+    /// Dropped before: the agent's mode (`current_mode_update`, or a `mode` config option) and a model it switched to
+    /// (a `model` config option) reach the picker: the model as the session event that names it at start.
+    #[test]
+    fn a_mode_or_model_change_reaches_the_picker() {
+        let mut m = Mapper::default();
+        assert_eq!(
+            m.events(
+                "s1",
+                &up(json!({"sessionUpdate": "current_mode_update", "currentModeId": "architect"}))
+            ),
+            vec![AgentEvent::Mode {
+                mode: "architect".into()
+            }]
+        );
+        let got = m.events(
+            "s1",
+            &up(json!({"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "model", "name": "Model", "type": "select", "category": "model", "currentValue": "swe-2.1",
+                 "options": [{"value": "swe-1.5", "name": "SWE-1.5"}, {"value": "swe-2.1", "name": "SWE-2.1"}]},
+                {"id": "mode", "name": "Mode", "type": "select", "category": "mode", "currentValue": "code",
+                 "options": [{"value": "ask", "name": "Ask"}, {"value": "code", "name": "Code"}]},
+                {"id": "reasoning", "name": "Thinking", "type": "select", "category": "thought_level", "currentValue": "high",
+                 "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}
+            ]})),
+        );
+        assert_eq!(
+            got,
+            vec![
+                AgentEvent::Session {
+                    session_id: "s1".into(),
+                    model: "SWE-2.1".into()
+                },
+                AgentEvent::Mode {
+                    mode: "code".into()
+                },
+            ]
         );
     }
 }
