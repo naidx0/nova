@@ -511,15 +511,18 @@ fn catalog_from(
             let mut state = match &c {
                 None => ToolState::Available,
                 Some(c) => {
-                    // #720: a kept 401 means its token no longer opens the server.
-                    let mut have = kept_401(c).is_none() && (github_app || !by_github_app(c));
+                    // #720: a kept 401 means its token no longer opens the server; so does a last answer that asked
+                    // for a sign-in (the kept 401 does not outlive the app).
+                    let mut have = kept_401(c).is_none()
+                        && (github_app || !by_github_app(c))
+                        && !c.last_error.as_deref().is_some_and(asks_to_sign_in);
                     for x in &c.secrets {
                         have &= vault.get(&c.id, &x.key)?.is_some();
                     }
-                    if have {
-                        ToolState::Connected
-                    } else {
-                        ToolState::NeedsSignIn
+                    match (have, broken_reason(c)) {
+                        (false, _) => ToolState::NeedsSignIn,
+                        (true, Some(_)) => ToolState::Broken,
+                        (true, None) => ToolState::Connected,
                     }
                 }
             };
@@ -533,8 +536,11 @@ fn catalog_from(
                     };
                 }
             }
-            let why = c.as_ref().filter(|_| state == ToolState::NeedsSignIn);
-            let why = why.and_then(|c| lock(&NOT_RENEWED).get(&c.id).cloned());
+            let why = match (&c, state) {
+                (Some(c), ToolState::NeedsSignIn) => lock(&NOT_RENEWED).get(&c.id).cloned(),
+                (Some(c), ToolState::Broken) => broken_reason(c),
+                _ => None,
+            };
             Ok(CatalogRow {
                 known: k.clone(),
                 state,
@@ -630,18 +636,28 @@ pub fn agent_servers(
     Ok(out)
 }
 
+/// A last answer that asked for a sign-in: a 401 no refresh answered, or GitHub's row with Nova's sign-in gone.
+fn asks_to_sign_in(why: &str) -> bool {
+    why == GITHUB_SIGN_IN || why.starts_with(SIGN_IN_WANTED)
+}
+
+/// Why connector `c`'s server failed when it was last asked, unless that was a request to sign in: what Tools shows on
+/// a row that is set up and not working.
+pub fn broken_reason(c: &Connector) -> Option<String> {
+    c.last_error.clone().filter(|why| !asks_to_sign_in(why))
+}
+
 /// What connector `c`'s server last said. A sign-in it lacks comes first, since that is what the person can act on: a
 /// secret it names that the credential store does not keep, a kept 401, or a last answer that asked for a sign-in.
 fn last_answer(c: &Connector, vault: &dyn cx::Secrets) -> R<Answer> {
-    let asked_to_sign_in = |why: &String| why == GITHUB_SIGN_IN || why.starts_with(SIGN_IN_WANTED);
     let mut signed_in =
-        kept_401(c).is_none() && !c.last_error.as_ref().is_some_and(asked_to_sign_in);
+        kept_401(c).is_none() && !c.last_error.as_deref().is_some_and(asks_to_sign_in);
     for x in &c.secrets {
         signed_in &= vault.get(&c.id, &x.key)?.is_some();
     }
     Ok(if !signed_in {
         Answer::NeedsSignIn
-    } else if c.last_error.is_some() {
+    } else if broken_reason(c).is_some() {
         Answer::Broken
     } else if c.checked_at.is_none() {
         Answer::NotAsked

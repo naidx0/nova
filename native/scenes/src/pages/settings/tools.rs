@@ -328,7 +328,12 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
         let on = tool.attached();
         let slug = format!("tools/{}", tool.id);
         let wait = waits.iter().any(|w| *w == *tool.id);
-        let sub: SharedString = if wait { WAITING.into() } else { super::mcp_add::fresh(&tool.id, cx).unwrap_or_else(|| purpose(&tool.id).1.into()) };
+        // A server that failed when it was last asked says so, and why, where the row says what it does.
+        let sub: SharedString = match (&tool.broken, wait) {
+            (_, true) => WAITING.into(),
+            (Some(why), false) => format!("{NOT_WORKING}: {why}").into(),
+            (None, false) => super::mcp_add::fresh(&tool.id, cx).unwrap_or_else(|| purpose(&tool.id).1.into()),
+        };
         let id = tool.id.clone();
         let who = allowed(on, |c| tool.pilots.iter().find(|(id, _)| id == c).map(|(_, on)| *on), cx);
         let to = slug.clone();
