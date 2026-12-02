@@ -1,0 +1,30 @@
+# turn-work: a coding thread's turn whose work goes on past a question stays one work row, light and dark.
+# Seed: a signed-in Claude account, a Pilot that asks first, and a coding thread with it.
+# The fake Claude ("NARRATE ASK") thinks, narrates each call, asks before it runs the tests, then goes on and reads its
+# notes once more. Run with --env FAKE_NARRATE_MS=600 to catch the turn mid-stream.
+connect claude
+pilot Bo ask_first
+coding bo Research brief
+wait 1500
+theme light
+wait 300
+type @Bo NARRATE ASK research the model factory
+send
+# The question, under the turn's one work row.
+wait q-pill-2-0
+wait 300
+shot 01-asks-light
+theme dark
+wait 300
+shot 02-asks-dark
+theme light
+click q-pill-2-0
+# Its work goes on in the same row after the answer.
+wait 1500
+shot 03-after-light
+wait 8000
+shot 04-done-light
+theme dark
+wait 300
+shot 05-done-dark
+quit

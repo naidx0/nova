@@ -1,0 +1,16 @@
+# A real-app script for a pull request's `shots` block: a coding thread's turn whose work goes on past a question.
+# The fake Claude narrates each call, asks before it runs the tests, then goes on and reads its notes once more
+# (fake-claude "NARRATE ASK"): the turn's work stays one row. CI runs it once per theme and sets the theme itself.
+connect claude
+pilot Bo ask_first
+coding bo Research brief
+wait 1500
+type @Bo NARRATE ASK research the model factory
+send
+wait q-pill-2-0
+wait 300
+shot turn-work-asks
+click q-pill-2-0
+wait 5000
+shot turn-work-after
+quit
