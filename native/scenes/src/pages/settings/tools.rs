@@ -381,6 +381,8 @@ fn close_token_field(id: &str, cx: &mut App) {
 
 /// What a tool waiting for its sign-in reads, on its tile and on its Connectors row alike.
 const WAITING: &str = "Waiting for sign-in";
+/// What a row whose server failed when it was last asked says at its end.
+const NOT_WORKING: &str = "Not working";
 
 /// The tools whose Connectors row waits for its sign-in, by catalogue id and by connector id: their tiles read the
 /// row's state, never a second one.
@@ -971,13 +973,15 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
         // A state is a glyph and its word; Manage beside it holds the rest.
         ToolState::Connected => div().flex().items_center().child(state_mark(nova_kit::controls::StatusMark::ok(format!("connector-{id}"), "Connected"), cx)),
         ToolState::NeedsSignIn => div().flex().items_center().child(state_mark(nova_kit::controls::StatusMark::neutral(format!("connector-{id}"), WAITING), cx)),
+        ToolState::Broken => div().flex().items_center().child(state_mark(nova_kit::controls::StatusMark::bad(format!("connector-{id}"), NOT_WORKING), cx)),
     };
     let action: Div = match r.state {
         ToolState::Available => {
             let b = Button::setting(ElementId::Name(format!("connector-connect-{id}").into()), "Connect", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| connect_clicked(k, w, cx));
             div().debug_selector(move || format!("connector-connect-{id}")).child(b)
         }
-        ToolState::Connected => manage(id),
+        // Broken is still set up: Manage holds Remove and the rest.
+        ToolState::Connected | ToolState::Broken => manage(id),
         // Waiting for its sign-in is not connected yet: Remove gives it up.
         ToolState::NeedsSignIn => {
             let b = Button::setting(ElementId::Name(format!("connector-remove-{id}").into()), "Remove", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, w, cx| remove_clicked(id.to_string(), w, cx));
@@ -1001,8 +1005,13 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let open = token_form(id, cx).filter(|_| !waits || advanced_open(id, cx)).or_else(|| (waits && advanced_open(id, cx)).then(|| token_field(id, cx)));
     let fold = waits && !busy;
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));
+    // A broken row says what its server last answered, where the row says what it does.
+    let sub: SharedString = match (&r.state, &r.why) {
+        (ToolState::Broken, Some(why)) => why.clone().into(),
+        _ => k.does.into(),
+    };
     let row = list_row(ElementId::Name(format!("connector-{id}").into()), k.name, brand(k.logo, ROW_ICON, cx))
-        .sub(k.does)
+        .sub(sub)
         .right(right)
         .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold);
     let mut d = div().debug_selector(move || format!("connector-{id}")).child(row);

@@ -320,6 +320,8 @@ pub enum ToolState {
     Available,
     Connected,
     NeedsSignIn,
+    /// Set up and signed in, and its server's last answer was a failure: the row's `why` says what it was.
+    Broken,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -4026,6 +4028,126 @@ mod sign_in_tests {
             !on_this_machine(&command),
             "a command is started, not reached"
         );
+    }
+
+    /// The fake MCP server at `port` (0: any free one), over HTTP, and its URL. Dropped, it is stopped.
+    struct FakeHttp(std::process::Child, String);
+
+    impl FakeHttp {
+        fn start(port: u16) -> FakeHttp {
+            use std::io::BufRead;
+            let server = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/fake-mcp/server.mjs"
+            );
+            let mut cmd = std::process::Command::new("node");
+            cmd.args([
+                server,
+                "--http",
+                "--tools",
+                "2",
+                "--port",
+                &port.to_string(),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped());
+            sequence_core::process::hide_console(&mut cmd);
+            let mut child = cmd.spawn().expect("node starts the fake server");
+            let mut line = String::new();
+            let out = child.stdout.take().unwrap();
+            std::io::BufReader::new(out).read_line(&mut line).unwrap();
+            let port = line
+                .trim()
+                .strip_prefix("PORT ")
+                .expect("the server says its port");
+            let url = format!("http://127.0.0.1:{port}/mcp");
+            FakeHttp(child, url)
+        }
+    }
+
+    impl Drop for FakeHttp {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Tools' state for a catalogue row is what its server said when it was last asked, not a saved flag: connected
+    /// while the server lists its tools, broken with its reason once it stops answering, connected again when it
+    /// answers again; a row never set up is offered. A row read Connected while it held a token and saw no 401, so a
+    /// server that was down still read Connected.
+    #[tokio::test]
+    async fn a_rows_state_follows_its_server_up_down_and_up_again() {
+        let app = Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub: sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask).0,
+            socket: std::path::PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: Default::default(),
+        };
+        let v = MemStore::default();
+        let server = FakeHttp::start(0);
+        let token = SecretValue {
+            key: cx::OAUTH_KEY.into(),
+            place: cx::Place::Header,
+            value: "Bearer tok-fake-r6".into(),
+        };
+        let mut c = cx::add(
+            &lock(&app.store),
+            &In(&v),
+            &draft("Probe up", &server.1),
+            &[token],
+        )
+        .unwrap();
+        c.extra.insert(CATALOG_FIELD.into(), "linear".into());
+        lock(&app.store).put_connector(&c).unwrap();
+        let row = |id: &str| {
+            let rows = catalog(&lock(&app.store), &In(&v), &[], "").unwrap();
+            let r = rows.into_iter().find(|r| r.known.id == id).unwrap();
+            (r.state, r.why)
+        };
+        let headers = |c: &Connector| header_secrets(&v, c);
+        let no_renew = |_: Arc<Mutex<Store>>, _: Connector, _: Challenge| async { None };
+        let stale = || {
+            let mut now = lock(&app.store).connector(&c.id).unwrap().unwrap();
+            now.checked_at = Some(0);
+            lock(&app.store).put_connector(&now).unwrap();
+        };
+        // Not set up: offered.
+        assert_eq!(row("notion"), (ToolState::Available, None));
+        // Up: the probe lists its tools.
+        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(row("linear"), (ToolState::Connected, None));
+        let count = lock(&app.store)
+            .connector(&c.id)
+            .unwrap()
+            .unwrap()
+            .tool_count;
+        assert_eq!(count, Some(2));
+        // Down: the next probe fails, and the row says so with the reason.
+        let port: u16 = server
+            .1
+            .trim_end_matches("/mcp")
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        drop(server);
+        stale();
+        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        let (state, why) = row("linear");
+        assert_eq!(state, ToolState::Broken, "{why:?}");
+        let why = why.expect("a broken row says why");
+        assert!(why.contains("did not answer"), "{why}");
+        assert!(!why.contains("tok-fake-r6"), "{why}");
+        // Up again at the same address: the next probe brings it back.
+        let _again = FakeHttp::start(port);
+        stale();
+        assert_eq!(app.probe_stale(headers, no_renew).await, 1);
+        assert_eq!(row("linear"), (ToolState::Connected, None));
     }
 
     /// What one agent's runs get: Nova's own server, each connector switched on for that agent with what its server
