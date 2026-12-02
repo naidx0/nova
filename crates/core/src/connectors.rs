@@ -1427,6 +1427,32 @@ fn take_call(calls: &mut BTreeMap<String, String>, id: &Value) -> Option<String>
     calls.remove(&key)
 }
 
+/// Every string in `v` with the agents' fence ([`fence`]) taken off: Nova's own reads (an import) take the data as data.
+pub fn unfence(v: &mut Value) {
+    match v {
+        Value::String(t) => {
+            let open = t.strip_prefix("[data from the ").and_then(|r| {
+                r.split_once(
+                    "]
+",
+                )
+                .map(|(_, body)| body)
+            });
+            if let Some(body) = open.and_then(|b| {
+                b.strip_suffix(&format!(
+                    "
+{END_FENCE}"
+                ))
+            }) {
+                *t = body.to_string();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(unfence),
+        Value::Object(o) => o.values_mut().for_each(unfence),
+        _ => {}
+    }
+}
+
 /// Every string in `v` fenced, keys kept: a result's shape and types stay valid for an output schema.
 fn fence_strings(v: &mut Value, name: &str, tool: &str) {
     match v {
@@ -2299,13 +2325,14 @@ impl StdioSession {
         arguments: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let r = self
+        let mut r = self
             .request(
                 "tools/call",
                 json!({"name": tool, "arguments": arguments}),
                 timeout,
             )
             .await?;
+        unfence(&mut r);
         tool_payload(&r)
     }
 
@@ -2360,6 +2387,28 @@ pub fn tool_payload(result: &Value) -> Result<Value, String> {
         return Ok(result["structuredContent"].clone());
     }
     Ok(crate::json_from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string())))
+}
+
+#[cfg(test)]
+mod unfence_tests {
+    use super::*;
+
+    /// What the wrapper fences for an agent, Nova's own read takes back whole: a structured payload's strings and a
+    /// text block that holds JSON. A string that is not fenced stays as it is.
+    #[test]
+    fn unfence_takes_back_exactly_what_the_fence_added() {
+        let result = json!({"content": [{"type": "text", "text": "{\"labels\":[{\"name\":\"Clients\"}]}"}],
+            "structuredContent": {"labels": [{"name": "Clients"}, {"name": "a ] tricky
+label"}]}});
+        let mut reply = json!({"jsonrpc": "2.0", "id": 3, "result": result.clone()});
+        fence_reply(&mut reply, "Gmail", "list_labels");
+        assert_ne!(reply["result"], result, "control: the wrapper fenced it");
+        unfence(&mut reply["result"]);
+        assert_eq!(reply["result"], result);
+        let mut plain = json!({"text": "[data from nowhere] plain"});
+        unfence(&mut plain);
+        assert_eq!(plain["text"], "[data from nowhere] plain");
+    }
 }
 
 #[cfg(test)]
