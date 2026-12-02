@@ -15,6 +15,12 @@ name = "webview_keys"
 path = "tests/webview_keys.rs"
 harness = false
 
+# Runs a real app and pumps its messages, so it needs the main thread too.
+[[test]]
+name = "nested_pump"
+path = "tests/nested_pump.rs"
+harness = false
+
 [[test]]
 name = "path_texture_footprint"
 path = "tests/path_texture_footprint.rs"
@@ -61,7 +67,9 @@ raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dev-dependencies]
 notify = "8.2"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_WindowsProgramming"] }
+# tests/nested_pump.rs: the Preview's WebView2 child, created inside a frame draw.
+nova-surfaces = { workspace = true, features = ["webview"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemServices", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
 
 # macOS: Core Text through font-kit (without it GPUI's Mac platform draws no text). The shaders
 # compile at run time (the workspace's `runtime_shaders`), so no Xcode Metal step.
