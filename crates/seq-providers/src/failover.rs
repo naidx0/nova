@@ -430,7 +430,7 @@ pub struct Kept {
 }
 
 /// [`drive_outcome`] that hands the session back instead of closing it when the turn finished on the agent it started
-/// on, so the next turn can take the same CLI process (owner decision D1). A turn that failed, hit a limit, was stopped,
+/// on, so the next turn can take the same CLI process (decision D1). A turn that failed, hit a limit, was stopped,
 /// moved to another agent, or whose process exited closes its session as [`drive_outcome`] does.
 pub async fn drive_keep(
     host: &dyn Host,
@@ -1497,7 +1497,7 @@ mod continuation_stop_tests {
     }
 }
 
-/// Owner decision D1: a finished turn hands its session back open ([`drive_keep`]); every other end closes it, and
+/// Decision D1: a finished turn hands its session back open ([`drive_keep`]); every other end closes it, and
 /// [`drive_outcome`] still closes it after a finished turn.
 #[cfg(test)]
 mod keep_tests {

@@ -1,4 +1,4 @@
-//! BRAND 19, revised Nov 21 2026 (owner: "motion is key, smooth animations"): every state change moves on the kit's
+//! BRAND 19, revised (motion is key, smooth animations): every state change moves on the kit's
 //! tokens (`nova_kit::motion::ease`, `spring`), nothing moves at rest, and under reduced motion (the system's setting,
 //! or Motion off in Settings) everything lands at once in the same end state.
 //!

@@ -133,7 +133,7 @@ pub struct Series {
     pub points: Vec<(SharedString, f64)>,
     /// The bar drawn in text-1 (today).
     pub highlight: Option<usize>,
-    /// Each point's spend by model, `(model, usd)`, so the bars say which model spent what (owner 00:54Z). Empty
+    /// Each point's spend by model, `(model, usd)`, so the bars say which model spent what. Empty
     /// when the split is not known: the bars are then the accent.
     pub parts: Vec<Vec<(SharedString, f64)>>,
     /// Runs, tokens and spend per model over this range (T82: By model follows the range on screen).
@@ -363,7 +363,7 @@ impl Fixtures {
                 Series { total_usd: points.iter().map(|p| p.1).sum(), points, highlight: Some(2), parts, models: Vec::new() }
             }
             // The whole month, as the data layer reads it (`real::series`: the last 30 days, each labelled by its day of
-            // the month, today last and highlighted). 402 drew 14 (owner 02:03Z: "the Month range shows only 14 days").
+            // the month, today last and highlighted). 402 drew 14 (the Month range showed only 14 days).
             Range::Month => {
                 const DAYS: [f64; 30] = [8.2, 12.7, 10.4, 17.2, 14.9, 3.2, 4.9, 11.3, 16.0, 19.9, 13.5, 18.2, 5.4, 7.1, 9.6, 13.8, 11.9, 15.4, 16.7, 4.1, 3.6, 10.8, 14.2, 12.5, 18.9, 15.1, 6.2, 5.0, 9.9, 13.1];
                 let points: Vec<(SharedString, f64)> = DAYS.iter().enumerate().map(|(i, v)| (SharedString::from((i + 1).to_string()), *v)).collect();

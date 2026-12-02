@@ -1,4 +1,4 @@
-//! Owner decision Oct 23 2026 (wave 18): the chat owner sets each person's permission mode when adding them (Auto or
+//! Decision (wave 18): the chat owner sets each person's permission mode when adding them (Auto or
 //! Skip in the app, `ask` as the fallback when none is set), in the signed roster, so the host enforces it: a person's
 //! prompt runs with that person's mode as the owner set it, never the person's own choice and never another person's.
 //! Every rule through the real sessions, with a case that passes it and one that trips it.

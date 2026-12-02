@@ -1,5 +1,5 @@
 {
-  "about": "Auto's router (crates/core/src/router.rs and its browser twin app/ui/src/router.ts) on the default table. Both test suites read this file, so the two cannot drift. expect null: nothing is connected, so Auto has nothing to pick. Saves usage names no Opus and no Astra model (owner, wave 6): small written tasks Haiku, small inventive tasks Luna, design and review Sonnet, research Luna, coding Sonnet or Luna.",
+  "about": "Auto's router (crates/core/src/router.rs and its browser twin app/ui/src/router.ts) on the default table. Both test suites read this file, so the two cannot drift. expect null: nothing is connected, so Auto has nothing to pick. Saves usage names no Opus and no Astra model (wave 6): small written tasks Haiku, small inventive tasks Luna, design and review Sonnet, research Luna, coding Sonnet or Luna.",
   "cases": [
     { "prompt": "Rename the Button prop", "role": null, "mode": "saves", "available": ["claude", "codex"], "expect": { "class": "basic", "provider": "claude", "model": "haiku", "effort": "low", "fallback": false } },
     { "prompt": "Rename the Button prop across the app", "role": null, "mode": "smart", "available": ["claude", "codex"], "expect": { "class": "basic", "provider": "claude", "model": "opus", "effort": "high", "fallback": false } },

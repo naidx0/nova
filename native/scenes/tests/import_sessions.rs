@@ -1,4 +1,4 @@
-//! 836 (owner: "import all session history"): Import everything brings each agent's past sessions in as read-only
+//! 836 (import all session history): Import everything brings each agent's past sessions in as read-only
 //! threads. The import runs for real, through the Import page's own button, against a throwaway home this test owns
 //! (the boot's own): fake fixture transcripts only, never the person's sessions or store.
 

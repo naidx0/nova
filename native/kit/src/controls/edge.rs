@@ -1,7 +1,6 @@
-//! Drag and move, M1 (owner, Nov 20 2026: "everything in general should also be draggable, moveable ... make sure we
-//! can communicate that clearly"): one grab strip for every divider. It takes the resize cursor, and while it is
-//! pointed at or held a 2 px line in the signal colour runs down its middle, so a divider says it moves before it is
-//! pressed. Its tooltip names the gestures. The caller places the strip and runs the drag.
+//! Drag and move, M1 (what can be dragged or moved says so clearly): one grab strip for every divider. It takes the
+//! resize cursor, and while it is pointed at or held a 2 px line in the signal colour runs down its middle, so a
+//! divider says it moves before it is pressed. Its tooltip names the gestures. The caller places the strip and runs the drag.
 
 use gpui::{div, prelude::FluentBuilder, App, Div, ElementId, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window};
 

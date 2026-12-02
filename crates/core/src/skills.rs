@@ -81,7 +81,7 @@ pub fn parse_skill_md(text: &str) -> (Option<String>, String) {
         }
     }
     // Without a description, the first body line that reads as words: a path or a breadcrumb ("scale.md / QA / skills") is
-    // never shown as what a skill does (owner, wave 6).
+    // never shown as what a skill does (wave 6).
     let description = desc.unwrap_or_else(|| {
         body.lines()
             .map(|l| l.trim().trim_start_matches('#').trim())
@@ -210,7 +210,7 @@ fn scan_in(folder: &Path, scope: &str, enabled: bool, out: &mut Vec<Skill>) {
     }
 }
 
-/// The skills Sequence ships (owner, wave 6: "bake in a few of our own skills; importing is a choice"): a short SKILL.md each
+/// The skills Sequence ships (wave 6: a few of our own skills baked in; importing is a choice): a short SKILL.md each
 /// under `crates/core/skills`, embedded in the binary. They are not on disk until the person copies one into their skills
 /// ([`import_skill`] with source "sequence"), so an agent and the `/` menu only ever see a copied one.
 pub const BUILTIN: [(&str, &str); 8] = [
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn a_description_never_falls_back_to_a_path() {
-        // Owner, wave 6: the Skills page showed raw paths like "scale.md / QA / skills". A SKILL.md without a description
+        // Wave 6: the Skills page showed raw paths like "scale.md / QA / skills". A SKILL.md without a description
         // takes the first body line that reads as words; a path or a breadcrumb is skipped.
         let (_, d) = parse_skill_md("scale.md / QA / skills\n\nRun QA at scale before a release.");
         assert_eq!(d, "Run QA at scale before a release.");

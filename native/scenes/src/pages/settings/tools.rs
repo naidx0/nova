@@ -80,9 +80,9 @@ fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, s
     div().debug_selector(move || format!("tile-{key}")).child(div().when(wait, |d| d.debug_selector(move || format!("tool-{i}-waiting"))).child(r))
 }
 
-/// What a common MCP server lets a Pilot do, and its own icon (owner, Nov 5: "Tools, Memory, Fetch, same icon, I'm
-/// not very clear what you can do with those"). Others say what any server gives.
-/// A built-in tool row leads with its painted tile (owner, Nov 15 night: the tool tiles, wherever tools are named).
+/// What a common MCP server lets a Pilot do, and its own icon (Tools, Memory and Fetch shared one icon and did not
+/// say what they allow). Others say what any server gives.
+/// A built-in tool row leads with its painted tile (the tool tiles, wherever tools are named).
 /// 28, so the glyph reads on its gradient (at 20 the
 /// glyph was 12 and barely showed).
 pub const BUILTIN_TILE: f32 = 28.0;
@@ -723,8 +723,8 @@ fn slot_rect(id: &str, cx: &mut App) -> Option<overlays::Rect> {
     slot.rect(cx)
 }
 
-/// Opens `agent`'s page for its connectors and keeps the pick, which leads service `id`'s fallback (owner:
-/// "a run uses whichever agent is running the Pilot, falling back to another that has it. Save the choice.").
+/// Opens `agent`'s page for its connectors and keeps the pick, which leads service `id`'s fallback (a
+/// run uses whichever agent is running the Pilot, falling back to another that has it; the choice is saved).
 fn connect_with(id: &'static str, agent: &'static str, window: &mut Window, cx: &mut App) {
     open_agent_page(agent, cx);
     if ui(cx).real.is_some() {
@@ -856,7 +856,7 @@ fn remove_connected(id: &'static str, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Owner, on Manage: "if you delete just Claude or Codex... that actually specifically means". Takes service `id` out
+/// On Manage, removing just Claude or Codex removes it there and nowhere else. Takes service `id` out
 /// of `agent` alone, through that agent's own CLI (`tools_through_remove`, off the UI thread), then the rows read
 /// again; a claude.ai connector, which only the person can take out of their account, opens its page. The scenes drop
 /// that one pair.
@@ -894,9 +894,9 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
     let own = nova.map(|r| r.state);
     let mut right = div().flex().items_center().gap(u(12.));
     if !vias.is_empty() {
-        // Owner: "Replace "via Claude" with "via" plus the provider's icon... at row-icon size, with the
-        // name as a tooltip... If it's connected via Claude and via Codex, show both icons." Coordinator, after4: "Drop
-        // the green dot where "via" is shown, because the via icons already say it's connected".
+        // "via" plus the provider's icon replaces "via Claude", at row-icon size, with the name as a tooltip; connected
+        // via Claude and via Codex shows both icons. No green dot where "via" is shown, because the via icons already
+        // say it's connected.
         let marks: Vec<_> = vias
             .iter()
             .map(|&agent| {
@@ -1333,8 +1333,8 @@ fn real_customise(tool: ToolRow, cx: &mut App) -> Div {
                 }))
                 .child(Button::primary("tool-done", "Done").on_click(go("tools"))),
         );
-    // Giving a tool lets a Pilot call it in its runs; its permissions still ask first (owner: "I don't know what I can
-    // give him").
+    // Giving a tool lets a Pilot call it in its runs; its permissions still ask first (the person
+    // sees what giving it allows).
     let gives = format!("A Pilot switched on can use {} in its runs: {}. Its permissions still ask before it pushes, merges, spends or emails.", tool.name, purpose(&tool.id).1.to_lowercase());
     let mut who = open_section("Who can use it", None, cx).child(div().px(u(14.)).py(u(10.)).border_b(nova_kit::units::hair(0.5)).border_color(t.hairline).child(meta(gives, cx)));
     let team = ui(cx).pilots();
@@ -1625,7 +1625,7 @@ mod tests {
 
     use super::purpose;
 
-    /// Tools, Memory and Fetch drew one stand-in icon with no word on what they allow (owner, Nov 5).
+    /// Tools, Memory and Fetch drew one stand-in icon with no word on what they allow.
     #[test]
     fn common_servers_draw_their_own_icon_and_say_what_they_allow() {
         let [tools, memory, fetch] = ["tools", "memory", "fetch"].map(purpose);
@@ -1755,9 +1755,9 @@ mod tests {
         assert!(!banned(src.split("#[cfg(test)]").next().unwrap_or(src)), "no client id or secret field in Tools");
     }
 
-    /// Owner: "Replace "via Claude" with "via" plus the provider's icon... at
-    /// row-icon size, with the name as a tooltip... If it's connected via Claude and via Codex, show both icons... the
-    /// row shows the icons, and Connect's picker adds another agent." Gmail through Claude and Codex draws both marks
+    /// "via" plus the provider's icon replaces "via Claude", at
+    /// row-icon size, with the name as a tooltip; connected via Claude and via Codex shows both icons; the
+    /// row shows the icons, and Connect's picker adds another agent. Gmail through Claude and Codex draws both marks
     /// in that order at the row's icon size, each naming its agent on hover only.
     /// Contract change (coordinator, after4: "Give every connected row the same "Manage" pill, opening a small menu with
     /// "Add through another agent" (the fallback) and "Remove""): another agent is added through Manage, not a
@@ -1855,9 +1855,8 @@ mod tests {
 
     /// The same: Remove on a service that comes through agents takes it out of one agent; through two, a picker of
     /// them, each with its own mark, and the one picked goes while the other stays.
-    /// Contract change (owner, on Manage: "if you delete just Claude or Codex or whatever that actually specifically
-    /// means"): Remove opened the agent's connectors page for the person to remove it there; now that agent's own CLI
-    /// takes its entry out (`tools_through_remove`), and only a claude.ai connector still opens its page.
+    /// Contract change (on Manage, removing just Claude or Codex removes it there and nowhere else): Remove opened the
+    /// agent's connectors page for the person to remove it there; now that agent's own CLI takes its entry out (`tools_through_remove`), and only a claude.ai connector still opens its page.
     #[gpui::test]
     fn remove_takes_a_service_out_of_that_agent_alone(cx: &mut gpui::TestAppContext) {
         super::stage_agents(vec![("gmail", "claude"), ("gmail", "codex"), ("calendar", "claude")], vec!["claude", "codex"]);

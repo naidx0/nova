@@ -1,5 +1,5 @@
-//! Memory, the fourth view of Home's switch (the owner: "we have Home docs usage one of those should be memory because
-//! I think memory is huge and it's personal memory and there's a workspace based memory"). Two sides, side by side:
+//! Memory, the fourth view of Home's switch beside Home, Docs and Usage (memory matters a lot, and there is a personal
+//! memory and a workspace-based one). Two sides, side by side:
 //! Personal, what the person's Pilots remember about them and their work, which only they see; and the team
 //! workspace's, what its members' Pilots share, with who can read it and who can add to it, from the people in it.
 //! Every note says who added it, a person or a Pilot, and when. Hovered or focused, a note's row offers pin, move and

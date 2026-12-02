@@ -1,4 +1,4 @@
-//! Team workspaces (owner decisions 5 and 7, Oct 22 2026).
+//! Team workspaces.
 //!
 //! A team is the set of machines that may be put into each other's chats without an invite link. Each person's
 //! machine is authorized once: it enrolls with a single-use invite code made by the team's owner or an admin. From
@@ -170,7 +170,7 @@ pub struct TeamBot {
 /// What a new chat in the team starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamDefaults {
-    /// New members of a chat see its history from before they joined (owner decision 6: yes by default).
+    /// New members of a chat see its history from before they joined (yes by default).
     pub history: bool,
 }
 

@@ -1,9 +1,9 @@
-//! Memory, the fourth view of Home's switch (the owner: "we have Home docs usage one of those should be memory"),
+//! Memory, the fourth view of Home's switch (beside Home, Docs and Usage),
 //! driven through GPUI's test app against a throwaway back end (`boot_temp`) with a team workspace and its people:
 //! Home's switch opens it and goes back; its two sides split the notes and the workspace's says who reads it and who
 //! adds to it, from its people; a note says who added it; Forget has Undo; Move to the workspace asks first, naming
-//! who will see it, and has Undo; back to Personal it goes straight. Round 2 (the owner: "make sure we're actually
-//! saving on the right trick or it's not just making the page look pretty"): a Pilot's Read and Write switches are kept
+//! who will see it, and has Undo; back to Personal it goes straight. Round 2 (the settings are really
+//! saved and used, not just drawn): a Pilot's Read and Write switches are kept
 //! in the store and hold its turns and writes; a hovered or focused note offers pin, move and forget on its row; the
 //! notes read as a graph; and the app opened again on the same folders shows every change it kept. Never the person's
 //! own folders, never a real agent CLI. Then one page (Overview, Notes, Graph, Requests, and access set once):

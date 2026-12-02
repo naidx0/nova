@@ -175,7 +175,7 @@ fn only_the_bare_answer_is_said_by_the_cards_line() {
     assert!(!echoes(reacted), "with a reaction");
 }
 
-/// #1045: clicking the picked choice again clears it; owner, Nov 17 (audit r0/r1): the suggested option stands as
+/// #1045: clicking the picked choice again clears it (audit r0/r1): the suggested option stands as
 /// the pick — clearing an explicit pick falls back to the suggestion and Send stays armed, never dead.
 #[gpui::test]
 fn clicking_the_picked_choice_again_clears_it(cx: &mut TestAppContext) {
@@ -264,7 +264,7 @@ fn an_approval_shows_what_it_will_run(cx: &mut TestAppContext) {
     let q = Question { title: "Run psql?".into(), options, other: "ap1".into(), detail: "psql -f migrate.sql".into(), picked: None };
     let items = vec![Item::bubble("Migrate the users table."), Item::PilotLine { mark: Mark::Lead, text: "".into(), citations: vec![], question: Some(q), id: None, reactions: vec![] }];
     put(&view, items, cx);
-    // Owner, Nov 17 ("clean it up"): the command sits in a code well whose edge is the title's.
+    // Kept clean: the command sits in a code well whose edge is the title's.
     let (title, well) = (cx.debug_bounds("q-title-1").expect("title"), cx.debug_bounds("q-detail-well-1").expect("the command's well"));
     assert!(cx.debug_bounds("q-detail-1").is_some_and(|d| well.contains(&d.center())), "the command is in its well");
     assert!(well.top() >= title.bottom() && (well.left() - title.left()).abs() < gpui::px(1.), "under the title, on its edge");

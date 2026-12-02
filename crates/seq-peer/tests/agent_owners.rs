@@ -1,4 +1,4 @@
-//! Owner decision Oct 23 2026 (wave 18): an agent in a group is the pair (provider, the person whose machine runs it).
+//! Wave 18: an agent in a group is the pair (provider, the person whose machine runs it).
 //! The chat shows the owner beside an agent only when it is needed to tell agents apart: the owner is not the chat's
 //! owner, or another agent of the chat runs the same provider. The roster lists agents grouped by owner. Every copy of
 //! the roster computes the same answers (the owner comes from `billing_owner`, never from the wire).

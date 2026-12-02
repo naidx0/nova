@@ -369,7 +369,7 @@ const HINT_CHAR_W: f32 = 7.0;
 pub const PAD: f32 = 8.0;
 
 /// Where a submenu hangs off its menu: to the right of its own row, top edges together, a hairline gap out, so the
-/// pointer crosses from the row into the panel without passing over another row (owner, Nov 15 2026: Tools opened
+/// pointer crosses from the row into the panel without passing over another row (Tools had opened
 /// over the top of the list and could not be picked); `place_cut` flips it left or clamps it inside the window and
 /// cuts it to the window's height.
 const SUB_PLACEMENT: Placement = Placement::new(Side::Right, Align::Start).gap(sp_1);
@@ -764,7 +764,7 @@ mod tests {
         assert!(b.top() >= gpui::px(0.) && b.bottom() <= gpui::px(600.), "and inside its height: {b:?}");
     }
 
-    /// Owner walkthrough, Nov 15 2026 (Skills and Commands did not scroll, Tools opened over the top and could not be
+    /// (Skills and Commands did not scroll, Tools opened over the top and could not be
     /// picked): a pick list is cut to its cap in a short window, hangs beside its own row (top edges together, so the
     /// pointer crosses straight into it), scrolls, and the arrow keys reach the last row and enter picks it.
     #[gpui::test]

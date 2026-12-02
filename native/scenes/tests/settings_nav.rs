@@ -36,7 +36,7 @@ fn aim(cx: &mut VisualTestContext, sel: &'static str, at: gpui::Point<gpui::Pixe
 #[gpui::test]
 fn the_settings_nav_opens_each_page(cx: &mut TestAppContext) {
     let (nova, cx) = open(cx, Route::Settings);
-    // Contract change (owner, 22:51Z: a bigger nav rail): group label centre 32, first row centre 26 under it, rows
+    // Contract change (a bigger nav rail): group label centre 32, first row centre 26 under it, rows
     // NAV_ROW apart, the next label 32 under the last row. Good Company BRAND.md 18 regrouped the nav into You and
     // Workspace: "Appearance" is the second row of You; "Pilots" opens the group after it.
     // Contract change (Reason 06): Settings opens on Overview, the first row of a first group drawn with no label: its first row's centre is FIRST_ROW_C under the top, so
@@ -128,7 +128,7 @@ fn reset_to_main_drops_a_workspaces_overrides(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn new_pilot_steps_through_its_questions_and_create_adds_the_pilot(cx: &mut TestAppContext) {
-    // Contract change (owner, Nov 5, B5): New Pilot is one choice per step, no longer the mark editor alone.
+    // Contract change (B5): New Pilot is one choice per step, no longer the mark editor alone.
     // The motion clock is the test's own: the closed card's 80 ms fade takes every click under a catcher, so on the
     // real clock a fast machine's first Next landed on it and a loaded one's did not (Nov 29 2026).
     nova_kit::motion::set_virtual_now(Some(std::time::Instant::now()));
@@ -155,7 +155,7 @@ fn new_pilot_steps_through_its_questions_and_create_adds_the_pilot(cx: &mut Test
     });
     cx.run_until_parked();
     assert_eq!(route(cx), Route::SettingsPage("pilots/new".into()));
-    // Contract change (owner, Nov 29: chat-style setup is dropped): New Pilot is the first run's "Make it yours" form;
+    // Contract change (chat-style setup is dropped): New Pilot is the first run's "Make it yours" form;
     // the name is typed and Create Pilot makes it.
     let name = cx.debug_bounds("describe-pilot-name").expect("the name field");
     cx.simulate_click(name.center(), Modifiers::none());
@@ -218,7 +218,7 @@ fn agent_rows_are_one_line_and_add_agent_opens_the_local_agent_form(cx: &mut Tes
     }
     assert!(cx.debug_bounds("agent-new-provider").is_none(), "no preset picker");
     let done = cx.debug_bounds("agent-new-done").expect("Done");
-    // Contract change (owner 02:03Z): the kit's large button is the card's pill (36; it was 44).
+    // Contract change: the kit's large button is the card's pill (36; it was 44).
     assert_eq!(f32::from(done.size.height), nova_kit::controls::card::PILL_H, "the kit's large button");
     cx.simulate_click(done.center(), Modifiers::none());
     cx.run_until_parked();
@@ -270,7 +270,7 @@ fn every_known_agent_is_listed_with_its_one_click_action(cx: &mut TestAppContext
 
 #[gpui::test]
 fn import_is_one_click_with_one_line_of_result(cx: &mut TestAppContext) {
-    // Owner 22:51Z: "Import one click".
+    // Import is one click.
     let (_nova, cx) = open(cx, Route::SettingsPage("import".into()));
     let all = cx.debug_bounds("import-all").expect("Import everything");
     let before = cx.update(|_, cx| cx.global::<Ui>().imported.clone());
@@ -335,7 +335,7 @@ fn the_pairing_code_connect_is_no_bigger_than_its_field(cx: &mut TestAppContext)
     assert!((f32::from(field.left()) - f32::from(go.left())).abs() < 0.5, "one left edge: {go:?} {field:?}");
 }
 
-/// 1037 (owner: "since we're not really logging into things, it should be more of a profile"): the nav says Profile,
+/// 1037 (nothing is really logged into, so it is a profile): the nav says Profile,
 /// never Account. (The Profile row's second line is gone, Nov 23: settings_account asserts the name stands alone.)
 #[test]
 fn the_settings_nav_says_profile_and_never_account() {

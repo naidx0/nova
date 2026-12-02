@@ -219,7 +219,7 @@ fn meta_label(d: Div) -> Div {
     d.flex_shrink(1.).min_w_0().whitespace_nowrap().text_ellipsis()
 }
 
-/// The ticket's one worker (owner, Nov 5): a Pilot's mark and name, or a model's provider logo and name.
+/// The ticket's one worker: a Pilot's mark and name, or a model's provider logo and name.
 pub fn worker(w: &Worker, id: i64, max: f32, t: &Theme) -> Div {
     let row = div().h(u(WORKER_H)).flex_none().max_w(u(max)).overflow_hidden().flex().items_center().gap(u(WORKER_GAP)).debug_selector(move || format!("ticket-worker-{id}"));
     let boxed = |glyph: AnyElement| div().flex_none().size(u(WORKER_ICON)).flex().items_center().justify_center().debug_selector(move || format!("ticket-worker-icon-{id}")).child(glyph);
@@ -245,7 +245,7 @@ pub fn warn_ink(t: &Theme) -> gpui::Hsla {
 pub fn status_line(l: Line, hover: &gpui::Entity<nova_kit::motion::Tween>, window: &mut Window, cx: &App) -> Div {
     let t = cx.theme().clone();
     let row = div().min_w_0().flex().items_center().gap(u(6.));
-    // A failure rests as a calm ring; the card's hover slots the X out beside its words (owner, 19:57Z).
+    // A failure rests as a calm ring; the card's hover slots the X out beside its words.
     let failed = |words: &'static str, window: &mut Window| {
         let x = nova_kit::icons::tick(false, 11., &t);
         div().flex().items_center().gap(u(6.)).child(crate::pages::home::ui::failed_ring(11., &t)).child(label(words, Role::META, t.text2)).child(slot_out(hover, 12., x, window, cx))
@@ -433,7 +433,7 @@ fn minute(window: &mut Window, cx: &mut App) -> i64 {
     m.read(cx).now
 }
 
-/// A card's title on one line; a ticket with no title still reads as itself (owner 03:10Z: never a blank card).
+/// A card's title on one line; a ticket with no title still reads as itself (never a blank card).
 pub fn card_title(id: i64, title: &str) -> String {
     let t = crate::pages::home::ui::one_line(title);
     if t.trim().is_empty() {
@@ -499,7 +499,7 @@ fn stack_h(n: usize, open: bool, compact: bool) -> f32 {
     h
 }
 
-/// Cards a column shows before "N more" (owner: 100 cards in Done was a wall).
+/// Cards a column shows before "N more" (100 cards in Done was a wall).
 pub const CAP: usize = 8;
 
 fn column(col: Column, tickets: &[&Ticket], open: bool, tallest: f32, now: i64, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -613,7 +613,7 @@ fn overview(s: &FactoryState, window: &mut Window, cx: &mut App) -> Div {
     row
 }
 
-/// What waits on the person, as an alert card in the overview row (owner, 19:57Z: "1 waits on you" was not urgent
+/// What waits on the person, as an alert card in the overview row ("1 waits on you" as a pill was not urgent
 /// enough): a hairline row, the amber warning glyph, the first waiting ticket's title, and one action that opens it
 /// (the whole card opens it too).
 fn alert(s: &FactoryState, needs: &[i64], waiting: usize, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -677,7 +677,7 @@ fn alert(s: &FactoryState, needs: &[i64], waiting: usize, window: &mut Window, c
 /// The menu's id (tests look for it).
 pub const WAITING_MENU: &str = "factory-waiting-menu";
 
-/// "14 need you" with a chevron: a menu of every ticket that waits on the person, one click opens it (owner: a dropdown
+/// "14 need you" with a chevron: a menu of every ticket that waits on the person, one click opens it (a dropdown
 /// to see all of them instead of one by one).
 fn all_waiting(s: &FactoryState, needs: &[i64], words: String, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let t = cx.theme().clone();
@@ -716,7 +716,7 @@ pub const REVIEW_ROWS: usize = 8;
 pub const REVIEW_W: f32 = 360.0;
 const REVIEW_PAD: f32 = 4.0;
 
-/// Every ticket that waits, as kit rows (owner, Nov 6: "I hate how that looks"): the ticket glyph, a one-line title that ends
+/// Every ticket that waits, as kit rows, not the old plain list: the ticket glyph, a one-line title that ends
 /// in an ellipsis, its number as a 13 px meta, 32 tall, in a list that is as wide as the card and scrolls past eight.
 fn review_list(items: &[(i64, SharedString)], window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
     let t = cx.theme().clone();
@@ -773,7 +773,7 @@ fn empty(on_store: bool, cx: &App) -> AnyElement {
     empty_state("grid-2x2", "No tickets", Some(new), cx).into_any_element()
 }
 
-/// The board's prompt box (owner, Nov 6: "setting a goal should be in the prompt box", no pop-up card): the kit composer
+/// The board's prompt box (setting a goal happens in the prompt box, no pop-up card): the kit composer
 /// at the bottom. Enter, or Set a goal in its Add menu, files what was typed as a goal in the Queued column.
 pub const GOAL_BOX: &str = "factory-goal-box";
 
@@ -1120,7 +1120,7 @@ mod tests {
         let (nova, cx) = board(cx);
         let groups: Vec<(String, Vec<String>)> = nova.read_with(cx, |n, _| {
             let m = &n.model;
-            // Owner, Nov 15: the Pilots block (the bots) heads the groups under the nav; Direct keeps the rest.
+            // The Pilots block (the bots) heads the groups under the nav; Direct keeps the rest.
             let rows = |pilots: bool| m.direct.iter().enumerate().filter(|(_, d)| d.is_pilot() == pilots).map(|(i, _)| format!("sb-dm-{i}")).collect::<Vec<_>>();
             let mut out = vec![("pilots-title".to_string(), rows(true))];
             out.extend(m.blocks().into_iter().map(|b| match b {
@@ -1177,7 +1177,7 @@ mod tests {
         }
     }
 
-    /// Owner 03:10Z: a ticket card never renders blank; one with no title shows its id and Untitled.
+    /// A ticket card never renders blank; one with no title shows its id and Untitled.
     #[gpui::test]
     fn a_ticket_without_a_title_shows_its_id_and_untitled(cx: &mut TestAppContext) {
         assert_eq!(super::card_title(42, "  
@@ -1190,7 +1190,7 @@ mod tests {
         assert!(title.size.width > gpui::px(40.), "the title line carries words: {title:?}");
     }
 
-    /// T24 (owner, "13 more under review ... I hate how that looks"): the expanded review list is kit rows with their
+    /// T24 (the "13 more under review" list looked rough): the expanded review list is kit rows with their
     /// icons, 32 tall, titles on one line, none wider than the list, and the list is capped at eight rows' height.
     #[gpui::test]
     fn the_review_list_is_icon_rows_inside_its_bounds_and_capped(cx: &mut TestAppContext) {

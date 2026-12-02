@@ -1,4 +1,4 @@
-//! The goal and queue tray (COMPONENTS C "Goal tray", 102 to 104), owner overrides of Nov 5: neutral
+//! The goal and queue tray (COMPONENTS C "Goal tray", 102 to 104), with these overrides: neutral
 //! (the tray fill and text tokens, no tint, no shadow, no outline), low and tight above the composer, as
 //! wide as the composer and attached to it, no goal arrow (19:57Z). Collapsed it shows the goal, progress dashes, the step count, the running step, the queued
 //! count and pause, edit, stop, expand. Expanded (103) it lists the goal steps and the queue for the
@@ -35,14 +35,14 @@ pub const QUEUED_ICON: f32 = 10.0;
 // A step's text starts under the row's title (glyph column + its gap).
 const STEP_X: f32 = 36.0;
 /// The composer covers the tray's bottom this far: its corner radius (20), so the tray's soft fill runs into the
-/// composer's rounded top corners and the two read as one piece (owner, Nov 5 2026: attached, not popping out).
+/// composer's rounded top corners and the two read as one piece (attached, not popping out).
 pub const OVERLAP: f32 = 20.0;
 
 /// The room over the first queued row when the tray is the queue alone, and under the last row of any tray.
 const QUEUE_PAD: f32 = 6.0;
 
-/// The tray's height above the composer's top edge. A queued message always shows, shut or open (owner, Nov 19: "the
-/// queue looks like the goal bar and can be sent right away"); `bare` is a tray with no goal bar over its queue.
+/// The tray's height above the composer's top edge. A queued message always shows, shut or open (the
+/// queue looks like the goal bar and can be sent right away); `bare` is a tray with no goal bar over its queue.
 pub fn visible_height(g: &Goal, open: bool, bare: bool, queue_open: bool) -> f32 {
     let queue = queue_height(g, queue_open);
     if bare {
@@ -305,7 +305,7 @@ pub fn render(g: &Goal, open: bool, bare: bool, view_state: &ThreadView, view: E
         body = body.child(queue_chip(g, bare, view_state, view.clone(), window, cx));
     }
     let height = visible_height(g, open, bare, view_state.queue_shown()) + OVERLAP;
-    // The composer's width, a soft fill and no outline: a shelf the composer sits on (owner, Nov 5 2026).
+    // The composer's width, a soft fill and no outline: a shelf the composer sits on.
     // Over a docked card the tray is a card of the stack: its own height, round all the way, the stack's gap under it.
     // Under the chat box it tucks its foot (orchestrator, Nov 24 2026).
     let over_card = view_state.docked_question().is_some();

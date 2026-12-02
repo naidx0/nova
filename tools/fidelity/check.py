@@ -3,7 +3,7 @@
 Usage: python check.py <run_dir or scores.jsonl> [...] [--strict] [--require 102,102-dark|all]
                        [--update] [--accept 102,...] [--ratchet tools/fidelity/ratchet.json]
 
-Advisory by default (owner, Nov 5 2026: the PNGs guide the look, they are not a pixel gate): every
+Advisory by default (the PNGs guide the look, they are not a pixel gate): every
 finding is printed and the exit is 0. --strict turns regressions, errors and missing required scenes
 into exit 1.
 

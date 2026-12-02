@@ -184,9 +184,9 @@ fn a_turn_and_a_celebration_put_ribbons_round_every_body_and_keep_them_in_the_bo
 
 #[test]
 fn a_body_turned_away_keeps_its_face_and_swings_its_eyes() {
-    // Contract change (owner, Nov 29 2026 13:59: "a lot of the edges look rough ... something that will carry over and
-    // not break on us"): a body is flat, so a celebration's turn never shows a back or drops the eyes; the outline holds
-    // still and the eyes swing toward the turn. This asserted the eyes hidden and the back's sides shown.
+    // Contract change (many edges looked rough; the fix must carry over and not break): a body is flat, so a
+    // celebration's turn never shows a back or drops the eyes; the outline holds still and the eyes swing toward the
+    // turn. This asserted the eyes hidden and the back's sides shown.
     let v = volume(&body::gallery("rocket").unwrap(), 48.0);
     let front = frame(&v, &View::REST);
     let back = frame(&v, &View { yaw: std::f32::consts::PI - 0.3, ..View::REST });

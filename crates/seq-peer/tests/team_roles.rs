@@ -1,4 +1,4 @@
-//! Team workspace roles (owner decision 5) and one authorization per machine (decision 7): the team matrix cell by
+//! Team workspace roles and one authorization per machine: the team matrix cell by
 //! cell, every team cell through the real team state machine, the team matrix combined with the chat matrix cell by
 //! cell, and every team power in someone else's chat through a real host session on simulated machines.
 use crate::common::{key, World, T0};
@@ -97,7 +97,7 @@ fn target(r: TeamRole) -> &'static str {
     }
 }
 
-/// The team matrix, written out by hand from the owner's words.
+/// The team matrix, written out by hand from the stated rules.
 fn expected(actor: TeamRole, a: TeamAction) -> Result<(), Denied> {
     use TeamAction::*;
     use TeamRole::*;
@@ -355,7 +355,7 @@ fn the_chat_matrix_with_team_roles_on_top_matches_cell_by_cell() {
             }
         }
     }
-    // 18 actions since wave 18 (owner decision Oct 23 2026: `SetMode`, which no team role gives in someone else's chat).
+    // 18 actions since wave 18 (`SetMode`, which no team role gives in someone else's chat).
     assert_eq!(cells, 4 * 5 * 18);
     assert!(
         by_team_only > 0,
@@ -406,7 +406,7 @@ fn mias_chat(actor_seed: u8, actor_id: &str, inside: bool) -> (World, usize) {
             )
             .unwrap();
     }
-    // An `Add` is an invitation (owner decision Oct 23 2026): bo and cy are in the moment they accept, which is
+    // An `Add` is an invitation: bo and cy are in the moment they accept, which is
     // their machine connecting. Cy becomes an admin once she is in.
     let bo = w.connect(5, "bo", "bo", Policy::default());
     w.connect(6, "cy", "cy", Policy::default());
@@ -460,7 +460,7 @@ fn every_team_power_in_someone_elses_chat_goes_through_a_real_host() {
         done: fn(&World) -> bool,
     }
     let cases = [
-        // Owner decision Oct 23 2026: an `Add` is an invitation; eve is in the moment she accepts (her machine
+        // An `Add` is an invitation; eve is in the moment she accepts (her machine
         // connects, tested in `invitations.rs`). This case said "eve is in the roster" right after the Add; the
         // contract changed, so it now checks the invitation the host keeps for her.
         Case {
@@ -518,7 +518,7 @@ fn every_team_power_in_someone_elses_chat_goes_through_a_real_host() {
                     .is_some_and(|p| !p.access.history)
             },
         },
-        // Owner decision Oct 23 2026 (wave 18): a person's permission mode is the chat owner's alone, so no team role
+        // Wave 18: a person's permission mode is the chat owner's alone, so no team role
         // decides one in someone else's chat, neither for someone in it nor for someone it adds.
         Case {
             name: "skip for bo",
@@ -840,7 +840,7 @@ fn a_team_member_cannot_manage_someone_elses_chat_from_outside_it() {
         .unwrap();
     w.settle();
     assert_eq!(w.peers[t].s.receipt(seq), Some(&ReceiptState::Stored));
-    // The Add is an invitation (owner decision Oct 23 2026): Dan is in the moment he accepts, when his machine
+    // The Add is an invitation: Dan is in the moment he accepts, when his machine
     // connects, and not before.
     assert!(w.host.roster().person("dan").is_none());
     assert!(w

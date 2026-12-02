@@ -38,7 +38,7 @@ fn stacked(a: &str, b: &str) -> bool {
 }
 
 /// A session row's "..." and its time share the title line's end by design: the "..." fades in over the time (and the
-/// light) on hover and the time fades out (lane SB, owner Nov 30 19:28: the light and a recency time top right). At
+/// light) on hover and the time fades out (the light and a recency time top right). At
 /// Large the time's label, and the end line holding it with the light, grow to hold the "..."'s corner, which is not
 /// their frame: the "..." centres on the light's column, a little wider than it. Only one row's own end.
 fn own_end(a: &str, b: &str) -> bool {

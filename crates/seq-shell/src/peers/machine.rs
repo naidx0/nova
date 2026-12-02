@@ -3441,7 +3441,7 @@ impl Machine {
     }
 
     // ------------------------------------------------------------------------------------------------------------
-    // The read-only fetch timer and the workspace status (owner decision 8).
+    // The read-only fetch timer and the workspace status.
 
     /// Projects whose git work is due: `(chat, folder, fetch now)`. The app runs them off the pump thread through
     /// `peers::git` (read-only calls only) and reports back with [`Machine::git_done`].

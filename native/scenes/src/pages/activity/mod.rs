@@ -1,5 +1,5 @@
-//! What the activity feed still gives the app (docs/sidebar-clean-plan.md slice 4, owner Nov 20 2026: "getting rid of
-//! activity"): the Activity page and its sidebar row are gone. Its approvals are Home's Needs you, and a mention lights
+//! What the activity feed still gives the app (docs/sidebar-clean-plan.md slice 4): the Activity page and its sidebar
+//! row are gone. Its approvals are Home's Needs you, and a mention lights
 //! the row of the chat it happened in until that chat is opened (`thread_mark_seen`).
 
 /// The most rows asked of the feed.

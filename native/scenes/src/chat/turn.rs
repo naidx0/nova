@@ -568,7 +568,7 @@ impl ThreadView {
     /// New, about to start a chat or a coding thread, with no provider added: there is no agent to start it on.
     /// New with no thread yet starts on a provider the person added: after one is added or removed, it reads that again
     /// (its box named "Connect a provider" until a relaunch). A start on a provider still added is kept.
-    /// The setup guide's chat once the guide is let go is a real chat (owner, Nov 28): it starts its next turn the same way.
+    /// The setup guide's chat once the guide is let go is a real chat: it starts its next turn the same way.
     pub(crate) fn reread_start_model(&mut self, cx: &mut Context<Self>) {
         let new_open = self.model.kind == super::data::Kind::NewThread && self.real_thread().is_none();
         if !new_open && !self.retired_guide {
@@ -716,7 +716,7 @@ impl ThreadView {
         b.live = true;
         self.live = Some(b);
         self.sent_arrival(sent, cx.reduce_motion());
-        // A model answers: when the app's tools program is missing, the turn says so once (B6, owner Nov 5 2026). The
+        // A model answers: when the app's tools program is missing, the turn says so once (B6). The
         // line is about this computer's app, so only a turn that runs here says it (a turn sent to Studio did).
         let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
         if let Some(line) = super::real::tools_missing_on(&api).filter(|l| calls && !self.model.items.contains(&Item::System(l.clone()))) {
@@ -767,7 +767,7 @@ impl ThreadView {
         self.hold_or_run(card, api, id, g, prompt, text, cx)
     }
 
-    /// Owner call, Nov 26: the model ask belongs to channels and group chats; a coding thread and a Pilot chat never
+    /// The model ask belongs to channels and group chats; a coding thread and a Pilot chat never
     /// show it.
     fn asks_model(&self) -> bool {
         !self.coding && !self.pilot_dm()
@@ -1042,7 +1042,7 @@ impl ThreadView {
 
     /// Thread `id`'s chat, when it has one (a thread from before chats is a direct thread with its own agent), with the
     /// agents `text` calls on (`to`: the ones the person picked). A Pilot or agent the text @mentions that is not in
-    /// the chat yet joins it first (owner, Nov 5 2026: "@wren" brings Wren in), and the header shows it.
+    /// the chat yet joins it first ("@wren" brings Wren in), and the header shows it.
     fn group_turn(&mut self, api: &Api, id: i64, text: &str, to: &[String], replying_to: Option<i64>) -> Option<GroupTurn> {
         let g = super::real::group_for_thread(api, id)?;
         let people = || g.members.iter().filter(|m| m.kind == MemberKind::Person);
@@ -2140,7 +2140,7 @@ fn missing_model(api: &Api, g: &GroupTurn, text: &str, data: &std::path::Path) -
         if s.member_model(&g.chat, member).is_some() {
             continue;
         }
-        // 363 (owner, Nov 8): a real provider called with no model gets the card (which model and
+        // 363: a real provider called with no model gets the card (which model and
         // effort, then Start) — never a silent default. A model the message names, or one Settings
         // defaults, still applies without asking.
         match pick_model(named_model(agent, text), &app, &settings, agent) {
@@ -2540,7 +2540,7 @@ mod tests {
         assert!(again.items.len() >= 2);
     }
 
-    /// Reply (owner, 23:30Z: reply in the chat box): a post's Reply quotes it above the composer; the send runs the turn,
+    /// Reply (reply in the chat box): a post's Reply quotes it above the composer; the send runs the turn,
     /// the line draws with the quoted line over it, and the store keeps the reference, so a reopened thread reads the
     /// same quote.
     #[gpui::test]
@@ -2594,7 +2594,7 @@ mod tests {
         assert!(cx.debug_bounds(sel(format!("quote-{at}"))).is_some(), "the reply draws its quoted line");
     }
 
-    /// Reactions on the person's data (owner, Nov 5 2026): a click stores a `reaction` event on the message, a reopened
+    /// Reactions on the person's data: a click stores a `reaction` event on the message, a reopened
     /// thread draws it as the person's own pill, a second click takes it back, and the thread never counts as unread.
     #[gpui::test]
     fn a_reaction_is_stored_on_the_message_and_reads_back_as_the_persons_own(cx: &mut TestAppContext) {
@@ -2666,7 +2666,7 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -2714,7 +2714,7 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -2764,7 +2764,7 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
@@ -2883,15 +2883,15 @@ mod tests {
         api.chat_create("g1".into(), "Launch".into()).unwrap();
         api.chat_add_member("g1".into(), ChatMember::person("me", "Jordan Lee")).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:ada", "Ada", "tm:ada", by())).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         api.chat_add_member("g1".into(), ChatMember::agent("tm:bo", "Bo", "tm:bo", by())).unwrap();
-        // Owner call, Nov 26: a first call asks the model card; these turns are past it, the choice remembered.
+        // A first call asks the model card; these turns are past it, the choice remembered.
         api.store.lock().unwrap().set_member_model("g1", "tm:bo", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         let key = crate::real::group_key("g1");
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
         let composer = view.read_with(cx, |v, _| v.composer.clone());
-        // Models answer only when called on (owner, Nov 5 2026): the message names both Pilots.
+        // Models answer only when called on: the message names both Pilots.
         composer.update(cx, |c, cx| {
             c.set_text("@Ada @Bo Plan the launch", cx);
             c.send(cx);
@@ -2924,9 +2924,9 @@ mod tests {
         assert_eq!(said(&again.items), replies);
     }
 
-    /// The Slack model (owner, Nov 5 2026): a new thread has no model; its first message makes the thread and its chat
+    /// The Slack model: a new thread has no model; its first message makes the thread and its chat
     /// and is posted for everyone to read, and nothing runs. While a second person is in the room, a Pilot answers
-    /// only when it is called on — alone with the Pilots every line is for them (owner, Nov 7 2026).
+    /// only when it is called on — alone with the Pilots every line is for them.
     #[gpui::test]
     fn a_message_is_posted_and_only_a_called_on_pilot_answers(cx: &mut TestAppContext) {
         use nova_data::sequence_core::teammates::Teammate;
@@ -2967,7 +2967,7 @@ mod tests {
         assert_eq!(api.chat_members(chat.clone()).unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["me"]);
         // Ada joins: one quiet line, and still no run while a second person is in the room.
         super::join(&api.store.lock().unwrap(), &chat, id, &ChatMember::agent("mate:ada", "Ada", "claude", AgentOrigin::AddedBy { by: "me".into() }));
-        // Owner call, Nov 26: a first call asks the model card; Ada was asked here before, the choice remembered.
+        // A first call asks the model card; Ada was asked here before, the choice remembered.
         api.store.lock().unwrap().set_member_model(&chat, "mate:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         api.store.lock().unwrap().add_chat_member(&chat, &ChatMember::person("kim", "Kim")).unwrap();
         send("Ada can read along now", cx);
@@ -2986,14 +2986,14 @@ mod tests {
                 Item::Message { who: data::Who::Pilot(_), brain, .. } => brain.clone(),
                 _ => None,
             });
-            // Contract change (T51, owner Nov 6: "from your brain card every single time"): the thread's own lines are the
+            // Contract change (T51: the brain card showed every time): the thread's own lines are the
             // transcript, not memory; a turn that read no note shows no card.
             assert!(brain.is_none(), "no memory read, no card: {:?}", v.model.items);
             assert!(!v.model.items.iter().any(|i| matches!(i, Item::Message { brain: Some(_), .. })), "no card anywhere");
         });
-        // Contract change (T59, owner Nov 6: "it shouldn't auto always make a plan"): a plain mention makes no plan.
+        // Contract change (T59: a turn should not always make a plan): a plain mention makes no plan.
         assert!(api.goal_get(id).unwrap().is_none(), "a plain mention makes no plan");
-        // Nov 7 2026 (owner: "@all calls all the agents"): the page resolves channel calls the way
+        // "@all" calls all the agents: the page resolves channel calls the way
         // `chat_turn_with` does — "@all" runs every Pilot instead of posting for nobody.
         post("@all one more pass?", cx);
         view.read_with(cx, |v, cx| assert!(v.composer.read(cx).running(), "@all runs the Pilots: {:?}", v.model.items));
@@ -3004,14 +3004,14 @@ mod tests {
             "Ada answered the mention and the channel call"
         );
         let again = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
-        // No joined row between posts (owner, Nov 5 2026): Ada's first post says she joined, once.
+        // No joined row between posts: Ada's first post says she joined, once.
         let joined: Vec<bool> = again.items.iter().filter_map(|i| match i {
             Item::Message { who: data::Who::Pilot(_), joined, .. } => Some(*joined),
             _ => None,
         }).collect();
         assert_eq!(joined, [true, false], "Ada's first post carries her join, once: {:?}", again.items);
         assert!(matches!(again.items[1], Item::Message { who: data::Who::Person { .. }, .. }), "the next row is the person's: {:?}", again.items);
-        // Owner call, Nov 26: the channel remembers Ada's model now, so the data can carry it; what the composer
+        // The channel remembers Ada's model now, so the data can carry it; what the composer
         // draws is the contract, and a channel's box draws no model.
         let (_reloaded, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx));
         vcx.run_until_parked();
@@ -3067,7 +3067,7 @@ mod tests {
         });
         let chat = nova_data::sequence_core::groupchat::chat_id_of(id);
         assert_eq!(api.chat_members(chat.clone()).unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["me"]);
-        // Owner call, Nov 26: a first call asks the model card; Wren was asked here before, the choice remembered.
+        // A first call asks the model card; Wren was asked here before, the choice remembered.
         api.store.lock().unwrap().set_member_model(&chat, "mate:wren", &MemberModel { model: "gpt-6-luna".into(), effort: Some("high".into()) }).unwrap();
         // Picking Wren from the "@" list puts her name in.
         composer.update(cx, |c, cx| c.set_text("@wr", cx));
@@ -3124,7 +3124,7 @@ mod tests {
             c.send(cx);
         });
         cx.run_until_parked();
-        // Owner call, Nov 26: the first call asks which model she starts with; Start answers it.
+        // The first call asks which model she starts with; Start answers it.
         if let Some(ix) = view.read_with(cx, |v, _| v.model.items.iter().position(|i| matches!(i, Item::ModelPick(_)))) {
             view.update(cx, |v, cx| v.start_card(ix, cx));
         }
@@ -3334,7 +3334,7 @@ mod tests {
             s.put_teammate(&t).unwrap();
             s.add_thread_person(id, "me", "Jordan Lee").unwrap();
             s.add_thread_teammate(id, "ada", "me").unwrap();
-            // Owner call, Nov 26: a first call asks the model card; Ada was asked here before, the choice remembered.
+            // A first call asks the model card; Ada was asked here before, the choice remembered.
             let chat = s.ensure_thread_chat(id).unwrap();
             s.set_member_model(&chat, "mate:ada", &MemberModel { model: "sonnet".into(), effort: None }).unwrap();
         }
@@ -3381,8 +3381,8 @@ mod tests {
         (api, id)
     }
 
-    /// Contract change (T59 and T60, owner Nov 6, revised by 363, owner Nov 8: "calling @codex or
-    /// @claude opens an approval-style card to choose model and effort"): a plain call on an agent
+    /// Contract change (T59 and T60, revised by 363: calling @codex or
+    /// @claude opens an approval-style card to choose model and effort): a plain call on an agent
     /// with no model posts the card and holds the turn; the card's Start keeps the pick (its own
     /// first row is the provider's default) and the held turn runs once: one reply, no plan.
     /// Asking for a plan makes the plan.
@@ -3413,7 +3413,7 @@ mod tests {
         assert_eq!(said, [Some("me".to_string()), Some("claude".into())], "one agent reply");
         assert!(api.goal_get(id).unwrap().is_none(), "no plan card for a plain mention");
         view.read_with(cx, |v, _| {
-            // Ticket 363 (owner, Nov 8): the reply header names the agent only; the model it ran on
+            // Ticket 363: the reply header names the agent only; the model it ran on
             // lives on the member's header chip (picked.label) and in the model menu.
             let ix = v.model.items.iter().rposition(|i| matches!(i, Item::Message { who: data::Who::Pilot(_), .. })).expect("the reply");
             let Item::Message { who, .. } = &v.model.items[ix] else { unreachable!() };
@@ -3913,8 +3913,8 @@ mod tests {
         assert_eq!(sidebar_row(&api, "wren"), Some(("Idle".into(), false)));
     }
 
-    /// B6's "can't set up this session" (owner's DM, Nov 5 2026: "I don't see the Sequence workspace tools in this
-    /// session's tool list"): his build had no seqd.exe beside the app, so no agent got Sequence's tools. A turn says so
+    /// B6 (a session's tool list lacked the Sequence workspace tools): a build with no seqd.exe beside the app gave no
+    /// agent Sequence's tools. A turn says so
     /// in one plain line, once; with the program there, nothing is said.
     #[gpui::test]
     fn a_turn_says_in_one_line_when_sequences_tools_program_is_missing(cx: &mut TestAppContext) {

@@ -395,7 +395,7 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
     assert!(hub.respond(&q.id, Decision::AllowAlways));
     assert_eq!(t.await.unwrap(), Decision::Allow, "a yes for this call");
     assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
-    // Skip keeps its behaviour: it runs edits anywhere (owner decision).
+    // Skip keeps its behaviour: it runs edits anywhere.
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
     hub.set_run_mode("skip", Mode::Skip);
     hub.set_run_root("skip", project.clone());
@@ -575,7 +575,7 @@ async fn no_rule_answers_an_edit_outside_the_folder_in_ask() {
     judge(&hub, &mut asks, "r1", "Write", away)
         .await
         .expect_err("the next escape asks again");
-    // Skip keeps its behaviour: it runs edits anywhere (owner decision).
+    // Skip keeps its behaviour: it runs edits anywhere.
     let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
     hub.set_run_mode("r1", Mode::Skip);
     hub.set_run_root("r1", project.clone());

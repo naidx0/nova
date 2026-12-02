@@ -561,7 +561,7 @@ pub struct Ticket {
     pub spec_by: Option<String>,
 }
 
-/// Who works a ticket: one Pilot, or a plain agent with its model, never both (owner, Nov 5). A Pilot's own model is in
+/// Who works a ticket: one Pilot, or a plain agent with its model, never both. A Pilot's own model is in
 /// its profile; the ticket's `agent` and `model` still say what runs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

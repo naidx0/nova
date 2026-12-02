@@ -57,7 +57,7 @@ fn picking_a_kind_from_new_on_new_puts_the_keyboard_in_the_box(cx: &mut TestAppC
         click("nav-slot-0", vcx);
         assert_eq!(vcx.update(|_, cx| nova_kit::overlays::open_id(cx).map(|s| s.to_string())).as_deref(), Some("sb-new-menu"));
         click(pick, vcx);
-        // Owner ("maybe a pop-up will be cleaner"): a channel's name is asked in its dialog.
+        // A pop-up is cleaner: a channel's name is asked in its dialog.
         let asked = (pick == "sb-new-menu-new-channel").then_some("new-channel");
         assert_eq!(vcx.update(|_, cx| nova_kit::overlays::open_id(cx).map(|s| s.to_string())).as_deref(), asked, "the menu closed");
         vcx.update(|_, cx| nova_scenes::chat::thread("new", cx).update(cx, |v, cx| v.composer.update(cx, |c, cx| c.set_text("", cx))));
@@ -66,9 +66,8 @@ fn picking_a_kind_from_new_on_new_puts_the_keyboard_in_the_box(cx: &mut TestAppC
         vcx.update(|w, cx| { w.simulate_next_frame(cx); });
         vcx.run_until_parked();
         vcx.simulate_input(typed);
-        // Contract change (owner: a new channel "should ask you to make a channel name"; then:
-        // "maybe a pop-up will be cleaner"): picking Channel puts the keyboard in its name dialog's field; a thread's
-        // letters land in the box.
+        // Contract change (a new channel asks for a channel name, in a pop-up, which is cleaner): picking Channel
+        // puts the keyboard in its name dialog's field; a thread's letters land in the box.
         let landed = match pick {
             "sb-new-menu-new-channel" => vcx.update(|_, cx| {
                 let v = nova_scenes::chat::thread("new", cx);

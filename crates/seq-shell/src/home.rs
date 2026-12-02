@@ -439,7 +439,7 @@ impl Api {
         Ok(rows)
     }
 
-    /// A question about the board (owner, Nov 6: the Factory prompt box answers): `snapshot` is the board's tickets, asked
+    /// A question about the board (the Factory prompt box answers it): `snapshot` is the board's tickets, asked
     /// of the workspace's default Pilot (Settings), else the default planning model, else the cheap naming model, as one
     /// short session in an empty folder that may use no tools. Nothing is filed and no thread is made.
     pub async fn board_ask(&self, question: String, snapshot: String) -> Result<String, ApiError> {

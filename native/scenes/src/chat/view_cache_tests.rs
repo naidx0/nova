@@ -1,4 +1,4 @@
-//! Memory at scale (owner, Nov 28: "background idle and ram effects are super minimal"): every thread opened kept its
+//! Memory at scale (idle and RAM cost stay minimal): every thread opened kept its
 //! whole view (rows, layouts, composer) for the life of the app, so a day of switching between threads only grew. The
 //! chat store now keeps the most recently used views; one at rest beyond them is let go and loads again when next
 //! opened. A busy view (a turn running, a run followed, a draft about to be kept) is never let go.

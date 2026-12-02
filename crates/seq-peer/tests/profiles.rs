@@ -1,4 +1,4 @@
-//! Owner decision Oct 23 2026 (e): a person's profile (name, status, activity, picture) and its updates reach their
+//! Decision (e): a person's profile (name, status, activity, picture) and its updates reach their
 //! friends and teammates only, sealed; never a stranger, never a relay in clear. Several machines share one in-memory
 //! network, each social session behind a sealing layer with a tap under it that records what leaves the machine.
 use seq_peer::id::Identity;

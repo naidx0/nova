@@ -84,7 +84,7 @@ fn held_needs_you(s: &str) -> bool {
     ["waiting on you", "waits on you", "wait on you", "waiting for you"].iter().any(|p| low.contains(p))
 }
 
-/// A channel's name drawn with a space after its "#" (owner, Nov 28 22:23: "#name", no space, everywhere): a "# {}"
+/// A channel's name drawn with a space after its "#" ("#name", no space, everywhere): a "# {}"
 /// format or a sample "# site-launch". A Markdown heading ("# Rules") is a document's text, not a channel.
 fn spaced_hash(s: &str) -> bool {
     let named = |r: &str| r.starts_with('{') || r.split([' ', ',']).next().is_some_and(|w| w.contains('-') && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));

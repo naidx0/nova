@@ -1,4 +1,4 @@
-//! AI teammates (owner, Oct 24): a profile the person makes (name, role, colour, the snake's head shape, model) that a chat
+//! AI teammates: a profile the person makes (name, role, colour, the snake's head shape, model) that a chat
 //! treats like a person: named with "@", given tasks in a message, handed work by a lead through `delegate`, and woken by a
 //! routine. A teammate runs as a side thread of the chat that asked it (the existing delegate harness), on its own agent and
 //! model, with its name and role at the top of its prompt.
@@ -1847,8 +1847,8 @@ mod tests {
         assert!(!due(&e, None, 0));
     }
 
-    /// A never-run interval is owed from when the schedule was saved, not before it existed (the owner's new Pilot
-    /// answered before he had sent it anything).
+    /// A never-run interval is owed from when the schedule was saved, not before it existed (a new Pilot had
+    /// answered before anything was sent to it).
     #[test]
     fn a_new_interval_routine_waits_one_interval_before_its_first_run() {
         let saved = check_routine_at(

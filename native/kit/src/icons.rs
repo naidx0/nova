@@ -149,7 +149,7 @@ pub fn turned(glyph: Svg, deg: f32) -> Svg {
     glyph.with_transformation(gpui::Transformation::rotate(gpui::radians(deg.to_radians())))
 }
 
-/// The "open" arrow (owner, Nov 6: "kind of long", and everywhere): one compact arrow-up-right, this many px square.
+/// The "open" arrow (the old one ran long, and everywhere): one compact arrow-up-right, this many px square.
 pub const OPEN_ARROW: f32 = 14.0;
 /// The gap between the word an open arrow follows and the arrow.
 pub const OPEN_GAP: f32 = 4.0;
@@ -170,7 +170,7 @@ pub fn open_link(words: impl Into<gpui::SharedString>, role: crate::typeface::Ro
         .child(div().flex_none().size(u(OPEN_ARROW)).debug_selector(|| "open-link-arrow".into()).child(open_arrow(color)))
 }
 
-/// A pass or fail mark (owner, Nov 5: "I hate how check marks and crosses look"): the thin masters,
+/// A pass or fail mark (the old check marks and crosses looked heavy): the thin masters,
 /// muted, a pass in text-3 and a fail in the soft error text; never a heavy green or red glyph.
 pub fn tick(passed: bool, size: f32, t: &Theme) -> Svg {
     icon(if passed { "check" } else { "x" }, size, tick_colour(passed, t))
@@ -404,8 +404,8 @@ pub fn pilot_tile(m: Mark, size: f32, state: MarkState, tag: impl Into<gpui::Sha
     with_tip(m, size, tile).into_any_element()
 }
 
-/// A tool's family, by its glyph: the painted tile a tool, plugin or routine wears (owner, Nov 15 night: "get creative"
-/// with tool icons, the way Codex paints computer use). Pilots never wear one.
+/// A tool's family, by its glyph: the painted tile a tool, plugin or routine wears (tool icons are
+/// creative, the way Codex paints computer use). Pilots never wear one.
 pub fn tool_paint(glyph: &str) -> (u32, u32, u32) {
     match glyph {
         "globe" | "search" | "link" | "browser" => (0x2f6bff, 0x38c8ff, 0x8a7dff),
@@ -444,7 +444,7 @@ pub fn tool_tile(glyph: &'static str, size: f32) -> Div {
         .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(icon(glyph, (size * 0.58).round(), gpui::white())))
 }
 
-/// The coding agents with their own Pilot mark (T61, owner Nov 6): Claude Code, Codex, Antigravity, Cursor.
+/// The coding agents with their own Pilot mark (T61): Claude Code, Codex, Antigravity, Cursor.
 pub const CODING: [&str; 4] = ["claude", "codex", "antigravity", "cursor"];
 
 /// The logo key of the coding agent a roster pilot stands for (its id `agent:<provider>`), if it is one.
@@ -645,7 +645,7 @@ mod tests {
     fn a_live_face_paints_against_its_rows_own_surface() {
         let src: String = include_str!("icons.rs").split_whitespace().collect();
         let body = |f: &str| src.split(&format!("pubfn{f}(")).nth(1).and_then(|s| s.split("pubfn").next()).unwrap_or_default().to_string();
-        // Contract change (owner, relayed Nov 29: "Scout's z badge shouldn't move its centre"): the list rows' face is
+        // Contract change (Scout's z badge must not move its centre): the list rows' face is
         // the held one, on its square in every state, so live_face calls bot_face_held.
         for (f, face) in [("live_mark", "bot_face("), ("live_face", "bot_face_held(")] {
             let b = body(f);
@@ -656,7 +656,7 @@ mod tests {
         assert_eq!(planted.matches("ink,surface)").count(), 0, "control: a face painted on a wash is caught");
     }
 
-    /// Owner (Nov 15 night): tools wear painted tiles, one family per kind of tool, each family its own paint; work
+    /// Tools wear painted tiles, one family per kind of tool, each family its own paint; work
     /// rows and the @ list draw them, and a Pilot in the @ list is its bare mark, never a tile.
     #[test]
     fn tools_wear_painted_tiles_by_family_and_pilots_never_do() {
@@ -673,8 +673,8 @@ mod tests {
         assert!(steps.contains("icon(s.glyph,STEP_GLYPH") && !steps.contains("tool_tile(s.glyph"), "a run's step is a plain icon, no tile");
     }
 
-    /// T61 (owner, Nov 6: "give claude code, codex, antigravity, cursor their own pilot with their logos and the lines
-    /// that think and move"): each coding agent's mark is the bar mark with its real logo at 10 px, and Working moves.
+    /// T61 (Claude Code, Codex, Antigravity and Cursor each get their own Pilot, with their logos and the lines that
+    /// think and move): each coding agent's mark is the bar mark with its real logo at 10 px, and Working moves.
     #[gpui::test]
     fn a_coding_agent_draws_its_bar_mark_with_its_logo_and_working_moves(cx: &mut gpui::TestAppContext) {
         let spec = crate::marks::MarkSpec::from_seed(7);
@@ -722,14 +722,14 @@ mod tests {
         assert_eq!(path("file"), Some("icons/file-text.svg"), "app names alias the lane's");
         assert_eq!(path("laptop"), Some("icons/laptop.svg"), "stand-ins resolve");
         assert_eq!(path("no-such-icon"), None);
-        // T346 (owner, Nov 8): the default cube glyph is gone — no surface can draw it as a stand-in;
+        // T346: the default cube glyph is gone — no surface can draw it as a stand-in;
         // the 001 grid #4 box survives only as the deliberate `sandbox` glyph.
         assert_eq!(path("cube"), None);
         assert_eq!(path("sandbox"), Some("icons/sandbox.svg"));
         assert_eq!(path_at("sandbox", 14.), Some("icons/sandbox.14.svg"), "the sharp 14 px master");
         assert_eq!(path("x"), Some("icons/x.svg"), "the close glyph is not the X logo");
         assert_eq!(path("calendar"), Some("icons/calendar.svg"), "the line icon is not the Calendar logo");
-        // Contract change (owner, Nov 5): vendors draw their real logos, not the monochrome redraws.
+        // Contract change: vendors draw their real logos, not the monochrome redraws.
         for (alias, file) in [("claude", "logo-claude"), ("grok", "logo-grok"), ("cursor", "logo-cursor"), ("github", "logo-github"), ("brand-notion", "logo-notion"), ("provider-anthropic", "logo-claude"), ("device-iphone", "phone"), ("device-cloud", "cloud"), ("device-mac-mini", "mac-mini")] {
             assert_eq!(path(alias), Some(format!("icons/{file}.svg")).as_deref(), "{alias} draws its own mark, not a stand-in");
         }
@@ -746,7 +746,7 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 17 ("rework every single icon we have using huge icons"): the line set is Hugeicons' free set (MIT,
+    /// Every icon is reworked from Hugeicons: the line set is Hugeicons' free set (MIT,
     /// `@hugeicons/core-free-icons` 4.4.0) on the kit's grids: the master on the nav's 20 grid, the sharp 14 and 12
     /// cuts on their own; the tools, wrench, bulb, clock and brain glyphs (once hand-drawn masters) are among them.
     #[test]
@@ -764,7 +764,7 @@ mod tests {
         assert!(load("icons/clock.svg").contains("cx=\"10\" cy=\"10\""), "the clock's face on the grid centre");
     }
 
-    /// T405 (owner, Nov 8) drew Mission Control as one telemetry line; owner, Nov 17: "we see how thin that is", and it
+    /// T405 drew Mission Control as one telemetry line; that read too thin, and it
     /// became Hugeicons' dashboard. Contract change (Nov 19): the brand book's icons.json (Nov 18) names Hugeicons'
     /// kanban for it, as rule 11 says Mission Control is a board of tickets: a closed frame with its three lanes,
     /// strokes only, on the shared grid at the family stroke. Still a closed shape, never one thin line.
@@ -826,7 +826,7 @@ mod tests {
         }
     }
 
-    /// A5 (owner, Nov 16): Home and the sidebar/header set are redrawn on one 20 grid — same glyphs, Nucleo
+    /// A5: Home and the sidebar/header set are redrawn on one 20 grid — same glyphs, Nucleo
     /// outline proportions (1.25 on 20 is the 1.5-on-24 ratio) — so the rail's 18 px glyphs and the header's
     /// 10 px chevrons all come from one master. The small .12/.14 cuts keep their own grids.
     #[test]
@@ -961,7 +961,7 @@ mod tests {
             }
             // T360: the Grok-grade rules hold across the set — round caps and joins on every line icon.
             assert!(head.contains("stroke-linecap=\"round\"") && head.contains("stroke-linejoin=\"round\""), "{p}: round caps and joins");
-            // Owner, Nov 16 (Reason's finer lines): the family draws the hairline weight Mission Control set (1.25);
+            // Reason's finer lines: the family draws the hairline weight Mission Control set (1.25);
             // the sidebar/header masters sit on one 20 grid, the rest keep their 16 masters; the 12 px cuts keep 1.
             // The chat box's four `.box` cuts draw at 1.5, and no other icon has one.
             if p.ends_with(".box.svg") {

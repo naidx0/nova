@@ -1,6 +1,6 @@
 //! Inbound policy: what a machine does with a peer's request before any agent sees it.
 //!
-//! Owner decision (Oct 22 2026): invited members may prompt the agents that run on this machine without the owner
+//! Decision: invited members may prompt the agents that run on this machine without the owner
 //! starting each run (`prompts: allow` is the default). The gate in front of it is the risk notice
 //! ([`crate::consent`]): a machine without a valid acknowledgement cannot host a chat or connect an agent at all, and
 //! holds every prompt from others for its own agents. `hold` and `refuse` stay available, for everyone or per member.
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn prompts_are_allowed_by_default_and_unknown_peers_can_never_be_allowed() {
-        // Owner decision Oct 22 2026: allow is the default for members' prompts (it was hold before).
+        // Allow is the default for members' prompts (it was hold before).
         let p = Policy::default();
         assert_eq!(p.for_unknown(), Inbound::Hold);
         assert_eq!(p.for_prompt("ana"), Inbound::Allow);

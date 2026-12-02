@@ -1,5 +1,5 @@
 //! Rule-based compaction of the history a fresh vendor session gets, in place of resending the newest messages that fit
-//! (owner decision on the memory layer; the fallback when a thread has no warm or natively resumed session).
+//! (the decision on the memory layer; the fallback when a thread has no warm or natively resumed session).
 //!
 //! - The last [`VERBATIM_TURNS`] turns go nearly verbatim: the request, the agent's text (cut in the middle past
 //!   [`REPLY_MAX`]) and one line naming the tools it ran, never their output.

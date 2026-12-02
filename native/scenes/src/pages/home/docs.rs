@@ -97,7 +97,7 @@ pub(crate) fn kind_icon(k: DocKind) -> &'static str {
     }
 }
 
-/// T26 (owner: "these are visual artifacts, but they're showing not like that"): where a page-kind artifact opens, the
+/// T26 (visual artifacts showed as text): where a page-kind artifact opens, the
 /// thread's preview, which renders it; `None` for any other doc (it opens as its text).
 pub fn page_route(d: &DocRow) -> Option<nova_shell::Route> {
     if d.kind != DocKind::Page {

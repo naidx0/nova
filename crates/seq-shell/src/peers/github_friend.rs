@@ -305,7 +305,7 @@ mod tests {
             .collect()
     }
 
-    /// Owner: "can we just simply sign in, have a profile, and connect everything through there like friend". Ana is
+    /// A person signs in, has a profile, and connects with friends through it. Ana is
     /// signed in, so her computer writes one public gist with her key, her name and a friend code (no token, no list
     /// of her computers). Bo types "@ana": the card is found, its code's maker is Ana's key, and the request waits for
     /// her yes; Bo is her friend only after it.

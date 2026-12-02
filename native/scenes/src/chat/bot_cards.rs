@@ -631,7 +631,7 @@ mod tests {
         assert!((f32::from(f.size.width) / f32::from(f.size.height) - FRAME_RATIO).abs() < 0.02, "the screen is 16:10: {f:?}");
     }
 
-    /// ui-w24 (owner: a hollow gap between Takes initiative's message and its results, an empty middle in Show how):
+    /// ui-w24 (a hollow gap between Takes initiative's message and its results, an empty middle in Show how):
     /// a card's content stacks from the top at the card's one gap, the results right under the message and the
     /// button right under its words, whatever the height of the card beside it.
     #[gpui::test]

@@ -12,10 +12,10 @@
 //! install page — the step stays up, never a dead chat behind it (264). Scenes keep the
 //! reference's plain tiles and three dots.
 //!
-//! Motion (owner, Nov 5: "onboarding has no motion"): the flow fades and rises in, steps slide into each other while
+//! Motion (onboarding had none): the flow fades and rises in, steps slide into each other while
 //! the active dot stretches to its new place, and provider marks lift on hover and settle when picked.
 //!
-//! Side by side (UI-RULES 8; owner: "left side you choose, right side you have a demo of the app"): the window is two
+//! Side by side (UI-RULES 8: the left side is where you choose, the right side a demo of the app): the window is two
 //! halves. The left holds the step's one question, its options and one ink primary, left-aligned; the right is a
 //! live skeleton of the app ([`preview`]) that each choice builds, and the final Continue folds into the first screen.
 
@@ -507,7 +507,7 @@ impl Flow {
             }
         });
         // The step is one column on the left half, left-aligned inside the half's padding. It starts a fixed share down
-        // the window (owner, Nov 19: "onboarding needs a huge fix"), so the dots and Back hold their place from one
+        // the window, so the dots and Back hold their place from one
         // question to the next; what a pick adds under the buttons hangs below them, so nothing above moves.
         let column = div().w_full().max_w(u(COLUMN_W)).flex().flex_col().child(head_line(self.steps, step, dots_from, back, &t));
         let top = step_top(f32::from(window.viewport_size().height));
@@ -556,7 +556,7 @@ impl Flow {
                                 });
                                 n(w, cx)
                             })
-                            // Owner, Nov 19 ("very intuitive with the icons and explanations"): the icon on a grey tile,
+                            // Intuitive with icons and explanations: the icon on a grey tile,
                             // the choice in 600 and what it means on its own line under it, never cut at the row's end.
                             .child(div().flex_none().w(u(FIRST_TILE)).h(u(FIRST_TILE)).rounded(u(radius::ROW)).bg(t.hover).flex().items_center().justify_center().child(icon(glyph, 18., t.text1)))
                             .child(
@@ -1059,7 +1059,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_onboarding_button_is_a_pill() {
-        // 345 (owner, Nov 8): Sign in, Skip, Continue, Install, Done and the rest are pills through the shared Button, no
+        // 345: Sign in, Skip, Continue, Install, Done and the rest are pills through the shared Button, no
         // one-off styling. Since UI-RULES 4 they are one ink primary per step (`ink`, a pill by construction) and ghost
         // or outline pills (`Button::new` with the text or quiet kind).
         let code = include_str!("onboarding.rs").split("#[cfg(test)]\npub(crate) mod tests").next().unwrap();
@@ -1932,7 +1932,7 @@ pub(crate) mod tests {
         onboarding_providers(&nova_kit::Theme::light()).iter().position(|p| p.name.as_ref() == "Anthropic").expect("an Anthropic tile")
     }
 
-    /// Owner, Nov 13 (ref design/ref-onboarding-split.webp): the right half is a painted panel and the app skeleton
+    /// Ref design/ref-onboarding-split.webp: the right half is a painted panel and the app skeleton
     /// floats on top of it, with paint showing on every side, at the reference size and at the window minimum.
     #[gpui::test]
     fn the_app_skeleton_floats_on_the_painted_panel(cx: &mut gpui::TestAppContext) {

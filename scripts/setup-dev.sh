@@ -23,7 +23,7 @@ if [ -z "$py" ]; then
 fi
 echo "setup-dev: python $py ($("$py" -c 'import sys; print(sys.version.split()[0])'))"
 
-# One venv per machine, linked into each worktree: a new worktree needs no download (owner, Nov 20 2026: nothing online).
+# One venv per machine, linked into each worktree: a new worktree needs no download (nothing online).
 # pip runs only when the pins are missing, so only the first setup on a machine reaches PyPI.
 # A venv's python: bin/python3, or Scripts/python.exe on Windows (Git Bash).
 vpy() { if [ -x "$1/Scripts/python.exe" ]; then echo "$1/Scripts/python.exe"; else echo "$1/bin/python3"; fi; }

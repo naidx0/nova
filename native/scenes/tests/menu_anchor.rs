@@ -198,7 +198,7 @@ fn below_the_breakpoint_settings_is_a_nav_list_and_each_page_has_a_back_row(
         "the list fills the body: {list:?}"
     );
     assert!(cx.debug_bounds("settings-column").is_none(), "no page beside the list");
-    // Contract change (owner, Nov 29: "I didn't really see it in play anywhere"): Memory is a rail row beside Pilots,
+    // Contract change (Memory was hard to find anywhere): Memory is a rail row beside Pilots,
     // so at 480 tall Providers sits under the fold; the list scrolls to it as a person's wheel would.
     cx.simulate_event(gpui::ScrollWheelEvent {
         position: list.center(),
@@ -849,7 +849,7 @@ fn devices_rows_keep_every_named_element_inside_the_card_edge(cx: &mut TestAppCo
         ("devices/pairing", "pairing-cancel"),
     ];
     let mut bad = Vec::new();
-    // A computer's settings are closed until its row is pressed (owner, Nov 19); this test measures them open.
+    // A computer's settings are closed until its row is pressed; this test measures them open.
     cx.update(|w, cx| state::update(w, cx, |st| st.sandbox_open = true));
     for text in [TextSize::Default, TextSize::Large] {
         cx.update(|_, cx| nova_kit::theme::set_text_size(text, cx));

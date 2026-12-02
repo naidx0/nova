@@ -475,7 +475,7 @@ pub fn send(p: &Peers, chat_id: &str, text: &str, mentions: Vec<String>) -> R<()
 }
 
 /// Write in a chat with an explicit kind (`peer_send` `kind`): `{"type":"channel"}`, `{"type":"prompt"}` or
-/// `{"type":"thread","with":[member ids]}` (a side thread inside the chat, owner decision 3).
+/// `{"type":"thread","with":[member ids]}` (a side thread inside the chat).
 pub fn send_kind(p: &Peers, chat_id: &str, text: &str, mentions: Vec<String>, kind: Value) -> R<()> {
     send_seq(p, chat_id, text, mentions, Some(kind)).map(|_| ())
 }
@@ -609,7 +609,7 @@ pub struct Member {
     pub mode: String,
     /// Whether the owner ever picked one (the fallback "ask" shows quieter than a set one).
     pub mode_set: bool,
-    /// Whether the person sees the chat's history from before they joined (owner decision 6; people only).
+    /// Whether the person sees the chat's history from before they joined (people only).
     pub history: bool,
     /// Someone this machine's person does not trust (not a friend, teammate or own computer): their prompts to this
     /// machine's agents wait for a yes (guest links, Nov 24).

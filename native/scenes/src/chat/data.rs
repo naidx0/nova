@@ -311,18 +311,18 @@ pub enum Item {
         error: Option<ErrorInfo>,
         rate_limit: Option<RateLimit>,
         /// The agent's work for this reply, inside the message as one quiet "Worked 14s" row that opens to its steps
-        /// (owner, Nov 5 2026: work shows in the same stream as the reply, never as a block of its own).
+        /// (work shows in the same stream as the reply, never as a block of its own).
         work: Option<Work>,
         /// What the agent made for this reply (a sheet, a diagram, a CSV), as chips anyone can open.
         products: Vec<DocChip>,
-        /// The speaker joined the thread with this post: its first line says so (owner, Nov 5 2026: no separate joined
+        /// The speaker joined the thread with this post: its first line says so (no separate joined
         /// rows between posts; the member cluster shows who is in).
         joined: bool,
         /// The stored message a reaction attaches to (its first row); `None` for samples and posts not stored yet.
         id: Option<i64>,
-        /// Emoji people put on it (owner, Nov 5 2026: Slack-like), as small pills under it.
+        /// Emoji people put on it (Slack-like), as small pills under it.
         reactions: Vec<Reaction>,
-        /// The message it replies to, quoted above its text (owner, 23:30Z: reply in the chat box).
+        /// The message it replies to, quoted above its text (reply in the chat box).
         quote: Option<Quote>,
     },
     Activity {
@@ -369,7 +369,7 @@ pub enum Item {
         pilots: Vec<(Mark, Option<i64>)>,
     },
     /// The person's own message in a DM (right-aligned bubble).
-    /// `id` and `reactions` as on `Message` (owner, Nov 5 2026: reactions on DM bubbles too).
+    /// `id` and `reactions` as on `Message` (reactions on DM bubbles too).
     Bubble {
         text: SharedString,
         attachment: Option<SharedString>,
@@ -501,7 +501,7 @@ pub struct Work {
     pub collapsed: bool,
 }
 
-/// The small card that asks a plain agent's model (owner, Nov 5 2026): its models, the picked one's efforts.
+/// The small card that asks a plain agent's model: its models, the picked one's efforts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelPick {
     pub member: SharedString,
@@ -1184,7 +1184,7 @@ pub fn items_102() -> Vec<Item> {
     ]
 }
 
-/// 102r: reactions (owner, Nov 5 2026: Slack-like). Priya's plan has two, the person's done highlighted; the
+/// 102r: reactions (Slack-like). Priya's plan has two, the person's done highlighted; the
 /// person's own message holds the Lead's working (686: all three statuses in pills) and is hovered with the
 /// picker open.
 pub fn items_reactions() -> Vec<Item> {
@@ -1313,7 +1313,7 @@ pub fn items_report() -> Vec<Item> {
     ]
 }
 
-/// 104a: the same turn while the peer works (owner, Nov 5 2026: anything active shimmers): the handoff, then Shipper's
+/// 104a: the same turn while the peer works (anything active shimmers): the handoff, then Shipper's
 /// line shimmering its running step, its mark moving.
 pub fn items_working() -> Vec<Item> {
     let mut items = items_report();
@@ -1994,7 +1994,7 @@ pub fn items_105() -> Vec<Item> {
     ]
 }
 
-/// 106c: a Pilot in a channel asks the person with choices (owner picks): the card in the timeline, with its Send.
+/// 106c: a Pilot in a channel asks the person with choices (the picked references): the card in the timeline, with its Send.
 pub fn items_question_channel() -> Vec<Item> {
     vec![
         priya_1031(),
@@ -2346,7 +2346,7 @@ pub fn items_212() -> Vec<Item> {
     ]
 }
 
-/// 105w: Grok Bot's DM (owner picks): a day divider, the person's bubble, the finished work folded into one quiet line,
+/// 105w: Grok Bot's DM (the picked references): a day divider, the person's bubble, the finished work folded into one quiet line,
 /// a run of two Pilot bubbles with its mark beside the last; then the person's next ask, "Seen" under it, and the
 /// Pilot's work open inline while it runs (its mark drawing, the step shimmering).
 /// 105l: a walk-away run's chat at its end: the brief, its work, the reply and the result card.
@@ -2598,8 +2598,8 @@ pub fn items_111() -> Vec<Item> {
     ]
 }
 
-/// g01 (394): a chat of the person and its Pilots — every plain line is for them all (owner, Nov 7
-/// 2026, `chat_turn_with`): two person lines, each answered by both Pilots.
+/// g01 (394): a chat of the person and its Pilots — every plain line is for them all
+/// (`chat_turn_with`): two person lines, each answered by both Pilots.
 pub fn items_group_solo() -> Vec<Item> {
     vec![
         Item::message(
@@ -2759,7 +2759,7 @@ fn channel(key: &str, items: Vec<Item>) -> ThreadModel {
         kind: Kind::Channel,
         name: key.to_string().into(),
         placeholder: format!("Message #{key}").into(),
-        // A channel shows no model (owner, Nov 5 2026): a Pilot's is in its profile, an agent's on its header chip.
+        // A channel shows no model: a Pilot's is in its profile, an agent's on its header chip.
         model_icon: "",
         model: "".into(),
         items,
@@ -3009,7 +3009,7 @@ pub fn dm(name: &str, items: Vec<Item>) -> ThreadModel {
 impl ChatSource for Fixtures {
     fn thread(&self, key: &str) -> ThreadModel {
         match key {
-            // A new thread starts with people: no agent and no model (owner, Nov 5 2026).
+            // A new thread starts with people: no agent and no model.
             "new" => ThreadModel {
                 key: "new".into(),
                 kind: Kind::NewThread,

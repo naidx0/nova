@@ -1,4 +1,4 @@
-//! 1039 (owner: "Nothing new to import" with Claude Code and Codex chats on the Mac): Import everything, on a real
+//! 1039 ("Nothing new to import" showed with Claude Code and Codex chats on the Mac): Import everything, on a real
 //! profile, says per agent what it looked at and what it found, 0 included. The import runs for real through the
 //! Import page's own button against a throwaway home this test owns: fixture transcripts only. CLAUDE_CONFIG_DIR and
 //! CODEX_HOME always name folders under that home (1068), so no case can reach the person's own agent folders.

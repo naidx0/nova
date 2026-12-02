@@ -251,8 +251,8 @@ async fn socket_delegate_preserves_and_refuses_profile() {
     );
 }
 
-/// Polish 0.8 (owner rule 4): no model can choose or rotate an account. `delegate` offers no `account_id`; one sent anyway
-/// is ignored, and the spawn names no account (the embedder runs the child on its lead's).
+/// Polish 0.8 (one account per run, chosen by the person): no model can choose or rotate an account. `delegate`
+/// offers no `account_id`; one sent anyway is ignored, and the spawn names no account (the embedder runs the child on its lead's).
 #[tokio::test]
 async fn the_delegate_tool_takes_no_account() {
     let (h, seen) = team_harness(4);
@@ -1210,7 +1210,7 @@ async fn delegate_then_await_with_sub_agent_approval() {
     );
 }
 
-/// Owner, wave 6: a lead asked for Claude Haiku 5.5 and the side thread ran Sonnet, because `delegate` took no model or
+/// Wave 6: a lead asked for Claude Haiku 5.5 and the side thread ran Sonnet, because `delegate` took no model or
 /// effort. The fake Claude reports the `--model` it was started with as its session's model, so the child's own init line
 /// says what really ran; over the socket too (what `seqd mcp` forwards).
 #[tokio::test]
@@ -2045,7 +2045,7 @@ async fn children_finish_and_free_the_child_budget() {
     assert!(list.iter().all(|t| t["status"] == "done"), "{list:?}");
 }
 
-/// Owner, wave 7: asked whether it could talk to an old sub-thread, the lead said it could not reopen or message it.
+/// Wave 7: asked whether it could talk to an old sub-thread, the lead said it could not reopen or message it.
 /// It can list it, read what was said, message it (the thread keeps its conversation and its model), and read the new
 /// turn. Threads that are not its own are refused, and a thread that is still working is not talked over.
 #[tokio::test]
@@ -2359,7 +2359,7 @@ impl seq_providers::Session for Gated {
     async fn close(&mut self) {}
 }
 
-/// Owner, wave 7: the page was built by a Claude task and the Codex lead said "page not by Codex". What a side thread
+/// Wave 7: the page was built by a Claude task and the Codex lead said "page not by Codex". What a side thread
 /// publishes is copied into the lead's thread, and `await` says which agent and model made it and which pages, so the
 /// lead credits the right one.
 #[tokio::test]
@@ -3226,7 +3226,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
     };
     // Changed contract (W2): the `artifact` id takes a local page's path, shown in Nova's own Preview (a
     // run said it had no browser); 3 to 7 tokens in every list. The ceilings that held no room sit just above it.
-    // Changed contract (lane BR1, owner's call): the one `browser` tool became eight `browser_*` tools under a cap of
+    // Changed contract: the one `browser` tool became eight `browser_*` tools under a cap of
     // their own (2,560 bytes, tests/browser.rs); with the browser on, 2,315 and 1,588 measured, ceilings just above.
     for (who, caps, depth, budget) in [
         ("app lead", app, 0, 1_360),
@@ -3238,7 +3238,7 @@ async fn prompt_sizes_stay_under_budget_per_scenario() {
             DEFAULT_MAX_DEPTH,
             1_600,
         ),
-        // Owner decision of Oct 29 2026: with both off the run may ask for them (`request_tools`). The one small tool fits
+        // With both off the run may ask for them (`request_tools`). The one small tool fits
         // under the ceilings the list had without it; browser and computer themselves stay out until approved.
         (
             "app lead, may ask for browser and screen",
@@ -3746,7 +3746,7 @@ impl Harness for Asking {
     }
 }
 
-/// Owner decision of Oct 29 2026: browser and computer stay out of the default tool list, and a run that needs one asks
+/// Browser and computer stay out of the default tool list, and a run that needs one asks
 /// with `request_tools`. It is listed only for a lead on a host that has something to turn on, `browser` and `computer`
 /// are not listed until then, and the person's yes and no both reach the agent. The call at the depth cap is refused in code.
 #[tokio::test]

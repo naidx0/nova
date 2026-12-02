@@ -1,4 +1,4 @@
-//! Worktrees for writing agents (owner decision D2, docs/POLISH-PLAN.md 3.1), against the real git in temporary
+//! Worktrees for writing agents (docs/POLISH-PLAN.md 3.1), against the real git in temporary
 //! repositories. The "agents" here are the test writing files into each worktree; no vendor CLI is involved.
 use sequence_core::control::Gate;
 use sequence_core::process::hide_console;
@@ -640,7 +640,7 @@ fn registered(work: &Path) -> String {
     out(work, &["worktree", "list", "--porcelain"])
 }
 
-/// Owner decision of Oct 29 2026: a worktree is removed, with its `seq/<id>` branch, right after its work is merged or its
+/// A worktree is removed, with its `seq/<id>` branch, right after its work is merged or its
 /// thread finished, when it is clean and its branch is merged. Merged and clean: gone from disk, from `git worktree list`
 /// and from the branch list. Nothing ever written (a thread that only read): gone too, there is nothing to merge.
 #[test]

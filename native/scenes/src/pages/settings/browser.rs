@@ -505,7 +505,7 @@ mod tests {
 
     /// The page in the sample (their Chrome listening, chosen): the switch, on, and the Browser row whose select offers
     /// their Chrome and Nova's and nothing else (the coordinator: the sample "must show the real default and never offer
-    /// 'Ask each time'"), with no line. Contract change (the owner: "we don't have to hold any of their secrets"): Nova's
+    /// 'Ask each time'"), with no line. Contract change (we hold none of their secrets): Nova's
     /// browser no longer brings a Sign-ins row; the page is the same rows on either choice.
     #[gpui::test]
     fn the_sample_offers_two_browsers_and_novas_brings_no_sign_ins(cx: &mut gpui::TestAppContext) {

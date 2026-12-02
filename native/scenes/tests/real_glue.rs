@@ -172,9 +172,8 @@ fn links_in_a_stored_thread_open_its_own_surfaces_and_threads() {
     click(vcx, format!("brain-head-{}", n - 2).leak());
     assert_eq!(route(&nova, vcx), home.clone(), "unfolding the brain card stays in the thread");
     click(vcx, format!("brain-note-{}", n - 2).leak());
-    // Contract change (owner: "I want people to manage it I think for home, you know we have Home docs usage one of
-    // those should be memory"): the note's source is Memory, a view of Home; it opens there (it was Settings, Memory,
-    // in the sheet over the thread).
+    // Contract change (people manage memory from Home, beside Home, Docs and Usage): the note's source is Memory, a
+    // view of Home; it opens there (it was Settings, Memory, in the sheet over the thread).
     assert_eq!(route(&nova, vcx), nova_shell::sidebar::memory(), "the brain note opens its source, Memory");
     assert!(vcx.debug_bounds("settings-sheet").is_none(), "a page, not the Settings sheet");
     assert!(vcx.debug_bounds("memory-part").is_some(), "on Memory");
@@ -376,7 +375,7 @@ fn factory_new_ticket_files_through_the_store_and_its_follow_up_stays_on_the_tic
 
     // Changed contract (wire-commands): the follow-up composer is a working composer that sends on the ticket page
     // itself (Api::ticket_follow_up; scenes/src/pages/factory/ticket.rs tests the send), so a click keeps the person
-    // there with the text focused. Changed contract (factory, owner Nov 5: talk inside the work instead of sending people
+    // there with the text focused. Changed contract (factory: talk inside the work instead of sending people
     // away): the ticket page is the ticket's conversation, so there is no Open thread to leave it by.
     vcx.update(|w, cx| factory::open(id, w, cx));
     bounded("the ticket page to open", || vcx.run_until_parked());

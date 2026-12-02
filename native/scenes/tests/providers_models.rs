@@ -142,7 +142,7 @@ fn models_are_listed_under_an_opened_provider_then_search_star_and_hide_across_a
     );
 
     click(vcx, "model-star-claude-opus-5-5:false");
-    // Owner Nov 25: the row switch is gone; the Shown dropdown is the one place a model is hidden.
+    // The row switch is gone; the Shown dropdown is the one place a model is hidden.
     flip_shown(vcx, &[2]);
     assert!(
         drawn(vcx, "model-star-claude-opus-5-5:true"),
@@ -169,7 +169,7 @@ fn models_are_listed_under_an_opened_provider_then_search_star_and_hide_across_a
         drawn(again, "model-star-claude-opus-5-5:true"),
         "the restarted app shows Opus 5.5 starred"
     );
-    // Owner Nov 25: read back through the Shown dropdown's value (the row switch is gone).
+    // Read back through the Shown dropdown's value (the row switch is gone).
     let v = shown_value(again, &NAMES[..2], 3);
     assert!(!v.contains("Haiku"), "the restarted app shows Haiku 5.5 hidden: {v}");
 }
@@ -205,14 +205,14 @@ fn the_models_route_opens_the_provider_with_its_models_listed(cx: &mut TestAppCo
     enable_isolated();
     let vcx = open_at(cx, "providers/claude/models");
     assert!(
-        // Owner Nov 25: a row ends in its star now (the row switch is gone).
+        // A row ends in its star now (the row switch is gone).
         drawn(vcx, "models-claude-search") && drawn(vcx, "model-star-claude-opus-5-5:false"),
         "the route opens Anthropic with its models listed"
     );
     assert!(!drawn(vcx, "models-claude-head"), "no fold row to collapse them");
 }
 
-/// Owner Nov 25: the Shown dropdown reads as the shown models' names, as many in full as fit the select (measured,
+/// The Shown dropdown reads as the shown models' names, as many in full as fit the select (measured,
 /// one line, never cut mid-word), then "+N" for the rest; the count only when not even the first name fits.
 #[gpui::test]
 fn the_shown_select_reads_the_names_that_fit_then_plus_the_rest(cx: &mut TestAppContext) {
@@ -235,8 +235,8 @@ fn the_shown_select_reads_the_names_that_fit_then_plus_the_rest(cx: &mut TestApp
     assert!(drawn(vcx, "models-claude-shown:1 of 4"), "not even one name fits: the count");
 }
 
-/// Owner Nov 25 ("star a favourite in the list or the dropdown"): a row of the Shown dropdown stars its model, the same
-/// star as the list's.
+/// A favourite is starred in the list or the dropdown: a row of the Shown dropdown stars its model, the same star as
+/// the list's.
 #[gpui::test]
 fn a_star_in_the_shown_dropdown_is_the_lists_star(cx: &mut TestAppContext) {
     let dir = TestDir::new(format!("1125-shown-star-{}", std::process::id()));

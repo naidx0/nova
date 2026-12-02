@@ -153,7 +153,7 @@ fn an_installed_but_signed_out_provider_is_not_in_the_menu(cx: &mut TestAppConte
     assert!(offered(cx, "Claude Code") && offered(cx, "Codex"), "signed in: both are offered");
 }
 
-/// The owner ("choose your agent first"): the model menu lists one agent's models at a time, so an
+/// Choose the agent first: the model menu lists one agent's models at a time, so an
 /// `<Agent>:<name>` row of another agent is reached by pressing that agent's tab first.
 fn agent_first(cx: &mut VisualTestContext, sel: &str) {
     let Some((agent, _)) = sel.strip_prefix("model-menu-row-").and_then(|r| r.split_once(':')) else { return };

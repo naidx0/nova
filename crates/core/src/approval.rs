@@ -4723,7 +4723,7 @@ impl ApprovalHub {
         matches!(self.policy_of(run_id).seat, Seat::Device(_))
     }
     /// A run started by another run (a delegated side thread, and every spawn nested under it) is judged like its
-    /// parent (owner decision D1): when Skip is on for the parent, every sub-agent and nested spawn runs in Skip too,
+    /// parent: when Skip is on for the parent, every sub-agent and nested spawn runs in Skip too,
     /// and an unattended, held or peer parent passes that on as well. The child gets the parent's effective policy,
     /// a parent with no entry hands nothing down: its child has none either ([`has_policy`](Self::has_policy)).
     pub fn inherit_run(&self, from: &str, to: &str) {
@@ -5163,7 +5163,7 @@ impl ApprovalHub {
             .and_then(|st| st.chat_scope.clone())
     }
     /// An agent asks to use `browser` or `computer`, which its tool list leaves out until the person switches it on in
-    /// Settings (owner decision of Oct 29 2026: it may ask instead). The person is asked in every mode but Skip, which
+    /// Settings (it may ask instead). The person is asked in every mode but Skip, which
     /// asks nothing; a yes turns the tool on for this run ([`run_tool_on`](Self::run_tool_on)),
     /// never as a rule, and a no is asked again next time. A tool already on is answered at once. Anything but the two
     /// tools is refused, and so is computer use for a run nobody can answer (an automation, a peer's prompt), as every
@@ -5403,7 +5403,7 @@ impl ApprovalHub {
         }
         // The run read content from somewhere else than this call acts (the web, or another connector), and that content
         // may have asked for the call: the person sees it first, whatever rule or earlier yes would have answered, and
-        // the yes is for this call only. A Pilot on its own is unchanged, like Skip (owner decision).
+        // the yes is for this call only. A Pilot on its own is unchanged, like Skip.
         let on_its_own = !run.seat.remote() && self.run_on_its_own(run_id);
         let from_elsewhere = |st: &RunState| {
             let other = |o: &String| o.is_empty() || Some(o) != acts_at;
@@ -5459,13 +5459,13 @@ impl ApprovalHub {
         // run with no folder asks, and no rule answers it: an "Always allow" for edits would wave every later escape through.
         // A shell command is an edit only when every file it writes is inside ([`script_class`] checked them, in `place`).
         // Ask the same (N6, ticket 48): its edit rule is the tool name alone, and the yes was for this project, not for a
-        // write anywhere. Skip is unchanged (owner decision).
+        // write anywhere. Skip is unchanged.
         let edit_escapes = run.mode != Mode::Skip
             && class == Class::Edit
             && is_edit_tool(tool)
             && !self.edit_inside_root(run_id, &input);
         // An edit into `.git` (a hook, `core.fsmonitor`) changes what git runs next: in Ask and Auto it asks, and no rule
-        // answers it, the same refusal the shell-write check makes ([`edit_into_git`]). Skip is unchanged (owner decision).
+        // answers it, the same refusal the shell-write check makes ([`edit_into_git`]). Skip is unchanged.
         let edit_git = run.mode != Mode::Skip
             && class == Class::Edit
             && is_edit_tool(tool)
@@ -5475,7 +5475,7 @@ impl ApprovalHub {
         // passwords, another folder's `.env`) asks in Ask and Auto, whatever reads it ([`reads_secret`]), and no rule
         // answers it: an "Always allow" for `Read` or `cat` would wave every later key read through. A read of a file only
         // a variable names (`cat "$CREDENTIALS_FILE"`) is answered only by the rule for that exact command, and that is the
-        // rule its "Always allow" saves. Skip is unchanged (owner decision).
+        // rule its "Always allow" saves. Skip is unchanged.
         let found = match run.mode {
             Mode::Skip => Found::Nothing,
             _ => reads_secret(tool, &input, place),
@@ -5487,7 +5487,7 @@ impl ApprovalHub {
         };
         // A path on another machine (a UNC share, `\\?\UNC\..`, `file://host/..`) that a file tool or any word of a command
         // names asks in Ask and Auto, and no rule answers it: opening it connects to that host and, on Windows, sends the
-        // person's login ([`names_network_path`], ticket 40). Skip is unchanged (owner decision).
+        // person's login ([`names_network_path`], ticket 40). Skip is unchanged.
         let network =
             run.mode != Mode::Skip && names_network_path(tool, &input, Shell::of(tool), place);
         if run.seat == Seat::Attended
@@ -7704,7 +7704,7 @@ mod tests {
         assert_eq!(hub.run_scratch("brief"), None);
         let _ = std::fs::remove_dir_all(&base);
     }
-    /// Owner decision of Oct 29 2026: the run's scratch folder counts as inside bounds for Auto exactly like the project
+    /// The run's scratch folder counts as inside bounds for Auto exactly like the project
     /// folder. Edits there and commands confined to it (test runs, a copy between its files) run without a question; a
     /// path outside both, a path that climbs out of the scratch folder, and a run with no scratch folder still ask.
     #[tokio::test]
@@ -8257,7 +8257,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
             Decision::Deny
         );
     }
-    /// Owner decision of Oct 29 2026: the browser and computer tools stay out of the default tool list, and an agent that
+    /// The browser and computer tools stay out of the default tool list, and an agent that
     /// needs one asks for it (`request_tools`) and gets an approval prompt instead of needing a Settings switch. A yes turns
     /// the tool on for that run only, and is not remembered as a rule; a no leaves it off and is asked again next time;
     /// Skip, which asks nothing, turns it on; a run nobody watches may not turn computer use on; anything else is refused.
@@ -8399,7 +8399,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
             rule_key("browser", &b("open"))
         );
     }
-    /// Ticket 80 (owner walkthrough, Oct 31 item 11): "can you see my chats in this app" worked, then a question about the
+    /// Ticket 80: a request to see the person's chats in this app worked, then a question about the
     /// harness's own read tool came back declined, because `mcp__seq__workspace` and `mcp__seq__memory` fell through to
     /// `Term` (asks in Ask and Auto; an unattended run is denied). The harness's read-only tools of the person's own data
     /// (`chats`, `workspace`, a memory search) are reads: Ask and Auto never stop for them. A memory write is not one.
@@ -9453,7 +9453,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert_eq!(policy(Mode::Skip, Class::Destructive), Policy::Ask);
     }
 
-    /// The Skip contract, one place (the bypass is the mode's purpose; owner decision, Nov 17 2026, #1567):
+    /// The Skip contract, one place (the bypass is the mode's purpose; #1567):
     /// a run someone is at runs every class at once through both doors, while its own holds still ask and
     /// every refusal still refuses, and a run nobody is at keeps the floor.
     #[tokio::test]
@@ -9984,7 +9984,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
                 .await,
             Decision::Allow,
         );
-        // A routine of the person's own in Skip runs it at once, through the harness too (owner decision, Nov 19).
+        // A routine of the person's own in Skip runs it at once, through the harness too.
         hub.set_run_held_with_mode("held", 60_000, Mode::Skip);
         let submit = hub.harness_request("held", "browser", json!({"action": "submit"}));
         assert_eq!(submit.await, Decision::Allow);
@@ -10494,7 +10494,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         while asks.try_recv().is_ok() {}
         // Skip (security review of ticket 134, attempt 2): a peer's run is refused the same, through the request and
         // through the harness's approve path, and nobody is asked. Ask and Auto leave a peer run's question to its card, so
-        // only Skip is checked for it. The person's own bot and brief in Skip run them (owner decision, Nov 19).
+        // only Skip is checked for it. The person's own bot and brief in Skip run them.
         hub.set_run_declining("t6-skip-bot", Mode::Skip);
         hub.set_run_held_with_mode("t6-skip-brief", 20, Mode::Skip);
         hub.set_run_peer("t6-skip-peer", Mode::Skip);
@@ -11211,7 +11211,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         }
     }
 
-    /// B15 (owner: Pilots are not limited by anything): a run on its own (full autonomy) asks before none of the
+    /// B15 (Pilots are not limited by anything): a run on its own (full autonomy) asks before none of the
     /// guardrail actions while they are all off, and with only "spending money" on a spend call asks and the others do not.
     /// Its send is from a row with "Never ask for sends" on: any other send asks in every run (#1051 rule 6).
     #[tokio::test]
@@ -11516,7 +11516,7 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
     }
 
     /// #1051 slice 5: in a Skip run of the person's own, held or someone at it, the read runs unasked and a send asks
-    /// unless its row never asks for sends (rule 6); the same for both seats (owner decision, Nov 19).
+    /// unless its row never asks for sends (rule 6); the same for both seats.
     #[tokio::test]
     async fn in_skip_a_send_asks_unless_its_row_never_asks_in_every_own_run() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Skip);

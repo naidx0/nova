@@ -32,18 +32,17 @@ pub const STAGES: &[Scene] = &[
     // T3 Code's settle on the sample: a thread row's hover check, the row's menu (Settle, Delete), the Threads head
     // with every thread settled, its archive box open over two settled threads, and Channels folded, lit for what it
     // hides.
-    // Threads sit under Channels, above People (owner, Nov 29: "Threads should be [above] people and people should be
-    // at the bottom"), so these scenes show them in a window with every head open (they folded Channels while People
-    // sat above Threads).
+    // Threads sit under Channels, above People (People at the bottom), so these scenes show them in a window with
+    // every head open (they folded Channels while People sat above Threads).
     Scene { id: "i-settle-hover", name: "sidebar-settle-hover", route: || { super::sidebar_menu::stage_settle(&[], &[]); Route::Foundation("i-settle-hover") }, width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-settle-menu", name: "sidebar-settle-menu", route: || { super::sidebar_menu::stage_settle(&[], &[]); Route::Foundation("i-settle-menu") }, width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-threads-empty", name: "sidebar-threads-empty", route: || { super::sidebar_menu::stage_settle(&[("signup-form", 3), ("launch-email", 2), ("release-checklist", 1)], &[]); Route::Foundation("i-threads-empty") }, width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-settled-menu", name: "sidebar-settled-menu", route: || { super::sidebar_menu::stage_settle(&[("launch-email", 2), ("release-checklist", 1)], &[]); Route::Foundation("i-settled-menu") }, width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
-    // Owner, Nov 29 21:25: the whole sidebar, Pilots, Channels, Threads and People open (Nov 29: "people should be at
-    // the bottom"), the Threads head hovered so its + and chevron show (Nov 29 23:58: "I don't see the arrow"); Threads
+    // The whole sidebar, Pilots, Channels, Threads and People open (People at the bottom), the Threads head hovered
+    // so its + and chevron show (the arrow was not visible); Threads
     // folded, its chevron in sight; then the Threads head's archive box open over two settled threads, the head and
     // its cluster with it. Taller than a window, so People shows too.
-    // Owner, Nov 30 01:05: the heads at rest, then Pilots, Channels and Threads hovered (three archived threads give
+    // The heads at rest, then Pilots, Channels and Threads hovered (three archived threads give
     // Threads its box), and the archive popover with 3 and with 12 rows.
     Scene { id: "i-heads-rest", name: "sidebar-heads-rest", route: || { super::sidebar_menu::stage_settle(&[], &[]); super::sidebar_menu::stage_archive(3); Route::Foundation("i-heads-rest") }, width: WINDOW_W, height: FINAL_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-heads-pilots", name: "sidebar-heads-pilots", route: || { super::sidebar_menu::stage_settle(&[], &[]); super::sidebar_menu::stage_archive(3); Route::Foundation("i-heads-pilots") }, width: WINDOW_W, height: FINAL_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
@@ -54,7 +53,7 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-final-folded", name: "sidebar-final-folded", route: || { super::sidebar_menu::stage_settle(&[], &["Threads"]); Route::Foundation("i-final-folded") }, width: WINDOW_W, height: FINAL_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-final-archive", name: "sidebar-final-archive", route: || { super::sidebar_menu::stage_settle(&[], &[]); super::sidebar_menu::stage_archive(3); Route::Foundation("i-final-archive") }, width: WINDOW_W, height: FINAL_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-final-archive-12", name: "sidebar-final-archive-12", route: || { super::sidebar_menu::stage_settle(&[], &[]); super::sidebar_menu::stage_archive(12); Route::Foundation("i-final-archive-12") }, width: WINDOW_W, height: FINAL_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
-    // The Home icon candidates from our set (owner, Nov 29 20:25), each a Home row in the nav, the old house first.
+    // The Home icon candidates from our set, each a Home row in the nav, the old house first.
     Scene { id: "i-home-icons", name: "sidebar-home-icon-candidates", route: || { crate::fixtures::stage_home_glyphs(HOME_CANDIDATES); Route::Foundation("i-home-icons") }, width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-fold-light", name: "sidebar-folded-head-light", route: || { super::sidebar_menu::stage_settle(&[], &[nova_shell::sidebar::CHANNELS]); Route::Foundation("i-fold-light") }, width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     stage!("i-channel-menu", "sidebar-channel-menu"),
@@ -118,7 +117,7 @@ pub const STAGES: &[Scene] = &[
     stage!("i-modal-customize", "customize-sheet-plugins"),
     stage!("i-modal-customize-people", "customize-sheet-people"),
     stage!("i-modal-settings", "settings-sheet-tools"),
-    // Owner, Nov 16 night ("607 is the old settings"): the app opens Settings as this sheet; these shoot what it shows.
+    // 607 is the old settings: the app opens Settings as this sheet; these shoot what it shows.
     stage!("i-modal-settings-providers", "settings-sheet-providers"),
     stage!("i-modal-settings-general", "settings-sheet-general"),
     // 236: onboarding's guided path on a fresh computer: Install, then the program's own sign-in.

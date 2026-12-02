@@ -674,7 +674,7 @@ pub fn member_mentions(members: &[Member]) -> Vec<nova_kit::controls::composer::
 /// ("claude", "codex") by the provider's name ("Claude Code", "Codex"), as Settings > Agents names it (the
 /// raw ids read as typos between the people).
 pub fn member_name(m: &Member) -> String {
-    // Owner ("The TC... I don't even get what the TC is."): another machine that could not read its own name
+    // A "TC" (This computer's initials) meant nothing to the reader: another machine that could not read its own name
     // calls itself This computer, which is this one's word for itself; it is the person's other computer.
     if m.kind == "person" && !m.me && m.name == "This computer" {
         return "Your other computer".into();
@@ -1605,7 +1605,7 @@ impl PeerView {
         let (rid, r) = (&self.runs[i].0, &self.runs[i].1);
             let member = self.members.iter().find(|m| m.kind == "agent" && (m.id == r.agent || m.agent == r.agent || m.name == r.agent));
             let (name, agent) = (agent_name(&self.members, &r.agent), member.map_or_else(|| r.agent.clone(), |m| m.agent.clone()));
-            // The run reads as a line in the thread like a person's post (owner, Nov 16 2026, the
+            // The run reads as a line in the thread like a person's post (the
             // shared-channel look): provider logo in the avatar gutter, name with its model and the
             // owner chip, the caller's line and the run's steps as its body — no card around it.
             let logo = nova_kit::logos::logo(&agent, 18., &t)
@@ -2435,7 +2435,7 @@ impl Render for PeerView {
         let composer = div().debug_selector(|| "peer-composer".into()).w_full().max_w(u(CHAT_COLUMN)).child(self.field.clone());
 
 
-        // Owner ("I don't mind this view but it shouldn't open like that"): People opens in
+        // The People view stays, but it no longer replaces the column: People opens in
         // place, a panel hung under its button over the thread, which stays where it was (it replaced the column).
         if contacts_on(&self.chat_id) && !overlays::is_open(PEOPLE_PANEL, cx) {
             let (me, chat) = (cx.entity(), self.chat_id.clone());
@@ -3796,7 +3796,7 @@ mod tests {
             let send = cx.debug_bounds("peer-chat-send").expect("send");
             // Contract change (two layers at rest read too thick beside Reason Machines' and Grokbot's thinner boxes): the kit's one row at rest.
             assert!((f32::from(composer.size.height) - nova_kit::controls::composer::PILL_H).abs() <= 1., "the composer is the kit's one row: {composer:?}");
-            // Contract change (owner, Nov 27 23:32, Reason's send bar): the kit's send circle is 28.
+            // Contract change (Reason's send bar): the kit's send circle is 28.
             let d = nova_kit::controls::composer::SEND_D;
             assert!((f32::from(send.size.height) - d).abs() <= 1. && (f32::from(send.size.width) - d).abs() <= 1., "the send is the kit's send circle: {send:?}");
             view.update(cx, |v, cx| {
@@ -3829,7 +3829,7 @@ mod tests {
             let (_view, cx) = cx.add_window_view(|_, cx| PeerView::new("n7", cx));
             cx.run_until_parked();
             let send = cx.debug_bounds("peer-chat-send").expect("the composer's send");
-            // Contract change (owner, Nov 27 23:32, Reason's send bar): the kit's send circle is 28.
+            // Contract change (Reason's send bar): the kit's send circle is 28.
             let d = nova_kit::controls::composer::SEND_D;
             assert!((f32::from(send.size.height) - d).abs() <= 1. && (f32::from(send.size.width) - d).abs() <= 1., "the send is the kit's 28 px circle: {send:?}");
             let add = cx.debug_bounds("peer-chat-add").expect("the kit's +");
@@ -3923,7 +3923,7 @@ mod tests {
             assert_eq!(super::views_built(), built, "a hovered message settles on the same view");
         }
 
-        /// Owner ("an ugly message. The TC... I don't even get what the TC is."): a message from
+        /// A "TC" bubble read as an ugly, unexplained message: a message from
         /// the person's other computer read "TC", the initials of the name it fell back to ("This computer"). It reads
         /// as that computer: a computer's glyph, and a name that says whose it is, over its first bubble.
         #[gpui::test]
@@ -4005,7 +4005,7 @@ mod tests {
             }
             assert!(cx.debug_bounds("peer-contact-stranger").is_none(), "a member the roster does not show is not listed");
             assert!(cx.debug_bounds("peer-composer").is_some() && cx.debug_bounds("peer-chat-send").is_some(), "the composer and send stay");
-            // Contract change (owner: "I don't mind this view but it shouldn't open like that"):
+            // Contract change (the view stays, but not the way it opened):
             // the list opens in place, a panel hung under the People button over the thread, which stays where it was.
             // It replaced the whole chat column.
             assert!(cx.debug_bounds("peer-msg-0").is_some(), "the thread stays in place under the list");

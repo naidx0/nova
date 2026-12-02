@@ -842,12 +842,12 @@ fn of_kind<'a>(msgs: &'a [Message], kind: &str) -> Vec<&'a Message> {
     msgs.iter().filter(|m| m.kind == kind).collect()
 }
 
-/// Owner, Nov 29: "maybe one connector fails, we can let people set up multiple connectors... to be ready and
-/// robust", and "making sure it works". Gmail comes through Codex and Claude. The Pilot runs on Codex, whose Gmail
+/// One connector may fail, so people can set up several connectors for one service to be ready and robust, and
+/// this checks that it works. Gmail comes through Codex and Claude. The Pilot runs on Codex, whose Gmail
 /// call fails: the step stays failed and says it went through Codex, the same turn carries on on Claude (the next
 /// agent in the order for Gmail), whose Gmail step says it went through Claude, and the answer is Claude's. Then a
 /// Pilot on Codex, which does not have Gmail, starts on Claude and Codex never gets the prompt. The rows share one
-/// grammar and a failure says so in words (review of the shots, Nov 29: "Gmail search through Codex failed",
+/// grammar and a failure says so in words ("Gmail search through Codex failed",
 /// "Searched Gmail for "March invoice" through Claude").
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_service_that_fails_through_one_agent_runs_through_the_next_that_has_it() {

@@ -579,7 +579,7 @@ pub const LINK_MAX_USES: i64 = 100;
 /// Where an invite link points: the site opens the app on the code (or shows it to paste).
 pub const JOIN_URL: &str = "https://trysequence.app/join#";
 
-/// A link that admits up to `max_uses` people as `role` (wave 16, owner Oct 26): share it, and anyone who opens it joins until
+/// A link that admits up to `max_uses` people as `role` (wave 16): share it, and anyone who opens it joins until
 /// the uses are gone, it is revoked, or it expires. The code is the secret; typing it works the same as opening the link.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InviteLink {

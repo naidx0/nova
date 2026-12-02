@@ -177,7 +177,7 @@ fn a_new_member_sees_the_chat_from_their_join_on() {
 
 #[test]
 fn mentioning_the_owners_agent_is_held_until_the_owner_starts_it() {
-    // Owner decision Oct 22 2026: members' prompts run at once by default. This test now chooses the hold policy
+    // Members' prompts run at once by default. This test now chooses the hold policy
     // explicitly (it used `Policy::default()` when hold was the default); what it checks is unchanged.
     let mut w = World::new(Policy::hold_prompts());
     w.host_agent("claude");
@@ -233,7 +233,7 @@ fn mentioning_the_owners_agent_is_held_until_the_owner_starts_it() {
 
 #[test]
 fn a_dismissed_prompt_tells_the_sender_and_runs_nothing() {
-    // Hold chosen explicitly: allow became the default (owner decision Oct 22 2026).
+    // Hold chosen explicitly: allow became the default.
     let mut w = World::new(Policy::hold_prompts());
     w.host_agent("claude");
     let ana = w.add(2, "ana", "Ana");
@@ -393,8 +393,8 @@ fn a_member_cannot_speak_for_someone_else_or_for_the_owners_agent() {
 fn compute_never_moves_a_members_own_agent_runs_on_their_machine_and_plan() {
     let mut w = World::new(Policy::allow_prompts());
     w.host_agent("claude");
-    // Ana's machine holds others' prompts for her agents: chosen explicitly, since allow became the default (owner
-    // decision Oct 22 2026); the test checks that Alex's prompt waits on her machine, on her plan.
+    // Ana's machine holds others' prompts for her agents: chosen explicitly, since allow became the default;
+    // the test checks that Alex's prompt waits on her machine, on her plan.
     w.invite("secret-ana");
     let ana = w.join(2, "ana", "Ana", Some("secret-ana"), Policy::hold_prompts());
     let bo = w.add(3, "bo", "Bo");
@@ -1048,7 +1048,7 @@ fn presence_and_workspace_status_reach_others_once_and_leaky_status_is_dropped()
         doing: Some("editing src/app.rs".into()),
         agents: vec![],
     };
-    // Owner decision Oct 23 2026: what a person is doing is profile information, for friends and teammates only. In
+    // What a person is doing is profile information, for friends and teammates only. In
     // a chat of links Ana's machine leaves it out until her app says everyone here may see it. This test asserted that
     // Bo got `doing` as sent; the contract changed, so Bo gets the presence without it, and with it once allowed.
     w.peers[ana].s.send_presence(pr.clone(), w.now);

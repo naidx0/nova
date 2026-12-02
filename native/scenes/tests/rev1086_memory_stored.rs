@@ -86,7 +86,7 @@ fn the_explainer_reads_paths_and_counts_from_the_core(cx: &mut TestAppContext) {
     assert_eq!(s.pilots.len(), pilots.len());
     assert_eq!(row("Ada"), "2 notes");
     assert_eq!(row("Bo"), "1 note");
-    // Contract change (owner: "People aren't stupid"): a Pilot with none says "No notes", with no filler "yet".
+    // Contract change (no filler words): a Pilot with none says "No notes", with no filler "yet".
     assert_eq!(row("Cy"), "No notes");
     // Same as the page's own pilot filter.
     assert_eq!(real::memory(&api, Some(ada.as_str())).notes.len(), 2);

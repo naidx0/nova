@@ -29,7 +29,7 @@ fn candidates() -> Vec<String> {
 }
 
 /// Rows whose drawn place must not move when a ring shows.
-/// Top to bottom: the first Pilot (owner, Nov 15: the bots sit under the nav) above the first project.
+/// Top to bottom: the first Pilot (the bots sit under the nav) above the first project.
 const ROWS: [&str; 5] = ["sb-workspace", "dm-name-0", "section-title-0", "profile-mark", "sb-glyph-settings"];
 
 fn frames(vcx: &mut VisualTestContext) {

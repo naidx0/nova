@@ -1,4 +1,4 @@
-//! T6 (owner, build 13: "every time click any drop down a flicker's a screen"): opening a dropdown draws the overlay
+//! T6 (build 13: every dropdown click flickered the screen): opening a dropdown draws the overlay
 //! layer, not the whole window. The page column is a cached view; the popover's fade frames reuse it as drawn.
 
 use std::time::{Duration, Instant};

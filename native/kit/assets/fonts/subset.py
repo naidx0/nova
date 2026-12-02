@@ -13,7 +13,7 @@ Source: the full Inter 4.001 (git-66647c0bb), `git show 2b009ca1c:native/kit/ass
 
     python subset.py Inter-full.ttf
 
-Then (owner, Nov 23 2026: Inter replaces Inter Tight, three weights) the weight axis is cut to 400..600 and the
+Then (Inter replaces Inter Tight, three weights) the weight axis is cut to 400..600 and the
 optical size pinned at its text default, 14, which leaves one `wght` axis, as the Inter Tight file had:
 
     python -m fontTools.varLib.instancer Inter.ttf wght=400:600 opsz=14 -o Inter.ttf

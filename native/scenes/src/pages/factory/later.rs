@@ -1,4 +1,4 @@
-//! Later under the board (owner, Nov 5): a collapsed strip ("Later 5") the width of the board; a click opens the parked
+//! Later under the board: a collapsed strip ("Later 5") the width of the board; a click opens the parked
 //! tickets, each with Start. A queued card dragged onto the strip parks there; a Later row dragged onto the board starts.
 
 use gpui::prelude::FluentBuilder;
@@ -87,7 +87,7 @@ pub fn strip(s: &FactoryState, width: f32, window: &mut Window, cx: &mut App) ->
         if rows.is_empty() {
             c = c.child(row(44., true, &t).child(at_x(14.).child(label("Nothing for later", ROW, t.text2))));
         }
-        // Five rows at a time; the rest sit behind a quiet "View N more" (owner, Nov 6).
+        // Five rows at a time; the rest sit behind a quiet "View N more".
         let more = window.use_keyed_state("factory-later-more", cx, |_, _| false);
         let all_open = *more.read(cx);
         let hidden = rows.len().saturating_sub(LIST_CAP);
@@ -126,7 +126,7 @@ mod tests {
     use super::super::{scene, update, Preset};
     use gpui::{Modifiers, TestAppContext};
 
-    /// T30 (owner: "one two three four five tickets at a time"): eight Later tickets show five rows and a quiet
+    /// T30 (five tickets at a time): eight Later tickets show five rows and a quiet
     /// "View 3 more"; a click shows all eight.
     #[gpui::test]
     fn later_shows_five_tickets_and_view_more_shows_the_rest(cx: &mut TestAppContext) {

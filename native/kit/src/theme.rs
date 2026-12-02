@@ -122,9 +122,9 @@ impl Theme {
             raised: hex(0xffffff),
             // Both bubbles are the one grey (BRAND 16: your message and a Pilot's answer).
             bubble: hex(0xf5f5f5),
-            // The pills and shelf buttons that borrow the box's old grey keep it (owner, Nov 28 22:23).
+            // The pills and shelf buttons that borrow the box's old grey keep it.
             composer: hex(0xf5f5f5),
-            // Reason's white box on its #ebebeb edge (owner, Nov 29: "ours should be like reasons").
+            // Reason's white box on its #ebebeb edge: ours matches Reason's.
             composer_box: hex(0xffffff),
             fill: hex(0xf5f5f5),
             fill_tray: hex(0xf5f5f5),
@@ -148,7 +148,7 @@ impl Theme {
             border_popover: ink(0.16),
             border_input: ink(0.18),
             border_secondary: ink(0.15),
-            // Reason's #ebebeb edge on the white box (owner, Nov 27 2026).
+            // Reason's #ebebeb edge on the white box.
             border_composer: ink(0.08),
             border_shelf: ink(0.0),
             border_tooltip: ink(0.09),
@@ -200,7 +200,7 @@ impl Theme {
         Self {
             mode: Mode::Dark,
             bg: ground,
-            // Owner, Nov 28 22:23 (shot 06, Grok's layers): the sidebar is the darkest layer, a step under the page.
+            // Grok's layers: the sidebar is the darkest layer, a step under the page.
             sidebar: hex(0x0e0e0e),
             card: hex(0x121212),
             raised: hex(0x1f1f1f),
@@ -284,8 +284,8 @@ impl Theme {
         }
     }
 
-    /// The one shadow (Good Company BRAND 6): only what floats over the page. Owner, Nov 19 ("a lot of shadow behind
-    /// that"): `0 6px 18px` ink at 8%, down from `0 10px 26px` at 16%; the hairline carries the edge.
+    /// The one shadow (Good Company BRAND 6): only what floats over the page. The old one cast too much
+    /// shadow: `0 6px 18px` ink at 8%, down from `0 10px 26px` at 16%; the hairline carries the edge.
     pub fn shadow_popover(&self) -> Vec<BoxShadow> {
         vec![shadow(6.0, 18.0, 0.08)]
     }
@@ -348,7 +348,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(Theme::light());
 }
 
-/// A theme switch in flight (owner, 22:51Z: the light, dark and system switch was "choppy, not Apple"): every colour
+/// A theme switch in flight (the light, dark and system switch was choppy, not smooth as Apple's): every colour
 /// glides from the old theme to the new one over [`crate::motion::ease::THEME`].
 struct Crossfade {
     from: Theme,
@@ -719,7 +719,7 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 28 22:23 (shot 06, Grok's layers): the sidebar is the darkest, the page a step lighter, the messages
+    /// Grok's layers: the sidebar is the darkest, the page a step lighter, the messages
     /// clear on it, and the chat box a moderate grey: plainly off the page, never the palest thing on screen. Light keeps
     /// the sidebar a step under the white page, and the box is Reason's white box on its hairline. Text reads at AA
     /// (4.5:1) on every layer, the box's placeholder (text-3) included.
@@ -741,8 +741,8 @@ mod tests {
                 }
                 Mode::Light => {
                     assert!(lum(t.sidebar) < lum(t.bg), "{m:?}: the sidebar is a step under the page");
-                    // Contract change (owner, Nov 29, on Reason's light box: "ours should be like reasons"; it was the
-                    // bubbles' grey since Nov 28 22:23): Reason's box (demo.reasonmachines.com, computed) is #ffffff with a
+                    // Contract change (ours matches Reason's light box; it was the bubbles' grey since Nov 28):
+                    // Reason's box (demo.reasonmachines.com, computed) is #ffffff with a
                     // 1px #ebebeb edge and no shadow, so ours reads pure white and stands off the page on that hairline.
                     let seen = gpui::Rgba::from(shown);
                     assert!(seen.r.min(seen.g).min(seen.b) * 255.0 >= 254.5, "{m:?}: the box reads #ffffff, Reason's white: {}", seen.r * 255.0);
@@ -879,7 +879,7 @@ mod tests {
         }
     }
 
-    /// Owner, 22:51Z: "text size small/medium/large does nothing". Each size draws the same label at its own size.
+    /// Text size small, medium and large once did nothing. Each size draws the same label at its own size.
     #[gpui::test]
     fn the_text_size_scales_a_label(cx: &mut TestAppContext) {
         cx.update(init);
@@ -914,7 +914,7 @@ mod tests {
         );
     }
 
-    /// Owner, 22:51Z: the theme switch was "choppy, not Apple". The colours cross-fade over the kit's motion; the
+    /// The theme switch was choppy. The colours cross-fade over the kit's motion; the
     /// mode is the new one at once; under reduced motion the switch is instant.
     #[gpui::test]
     fn a_theme_switch_cross_fades_and_is_instant_under_reduced_motion(cx: &mut TestAppContext) {

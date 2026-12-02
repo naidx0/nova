@@ -653,7 +653,7 @@ impl Provider {
 
 const CLAUDE_FAMILIES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
 
-/// The CLI a model belongs to by its name (T50, owner Nov 6: Opus was picked and Codex answered): a Claude id, alias or
+/// The CLI a model belongs to by its name (T50: Opus was picked and Codex answered): a Claude id, alias or
 /// label ("claude-opus-5-5", "opus", "Haiku 5.5") is Claude Code's, "gpt-*"/"o3" Codex's, "gemini-*" Gemini's and
 /// "grok-*" Grok's. `None` for a name no provider claims ("auto", "unknown-x").
 pub fn agent_of_model(model: &str) -> Option<&'static str> {
@@ -826,7 +826,7 @@ pub fn delegate_args_for(
     delegate_args_for_in_registry(registry(), agent, model, effort, readonly)
 }
 
-/// [`delegate_args_for`] in the registry the picker shows, so a discovered model the owner can pick also resolves here.
+/// [`delegate_args_for`] in the registry the picker shows, so a discovered model the person can pick also resolves here.
 pub fn delegate_args_for_in_registry(
     reg: &Registry,
     agent: &str,
@@ -1054,7 +1054,7 @@ mod tests {
         assert_eq!(exact_label(&m).as_deref(), Some("Opus 5.5"));
     }
 
-    /// 105f (owner pass): a CLI's own default-row label ("Use the default model (currently Opus 5.5)",
+    /// 105f: a CLI's own default-row label ("Use the default model (currently Opus 5.5)",
     /// cached from a real discovery) is not shown to people — the model's name with the (default)
     /// note, the same shape the shipped default row uses.
     #[test]
@@ -1142,7 +1142,7 @@ mod tests {
             )
         );
         assert_eq!(f.acp_args().unwrap(), ["acp"]);
-        // Owner, Nov 22 2026: Google's agent is Antigravity now, not Gemini CLI. Its CLI (`agy`, 1.5.13) serves ACP as
+        // Google's agent is Antigravity now, not Gemini CLI. Its CLI (`agy`, 1.5.13) serves ACP as
         // T3 Code starts it (`agy acp`): Google sign-in is an ACP method the agent runs itself (`oauth-personal`), and
         // its models (Gemini 4 Neon, Argon, ...) are listed live over ACP, so the row names no login command and no
         // models of its own.
@@ -1164,7 +1164,7 @@ mod tests {
             ["seq-acp:model=gemini-4-neon-medium"],
             "Antigravity lists its models over ACP"
         );
-        // Owner, Nov 16: Devin was missing from Providers. It runs over ACP (`devin acp`) and is found on PATH or
+        // Devin was missing from Providers. It runs over ACP (`devin acp`) and is found on PATH or
         // inside Devin.app, where its installer puts it on macOS.
         let d = r.provider("devin").unwrap();
         assert_eq!(
@@ -1220,7 +1220,7 @@ mod tests {
             ]
         );
     }
-    /// Owner, wave 6: asked for Claude Haiku 5.5, the delegated thread ran Sonnet (the CLI's default), because `delegate`
+    /// Wave 6: asked for Claude Haiku 5.5, the delegated thread ran Sonnet (the CLI's default), because `delegate`
     /// had no model or effort to pass. A lead writes models the way people do; each spelling resolves to one id.
     #[test]
     fn a_requested_model_resolves_from_how_a_lead_writes_it() {

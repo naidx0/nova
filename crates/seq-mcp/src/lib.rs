@@ -325,7 +325,7 @@ pub struct Caps {
     #[serde(default)]
     pub worktree: bool,
     /// The host has a browser or a screen that is switched off for this run: the run may ask for it with `request_tools`
-    /// and the person answers a prompt (owner decision of Oct 29 2026). Listed for a lead only, and only while one of the
+    /// and the person answers a prompt. Listed for a lead only, and only while one of the
     /// two is still off, so the default list grows by that one small tool and not by `browser` and `computer`.
     #[serde(default)]
     pub ask_tools: bool,
@@ -355,7 +355,7 @@ pub struct Caps {
 /// The file a host keeps its [`ToolSwitches`] in, under its data folder.
 pub const TOOL_SWITCHES_FILE: &str = "tools.json";
 
-/// Lean by default (polish 1.3, the owner's rule): the `browser_*` tools (at most 2,560 B) and `computer` (1,586 B)
+/// Lean by default (polish 1.3): the `browser_*` tools (at most 2,560 B) and `computer` (1,586 B)
 /// cost about 1,000 tokens on every model request, so a host lists them only once switched on here, and only where it
 /// has them (a browser installed, the screen set up). Off by default; the app also lists the browser for the person's
 /// browser choice (a separate browser unless they chose to be asked). One JSON file (`{"browser": true, "computer": true}`,
@@ -1356,7 +1356,7 @@ pub struct ApproveArgs {
 }
 
 /// What a lead asks `delegate` for. It names no account: a side thread runs on its lead's account (the lead's pin,
-/// else the provider's first account), and no model can choose or rotate one (owner rule 4).
+/// else the provider's first account), and no model can choose or rotate one (one account per run).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DelegateArgs {
     /// claude, codex, gemini, opencode, cursor or a registered id; omit to run as you do.
@@ -3152,8 +3152,8 @@ mod tool_count {
     /// (Nov 20 2026, about 3,100 tokens; docs/memory-research-agenda.md section 7). The listing may shrink, never grow:
     /// lower the cap when it shrinks. Changed contract: delegate and thread_child say which of the two
     /// starts work, then the delegate wording slimmed to what picks the tool: 12,342 measured bytes; the cap sits
-    /// just above (lane W's artifact id wording, about 17 bytes, still fits). Changed contract (lane BR1, owner's
-    /// call): the one `browser` tool became eight `browser_*` tools, which hold a cap of their own (2,560 bytes as
+    /// just above (lane W's artifact id wording, about 17 bytes, still fits). Changed contract (lane
+    /// BR1): the one `browser` tool became eight `browser_*` tools, which hold a cap of their own (2,560 bytes as
     /// listed, tests/browser.rs); 14,245 measured bytes here, the cap just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {

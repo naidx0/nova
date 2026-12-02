@@ -1,7 +1,6 @@
-//! The house Pilot family (owner, Nov 29 2026 13:59: "our pilots just don't look crisp ... something more consistent
-//! and high quality"; 14:09: "our pilot icons were really abstract ... we had to size them down and it looked really
-//! weird"). Every Pilot of the cast is one flat continuous-corner tile, told apart by its eyes and its colour. The tile
-//! and the resting eyes are laid out in whole pixels at the size they draw, so the straight sides and the eye edges fall
+//! The house Pilot family (the Pilots did not look crisp and needed to be more consistent and higher quality; the
+//! icons were abstract and looked odd sized down). Every Pilot of the cast is one flat continuous-corner tile, told
+//! apart by its eyes and its colour. The tile and the resting eyes are laid out in whole pixels at the size they draw, so the straight sides and the eye edges fall
 //! on the pixel grid at @1x and @2x.
 
 use super::body::P;

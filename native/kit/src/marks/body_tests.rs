@@ -24,7 +24,7 @@ fn every_gallery_body_validates_and_draws_inside_the_box() {
         for size in [20.0f32, 32.0, 48.0] {
             let s = still(&b, size);
             let inb = |x: f32, y: f32| (-1e-3..=size + 1e-3).contains(&x) && (-1e-3..=size + 1e-3).contains(&y);
-            // Contract change (owner, Nov 29 2026 13:59: "a lot of the edges look rough"): a body is drawn flat, one
+            // Contract change (many edges looked rough): a body is drawn flat, one
             // outline in its own colour; the extruded sides a shade darker are gone (`crisp_tests`).
             assert!(s.layers.len() == 1 && s.layers[0].1, "{id}: one flat face, no sides");
             for (x, y) in s.layers.iter().flat_map(|l| l.0.iter().flatten()) {
@@ -282,8 +282,8 @@ fn the_states_turn_the_volume_and_shape_the_eyes() {
     assert!(think.look.1 < 0.0 && think.shape.0 / think.shape.1 > 1.5, "thinking blends in looking up with raised ovals");
     assert!((w_over_h(&search) - 1.0).abs() < 0.25, "searching: round eyes");
     assert!(w_over_h(&work) > 2.0, "working: dashes");
-    // The moving states turn the volume across the loop. Contract change (owner, Nov 29 2026 13:59, "a lot of the edges
-    // look rough"): a flat body holds its outline still on the pixel grid and the turn moves its eyes.
+    // The moving states turn the volume across the loop. Contract change (many edges
+    // looked rough): a flat body holds its outline still on the pixel grid and the turn moves its eyes.
     for st in [State::Searching, State::Working] {
         let a = frame(&v, &view(st, 0.0, 0.0, false, None));
         let moved = (1..9).any(|k| frame(&v, &view(st, k as f32 * LOOP_MS / 9.0, 0.0, false, None)).eyes[0].0 != a.eyes[0].0);
@@ -592,8 +592,8 @@ fn a_bare_face_is_a_pick_and_a_picked_nothing_draws_its_bot_design() {
     let plain = body::load("lines,3,-45,90302,1").unwrap();
     assert!(!body::chosen(&plain), "a mark that never chose has no pick");
     let mark = crate::icons::pilot("p-plain", "Plain", plain);
-    // Contract change (owner, Nov 29 2026 17:13, the onboarding look picker's robot, bot, bat, mushroom, acorn, bell, cat,
-    // fox and hood: "the best pilots we had"): a house Pilot that picked nothing draws its own bot design, not a cast
+    // Contract change (the onboarding look picker's robot, bot, bat, mushroom, acorn, bell, cat, fox and hood were the
+    // best Pilots): a house Pilot that picked nothing draws its own bot design, not a cast
     // body (`body::DRESS` is off); `brand` keeps the old map for whoever turns it back on.
     assert!(body::worn(&crate::icons::drawn_spec(mark).unwrap()).is_none(), "an unnamed house Pilot draws its bot design");
     let lead = crate::icons::pilot("lead", "Lead", body::load("lines,3,-45,90305,1").unwrap());
@@ -697,8 +697,8 @@ fn every_body_draws_in_a_hue_never_neutral() {
                 let h = body::hue(ink, ground, 7, id);
                 if body::is_brand(id) {
                     // Contract change: picking a chromatic swatch tints a cast body too (BRAND 3 & 7:
-                    // shape is the identity; colour is a choice). Contract change (owner, Nov 29 2026 13:59, "something
-                    // more consistent and high quality"): neutral ink takes the Pilot's own colour for the ground it is
+                    // shape is the identity; colour is a choice). Contract change (more consistent
+                    // and higher quality): neutral ink takes the Pilot's own colour for the ground it is
                     // on (house::FACES), each 3:1 or more there (`crisp_tests`).
                     let want = if !neutral(ink) {
                         ink
@@ -724,9 +724,9 @@ fn every_body_draws_in_a_hue_never_neutral() {
 /// #1231: the same eye pair on every body: one size in the box.
 #[test]
 fn every_body_wears_the_same_eyes() {
-    // Contract change (owner, Nov 29 2026 13:59, "something more consistent"): a body is flat, so the eye is its own
-    // width (no turn to divide out). Contract change (owner, Nov 29 2026 16:22: "We should go back to the original
-    // one"): the cast wears its own shapes again, so every body is measured, and the resting eye is the house width
+    // Contract change (more consistent): a body is flat, so the eye is its own
+    // width (no turn to divide out). Contract change (back to the original
+    // shapes): the cast wears its own shapes again, so every body is measured, and the resting eye is the house width
     // on whole pixels (`crisp_tests`).
     for (id, _) in GALLERY {
         let s = still(&body::gallery(id).unwrap(), 48.0);
@@ -743,7 +743,7 @@ const AREA_EXCEPTION: &str = "paint-brush";
 /// gallery's mean (the brush excepted), so a ghost does not read bigger than a rocket.
 #[test]
 fn every_body_covers_the_same_optical_area() {
-    // Contract change (owner, Nov 29 2026 16:22: "We should go back to the original one"): the cast wears its own
+    // Contract change (back to the original shapes): the cast wears its own
     // shapes again (the house tile is off, `body::TILE`), so the whole gallery is measured again, the brush excepted.
     let areas: Vec<(&str, f32)> = GALLERY.iter().map(|(id, _)| {
         let s = still(&body::gallery(id).unwrap(), 48.0);

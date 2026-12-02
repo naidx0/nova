@@ -1,4 +1,4 @@
-//! A chat's history for people who join later (owner decision 6, Oct 22 2026), and the shape of summaries.
+//! A chat's history for people who join later (decision 6), and the shape of summaries.
 //!
 //! New members see the history from before they joined by default. The chat owner or an admin changes that per person
 //! (`MemberOp::SetAccess`, "change permissions") and for new people (`MemberOp::SetDefaults`); a team sets the default

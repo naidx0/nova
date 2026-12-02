@@ -3,7 +3,7 @@
 //! to that host over SMB, which sends it the host name and, on Windows, the person's login. Ticket 39 asked only about a
 //! redirection to one (`< //host/share/x`): a reader given one as an argument ran in Auto, and the Read, NotebookRead, LS,
 //! Glob and Grep tools on one ran in every mode. Now a path any file tool names and any word of a shell command that is one
-//! asks in Ask and Auto, and no "Always allow" rule answers it. Skip is unchanged (owner decision). Local paths written with
+//! asks in Ask and Auto, and no "Always allow" rule answers it. Skip is unchanged. Local paths written with
 //! two leading separators (`\\?\C:\..`) and two slashes that name no host (`// TODO` in a search) are not network paths.
 use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
 use serde_json::{json, Value};

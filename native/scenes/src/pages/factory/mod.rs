@@ -1,4 +1,4 @@
-//! Factory (501-507): the board (five columns) with Later as a collapsed strip under it (owner, Nov 5),
+//! Factory (501-507): the board (five columns) with Later as a collapsed strip under it,
 //! and the ticket view a card opens (spec, done-when checks, run trace, check output, approval,
 //! conversation). The state is an app global so Home can open a ticket too.
 
@@ -327,7 +327,7 @@ pub fn act(id: i64, what: &'static str, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Plan section 13, M4 (owner, Nov 20 2026: "everything in general should also be draggable, moveable"): card
+/// Plan section 13, M4 (everything in general should also be draggable and movable): card
 /// `dragged` dropped on card `onto` in its own column takes `onto`'s place, after it when it came from above and before it
 /// when from below. On the person's board the order is kept in their store, so a reload shows it.
 pub fn reorder(dragged: i64, onto: i64, window: &mut Window, cx: &mut App) {
@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(col(&s, SIGNUP_FORM), Some(Column::Running), "a running ticket does not merge");
     }
 
-    /// Every card draws one worker (owner, Nov 5): the sample has Pilots and plain models, never both on one ticket.
+    /// Every card draws one worker: the sample has Pilots and plain models, never both on one ticket.
     #[gpui::test]
     fn every_card_draws_one_worker(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -526,7 +526,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Later sits under the board as a collapsed strip (owner, Nov 5), not a tab: a click opens it, a queued card dragged
+    /// Later sits under the board as a collapsed strip, not a tab: a click opens it, a queued card dragged
     /// onto it parks, a Later row dragged onto the board starts, and a running card stays on the line.
     #[gpui::test]
     fn later_is_a_strip_under_the_board_and_tickets_drag_between_them(cx: &mut gpui::TestAppContext) {
@@ -552,7 +552,7 @@ mod tests {
         assert_eq!(status(cx, 102), Status::Building, "a running card stays on the line");
     }
 
-    /// The ticket is a conversation you talk in (owner, Nov 5): its thread and composer on the left, Merge, its changes and
+    /// The ticket is a conversation you talk in: its thread and composer on the left, Merge, its changes and
     /// checks beside it, and no Open thread that sends the person away.
     #[gpui::test]
     fn a_ticket_is_its_conversation_beside_its_changes_and_checks(cx: &mut gpui::TestAppContext) {
@@ -575,8 +575,8 @@ mod tests {
         assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), Route::Factory, "and the person stays in Mission Control");
     }
 
-    /// Contract change (docs/sidebar-clean-plan.md slice 4, owner Nov 20 2026: "the automations are important ...
-    /// settings can view that"): Mission Control has no tabs, and the board's header holds only its plus. The Routines
+    /// Contract change (docs/sidebar-clean-plan.md slice 4: the automations matter, and settings can show
+    /// them): Mission Control has no tabs, and the board's header holds only its plus. The Routines
     /// page has no sidebar row: Settings, Routines opens it.
     #[gpui::test]
     fn routines_open_in_settings_and_the_board_has_no_tabs(cx: &mut gpui::TestAppContext) {
@@ -656,7 +656,7 @@ mod tests {
         assert_eq!(project.center().y, view.center().y, "one line: {project:?} vs {view:?}");
     }
 
-    /// The board's header shows the team at a glance (owner, Nov 5): who works and who is idle, the tickets by column, and
+    /// The board's header shows the team at a glance: who works and who is idle, the tickets by column, and
     /// what waits on the person, whose click opens the ticket that needs them.
     #[gpui::test]
     fn the_board_opens_on_the_team_at_a_glance(cx: &mut gpui::TestAppContext) {
@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(cx.update(|_, cx| state(cx).view), View::Ticket(105), "it opens the ticket that needs them");
     }
 
-    /// "<title> needs you" is an alert card (owner, 19:57Z: "1 waits on you" was not urgent enough as a pill): the
+    /// "<title> needs you" is an alert card ("1 waits on you" was not urgent enough as a pill): the
     /// waiting ticket's title and one action, Review, which opens it.
     #[gpui::test]
     fn what_waits_on_the_person_is_an_alert_card_with_one_action(cx: &mut gpui::TestAppContext) {
@@ -690,7 +690,7 @@ mod tests {
         assert_eq!(cx.update(|_, cx| state(cx).view), View::Ticket(105), "Review opens the ticket");
     }
 
-    /// A failed check rests as a calm ring and its word; its X shows only while its row is hovered (owner, 19:57Z).
+    /// A failed check rests as a calm ring and its word; its X shows only while its row is hovered.
     #[gpui::test]
     fn a_failed_checks_x_shows_only_on_hover(cx: &mut gpui::TestAppContext) {
         use gpui::Modifiers;
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(FactoryState::preset(Preset::Board).view, View::Board);
     }
 
-    /// Owner, 00:54Z: "Factory cards in Running show no shimmer yet (they must, like chat)". Only work in progress
+    /// Factory cards in Running shimmer, like chat (they showed none). Only work in progress
     /// shimmers, and the board draws it on a Running card.
     #[gpui::test]
     fn running_cards_shimmer_like_the_chats_working_lines(cx: &mut gpui::TestAppContext) {

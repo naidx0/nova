@@ -1,4 +1,4 @@
-//! Work products in a thread (owner, Nov 5 2026): a file, sheet, doc, diagram, CSV or artifact an agent makes lands in
+//! Work products in a thread: a file, sheet, doc, diagram, CSV or artifact an agent makes lands in
 //! the chat as a chip anyone can open. Code is not a product: its edits stay step rows. A chip's `open` key says where it
 //! opens ([`target`]): the thread's pane for what the pane shows, the system app for the rest.
 
@@ -462,7 +462,7 @@ mod tests {
         assert_eq!(chips, [1, 1], "{items:?}");
     }
 
-    /// Owner, Nov 5 2026: "out comes a sheet, a diagram, a CSV": the builder reads them off the turn's events.
+    /// Out comes a sheet, a diagram, a CSV: the builder reads them off the turn's events.
     #[test]
     fn the_builder_turns_written_products_and_artifacts_into_chips() {
         use crate::chat::data::{Item, Span, Who};
@@ -482,7 +482,7 @@ mod tests {
             &json!({"type": "text", "delta": "Both are ready."}),
             7,
         );
-        // One message from the Pilot (owner, Nov 5 2026): its words, its own work row and its products, never split.
+        // One message from the Pilot: its words, its own work row and its products, never split.
         let [Item::Message {
             who: Who::Pilot(Mark::Lead),
             body,

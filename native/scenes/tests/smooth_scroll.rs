@@ -1,4 +1,4 @@
-//! T7 (owner, build 13: "scrolling is super jagged all across the app"): a mouse wheel notch glides on every page the
+//! T7 (build 13: scrolling was jagged across the app): a mouse wheel notch glides on every page the
 //! way it does in the chat (a_wheel_notch_scrolls_smoothly_then_rests): part of the notch on the first frame, the
 //! whole notch after the ease, then nothing moves.
 

@@ -3635,7 +3635,7 @@ mod tests {
         // Room for every row: with the taller rows Remove fell under a 1080 window's fold.
         cx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1400.)));
         assert_eq!(home(cx).len(), 1, "this computer");
-        // Owner, Nov 19: a computer's settings are closed until its row is pressed.
+        // A computer's settings are closed until its row is pressed.
         assert!(!drawn(cx, "restart-sandbox"), "closed until asked for");
         choose(cx, 0);
         assert!(!drawn(cx, "remove-sandbox"), "this computer is not one the person added: the trash is inert");
@@ -3730,7 +3730,7 @@ mod tests {
         cx.run_until_parked();
         let find = |cx: &mut VisualTestContext, di: usize| (0..6).find_map(|i| cx.debug_bounds(Box::leak(format!("dev-{di}-sb-{i}").into_boxed_str()))).unwrap_or_else(|| panic!("computer {di} is drawn"));
         let (mini, studio) = (find(cx, 1), find(cx, 2));
-        // Owner, Nov 19 ("so much friction"): nothing is open until a row is pressed, and a second press closes it.
+        // Less friction: nothing is open until a row is pressed, and a second press closes it.
         assert!(cx.debug_bounds("dev-open").is_none(), "closed until asked for");
         let press = |cx: &mut VisualTestContext| {
             cx.simulate_click(mini.origin + gpui::point(gpui::px(160.), mini.size.height / 2.), gpui::Modifiers::none());

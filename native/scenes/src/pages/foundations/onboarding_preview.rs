@@ -1,4 +1,4 @@
-//! Onboarding's right half (UI-RULES 8; owner: "left side you choose, right side you have a demo of the app"): a
+//! Onboarding's right half (UI-RULES 8: the left side is where you choose, the right side a demo of the app): a
 //! live skeleton of the app shell (the sidebar with Direct and the device list, the usage corner at its foot, a DM
 //! header and the composer) drawn with the kit's pieces. Text nobody has chosen yet is a 1 px hairline block, never
 //! made-up data. Each choice enters at the place it will live: a provider's mark in the usage corner, the first
@@ -34,7 +34,7 @@ pub const MORPH: Ease = ease::DRAWER;
 // Sizes by role (#1029): the preview is the app's shell, so its rows and header are the app's.
 /// Around the app frame inside the right half.
 const INSET: f32 = PAINT_INSET;
-/// Around the painted panel inside the right half (owner, Nov 13: the reference's panel nearly fills its half).
+/// Around the painted panel inside the right half (the reference's panel nearly fills its half).
 pub const PAINT_INSET: f32 = sp_6;
 /// The paint showing around the app frame that floats on it: a share of the half's width, never under 24 px
 /// (the window minimum) and never over 56 px (a wide window keeps the frame the subject).

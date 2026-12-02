@@ -1,8 +1,8 @@
 //! A text area: multi-line, wrapping, IME composition through GPUI's `EntityInputHandler`.
 //!
 //! One editor serves the pill composer (grows to `max_lines`, then scrolls), the search fields and
-//! the inline queue editor (`single_line`). Enter submits and Shift+Enter breaks the line (owner
-//! brief); the owner of the area subscribes to [`TextAreaEvent`]. A parent can take Up, Down,
+//! the inline queue editor (`single_line`). Enter submits and Shift+Enter breaks the
+//! line; the owner of the area subscribes to [`TextAreaEvent`]. A parent can take Up, Down,
 //! Enter, Tab and Escape first with `capture_action` (popover navigation) and stop propagation.
 //! Selection is a neutral tint (README: blue only for primary actions); the caret is steady.
 //! An owner's atom hook draws `[[...]]` tokens as inline chips that move as one character ([`Atom`]).
@@ -215,8 +215,7 @@ pub struct TextArea {
     placeholder: SharedString,
     /// What the empty area says in a column its placeholder does not fit, and whether the last paint said it.
     placeholder_short: Option<SharedString>,
-    /// The placeholder reads in the secondary text ink, not the tertiary (the chat box: owner, Nov 28 23:21, "too light
-    /// gray").
+    /// The placeholder reads in the secondary text ink, not the tertiary (in the chat box the tertiary read too light).
     placeholder_secondary: bool,
     short_shown: bool,
     /// The clip the last paint drew through and its widest line.
@@ -1603,7 +1602,7 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Owner, Nov 5 2026 (composer chips, the old app's composer-tools): an atom is one character for the caret, the
+    /// Composer chips (the old app's composer-tools): an atom is one character for the caret, the
     /// selection, Backspace and Delete, and copying it keeps its token.
     #[gpui::test]
     fn an_atom_is_one_character_for_the_caret_selection_and_deletion(cx: &mut TestAppContext) {
@@ -1658,7 +1657,7 @@ mod tests {
         assert!(cx.debug_bounds("text-atom-0").is_none());
     }
 
-    /// Ticket 1043 (owner walkthrough, Nov 12: "research is cut off"): each chip's label box is at least its name's
+    /// Ticket 1043 (a "research" chip was cut off): each chip's label box is at least its name's
     /// width, short or long, so the name draws in full with no ellipsis.
     #[gpui::test]
     fn a_chip_name_short_or_long_is_drawn_in_full(cx: &mut TestAppContext) {

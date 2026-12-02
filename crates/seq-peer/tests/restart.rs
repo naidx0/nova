@@ -1,6 +1,6 @@
 //! Slice 6: a host and a member restart in the middle of a chat (their saved state goes through JSON, as the app
 //! stores it) and nothing is lost, nothing is applied twice, a removed member stays out, and saved state that does not
-//! check out is refused (fail closed). Also the owner's own workspace status (owner decision 8).
+//! check out is refused (fail closed). Also the owner's own workspace status (decision 8).
 use crate::common::{key, World, CHAT, T0};
 use seq_peer::host::{HostSaved, RestoreError, SavedEntry};
 use seq_peer::id::Identity;

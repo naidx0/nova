@@ -1,4 +1,4 @@
-//! The HTTP connector bridge (owner decision D5): a Streamable HTTP MCP client that lives in the app process only.
+//! The HTTP connector bridge: a Streamable HTTP MCP client that lives in the app process only.
 //!
 //! An agent always gets a connector as a stdio server (`seqd connector-run`). For an HTTP connector (`--url`) the
 //! wrapper cannot talk to the network itself (seq-guards `no_network_crate_reaches_seqd`), so it hands each JSON-RPC

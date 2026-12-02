@@ -118,7 +118,7 @@ fn two_machines_behind_a_relay_join_prompt_stream_and_resume() {
         MemberOp::Invite {
             code_hash: invite_hash("join-me"),
             expires_at: now() + 3_600_000,
-            // An invite waits for a yes unless it is auto-accept (owner decision Oct 23 2026); this test is about
+            // An invite waits for a yes unless it is auto-accept; this test is about
             // what happens after the join, so its invite is auto-accept.
             auto_accept: true,
         },

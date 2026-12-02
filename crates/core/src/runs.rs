@@ -301,8 +301,8 @@ impl ChildStops {
     }
 }
 
-/// What a delegated thread hands back to the thread that started it when it ends (owner, wave 6: "its result, including
-/// artifacts and page cards, must be forwarded into the parent thread, not only the child thread"). Stored in the parent as
+/// What a delegated thread hands back to the thread that started it when it ends: its result, including
+/// artifacts and page cards, is forwarded into the parent thread, not only kept in the child thread. Stored in the parent as
 /// one `report` message (`thread_messages` kind `"report"`, CORE-API "Delegation"); it is a marker, not text, so no prompt
 /// carries it twice (the lead already read the result through `await`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -866,7 +866,7 @@ mod report_tests {
         let saved = s
             .record_settle_summary(kid, "run-kid-1", &settlement)
             .unwrap();
-        // Negative control: before the report, the lead's Library is empty (it was, owner wave 6).
+        // Negative control: before the report, the lead's Library is empty (it was, wave 6).
         assert!(s.artifacts(lead).unwrap().is_empty());
         let r = report_to_parent(
             &s,

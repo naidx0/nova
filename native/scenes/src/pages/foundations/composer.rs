@@ -390,7 +390,7 @@ pub fn open_menu_at(variant: Variant, anchor: Rect, placement: Placement, mac: b
             // Attach files leads. Images come in through it; no Screenshot or Sandbox here (ticket 1043).
             MenuEntry::Item(item("attach", "paperclip", "Attach files")),
             MenuEntry::Item(item("mention", "at", "Mention a pilot")),
-            // Goals run in a Pilot's DM too, not only in channel threads (owner, Nov 15 night).
+            // Goals run in a Pilot's DM too, not only in channel threads.
             MenuEntry::Item(item("goal", "goal", "Set a goal").on_select(|w, cx| {
                 super::goal::open_for_window("", None, w, cx);
             })),
@@ -702,7 +702,7 @@ impl Render for Picker {
                             cx.notify();
                         });
                         // A pick reported to an owner closes the selector (the 013 submenu stays), unless the model has
-                        // effort levels: then it waits on its effort row (owner, Nov 5 2026: it auto-exited) and an
+                        // effort levels: then it waits on its effort row (it used to close at once) and an
                         // effort pick, Escape or a click outside closes it.
                         let waits = !levels_of(&me_pick.read(cx).model_name(&model_providers(cx.theme().text1))).is_empty();
                         if me_pick.read(cx).on_pick.is_some() && !waits && overlays::is_open(SELECTOR_ID, cx) {
@@ -913,7 +913,7 @@ mod tests {
     }
 
     /// Opens the selector on `current` the way the chat's composer chip does, with an owner that records each report.
-    /// Owner (Nov 15 night): goals work inside a Pilot's DM, not only in channel threads. The DM's "+" menu offers
+    /// Goals work inside a Pilot's DM, not only in channel threads. The DM's "+" menu offers
     /// Set a goal, and the composer's goal in a Pilot DM becomes the DM's goal tray.
     #[gpui::test]
     fn a_pilot_dm_sets_a_goal_from_its_plus_menu(cx: &mut gpui::TestAppContext) {

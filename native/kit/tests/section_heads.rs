@@ -1,6 +1,5 @@
-//! Section heads follow Reason (owner, Nov 30, asked whether the sidebar's heads should be raised for contrast: "follow
-//! reason machines and go from there (i think sizing might also play factors here apart from just color)"). Reason draws
-//! its heads in its third ink at two sizes, measured on its live app (computed styles):
+//! Section heads follow Reason rather than being raised for contrast, and sizing plays a part as well as colour.
+//! Reason draws its heads in its third ink at two sizes, measured on its live app (computed styles):
 //! its section name over a list (the sidebar's "Reasons" and "Sessions", Search's groups) at 13 / 420, and its panel head
 //! in a side pane (Details: "Computer", "Loops") at 14 / 420. Every label the app draws in the head ink is one of the
 //! two, and every head role is drawn in the head ink. The set is read from the source, not listed here.

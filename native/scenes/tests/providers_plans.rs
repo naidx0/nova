@@ -186,7 +186,7 @@ fn two_accounts_of_one_provider_draw_two_rows_when_opened(cx: &mut TestAppContex
     let api = boot(cx, "1034-rows");
     let work = signed_in(&api, "Work", r#"{"subscriptionType": "max"}"#);
     let home = signed_in(&api, "Home", r#"{"subscriptionType": "pro"}"#);
-    // A folded provider is one row now (owner, Nov 17): its accounts draw only under the opened provider.
+    // A folded provider is one row now: its accounts draw only under the opened provider.
     let (_nova, cx) = cx.add_window_view(move |_, _| {
         Nova::new(Route::SettingsPage("providers/claude".into()), Chrome::Mac)
     });

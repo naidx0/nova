@@ -216,7 +216,7 @@ pub struct ItemUi {
     /// The picker is fading out at this opacity: an overlay opened over it. `None` while it is open.
     pub picker_out: Option<f32>,
     /// The first row of a nested block (its handoff, else its first peer): the one that carries the thread-open
-    /// glyph (owner, Nov 5 2026: once per block, not on every nested row).
+    /// glyph (once per block, not on every nested row).
     pub thread_open: bool,
     /// The same speaker's post right after their last, within a few minutes ([`continues`]): no name and time again.
     pub continued: bool,
@@ -259,7 +259,7 @@ pub fn run_open(collapsed: bool, held: Option<bool>, code: bool, going: bool) ->
 /// How many minutes apart two posts by one speaker still read as one run.
 pub const RUN_MINUTES: i32 = 5;
 
-/// Whether `next` continues `prev`'s run (owner, Nov 5 2026, image-3): the same person's or Pilot's post right after
+/// Whether `next` continues `prev`'s run: the same person's or Pilot's post right after
 /// theirs, at most [`RUN_MINUTES`] later by their time labels, so one name and time sit over the run.
 pub fn continues(prev: &Item, next: &Item) -> bool {
     match (prev, next) {
@@ -344,10 +344,10 @@ pub const BUBBLE_INDENT: f32 = 40.0;
 pub const GROUP_FACE_COL: f32 = 28. + 8.;
 
 /// A Pilot's mark beside its bubbles in a direct or group chat (686 measures Pilots side by side at it;
-/// owner, Nov 16 night: still small next to a person disc, out to 30).
+/// it was still small next to a person disc, out to 30).
 pub const DM_MARK: f32 = 30.0;
-/// A Pilot's mark beside its post in a channel, live or done (owner, Nov 16: 20 read small beside 15 px prose;
-/// same night pass: 24 still small, out to 28).
+/// A Pilot's mark beside its post in a channel, live or done (20 read small beside 15 px prose;
+/// 24 was still small, out to 28).
 pub const POST_MARK: f32 = 28.0;
 
 // The x a card or question hangs at under a post: its text column.
@@ -455,7 +455,7 @@ pub(crate) fn bubble_box(mine: bool) -> Div {
         .rounded_bl(if mine { r } else { tail })
 }
 
-/// Whether `items[ix]` is a peer's, nested under the Pilot reporting this turn (owner, Nov 5 2026: the person talks to
+/// Whether `items[ix]` is a peer's, nested under the Pilot reporting this turn (the person talks to
 /// one Pilot, which hands work to the others and reports back; their work sits under its message, not beside it).
 /// A turn starts after a person's message; its first Pilot to speak reports.
 pub fn nested(items: &[Item], ix: usize) -> bool {
@@ -515,12 +515,12 @@ pub fn handed(items: &[Item], ix: usize) -> bool {
 }
 
 /// Whether `items[ix]` opens its nested block (its handoff row, else its first peer): the one row that carries the
-/// thread-open glyph (owner, Nov 5 2026: once per block, never on every nested row).
+/// thread-open glyph (once per block, never on every nested row).
 pub fn opens_thread(items: &[Item], ix: usize) -> bool {
     nested(items, ix) && !(ix > 0 && nested(items, ix - 1))
 }
 
-/// Whether `item`'s speaker is working now: its line shimmers and its mark moves (owner, Nov 5 2026: anything active).
+/// Whether `item`'s speaker is working now: its line shimmers and its mark moves (anything active).
 pub fn working(item: &Item) -> bool {
     match item {
         Item::Message { work: Some(w), .. } => w.steps.iter().any(|s| s.running),
@@ -531,7 +531,7 @@ pub fn working(item: &Item) -> bool {
 }
 
 /// A Pilot's face: its mark, moving while it works (the live mark draws on the thread's stage). In the chat body it
-/// is the bare glyph at its own size (owner, 03:26Z: no disc behind a mark in the body; the tile is the header's only).
+/// is the bare glyph at its own size (no disc behind a mark in the body; the tile is the header's only).
 fn face_of(m: Mark, size: f32, live: bool, window: &mut Window, cx: &App) -> AnyElement {
     let t = cx.theme();
     let state = if live {
@@ -567,7 +567,7 @@ pub fn mark_tile(
 }
 
 /// A Pilot's mark resting on `surface` (a card, a popover, the goal tray, a hover fill): its eyes are painted against
-/// that fill, not the page behind it (`icons::mark` always reads `t.bg`; owner, 19:57Z: marks lose contrast on cards).
+/// that fill, not the page behind it (`icons::mark` always reads `t.bg`, so marks lost contrast on cards).
 pub fn mark_on(m: Mark, size: f32, surface: Hsla, t: &Theme) -> AnyElement {
     #[cfg(test)]
     DRAWN_ON.with(|d| d.borrow_mut().push((m, surface)));
@@ -662,7 +662,7 @@ fn made(item: &Item) -> Vec<&str> {
 }
 
 /// The products of the report at `ix` that a peer of its turn carried too: shown once, as the report's Output card
-/// (owner, Nov 5 2026: one Output card, not the same checklist twice).
+/// (one Output card, not the same checklist twice).
 pub fn outputs(items: &[Item], ix: usize) -> Vec<usize> {
     let Item::Message {
         who: Who::Pilot(_),
@@ -822,7 +822,7 @@ pub fn echoes_answer(items: &[Item], ix: usize) -> bool {
 
 /// Space above `next` when it follows `prev` (measured on 102, 104, 105, 106).
 /// The gap between two message groups (T58).
-/// Owner, Nov 17 (DIRECTION.md 3): 24, the references' rhythm between groups (was T58's 16).
+/// DIRECTION.md 3: 24, the references' rhythm between groups (was T58's 16).
 pub const MESSAGE_GAP: f32 = 24.0;
 
 pub fn gap(prev: &Item, next: &Item) -> f32 {
@@ -868,15 +868,14 @@ pub fn gap(prev: &Item, next: &Item) -> f32 {
         (_, Aside { .. }) => 16.0,
         (_, Verified { .. }) => 10.0,
         (_, Receipt(_)) => 4.0,
-        // Contract change (T58, owner Nov 6 image-11: "the spacing"): 16 from a group's last line to the next author row.
+        // Contract change (T58): 16 from a group's last line to the next author row.
         (Message { .. }, Message { .. }) => MESSAGE_GAP,
         _ => 24.0,
     }
 }
 
 /// What hangs under a post (a side thread's card, a peer's line) hangs off the hand-off arrow in a column this wide
-/// (owner, Nov 19 reviews 4 and 5: "I thought we fixed the hierarchy lines, added arrows"; a rule did not say who
-/// answers to whom).
+/// (hierarchy lines carry arrows; a rule alone did not say who answers to whom).
 pub const HANG_W: f32 = sp_10;
 
 /// The hand-off line (a line reads better than arrows, and more fluid): one
@@ -1305,7 +1304,7 @@ pub fn render(
         } => ticket_card(title, body, status, cx),
     };
     let el = match &ui.trace {
-        // Folded (owner, Nov 19): the one line, then what each Pilot reported. The steps are a press away.
+        // Folded: the one line, then what each Pilot reported. The steps are a press away.
         Some((tr, false)) => {
             let posts = trace_said(ui.ix, tr, view, window, cx);
             let inset = if posts.is_some() { POST_COL } else { 0. };
@@ -1519,7 +1518,7 @@ pub fn link_route(link: Link, model: &ThreadModel, sample: bool) -> Option<nova_
             Box::new(Route::Channel(model.name.clone())),
             "canvas".into(),
         )),
-        // A file opens beside the channel it was posted in, the chat kept on the left (owner, Nov 15 night: files open
+        // A file opens beside the channel it was posted in, the chat kept on the left (files open
         // side by side within the thread), as on the person's data.
         Link::Chip(key) if key.starts_with("file/") && !model.kind.direct() => Some(
             Route::Surface(Box::new(Route::Channel(model.name.clone())), key.into()),
@@ -1693,7 +1692,7 @@ fn doc_chip_in(id: String, chip: &DocChip, view: &Entity<ThreadView>, grid: bool
     // name; an image on disk is its thumbnail.
     let a = nova_kit::controls::Attachment { glyph: chip.glyph, name: chip_words(chip).concat().into(), meta: chip.kind.clone(), thumb: chip_thumb(chip), grid };
     nova_kit::controls::attachment(id, &a, dm_ink(&t).pilot, window, cx)
-        // Owner, Nov 17: hover shows the doc's preview, a click puts the doc side by side.
+        // Hover shows the doc's preview, a click puts the doc side by side.
         .on_click(move |_, window, cx| {
             if let Some(v) = host.upgrade() {
                 v.update(cx, |v, cx| {
@@ -1843,8 +1842,8 @@ pub fn link_card(
     panel.into_any_element()
 }
 
-/// The doc preview a hover on its chip opens (owner, Nov 17: "when you hover, it should open the preview and click, it
-/// should open that side by side", the real doc, not a skeleton): COMPONENTS C's 380 x 196 card, a well with the
+/// The doc preview a hover on its chip opens (a hover opens the preview, a click opens the doc side by side; the real
+/// doc, not a skeleton): COMPONENTS C's 380 x 196 card, a well with the
 /// doc's own first lines (`surfaces::doc_preview`), then the kind, the editor and Open, which puts the doc side by side.
 pub const PEEK_W: f32 = 380.;
 pub const PEEK_H: f32 = 196.;
@@ -2070,7 +2069,7 @@ fn brain_quote(b: &Brain, ix: usize, view: &Entity<ThreadView>, t: &Theme, windo
     card.child(drop_rows([note], t))
 }
 
-/// A side thread under its message (owner picks, Nov 5 2026): a small card with the thread's name, its agents' marks and
+/// A side thread under its message: a small card with the thread's name, its agents' marks and
 /// how many replies, that opens the thread beside. Hovering shows its preview.
 fn replies_row(
     r: &Replies,
@@ -2086,7 +2085,7 @@ fn replies_row(
     let hs = hover_state(id.clone(), window, cx);
     let h = if replies_held() { 1.0 } else { hover_mix(&hs, window, cx) };
     let fade = fade_listener(hs);
-    // Who works in it, each logo in the theme's one tint (owner, Nov 20: logos follow the theme, as the landing page).
+    // Who works in it, each logo in the theme's one tint (logos follow the theme, as the landing page).
     let mut marks = div().flex().items_center().gap(u(4.));
     for e in r.entries.iter().take(3) {
         marks = marks.child(match nova_kit::logos::logo(e.glyph, 14., &t) {
@@ -2208,7 +2207,7 @@ pub fn replies_tail(last: &SharedString, h: f32) -> Option<(SharedString, bool)>
 }
 
 /// COMPONENTS C "Thread preview popover" (103): 360 wide anchored to the replies row. Its height is
-/// the content's (owner, Nov 16: every side thread lists): title band, one two-line row per entry, the
+/// the content's (every side thread lists): title band, one two-line row per entry, the
 /// divider and the Open row.
 pub const THREAD_PREVIEW_W: f32 = 360.;
 pub fn thread_preview_h(entries: usize) -> f32 {
@@ -2301,7 +2300,7 @@ pub fn card_key(ix: usize, what: &str) -> SharedString {
     format!("{ix}:{what}").into()
 }
 
-/// A card's two controls (owner, 01:26Z: error and code cards minimisable and closable): a chevron and an x that closes
+/// A card's two controls (error and code cards minimisable and closable): a chevron and an x that closes
 /// it for this person (the stored event stays). On a code card the chevron folds it to one line and opens it again; on
 /// an error card it pins the raw detail open and shut (ux-08).
 /// How long a code card's Copy shows its check (shared with message copy via `motion::feedback::COPIED_HOLD`).
@@ -2391,7 +2390,7 @@ pub fn message_ix(key: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-/// A person's words: a tool, skill or file the composer linked sits inline in the text as a chip (owner, Nov 5 2026);
+/// A person's words: a tool, skill or file the composer linked sits inline in the text as a chip;
 /// a body with Markdown and a mention keeps the chip in its plain paragraphs.
 fn person_text(ix: usize, body: &[Span], view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
@@ -2759,7 +2758,7 @@ fn doc_body(
     col
 }
 
-/// A code card is never taller than this share of the thread's body (owner, Nov 5 2026).
+/// A code card is never taller than this share of the thread's body.
 pub const CODE_CAP: f32 = 0.6;
 
 /// The tallest a code card's body grows in a thread body `body_h` high.
@@ -2820,7 +2819,7 @@ fn code_card(
         )
         .child(copy_code_button(key.clone(), code.clone(), window))
         .child(card_controls(key.clone(), folded, view));
-    // A long output scrolls inside its card (owner, Nov 5 2026, image-14: "I can't even scroll this out"): at most
+    // A long output scrolls inside its card (it could not be scrolled before): at most
     // CODE_CAP of the window's height, its own scroll and bar; the wheel is the kit's smooth one.
     let (scroll, body_h) = {
         let v = view.read(cx);
@@ -2893,7 +2892,7 @@ fn code_card(
     )
 }
 
-/// A turn's failure as one node of the Worked row's hierarchy (462, owner Nov 9): a header line —
+/// A turn's failure as one node of the Worked row's hierarchy (462): a header line —
 /// the plain reason — whose chevron drops its retry attempts and the raw detail under the hairline.
 /// A reply after it collapses it ([`recovered`]): quiet, no Retry, the newest state carries the turn.
 fn error_line(
@@ -3173,7 +3172,7 @@ fn message(
     } else {
         (face, None)
     };
-    // Hovering the message slots out its add-reaction button (Slack-like, owner Nov 5 2026) and its time.
+    // Hovering the message slots out its add-reaction button (Slack-like) and its time.
     let rid = gpui::ElementId::Name(format!("msg-row-{}", ui.ix).into());
     let hs = hover_state(rid.clone(), window, cx);
     let h = if ui.react_hover {
@@ -3244,7 +3243,7 @@ fn message(
             .debug_selector(move || format!("msg-text-{ix}"))
             .into_any_element(),
     };
-    // A post that continues its speaker's run shows no name and time again (owner, Nov 5 2026, image-3).
+    // A post that continues its speaker's run shows no name and time again.
     let mut content = div()
         .flex_1()
         .min_w(px(0.))
@@ -3951,8 +3950,8 @@ fn drop_rows(children: impl IntoIterator<Item = AnyElement>, t: &Theme) -> Div {
 }
 
 /// A direct thread's work is one working line (BRAND.md 9 and 10), steps closed. While the Pilot works its face leads
-/// the line and moves (owner, Nov 19: a Pilot thread reads like Grok's and Reason's, "the Pilot dancing and
-/// thinking"); once the run ends the face goes and the line says how long it took. No tool tile at any stage.
+/// the line and moves (a Pilot thread reads like Grok's and Reason's, the Pilot moving while it
+/// thinks); once the run ends the face goes and the line says how long it took. No tool tile at any stage.
 #[allow(clippy::too_many_arguments)]
 fn dm_work(
     ix: usize,
@@ -3972,7 +3971,7 @@ fn dm_work(
     }
 }
 
-/// BRAND.md 10 (owner, Nov 19): in its own thread a working Pilot's face leads the turn's live line and moves, as
+/// BRAND.md 10: in its own thread a working Pilot's face leads the turn's live line and moves, as
 /// Grok's and Reason's do. Pressing the face opens the Pilot's status card under it: what it is doing, and Stop.
 fn live_face_row(m: Mark, state: nova_kit::MarkState, ix: usize, content: impl IntoElement, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
@@ -4510,7 +4509,7 @@ fn activity(
     if (ui.coding || ui.turns) && !ui.nested {
         return work_row(ix, duration, steps, !ui.run_open(collapsed), ui.coding, ui.live.is_some(), &Track::of(view), window, cx);
     }
-    // One message from the Pilot: its name and what it did, its own work row, then its words (owner, Nov 5 2026).
+    // One message from the Pilot: its name and what it did, its own work row, then its words.
     let (size, col) = if ui.nested { (20., 31.) } else { (32., 47.) };
     let name_row = div()
         .h(u(sp_10))
@@ -4777,7 +4776,7 @@ pub fn agent_face(
     }
 }
 
-/// "Seen" under the last bubble the person read, on that bubble's side (owner picks, Grok Bot's DM).
+/// "Seen" under the last bubble the person read, on that bubble's side, as in Grok Bot's DM.
 /// /status (the old app's StatusCard): a quiet card in the column, one row per fact, the label in text 3.
 fn status_card(rows: &[(SharedString, SharedString)], dm: bool, cx: &App) -> AnyElement {
     let t = cx.theme().clone();
@@ -5864,7 +5863,7 @@ fn model_card(
     card.into_any_element()
 }
 
-/// A report's product a peer made too, once (owner, Nov 5 2026): a small "Output" card that opens the sheet or doc on
+/// A report's product a peer made too, once: a small "Output" card that opens the sheet or doc on
 /// click and previews it on hover (the link card, drawn by the thread view above the list).
 fn output_card(
     c: &DocChip,
@@ -5880,7 +5879,7 @@ fn output_card(
     let h = hover_mix(&hs, window, cx);
     let fade = fade_listener(hs);
     let (open, host) = (c.open.clone(), view.downgrade());
-    // One compact row (owner check-in, Nov 5 2026: the card was too long, its second line not clean): the product's
+    // One compact row (the card was too long, its second line not clean): the product's
     // glyph in its tint, its title, its kind, and Open; as wide as it reads, at most 360.
     let ink = output_ink(&c.kind, &t);
     let ring_id = id.clone();
@@ -5928,7 +5927,7 @@ pub fn output_ink(_kind: &str, t: &Theme) -> Hsla {
     t.text2
 }
 
-/// Where a published artifact opens inside the app (owner, Nov 5 2026: Open opens the sheet or doc in the app, so the
+/// Where a published artifact opens inside the app (Open opens the sheet or doc in the app, so the
 /// person can trace it): a page in the preview, anything else as the file it was written out to, in the thread's pane.
 pub fn artifact_route(thread: i64, kind: &str, written: &std::path::Path) -> nova_shell::Route {
     use crate::pages::surfaces::{real_route, Open, PreviewOf};
@@ -6031,7 +6030,7 @@ pub fn handed_product(items: &[Item], ix: usize) -> Option<DocChip> {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// A channel turn's hand-off chain (owner, Nov 15 2026: the hand-off block took too much room and repeated): the run
+/// A channel turn's hand-off chain (the hand-off block took too much room and repeated): the run
 /// of consecutive peer work and hand-off rows around `ix`, when it holds a hand-off. It draws as one trace line.
 pub fn chain(items: &[Item], ix: usize) -> Option<std::ops::Range<usize>> {
     // A peer's post under the reporting Pilot belongs to the chain too; the reporter's own posts never do.
@@ -6052,7 +6051,7 @@ pub fn chain(items: &[Item], ix: usize) -> Option<std::ops::Range<usize>> {
 }
 
 /// Whether a chain still runs: a step of a peer's work or post is live. A live chain draws open under its line, its
-/// rows shimmering (owner, Nov 15 evening: "too condensed ... how it looks when it's working"); it folds once done.
+/// rows shimmering (folded, a running chain was too condensed to show its work); it folds once done.
 pub fn chain_live(rows: &[Item]) -> bool {
     rows.iter().any(|i| match i {
         Item::Activity { steps, .. }
@@ -6406,7 +6405,7 @@ pub fn trace_head(tr: &Trace) -> String {
 pub const TRACE_MARK: f32 = 18.0;
 pub const TRACE_GAP: f32 = 2.0;
 
-/// One trace line for a chain (owner, Nov 15 2026: condensed, more shimmer): the Pilots' marks stacked, "Worked 1m
+/// One trace line for a chain (condensed, more shimmer): the Pilots' marks stacked, "Worked 1m
 /// 40s" (or the running step shimmering, with no dot: BRAND.md 2), "2 hand-offs", what it made as small kind pills, and a
 /// chevron that opens the full chain under it.
 /// `posted`: the Pilots' posts are drawn with this line (folded), so it does not repeat what they say or made.
@@ -6430,7 +6429,7 @@ fn trace_line(
         .items_center()
         .debug_selector(move || format!("trace-marks-{ix}"));
     for (k, m) in tr.marks.iter().enumerate() {
-        // Bare marks side by side (owner, Nov 15 evening: no square around a Pilot).
+        // Bare marks side by side (no square around a Pilot).
         let face = div().flex_none().child(mark(*m, TRACE_MARK, &t));
         stack = stack.child(if k == 0 { face } else { face.ml(u(TRACE_GAP)) });
     }
@@ -6950,7 +6949,7 @@ fn screenshot(t: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-/// A DM bubble that takes reactions (owner, Nov 5 2026: the channel's picker and pills on DM bubbles too): hovering it
+/// A DM bubble that takes reactions (the channel's picker and pills on DM bubbles too): hovering it
 /// slots the add-reaction button out beside the bubble (left of the person's, right of a Pilot's), and the pills sit
 /// under it on its side. In a DM with one Pilot only Reply slots out (686).
 #[allow(clippy::too_many_arguments)]
@@ -6971,7 +6970,7 @@ fn reactable_bubble(
     } else {
         hover_mix(&hs, window, cx)
     };
-    // Reply sits beside add-reaction here too (owner, 01:26Z: a DM gets Reply too); the picker opens under the bubble,
+    // Reply sits beside add-reaction here too (a DM gets Reply too); the picker opens under the bubble,
     // its right edge on the bubble's.
     let add =
         super::reactions::affordance(ui.ix, if ui.setup { 0. } else { h }, !mine, true, ui.reacts, None, view, window, cx);
@@ -7131,7 +7130,7 @@ fn bubble_of(
     let hex = { let c = fill.to_rgb(); [c.r, c.g, c.b].iter().fold(0u32, |a, v| (a << 8) | (v * 255.0).round() as u32) };
     let mut b = joined(bubble_box(true), true, ui.head).bg(fill).debug_selector(move || format!("dm-mine-fill-{hex:06x}")).flex().flex_col();
     if let Some(q) = quote {
-        // A DM reply (owner, 01:26Z: a DM gets Reply too) carries its quoted line at the bubble's top.
+        // A DM reply (a DM gets Reply too) carries its quoted line at the bubble's top.
         b = b.child(
             quote_line(ui.ix, q, ink.secondary, t)
                 .max_w(u(360.))
@@ -7167,7 +7166,7 @@ fn bubble_of(
         );
     }
     if !text.is_empty() {
-        // A tool, skill or file the composer linked draws as its inline chip, never as its raw token (owner, Nov 5 2026).
+        // A tool, skill or file the composer linked draws as its inline chip, never as its raw token.
         let plain = [Span::Text(text.clone())];
         let words: &[Span] = spans.unwrap_or(&plain);
         let body: AnyElement =
@@ -7194,7 +7193,7 @@ fn bubble_of(
     )
 }
 
-/// A Pilot asking the person with choices (owner picks, channel-agent-question-card): the question, its choices as
+/// A Pilot asking the person with choices (channel-agent-question-card): the question, its choices as
 /// radio rows (the suggested one says so), then Send (the picked choice answers and the turn resumes). An answer in
 /// the person's own words is a reply in the thread, from the message's hover.
 /// #1079: a choice row's focus handle (a tab stop), kept like the nav rows' so Tab lands on it and a test can drive the keys.
@@ -8268,7 +8267,7 @@ mod route_tests {
         assert_eq!(connect_why(Some(&failed)).as_deref(), Some("The browser closed."), "a failure says why");
     }
 
-    /// Owner (Nov 15 2026, 104): the hand-off block folds to one trace line: who worked, the hand-offs counted once,
+    /// 104: the hand-off block folds to one trace line: who worked, the hand-offs counted once,
     /// the time summed, the running step live, the sheet it made kept; the person's ask is never part of it.
     #[test]
     fn a_hand_off_chain_folds_to_one_trace_with_its_live_step_and_product() {
@@ -8466,7 +8465,7 @@ mod route_tests {
         m
     }
 
-    /// Owner, Nov 5 2026: the person talks to one Pilot; the work it hands to others sits under its message.
+    /// The person talks to one Pilot; the work it hands to others sits under its message.
     #[test]
     fn a_peers_work_nests_under_the_reporting_pilot() {
         let n = |items: Vec<Item>| {
@@ -8662,7 +8661,7 @@ mod route_tests {
             Some(thread.clone()),
             "replies open the coding thread"
         );
-        // Owner (Nov 15 night): a file opens beside the channel it was posted in, not in another thread.
+        // A file opens beside the channel it was posted in, not in another thread.
         match link_route(Link::Chip("file/docs/launch-plan.md"), &m, true) {
             Some(Route::Surface(host, key)) => assert_eq!(
                 (*host, key.as_ref()),

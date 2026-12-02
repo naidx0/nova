@@ -116,7 +116,7 @@ pub use view::ThreadView;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
     Thread102,
-    /// 102p: the doc chip clicked open into its preview (owner, Nov 17).
+    /// 102p: the doc chip clicked open into its preview.
     Peek102,
     /// 214f: 102's thread with a file open beside it, no hover card staged.
     File214f,
@@ -172,7 +172,7 @@ pub enum Moment {
     /// 102x: a reply in the answer shape with a long output path, and a message sent with the old
     /// "Attached files" instruction, which draws as its chips.
     Review102x,
-    /// 102ma (owner, Nov 29 12:50: "The @ isn't centred with the plus or the other icons"): 102x's channel, its box at
+    /// 102ma (the @ was not centred with the plus and the other icons): 102x's channel, its box at
     /// rest with a typed @mention.
     Mention102ma,
     /// 101p: a new thread with its people and agents picked, before the first message.
@@ -211,7 +211,7 @@ pub enum Moment {
     Hero105h,
     /// 105m (measured against Grok Bot): a Pilot's long structured reply in its chat.
     Reply105m,
-    /// 105g (owner, Nov 15 night): a goal in a Pilot's DM, its tray over the DM composer while the Pilot works.
+    /// 105g: a goal in a Pilot's DM, its tray over the DM composer while the Pilot works.
     Goal105g,
     /// 106c: a Pilot asks in a channel with choices: the card in the timeline, with its Send.
     QuestionChannel106c,
@@ -263,7 +263,7 @@ pub enum Moment {
     Commands102c,
     /// 102t: the "+" menu's Tools list open beside it (the old app's tools registry).
     Tools102t,
-    /// 102k: the "+" menu's Skills list open beside it, long enough to scroll (owner walkthrough, Nov 15 2026).
+    /// 102k: the "+" menu's Skills list open beside it, long enough to scroll.
     Skills102k,
     /// 102l: the "/" list over the composer with every skill, command and built-in entry, scrolling inside its cap.
     Slash102l,
@@ -424,7 +424,7 @@ pub fn staged_focus() -> bool {
 }
 
 /// How many thread views the chat store keeps alive once at rest: the threads used most recently. Every opened thread
-/// was kept for the life of the app before (owner, Nov 28: RAM back near its baseline after threads close).
+/// was kept for the life of the app before (RAM back near its baseline after threads close).
 pub(crate) const KEPT_VIEWS: usize = 8;
 
 #[derive(Default)]
@@ -1435,7 +1435,7 @@ pub const CLUSTER_RING: f32 = 2.0;
 /// 6 px, not the council's 8: at 8 the next ring cut 1.5 px off "PS" (the kit's initials share leaves 4.5 px each side).
 pub const CLUSTER_OVERLAP: f32 = 6.0;
 
-/// How many faces the header shows for `count` members and what follows them (owner, Nov 5 2026: a whole company can
+/// How many faces the header shows for `count` members and what follows them (a whole company can
 /// be in a channel): every face up to 3, then 3 and "+N" (five faces read busy), past 20 only "N people".
 pub fn cluster_shape(count: usize) -> (usize, Option<String>) {
     match count {
@@ -1535,8 +1535,8 @@ fn open_members(
                 },
             ),
         ));
-        // People come in on any thread (docs/share-thread-plan.md S1; owner, Nov 23: this supersedes Nov 5's "people come in
-        // through the workspace's roles" for this menu). Only a thread on this computer: a peer chat has its own.
+        // People come in on any thread (docs/share-thread-plan.md S1: this supersedes people coming in
+        // through the workspace's roles for this menu). Only a thread on this computer: a peer chat has its own.
         if let Some(thread) = view.read(cx).real_thread() {
             entries.push(MenuEntry::Item(
                 MenuItem::new("member-add-people", Lead::Icon("users"), share::ADD_PEOPLE).on_select(move |window, cx| {
@@ -1583,7 +1583,7 @@ fn open_agent_model(
     );
 }
 
-/// The logo on a plain agent's header chip (T49, owner Nov 6: a Codex logo beside a Claude model): the picked model's
+/// The logo on a plain agent's header chip (T49: a Codex logo showed beside a Claude model): the picked model's
 /// provider, the agent's own only when the model names none, `None` when neither has a logo.
 pub(crate) fn chip_icon(agent: &str, model: &str) -> Option<&'static str> {
     nova_kit::catalog::provider_of(model)
@@ -1785,12 +1785,12 @@ pub fn channel(name: &str, window: &mut Window, cx: &mut App) -> Page {
         nova_shell::note_title(name, title.clone(), cx);
     }
     let rows = sessions::rows(&view.read(cx).model.items);
-    // Owner, Nov 28 22:23 (shot 07): a channel's and a thread's title sits on the bar's left, discreet, as a coding
+    // A channel's and a thread's title sits on the bar's left, discreet, as a coding
     // session's does; only a Pilot keeps the centred pill. A channel reads "#name" with no glyph (its "#" is its kind),
     // a chat its bubble (an imported session is no channel: 836), a coding thread its laptop.
     let room = view.read(cx).room_kind(cx);
     let channel = !imported && room == nova_shell::Kind::Channel;
-    // Owner, Nov 30 16:26: a thread wears where it runs, as its sidebar row does (`crate::computers`), never a bubble.
+    // A thread wears where it runs, as its sidebar row does (`crate::computers`), never a bubble.
     let place = || view.read(cx).real_thread().zip(nova_data::api(cx)).map_or("laptop", |(id, api)| crate::computers::of_thread(&api, id));
     let (lead, title) = match channel {
         true => (None, nova_kit::typeface::channel_name(&title).into()),
@@ -1841,7 +1841,7 @@ fn over_panes(view: &Entity<ThreadView>, title: HeaderTitle, window: &mut Window
     crate::pages::surfaces::over_chat(title, chat)
 }
 
-/// A direct thread's page: a Pilot's mark and name large and bold (owner, Nov 5 2026), a group chat's
+/// A direct thread's page: a Pilot's mark and name large and bold, a group chat's
 /// title with its roster in the header slot (394), a person's plain name.
 fn direct_page(view: Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Page {
     let (title, pilot, members, group) = {
@@ -1957,7 +1957,7 @@ fn add_button(id: &'static str, view: &Entity<ThreadView>, placement: Placement)
         .into_any_element()
 }
 
-/// A new thread starts with people (owner, Nov 5 2026): no model and no prompt chips, nothing on the header's right.
+/// A new thread starts with people: no model and no prompt chips, nothing on the header's right.
 pub fn new_thread(window: &mut Window, cx: &mut App) -> Page {
     let view = thread("new", cx);
     // A section's plus in the sidebar asked for a kind: the page opens on it.
@@ -1967,7 +1967,7 @@ pub fn new_thread(window: &mut Window, cx: &mut App) -> Page {
     {
         cx.set_global(nova_shell::sidebar::NewWant(None));
         let group = kind == "group";
-        // Owner ("maybe a pop-up will be cleaner"): a channel's name is asked in its dialog
+        // A pop-up is cleaner: a channel's name is asked in its dialog
         // over New, opened once the page is up; New keeps what it was on.
         if kind == "channel" {
             let v = view.clone();
@@ -2022,7 +2022,7 @@ pub fn providers_changed(cx: &mut gpui::App) {
     }
 }
 
-/// The notice's frame (685, owner audit: the old strip was "square and buggy"): a card of the chat's family, the card
+/// The notice's frame (685: the old strip looked square and buggy): a card of the chat's family, the card
 /// language's corners on its one hairline.
 const NOTICE_RADIUS: f32 = nova_kit::controls::card::RADIUS;
 /// One inset on every side: the 28 px pills stand 8 from the top, the bottom and the right edge, so the notice is 44 tall.
@@ -2220,7 +2220,7 @@ pub(crate) fn notice(
     // bottom by the tray's overlap so the two read as one piece. It was a card of its own with a hairline and a gap.
     // Spanning the box's full width, the shelf's square foot showed around the pill's round
     // ends as a second outline. It stands in from each side as the Ask tray does, past the box's corners.
-    // Owner ("you can tell transparency problems initially"): the box is translucent, so a
+    // Transparency showed at first: the box is translucent, so a
     // foot tucked under it showed through. The shelf ends on the box's top edge.
     div()
         .mx(u(items::TRAY_INSET))
@@ -2347,7 +2347,7 @@ pub fn import_strip(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     .child(all),
             )
         }
-        // Owner, shot 28 ("show progress while importing"): the working mark beside the line while it runs.
+        // Progress shows while importing: the working mark beside the line while it runs.
         ImportRun::Running => actions.child(
             div()
                 .flex()
@@ -2396,8 +2396,8 @@ pub fn new_thread_body(
     cx: &mut App,
 ) -> AnyElement {
     let t = cx.theme().clone();
-    // Owner ("People aren't stupid. They can interpret things... minimal friction for their
-    // interfaces."): nothing under New's box says what a kind is for.
+    // People can interpret things, and the interface keeps friction minimal: nothing under New's box says what a
+    // kind is for.
     let block = start_block(v, view, ("new-start", "new-composer"), None, window, cx);
     div()
         .size_full()
@@ -2527,8 +2527,8 @@ pub fn start_block(
         let pick_base = v.new_worktree && v.new_branches.len() > 1;
         let presses = strip::Presses {
             locked: None,
-            // Owner, Nov 28 ("we don't have any cloud options ... it's just your computer, but for us: what project you
-            // want"): the computer is a pick only when the person has another one to run on; the project is the pick.
+            // There are no cloud options, only the person's computers, so what matters is the project: the computer
+            // is a pick only when the person has another one to run on; the project is the pick.
             computer: if v.new_computer.is_some() || v.run_choices(cx).len() > 1 { press(add::open_computers) } else { None },
             folder: press(add::open_folders),
             workspace: press(add::open_workspaces),
@@ -2564,8 +2564,7 @@ pub fn start_block(
                 .relative()
                 .child(items::probe(&v.anchors, (254, 0))),
         )
-        // Owner's third walk (Nov 28): the computer and project picks "should be sitting under the chat box for sure",
-        // on the box's own inset.
+        // The computer and project picks sit under the chat box, on the box's own inset.
         // A channel has no place to pick; the row keeps its height so the box stays where it stood.
         .child(match line {
             Some((facts, presses)) => div()
@@ -2608,7 +2607,7 @@ pub const HERO: Role = Role::PAGE_TITLE;
 /// The hero row's height: one menu row, so the place picks on its right sit level with a Pilot's name.
 pub const HERO_ROW_H: f32 = nova_kit::controls::menu::ROW_H;
 pub const HERO_MARK: f32 = 20.0;
-/// What New starts, in our words (owner, Nov 28 third walk).
+/// What New starts, in our words.
 pub const START_KINDS: [&str; 2] = ["Coding thread", "Chat channel"];
 pub const HERO_GAP: f32 = 16.0;
 
@@ -2633,7 +2632,7 @@ fn start_hero(v: &ThreadView, view: Entity<ThreadView>, window: &mut Window, cx:
     let kinds = nova_kit::controls::Segmented::view("start-kind", START_KINDS, at)
         .icons(&[add::NewKind::Code.icon(), add::NewKind::Channel.icon()])
         .on_change(move |i, window, cx| {
-            // Owner ("maybe a pop-up will be cleaner"): Chat channel asks the name in a dialog.
+            // A pop-up is cleaner: Chat channel asks the name in a dialog.
             view.update(cx, |v, cx| if i == 1 { v.ask_channel_name(window, cx) } else { v.set_new_kind(add::NewKind::Code, cx) });
         });
     let picks = Some(div().debug_selector(|| "start-kind".into()).flex_none().child(kinds));
@@ -2673,7 +2672,7 @@ pub fn search_page(query: &str, window: &mut Window, cx: &mut App) -> Page {
     }
 }
 
-/// The four prompts an empty direct thread with a Pilot offers (Grok Bot's bot view, owner picks Nov 5 2026).
+/// The four prompts an empty direct thread with a Pilot offers (Grok Bot's bot view, the picked references).
 pub const DM_PROMPTS: [&str; 4] = [
     "What can you help me with?",
     "Every weekday at 9, give me a plan for the day",
@@ -2946,7 +2945,7 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// T49 (owner, Nov 6: "Claude Haiku 5.5 ... has the Codex logo next to it"): a plain agent's header chip draws the
+    /// T49 (Claude Haiku 5.5 showed the Codex logo next to it): a plain agent's header chip draws the
     /// picked model's provider, whatever agent the member was added as; an unknown name draws no other provider's logo.
     #[test]
     fn the_header_chip_draws_the_picked_models_provider() {
@@ -3135,7 +3134,7 @@ mod tests {
         );
     }
 
-    /// Owner call, Nov 26: the model lives only under a coding thread's box, so no chat surface's header carries one.
+    /// The model lives only under a coding thread's box, so no chat surface's header carries one.
     #[gpui::test]
     fn a_coding_threads_header_has_no_model_chip(cx: &mut TestAppContext) {
         init(cx);
@@ -3190,8 +3189,8 @@ mod tests {
     }
 
     /// The model control is the quiet words inside the box, on New, a coding thread and a Pilot's DM
-    /// only. Contract change, owner Nov 28 (his words in DECISIONS.md, under the setup guide): the onboarding bot "should
-    /// not be a model, when its a real chat then so be it". The live setup guide's box names none, and once the guide is
+    /// only. Contract change (DECISIONS.md, under the setup guide): the onboarding bot is not
+    /// a model, and once it is a real chat it names one. The live setup guide's box names none, and once the guide is
     /// let go its chat is a real chat whose box names the model it runs on. The surfaces come from the code: an exhaustive match on `data::Kind` (a new surface fails to compile here),
     /// the Pilot's DM, and a real store thread with no folder (the planted negative control: the coding thread MUST
     /// draw it, so a pass can never be vacuous).
@@ -3253,7 +3252,7 @@ mod tests {
         }
         assert!(vcx.debug_bounds(Box::leak(format!("composer-{key}-model").into_boxed_str())).is_some(), "control: a coding thread draws its model control");
         let _ = std::fs::remove_dir_all(&folder);
-        // Owner, Nov 28: the setup guide while it is live names no model; its chat once the guide is let go does.
+        // The setup guide while it is live names no model; its chat once the guide is let go does.
         use crate::pages::foundations::first_run;
         api.accounts_use_default("codex", "Codex", first_run::DEFAULT_MODEL).unwrap();
         let (_, guide) = first_run::open(&api, Vec::new()).unwrap();
@@ -3276,7 +3275,7 @@ mod tests {
     }
 
     /// Channel model-ask card (102a, 102b): two-column Model | Reasoning layout matching ModelMenu plus equal-height
-    /// Start and Cancel decision buttons. Nov 26 owner call: their widths follow the shared 60/40 primary-to-quiet row.
+    /// Start and Cancel decision buttons. Their widths follow the shared 60/40 primary-to-quiet row.
     #[gpui::test]
     fn channel_model_card_uses_two_column_layout_and_decision_footer(cx: &mut TestAppContext) {
         init(cx);
@@ -3534,8 +3533,8 @@ mod tests {
     }
 
     /// Contract change (the new-thread plan, after T3 Code; T11 had a new thread say "Speak with your team and its
-    /// Pilots"): a new thread has no hint under its box. Contract change again (owner: "People
-    /// aren't stupid. They can interpret things... minimal friction for their interfaces."): a channel no longer says
+    /// Pilots"): a new thread has no hint under its box. Contract change again (people can
+    /// interpret things, and the interface keeps friction minimal): a channel no longer says
     /// what it is for either ("A room for a project..."); no kind has a line under its box.
     #[gpui::test]
     fn no_new_kind_has_a_line_under_its_box(cx: &mut TestAppContext) {
@@ -3595,8 +3594,8 @@ mod tests {
         assert!(cx.debug_bounds("composer-new-model").is_none(), "a channel starts with no model");
     }
 
-    // a_new_channels_name_field_has_no_empty_band_under_it went with the name row (owner: "maybe
-    // a pop-up will be cleaner") asks the name in a dialog, session_layout_tests::r6_chat_channel_asks_its_name_in_a_dialog.
+    // a_new_channels_name_field_has_no_empty_band_under_it went with the name row (a pop-up
+    // is cleaner); the name is asked in a dialog, session_layout_tests::r6_chat_channel_asks_its_name_in_a_dialog.
 
     // a_new_coding_threads_line_holds_project_computer_worktree_and_branch is rewritten as
     // strip::tests::the_strip_reads_computer_folder_then_workspace_and_branch_at_the_right (Fable decision, Nov 23).
@@ -3649,8 +3648,8 @@ mod tests {
         );
     }
 
-    // the_hint_line_stays_inside_the_chat_column went with the line (owner: "minimal friction for
-    // their interfaces"): no_new_kind_has_a_line_under_its_box.
+    // the_hint_line_stays_inside_the_chat_column went with the line (minimal friction in
+    // the interface): no_new_kind_has_a_line_under_its_box.
 
     /// 531: the no-provider strip and its button name one thing by one noun, "provider".
     #[test]
@@ -3669,7 +3668,7 @@ mod tests {
         );
     }
 
-    /// 685 (owner audit: "square and buggy"): the no-provider notice spans the composer's left and right edges, it
+    /// 685 (it looked square and buggy): the no-provider notice spans the composer's left and right edges, it
     /// stands on the 4 px grid, Connect a provider is a pill whose right edge is the notice's content edge and sits
     /// centred in it, and the line never runs under the actions or out of the notice, at a wide window and at the
     /// narrowest chat column the minimum window leaves.
@@ -3727,8 +3726,8 @@ mod tests {
             );
             // The content edge is the inset inside the hairline: left out, the 1 px tolerance hid a 2 px wrong inset.
             let edge = px(NOTICE_INSET);
-            // What shows of the shelf ends where the chat box starts. Contract change (owner:
-            // "you can tell transparency problems initially"): none of it lies under the translucent box (it was the
+            // What shows of the shelf ends where the chat box starts. Contract change (the
+            // transparency showed at first): none of it lies under the translucent box (it was the
             // tray's overlap).
             let shown = n.bottom();
             assert!(
@@ -3794,7 +3793,7 @@ mod tests {
         );
     }
 
-    /// 114 (owner pass, h1234): the rate limit is one notice row, a glyph, its line and the one quiet action on the
+    /// 114 (h1234): the rate limit is one notice row, a glyph, its line and the one quiet action on the
     /// right edge, not a pulled card of a 17 px title and two buttons. Contract change (BRAND.md 20: a notice is never
     /// a bordered white card; a notice looks the same way the goal and the queued
     /// prompts look, coming out of the page): the row is the shelf the chat box sits on, standing in from the box's
@@ -4194,7 +4193,7 @@ mod tests {
         );
     }
 
-    /// Contract change (Good Company BRAND.md 9 and 16, Nov 19 2026; was the owner's Nov 17 open rail): a live thinking
+    /// Contract change (Good Company BRAND.md 9 and 16, Nov 19 2026; was an open rail): a live thinking
     /// line is closed; its chevron opens the reads as a plain list on a rule under the line, each row led by the glyph
     /// of what it names; a page reads as the globe, a file as the file, a command as the terminal. No face in a DM.
     #[gpui::test]
@@ -4223,7 +4222,7 @@ mod tests {
             cx.debug_bounds("thinking-rail").is_none(),
             "closed by default"
         );
-        // Contract change (owner, Nov 19: a Pilot thread like Grok's and Reason's, "the Pilot dancing and thinking"):
+        // Contract change (a Pilot thread like Grok's and Reason's, the Pilot dancing and thinking):
         // a working Pilot's face leads its line in its own thread. It was no face at all.
         let face = cx
             .debug_bounds(Box::leak(format!("dm-thinking-face-{at}").into_boxed_str()))
@@ -4399,7 +4398,7 @@ mod tests {
         assert!(vcx.debug_bounds("ghost-0").is_some() && vcx.debug_bounds("queue-chip").is_none(), "a Pilot's chat: a ghost, never the chip");
     }
 
-    /// 102 (owner pass): the collapsed tray says the goal once — title, progress dashes, the running
+    /// 102: the collapsed tray says the goal once — title, progress dashes, the running
     /// step, the queued count, its tools. The "N of M" count repeated what the dashes already show.
     #[gpui::test]
     fn the_collapsed_tray_has_no_count_beside_its_dashes(cx: &mut TestAppContext) {
@@ -4554,7 +4553,7 @@ mod tests {
         });
     }
 
-    /// T14 (owner walkthrough, Nov 6: "skills, commands, slash: copy all those things and use them"): with two skills and
+    /// T14 (skills, commands and slash entries are all listed and usable): with two skills and
     /// one workspace command in the store, "/" lists them first in that order, then the built-in slash entries, each with
     /// its kind; "/pl" narrows to plan; picking a skill puts its inline token in.
     #[gpui::test]
@@ -4877,7 +4876,7 @@ and pages"));
             ),
             "a direct thread: one folded line: {items:?}"
         );
-        // A channel's reply carries its own work row, folded (owner, Nov 5 2026: work in the same stream as the reply).
+        // A channel's reply carries its own work row, folded (work in the same stream as the reply).
         let mut b = real::Builder::new(false, Mark::Lead);
         b.live = true;
         let mut items = vec![];
@@ -4936,7 +4935,7 @@ and pages"));
         cx.run_until_parked();
     }
 
-    /// Owner, Nov 5 2026: a channel can hold a whole company. Every face up to 3, then 3 and "+N", past 20 "N people";
+    /// A channel can hold a whole company. Every face up to 3, then 3 and "+N", past 20 "N people";
     /// the list a click opens names everyone.
     /// Contract change (was every face up to 5): five faces read busy in the header, so the stack stops
     /// at three.
@@ -4968,7 +4967,7 @@ and pages"));
         }
     }
 
-    /// T53 (owner: "how are people added, hierarchy"): a person's row in the member list carries their role.
+    /// T53 (how people are added, and their hierarchy): a person's row in the member list carries their role.
     #[gpui::test]
     fn a_member_row_shows_the_persons_role(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::init);
@@ -5236,7 +5235,7 @@ and pages"));
         }
     }
 
-    /// #389 (owner review, Nov 8, supersedes #313): a card's preview opens at the card — under it,
+    /// #389 (supersedes #313): a card's preview opens at the card — under it,
     /// or over it when the space below runs out — inside the window and clear of the composer,
     /// never parked on the chat box.
     #[gpui::test]
@@ -5439,7 +5438,7 @@ and pages"));
         );
     }
 
-    /// Owner, Nov 17: the doc's preview shows the real doc (its own first lines, no skeleton) beside the chip; a click
+    /// The doc's preview shows the real doc (its own first lines, no skeleton) beside the chip; a click
     /// puts the doc side by side and closes the preview. Rewritten (the hover preview got in the way when
     /// hovering it): a hover no longer opens the preview; a scene's staged peek still draws it.
     #[gpui::test]
@@ -5521,7 +5520,7 @@ and pages"));
         );
     }
 
-    /// #389 (owner review, Nov 8, supersedes #326): the thread preview anchors at its replies row,
+    /// #389 (supersedes #326): the thread preview anchors at its replies row,
     /// inside the window and clear of the composer.
     #[gpui::test]
     fn the_thread_preview_anchors_at_the_replies_row(cx: &mut TestAppContext) {
@@ -5590,7 +5589,7 @@ and pages"));
         );
     }
 
-    /// #389 (owner review, Nov 8, supersedes #326): the Output preview anchors at its card (over
+    /// #389 (supersedes #326): the Output preview anchors at its card (over
     /// it: the composer sits under the report), inside the window and clear of the composer.
     #[gpui::test]
     fn the_output_preview_anchors_at_the_card(cx: &mut TestAppContext) {
@@ -5628,8 +5627,8 @@ and pages"));
     }
 
     /// Audit ui-r1 #28 (BRAND 10: never a model picker in a channel box): a new channel holds no model; a new coding
-    /// thread still shows the one it starts on (the control). Contract change (owner: "maybe a
-    /// pop-up will be cleaner"): 101c is New with the channel's name dialog over it, so the channel is asked for here.
+    /// thread still shows the one it starts on (the control). Contract change (a pop-up
+    /// is cleaner): 101c is New with the channel's name dialog over it, so the channel is asked for here.
     #[gpui::test]
     fn a_new_channels_box_holds_no_model(cx: &mut TestAppContext) {
         init(cx);
@@ -5952,7 +5951,7 @@ and pages"));
         });
     }
 
-    /// The "+" on real data (owner, 23:30Z: it opened slowly): the skills folder is read once and again only when it
+    /// The "+" on real data (it opened slowly): the skills folder is read once and again only when it
     /// changes, and the model list at most once per click (none of it for a composer that shows no model's selector).
     #[gpui::test]
     fn the_plus_reads_the_skills_folder_once_and_the_model_list_once_per_click(
@@ -6055,7 +6054,7 @@ and pages"));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// Owner, 01:26Z: the person's mark drew differently in the sidebar's foot, in the chat and in the header cluster.
+    /// The person's mark drew differently in the sidebar's foot, in the chat and in the header cluster.
     /// All three go through the kit's one call: the same initials and fill, the initials at the same share of the disc
     /// and centred on it (the glyph boxes compared through the real app root).
     #[gpui::test]
@@ -6083,7 +6082,7 @@ and pages"));
                 .position(|i| matches!(i, Item::Message { who, .. } if *who == me))
         });
         let ix = ix.expect("the fixture thread has a post of the person's");
-        // Contract change (Good Company BRAND.md 10, Nov 19 2026; was the owner's Nov 17 right-hand bubble with no face):
+        // Contract change (Good Company BRAND.md 10, Nov 19 2026; was a right-hand bubble with no face):
         // a channel is rows, so the person's own post is a row again and its face is the third place the one mark draws.
         assert!(
             cx.debug_bounds(Box::leak(format!("bubble-{ix}").into_boxed_str()))
@@ -6157,7 +6156,7 @@ and pages"));
         assert_eq!(cluster, Some((initials, fill)));
     }
 
-    /// Owner, 01:26Z: the reaction pills looked iffy. A pill is the kit's chip (the reference chips' height), its emoji
+    /// The reaction pills looked iffy. A pill is the kit's chip (the reference chips' height), its emoji
     /// and count centred in it; add-reaction shows on the hovered message only; the picker's right edge is the message's.
     #[gpui::test]
     fn reaction_pills_are_the_kits_chip_and_the_picker_sits_on_the_messages_right_edge(
@@ -6203,7 +6202,7 @@ and pages"));
             cx.debug_bounds("react-add-0").is_none(),
             "a post nobody hovers does not"
         );
-        // Contract change (Good Company BRAND.md 10, Nov 19 2026; was the owner's Nov 17 right-hand bubble): the person's
+        // Contract change (Good Company BRAND.md 10, Nov 19 2026; was a right-hand bubble): the person's
         // own post (1) is a row in a channel; the picker's right edge is the row's.
         assert!(
             cx.debug_bounds("bubble-1").is_none(),
@@ -6436,7 +6435,7 @@ and pages"));
         let view = cx.update(|cx| thread("site-launch", cx));
         let (_root, cx) = cx.add_window_view(move |_, _| Holder(view));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        // Contract change (Good Company BRAND.md 10, Nov 19 2026; was the owner's Nov 17 right-hand bubble): the reacted
+        // Contract change (Good Company BRAND.md 10, Nov 19 2026; was a right-hand bubble): the reacted
         // post (1) is the person's own, a row again in a channel, so the #314 contract is back: above the row, right
         // edges matched, never over its text.
         assert!(
@@ -6457,9 +6456,9 @@ and pages"));
         );
     }
 
-    /// Owner, 01:26Z: a DM gets Reply too. A hovered bubble offers Reply, and a reply's sent bubble carries the quoted
+    /// A DM gets Reply too. A hovered bubble offers Reply, and a reply's sent bubble carries the quoted
     /// line.
-    /// Changed contract (686, owner Nov 11: a DM with one Pilot takes no reactions): add-reaction sat beside Reply and
+    /// Changed contract (686: a DM with one Pilot takes no reactions): add-reaction sat beside Reply and
     /// the picker hung under the bubble; now Reply alone, and no picker even when one is forced open.
     #[gpui::test]
     fn a_dm_bubble_offers_reply_and_no_reactions(cx: &mut TestAppContext) {
@@ -6642,7 +6641,7 @@ and pages"));
         }
     }
 
-    /// Where a bubble's reactions sit (owner, 01:26Z, moved here by 686 from the one-Pilot DM's tests): the open picker's
+    /// Where a bubble's reactions sit (moved here by 686 from the one-Pilot DM's tests): the open picker's
     /// right edge is the bubble's and it hangs under it; the add button slots out beside the bubble (left of the person's,
     /// right of a Pilot's), never over it.
     fn bubble_reactions_sit_beside_and_under(
@@ -7135,7 +7134,7 @@ and pages"));
         );
     }
 
-    /// Owner 23:30Z ("the tools chip and the attached-file clip look iffy"): one thin chip for every reference. A tool
+    /// The tools chip and the attached-file clip looked iffy: one thin chip for every reference. A tool
     /// chip and a file chip in a message, the draft's chip and the same tool on a goal step are one line thin, the same
     /// height, and the same tool reads the same width in the message and on the step.
     /// A coding thread's messages and chat box take a wider column than a channel's (T3 Code's 46rem),
@@ -7628,7 +7627,7 @@ name: old
         let v = cx.update(|cx| thread("dm:Lead", cx));
         cx.update(|cx| {
             v.update(cx, |v, cx| {
-                // Owner, Nov 17 (audit r0/r1): the suggested option is the standing pick — Send takes it with no
+                // The suggested option is the standing pick — Send takes it with no
                 // explicit click; the empty-radio dead end is gone.
                 v.send_answer(1, cx);
                 assert!(matches!(&v.model.items[1], data::Item::PilotLine { question: Some(q), .. } if q.picked == Some(1)), "Send takes the suggestion");
@@ -7647,7 +7646,7 @@ name: old
         // Pilot's name); the message's hover has the real one, so that half of this test is gone.
     }
 
-    /// Owner, Nov 16: in a DM the post that asks drew a 20 px mark in a 36 px column while the bubbles drew 26 in 40, so
+    /// In a DM the post that asks drew a 20 px mark in a 36 px column while the bubbles drew 26 in 40, so
     /// one speaker read as two. A DM post with a card keeps the bubbles' face and column.
     #[gpui::test]
     fn a_dm_post_with_a_card_wears_the_bubbles_face(cx: &mut TestAppContext) {
@@ -8182,7 +8181,7 @@ name: old
         );
     }
 
-    /// T62 (owner, Nov 6: "I love how the settings pops out on the agent; I don't like how it takes you to settings"):
+    /// T62 (the settings pop out on the agent rather than taking the person to Settings):
     /// the rest of a Pilot's settings pop out over the thread and the route never changes. Contract change
     /// (no second panel repeating Model and Autonomy over Details): "More settings"
     /// under Details' Autonomy opens the Pilot's own page in the Settings sheet over the thread, not a second card.
@@ -8214,7 +8213,7 @@ name: old
         assert_eq!(cx.update(|_, cx| nova.read(cx).route.clone()), route, "and the thread stays underneath");
     }
 
-    /// Contract change (Good Company BRAND.md 9 and 14, Nov 19 2026; was the owner's Nov 17 big Pilot, hammer tile and
+    /// Contract change (Good Company BRAND.md 9 and 14, Nov 19 2026; was a big Pilot, hammer tile and
     /// channel tool stack): a run is one working line everywhere, a chevron and words, live or done. No Pilot on stage,
     /// no tool tile and no stack of tiles: a tool call is never a pill, a chip or a box.
     #[gpui::test]
@@ -8403,10 +8402,10 @@ name: old
             );
         }
     }
-    /// Owner, 03:26Z: in the chat body a Pilot's mark is its bare glyph at its own size, never on a disc (the tile is
+    /// In the chat body a Pilot's mark is its bare glyph at its own size, never on a disc (the tile is
     /// the header cluster's only). Contract change (Good Company BRAND.md 5, 9 and 16, Nov 19 2026; was the 13/500
     /// label after a status dot beside the face): the live line is the working line, a 14 chevron, 4, then its words at
-    /// 14 / 18 weight 500, with no dot. In a Pilot thread the working Pilot's own face leads it (owner, Nov 19).
+    /// 14 / 18 weight 500, with no dot. In a Pilot thread the working Pilot's own face leads it.
     #[gpui::test]
     fn body_marks_are_bare_and_the_live_label_reads_at_body_size(cx: &mut TestAppContext) {
         let src = include_str!("items.rs");
@@ -8442,7 +8441,7 @@ name: old
             (14.0, 4.0),
             "chevron 14, then 4"
         );
-        // Contract change (owner, Nov 19): the working Pilot's face leads the line; it sits before the words, on their
+        // Contract change: the working Pilot's face leads the line; it sits before the words, on their
         // centre, and is the thread's own Pilot face, not the channel's post face.
         assert!(
             cx.debug_bounds("live-face").is_none(),
@@ -8468,7 +8467,7 @@ name: old
         );
     }
 
-    /// Contract change (Good Company BRAND.md 9 and 19, Nov 19 2026; was the owner's Nov 6 text-2 band at 13): the
+    /// Contract change (Good Company BRAND.md 9 and 19, Nov 19 2026; was a text-2 band at 13): the
     /// working line's words are third text and shimmer up to text-1 through the kit's shimmer (which stops under
     /// reduced motion), at 14, one step under the 15 message.
     #[gpui::test]
@@ -8494,7 +8493,7 @@ name: old
         assert!(!live.contains("pulse_dot"), "no dot");
     }
 
-    /// Owner (Nov 15 night): a file opens beside its channel's chat; in that narrow column the goal strip's step gives
+    /// A file opens beside its channel's chat; in that narrow column the goal strip's step gives
     /// way with an ellipsis so its tools stay inside the strip, and the placeholder stays one line.
     /// Contract change: the strip no longer counts the queue ("3 queued"); each message that waits
     /// is its own row under the strip, so the step now has to clear only the tools.
@@ -8929,7 +8928,7 @@ name: old
             });
             let items = v.model.items.clone();
             v.set_items(items);
-            // A chain is folded until its line is pressed (owner, Nov 19): open it to reach the hand-off's expander.
+            // A chain is folded until its line is pressed: open it to reach the hand-off's expander.
             let start = items::chain(&v.model.items, ix)
                 .expect("the hand-off is in a chain")
                 .start;
@@ -9356,7 +9355,7 @@ name: old
                 "{sel} inside the pane"
             );
         }
-        // Contract change (owner, Nov 20 2026, "removing the clutter"): no "Details" line under the name, and the
+        // Contract change (removing the clutter): no "Details" line under the name, and the
         // computer is the settings block's third row, read as label and value like the model and autonomy over it.
         assert!(
             cx.debug_bounds("details-sub").is_none(),
@@ -9469,7 +9468,7 @@ name: old
             d::SUBAGENTS,
             "the right-hand pane names the same sub-threads"
         );
-        // Owner (Nov 18): a loop's last run wears its state glyph beside its words — the selector
+        // A loop's last run wears its state glyph beside its words — the selector
         // carries `details-loop-last-{id}-{glyph}`, so read both from the same sample the pane draws.
         for l in d::sample() {
             let (glyph, _) = d::last_run(&l.last);
@@ -9608,8 +9607,8 @@ name: old
         assert_eq!(open_ix, Some(ix), "and it is the row's own session, not a duplicate list");
     }
 
-    /// Contract change (owner, Nov 19: "a channel should be clean, mostly people's text"; it replaces his Nov 15 "too
-    /// condensed"): a chain is folded, running or done, to its one line and what each Pilot reported. A press on the
+    /// Contract change (a channel is clean, mostly people's text; this replaces the earlier call that it read too
+    /// condensed): a chain is folded, running or done, to its one line and what each Pilot reported. A press on the
     /// line opens the hand-offs and working rows; a second press folds them.
     #[gpui::test]
     fn a_running_chain_is_one_line_and_its_results_until_pressed(cx: &mut TestAppContext) {
@@ -9785,7 +9784,7 @@ name: old
         for _ in 0..3 {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
-        // Owner (Nov 15 2026): the chain is one trace line until it is opened; its rows draw under the line.
+        // The chain is one trace line until it is opened; its rows draw under the line.
         assert!(
             cx.debug_bounds("trace-2").is_some() && cx.debug_bounds("nested-3").is_none(),
             "the chain folds to its line"

@@ -197,8 +197,7 @@ pub struct ThreadView {
     pub model: ThreadModel,
     /// The live first run is this thread: it starts at the top and its lines take no hover actions.
     setup: bool,
-    /// The setup guide's chat after the guide was let go: a real chat, its box naming the model New starts on (owner,
-    /// Nov 28).
+    /// The setup guide's chat after the guide was let go: a real chat, its box naming the model New starts on.
     pub(crate) retired_guide: bool,
     /// The first project on this computer, for a Pilot's thread with no folder of its own yet.
     default_project: std::cell::OnceCell<Option<(SharedString, SharedString)>>,
@@ -303,8 +302,8 @@ pub struct ThreadView {
     /// The model picker opened over the box's dock, not beside it (no side of the dock had its room): the side of the
     /// box it stands on. While it is open New's row on that side fades out under it.
     pub picker_over: Option<nova_kit::overlays::Side>,
-    /// The doc chip clicked open into its preview (owner, Nov 17: "when you click on the launch plan, it should open
-    /// that skeleton and show you a preview right away"; Open in it puts the doc side by side). Same `(slot, item)`
+    /// The doc chip clicked open into its preview (a click on the launch plan opens its preview right away; Open
+    /// in it puts the doc side by side). Same `(slot, item)`
     /// as `hover_at`; Escape or a click off it closes it.
     pub peek_at: Option<(u8, usize)>,
     /// The anchor the open preview belongs to while the pointer is on the preview.
@@ -393,7 +392,7 @@ pub struct ThreadView {
     pub held: Option<super::turn::Held>,
     /// The message whose reaction picker is open.
     pub reacting: Option<usize>,
-    /// The message the next send replies to, quoted above the composer (owner, 23:30Z: reply in the chat box).
+    /// The message the next send replies to, quoted above the composer (reply in the chat box).
     pub replying: Option<data::Quote>,
     /// The line the core sent when this thread's turn failed over to another agent, shown over the chat box
     /// while that turn runs, until the person puts it away.
@@ -422,7 +421,7 @@ pub struct ThreadView {
     pub folded_cards: std::collections::HashSet<SharedString>,
     pub closed_cards: std::collections::HashSet<SharedString>,
     /// The scroll state of each open code card's body (by card key): the list's wheel leaves a notch to a card that can
-    /// still scroll that way (owner, Nov 5 2026: a long output could not be scrolled).
+    /// still scroll that way (a long output could not be scrolled).
     pub card_scrolls:
         std::cell::RefCell<std::collections::HashMap<SharedString, gpui::ScrollHandle>>,
     /// New content landed below a reader who is up the thread: the "New messages" pill is up (motion
@@ -584,7 +583,7 @@ impl ThreadView {
             placeholder: model.placeholder.clone(),
             model_icon: model.model_icon,
             // A Pilot's model is in its profile (the DM header and settings show it), never in the composer; on the
-            // person's data a thread is a thread (owner, Nov 5 2026): an agent's model is on its chip in the header only.
+            // person's data a thread is a thread: an agent's model is on its chip in the header only.
             model: if model.kind.direct() {
                 "".into()
             } else if model.real.is_some() {
@@ -2482,7 +2481,7 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Send on a question card (owner picks): a tool approval asked during a real turn is answered with the picked
+    /// Send on a question card (the picked references): a tool approval asked during a real turn is answered with the picked
     /// choice; any other question's answer posts as the person's message and the turn resumes. A suggested option is
     /// the standing pick — Send takes it as if clicked; an approval never falls back: nothing runs until a pill is
     /// clicked. Nothing picked and nothing suggested: nothing.
@@ -2626,7 +2625,7 @@ impl ThreadView {
                 .is_some_and(|r| r.start != ix && !self.chain_open(&r))
     }
 
-    /// A chain is folded to its one line, running or done, until the line is pressed (owner, Nov 19: a channel is
+    /// A chain is folded to its one line, running or done, until the line is pressed (a channel is
     /// mostly people's text; a called Pilot shows one brief line, and the steps are a press away). The line itself
     /// says what runs now, so a running chain loses nothing by staying folded.
     pub(crate) fn chain_open(&self, r: &std::ops::Range<usize>) -> bool {
@@ -4602,7 +4601,7 @@ fn scroll_end_pill(
         .child(nova_kit::label(SCROLL_TO_END, nova_kit::Role::CONTROL, mix(t.text2, t.text1, h)))
 }
 
-/// The "New messages" pill (ticket 464, owner Nov 9: bigger and more distinct — accent fill, the
+/// The "New messages" pill (ticket 464: bigger and more distinct — accent fill, the
 /// count, a down chevron, clear contrast in light and dark). It keeps the kit primary button's
 /// pairing and hover; the `arrive` spring and reduced-motion fade are the caller's.
 fn new_messages_pill(
@@ -4734,7 +4733,7 @@ impl ThreadView {
         let anchors = self.anchors.borrow();
         let root_b = anchors.get(&(255, 0))?;
         let root = root_b.origin;
-        // #389 (owner review, Nov 8): the preview opens at the card through the kit's one `place`
+        // #389: the preview opens at the card through the kit's one `place`
         // (under it, or over it when the space below runs out, a margin inside the window), never
         // parked on the chat box or the composer.
         use nova_kit::overlays::place::{place, Rect};
@@ -5054,7 +5053,7 @@ pub fn open_add_menu(
             let MenuEntry::Item(it) = e else { continue };
             let c = composer.clone();
             let run: Option<nova_kit::overlays::menu::Select> = match it.id.as_ref() {
-                // A picked file goes in at the cursor as an inline link (owner, Nov 5 2026), not a chip over the box.
+                // A picked file goes in at the cursor as an inline link, not a chip over the box.
                 "attach" => Some(std::rc::Rc::new(move |_, cx| {
                     super::refs::attach_inline(c.clone(), cx)
                 })),
@@ -5688,7 +5687,7 @@ mod tests {
         assert!(composer.read_with(cx, |c, cx| c.text(cx).is_empty()), "a prompt at the cap sends");
     }
 
-    /// Ticket 363 (owner, Nov 8): a reply header names its speaker only. The model a called agent ran
+    /// Ticket 363: a reply header names its speaker only. The model a called agent ran
     /// on lives on its header chip and inside the model menu; nothing in the composer or a message
     /// header prints provider, model or effort.
     #[gpui::test]
@@ -5835,7 +5834,7 @@ mod tests {
         })
     }
 
-    /// Contract change (Good Company BRAND.md 6 and 9, Nov 19 2026; was the owner's Nov 5 image-5): a direct thread's
+    /// Contract change (Good Company BRAND.md 6 and 9, Nov 19 2026; was the earlier layout): a direct thread's
     /// run is one working line above the answer it led to, 12 over it; it sits a run's 8 under the Pilot's own bubble,
     /// and opens a turn 24 under the person's question.
     #[gpui::test]
@@ -6041,7 +6040,7 @@ mod tests {
         }
     }
 
-    /// Owner, 01:26Z (big one): lines scrolled up under the header leave through a soft fade on the page's fill that
+    /// Lines scrolled up under the header leave through a soft fade on the page's fill that
     /// starts at the list's top edge; a list at its top draws none, so nothing veils the first line.
     #[gpui::test]
     fn lines_scrolled_under_the_header_fade_out_at_the_lists_top_edge(cx: &mut TestAppContext) {
@@ -6071,7 +6070,7 @@ mod tests {
         );
     }
 
-    /// T57 (owner, Nov 5 2026, image-14: "I can't even scroll this out"): a long output scrolls inside its card, which is
+    /// T57 (a long output could not be scrolled): a long output scrolls inside its card, which is
     /// never taller than 60% of the thread's body; a wheel notch over it moves the code, not the page.
     #[gpui::test]
     fn a_long_output_scrolls_inside_a_card_capped_at_sixty_percent(cx: &mut TestAppContext) {
@@ -6137,7 +6136,7 @@ mod tests {
         );
     }
 
-    /// T16 (owner: "The three dots need to be a little bit more spaced apart"): the three-dot glyph (`more-h`) holds 3 px
+    /// T16 (the three dots sat too close together): the three-dot glyph (`more-h`) holds 3 px
     /// between its dots at 14 px, and a message's hover actions sit 8 px apart.
     #[gpui::test]
     fn the_three_dots_and_the_hover_actions_are_spaced(cx: &mut TestAppContext) {
@@ -6270,7 +6269,7 @@ mod tests {
         assert!(name.is_none(), "the answer has no name over it");
     }
 
-    /// Owner, 01:26Z: code cards fold to one line under their chevron and close with their x (gone for the person, the
+    /// Code cards fold to one line under their chevron and close with their x (gone for the person, the
     /// message stays); an error card's chevron instead pins its raw detail open (ux-08, its own test below).
     /// T3 Code's code-block Copy: a code card's header copies its code (no trailing newline) and shows a check.
     #[gpui::test]
@@ -6339,7 +6338,7 @@ mod tests {
         );
     }
 
-    /// ux-08 (the owner's design call on the fold contract): an error card's chevron pins its raw detail open — the
+    /// ux-08 (the fold contract): an error card's chevron pins its raw detail open — the
     /// look its hover gives — instead of folding the card away. The old fold dropped only the caption while the raw
     /// error stayed hover-only, so the card's one collapse direction now opens the detail, matching the Worked row's
     /// chevron; code cards keep the fold contract. The x still closes the card for the person (the stored error stays).
@@ -6402,7 +6401,7 @@ mod tests {
         );
     }
 
-    /// 462 (owner, Nov 9): an error is the same expandable hierarchy as the Worked row - its header
+    /// 462: an error is the same expandable hierarchy as the Worked row - its header
     /// drops the retry attempts and the raw detail under one hairline, never a card of its own.
     #[gpui::test]
     fn an_errors_retries_and_detail_nest_under_its_header(cx: &mut TestAppContext) {
@@ -6620,9 +6619,10 @@ mod tests {
 
     /// Scrolling up minimizes the chat box to its one line: the
     /// two-layer box folds to the one-line pill when the reader scrolls up the thread, and the way back to the end (the
-    /// Scroll to end pill here) opens it again. Contract change (owner, Nov 29 12:50: "it's still too thick... Reason
-    /// Machines and Grokbot were much thinner"): at rest the box is already the one row, so the two layers here are a
-    /// draft of two lines. Contract change ("I said I want to migrate to the Reason Machines one where it's double lined... for every type of messaging format... except for pilots and DMs"): a channel's box rests as the two layers again.
+    /// Scroll to end pill here) opens it again. Contract change (the box was too thick; Reason
+    /// Machines' and Grokbot's are much thinner): at rest the box is already the one row, so the two layers here are a
+    /// draft of two lines. Contract change (every messaging surface but Pilots and DMs takes Reason Machines'
+    /// double-lined box): a channel's box rests as the two layers again.
     #[gpui::test]
     fn going_up_the_thread_folds_the_box_and_the_end_opens_it(cx: &mut TestAppContext) {
         let (view, cx) = thread_of(80, false, cx);
@@ -6811,7 +6811,7 @@ mod tests {
         );
     }
 
-    /// Ticket 464 (owner, Nov 9): the pill does not have to be small — it is taller than a bar
+    /// Ticket 464: the pill does not have to be small — it is taller than a bar
     /// button, and it counts the messages that landed below (a system row is not one). Caught up,
     /// the count goes with it.
     #[gpui::test]
@@ -7064,7 +7064,7 @@ mod tests {
 
     #[gpui::test]
     fn the_goal_tray_is_the_composers_width_and_attached(cx: &mut TestAppContext) {
-        // Owner, Nov 5 2026 (19:57Z): the goal card popped out; it is as wide as the composer, its fill runs into the
+        // The goal card popped out; it is as wide as the composer, its fill runs into the
         // composer's rounded corners (the overlap covers the radius), and its whole row opens it.
         let (_view, cx) = thread_of(3, true, cx);
         frame(cx);
@@ -7132,7 +7132,7 @@ mod tests {
         );
         area.update(cx, |a, cx| a.set_text(format!("Now: {}", a.text()), cx));
         frame(cx);
-        // The longer draft grows the one row (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner") into the two layers on the spring; the chip
+        // The longer draft grows the one row (at rest it is as thin as Reason Machines' and Grokbot's) into the two layers on the spring; the chip
         // is pressed where it rests.
         nova_kit::motion::skip_ahead(nova_kit::motion::spring::GROW.settle * 2);
         frame(cx);
@@ -7151,7 +7151,7 @@ mod tests {
 
     #[gpui::test]
     fn a_mark_on_the_goal_tray_paints_its_eyes_against_the_trays_fill(cx: &mut TestAppContext) {
-        // Owner, 19:57Z (part 7 item 5): a Pilot's mark on a fill reads its eyes against that fill, not the page.
+        // A Pilot's mark on a fill reads its eyes against that fill, not the page.
         cx.update(|cx| {
             nova_kit::theme::init(cx);
             nova_kit::controls::text_area::bind_keys(cx);
@@ -7413,7 +7413,7 @@ mod tests {
         });
     }
 
-    /// Nov 26 owner screenshot 01.png: a thread at its tail draws no bottom veil at all, so the last bubble keeps its
+    /// A thread at its tail draws no bottom veil at all, so the last bubble keeps its
     /// ink. Once the reader is up the thread the fade is one short step (12), just above the box.
     #[gpui::test]
     fn the_bottom_fade_waits_until_the_reader_is_up_the_thread(cx: &mut TestAppContext) {

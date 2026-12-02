@@ -38,9 +38,9 @@ pub const SLIDER_TIP: Duration = Duration::from_millis(80);
 pub const SLIDER_SNAP: Duration = Duration::from_millis(120);
 /// README: the tray rises from the composer over about 200 ms.
 pub const TRAY: Duration = Duration::from_millis(200);
-/// Owner-delegated choice (orchestrator ruling 4, Nov 5): the shimmer on a running tool call is a
+/// The shimmer on a running tool call is a
 /// 1400 ms linear loop with a band about 30 % of the text width; reduced motion shows a static colour.
-/// The work-line shimmer (owner, Nov 16: "a little bit choppy"): a slower sweep with a wider feather. It moves on
+/// The work-line shimmer (the old one was a little choppy): a slower sweep with a wider feather. It moves on
 /// every display frame ([`fluid_frame_in`]) and its band is never narrower than [`SHIMMER_LETTERS`].
 pub const SHIMMER: Duration = Duration::from_millis(2400);
 /// A skeleton's one shimmer sweep when what it waits for comes into focus; nothing moves after it. A loop's length,
@@ -122,7 +122,7 @@ impl Ease {
     }
 }
 
-/// The app's one easing table: every transition takes its timing from a row here (owner, Nov 5: calm and soft,
+/// The app's one easing table: every transition takes its timing from a row here (calm and soft,
 /// smooth on every click and move, never jagged).
 ///
 /// Every row sits in one of four tiers (motion pass, Nov 22 2026), so the app has four speeds, not twenty:
@@ -140,7 +140,7 @@ impl Ease {
 pub mod ease {
     use super::{Curve, Ease};
     /// A hover wash or tint arriving and leaving: 120 ms ease-out, Reason Machines' button and settings-row hover
-    /// (it was the README's 150; HOLD FOR OWNER).
+    /// (it was the README's 150).
     pub const HOVER: Ease = Ease::ms(120, Curve::EaseOut);
     /// The keyboard highlight leaving a row in a menu or picker (it arrives at once, like a row hover).
     pub const HIGHLIGHT: Ease = Ease::ms(120, Curve::EaseOut);
@@ -153,7 +153,7 @@ pub mod ease {
     /// A route change: the content area fades and rises into place.
     pub const PAGE: Ease = Ease::ms(160, Curve::Soft);
     /// The sidebar's selection glides to the new row (spec 4.3: travel-to-position moves on `in-out`).
-    /// Matched to Reason Machines' settings nav: 120 ms on (.77, 0, .175, 1) (it was 180 on `InOut`; HOLD FOR OWNER).
+    /// Matched to Reason Machines' settings nav: 120 ms on (.77, 0, .175, 1) (it was 180 on `InOut`).
     pub const SELECT: Ease = Ease::ms(120, Curve::Quart);
     /// Popovers and menus come in from their anchor on `out`, and leave on `in` at 0.7x (spec 4.4).
     pub const POP_IN: Ease = Ease::ms(120, Curve::Soft);
@@ -209,7 +209,7 @@ pub mod ease {
     pub const STEP: Ease = Ease::ms(220, Curve::Soft);
     /// A wheel notch scrolls smoothly over about this long.
     pub const WHEEL: Ease = Ease::ms(140, Curve::EaseOut);
-    /// Light, dark or system: the whole window's colours cross-fade (owner, 22:51Z: "choppy, not Apple").
+    /// Light, dark or system: the whole window's colours cross-fade (a hard switch read as choppy).
     pub const THEME: Ease = Ease::ms(260, Curve::EaseOut);
     /// Spec `press` tier: pointer-down feedback, the only motion allowed under pointer-down.
     pub const PRESS: Ease = Ease::ms(100, Curve::EaseOut);
@@ -1145,10 +1145,10 @@ impl Sprung {
     }
 }
 
-/// Motion blur (owner, Nov 27 round 2: "motion blur passes for motion"). GPUI has no blur filter for an element, so a
+/// Motion blur (it passes for motion). GPUI has no blur filter for an element, so a
 /// moving surface is drawn as the camera would see it over a short shutter: a solid fill as the exact coverage of its
 /// sweep ([`blur::sweep`]), content as a few sub-frame samples averaged ([`blur::layers`]). Only while it moves, never
-/// at rest, never under reduced motion, and off unless switched on: it waits for the owner's call.
+/// at rest, never under reduced motion, and on unless switched off (`SEQUENCE_MOTION_BLUR=0`).
 pub mod blur {
     use std::sync::atomic::{AtomicU8, Ordering};
     use std::time::{Duration, Instant};
@@ -1163,8 +1163,8 @@ pub mod blur {
     /// 0 off, 1 on, 2 not read yet.
     static SWITCH: AtomicU8 = AtomicU8::new(2);
 
-    /// What `SEQUENCE_MOTION_BLUR` asks for: on unless it is `0` (owner, Nov 27 2026: "motion blur by default for
-    /// sure"). Reduced motion still turns it off ([`on`]).
+    /// What `SEQUENCE_MOTION_BLUR` asks for: on unless it is `0` (motion blur is on by
+    /// default). Reduced motion still turns it off ([`on`]).
     pub fn switch_from(env: Option<&str>) -> bool {
         env.map(str::trim) != Some("0")
     }
@@ -1249,8 +1249,8 @@ pub mod blur {
     }
 }
 
-/// The morphing selection (owner, Nov 28 2026: "it holds that same sidebar element and changes size as it hits it
-/// finally. It morphs with the motion"). A selection's highlight is one element: when the selection jumps it travels
+/// The morphing selection (it holds the same sidebar element and changes size as it lands, morphing with the
+/// motion). A selection's highlight is one element: when the selection jumps it travels
 /// from the old place to the new one, keeping the old shape for the first part of the move and resolving its size and
 /// corner radius into the new one as it lands. Only the highlight moves: what it selects is live on the first frame.
 pub mod morph {
@@ -1995,7 +1995,7 @@ mod tests {
             assert!((e.curve.apply(1.0) - 1.0).abs() < 1e-4);
         }
         // The selection glide travels between two positions on an in-out curve (slow at both ends), not a
-        // decelerating one. Nov 27 2026, matched to Reason Machines' settings nav (lane M, HOLD FOR OWNER): 120 ms on
+        // decelerating one. Matched to Reason Machines' settings nav (lane M): 120 ms on
         // its `--ease-in-out` (.77, 0, .175, 1), a quick lift and a long settle. It was 180 ms on `InOut`.
         assert_eq!(ease::SELECT, Ease::ms(120, Curve::Quart));
         assert!((Curve::Quart.apply(0.5) - cubic_bezier(0.77, 0.0, 0.175, 1.0, 0.5)).abs() < 1e-6);
@@ -2356,7 +2356,7 @@ mod blur_tests {
     }
 
     /// On unless switched off with `SEQUENCE_MOTION_BLUR=0`; when on, never at rest (scene renders): the clock-free half
-    /// of `on`. Contract change Nov 27 2026 (owner: blur on by default); it was off unless switched on.
+    /// of `on`. Contract change: blur is on by default; it was off unless switched on.
     #[test]
     fn the_switch_is_on_by_default_and_never_draws_at_rest() {
         assert!(super::blur::switch_from(None), "on when the variable is not set");

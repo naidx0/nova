@@ -4,7 +4,7 @@
 //! context without a question. Now a read whose target is a known credential location outside the run's folder asks,
 //! whatever reads it: the Read, LS, Glob and Grep tools, a shell reader's arguments, a redirection (`< file`), a wildcard
 //! or a search that reaches one, a link in the folder that points into one. Reads in the run's folder stay free, files
-//! named like secrets included; so do reads of other folders that name no secret. Skip is unchanged (owner decision), and
+//! named like secrets included; so do reads of other folders that name no secret. Skip is unchanged, and
 //! no "Always allow" rule answers such a read.
 use sequence_core::approval::{ApprovalHub, ApprovalRequest, Decision, Mode};
 use serde_json::{json, Value};
@@ -304,7 +304,7 @@ async fn ask_mode_asks_for_a_credential_read_and_still_reads_the_project_freely(
     let _ = std::fs::remove_dir_all(&t.base);
 }
 
-/// Owner decision: Skip asks only for its floor (deletes, push and send, computer use, a connector's first call). A
+/// Skip asks only for its floor (deletes, push and send, computer use, a connector's first call). A
 /// credential read is not in it.
 #[tokio::test]
 async fn skip_still_reads_credential_locations_without_a_question() {

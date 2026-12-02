@@ -1,4 +1,4 @@
-//! The board's prompt box answers questions about the board (owner, Nov 6): a question goes with a compact snapshot of
+//! The board's prompt box answers questions about the board: a question goes with a compact snapshot of
 //! the tickets to the workspace's default Pilot as a one-shot ask, and the answer shows in a card above the box.
 
 use std::future::Future;

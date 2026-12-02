@@ -14,7 +14,7 @@ use gpui::{
 
 use crate::units::u;
 
-/// Inter, not Inter Tight (owner, Nov 23 2026: Inter Tight read narrow and vertical; Inter is the wider, cleaner cut).
+/// Inter, not Inter Tight (Inter Tight read narrow and vertical; Inter is the wider, cleaner cut).
 pub const UI: &str = "Inter";
 pub const DISPLAY: &str = "Funnel Display";
 pub const MONO: &str = "Geist Mono";
@@ -325,7 +325,7 @@ pub const HEAD_INK: f32 = 0.40;
 pub const HEAD_INK_DARK: f32 = 0.42;
 
 /// A section head's ink ([`Role::HEAD`], [`Role::PANEL_HEAD`]): the full ink at [`HEAD_INK`], [`HEAD_INK_DARK`] in dark.
-/// Under AA by the owner's call (BRAND 15).
+/// Under AA on purpose (BRAND 15).
 pub fn head_ink(t: &crate::Theme) -> Hsla {
     let k = if t.mode == crate::Mode::Dark { HEAD_INK_DARK } else { HEAD_INK };
     Hsla { a: t.text1.a * k, ..t.text1 }
@@ -333,8 +333,8 @@ pub fn head_ink(t: &crate::Theme) -> Hsla {
 
 /// One line of text in `role` and `color`. The line box is the role's line from BRAND 5 ([`line_of`]: 14 on 18, 12 on
 /// 16, 15 on 24); GPUI centres the ascent-to-descent band in it, which keeps Inter's cap band on the box centre
-/// (see `center`). Until Nov 23 2026 the box was the font size, which packed stacked lines tight (owner: "line height
-/// always comfortable").
+/// (see `center`). Before, the box was the font size, which packed stacked lines tight; line height is always
+/// comfortable.
 pub fn label(s: impl Into<SharedString>, role: Role, color: Hsla) -> Div {
     styled(role, color).child(s.into())
 }
@@ -436,7 +436,7 @@ pub fn any(e: impl IntoElement) -> gpui::AnyElement {
 
 /// How far (CSS px) a one-line clip reaches above and below its line box. A [`label`]'s line box is the font size,
 /// but Inter's ascent-to-descent band is 1.21 em, so a clip at the line box cut the descenders of g, p, y and the
-/// bowls under them (owner, 401 "Review waiting on you"). Covers every role at the largest text size; locked below.
+/// bowls under them (401 "Review waiting on you"). Covers every role at the largest text size; locked below.
 pub const INK_OVERHANG: f32 = 6.0;
 
 /// `text` (a [`label`]) cut to one `width`-wide line that ends in an ellipsis. The clip is horizontal only in effect:
@@ -485,7 +485,7 @@ mod tests {
         assert!(none.is_empty(), "nothing built, nothing seen");
     }
 
-    /// Owner, Nov 28 22:23: "#name" with no space, the same when people type it.
+    /// "#name" with no space, the same when people type it.
     #[test]
     fn a_channel_reads_hash_against_its_name() {
         assert_eq!(super::channel_name("site-launch"), "#site-launch");
@@ -562,11 +562,11 @@ mod tests {
         // page title is Reason's Settings title, 17 / 420 on 24 (was 17 / 500 on 22); hierarchy by size, not weight.
         assert_eq!((pair(Role::PAGE_TITLE), line_of(Role::PAGE_TITLE)), ((REASON_PAGE_TITLE.0, UI_WEIGHT, false), REASON_PAGE_TITLE.1), "page title");
         assert_eq!(pair(Role::SECTION), (12.0, UI_WEIGHT, false), "section name 12/420");
-        // Owner, Nov 30 ("follow reason machines and go from there (i think sizing might also play factors here apart
-        // from just color)"): the heads are Reason's, its section name 13 / 420 and its Details head 14 / 420, on 18.
+        // The heads follow Reason's sizes as well as its colours: the heads are Reason's, its section name 13 / 420
+        // and its Details head 14 / 420, on 18.
         assert_eq!((pair(Role::HEAD), line_of(Role::HEAD)), ((13.0, UI_WEIGHT, false), 18.0), "section name 13/420 on 18");
         assert_eq!((pair(Role::PANEL_HEAD), line_of(Role::PANEL_HEAD)), ((14.0, UI_WEIGHT, false), 18.0), "pane head 14/420 on 18");
-        // Contract change (Nov 27 2026, owner: "take their pixel for pixel thread"): the message reads at Reason's chat
+        // Contract change (the thread matches Reason's pixel for pixel): the message reads at Reason's chat
         // body, measured on its live app (Inter 14px, line 20px, weight 400); it was 15/24.
         assert_eq!(pair(Role::MESSAGE), (REASON_BODY.0, FontWeight::NORMAL, false), "message at Reason's body size");
         assert_eq!((MESSAGE_LINE, line_of(Role::MESSAGE)), (REASON_BODY.1, REASON_BODY.1), "message line at Reason's");

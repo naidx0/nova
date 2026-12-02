@@ -1,4 +1,4 @@
-//! The product's name, in one place (owner, wave 5). The native app and the window titles read this constant;
+//! The product's name, in one place. The native app and the window titles read this constant;
 //! the test below checks every place that names the product still says it.
 
 /// What the person reads where the product names itself.

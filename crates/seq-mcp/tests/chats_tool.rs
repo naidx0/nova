@@ -1,4 +1,4 @@
-//! Ticket 80 (owner walkthrough, Oct 31 item 11): "can you see my chats in this app" was declined. The agent in the
+//! Ticket 80: a request to see the person's chats in this app was declined. The agent in the
 //! person's own chat lists, searches and reads the person's chats with one read-only harness tool, `chats`. It is listed
 //! only where the host says the run is one of the person's own (`Caps::chats`: a bot's chat or a brief too, never a peer's
 //! prompt) and only to the lead of that chat; anywhere else it is refused in code before the host, whatever was listed.

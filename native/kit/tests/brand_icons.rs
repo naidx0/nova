@@ -16,10 +16,10 @@ const GRID: [u32; 6] = [12, 14, 16, 18, 20, 24];
 /// Line icons with no Hugeicons equivalent yet: the list may only shrink.
 const OFF_FAMILY: [&str; 1] = ["mac-mini"];
 
-/// Files another lane owns (or the chat box, which changes only with the owner) that still draw icons off the grid,
+/// Files another lane owns (or the chat box, which changes only on purpose) that still draw icons off the grid,
 /// with how many: the count may only fall, and an entry goes when its file is clean.
 const OWED: [(&str, &str, usize); 2] = [
-    ("kit/src/controls/composer.rs", "the chat box (owner's call)", 4),
+    ("kit/src/controls/composer.rs", "the chat box", 4),
     ("scenes/src/chat/tray.rs", "chat lane", 3),
 ];
 

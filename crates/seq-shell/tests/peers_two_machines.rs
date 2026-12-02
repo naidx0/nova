@@ -494,7 +494,7 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
         .m()
         .invite_to_chat("c1", &kc.to_hex(), now)
         .is_err());
-    // Owner decision Oct 23 2026 (wave 18) changed where a peer prompt's mode comes from: the mode the chat owner gave that
+    // The wave 18 decision changed where a peer prompt's mode comes from: the mode the chat owner gave that
     // person when adding them (Ask when none), model and effort still the agent's. This step invited Bo with no mode and
     // expected the agent's Auto below; Alex now picks Auto for Bo in the add-person flow, so the run is the same.
     w.pcs[alex]

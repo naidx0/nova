@@ -996,8 +996,8 @@ pub fn refresh(cx: &mut App) {
     let (Some(api), Some(e)) = (nova_data::api(cx), cx.try_global::<Global_>().map(|g| g.0.clone())) else { return };
     forget_installers();
     if e.read(cx).checking {
-        // The check under way may have read the status before a sign-in ended: check again after it (owner 22:51Z:
-        // "Codex connect took tries").
+        // The check under way may have read the status before a sign-in ended: check again after it (connecting
+        // Codex took several tries).
         e.update(cx, |c, _| c.again = true);
         return;
     }

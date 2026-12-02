@@ -118,7 +118,7 @@ fn an_old_seed_keeps_its_colour_and_a_stored_colour_wins() {
         assert_eq!(stored_colour(seed, None), before, "seed {seed:#x}: the colour it had before");
         assert_eq!(stored_colour(seed, Some(14)), 14, "seed {seed:#x}: a stored colour wins");
     }
-    // Contract change (owner, Nov 29 2026 17:13: "If we have 12, it should be six and six"; was at least sixteen):
+    // Contract change (twelve colours split six and six; was at least sixteen):
     // twelve, see `the_offered_colours_are_twelve_distinct_hues_and_a_dropped_one_wears_its_nearest`.
     for c in super::bot_alloc::OFFERED_COLOURS {
         assert!(!matches!(super::palette::swatch(c).name, "blue" | "red"), "blue and red stay out (MARKS.md)");

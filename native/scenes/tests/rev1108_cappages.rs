@@ -84,8 +84,8 @@ fn the_pilot_page_removes_the_pilot_after_a_confirm(cx: &mut TestAppContext) {
     cx.update(|cx| cx.global_mut::<Ui>().reload());
     let before = count(&api);
     let page = format!("pilots/{}", mate.id);
-    // The Pilot page shows one part at a time (owner, Nov 19): Remove is under "Memory and tools". Contract change (Nov 25
-    // walk): the page opens on How it runs, so the part is picked after arriving, as a person picks it.
+    // The Pilot page shows one part at a time: Remove is under "Memory and tools". Contract change: the page opens
+    // on How it runs, so the part is picked after arriving, as a person picks it.
     let (nova, cx) = cx.add_window_view(move |_, _| Nova::new(Route::SettingsPage(page.into()), Chrome::Mac));
     cx.run_until_parked();
     cx.update(|w, cx| {

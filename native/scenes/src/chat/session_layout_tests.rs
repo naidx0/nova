@@ -52,8 +52,8 @@ fn l1_a_working_session_has_no_status_line(cx: &mut TestAppContext) {
 }
 
 /// L2 (Reason 01): New is Reason's small box, START_W wide and two rows tall while empty, under a hero row (who answers,
-/// then what starts); no Funnel headline over it. Contract change (owner's third walk, Nov 28): the place picks moved
-/// under the box ("should be sitting under the chat box for sure"; were on the hero row).
+/// then what starts); no Funnel headline over it. Contract change: the place picks moved
+/// under the chat box (were on the hero row).
 #[gpui::test]
 fn l2_new_is_reasons_small_box_under_a_hero_row(cx: &mut TestAppContext) {
     let vcx = scene("101", cx);
@@ -69,9 +69,9 @@ fn l2_new_is_reasons_small_box_under_a_hero_row(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("strip-folder-word").is_some_and(|f| line.contains(&f.center())), "the folder pick is on it, in words");
 }
 
-/// L2, owner Nov 28 ("our threads ... are just code ... our chat is just a channel"; "we don't say Claude Code"): no
+/// L2 (a thread is just code, a chat is just a channel, and the app never says Claude Code): no
 /// runner or provider names the screen. With no Pilot picked the hero is empty; a Pilot picked is named by its own mark
-/// and name. Contract change (owner's third walk, Nov 28): the hero's right is Reason's two-way selector in our words,
+/// and name. Contract change: the hero's right is Reason's two-way selector in our words,
 /// Coding thread or Chat channel, each with its kind's icon (was no switch at all; still not the old Chat | Code mode).
 #[gpui::test]
 fn l2_new_names_the_pilot_and_picks_a_coding_thread_or_a_channel(cx: &mut TestAppContext) {
@@ -175,7 +175,7 @@ fn l4_the_model_chooser_is_reasons_narrow_menu_and_the_box_types_after(cx: &mut 
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let menu = at(vcx, "model-menu".into()).expect("the chooser");
-    // Contract change (owner, Nov 28 23:21, the picker redo): one menu; nothing stands beside it.
+    // Contract change (the picker redo): one menu; nothing stands beside it.
     for s in ["model-menu-rail", "model-menu-group-Claude Code", "model-menu-manage", "model-menu-list", "model-menu-reasoning", "model-menu-bar"] {
         let b = at(vcx, s.into()).unwrap_or_else(|| panic!("{s}"));
         assert!(menu.contains(&b.center()), "{s} is in the menu");
@@ -286,8 +286,7 @@ fn covered_new(cx: &mut TestAppContext) -> &mut VisualTestContext {
     vcx
 }
 
-/// Contract change. Owner ("I never said yes to this kind of create channel... if you want to do a new
-/// channel like that, maybe a pop-up will be cleaner, but don't like what I did there at all"): Chat channel no
+/// Contract change (a new channel is cleaner as a pop-up than as an inline create form): Chat channel no
 /// longer turns New into a channel with a name row where the box stood. It asks the channel's name in a small dialog
 /// centred over New, which stays as it was under it (its pill on Coding thread); Esc closes it with nothing made.
 #[gpui::test]

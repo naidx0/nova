@@ -1,6 +1,6 @@
-//! Plan section 13, M3 (owner, Nov 20 2026: "everything in general should also be draggable, moveable ... make sure we
-//! can communicate that clearly"): every list that reorders shows the kit's grip on the row under the pointer and none
-//! at rest. One case per list, through the real root view; each list's own tests keep proving its drag moves the row.
+//! Plan section 13, M3 (everything that can move is draggable, and says so clearly): every list that reorders shows
+//! the kit's grip on the row under the pointer and none at rest. One case per list, through the real root view; each
+//! list's own tests keep proving its drag moves the row.
 
 use gpui::{point, px, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use nova_shell::{Chrome, Route};

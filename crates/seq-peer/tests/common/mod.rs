@@ -86,7 +86,7 @@ impl World {
                 MemberOp::Invite {
                     code_hash: invite_hash(code),
                     expires_at: self.now + 3_600_000,
-                    // An invite waits for a yes unless it is auto-accept (owner decision Oct 23 2026); the tests using
+                    // An invite waits for a yes unless it is auto-accept; the tests using
                     // this helper are about what happens after the join, so its invites are auto-accept.
                     auto_accept: true,
                 },

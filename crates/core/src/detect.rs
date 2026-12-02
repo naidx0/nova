@@ -226,7 +226,7 @@ pub fn path_with_user_dirs(path_var: &str) -> String {
     with_extra_dirs(path_var, &extra)
 }
 
-/// The launchable extensions of a `PATHEXT` value, in its order, lower case and without the dot (owner decision D3:
+/// The launchable extensions of a `PATHEXT` value, in its order, lower case and without the dot (so
 /// `.cmd` / `.bat` shims resolve through PATHEXT). Only what CreateProcess can start is kept (`exe`, `com`, `cmd`,
 /// `bat`); `.ps1`, `.js` and the other script hosts a person may have added are not programs. Unset or empty: the
 /// Windows default `.COM;.EXE;.BAT;.CMD`.

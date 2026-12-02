@@ -1,4 +1,4 @@
-//! Turn into tickets (owner, Nov 5: Factory breaks a channel's conversations down into tickets people go build with). The
+//! Turn into tickets (Factory breaks a channel's conversations down into tickets people go build with). The
 //! channel's more menu or /tickets asks the Pilot the channel addresses, else the default planning model, to split the
 //! conversation into tickets with one worker each (`Api::tickets_propose`); the proposal shows as a card in the channel,
 //! over its composer, where titles are edited and rows removed; Create files them (`Api::tickets_file`, which posts one
@@ -225,7 +225,7 @@ pub fn around(view: &Entity<ThreadView>, body: AnyElement, window: &mut Window, 
         .into_any_element()
 }
 
-/// The card's shape is the kit's card language (`controls::card`, owner 02:03Z): its corners on a hairline, on the
+/// The card's shape is the kit's card language (`controls::card`): its corners on a hairline, on the
 /// page's fill with no shadow (it takes its own space over the chat box, it does not float), the title after its glyph, rows 36 tall with a numbered badge,
 /// then the primary pill and the quiet Cancel.
 const PAD: f32 = kcard::PAD;
@@ -314,7 +314,7 @@ fn card_for(view: &Entity<ThreadView>, s: State, window: &mut Window, cx: &mut A
                     }
                 });
                 let (row, hs) = card_row(format!("split-row-{i}"), window, cx);
-                // The row's X slots out beside it on hover, never shown at rest (owner, 19:57Z).
+                // The row's X slots out beside it on hover, never shown at rest.
                 let x = div().debug_selector(move || format!("split-remove-{i}")).child(remove);
                 rows = rows.child(
                     row.debug_selector(move || format!("split-row-{i}"))
@@ -442,7 +442,7 @@ mod tests {
         for sel in ["split-row-0", "split-row-1", "split-row-2"] {
             assert!(cx.debug_bounds(sel).is_some(), "{sel}");
         }
-        // The kit card's footer (owner 02:03Z, the reference question card): the primary pill first at the card's inset,
+        // The kit card's footer (the reference question card): the primary pill first at the card's inset,
         // the quiet Cancel after it, one height.
         let (card, cancel, go) = (cx.debug_bounds("split-card").unwrap(), cx.debug_bounds("split-cancel").unwrap(), cx.debug_bounds("split-create").unwrap());
         assert!(go.right() <= cancel.left() && go.left() - card.left() <= gpui::px(nova_kit::controls::card::PAD + 1.), "Create, then Cancel, at the left: {cancel:?} {go:?} {card:?}");
@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(go.size.height, gpui::px(nova_kit::controls::card::PILL_H), "the card's pill");
         assert!(cx.debug_bounds("split-close").is_none(), "no x in the header either");
         let before = cx.update(|_, cx| factory::state(cx).tickets.len());
-        // The rows' X shows only on hover, beside the row (owner, 19:57Z).
+        // The rows' X shows only on hover, beside the row.
         assert!(cx.debug_bounds("split-remove-2").is_none(), "no x at rest");
         let row = cx.debug_bounds("split-row-2").unwrap();
         cx.simulate_mouse_move(row.center(), None, Modifiers::none());
@@ -495,7 +495,7 @@ mod tests {
             errored |= cx.debug_bounds(s).is_some();
         }
         assert!(errored, "the Request timed out group is drawn");
-        // Contract change (T58, owner Nov 6 image-11: "the spacing"): message groups sit 16 apart, not 24.
+        // Contract change (T58, the spacing): message groups sit 16 apart, not 24.
         for (ix, g) in &gaps {
             assert!((g - crate::chat::items::MESSAGE_GAP).abs() < 0.01, "row {ix} to the next author row is 16, not {g}: {gaps:?}");
         }

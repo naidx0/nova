@@ -250,7 +250,7 @@ pub struct Ticket {
     pub since: Option<i64>,
 }
 
-/// Who works a ticket (owner, Nov 5): "Pilot X" or "Model Y", never both. Both are a provider with a model behind
+/// Who works a ticket: "Pilot X" or "Model Y", never both. Both are a provider with a model behind
 /// them; a Pilot's model lives in its profile.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Worker {
@@ -374,7 +374,7 @@ pub fn columns(tickets: &[Ticket]) -> Vec<(Column, Vec<&Ticket>)> {
     Column::ALL.iter().map(|c| (*c, tickets.iter().filter(|t| t.column() == Some(*c)).collect())).collect()
 }
 
-/// The team at a glance (owner, Nov 5: the Factory is a team orchestrating a big build, seen as an overview): every
+/// The team at a glance (the Factory is a team orchestrating a big build, seen as an overview): every
 /// Pilot, busy when it works or has a ticket on the line, then each plain model working a ticket on the line.
 pub fn crew(tickets: &[Ticket], pilots: &[(Who, bool)]) -> Vec<(Worker, bool)> {
     let on_line = |w: &Worker| tickets.iter().any(|t| matches!(t.column(), Some(Column::Running | Column::Checking)) && t.worker.words() == w.words());

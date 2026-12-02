@@ -111,7 +111,7 @@ fn the_history_is_capped(cx: &mut TestAppContext) {
 }
 
 /// The head's chevrons go back and forward, sit right of the sidebar button on its row, and the Windows switcher ends
-/// before them. Contract change (owner, Nov 27: Search is a nav row under New): the button, not search, is their neighbour.
+/// before them. Contract change (Search is a nav row under New): the button, not search, is their neighbour.
 #[gpui::test]
 fn the_sidebar_chevrons_step_and_fit_the_head(cx: &mut TestAppContext) {
     cx.update(|cx| {

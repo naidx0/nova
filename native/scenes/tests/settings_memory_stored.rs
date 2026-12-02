@@ -53,7 +53,7 @@ fn the_explainer_lists_every_store_path_and_one_row_per_pilot(cx: &mut TestAppCo
     let names: Vec<String> = told.pilots.iter().map(|(n, _)| n.to_string()).collect();
     assert_eq!(names, pilots.iter().map(|c| c.name.to_string()).collect::<Vec<_>>(), "one row per pilot, in order");
     assert_eq!(told.pilots[0].1, "1 note");
-    // Contract change (owner: "People aren't stupid"): a Pilot with none says "No notes", with no filler "yet".
+    // Contract change (no filler words): a Pilot with none says "No notes", with no filler "yet".
     assert!(told.pilots[1..].iter().all(|(_, c)| c == "No notes"), "{:?}", told.pilots);
     assert_eq!(told.folder.as_deref(), api.store.lock().unwrap().db_path().as_deref().map(Path::new).and_then(Path::parent));
 
@@ -311,9 +311,8 @@ fn go(nova: &gpui::Entity<Nova>, vcx: &mut VisualTestContext, slug: &str) {
     draw(vcx);
 }
 
-/// The dream on the real back end, end to end (owner, Nov 29: "I remember bringing memory at some point where we had
-/// like a dreaming thing built out... I didn't really see it in play anywhere"). A throwaway store with copies and two
-/// notes about finished work, and the fake Claude as the cheap model: the schedule's own check dreams; the Routines row
+/// The dream on the real back end, end to end (memory's dreaming was built but never seen at work). A throwaway
+/// store with copies and two notes about finished work, and the fake Claude as the cheap model: the schedule's own check dreams; the Routines row
 /// says what it did, when and on which model; Memory's one line opens the notes it merged or removed, and Undo brings
 /// them back; the row's switch stops the next dream, however long it has been, until it is on again.
 #[gpui::test]

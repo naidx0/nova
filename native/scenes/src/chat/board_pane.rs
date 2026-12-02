@@ -1,5 +1,5 @@
-//! The ticket board beside a chat (docs/sidebar-clean-plan.md slice 2; owner, Nov 20 2026: "mission control with like
-//! the view board is something you can load in a channel ... or pull in a pilot system"). Board in a channel's or a
+//! The ticket board beside a chat (docs/sidebar-clean-plan.md slice 2; a mission control: the board view can be loaded
+//! in a channel or pulled into a Pilot). Board in a channel's or a
 //! Pilot's Details opens it as a pane: the board's five stations as groups, a ticket a row. Beside a Pilot's DM it
 //! lists that Pilot's tickets; beside a channel whose project has a board, that board; beside any other chat, every
 //! ticket. It reads its rows again whenever the board is read again. A row opens its ticket.

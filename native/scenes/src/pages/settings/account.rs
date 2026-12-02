@@ -76,7 +76,7 @@ pub fn history_card(cx: &mut App) -> Option<Div> {
     Some(card)
 }
 
-/// 602 Profile (#772, 1037; owner: "since we're not really logging into things, it should be more of a profile"): the
+/// 602 Profile (#772, 1037; nobody logs in to anything here, so it is a profile, not an account): the
 /// person's name and picture, nothing else. Providers and keys live on Providers, Export on Privacy, the data folder on
 /// Advanced, Start at login and the default sandbox on General.
 pub fn account(arg: &str, window: &mut Window, cx: &mut App) -> Div {
@@ -694,7 +694,7 @@ fn sequence_card(cx: &mut App) -> Div {
                 });
                 let cancel = div().debug_selector(|| "acct-cancel".into()).flex_none().child(cancel);
                 if server_open {
-                    // Owner, shot 16 ("I don't know what I'm signing into here"): the step says what the server is and
+                    // So the person knows what they sign in to, the step says what the server is and
                     // what signing in does, then the address gets the row's width with Continue and Cancel beside it.
                     let f = acct_field(0, "https://id.example.com", (!url.is_empty()).then_some(url.as_str()), cx);
                     let set = Button::setting("acct-server-set", "Continue", nova_kit::controls::ButtonKind::Secondary).on_click({
@@ -810,7 +810,7 @@ pub fn import_words(tools: usize, skills: usize) -> String {
     }
 }
 
-/// Import everything (owner 22:51Z: "Import one click"): on the person's data the tools found in Claude Code's, Codex's
+/// Import everything in one click: on the person's data the tools found in Claude Code's, Codex's
 /// and Cursor's own config files and the skills other agents keep in the home folder, through the core's import; in
 /// the sample every history not imported yet. One line says what came in.
 pub fn import_all(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
@@ -838,7 +838,7 @@ pub fn import_all(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
             Ok(setup) => super::real::import_sessions(api.clone(), home.clone(), say.clone()).await.map(|s| (setup, s)),
             Err(e) => Err(e),
         };
-        // Owner, shot 28 ("Where is memory?"): then each agent's memory notes and rules, into Memory.
+        // Memory comes in too: then each agent's memory notes and rules, into Memory.
         let mut memory = 0;
         if found.is_ok() {
             for name in ["Claude Code", "Codex"].into_iter().filter(|n| super::setup::has_memory(&home, n)) {
@@ -1079,7 +1079,7 @@ fn import_cards_in(arg: &str, more: Option<AnyElement>, headed: bool, window: &m
         let said = if ui(cx).import_run == super::state::ImportRun::Running { super::ui::busy("import-line", l, window, cx) } else { meta(l, cx) };
         one = one.child(div().debug_selector(|| "import-line".into()).h(u(IMPORT_LINE_H)).px(u(super::ui::ROW_PAD)).flex().items_center().child(said));
     }
-    // Owner, shot 28 ("Where are those sections? Where is memory?"): each kind that came in, and where it lives.
+    // Where each section and the memory went: each kind that came in, and where it lives.
     for (what, n, slug) in ui(cx).import_came.clone() {
         let key = what.to_ascii_lowercase();
         let (sel, osel) = (format!("import-came-{key}"), format!("import-came-{key}-open"));
@@ -1194,7 +1194,7 @@ fn copy(text: &str, done: &str, cx: &mut App) {
     nova_kit::overlays::toast(nova_kit::overlays::Toast::done(done.to_string()), cx);
 }
 
-/// T43 (owner: "Invite doesn't work at all"): Invite makes a one-person join link through the core
+/// T43 (Invite did nothing): Invite makes a one-person join link through the core
 /// (`workspace_link_create`), copies it, and the link waits in Members as Invited until someone joins with it.
 fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
     let Some(r) = ui(cx).real.as_ref() else {
@@ -1230,7 +1230,7 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
     let count = all.len();
     let filters = Segmented::filter("members-filter", ["All", "Admins", "Invited"], filter)
         .on_change(|i, w, cx| update(w, cx, |s| s.members = i));
-    // The page's title says Members and carries Invite (603). Owner, shot 31 ("a little bit iffy"): the people are the
+    // The page's title says Members and carries Invite (603). The people are the
     // same group card as Devices under it, and its first line says the count once, where the faces start.
     let mut members = open_section("People", None, cx)
         .child(
@@ -1303,8 +1303,8 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
 
 /// The signed-out row's second line: what signing in adds, with no hedge in front (orchestrator, Nov 23: cut "Optional.").
 pub const SIGN_IN_NOTE: &str = "Sign in to add your other computers without pairing codes";
-/// The server step's line: what the server is and what signing in to it does (owner, shot 16: "I don't know what I'm
-/// signing into here").
+/// The server step's line: what the server is and what signing in to it does, so the person
+/// knows what they sign in to.
 pub const SERVER_NOTE: &str = "The address your team's admin gave you. Signing in there links your computers by email, with no pairing codes.";
 
 #[cfg(test)]
@@ -1426,9 +1426,8 @@ mod tests {
         assert!(f32::from(open.bottom()) <= 1400., "the link is on screen: {open:?}");
         cx.simulate_click(open.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        // Contract change (owner: "I want people to manage it I think for home, you know we have Home docs usage one of
-        // those should be memory"): Memory is a view of Home's switch, so the link opens it there (it was a Settings
-        // page beside Pilots).
+        // Contract change (people manage memory from Home, beside Docs and Usage): Memory is a view of Home's switch,
+        // so the link opens it there (it was a Settings page beside Pilots).
         assert!(cx.debug_bounds("customize-sheet").is_none(), "not the Customize sheet");
         assert!(cx.debug_bounds("memory-part").is_some(), "it opens Memory: {open:?}");
         assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), nova_shell::sidebar::memory(), "Memory");
@@ -1490,7 +1489,7 @@ mod tests {
         assert_eq!(came_said("Threads", 214), "214 sessions in Threads");
         // Each kind says where it lives. Contract change: Memory left the
         // Customise sheet (its Open link lands on Memory, see the test above), so the row no longer sends the person to
-        // the sheet for it; and the sheet is spelt the British way, as the owner writes.
+        // the sheet for it; and the sheet is spelt the British way, as the app's copy is.
         assert_eq!(came_said("Memory", 12), "12 memory notes in Memory");
         assert_eq!(came_said("Memory", 1), "1 memory note in Memory");
         assert_eq!(came_said("Skills", 3), "3 skills in Customise > Skills");

@@ -22,8 +22,8 @@ use super::ui::{column, glyph, meta, tile};
 const CARD_W: f32 = 248.0;
 const CARD_H: f32 = 114.0;
 const PANEL_W: f32 = 240.0;
-/// The person's skills: one row each in a list that scrolls by itself. Owner (Nov 5, image-4: "skills need more
-/// spacing"): a 44 row with the name and its one-line description 12 apart, rows 8 apart.
+/// The person's skills: one row each in a list that scrolls by itself. Skills need more
+/// spacing: a 44 row with the name and its one-line description 12 apart, rows 8 apart.
 pub const SKILL_ROW: f32 = 44.0;
 pub const SKILL_NAME_GAP: f32 = 12.0;
 pub const SKILL_ROW_GAP: f32 = 8.0;
@@ -92,8 +92,8 @@ fn real_page(all: Vec<SkillRow>, window: &mut Window, cx: &mut App) -> Div {
     let q = search_query(SEARCH, cx);
     let shown: Vec<usize> = real_shown(&all, filter).into_iter().filter(|&i| search_matches(&q, &[all[i].name.as_ref(), all[i].line.as_ref()])).collect();
     let chosen = if shown.contains(&chosen) { chosen } else { shown.first().copied().unwrap_or(0) };
-    // A list that scrolls on its own beside the panel, not a wall of cards (owner, Nov 5: "skills are very hard to
-    // scroll").
+    // A list that scrolls on its own beside the panel, not a wall of cards (a wall of skills was very hard to
+    // scroll).
     let mut list = div().flex().flex_col().gap(u(SKILL_ROW_GAP));
     for i in shown.iter().copied() {
         let s = &all[i];
@@ -389,7 +389,7 @@ mod tests {
         assert!(clip.size.height >= gpui::px(nova_kit::typeface::scaled(13.).ceil() + 2. * nova_kit::typeface::INK_OVERHANG));
     }
 
-    /// T45 (owner, image-4: "skills need more spacing"): 44 rows, 8 between rows, the description 12 after the name.
+    /// T45 (skills need more spacing): 44 rows, 8 between rows, the description 12 after the name.
     #[gpui::test]
     fn skill_rows_are_44_tall_8_apart_with_the_line_12_after_the_name(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);

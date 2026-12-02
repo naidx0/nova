@@ -247,7 +247,7 @@ const HOP_S: f64 = 0.92;
 pub const HAPPY_MS: f64 = HOP_S * 2.0 * 1000.0;
 
 /// The pose the app draws for a mood: [`bot_pose`] (the reference port, pinned to the JS) with
-/// the eyes cleaned up (owner, Nov 13). Thinking narrows one eye clearly: the reference's 0.22 /
+/// the eyes cleaned up. Thinking narrows one eye clearly: the reference's 0.22 /
 /// 0.32 squints read as idle. Working is focused, not half shut: its 0.5 lid drew the pills as
 /// dots, which is waiting's eye.
 pub fn mood_pose(seed: u32, t_ms: f64, state: BotState) -> BotPose {
@@ -266,7 +266,7 @@ pub fn mood_pose(seed: u32, t_ms: f64, state: BotState) -> BotPose {
     p
 }
 
-/// The idle look-around (A2, owner Nov 16): eight looks round and round — mostly a side glance, now
+/// The idle look-around (A2): eight looks round and round — mostly a side glance, now
 /// and then the centre (looking at you), never twice running. Each holds 1.4 to 2.8 s on its own
 /// draw, then eases to the next over [`GLANCE_EASE`]; a live mark asks for frames only while it eases.
 const GLANCE_EASE: f64 = 0.32;
@@ -324,7 +324,7 @@ fn glance_plan(seed: u32, t_ms: f64) -> ((f64, f64), bool, f64) {
     (glance_target(seed, 0), false, 0.0)
 }
 
-/// Owner, Nov 16: an idle mark is not only looking at you; in about one 6.3 s slot in two that has
+/// An idle mark is not only looking at you; in about one 6.3 s slot in two that has
 /// no hop, it looks up at the sky, head tipped to one side, and comes back. Returns whether the
 /// look is easing (moving) and, while it holds or none runs, the ms to the next change.
 fn sky_look(seed: u32, t_ms: f64, p: &mut BotPose) -> (bool, f64) {

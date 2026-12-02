@@ -1,4 +1,4 @@
-//! Teammate routines while the app is open (owner, Oct 24: no OS scheduler task; the app stays open on an always-on computer).
+//! Teammate routines while the app is open (no OS scheduler task; the app stays open on an always-on computer).
 //! Every minute each enabled interval routine that is due runs; "app_start" fires once at start, "thread_done" when a side
 //! thread that is not a routine's own finishes. A run is a side thread of the teammate's own chat, judged unattended (an ask
 //! is declined: nobody is there), with a run record. The inactivity brake pauses them all once nobody has looked at the app

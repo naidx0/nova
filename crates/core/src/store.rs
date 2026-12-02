@@ -378,7 +378,7 @@ pub struct NewNote<'a> {
     pub kind: Option<NoteKind>,
     pub tags: MemoryTags,
 }
-/// Where a memory note belongs (owner decision D4): a project folder, a chat, a thread. Every part is optional; an
+/// Where a memory note belongs: a project folder, a chat, a thread. Every part is optional; an
 /// empty project is no project. As a reader ([`Store::recall_for_reader`]) it is the project folder a turn works in and
 /// its chat; the thread is not used. Chat and thread are also tags a person or an agent can filter recall by
 /// ([`Store::recall_filtered`]).
@@ -404,7 +404,7 @@ pub struct Recalled {
     pub packed: bool,
 }
 impl Recalled {
-    /// Whether the turn read it from memory, which is what a "From your brain" card shows (T51, owner Nov 6: the card
+    /// Whether the turn read it from memory, which is what a "From your brain" card shows (T51: the card
     /// was on every reply): a note sent because the request's words matched it. A pinned or merely recent note rides
     /// along on every turn, and a line said in this chat (`said/<message id>`) is the transcript, not memory.
     pub fn read_from_memory(&self) -> bool {
@@ -5469,7 +5469,7 @@ mod tests {
         w.execute_batch("ROLLBACK").unwrap();
     }
 
-    /// T51 (owner, Nov 6: "from your brain card every single time"): only a note the request's words matched counts as
+    /// T51 (the brain card showed on every turn): only a note the request's words matched counts as
     /// read from memory; the chat's own lines and the notes that ride along are not, and a turn given no notes reads
     /// as none instead of the turn before it.
     #[test]

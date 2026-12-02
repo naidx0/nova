@@ -1,4 +1,4 @@
-//! The risk notice (owner decision, Oct 22 2026). Members invited into a chat may prompt the agents that run on the
+//! The risk notice. Members invited into a chat may prompt the agents that run on the
 //! host's machine, on the host's plan, without the host starting each run. In exchange, before a machine hosts a chat,
 //! connects one of its agents to a chat, or joins a team workspace, its person acknowledges in plain words that what
 //! happens there runs on their own plan and is their responsibility.

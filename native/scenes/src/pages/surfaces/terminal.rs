@@ -115,7 +115,7 @@ pub fn view(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) -> AnyEle
             );
         for (ok, line) in &b.output {
             let mark: AnyElement = match ok {
-                // Quiet marks (owner, Nov 5): the thin 12 px check and cross, muted, not text glyphs.
+                // Quiet marks: the thin 12 px check and cross, muted, not text glyphs.
                 Some(true) => nova_kit::icons::icon("check", 12., s.term_dim).into_any_element(),
                 Some(false) => nova_kit::icons::icon("x", 12., t.bad_text).into_any_element(),
                 None => div().into_any_element(),

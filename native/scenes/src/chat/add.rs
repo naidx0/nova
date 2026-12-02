@@ -1,5 +1,5 @@
 //! Adding to a thread: one menu of who can join it (its Pilots and the agents on this computer; people come in through
-//! the workspace's roles, owner Nov 5 2026), the same for a new thread's first members and the "+" in a thread's header. An agent added to a stored thread posts one
+//! the workspace's roles), the same for a new thread's first members and the "+" in a thread's header. An agent added to a stored thread posts one
 //! quiet joined line and reads the conversation when it is first called on (`turn.rs`).
 
 use std::rc::Rc;
@@ -74,8 +74,8 @@ impl NewKind {
 /// The two kinds a start page offers: a new thread or a new channel, and the person chooses one.
 /// A thread is a chat until it has a folder, and a coding thread once it has one.
 pub const START_KINDS: [&str; 2] = ["Thread", "Channel"];
-/// What a new thread's folder line says while it has none: the project it works on (owner, Nov 28: "the person just
-/// picks what they are working on"; was "Work in a folder"). Its menu lists the workspace's projects first.
+/// What a new thread's folder line says while it has none: the project it works on (the person just
+/// picks what they are working on; was "Work in a folder"). Its menu lists the workspace's projects first.
 pub const NO_FOLDER: &str = "Choose a project";
 /// Where a coding thread in a git repository writes: the folder itself, or a fresh worktree on its own `seq/<id>`
 /// branch (the T3 Code thread-start choice).
@@ -292,7 +292,7 @@ pub fn agent_lead(agent: &str, cx: &App) -> Lead {
 pub const ON_THIS_COMPUTER: &str = "On this computer";
 
 /// Everyone who can join, grouped (Pilots, the agents on this computer), less the members already in (`have`, member ids). People are not
-/// added here: they come in through the workspace's roles (owner, Nov 5 2026).
+/// added here: they come in through the workspace's roles.
 pub fn candidates(have: &[String], cx: &App) -> Vec<(&'static str, Vec<Candidate>)> {
     let fresh = |c: &Candidate| !have.contains(&c.member.id);
     let (pilots, agents): (Vec<Candidate>, Vec<Candidate>) = match nova_data::api(cx) {
@@ -499,7 +499,7 @@ impl ThreadView {
         } else if let Some(m) = self.model.members.as_mut() {
             add_sample(m, &c);
         }
-        // No joined row (owner, Nov 5 2026): the header's member cluster shows who is in, and the agent's first post
+        // No joined row: the header's member cluster shows who is in, and the agent's first post
         // says it joined.
         cx.notify();
     }
@@ -528,9 +528,9 @@ impl ThreadView {
         cx.refresh_windows();
     }
 
-    /// Owner ("I never said yes to this kind of create channel... if you want to do a new channel
-    /// like that, maybe a pop-up will be cleaner"): Chat channel asks the channel's name in the kit's small name dialog,
-    /// centred over New, which stays as it was under it. Enter or Create makes the channel and opens it; Esc closes it.
+    /// A new channel is made in a pop-up, the cleaner way, not a create-channel page: Chat channel asks the channel's
+    /// name in the kit's small name dialog, centred over New, which stays as it was under it. Enter or Create makes the
+    /// channel and opens it; Esc closes it.
     pub fn ask_channel_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
         let field = nova_kit::overlays::context::prompt(
@@ -766,7 +766,7 @@ mod tests {
         Candidate { member: ChatMember::agent(id, name, id, by_me()), lead: Lead::Icon("agent") }
     }
 
-    /// The Add menu offers Pilots and agents only (owner, Nov 5 2026: people come in through the workspace's roles),
+    /// The Add menu offers Pilots and agents only (people come in through the workspace's roles),
     /// on the person's data and in samples alike.
     #[gpui::test]
     fn the_add_menu_offers_pilots_and_agents_never_people(cx: &mut TestAppContext) {
@@ -961,7 +961,7 @@ mod tests {
         assert_eq!((t.kind.as_str(), t.topic.as_str(), t.project.as_deref()), ("chat", "code", Some("/x/site")));
     }
 
-    /// Plan section 14, P4 (owner, Nov 20 2026: "relate the icon ... with a color as well like T3 Code does"): on the
+    /// Plan section 14, P4 (the icon comes with a colour as well, as T3 Code does): on the
     /// New page the folder menu lists each project with its tile (a picked look as picked), and the chosen folder's
     /// line wears that tile where the folder glyph stood; with no folder, the glyph.
     #[gpui::test]
@@ -1413,7 +1413,7 @@ mod tests {
     }
 
     /// The "+" on a thread from before chats: the thread becomes a chat of the person and the agent it ran on. The added
-    /// agent shows in the header, its join is stored once, and no joined row lands between posts (owner, Nov 5 2026).
+    /// agent shows in the header, its join is stored once, and no joined row lands between posts.
     /// Nothing runs, and the composer loses its model chip.
     #[gpui::test]
     fn adding_an_agent_to_a_thread_shows_it_in_the_header_not_as_a_row(cx: &mut TestAppContext) {

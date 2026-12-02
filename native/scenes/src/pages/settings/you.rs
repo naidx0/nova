@@ -16,10 +16,10 @@ use super::state::{persist, stored, ui, update, Ui};
 use super::ui::{app_setting, app_switch, column, gap, glyph, keys, line, meta, open_section, tile};
 use crate::pages::home::platform::{caps, this_device_lower};
 
-/// The Replies card's icon: the kit's reply glyph (corner-up-left), not the chat bubble (T17, owner walkthrough Nov 6).
+/// The Replies card's icon: the kit's reply glyph (corner-up-left), not the chat bubble (T17).
 pub const REPLIES_ICON: &str = "reply";
 
-/// 1037 (owner: "just have like a link to Pointcast and the way you set up your microphone"): the Voice row's second
+/// 1037 (a link to Pointcast and how the microphone is set up, nothing more): the Voice row's second
 /// line, drawn as text, no hover. Agents do not talk back yet, so voice input lives in Pointcast.
 pub const POINTCAST_NOTE: &str = "Talk and mark up your screen to write a prompt";
 /// Pointcast has no URL scheme: a file URL to the app opens it (nothing happens when it is not installed).
@@ -44,7 +44,7 @@ fn pointcast_row() -> super::ui::Row {
 }
 
 pub fn notifications(_window: &mut Window, cx: &mut App) -> Div {
-    // Owner, Nov 19/20: a grey second line only where it says what the title cannot.
+    // A grey second line only where it says what the title cannot.
     let notify = open_section("Notify me about", None, cx)
         .child(line("n-waiting", "Needs you", app_setting("notify_waiting", cx), false).flush().sub("A Pilot needs your answer or approval"))
         .child(line("n-mentions", "Mentions", app_setting("notify_mentions", cx), false).flush())
@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(s.speed.to_bits(), f.speed.to_bits());
     }
 
-    /// T17 (owner walkthrough, Nov 6: "replies: I don't like the chat bubble icon"): Settings > Replies draws the kit's reply
+    /// T17 (Replies wore a chat bubble icon): Settings > Replies draws the kit's reply
     /// glyph (corner-up-left), a file that exists, and not the bubble.
     #[test]
     fn replies_uses_the_reply_icon_not_the_chat_bubble() {

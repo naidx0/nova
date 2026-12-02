@@ -35,7 +35,7 @@ pub const PROJECT_TAG_W: f32 = 84.0;
 /// Where a section title (Pilots, Channels, Pinned ...) starts inside its header row: on the 4 px grid (11 until
 /// Nov 23 2026, BRAND 6).
 pub const SECTION_TITLE_X: f32 = LEAD_X;
-/// The sidebar's lead edge inside a row (owner, Nov 27 23:32, after Reason's: "pinned left ... really clean"): where a
+/// The sidebar's lead edge inside a row (after Reason's: pinned left, which reads clean): where a
 /// nav glyph's box starts, and where a section's name, a thread's title and its meta line start.
 pub const LEAD_X: f32 = NAV_ICON_X - (NAV_GLYPH - NAV_ICON) / 2.;
 /// The sidebar's text edge inside a row: where a nav label, a Pilot's or person's name and a channel's name start.
@@ -135,7 +135,7 @@ pub fn line_glyph(ch: &Channel, status: Option<SessionStatus>, t: &Theme) -> Opt
     status_glyph(status, ch.kind.is_code() && !ch.unbranched, t)
 }
 
-/// A channel's badge: its unread (and mention) count only, hidden at zero (owner, Nov 6: not the total thread count).
+/// A channel's badge: its unread (and mention) count only, hidden at zero (not the total thread count).
 pub fn badge(unread: Option<u32>) -> Option<u32> {
     unread.filter(|n| *n > 0)
 }
@@ -152,10 +152,10 @@ pub fn name_style(unread: bool, selected: bool, t: &Theme) -> (Role, Hsla) {
     }
 }
 
-/// An unread row's name: the row size at weight 500, the one weight above the row's in the sidebar (owner, Nov 15:
-/// no bold anywhere else).
+/// An unread row's name: the row size at weight 500, the one weight above the row's in the sidebar (no bold anywhere
+/// else).
 pub const UNREAD_ROLE: Role = Role { weight: gpui::FontWeight::MEDIUM, ..SB_ROW };
-/// A sidebar row's label (owner, Nov 15 night: "the sidebar is a little too long ... Direct still looks too big"): 13 in
+/// A sidebar row's label (the sidebar ran long and Direct looked too big): 13 in
 /// the UI weight, one step under the page's 14, so the sidebar reads as navigation, not as another thread list.
 /// Good Company BRAND 5: a sidebar row is 14/18 at 500, second text; text when selected or unread.
 pub const SB_ROW: Role = Role::SECONDARY;
@@ -168,15 +168,14 @@ pub const PILL_H: f32 = 18.0;
 /// A waiting or failed row's state icon: it sits in the same 18 wide slot the dot and the count pill share.
 const STATE_ICON: f32 = 14.0;
 
-/// The right column every row's trailing mark sits in (owner, Nov 15: the green dot, the "1" pill and the plain count
-/// did not line up): one 18-wide slot per mark, the mark centred in it, so dots, pills and counts share a centre line.
+/// The right column every row's trailing mark sits in (the green dot, the "1" pill and the plain count did not
+/// line up): one 18-wide slot per mark, the mark centred in it, so dots, pills and counts share a centre line.
 pub fn trail(el: impl IntoElement) -> Div {
     div().flex_none().min_w(u(PILL_H)).flex().items_center().justify_center().child(el)
 }
 /// Where every mark at a row's end centres, in from its right edge: as far as a channel's inline # centres in from its
-/// left (owner, Nov 29 20:25: "the spacing between the hashtag... left side... and the 3 dots... should be uniform.
-/// It shouldn't matter if it's left or right"). A light, the "...", a pin, a folded head's light and Home's light share
-/// it; the settle check sits just before the "...".
+/// left, so the space beside the # on the left and the "..." on the right is the same either side. A light, the
+/// "...", a pin, a folded head's light and Home's light share it; the settle check sits just before the "...".
 pub fn end_c() -> f32 {
     LEAD_X + STATUS_GLYPH / 2.0
 }
@@ -186,7 +185,7 @@ pub fn trail_right() -> f32 {
 }
 
 /// A count that tells the person something is new (a channel's mentions, a Direct row's messages, Activity's unread):
-/// one pill everywhere, the signal with ink figures (ink on sky holds 9.8:1, BRAND 2). Owner, Nov 19: every
+/// one pill everywhere, the signal with ink figures (ink on sky holds 9.8:1, BRAND 2). Every
 /// notification wears one colour, the pill small, and past nine it reads "9+".
 pub fn count_pill(n: u32, sel: String, t: &Theme) -> Div {
     // No numbers on a row. Anything new is the one blue light, the dot a waiting row wears.
@@ -291,7 +290,7 @@ pub enum Route {
     Activity,
     Automations,
     /// An Automations page by path ("new/schedule", "detail/<id>", "run/<id>/<n>", "table"); Automations is a tab of
-    /// Factory (owner, Nov 5), so the sidebar lights the Factory row for all of them.
+    /// Factory, so the sidebar lights the Factory row for all of them.
     Automation(SharedString),
     Factory,
     Channel(SharedString),
@@ -540,12 +539,12 @@ pub struct Dm {
 }
 
 impl Dm {
-    /// A bot: drawn in the Pilots block under the nav (owner, Nov 15), not in Direct.
+    /// A bot: drawn in the Pilots block under the nav, not in Direct.
     pub fn is_pilot(&self) -> bool {
         matches!(self.who, DmWho::Pilot(_))
     }
 
-    /// Whether the row is two lines (Reason R2, owner Nov 15): a bot, unless "Bigger Pilot rows" is off, its status or
+    /// Whether the row is two lines (Reason R2): a bot, unless "Bigger Pilot rows" is off, its status or
     /// latest message under its name. A person and a group are two lines too, so every face
     /// in the sidebar is a Pilot's.
     pub fn two_line(&self, small_pilots: bool) -> bool {
@@ -636,8 +635,8 @@ pub struct Session {
     pub files: Option<u32>,
 }
 
-/// How a settled thread ended, as its archive row says it (owner, Nov 30 01:05: "She should definitely provide more
-/// information there"): its pull request's last read state, else a run that stopped or failed.
+/// How a settled thread ended, as its archive row says it (the row gives more than a title): its pull request's last
+/// read state, else a run that stopped or failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     Merged,
@@ -687,7 +686,7 @@ impl Ending {
     }
 }
 
-/// What the archive box says of a settled thread besides its title and when it settled (owner, Nov 30 01:05): who ran
+/// What the archive box says of a settled thread besides its title and when it settled: who ran
 /// it, the other computer it ran on, its branch and how it ended. Each is what the store holds, never a guess.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settled {
@@ -744,14 +743,14 @@ pub struct SidebarModel {
     /// Where the Direct list sits among the sections (`None` or past the end: last).
     pub direct_at: Option<usize>,
     /// The places the person opened last, newest first, by their rows' keys: Search opens on them.
-    /// The sidebar draws no Recent block (owner: "we can get rid of that").
+    /// The sidebar draws no Recent block.
     pub recent: Vec<SharedString>,
     /// The footer pill's providers: every signed-in provider, in the Providers page's order, with the used share of
     /// its window nearest its limit. Empty: the pill is a bare ring that still opens Usage.
     pub usage: Vec<UsageMark>,
     /// What is known of the sessions under channels (Reason R2): a session row reads its state and file count here.
     pub sessions: Vec<Session>,
-    /// What the archive box says of each settled thread besides its title (owner, Nov 30 01:05).
+    /// What the archive box says of each settled thread besides its title.
     pub settled: Vec<Settled>,
 }
 
@@ -848,7 +847,7 @@ impl SidebarModel {
         (!words.is_empty()).then(|| words.join(SEP).into())
     }
 
-    /// The second line of a row in Threads (owner, Nov 19: a thread is always two lines, as T3 Code and Reason list
+    /// The second line of a row in Threads (a thread is always two lines, as T3 Code and Reason list
     /// them): a coding thread's line, a chat's own line, else where it runs in a word. A channel's is its latest
     /// activity, as Reason's rows show under their sections, else No messages yet.
     pub fn thread_line(&self, ch: &Channel) -> Option<SharedString> {
@@ -988,9 +987,8 @@ pub fn on_avatar(open: fn(nova_kit::overlays::place::Rect, &mut Window, &mut App
 const PROFILE_DISC: f32 = 28.0;
 const PROFILE_DISC_X: f32 = LEAD_CX - PROFILE_DISC / 2.0;
 const PROFILE_NAME_X: f32 = PROFILE_DISC_X + PROFILE_DISC + 10.0;
-/// The profile row, and the "N working" line over it. Owner ("the fading looks like it starts quite high. I'd love to
-/// hug the bottom left a little more"): the row is 44 with its disc 8 off the floor (was 48 and
-/// 10), and the work line sits right on it (was 8 higher).
+/// The profile row, and the "N working" line over it, hugging the bottom left so the fade does not start too high:
+/// the row is 44 with its disc 8 off the floor (was 48 and 10), and the work line sits right on it (was 8 higher).
 const PROFILE_H: f32 = 44.0;
 const WORK_H: f32 = 26.0;
 /// The profile's disc, name, usage button and gear are each 28, centred in the profile row.
@@ -1382,8 +1380,8 @@ fn ring_fill(used: Option<f32>) -> f32 {
     used.unwrap_or(0.0).clamp(0.0, 1.0)
 }
 
-/// A ring's filled arc (start, end radians clockwise from 12 o'clock): every fill grows clockwise from the top (owner,
-/// Nov 16 night: "they should both start from the same point").
+/// A ring's filled arc (start, end radians clockwise from 12 o'clock): every fill grows clockwise from the top, so
+/// every ring starts from the same point.
 fn ring_arc(fill: f32) -> (f32, f32) {
     (0.0, fill.clamp(0.0, 1.0) * std::f32::consts::TAU)
 }
@@ -1470,7 +1468,7 @@ pub fn rename_me(name: &str) {
     }
 }
 
-/// The name field bottom-left (owner 22:51Z: "can't click his name to edit it"): seeded with the name and focused;
+/// The name field bottom-left (a click on the name edits it): seeded with the name and focused;
 /// Enter or a click away saves a non-empty name (the kit's person, then the app's save) and closes, Escape closes.
 fn edit_name(slot: gpui::Entity<Option<gpui::Entity<nova_kit::controls::TextArea>>>, name: SharedString, window: &mut Window, cx: &mut App) {
     use nova_kit::controls::{AreaStyle, TextArea, TextAreaEvent};
@@ -1613,8 +1611,8 @@ fn menu_open_on(key: &str, cx: &App) -> bool {
     menu_row(cx).is_some_and(|k| k.as_ref() == key)
 }
 
-/// The + on the People head (owner, Nov 30 01:05: Channels and Pilots as Threads, "on hover"; the coordinator's call
-/// with it: People's + is Invite, as an invite flow exists): Settings > People, the invite and code flow, in one click.
+/// The + on the People head (on hover, as on Channels, Pilots and Threads; People's + is Invite, as an invite flow
+/// exists): Settings > People, the invite and code flow, in one click.
 /// It was a menu of New message, Invite a person and Add an agent (#1046); New starts a message and the Pilots head's
 /// + adds an agent.
 fn direct_add(ev: &SidebarEvents, t: &nova_kit::Theme) -> gpui::Stateful<Div> {
@@ -1653,7 +1651,7 @@ pub fn on_add_friend(f: fn(&mut Window, &mut App)) {
     *ADD_FRIEND.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
 }
 
-/// The + on the Pilots header (owner, Nov 17: "the same way Direct has a plus"): New Pilot (the New Pilot flow),
+/// The + on the Pilots header (the same way Direct has a plus): New Pilot (the New Pilot flow),
 /// Message a Pilot (a list of the Pilots; a pick opens that Pilot's DM, Nov 23 2026: it opened the New page) and Group
 /// with Pilots (the new thread page, where Pilots are picked; a thread with several of them is a group chat).
 fn pilots_add(ev: &SidebarEvents, pilots: Vec<(SharedString, SharedString)>, t: &nova_kit::Theme) -> gpui::Stateful<Div> {
@@ -1701,8 +1699,8 @@ fn pilots_add(ev: &SidebarEvents, pilots: Vec<(SharedString, SharedString)>, t: 
         })
 }
 
-/// The one New menu (BRAND 10): a thread or a channel, like T3 Code's New (owner, Nov 23 2026; it was Chat, Group chat
-/// and Channel). A Pilot is hired, messaged or grouped from the plus on Pilots.
+/// The one New menu (BRAND 10): a thread or a channel, like T3 Code's New (it was Chat, Group chat and
+/// Channel). A Pilot is hired, messaged or grouped from the plus on Pilots.
 #[allow(clippy::type_complexity)]
 fn new_menu(at: nova_kit::overlays::Rect, nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, w: &mut Window, cx: &mut App) {
     use nova_kit::overlays::{Lead, MenuEntry, MenuItem, Placement};
@@ -1834,13 +1832,13 @@ fn title_slot(title: Div) -> Div {
 /// A row's inset from the sidebar's edges (the borders read too tight side by side; was Reason R2's 8).
 pub const ROW_X: f32 = 12.0;
 /// Rows under a section header (Pilots, Pinned, a project's channels, Direct, Recent) step this far
-/// in: headers read flush left, their children sit one level under them (owner, Nov 16: a hierarchy).
+/// in: headers read flush left, their children sit one level under them (a hierarchy).
 pub const SECTION_INSET: f32 = 0.0;
 /// A row's width: the sidebar's width now less the inset each side, so a dragged sidebar's rows follow its edge.
 pub fn row_w() -> f32 {
     nova_kit::units::sidebar_open_w() - 2.0 * ROW_X
 }
-/// A row's pitch (owner, Nov 17, DIRECTION.md 3: back to Reason R2's 30 for air, after Nov 15's 28) and a two-line row's (a session under its channel, a bot with
+/// A row's pitch (DIRECTION.md 3: back to Reason R2's 30 for air, after Nov 15's 28) and a two-line row's (a session under its channel, a bot with
 /// its latest message: 44).
 /// Good Company BRAND 16: a chat row is 32, a two-line row (a coding thread, a Pilot) 48.
 pub const ROW_H: f32 = 32.0;
@@ -1848,18 +1846,18 @@ pub const ROW_H: f32 = 32.0;
 /// groups a Pilot's lines. The gap between rows stays at least twice the gap inside one ([`row::LINE_GAP`]); 52 gave
 /// 1.87, 56 with a 4 gap gave 2.21, 60 with a 6 gap gives 2.03.
 pub const TWO_LINE_H: f32 = 60.0;
-/// The sidebar's two row formats, as Reason's (owner, Nov 29 14:07: "Channels and threads have their own way of
-/// showing, the same way Reason does under Sessions"). A face row (Pilots and People): a face, the title and a second
+/// The sidebar's two row formats, as Reason's (channels and threads have their own way of showing, the same way
+/// Reason does under Sessions). A face row (Pilots and People): a face, the title and a second
 /// line beside it. A session row (Channels and Threads): text-led, the title and a small meta line under it. Both
 /// stack their two lines alike, centred in one height. Reason's titles measure 14 / 420 (a Reason's, and its nav) and
-/// 13 / 420 (a Session's); the owner reads them as one ("Pilot titles are the same size as the other row titles"), so
+/// 13 / 420 (a Session's); they read as one, Pilot titles the same size as the other row titles, so
 /// every row's title is the one 14 / 420, as the nav's.
 pub mod row {
     use nova_kit::typeface::{line_px, Role};
 
     /// A face row's title: Reason's Reason-row name and nav label, 14 / 420 on 18.
     pub const TITLE: Role = Role::ROW;
-    /// An unread title: the one weight above it in the sidebar (owner, Nov 15: no bold).
+    /// An unread title: the one weight above it in the sidebar (no bold).
     pub const TITLE_UNREAD: Role = Role { weight: gpui::FontWeight::MEDIUM, ..TITLE };
     /// A session row's title (a channel's or a thread's): the one row title.
     pub const SESSION_TITLE: Role = TITLE;
@@ -1873,7 +1871,7 @@ pub mod row {
     /// The least air over the title's line and under the second line's: 10 in the 60 row at Default text, which keeps
     /// the row 60 at Default and grows it at Large (was 9 in a 56 row, 7 in a 52 row).
     pub const PAD_Y: f32 = (super::TWO_LINE_H - 18.0 - LINE_GAP - 16.0) / 2.0;
-    /// The face column's inset from the row's left edge (owner, Nov 17: one 4 px step inside the selected fill).
+    /// The face column's inset from the row's left edge (one 4 px step inside the selected fill).
     pub const FACE_X: f32 = 6.0;
     /// The text's inset from the row's right edge.
     pub const RIGHT: f32 = 10.0;
@@ -1938,16 +1936,15 @@ pub const STATUS_GLYPH: f32 = 12.0;
 /// Nav rows: a 16 icon at 10; the label follows the kit's one icon gap (`units::nav`).
 pub const NAV_ICON_X: f32 = 10.0;
 pub const NAV_ICON: f32 = 16.0;
-/// The one leading column (owner, Nov 16: "their initials icon isn't even centred"): nav glyphs, channel `#`, Pilot
+/// The one leading column (so an initials disc sits centred): nav glyphs, channel `#`, Pilot
 /// marks, person discs and group stacks all centre on this x inside the row.
 pub const LEAD_CX: f32 = NAV_ICON_X + NAV_ICON / 2.0;
 /// The glyph of the search icon, New thread, Home, Factory and the settings cog (council run 3): 18 square, drawn from
 /// the master's stroke, one px left of the 16 slot so the labels keep their place.
 pub const NAV_GLYPH: f32 = 18.0;
-/// Home's glyph, in the nav and wherever Home is listed (owner, Nov 29 20:25: "the house icon looks the same old as
-/// anything else... doesn't look very intuitive"): the inbox tray, what Home's row does here (it lights while anything
-/// waits on the person). Of the candidates shot beside it, layout is the sidebar button's shape, sun the theme's and
-/// spark reads as New.
+/// Home's glyph, in the nav and wherever Home is listed (a house looked like every other app's and said little): the
+/// inbox tray, what Home's row does here (it lights while anything waits on the person). Of the candidates shot
+/// beside it, layout is the sidebar button's shape, sun the theme's and spark reads as New.
 pub const HOME_ICON: &str = "inbox";
 /// From the block above to a group label's 20-tall box, and from that box to the group's first row (council, Nov 6:
 /// 24 and 8). Our organization was not on par with Reason's:
@@ -1970,8 +1967,7 @@ fn head_hover(id: &'static str, window: &mut Window, cx: &mut App) -> (gpui::Ent
 }
 
 /// A head's keyboard focus, and its tools' fade (`k`, from its hover) with it: the head Tab holds brings its + and
-/// chevron in as a hovered head does (owner, Nov 30 01:05: "these should be on hover"; Reason's group actions show on
-/// hover and while focus is within).
+/// chevron in as a hovered head does (as Reason's group actions show on hover and while focus is within).
 fn head_ring(id: &ElementId, k: f32, window: &mut Window, cx: &mut App) -> (KeyRing, f32) {
     let ring = KeyRing::new(id, None, window, cx);
     let k = if ring.shown() { 1.0 } else { k };
@@ -1983,8 +1979,8 @@ fn head_tools(sel: &'static str, k: f32) -> Div {
     div().debug_selector(move || format!("{sel}:{}", if k > 0.5 { "shown" } else { "rest" }))
 }
 
-/// A section head's name (Pilots, Channels, Threads, People): one type, ink and edge for every head (owner, Nov 29
-/// 14:09: the Channels and People heads looked "on different lines"), as Reason's "Reasons" and "Sessions".
+/// A section head's name (Pilots, Channels, Threads, People): one type, ink and edge for every head (the Channels and
+/// People heads had looked on different lines), as Reason's "Reasons" and "Sessions".
 fn head_name(text: SharedString, sel: String, t: &Theme) -> Div {
     div()
         .absolute()
@@ -1997,11 +1993,10 @@ fn head_name(text: SharedString, sel: String, t: &Theme) -> Div {
         .child(label(text, SECTION_LABEL, head_ink(t)).flex_initial().min_w(gpui::px(0.)).text_ellipsis().debug_selector(move || sel))
 }
 
-/// A head's fold chevron, the same on every head (owner, Nov 29 23:58: "I don't see the arrow next, like the archive
-/// thing, archive icon, so, like the arrow for actually minimizing it ... make sure we're following reason
-/// machines"): as Reason's group actions, at the head's end (the rows' end column, [`end_c`]) and in with the head's
-/// hover; a folded head keeps it in sight. It turns over `ease::TURN` (at once under reduced motion) as the section
-/// folds. `turn_id` keys its turn; `sel` names it for tests, with its angle, and with ":shown" while it is in.
+/// A head's fold chevron, the same on every head, beside the archive box like Reason Machines' fold arrow: as
+/// Reason's group actions, at the head's end (the rows' end column, [`end_c`]) and in with the head's hover; a folded
+/// head keeps it in sight. It turns over `ease::TURN` (at once under reduced motion) as the section folds. `turn_id`
+/// keys its turn; `sel` names it for tests, with its angle, and with ":shown" while it is in.
 fn head_chevron(sel: String, turn_id: String, open: bool, k: f32, window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let turn = nova_kit::controls::turn_mix(ElementId::Name(turn_id.into()), open, window, cx);
@@ -2014,7 +2009,7 @@ fn head_chevron(sel: String, turn_id: String, open: bool, k: f32, window: &mut W
     div().absolute().left(u(row_w() - end_c() - 4.)).top(u(6.)).opacity(k).children(shown).child(nova_kit::centered(8., 8.).child(chevron))
 }
 
-/// What a folded head shows for the rows it hides (owner: a collapsed header shows "a notification"): their counts in
+/// What a folded head shows for the rows it hides (a collapsed header still shows a notification): their counts in
 /// one pill, else the one light when any of them is unread or waits on the person; nothing when none does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadLight {
@@ -2040,7 +2035,7 @@ pub fn dms_light<'a>(rows: impl Iterator<Item = &'a Dm>) -> Option<HeadLight> {
 }
 
 /// A folded head's light (`sel` names it for tests), one slot in from its chevron, where the head's + comes in (the
-/// chevron keeps the rows' end column, owner Nov 29 23:58); it gives way to the + as its hover (`k`) comes in.
+/// chevron keeps the rows' end column); it gives way to the + as its hover (`k`) comes in.
 fn head_light(sel: String, light: Option<HeadLight>, k: f32, t: &Theme) -> Option<Div> {
     let el = match light? {
         HeadLight::Count(n) => count_pill(n, format!("{sel}-count"), t).into_any_element(),
@@ -2063,9 +2058,9 @@ pub fn settled_slot() -> nova_kit::overlays::AnchorSlot {
     SETTLED_AT.with(Clone::clone)
 }
 
-/// The Threads head's archive box (owner: "hide [the] archive in the header of the threads... the little archive box,
-/// and it pops over your archived threads"): beside the plus, in with the head's hover, while anything is settled.
-/// The popover the Threads head's archive box opens (owner: "it pops over your archived threads to pull it back").
+/// The Threads head's archive box (the archive hides in the Threads header as a little box that pops over the archived
+/// threads): beside the plus, in with the head's hover, while anything is settled.
+/// The popover the Threads head's archive box opens: the archived threads, to pull one back.
 pub const SETTLED_MENU: &str = "sidebar-settled-menu";
 
 /// The Threads head's archive box, faded in with the head's hover (`k`) and shown while its popover is open, so the
@@ -2167,7 +2162,7 @@ pub fn shown_channels<'a>(model: &'a SidebarModel, si: usize, route: &Route, unf
     let cap = model.rows_per_section.max(1);
     let lit = model.lit(route);
     let open = |c: &Channel| lit.as_ref() == Some(&c.key);
-    // Owner ("you can just settle it and it auto archives... a very simple way to minimize your view"): a settled
+    // Settling a thread archives it, a simple way to keep the view small: a settled
     // thread leaves the list for the Threads head's settled list; one opened from there or from search shows while open.
     let active: Vec<&Channel> = all.into_iter().filter(|c| !c.settled() || open(c)).collect();
     if unfolded && active.len() > cap {
@@ -2194,7 +2189,7 @@ pub fn shown_channels<'a>(model: &'a SidebarModel, si: usize, route: &Route, unf
 pub fn row_order(model: &SidebarModel, route: &Route, collapsed: &[bool], unfolded: &std::collections::HashSet<SharedString>) -> Vec<(Route, bool)> {
     // Search opens a palette, not a place: arrows skip it.
     let mut out: Vec<(Route, bool)> = model.nav.iter().filter(|n| !matches!(n.route, Route::Search(_))).map(|n| (n.route.clone(), false)).collect();
-    // The Pilots block under the nav (owner, Nov 15), then Pinned.
+    // The Pilots block under the nav, then Pinned.
     out.extend(model.direct.iter().filter(|d| d.is_pilot() && !folded(collapsed, pilots_fold(model))).map(|d| (Route::Dm(d.key.clone()), d.unread.is_some())).filter(|(r, _)| !model.is_pinned(r)));
     for (r, row) in model.pinned_rows() {
         let unread = match row {
@@ -2268,9 +2263,9 @@ pub fn set_two_line_threads(on: bool) {
     TWO_LINE_THREADS.with(|c| c.set(on));
 }
 
-/// The open Direct row reads as active the way an open channel row does (owner, Nov 6 2026: "you can't really see
-/// what's active"): the selected fill (a step deeper than a channel's, never lighter); the name is weight 500 only
-/// while unread (owner, Nov 15: no bold for the open row).
+/// The open Direct row reads as active the way an open channel row does, so what is active is
+/// plain to see: the selected fill (a step deeper than a channel's, never lighter); the name is weight 500 only
+/// while unread (no bold for the open row).
 /// A Pilot or person row's fill now (selected, or its hover faded in) and the opaque colour under its face.
 fn row_fill(id: &ElementId, selected: bool, t: &Theme, window: &mut Window, cx: &mut App) -> (gpui::Hsla, gpui::Hsla) {
     if selected {
@@ -2281,7 +2276,7 @@ fn row_fill(id: &ElementId, selected: bool, t: &Theme, window: &mut Window, cx: 
 }
 
 thread_local! {
-    /// The selection's highlight is travelling to the selected row (the morph, owner Nov 28 2026): the row is selected
+    /// The selection's highlight is travelling to the selected row (the morph): the row is selected
     /// (its ink and weight are live) but draws no fill of its own; the one moving highlight is its fill.
     static FILL_LIFTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -2309,7 +2304,7 @@ pub fn dm_name_role(unread: bool) -> Role {
     if unread { UNREAD_ROLE } else { SB_ROW }
 }
 
-/// A Direct row's box at `top` (`h` tall): the Pilot's mark (every mark in the sidebar `face_px`, owner 00:54Z) or the
+/// A Direct row's box at `top` (`h` tall): the Pilot's mark (every mark in the sidebar `face_px`) or the
 /// person's disc, the name, and the status under it (`one_line`: on its right, and only while the bot is Working unless
 /// `keep_status`, as Slack's Direct rows carry no second line).
 #[allow(clippy::too_many_arguments)]
@@ -2322,7 +2317,7 @@ fn dm_row(dm: &Dm, id: ElementId, top: f32, h: f32, one_line: bool, keep_status:
     let face: Option<gpui::AnyElement> = match &dm.who {
         DmWho::Pilot(_) if !show_marks => None,
         DmWho::Pilot(m) => {
-            // A Pilot face reads bigger than a person's disc here too (owner, Nov 16).
+            // A Pilot face reads bigger than a person's disc here too.
             let side = pilot_face(h);
             let k = dm.key.clone();
             Some(div().absolute().left(u(BOT_MARK_X)).top(u((h - side) / 2.0)).debug_selector(move || format!("sb-face-{k}")).child(nova_kit::icons::live_face(*m, dm.live, side, surface, window, cx)).into_any_element())
@@ -2395,7 +2390,7 @@ fn dm_row(dm: &Dm, id: ElementId, top: f32, h: f32, one_line: bool, keep_status:
     let (role, ink) = if one_line { (dm_name_role(unread), ink) } else { (row::title(unread), t.text1) };
     let name = label(dm.name.clone(), role, ink).debug_selector(move || sel.clone());
     let count = badge(dm.unread).map(|n| div().flex_none().ml(u(8.)).child(count_pill(n, format!("sb-dm-badge-{}", dm.key), &t)));
-    // A light centres on the end column (owner, Nov 29 20:25: "Spacing on endings should be consistent"); a pinned row
+    // A light centres on the end column, so every row's ending is spaced the same; a pinned row
     // keeps that column for its pin and passes its light's own inset.
     let right = if count.is_some() && right <= row::RIGHT { trail_right() } else { right };
     let two_right = if count.is_some() { trail_right() } else { row::RIGHT };
@@ -2533,10 +2528,9 @@ fn end_top(ch: &Channel, h: f32) -> f32 {
     top.round()
 }
 
-/// A thread row's settle check (owner: "on hover, it's like a check mark, top right"; Nov 29 21:25: "When you hover it,
-/// make sure you can settle it"): it fades in with the row's hover at the title line's right end, just before the
-/// row's "..." (Reason's session row: its actions, the "..." last), on the row's hover fill so the title's end gives
-/// way under it, and one click settles the thread.
+/// A thread row's settle check (a check mark at the top right on hover, so a hovered thread can be settled): it
+/// fades in with the row's hover at the title line's right end, just before the row's "..." (Reason's session row:
+/// its actions, the "..." last), on the row's hover fill so the title's end gives way, and one click settles it.
 /// Whether a row settles from its hover check: a thread not yet settled (a channel does not settle).
 fn settles(ch: &Channel) -> bool {
     ch.kind != Kind::Channel && !ch.settled()
@@ -2586,9 +2580,8 @@ fn session_title_line(ch: &Channel) -> (f32, f32) {
     (row::title_top(row::h(), role), nova_kit::typeface::line_px(role))
 }
 
-/// Reason's session row, the one format a channel and a thread share (owner, Nov 29 21:25: "For channels and threads,
-/// they should be the same... Look at Reason Machines. That's what we're following"): no leading slot; the title on
-/// the heads' edge, a channel's # inline before its name (Nov 28 20:49: "beside the name"); under it the second line
+/// Reason's session row, the one format a channel and a thread share, as Reason Machines draws them: no leading slot;
+/// the title on the heads' edge, a channel's # inline before its name, beside it; under it the second line
 /// on the same edge, a thread's place glyph and status first. The title ends `right.0` and the second line `right.1`
 /// in from the row's right, before the end column ("the blue dots for activity... overlap sometimes some of the text"),
 /// the title further in while a hovered thread's settle check stands on its line.
@@ -2659,21 +2652,20 @@ fn session_lines(model: &SidebarModel, ch: &Channel, text: &SharedString, select
     out
 }
 
-/// How many rows the archive box shows before its list scrolls (the coordinator's call with the owner's Nov 30 01:05
-/// note).
+/// How many rows the archive box shows before its list scrolls.
 pub const SETTLED_ROWS: usize = 8;
 /// The archive box's row width: room for who ran a thread, where and how it ended beside its title.
 pub const SETTLED_W: f32 = 320.0;
 /// The mark of who ran a settled thread, before its title, centred on its second line's place glyph.
 const SETTLED_MARK: f32 = 16.0;
 
-/// A settled thread in the Threads head's archive box (owner, Nov 30 01:05: "The archive thing on Hover looks pretty
-/// cool. She should definitely provide more information there"): Reason's session row, its title over its second line
-/// on one edge. The title leads with the mark of the Pilot or agent that ran it, in the place glyph's column, and ends
-/// on when it settled ("2d ago"); the second line says where it ran (this computer, another or the cloud) with its
-/// branch, and ends on how it ended (PR merged, PR open, draft, stopped). Hovered, the time gives way to Restore
-/// (`restore`: it pulls the thread back and leaves the box open); a click on the row (`open`) opens the thread, left
-/// settled (the coordinator's call with the note: "On hover a row shows Restore. Clicking the row opens the thread").
+/// A settled thread in the Threads head's archive box, with more than its title: Reason's session row, its title
+/// over its second line on one edge. The title leads with the mark of the Pilot or agent that ran it, in the place
+/// glyph's column, and ends on when it settled ("2d ago"); the second line says where it ran (this computer, another
+/// or the cloud) with its branch, and ends on how it ended (PR merged, PR open, draft, stopped). Hovered, the time
+/// gives way to Restore (`restore`: it pulls the thread back and leaves the box open); a click on the row (`open`)
+/// opens the thread, left settled (the coordinator's call with the note: "On hover a row shows Restore. Clicking the
+/// row opens the thread").
 /// `now` is the time, in ms, its settled time is told against.
 #[allow(clippy::too_many_arguments)]
 pub fn settled_row(model: &SidebarModel, ch: &Channel, w: f32, now: i64, open: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, restore: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
@@ -2857,10 +2849,10 @@ fn thread_row(model: &SidebarModel, ch: &Channel, text: SharedString, selected: 
 const PIN_GAP: f32 = 4.0;
 const TITLE_GAP: f32 = 8.0;
 
-/// A bot's mark in the Pilots block (owner, Nov 15 evening: "just the native pilot logo", no square around it):
-/// the bare mark at one native size, drawing and moving while the Pilot works. owner, Nov 16: bigger.
+/// A bot's mark in the Pilots block (just the native Pilot logo, no square around it):
+/// the bare mark at one native size, drawing and moving while the Pilot works, drawn bigger.
 /// The Pilots must read nice and large: Reason's bot mark measures 27 in its 45
-/// row; ours is a 28 tile (one round shape for every Pilot, owner Nov 28) in the 48 two-line row every thread row has.
+/// row; ours is a 28 tile (one round shape for every Pilot) in the 48 two-line row every thread row has.
 /// The Pilot face fills the two-line row (about 32 px at Default text, scaling with text size):
 /// the kit's list face at Default text; a row draws [`nova_kit::icons::list_face`] of its height.
 pub const BOT_MARK: f32 = nova_kit::icons::LIST_FACE;
@@ -2876,9 +2868,9 @@ pub fn pilot_face(row_h: f32) -> f32 {
     let fits = (disc as u32..disc as u32 + 16).map(|b| b as f32).find(|b| mark_ink(*b) >= disc).unwrap_or(disc + 4.0);
     fits.min(row_h - 6.0)
 }
-/// A two-line Pilot row (owner, Nov 16: bigger marks, room to read what each one is doing).
+/// A two-line Pilot row (bigger marks, room to read what each one is doing).
 pub const BOT_ROW_H: f32 = TWO_LINE_H;
-/// The mark's inset from its row's edge (owner, Nov 17: centred on the nav glyphs' line, the 38 mark ran past the
+/// The mark's inset from its row's edge (centred on the nav glyphs' line, the 38 mark ran past the
 /// selected row's fill; one 4 px step keeps it inside).
 pub const BOT_MARK_X: f32 = row::FACE_X;
 
@@ -2893,7 +2885,7 @@ pub fn bot_h(dm: &Dm, small_pilots: bool) -> f32 {
     if dm.two_line(small_pilots) { row::h() } else { dm_pitch() }
 }
 
-/// COMPONENTS A "Pilot row" (owner, Nov 15): 44 tall (with "Bigger Pilot rows" off one line at the row pitch), the tile, the name 14/420
+/// COMPONENTS A "Pilot row": 44 tall (with "Bigger Pilot rows" off one line at the row pitch), the tile, the name 14/420
 /// on line 1 (500 while unread) with its unread pill on the right, and its status or latest message at 12 text 2 on
 /// line 2, each line ending in an ellipsis.
 #[allow(clippy::too_many_arguments)]
@@ -2930,7 +2922,7 @@ fn bot_row(dm: &Dm, sel: String, right: f32, top: f32, h: f32, small: bool, sele
     let _ = ink;
     let name = label(dm.name.clone(), row::title(unread), t.text1).debug_selector(move || sel.clone());
     let count = badge(dm.unread).map(|n| div().flex_none().ml(u(8.)).child(count_pill(n, format!("sb-dm-badge-{}", dm.key), &t)));
-    // A light centres on the end column (owner, Nov 29 20:25: "Spacing on endings should be consistent"); a pinned row
+    // A light centres on the end column, so every row's ending is spaced the same; a pinned row
     // keeps that column for its pin and passes its light's own inset.
     let right = if count.is_some() && right <= row::RIGHT { trail_right() } else { right };
     let row = div()
@@ -3009,7 +3001,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
     // search row, on macOS in its own row under the traffic lights.
     let tr = nova_kit::platform::title_row_on(chrome == Chrome::Mac);
     // The head (switcher, search, the drag strip) stays put on the sidebar's own fill while the rows scroll under it
-    // (owner, 01:26Z: the search glyph did not overlay cleanly); once they scroll, a soft fade, not a line, is its edge.
+    // (the search glyph did not overlay cleanly); once they scroll, a soft fade, not a line, is its edge.
     let scroll_handle = window.use_keyed_state("sidebar-scroll-handle", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
     let scrolled = (-f32::from(scroll_handle.offset().y)).max(0.0);
     let head_h = head_height(chrome == Chrome::Mac);
@@ -3033,7 +3025,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
                 .bg(gpui::linear_gradient(180., gpui::linear_color_stop(edge, 0.), gpui::linear_color_stop(clear, 1.)))
         }))
         // Top row: the window drag strip (macOS draws its traffic lights here), the sidebar button and history. Search is a
-        // nav row (owner, Nov 27: Reason's sidebar).
+        // nav row, as in Reason's sidebar.
         .child(crate::chrome::title_strip(
             div()
                 .id("sidebar-titlebar")
@@ -3045,7 +3037,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
                 .window_control_area(WindowControlArea::Drag),
             cx,
         ))
-        // Search is a nav row (owner, Nov 27: Reason's sidebar), so the head has no search icon; the frame draws the one
+        // Search is a nav row (as in Reason's sidebar), so the head has no search icon; the frame draws the one
         // sidebar button (lane M2) and Back and Forward keep their places after it.
         .child(history_chevron("sb-back", "chevron-left", "Back", tr.search_x - HISTORY_W, ev.back.clone(), &t))
         .child(history_chevron("sb-forward", "chevron-right", "Forward", tr.search_x - HISTORY_W + HISTORY_BOX, ev.forward.clone(), &t))
@@ -3112,10 +3104,10 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
             }
             _ => 0.0,
         };
-        // Reason's nav labels are its rows' titles, 14 / 420 (owner, Nov 29 14:09: "even their actual sidebar items"); the
+        // Reason's nav labels are its rows' titles, 14 / 420, as its sidebar items are; the
         // label keeps its own width, Home's light at the line's end.
-        // Owner ("Home, Search and New... the same darker primary colour, size and weight as the row titles, not
-        // muted"): Reason's nav is its titles' ink, glyph and label alike.
+        // Home, Search and New take the row titles' darker primary colour, size and weight, not a muted one: Reason's
+        // nav is its titles' ink, glyph and label alike.
         let ink = t.text1;
         let ink_word = if ink == t.text1 { "full" } else { "muted" };
         let row = ListRow::new(ElementId::Name(format!("nav-{i}").into()), item.label.clone())
@@ -3181,7 +3173,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
     let mut bottom = tr.nav_y + pitch * model.nav.len() as f32;
     let section_gap = GROUP_GAP + 10.0;
     let face_px = 18.0;
-    // Pilots (owner, Nov 15: Reason's "Reasons" list): the bots right under the nav, each a two-line row; Direct
+    // Pilots (like Reason's "Reasons" list): the bots right under the nav, each a two-line row; Direct
     // below the projects keeps the people and groups. A pinned bot draws in the Pinned block instead.
     let pilots: Vec<(usize, &Dm)> = model.direct.iter().enumerate().filter(|(_, d)| d.is_pilot() && !model.is_pinned(&Route::Dm(d.key.clone()))).collect();
     if !pilots.is_empty() {
@@ -3448,15 +3440,15 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
         let me = SidebarTarget::Section(si);
         let group: SharedString = format!("sb-section-{si}").into();
         let line = dragged.as_ref().and_then(|d| line_for(group.clone(), drop_line(d, &me, model), cx));
-        // Owner ("I don't like this bar under Pin though. The header should speak for itself."):
-        // no line under the nav; every block's header stands on its own (was one soft fade, owner 22:51Z).
+        // No bar under Pin, the header speaks for itself:
+        // no line under the nav; every block's header stands on its own (was one soft fade).
         let ring_id = ElementId::Name(format!("section-{si}").into());
         // The head drags whole, as a row does (review: "drag by the whole row, as Slack and Linear do"); its hover
         // brings its tools in. The chevron turns over ease::TURN as the section folds (motion pass).
         let ghs = hover_state(ElementId::Name(format!("sb-section-grip-hover-{si}").into()), window, cx);
         let gk = hover_mix(&ghs, window, cx);
-        // Reason's group actions stay in while their menu is open (owner, Nov 29 23:58: "I don't see the arrow next,
-        // like the archive thing"): the archive popover keeps the Threads head's tools and chevron in.
+        // Reason's group actions stay in while their menu is open, so the fold arrow stays
+        // beside the archive box: the archive popover keeps the Threads head's tools and chevron in.
         let gk = if section.title.as_ref() == THREADS && nova_kit::overlays::shows(SETTLED_MENU, cx) { 1.0 } else { gk };
         let (ring, gk) = head_ring(&ring_id, gk, window, cx);
         let header = div()
@@ -3514,7 +3506,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
                     // A coding thread (BRAND 10): two lines, 48 high, in the Threads list like any other row.
                     Some(text) => thread_row(model, ch, text, selected, working, lead, nav_to(r), None, window, cx),
                     None => {
-                        // A channel says the project it works in (owner, Nov 19), quietly, before its dot or count.
+                        // A channel says the project it works in, quietly, before its dot or count.
                         // A tag is whole or absent (Nov 23: "Mobile..." was noise): like T3 Code's trailing meta it keeps its
                         // width and the name ellipsizes first; a project too long for the cap leaves the row and shows on hover.
                         let light = channel_meta(ch, &t).is_some();
@@ -3553,7 +3545,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
                 let ghs = hover_state(ElementId::Name(format!("sb-grip-hover-{}", ch.key).into()), window, cx);
                 let gk = if menu_open_on(&ch.key, cx) { 1.0 } else { hover_mix(&ghs, window, cx) };
                 // A project too long for its tag is left off the row: no hover tooltip either, as one drawn under the
-                // pointer covers the next row's name (owner, Nov 28 20:49: "a tooltip must not cover the list it labels").
+                // pointer covers the next row's name (a tooltip must not cover the list it labels).
                 // Every session row ends its hover with its "..." (Reason's), a thread's settle check just before it.
                 let more = Some(channel_more(&me, ch, h, selected, gk, ev, &t));
                 // Built only while the row is hovered: at rest the check takes no room over the title.
@@ -3597,7 +3589,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
     let profile_width = profile_w(nova_kit::platform::search_x());
     // Always there, a bare ring before any provider signs in, so Usage is one click away.
     let fit = foot_fit(profile_width, &model.usage, nova_kit::typeface::text_width(&name, SB_ROW, window), &|s| figures_w(s, window));
-    // Owner ("a bunch of random jitter stuff bottom left"): a row the footer's edge
+    // No jitter bottom left: a row the footer's edge
     // crossed showed its top through a fade there, a face's rim and the tops of its words. The list ends on the top of
     // that row instead: it shows whole once it clears the footer, and under the list there is only the sidebar's ground.
     // The page's height, not the window's: a shot draws a scene taller than its window on a canvas the root sizes (the
@@ -3828,7 +3820,7 @@ mod tests {
         assert_eq!(ring_tone(None, &d), (d.text3, "ink"), "no data tones as empty, never an alarm");
     }
 
-    /// Owner, Nov 16 night: a fill grows from 12 o'clock. Each provider's ring is whole now, so its fill runs clockwise
+    /// A fill grows from 12 o'clock. Each provider's ring is whole now, so its fill runs clockwise
     /// from the top by its used share.
     #[test]
     fn every_ring_fill_grows_from_the_top() {
@@ -4088,7 +4080,7 @@ mod tests {
         // Contract change: the parts are joined with SEP, which the row draws as a gap, never a comma.
         assert_eq!(m.code_line(&code("a", None)).as_deref(), Some("PR ready | 3 files"), "what is known of its session, in words");
         assert_eq!(m.code_line(&code("a", Some("feat/x | +5 -2"))).as_deref(), Some("feat/x | +5 -2"), "its own line first");
-        // Contract change (owner, Nov 19): a thread is always two lines; with nothing known it says where it runs.
+        // Contract change: a thread is always two lines; with nothing known it says where it runs.
         assert_eq!(m.row_h(&code("zz", None), ROW_H), TWO_LINE_H);
         assert_eq!(m.thread_line(&code("zz", None)).as_deref(), Some("This computer"));
         let chat = |line: Option<&str>| super::Channel { kind: Kind::Chat, line: line.map(Into::into), ..channel("c", false, false) };
@@ -4141,7 +4133,7 @@ mod tests {
         assert_eq!(dm_pitch(), ROW_H, "a Direct row is a row");
     }
 
-    /// Reason R2 and owner Nov 15: a bot is two lines (status while it works, else its latest message, else its status);
+    /// Reason R2: a bot is two lines (status while it works, else its latest message, else its status);
     /// a person and a Pilot with "Bigger Pilot rows" off one.
     #[test]
     fn a_bot_is_two_lines_and_says_only_what_its_data_has() {

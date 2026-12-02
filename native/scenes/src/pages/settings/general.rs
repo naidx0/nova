@@ -19,7 +19,7 @@ pub const ACCENTS: [u32; 5] = [0x7cc4ff, 0xffb894, 0x3fc27a, 0xff9a4d, 0x141414]
 /// the ground. It is stored as this value and drawn as the theme's first text colour.
 pub const INK_SIGNAL: u32 = 0x141414;
 
-/// Accent (owner, Nov 6 2026: "I liked more when it's just the color and the circles"): one plain colour circle per
+/// Accent (just the colour and the circles): one plain colour circle per
 /// accent, no text; the picked one sits in a ring.
 pub const ACCENT_DOT: f32 = 20.0;
 
@@ -81,9 +81,9 @@ const SK_PAD: f32 = 10.0;
 const SK_MAIN_TOP: f32 = SK_SIDE_TOP + 4.0;
 const SK_MAIN_PAD: f32 = SK_PAD + 4.0;
 /// The tile's corner less its 1 px border gives the face its corner. GPUI's overflow clip is a rectangle, so the
-/// skeleton's own halves carry this corner (owner, Nov 17: the unselected cards read square).
+/// skeleton's own halves carry this corner (the unselected cards read square).
 const THEME_CARD_R: f32 = 12.0;
-/// The tile is its border and the face: no padding between them, or the face floats in blank space (owner, Nov 17).
+/// The tile is its border and the face: no padding between them, or the face floats in blank space.
 const THEME_CARD_BORDER: f32 = 1.0;
 /// How far a tile's focus ring draws outside the tile; its card keeps this much more room.
 pub const THEME_RING_OUT: f32 = 2.0;

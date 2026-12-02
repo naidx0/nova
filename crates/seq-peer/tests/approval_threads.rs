@@ -1,4 +1,4 @@
-//! Owner decision Oct 23 2026 (wave 18): when a peer's run asks for a tool call its decider must answer, the person who
+//! Decision (wave 18): when a peer's run asks for a tool call its decider must answer, the person who
 //! prompted it can say why on a small thread under the approval, and the decider and the others can answer, before the
 //! decider decides. The decider's own answer is the only one that counts: a note never answers the approval and never
 //! reaches an agent. Each rule through the real sessions, with a case that passes it and one that trips it.

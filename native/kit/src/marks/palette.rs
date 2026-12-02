@@ -1,5 +1,5 @@
-//! The vibrant palette shared by pilots, people and workspaces (owner, Nov 6: "our colours seem a little dead,
-//! monotone").
+//! The vibrant palette shared by pilots, people and workspaces (the old colours read a little dead,
+//! monotone).
 //!
 //! The ink default plus nine saturated hues picked in oklch at chroma 0.17 to 0.2 where sRGB allows (amber, green,
 //! teal and cyan reach less) and lightness 0.55 to 0.62 on light, 0.65 to 0.72 on dark. Each swatch carries three values:
@@ -41,7 +41,7 @@ pub const PALETTE: [Swatch; 10] = [
     Swatch { name: "cyan", ink_light: 0x0090a8, ink_dark: 0x0eb1cd, fill: 0x058298 },
 ];
 
-/// The saturated row (owner, Nov 6 02:03Z: "more vibrant colours" for the New Pilot flow): the same three values per
+/// The saturated row (more vibrant colours for the New Pilot flow): the same three values per
 /// swatch under the same contrast and eye rules, at full chroma. A Pilot's colour picker offers it; names, people and
 /// workspaces keep the muted row. Its indices follow the muted row's ([`VIVID_AT`] onward), so a stored colour index
 /// says which row it is in.
@@ -166,7 +166,7 @@ pub fn shade(v: u32, t: f32) -> u32 {
 }
 
 /// The eye colour on `surface` for a mark in `ink`. Light surfaces get a soft tint of the ink, not
-/// white holes (owner, Nov 5: "white eyes in light mode look off"); dark ones keep the surface,
+/// white holes (white eyes in light mode look off); dark ones keep the surface,
 /// which reads as dark pupils.
 pub const EYE_TINT: f32 = 0.62;
 pub fn eye(ink: u32, surface: u32) -> u32 {
@@ -211,8 +211,8 @@ pub fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// The Lead's clean stencil (owner, Nov 6: "the white guy with the black eyes, or the black guy that looks
-/// different on different modes"): a solid face with contrasting eyes, flat and crisp. On a light surface the face is
+/// The Lead's clean stencil (a white face with black eyes, or a black one, that looks right in either
+/// mode): a solid face with contrasting eyes, flat and crisp. On a light surface the face is
 /// near black with white eyes; on a dark one it is near white with dark eyes. Returns `(face, eyes)`.
 pub fn stencil(dark_theme: bool) -> (u32, u32) {
     if dark_theme {

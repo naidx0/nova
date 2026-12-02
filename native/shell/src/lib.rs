@@ -1,6 +1,6 @@
 //! nova-shell: window chrome, sidebar, page header and the app frame (COMPONENTS A).
 //!
-//! The app fills the real OS window (owner, Nov 5): no drawn frame, backdrop or fake traffic
+//! The app fills the real OS window: no drawn frame, backdrop or fake traffic
 //! lights. macOS draws its own traffic lights over a transparent title bar, placed to match the
 //! reference; on Windows the caption buttons are ours, drawn with the system's Segoe Fluent Icons
 //! and hit-tested as the native minimise, maximise (snap layouts) and close areas.

@@ -1,4 +1,4 @@
-//! Wave 16 (owner Oct 26, decision A): a rail row shows the start of what the agent last said under its title.
+//! Wave 16 (decision A): a rail row shows the start of what the agent last said under its title.
 //! `Thread.preview` is the newest agent text message, cut to a short head; a thread with none has no preview.
 use sequence_core::Store;
 use std::path::PathBuf;

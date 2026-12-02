@@ -1,6 +1,6 @@
-//! Naming a chat after its first turn (owner, wave 6: "auto-naming must produce a meaningful name after the first turn using
-//! a cheap model (not the first word like 'hello')"). Pure: the prompt a cheap model is asked, which model that is, and how
-//! its answer is cleaned into a title. The app runs the model (`app/src-tauri/src/naming.rs`); a person's rename always wins.
+//! Naming a chat after its first turn: a cheap model gives it a meaningful name after the first turn, not its first word
+//! (such as 'hello'). Pure: the prompt a cheap model is asked, which model that is, and how its answer is cleaned
+//! into a title. The app runs the model (`app/src-tauri/src/naming.rs`); a person's rename always wins.
 
 /// The cheap model each agent names chats with, in order of preference: the agent, its model, and its effort.
 pub const TITLE_MODELS: &[(&str, &str, Option<&str>)] = &[
@@ -68,7 +68,7 @@ pub fn cheap_model(
         })
 }
 
-/// The kinds of chat, one table (wave 27, owner: the chat's icon says what the work is). `(id, label)`: a plain conversation, the web
+/// The kinds of chat, one table (wave 27: the chat's icon says what the work is). `(id, label)`: a plain conversation, the web
 /// (browsing, email, external sources), deep research, code or code review, a plan or to-do list, and orchestration (a team of agents).
 pub const TOPICS: &[(&str, &str)] = &[
     ("chat", "Chat"),

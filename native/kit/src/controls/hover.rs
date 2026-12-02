@@ -51,7 +51,7 @@ fn fade_with(state: Entity<Tween>, dur_in: Duration, dur_out: Duration) -> impl 
 /// How much of the hover wash a press adds on top of a full hover: the pressed row reads one step deeper.
 pub const PRESS_WASH: f32 = 0.9;
 
-/// The press of the clickable `id` (owner, Nov 27 2026: "you don't feel like you interact with it"): full on the frame
+/// The press of the clickable `id` (so you feel that you interact with it): full on the frame
 /// the button goes down, easing out over `ease::PRESS` when it comes up or the pointer leaves. It never delays the
 /// click; the click still lands on mouse-up as before.
 pub fn press_state(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Entity<Tween> {
@@ -127,7 +127,7 @@ pub fn mix(base: Hsla, over: Hsla, amount: f32) -> Hsla {
     base.blend(over.opacity(amount))
 }
 
-/// The slot beside a row that the row's hover reveals (owner, Nov 5 19:57Z: an X slots out beside a row on hover
+/// The slot beside a row that the row's hover reveals (an X slots out beside a row on hover
 /// instead of x marks shown at rest). The row keeps `w` for it so nothing else moves; at rest the slot is empty (no
 /// glyph, no hit target); while the row's hover `state` is on, `child` fades in and slides its last 8 px in from the
 /// right over the hover fade (reduced motion: it only fades).

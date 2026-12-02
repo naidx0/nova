@@ -346,9 +346,9 @@ fn enter_on_the_reopened_dm_settings_selector_keeps_codex(cx: &mut TestAppContex
     assert_eq!(pilot(&api, &mate), ("codex".into(), Some("gpt-a".into())), "Enter keeps the Pilot on Codex");
 }
 
-/// The owner ("choose your agent first"): the model menu lists one agent's models at a time, so an
+/// Choose the agent first: the model menu lists one agent's models at a time, so an
 /// `<Agent>:<name>` row of another agent is reached by pressing that agent's tab first.
-/// The owner ("I don't like the effort picker under the model, I'd like to pop it to the right."): a level is in the flyout beside the menu; Right brings it out.
+/// The effort picker pops out to the right of the model, not under it: a level is in the flyout beside the menu; Right brings it out.
 fn effort_out(cx: &mut VisualTestContext, sel: &str) {
     let s: &'static str = Box::leak(sel.to_string().into_boxed_str());
     if sel.starts_with("model-menu-level-") && cx.debug_bounds(s).is_none() {

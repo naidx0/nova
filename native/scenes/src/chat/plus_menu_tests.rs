@@ -1,4 +1,4 @@
-//! Ticket 1043 (owner walkthrough, Nov 12 2026): the composer's + menu is Attach (images included), the tools and the
+//! Ticket 1043: the composer's + menu is Attach (images included), the tools and the
 //! slash commands; Image, Screenshot and Sandbox are gone from it.
 #![cfg(test)]
 use gpui::{div, App, AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window};
@@ -103,7 +103,7 @@ fn t1043_the_plus_menu_lists_attach_the_tools_and_the_slash_commands(cx: &mut Te
     frames(cx);
     for t in super::tools::TOOLS {
         assert!(drawn(format!("composer-tools-tool-{}", t.id), cx), "the {} tool is listed", t.name);
-        // Owner, Nov 17: a tool shows its painted tile wherever it is added, the + menu's list included.
+        // A tool shows its painted tile wherever it is added, the + menu's list included.
         assert!(drawn(format!("tile-{}", t.icon), cx), "the {} tool wears its painted tile", t.name);
     }
     let commands = cx.debug_bounds("composer-add-commands").expect("the Commands row").center();

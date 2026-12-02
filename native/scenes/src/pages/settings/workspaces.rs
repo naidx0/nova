@@ -636,8 +636,8 @@ fn titled(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect::<String>().replace('-', " ")).unwrap_or_default()
 }
 
-/// Plan section 14, P4 (owner, Nov 20 2026: "letting people choose when adding a project folder or github repo ... with
-/// a color as well like T3 Code does"): under a project's row, its icon (its letters, or one of the sixteen glyphs),
+/// Plan section 14, P4 (people choose an icon and a colour when adding a project folder or GitHub repo, as T3 Code
+/// does): under a project's row, its icon (its letters, or one of the sixteen glyphs),
 /// its colour (one of the eight) and its style (filled, or plain on no fill), each option drawn as the tile it makes; a
 /// press keeps it at once, Done closes.
 fn look_picker(path: &SharedString, look: &ProjectLook, cx: &App) -> Div {
@@ -681,7 +681,7 @@ fn look_picker(path: &SharedString, look: &ProjectLook, cx: &App) -> Div {
         .child(line("Style", styles.into_iter().map(IntoElement::into_any_element).collect(), None))
 }
 
-/// T5 (owner: "where do you add a project ... how do we pull them back"): the workspace's folders with Add project and
+/// T5 (where a project is added, and how a removed one comes back): the workspace's folders with Add project and
 /// Remove, and under them the removed ones with Add back.
 ///
 /// A table, not a card of pills: the folders flush on the page with a hairline under
@@ -1353,8 +1353,8 @@ mod tests {
         }
     }
 
-    /// Plan section 14, P4 (owner, Nov 20 2026: "letting people choose when adding a project folder ... with a color as
-    /// well like T3 Code does"), on a person's data: a project's row leads with its tile; pressing it opens a row of
+    /// Plan section 14, P4 (people choose an icon and a colour when adding a project folder, as T3 Code
+    /// does), on a person's data: a project's row leads with its tile; pressing it opens a row of
     /// icons (its letters and every glyph) and a row of every colour under the row; a press is kept in the store at once,
     /// and the sidebar's coding thread in that project wears it. Done closes the picker, and a folder Add project links
     /// opens it under its own row.

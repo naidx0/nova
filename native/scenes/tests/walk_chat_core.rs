@@ -84,7 +84,7 @@ fn the_grown_box_keeps_plus_and_send_in_its_corners(cx: &mut TestAppContext) {
     let composer = vcx.update(|_, cx| view.read(cx).composer.clone());
     composer.update(vcx, |c, cx| c.set_text("first line\nsecond line", cx));
     frames(vcx);
-    // Read once the grow has settled: since the box rests as the one row (owner, Nov 29 12:50: "it's still too thick... Reason Machines and Grokbot were much thinner"), two lines grow it from
+    // Read once the grow has settled: since the box rests as the one row (thinner, as Reason Machines' and Grokbot's are), two lines grow it from
     // 46 on the spring, where the two layers' 93 had already been taller than the check.
     nova_kit::motion::skip_ahead(nova_kit::motion::spring::GROW.settle * 2);
     frames(vcx);

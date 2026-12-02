@@ -56,7 +56,7 @@ mod tests;
 pub use avatar::{colour_fill, initials, initials_ink, is_person_colour, person_colour, person_fill, Avatar, Logo, LogoContent};
 pub use own::{is_own, own, own_photo, set_own_photo};
 
-/// Owner, Nov 17 ("make it very clear and configurable how it moves"): Settings > General > Pilot motion. Off holds
+/// How a Pilot moves is clear and configurable: Settings > General > Pilot motion. Off holds
 /// every Pilot in its rest pose, as the OS's Reduce motion does, and the eyes alone show the state.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PilotMotionOff(pub bool);

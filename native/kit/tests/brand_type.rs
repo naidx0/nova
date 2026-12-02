@@ -1,4 +1,4 @@
-//! BRAND 5 (owner, Nov 23 2026: "type and spacing don't follow the brand book"): every text size and line height in the
+//! BRAND 5 (type and spacing follow the brand book): every text size and line height in the
 //! app's source is one the brand book's type table names. The table is read from BRAND.md, not copied here, so a
 //! change to the book moves the guard with it.
 

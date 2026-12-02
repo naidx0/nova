@@ -57,7 +57,7 @@ fn every_new_pilot_step_has_back_and_it_returns_to_the_previous_step(cx: &mut Te
         describe::reset(cx);
     });
     let (nova, cx) = open(cx, "pilots/new");
-    // Contract change (owner, Nov 29: chat-style setup is dropped): New Pilot is one form, so there is no step to go
+    // Contract change (chat-style setup is dropped): New Pilot is one form, so there is no step to go
     // back to; Cancel leaves it for the list, making nothing.
     assert!(cx.debug_bounds("describe-form").is_some(), "the one form");
     assert_eq!(route(&nova, cx), Route::SettingsPage("pilots/new".into()));

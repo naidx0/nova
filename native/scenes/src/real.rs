@@ -406,20 +406,19 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     }
     // The Pilot DMs with a sub-thread at work, at any depth; that Pilot reads as working.
     let busy_dms: std::collections::HashSet<i64> = all.iter().filter(|t| t.parent_id.is_some() && !t.archived && busy(t)).filter_map(|t| top_of(t)).map(|top| top.id).filter(|id| pilot_dms.contains_key(id)).collect();
-    // Owner ("the way it's sorted in threads is really uneven"): newest activity first, and a
+    // Threads sort evenly: newest activity first, and a
     // run at work is activity now, so it never sits low however long ago it started.
     nova_data::sequence_core::sort::by_key(&mut threads, |(at, c)| (std::cmp::Reverse(c.live), std::cmp::Reverse(*at)));
     let mut threads: Vec<Channel> = threads.into_iter().map(|(_, c)| c).collect();
-    // Group chats are Direct chats (owner, Nov 8 2026): a row in the Direct list under the people and
+    // Group chats are Direct chats: a row in the Direct list under the people and
     // Pilots, with a stacked face of the group's first members, on the chat's own `g<chat>` route.
     // The workspace's people are you and the friends the peer node lists, in the order this machine first saw them: each
     // keeps a colour of their own among them, in a Direct row, a group's face stack and a chat alike.
     let friends = api.live.get().and_then(|l| l.peers.get().cloned()).map(|p| nova_data::peers::friends(&p)).unwrap_or_default();
     crate::people::set_roster(Some(crate::people::first_seen(std::iter::once(crate::people::ME.to_string()).chain(friends.iter().map(|f| f.key.clone())))));
     let mates = api.teammates_list(None).unwrap_or_default();
-    // Owner, Nov 30 01:05 ("The archive thing on Hover looks pretty cool. She should definitely provide more information
-    // there"): what the archive box says of each settled thread: the Pilot whose DM it came from, else its agent; the
-    // other computer it ran on; its branch; its PR's last read state, else a stopped or failed run.
+    // The archive box on hover gives more information. What it says of each settled thread: the Pilot whose DM it
+    // came from, else its agent; the other computer it ran on; its branch; its PR's last read state, else a stopped or failed run.
     let settled: Vec<nova_shell::sidebar::Settled> = {
         use nova_kit::overlays::Lead;
         let s = api.store.lock().unwrap();
@@ -501,8 +500,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     if !channels.is_empty() {
         sections.push(Section { title: nova_shell::sidebar::CHANNELS.into(), channels });
     }
-    // Owner ("that header should always stay there"): the Threads head shows with no threads under it, and nothing
-    // under it says so ("people can tell if there's something under it").
+    // The Threads head always stays: it shows with no threads under it, and nothing under it says so (people can
+    // tell whether something is under it).
     sections.push(Section { title: nova_shell::sidebar::THREADS.into(), channels: threads });
     // Threads pinned in the store (Pin before the sidebar was the person's) open the Pinned block; the layout's pins go first.
     let waiting = waiting_count(api);
@@ -541,7 +540,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         logo,
         nav: vec![
             NavItem { icon: "plus", label: "New".into(), meta: Some(shortcut("cmd-n")), route: Route::NewThread },
-            // Owner, Nov 27 (Reason's sidebar): Search is a row under New; it opens search, as Cmd+Shift+K does.
+            // As in Reason's sidebar, Search is a row under New; it opens search, as Cmd+Shift+K does.
             NavItem { icon: "search", label: "Search".into(), meta: Some(shortcut("cmd-shift-k")), route: Route::Search(SharedString::default()) },
             // Home holds Needs you (docs/sidebar-clean-plan.md slice 1): the waiting count lights its row.
             NavItem { icon: nova_shell::sidebar::HOME_ICON, label: "Home".into(), meta: (waiting > 0).then(|| waiting.to_string().into()), route: Route::Home },
@@ -851,7 +850,7 @@ mod tests {
         assert_eq!(m.recent, [SharedString::from(thread_key(chat))], "the thread opened, by its row key");
     }
 
-    /// Owner ("the way it's sorted in threads is really uneven"): Threads is newest activity
+    /// Threads sort evenly: Threads is newest activity
     /// first, and a run at work is activity now, so it heads the list however long ago it started.
     #[test]
     fn threads_sort_by_last_activity_and_a_running_one_is_never_low() {
@@ -954,8 +953,8 @@ mod tests {
         assert_eq!(m.lit(&th.route()).as_deref(), Some(code_key.as_str()), "and its own row lights, not the channel's");
         // Without a worktree of its own it is a side thread again.
         api.store.lock().unwrap().set_thread_worktree(code, None).unwrap();
-        // Contract change (owner: "that header should always stay there, even if you don't have any open at the
-        // moment"): the Threads section stays with no row in it; it was dropped.
+        // Contract change: the Threads header always stays, even with none open, so the section stays with no row in
+        // it; it was dropped.
         let rows: Vec<(String, usize)> = sidebar(&api).sections.iter().map(|s| (s.title.to_string(), s.channels.len())).collect();
         assert_eq!(rows, [("Channels".to_string(), 1), ("Threads".to_string(), 0)], "with no worktree of its own it is a side thread again: only the channel lists");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1185,7 +1184,7 @@ mod tests {
         assert_eq!(rows(&api), vec![("Threads".to_string(), vec![t1])], "Team's sidebar: no loose thread");
     }
 
-    /// Round 2 (a), the owner's real store: a v40 store whose one workspace is "Personal" (owner devuser, a linked
+    /// Round 2 (a), a real store: a v40 store whose one workspace is "Personal" (owner devuser, a linked
     /// folder, a thread in it) and nothing kept upgrades to that one workspace as Personal, and the sidebar still shows
     /// the thread (no second, empty "Personal").
     #[test]
@@ -1279,8 +1278,8 @@ mod tests {
         assert_eq!(titles(cx), ["p2"], "the switch redraws the sidebar from B's projects");
     }
 
-    /// The sidebar drawn on a temp store: a group chat gets a Direct row under the people and Pilots
-    /// (owner, Nov 8 2026), Home shows what waits and follows the events that move it, and long names stay
+    /// The sidebar drawn on a temp store: a group chat gets a Direct row under the people and Pilots,
+    /// Home shows what waits and follows the events that move it, and long names stay
     /// inside the sidebar with an ellipsis instead of running off its edge.
     #[gpui::test]
     fn group_chats_the_waiting_count_and_long_names_on_the_drawn_sidebar(cx: &mut gpui::TestAppContext) {
@@ -1318,17 +1317,17 @@ mod tests {
         };
         let (home, sections, direct) = read(cx);
         assert_eq!(home, None, "nothing waits yet");
-        // The group chats are Direct chats (owner, Nov 8 2026): rows under Direct, no "Group chats" section,
+        // The group chats are Direct chats: rows under Direct, no "Group chats" section,
         // on the chat's own `g<chat>` key.
         assert!(!sections.iter().any(|s| s.0 == "Group chats"), "{sections:?}");
         assert!(direct.contains(&group_key("c-crew")), "the group is a Direct row: {direct:?}");
-        // Every thread is a chat among its people now (owner, Nov 5 2026): one made from a thread stays in its section.
+        // Every thread is a chat among its people now: one made from a thread stays in its section.
         assert!(sections.iter().any(|s| s.1.contains(&thread_key(made))), "{sections:?}");
         let keys: Vec<&String> = sections.iter().flat_map(|s| &s.1).collect();
         assert_eq!(keys.iter().filter(|k| ***k == thread_key(made)).count(), 1, "a group's thread is listed once: {sections:?}");
 
         // Long names end inside the sidebar, short of the row's right edge. UX batch 3 widens it by 16.
-        // Contract change (owner, Nov 28 2026: "the left sidebar looks quite small compared to the whole space"): the
+        // Contract change (the sidebar read small beside the whole window): the
         // sidebar grows with the window, so the edge is 283 at the 280 floor plus what the drawn sidebar grew past it.
         let grown = cx.update(|_, _| nova_kit::units::sidebar_open_w()) - nova_kit::units::SIDEBAR_W;
         let edge = gpui::px(283. + grown);
@@ -1660,7 +1659,7 @@ mod tests {
         assert!(moves_sidebar_on("thread://event", &asked_ev), "so does a new question");
         let delta = nova_data::serde_json::json!({ "thread_id": asks, "event": { "type": "text" } });
         assert!(!moves_sidebar_on("thread://event", &delta), "a streamed token does not");
-        // Owner ("It's showing that it's running forever"): the run's end is stored with its exit
+        // A finished run must not show as running forever: the run's end is stored with its exit
         // event; the row stops working then, not when the settlement comes, which a harness call in flight holds back.
         let ended = nova_data::serde_json::json!({ "thread_id": asks, "event": { "type": "exit" } });
         assert!(moves_sidebar_on("thread://event", &ended), "a run's end repaints its row");

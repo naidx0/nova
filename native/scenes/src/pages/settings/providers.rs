@@ -22,7 +22,7 @@ use nova_kit::units::{sp_2, sp_4, sp_5, sp_8};
 use super::clis;
 use super::ui::{brand, column, gap, row};
 
-/// The provider's harness logo: Google's is Antigravity (owner, Nov 6).
+/// The provider's harness logo: Google's is Antigravity.
 pub fn harness(kind: &str) -> &str {
     match kind {
         "gemini" => "antigravity",
@@ -579,7 +579,7 @@ fn default_model_row(kind: &str, cx: &mut App) -> Option<Div> {
     Some(super::master_detail::field_row(format!("models-{kind}-default-row"), "Default model", None, Some(control), false, cx))
 }
 
-/// The Shown Select's value (owner Nov 25): the shown models' names, as many in full as fit `room` by `width`, then
+/// The Shown Select's value: the shown models' names, as many in full as fit `room` by `width`, then
 /// "+N" for the rest; "<shown> of <total>" when not even the first name fits.
 fn shown_value(names: &[SharedString], total: usize, room: f32, width: impl Fn(&str) -> f32) -> String {
     let n = names.len();
@@ -1542,7 +1542,7 @@ pub(crate) fn takes_key(kind: &str) -> bool {
 }
 
 /// "Use an API key instead" under Connect: a key is always reachable, so it shows wherever Connect is not already the
-/// key path (owner council: the CLI being installed must not hide the key).
+/// key path (the CLI being installed must not hide the key).
 pub fn key_link(kind: &str, cli: bool) -> bool {
     takes_key(kind) && connect_by(kind, cli) != Some(ConnectBy::Key)
 }
@@ -1721,7 +1721,8 @@ fn account_row(p: &Prov, a: &AccountRow, window: &mut Window, cx: &App) -> super
     };
     let tsel = format!("acct-{}-trail", a.id);
     // T3's default marker sits right after the name (its badge); ours is the crown, on the default alone.
-    // `fill`: the plan and email take the room the name leaves, and the email is what cuts (owner, shot 13: the name read "Co...").
+    // `fill`: the plan and email take the room the name leaves, and the email is what cuts (the name had been cut to
+    // "Co...").
     let mut r = row(ElementId::Name(format!("acct-{}", a.id).into()), account_name(p, a)).flush().edge().fill().lead(div(), ACCT_X, ACCT_X);
     if a.is_default {
         let csel = format!("acct-crown-{}", a.id);
@@ -3632,8 +3633,8 @@ fn detail(p: &Prov, window: &mut Window, cx: &mut App) -> Div {
             "provider-{kind}-check:{}",
             if checking { "Checking" } else { "Check again" }
         );
-        // While it runs, the working mark and "Checking" stand in the button's place (owner, shot 13: "a loading
-        // animation if it's showing checking").
+        // While it runs, the working mark and "Checking" stand in the button's place (a loading
+        // animation while it shows Checking).
         right = if checking {
             right.child(div().debug_selector(move || sel).child(super::ui::busy(&format!("provider-{kind}-check"), "Checking", window, cx)))
         } else {
@@ -4085,7 +4086,7 @@ mod tests {
         assert!(models_matching(ids, "grok").is_empty());
     }
 
-    /// Owner Nov 25: the Shown value is names while they fit, then "+N", and the count when not even one fits; never a
+    /// The Shown value is names while they fit, then "+N", and the count when not even one fits; never a
     /// name cut short (one character a unit here).
     #[test]
     fn the_shown_value_is_names_then_plus_the_rest_then_a_count() {
@@ -4964,7 +4965,7 @@ mod tests {
         let id = api.accounts_add("claude", "Work", NewAccount::CliSignIn).unwrap().id;
         cx.update(|_, cx| cx.refresh_windows());
         redraw(cx);
-        // Accounts open under their provider (owner, Nov 17): open Claude first.
+        // Accounts open under their provider: open Claude first.
         click(cx, "provider-claude");
         let second = api.accounts_add("claude", "Home", NewAccount::CliSignIn).unwrap().id;
         cx.update(|_, cx| cx.refresh_windows());

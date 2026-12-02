@@ -1,4 +1,4 @@
-//! BRAND 6 (owner, Nov 23 2026: "type and spacing don't follow the brand book"): every gap, padding and margin written
+//! BRAND 6 (type and spacing follow the brand book): every gap, padding and margin written
 //! in the app's source is on the brand book's space scale, one of its named gaps, or a padding, inset or gap its
 //! component table names. The set is read from BRAND.md, not copied here, so a change to the book moves the guard.
 
@@ -116,8 +116,8 @@ fn is_space_name(name: &str) -> bool {
     space && !place && !axis
 }
 
-/// The file's own `const NAME: f32 = <number>;` that [`is_space_name`] calls space (owner, Nov 23 2026: a named 20
-/// hid off the scale as `PAD`).
+/// The file's own `const NAME: f32 = <number>;` that [`is_space_name`] calls space (a named 20 once hid off the scale
+/// as `PAD`).
 fn space_consts(src: &str) -> Vec<(String, f32)> {
     src.lines()
         .filter_map(|l| {

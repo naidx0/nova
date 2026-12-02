@@ -5,16 +5,16 @@
 //!
 //! Rules (the matrix is [`permitted`], tested cell by cell in `tests/roles_matrix.rs`):
 //! - the owner cannot be removed, demoted, or leave; ownership moves only by [`MemberOp::Transfer`];
-//! - the owner and admins remove members and admins (owner decision Oct 22 2026: an admin may remove another
+//! - the owner and admins remove members and admins (an admin may remove another
 //!   admin; before, only the owner could);
 //! - anyone removes (leaves) themselves, and anyone removes an agent they pay for;
 //! - only the owner deletes the chat, appoints or demotes admins, and transfers ownership;
 //! - an agent always bills the person who adds it (or the person whose agent added it): an `AddAgent` whose
 //!   origin would bill anyone else is refused, so cost can never be pushed onto another member;
 //! - removing a person removes every agent that billed them;
-//! - the owner and admins change what a person may see (`SetAccess`: history from before their join, owner decision
-//!   6, on by default) and the chat's default for new people (`SetDefaults`);
-//! - only the owner decides a person's permission mode (`Access::mode`, owner decision Oct 23 2026, wave 18): the mode
+//! - the owner and admins change what a person may see (`SetAccess`: history from before their join,
+//!   on by default) and the chat's default for new people (`SetDefaults`);
+//! - only the owner decides a person's permission mode (`Access::mode`, wave 18): the mode
 //!   that person's prompts run with on the owner's agents, chosen when adding them (Auto or Skip in the app) and changed
 //!   from the roster; nobody chooses their own, and without one it is `ask` (the owner approves every call).
 //!
@@ -46,9 +46,9 @@ impl Role {
 /// run with on the chat owner's agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Access {
-    /// The chat's history from before this person joined (owner decision 6: yes by default).
+    /// The chat's history from before this person joined (yes by default).
     pub history: bool,
-    /// The permission mode this person's prompts run with on the owner's agents (owner decision Oct 23 2026, wave 18),
+    /// The permission mode this person's prompts run with on the owner's agents (wave 18),
     /// only ever set by the chat owner. `None`: not set, which reads as [`FALLBACK_MODE`]. In a request, `None` keeps
     /// what is there (an admin changing history leaves the mode alone); in an admission, the chat's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,7 +94,7 @@ struct Invite {
     by: String,
     expires_at: i64,
     used: bool,
-    /// Let the redeemer in without the owner's or an admin's yes (owner decision Oct 23 2026: one approval unless the
+    /// Let the redeemer in without the owner's or an admin's yes (one approval unless the
     /// maker marked the invite auto-accept).
     auto_accept: bool,
     /// The key that presented the secret and waits for a yes: the invite is spent on it, nobody else can use it.
@@ -177,7 +177,7 @@ pub enum MemberOp {
         #[serde(default)]
         access: Option<Access>,
     },
-    /// A team admin or technical staff asks the chat's owner to let them in (owner decision Oct 23 2026: nobody adds
+    /// A team admin or technical staff asks the chat's owner to let them in (nobody adds
     /// themselves). The owner accepts or declines with one click. Handled by the host only.
     RequestAccess,
     /// Team chats: invite the team member `member_id`. A request only: the host turns it into an invitation of the key
@@ -346,7 +346,7 @@ pub enum Action {
     SetAccess,
     /// Change what new people may see.
     SetDefaults,
-    /// Decide a person's permission mode, or the mode new people get (owner decision Oct 23 2026, wave 18: the chat
+    /// Decide a person's permission mode, or the mode new people get (wave 18: the chat
     /// owner only, since it decides how the owner's agents run on the owner's plan).
     SetMode,
 }
@@ -521,7 +521,7 @@ impl Roster {
         self.person(self.billing(agent_id).person()?)
     }
 
-    /// Whether the chat should show who owns agent `agent_id` (owner decision Oct 23 2026, wave 18): when its owner is
+    /// Whether the chat should show who owns agent `agent_id` (wave 18): when its owner is
     /// not the chat's owner (the host), or when another agent of the chat runs the same provider. Otherwise the provider's
     /// logo and the agent's name already say which agent it is.
     pub fn shows_owner(&self, agent_id: &str) -> bool {

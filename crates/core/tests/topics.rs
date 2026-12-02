@@ -1,4 +1,4 @@
-//! The topic of a chat (wave 27, owner: the chat's icon says what the work is): schema version 6 adds it to threads and to group chats,
+//! The topic of a chat (wave 27: the chat's icon says what the work is): schema version 6 adds it to threads and to group chats,
 //! every chat from before is a plain "chat", only the kinds of `naming::TOPICS` are stored, and a group chat keeps its own.
 use sequence_core::naming::{DEFAULT_TOPIC, TOPICS};
 use sequence_core::store::Store;

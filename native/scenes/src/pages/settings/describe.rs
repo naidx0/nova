@@ -1,5 +1,5 @@
-//! 605g, New Pilot, the one form every entry opens (owner, Nov 29: chat-style setup is dropped, "Form steps simple,
-//! imaginative, as few steps as we can"): the first run's "Make it yours" form in a focus card, its name, look,
+//! 605g, New Pilot, the one form every entry opens (chat-style setup is dropped; the form's steps are simple,
+//! imaginative and as few as can be): the first run's "Make it yours" form in a focus card, its name, look,
 //! colour, access and model, then Create Pilot. Every choice arrives filled (a free name, a colour, the access already
 //! chosen for Pilots), so Create works at once; nothing is made until it is pressed.
 //!
@@ -984,7 +984,7 @@ mod tests {
         out
     }
 
-    /// ui-r4 finding 17 (owner: "keep one, fix it"): every way into New Pilot, found by a scan of native/'s code,
+    /// ui-r4 finding 17 (keep one flow and fix it): every way into New Pilot, found by a scan of native/'s code,
     /// names the one flow: the bare "pilots/new" route or `open_new_pilot`, never a step route of a second flow.
     #[gpui::test]
     fn every_new_pilot_entry_opens_the_one_flow(cx: &mut TestAppContext) {

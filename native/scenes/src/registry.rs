@@ -498,7 +498,7 @@ pub const SCENES: &[Scene] = &[
     chat_scene!("105h", "dm-hero", Hero105h, Route::Dm("Lead".into())),
     chat_scene!("105m", "dm-structured-reply", Reply105m, Route::Dm("Lead".into())),
     chat_scene!("105g", "dm-goal", Goal105g, Route::Dm("Lead".into())),
-    // Owner (Nov 15 night): a file opens side by side within its channel, the chat kept on the left.
+    // A file opens side by side within its channel, the chat kept on the left.
     chat_scene!(
         "214f",
         "channel-file-beside",
@@ -842,7 +842,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // Grok Bot's picker (owner, Nov 15 2026): one @ list for Pilots, routines and plugins.
+    // Grok Bot's picker: one @ list for Pilots, routines and plugins.
     Scene {
         id: "m02",
         name: "mention-picker-mixed",
@@ -1275,7 +1275,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // An experiment (not for main until the owner picks): the coding thread's run panel drafts. A, the
+    // An experiment (not for main until one is picked): the coding thread's run panel drafts. A, the
     // panel as Details; B, the line under the box and its card; C, the rail. Each at the reference window and the
     // smallest the app opens at, and with long names. Kept just before 202, whose `scene_route` stages them away.
     ob_scene!("ob-card", "run-card", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
@@ -2401,7 +2401,7 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
-    // New Pilot, the one form (owner, Nov 29: chat-style setup is dropped): the first run's "Make it yours" form and
+    // New Pilot, the one form (chat-style setup is dropped): the first run's "Make it yours" form and
     // Create Pilot. The talk's steps (605h to 605k) went with the talk.
     Scene {
         id: "605g",

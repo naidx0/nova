@@ -16,7 +16,7 @@ use crate::chrome::{caption_buttons, Chrome};
 
 pub enum HeaderTitle {
     Plain(SharedString),
-    /// "#nova-pricing": a channel's name on the bar's left as a session's is, the hash against it (owner, Nov 28 22:23).
+    /// "#nova-pricing": a channel's name on the bar's left as a session's is, the hash against it.
     Channel(SharedString),
     /// Parent 15/400 text-3, chevron-right 10 text-3, current 15/500 text-1.
     Breadcrumb(SharedString, SharedString),
@@ -197,7 +197,7 @@ pub fn header(title: HeaderTitle, right: Option<AnyElement>, chrome: Chrome, win
         .child(crate::chrome::title_strip(div().id("header-drag").absolute().left_0().top_0().size_full().window_control_area(WindowControlArea::Drag), cx))
         // One row of three: an equal flexible column each side and the room's name between them, so the name is
         // centred while there is room and gives way with an ellipsis, never running under the right slot (a 120-character
-        // title stays on one line; owner, Nov 6). A page's own toolbar title (Custom) takes the left column instead.
+        // title stays on one line). A page's own toolbar title (Custom) takes the left column instead.
         .child(
             div()
                 .absolute()
@@ -280,7 +280,7 @@ mod tests {
         assert!(src.contains("| HeaderTitle::Session { .. } |"), "a session's title takes the bar's left column");
     }
 
-    /// Owner, Nov 28 22:23 (shot 07): a channel's title is a session's, on the bar's left, "#name" with no space.
+    /// A channel's title is a session's, on the bar's left, "#name" with no space.
     #[test]
     fn a_channel_title_sits_left_as_a_sessions_does() {
         let src = include_str!("header.rs");

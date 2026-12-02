@@ -1,4 +1,4 @@
-//! Warm CLI sessions between a thread's turns (owner decision D1, docs/POLISH-PLAN.md 3.2). A chat turn that finished
+//! Warm CLI sessions between a thread's turns (docs/POLISH-PLAN.md 3.2). A chat turn that finished
 //! leaves its CLI process running here instead of closing it, and the thread's next turn takes it and sends only the new
 //! request: no packed history, no MCP restart, and the vendor's prompt cache stays warm.
 //!

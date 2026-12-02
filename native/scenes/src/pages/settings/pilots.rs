@@ -58,7 +58,7 @@ const REPLY_TOP: f32 = 246.;
 pub fn list(_window: &mut Window, cx: &mut App) -> Div {
     let t = cx.theme().clone();
     let list = ui(cx).pilots();
-    // New pilot: one choice per step, its name, its look, then what it runs on (owner, Nov 5).
+    // New pilot: one choice per step, its name, its look, then what it runs on.
     let new = Button::setting("new-pilot", "New Pilot", ButtonKind::Secondary).icon("plus").on_click(start_new);
     let new = div().debug_selector(|| "new-pilot".into()).child(new).into_any_element();
     // No Pilots: the section's add action alone.
@@ -157,7 +157,7 @@ fn start_new(e: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
 
 /// Opens New Pilot as the focus card over the current screen (T10: the route stays).
 pub fn open_new_pilot(w: &mut Window, cx: &mut App) {
-    // One flow for every entry (owner, Nov 19): the one-question focus card, whatever is installed.
+    // One flow for every entry: the one-question focus card, whatever is installed.
     super::describe::open(w, cx)
 }
 
@@ -338,7 +338,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
             div()
                 .flex()
                 .gap(u(8.))
-                // Owner, Nov 19 ("not shoving buttons in people's faces"): two actions here; the look changes from the
+                // No buttons shoved in people's faces: two actions here; the look changes from the
                 // face itself and Export sits with Memory and tools.
                 .child(Button::secondary("open-dm", "Open DM").on_click({
                     // The sidebar keys a DM by the pilot's id on the person's data, by name in the sample.
@@ -444,7 +444,7 @@ pub fn detail(slug: &str, window: &mut Window, cx: &mut App) -> Div {
     // Keyed as its DM is: by id on the person's data, by name in the sample.
     let key = if real_d.is_some() { c.slug.to_string() } else { c.name.to_string() };
     let does = does_card(&key, &c.name, cx);
-    // Owner, Nov 19 ("two or three at a time, so it doesn't shove stuff in your face"): the page shows one part of the
+    // Two or three things at a time, so nothing is shoved in the person's face: the page shows one part of the
     // Pilot at a time, picked from one segment under its head.
     let at = detail_tab(cx);
     let tabs = div().debug_selector(|| "pilot-tabs".into()).flex().child(Segmented::view("pilot-tabs", DETAIL_TABS, at).on_change(|i, w, cx| {
@@ -738,7 +738,7 @@ fn escape_to(page: Div, to: String, window: &mut Window, cx: &mut App) -> Div {
 /// A shape tile on the mark card: six of them fit the narrowest card, the smallest window at Large (about 340 inside).
 const MARK_TILE: f32 = 52.;
 
-/// The mark card (owner, Nov 16 — faces and bodies are one thing): the grid is the Good Company cast
+/// The mark card (faces and bodies are one thing): the grid is the Good Company cast
 /// (Nov 25: the retired faces and the gallery are gone), drawn in the chosen colour; the dot row under it picks that colour
 /// with the Accent picker's own circles. A body pick is worn at once and saved like a colour pick
 /// (`set_body` persists on the editor's pilot).
@@ -1082,7 +1082,7 @@ mod hire_words_tests {
         }
     }
 
-    /// Owner 03:10Z and 02:03Z: the 508 card's choices are the kit card's pills (controls::card primary and quiet), the
+    /// The 508 card's choices are the kit card's pills (controls::card primary and quiet), the
     /// same control the approval and rate-limit cards use. Contract change (ui-r4 finding 17): the New Pilot stepper this
     /// test also read is gone; the one flow's footer is `describe::tests::the_footer_is_one_decision_row_on_every_step`.
     #[test]
@@ -1102,7 +1102,7 @@ mod hire_words_tests {
         assert_eq!((LIST_ROW, super::super::developer::AGENT_ROW), (ITEM_H, ITEM_H), "one row height");
         assert!(LIST_PAD == ITEM_PAD && LIST_TITLE_X == ITEM_TEXT_X && LEAD == 24., "a 24 px face in the lead column, then the name");
         assert_eq!(CARD_GAP, super::super::ui::SECTION_GAP, "sections are the Agents page's gap apart");
-        assert_eq!(CARD_GAP, 32., "the section gap (owner, Nov 17: reason-ref/09-settings, was 40)");
+        assert_eq!(CARD_GAP, 32., "the section gap (reason-ref/09-settings, was 40)");
         let src = include_str!("pilots.rs");
         assert!(src.contains(".height(super::ui::LIST_ROW)") && src.contains("super::ui::LIST_PAD, super::ui::LIST_TITLE_X)"), "the list row uses the shared numbers");
         assert!(src.contains("gap(super::ui::CARD_GAP, defaults)"), "Defaults sits one card gap under Your Pilots");

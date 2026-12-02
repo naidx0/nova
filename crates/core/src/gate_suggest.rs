@@ -1,8 +1,8 @@
 //! The checks a project already has, read from its own files and never run: a `package.json`'s test, lint, typecheck
 //! and build scripts (with the package manager its lockfile names), a Cargo package's `cargo test` and `cargo clippy`,
 //! a Go module's `go test ./...` and `go vet ./...`, a Python project's `pytest`, and a Makefile's `test` target.
-//! Settings > Checks offers each one with an Add, so setting a project's checks up is a press per check (owner, review
-//! 6: "make it clear and easy to set up").
+//! Settings > Checks offers each one with an Add, so setting a project's checks up is a press per check: clear
+//! and easy to set up.
 
 use std::path::Path;
 

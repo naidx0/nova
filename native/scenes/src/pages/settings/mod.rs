@@ -251,7 +251,7 @@ pub const GROUPS: &[(&str, &[(&str, &str, &str, &str)])] = &[
             ("import", "download", "download", "Import"),
         ],
     ),
-    // Owner, Nov 19 ("easier to walk through"): the fourteen workspace pages in three short groups, by what they are
+    // Easier to go through: the fourteen workspace pages in three short groups, by what they are
     // for: who does the work, who is in the workspace, and where it runs.
     (
         "Pilots",
@@ -343,7 +343,7 @@ pub fn go(slug: impl Into<SharedString>) -> impl Fn(&ClickEvent, &mut Window, &m
 /// Settings nav rows: a 16 icon at 11 (the sidebar's size); the label follows the kit's one icon gap, as in the sidebar.
 pub const NAV_ICON_X: f32 = 11.0;
 pub const NAV_ICON: f32 = 16.0;
-/// The nav rail's width, its hairline included (owner, 22:51Z: "the Settings nav rail is small", sections bigger).
+/// The nav rail's width, its hairline included (the Settings nav rail was small; sections bigger).
 /// 264, a larger left column, wide enough that the growth shows.
 pub const NAV_W: f32 = 264.0;
 /// Its rows: 30 tall (bigger touch rows than the 26 of 601), 30 apart, inset 10.
@@ -536,7 +536,7 @@ fn settings_nav(current: &str, window: &mut Window, cx: &mut App) -> Div {
     let mut focused = (None, 0., 0.);
     let t = cx.theme().clone();
     // Group label centre 32 below the body top, first row centre 26 below a label, rows 30 apart, the next label 32
-    // below the last row centre; every edge on a whole pixel (owner, 22:51Z: "blurry jitter when switching tabs": the
+    // below the last row centre; every edge on a whole pixel (switching tabs jittered blurry: the
     // 601 rows sat on half pixels, which a 1x window draws soft).
     let mut nav = div().relative().w_full();
     let mut rows: Vec<gpui::AnyElement> = Vec::new();
@@ -845,7 +845,7 @@ pub fn home(window: &mut Window, cx: &mut App) -> Page {
 
 #[cfg(test)]
 mod tests {
-    /// T12 (owner walkthrough, Nov 6: "the tools icon needs to be the same within settings"): Settings > Tools and the
+    /// T12 (the tools icon is the same within settings): Settings > Tools and the
     /// "+" menu's Tools row draw the one crossed tools icon, from one constant.
     #[test]
     fn every_tools_entry_uses_the_one_tools_icon() {
@@ -933,9 +933,9 @@ mod tests {
         // as (`providers::summary`, tested there).
     }
 
-    /// Owner, 19:57Z: Tools and Memory read bunched. The Settings nav and the sidebar nav draw their labels one
+    /// Tools and Memory read bunched. The Settings nav and the sidebar nav draw their labels one
     /// icon gap (the kit's `units::nav`) after their icons, measured on a drawn window.
-    /// Owner, 22:51Z (image-2) and 23:30Z: Windows kept an empty row for the macOS traffic lights. On Windows the
+    /// Windows kept an empty row for the macOS traffic lights. On Windows the
     /// workspace switcher sits on the search's row, left of the glyph; on macOS it keeps its own row under the lights.
     #[gpui::test]
     fn on_windows_the_workspace_switcher_sits_on_the_search_row(cx: &mut gpui::TestAppContext) {
@@ -943,7 +943,7 @@ mod tests {
         for chrome in [nova_shell::Chrome::Win, nova_shell::Chrome::Mac] {
             let (_nova, cx) = cx.add_window_view(move |_, _| crate::Nova::new(Route::SettingsPage("general".into()), chrome));
             cx.run_until_parked();
-            // Contract change (owner, Nov 27: Search is a nav row under New): the head row's glyph is the sidebar button.
+            // Contract change (Search is a nav row under New): the head row's glyph is the sidebar button.
             let (ws, search, nav) = (cx.debug_bounds("sb-workspace").unwrap(), cx.debug_bounds("sb-toggle").unwrap(), cx.debug_bounds("nav-0-label").unwrap());
             let same_row = (ws.center().y - search.center().y).abs() < gpui::px(1.);
             assert_eq!(same_row, chrome == nova_shell::Chrome::Win, "{chrome:?}: switcher {ws:?}, search {search:?}");
@@ -953,7 +953,7 @@ mod tests {
         }
     }
 
-    /// 1037 (owner: "just have like a link to Pointcast and the way you set up your microphone"): Voice draws a Pointcast
+    /// 1037 (a link to Pointcast and to microphone setup is enough): Voice draws a Pointcast
     /// row whose note is visible text (no hover), with a button that opens Pointcast and one for microphone access.
     #[gpui::test]
     fn voice_links_to_pointcast_and_microphone_setup(cx: &mut gpui::TestAppContext) {
@@ -979,7 +979,7 @@ mod tests {
         }
     }
 
-    /// Owner, 22:51Z: the Settings nav rail is small (sections bigger) and switching tabs looks blurry. The rail is
+    /// The Settings nav rail was small (sections bigger) and switching tabs looks blurry. The rail is
     /// wider with bigger group labels and 30 px rows, and every label sits on a whole pixel (601 put them on halves).
     #[gpui::test]
     fn the_settings_nav_is_wide_with_big_rows_on_whole_pixels(cx: &mut gpui::TestAppContext) {
@@ -1005,9 +1005,8 @@ mod tests {
         let group = b(cx, "settings-group-1");
         assert!(f32::from(group.size.height) > nova_kit::typeface::Role::LABEL.size.ceil(), "group labels bigger than 11.5: {group:?}");
         assert_eq!(f32::from(group.top()).fract(), 0.0);
-        // Contract change (owner, Nov 30: "follow reason machines and go from there (i think sizing might also play
-        // factors here apart from just color)"): the rail's group label is Reason's ("API", "Subscription": 14 / 420 on
-        // its live Settings), as wide as that type sets it; it was 13 / 500.
+        // Contract change (follow Reason's sizes as well as its colours): the rail's group label is Reason's ("API",
+        // "Subscription": 14 / 420 on its live Settings), as wide as that type sets it; it was 13 / 500.
         const REASON_GROUP_SIZE: f32 = 14.0;
         let reason = nova_kit::typeface::Role { size: REASON_GROUP_SIZE, weight: nova_kit::typeface::UI_WEIGHT, mono: false };
         let name = GROUPS[1].0;
@@ -1023,18 +1022,17 @@ mod tests {
         cx.run_until_parked();
         let left = |cx: &mut gpui::VisualTestContext, sel: &'static str| f32::from(cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn")).left());
         // The sidebar's rows start ROW_X in (Reason R2: 8); the Settings nav's 10 into the nav after the sidebar and its hairline.
-        // Contract change (owner, Nov 27: Search is a row under New): Home is nav 2.
+        // Contract change (Search is a row under New): Home is nav 2.
         let home = left(cx, "nav-2-label") - nova_shell::sidebar::ROW_X;
         assert_eq!(home, nav::label_x(nova_shell::sidebar::NAV_ICON_X, nova_shell::sidebar::NAV_ICON));
-        // Contract change (owner: "I want people to manage it I think for home, you know we have Home docs usage one of
-        // those should be memory"): Memory left the Settings nav for Home's switch.
+        // Contract change (people manage memory from Home, beside its docs and usage): Memory left the Settings nav for Home's switch.
         for sel in ["settings-nav-tools-label", "settings-nav-pilots-label", "settings-nav-providers-label", "settings-nav-general-label"] {
             let x = left(cx, sel) - (nova_kit::units::sidebar_w() + 1.0) - 10.0;
             assert_eq!(x - (NAV_ICON_X + NAV_ICON), nav::ICON_GAP, "{sel}: label {x} after its icon");
         }
         assert_eq!(home - (nova_shell::sidebar::NAV_ICON_X + nova_shell::sidebar::NAV_ICON), nav::ICON_GAP, "the sidebar keeps the same gap");
-        // Contract change (owner: "I don't like this bar under Pin though. The header should
-        // speak for itself."): no line under the nav either (it was one soft fade there, owner 22:51Z), and no
+        // Contract change (no bar under Pin; the header speaks for
+        // itself): no line under the nav either (it was one soft fade there), and no
         // divider over any section or Direct. The nav's last row is nav 2 (New, Search, Home).
         assert!(cx.debug_bounds("nav-2-label").is_some() && cx.debug_bounds("section-title-0").is_some(), "the nav and the first section draw");
         assert!(cx.debug_bounds("nav-fade").is_none(), "no line between the nav and the first section");
@@ -1043,7 +1041,7 @@ mod tests {
         }
     }
 
-    /// Owner, 19:57Z (asked twice): Settings is full size, not a small side frame. The page column fills the body
+    /// Settings is full size, not a small side frame. The page column fills the body
     /// between its insets on the reference window and grows with a wider one.
     #[gpui::test]
     fn settings_pages_fill_the_content_area(cx: &mut gpui::TestAppContext) {
@@ -1066,7 +1064,7 @@ mod tests {
         }
     }
 
-    /// Owner, 19:57Z: Tools setup says who the tools are for and what can access them: every connected tool card has a
+    /// Tools setup says who the tools are for and what can access them: every connected tool card has a
     /// Who can use it row (the Pilots from 614b's switches). #771: a service the Connectors list draws has no card, and
     /// an unconnected card has no row.
     /// Contract change (minimal friction: the audience line under the title repeated what each card's row says): no
@@ -1091,7 +1089,7 @@ mod tests {
         }
     }
 
-    /// Owner (Nov 15 night): switching themes shows a skeleton preview of each: three cards (Light, Dark, System), each
+    /// Switching themes shows a skeleton preview of each: three cards (Light, Dark, System), each
     /// its word whole under it; a click on Dark turns the app dark and rings that card. Contract change (Nov 23, after
     /// Reason's Overview): the three are tiles of one size that share the column's width.
     #[gpui::test]
@@ -1324,7 +1322,7 @@ mod tests {
     fn the_look_grid_and_its_colours(cx: &mut gpui::TestAppContext) {
         let mut vcx = drawn("pilots/researcher/mark", cx);
         let b = |vcx: &mut gpui::VisualTestContext, s: &'static str| vcx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"));
-        // Contract change (owner, Nov 16): the Look step is the design grid (shape, one tile each) plus
+        // Contract change: the Look step is the design grid (shape, one tile each) plus
         // the colour-dot row — one idiom per axis.
         let (grid, step) = (b(&mut vcx, "mark-grid"), b(&mut vcx, "settings-column"));
         assert!(grid.left() >= step.left() && grid.right() <= step.right(), "the shape grid sits inside the column: {grid:?}");
@@ -1353,8 +1351,8 @@ mod tests {
         }
         // Contract change (too few colours to choose from; was bm3's eight): the Pilot
         // palette's eight, then the vivid row's ten, blue and red still out.
-        // Contract change (owner, Nov 29 2026 17:13: "purples, pinks, greens need to be layered together... there
-        // shouldn't be one long section and then four under. If we have 12, it should be six and six."): the eight are
+        // Contract change (purples, pinks and greens sit together, not one long row and then four under; twelve split
+        // six and six): the eight are
         // twelve, in hue order (kit `the_offered_colours_run_round_the_hue_wheel`), six and six; a Pilot palette colour
         // the twelve dropped is worn as its nearest, so every one of the eight still draws as an offered colour.
         let offered: Vec<usize> = pilots::colour_choices().collect();
@@ -1414,7 +1412,7 @@ mod tests {
         assert_eq!(rows(&tops), vec![6, 6], "two rows of six: {tops:?}");
     }
 
-    /// Contract change (owner, Nov 16): modes are automatic — the state machine plays them and
+    /// Contract change: modes are automatic — the state machine plays them and
     /// nobody picks one, so the editor page is the mark card alone (one grid of faces and bodies,
     /// the colour dots under it); #434's legend goes away with the Body card.
     #[gpui::test]
@@ -1427,7 +1425,7 @@ mod tests {
         assert!(vcx.debug_bounds("mark-grid").is_some() && vcx.debug_bounds("colour-dots").is_some(), "the mark card draws");
     }
 
-    /// Owner, Nov 17: how Pilots move is the person's to set. Rewritten for Good Company (BRAND.md 18 and 19): the
+    /// How Pilots move is the person's to set. Rewritten for Good Company (BRAND.md 18 and 19): the
     /// "Pilot motion" switch on General became Appearance, "Motion" (System, On, Off), which holds the Pilots and the
     /// shimmer together; the stored switch still defaults to on.
     #[gpui::test]
@@ -1484,7 +1482,7 @@ mod tests {
         assert_eq!((Role::ROW.size, Role::ROW.weight), (14.0, nova_kit::typeface::UI_WEIGHT), "unselected rows at the row role");
         let mut vcx = drawn("general", cx);
         let h = |vcx: &mut gpui::VisualTestContext, sel: &'static str| f32::from(vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn")).size.height);
-        // Contract change (owner, Nov 17: copy reason-ref/09-settings): the title at the settings title role (17), the
+        // Contract change (copy reason-ref/09-settings): the title at the settings title role (17), the
         // section label the quiet 13 line.
         // Nov 23 2026: each line box is its BRAND 5 line, 17 on 22 and 12 on 16.
         // Contract change (the larger Settings did not read as larger): the title at 20.
@@ -1608,14 +1606,14 @@ mod tests {
         }
     }
 
-    /// T41, B19, 601, then the owner (Nov 15 night): Theme is three skeleton preview cards, Text size a kit Segmented; Accent is a row of plain colour circles with no words, one per
+    /// T41, B19, 601: Theme is three skeleton preview cards, Text size a kit Segmented; Accent is a row of plain colour circles with no words, one per
     /// accent, and picking Dark stores dark.
     #[gpui::test]
     fn general_pickers_are_circles_and_two_segmented(cx: &mut gpui::TestAppContext) {
         use crate::pages::foundations::settings::{theme_choice, ThemeChoice};
         let mut vcx = drawn("appearance", cx);
         assert!(vcx.debug_bounds("text-size-glide").is_some(), "Text size: a kit Segmented with its glide");
-        assert!(vcx.debug_bounds("theme-glide").is_none(), "Theme is skeleton cards (owner, Nov 15 night), not a segmented");
+        assert!(vcx.debug_bounds("theme-glide").is_none(), "Theme is skeleton cards, not a segmented");
         assert!(vcx.debug_bounds("accent-glide").is_none(), "the accent control is not segmented");
         for i in 0..general::ACCENTS.len() {
             let c = vcx.debug_bounds(Box::leak(format!("accent-{i}").into_boxed_str())).unwrap_or_else(|| panic!("accent-{i}: a circle"));
@@ -1629,7 +1627,7 @@ mod tests {
         assert_eq!(vcx.update(|_, cx| theme_choice(cx)), ThemeChoice::Dark, "picking Dark stores dark");
     }
 
-    /// The picked theme card wears a thin 1 px ring (owner, #1523, audit r3: thin, not heavy); the others a 1 px card
+    /// The picked theme card wears a thin 1 px ring (#1523: thin, not heavy); the others a 1 px card
     /// hairline. Good Company rewrote the colour: selection is ink, because sky is kept for "needs you" alone.
     #[gpui::test]
     fn the_picked_theme_card_wears_a_thin_ink_ring(cx: &mut gpui::TestAppContext) {
@@ -1661,7 +1659,7 @@ mod tests {
         }
     }
 
-    /// Owner, Nov 17: "when it's not selected, it's still square". GPUI clips children to a rectangle, so the card's
+    /// An unselected card read square. GPUI clips children to a rectangle, so the card's
     /// face is round only if its own left and right halves carry the corner: the quads at the card's inner left and
     /// right edges are rounded at their outer corners, for every card, picked or not.
     #[gpui::test]
@@ -1692,7 +1690,7 @@ mod tests {
     }
 
     /// Council run 3 (hierarchy), Reason R1 weights: in the New Pilot card its title is the strongest text and no page
-    /// title repeats it above. Contract change (owner, Nov 29: chat-style setup is dropped): the one form's title
+    /// title repeats it above. Contract change (chat-style setup is dropped): the one form's title
     /// (`describe-title`), where the talk's question on each step was read.
     #[gpui::test]
     fn the_new_pilot_card_leads_with_its_question(cx: &mut gpui::TestAppContext) {
@@ -1710,13 +1708,13 @@ mod tests {
         // is the one pop-up title (`controls::dialog::TITLE`), no longer the Funnel question.
         assert_eq!(f32::from(q.size.height), nova_kit::typeface::line_of(nova_kit::controls::dialog::TITLE), "the title reads at the pop-up title's line");
         assert!(vcx.debug_bounds("settings-title").is_none(), "no page title above it");
-        // Contract change (owner, Nov 16): faces and bodies are one roster. With the five Good Company shapes the
+        // Contract change: faces and bodies are one roster. With the five Good Company shapes the
         // gallery lacked (Nov 19) it was 9 + 31 tiles. Contract change (Pilot states slice 5, Nov 20): six more bodies
         // make it 9 + 37 = 46 tiles. Contract change (Pilot shapes): the nine faces are the twelve shapes.
         assert_eq!((super::marks::shapes().len(), nova_kit::marks::body::GALLERY.len()), (12, 37), "twelve shapes and 37 bodies");
     }
 
-    /// T97 (owner: "the marks are going off the card edge on the right"): the Look step's tiles sit inside the card at
+    /// T97 (the marks ran off the card's right edge): the Look step's tiles sit inside the card at
     /// the window widths the card opens in. Contract change (ui-r4 finding 17): the one flow's look tiles, in its card.
     #[gpui::test]
     fn the_look_step_marks_stay_inside_the_modal_card(cx: &mut gpui::TestAppContext) {
@@ -1749,7 +1747,7 @@ mod tests {
         // Owner 03:10Z (contract change): the New Pilot flow drops the caption under each step's question; the Pilots
         // pages keep their explaining lines. Contract change (ui-r4 finding 17): the stepper card this test also read is
         // gone; the one flow's footer is `describe::tests::the_footer_is_one_decision_row_on_every_step`.
-        // The Pilot page shows one part at a time (owner, Nov 19): the Model row is under "How it runs".
+        // The Pilot page shows one part at a time: the Model row is under "How it runs".
         // Contract change (COMMON rule 12, minimal friction: people can read an interface without help): the Pilots
         // list's tagline is gone (`pilots::setup_chat_tests`).
         cx.update(|cx| pilots::show_detail_tab(0, cx));
@@ -1784,7 +1782,7 @@ mod tests {
         px.as_chunks::<4>().0.iter().map(|p| p[3] as f32 / 255.).sum::<f32>() / (px.len() / 4) as f32
     }
 
-    /// Owner, 00:54Z: "some icons too bold (General, the tool icon): we are a fine-line app". Every Settings nav icon
+    /// Some icons read too bold (General, the tool icon) for a fine-line app. Every Settings nav icon
     /// carries about the same ink on its 16 grid: within a band around the nav's median, so none reads heavier.
     #[test]
     fn the_settings_nav_icons_carry_one_weight() {
@@ -1808,7 +1806,7 @@ mod tests {
     /// How far a nav icon's ink may sit from the nav's median (lighter, heavier).
     const NAV_INK_BAND: (f32, f32) = (0.6, 1.3);
 
-    /// Spacing direction (grok-ref 7a, owner: "use all of the space, generous spacing, no dead regions"): the column is
+    /// Spacing direction (grok-ref 7a: use all of the space, generous spacing, no dead regions): the column is
     /// the body less 48 a side up to 880 and centred past it; sections stand 40 apart on every page (People too); a
     /// section's 15/600 head sits outside its card, 12 above it; row dividers stop 16 short of each edge; dark cards
     /// draw no border, light ones keep theirs.
@@ -1826,7 +1824,7 @@ mod tests {
         // Contract change (Settings should be a little bigger): the caps
         // grow from 880 and 736 to 960 and 800.
         assert_eq!((ui::PAGE_INSET, ui::COLUMN_MAX, ui::ROWS_MAX, ui::SECTION_GAP, ui::SECTION_HEAD_GAP, ui::ROW_PAD, ui::RULE_INSET), (48., 960., 800., 32., 8., 16., 0.));
-        // Contract change (owner, Nov 19: "section off settings a little bit better"): each section is one hairline
+        // Contract change (settings sections read more clearly apart): each section is one hairline
         // group again; its rows stay plain (BRAND 18), text 16 in from the group's edge, the rule its full width.
         for (w, wide) in [(1404.0, false), (1920.0, true)] {
             let mut vcx = drawn_at("appearance", w, cx);
@@ -1863,7 +1861,7 @@ mod tests {
         let mut vcx = drawn("people/asks", cx);
         let (needs, friends) = (b(&mut vcx, "people-needs"), b(&mut vcx, "people-friends"));
         assert!((f(friends.top() - needs.bottom()) - ui::SECTION_GAP).abs() <= 1., "People: Needs you to Friends is 32, not {}", f(friends.top() - needs.bottom()));
-        // Contract change (ui-w24, owner: dark cards showed no edge): both themes draw the card's hairline.
+        // Contract change (ui-w24: dark cards showed no edge): both themes draw the card's hairline.
         let (light, dark) = (nova_kit::Theme::light(), nova_kit::Theme::dark());
         assert!(ui::section_border(&light).a > 0.0 && ui::section_border(&dark).a > 0.0, "each section's group shows its hairline in both themes");
     }
@@ -2070,7 +2068,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// Round 2, lane M (owner: blur that cleans up a move): mid-glide with motion blur on, the rail's fill is drawn as
+    /// Round 2, lane M (blur that cleans up a move): mid-glide with motion blur on, the rail's fill is drawn as
     /// its sweep over the shutter, longer than a row; switched off it is the row-high fill.
     #[gpui::test]
     fn the_settings_selection_glide_is_motion_blurred_while_it_moves(cx: &mut gpui::TestAppContext) {
@@ -2106,8 +2104,7 @@ mod tests {
         nova_kit::motion::set_virtual_now(None);
     }
 
-    /// #1037 (owner walkthrough: "anything you click on in the settings side rail ... the whole settings page flickers,
-    /// even the side rail"): through the rail's own handler, Profile to Access to Privacy, the rail and its selected row
+    /// #1037 (a click in the settings side rail made the whole settings page flicker, the rail too): through the rail's own handler, Profile to Access to Privacy, the rail and its selected row
     /// are drawn in every frame of each move, the rail at the one place.
     #[gpui::test]
     fn the_rail_is_drawn_still_in_every_frame_of_a_settings_switch(cx: &mut gpui::TestAppContext) {

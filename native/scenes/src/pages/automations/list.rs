@@ -32,7 +32,7 @@ const LIST_NEW_H: f32 = 28.;
 const LIST_COLUMN_HEAD_H: f32 = 33.;
 const LIST_EMPTY_H: f32 = 96.;
 
-/// The header's right slot: the primary + New. The table is no second page (owner, Nov 5: one list, the table folds
+/// The header's right slot: the primary + New. The table is no second page (one list, the table folds
 /// under it), so there is no List / Table switch here.
 fn header_right() -> AnyElement {
     div()
@@ -299,7 +299,7 @@ fn last_run(a: &Automation, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// A list row: room for the name and its trigger line with a gap between them (owner 00:54Z: "bunched").
+/// A list row: room for the name and its trigger line with a gap between them (they read bunched).
 pub const ROW_H: f32 = 60.0;
 
 /// 301: the describe pill, then a card per group with its label and count above it.

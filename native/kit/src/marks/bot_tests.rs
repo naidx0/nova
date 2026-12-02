@@ -1,4 +1,4 @@
-//! The nine Pilot bot marks (the approved ten less the visor, dropped by the owner the same day) (owner-approved set of Nov 13 2026, spec `lanes/design/bots/`
+//! The nine Pilot bot marks (the approved ten less the visor, dropped the same day) (the approved set of Nov 13 2026, spec `lanes/design/bots/`
 //! index.html round 3): in the rest pose each is one filled outline plus at most one feature and
 //! one eye pair, all in the 0..100 unit box. These tests pin the rig: one pair per design, the
 //! pair inside the body, every ink stroke at least 1.2 px, and only the eight Pilot swatches.
@@ -204,7 +204,7 @@ fn bot_colours_come_only_from_the_8_pilot_swatches() {
 
 #[test]
 fn ids_match_the_asset_manifest() {
-    assert_eq!(BotDesign::ALL.len(), 9, "the approved set less the visor (owner, Nov 13)");
+    assert_eq!(BotDesign::ALL.len(), 9, "the approved set less the visor");
     // The designer's manifest is optional; check ids only when NOVA_BOT_MANIFEST names a readable file.
     let Some(m) = std::env::var("NOVA_BOT_MANIFEST")
         .ok()

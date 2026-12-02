@@ -17,7 +17,7 @@ use crate::units::{radius, u};
 
 /// COMPONENTS A "Nav row" (101, 102): 32 tall, 246 wide, radius 5.5; a 16 icon at 9.5, label at
 /// 36.5; right meta right-aligned 10 from the edge. Selected = `--selected` fill and text-1 label;
-/// hover = `--hover` fill over 150 ms (TODO owner: hover is not drawn in the reference).
+/// hover = `--hover` fill over 150 ms (TODO: hover is not drawn in the reference).
 #[derive(IntoElement)]
 pub struct ListRow {
     id: ElementId,

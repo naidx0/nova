@@ -83,7 +83,7 @@ fn the_table_lists_every_automation_and_opens_them(cx: &mut TestAppContext) {
     let (nova, s, cx) = open(cx, "table");
     let ids: Vec<String> = s.read_with(cx, |s, _| s.items.iter().map(|a| a.id.clone()).collect());
     assert_eq!(ids.len(), 9);
-    // The list's rows have room now (owner 00:54Z), so the table opens below the test window's fold: scroll to it as
+    // The list's rows have room now, so the table opens below the test window's fold: scroll to it as
     // a person would before clicking its row.
     let at = cx.debug_bounds("auto-row-morning-brief").unwrap().center();
     cx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))), modifiers: Modifiers::none(), touch_phase: gpui::TouchPhase::Moved, source: Default::default() });
@@ -144,7 +144,7 @@ fn a_press_on_a_table_head_sorts_the_rows(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_global(super::list::TableView::default()));
 }
 
-/// One list (owner, Nov 5): no List / Table switch that swaps the page; the table folds open under the list, which
+/// One list: no List / Table switch that swaps the page; the table folds open under the list, which
 /// stays drawn above it, and folds away again.
 #[gpui::test]
 fn the_table_folds_under_the_one_list(cx: &mut TestAppContext) {
@@ -284,7 +284,7 @@ fn specific_days_is_a_toggle_then_day_pills(cx: &mut TestAppContext) {
     assert!(s.read_with(cx, |s, _| s.form.schedule.days[6]), "a pill picks its day");
 }
 
-/// Owner, 19:57Z: the automation editor's font spacing. The time sets its digits in mono and "AM" in Inter, as the
+/// The automation editor's font spacing. The time sets its digits in mono and "AM" in Inter, as the
 /// reference's clock times do, never one whole mono line; the days sit in a labelled "On" row.
 #[gpui::test]
 fn the_time_reads_in_the_mixed_face(cx: &mut TestAppContext) {
@@ -434,8 +434,8 @@ fn detail_runs_now_and_opens_a_run(cx: &mut TestAppContext) {
     assert_eq!((n, first, total), (6, RunStatus::Running, 32));
 }
 
-/// Owner, 00:54Z: the Automations list is bunched (more room in the cards, more than two rows at once) and the
-/// Ctrl+K hint in the describe bar is not nice. Rows are 56 tall with the name and its trigger apart, the bar is a
+/// The Automations list was bunched (it needs more room in the cards, more than two rows at once) and the
+/// Ctrl+K hint in the describe bar was boxed. Rows are 56 tall with the name and its trigger apart, the bar is a
 /// touch bigger, the hint is quiet small text with no box, and a 864 window still shows well over two rows.
 #[gpui::test]
 fn the_list_has_room_and_the_hint_is_quiet(cx: &mut TestAppContext) {
@@ -740,7 +740,7 @@ fn the_prompt_reads_from_the_left(cx: &mut TestAppContext) {
     assert!(!prompt.read_with(cx, |f, _| f.is_right_aligned()), "the prompt reads from the left");
 }
 
-/// Owner, Nov 28 2026 (Routines, new routine): "You can't copy anything, can't select any text". The draft's
+/// Routines, new routine: text can be selected and copied. The draft's
 /// messages and the card's prompt are selectable runs: a drag across a message picks its words for Copy.
 #[gpui::test]
 fn a_drafts_words_select_for_copy(cx: &mut TestAppContext) {
@@ -762,7 +762,7 @@ fn a_drafts_words_select_for_copy(cx: &mut TestAppContext) {
     assert!(!picked.trim().is_empty(), "words picked: {picked:?}");
 }
 
-/// Owner, Nov 28 2026 (Routines): "new routine ... text box doesn't match the UI". The describe box is the kit's
+/// Routines: the new routine's text box matches the UI. The describe box is the kit's
 /// input box at the bar's height (its edge comes from `input_edge`), not a composer pill of its own.
 #[gpui::test]
 fn the_describe_box_is_the_kits_input(cx: &mut TestAppContext) {

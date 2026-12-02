@@ -241,7 +241,7 @@ pub struct Live {
     /// the same way ([`Live::take_over`]) and a `delegate` naming no agent runs as its caller does. Cleared with the
     /// run's context.
     starts: Mutex<HashMap<String, TurnStart>>,
-    /// Chat sessions kept open between a thread's turns (owner decision D1).
+    /// Chat sessions kept open between a thread's turns (decision D1).
     pub sessions: crate::sessions::Sessions,
     /// A warm session's harness identity (the run id its `seqd mcp` was started with) -> the turn running on it now.
     aliases: Mutex<HashMap<String, String>>,
@@ -2577,7 +2577,7 @@ impl Live {
         .map(|opened| opened.session)
     }
 
-    /// A chat turn's session (owner decision D1): the thread's warm session when nothing that shaped it changed
+    /// A chat turn's session (decision D1): the thread's warm session when nothing that shaped it changed
     /// ([`crate::sessions`]), else a native resume, else a fresh session that the prompt fills with packed history. Its
     /// harness identity is its own rather than the turn's run id, so later turns on the same process keep their tools.
     pub async fn open_chat(
@@ -3991,7 +3991,7 @@ impl fo::Host for LiveHost {
         crate::through_agents::service_of_step(label).map(str::to_string)
     }
 
-    /// Owner: "maybe one connector fails, we can let people set up multiple connectors... to be ready and robust".
+    /// One connector may fail, so people can set up several for a service, to be ready and robust.
     /// The other agents `service` comes through, in the person's order for it (Settings > Tools).
     async fn service_agents(&self, service: &str, current: &str) -> Vec<Candidate> {
         let Some(id) = crate::through_agents::service_id(service) else {
@@ -5125,7 +5125,7 @@ pub struct WorktreeView {
     pub left: Option<String>,
 }
 
-/// Writing side threads' git worktrees (polish 3.1, owner decision D2; `sequence_core::worktree`).
+/// Writing side threads' git worktrees (polish 3.1, decision D2; `sequence_core::worktree`).
 impl Live {
     /// The folder a thread works in: its own worktree when it has one that is still there, else its project folder.
     pub fn lead_folder(&self, thread: i64) -> Option<PathBuf> {
@@ -5298,7 +5298,7 @@ impl Live {
             .flatten()
     }
 
-    /// A finished writer's worktree, wrapped up (owner decision of Oct 29 2026): removed with its branch when it is clean and
+    /// A finished writer's worktree, wrapped up: removed with its branch when it is clean and
     /// its branch is merged (a writer that wrote nothing has nothing to merge), `None` then, with `thread://worktree`
     /// `finish` sent. Otherwise left as it is, never forced, and the view says why in `left`. Blocking (git).
     pub fn wrap_up_worktree(&self, tid: i64) -> Option<WorktreeView> {
@@ -5799,8 +5799,8 @@ impl Live {
 
     /// The pull request landed: the session settles — `done`, once, never while a run on it is still
     /// live and never twice on the same read (`thread://done` tells the surfaces, `pr_state` says
-    /// which way it landed). It never settles the thread in the sidebar (owner: "T3 auto settles on merged PRs, but I
-    /// don't want it to auto settle on any merged PRs just yet... people can just choose it").
+    /// which way it landed). It never settles the thread in the sidebar (T3 auto settles on merged PRs; here a merged
+    /// PR does not settle its thread yet, and people choose it).
     fn pr_settle(&self, tid: i64, state: &str) {
         let settled = {
             let s = self.store.lock().unwrap();
@@ -6503,7 +6503,7 @@ impl Harness for AppHarness {
             .await
             .unwrap_or(false)
         };
-        // Owner decision of Oct 29 2026: a tool the person has not switched on can still be asked for, and a yes turns it on
+        // A tool the person has not switched on can still be asked for, and a yes turns it on
         // for this run (`request_tools`), so the list stays lean until an agent needs one.
         let (browser, computer, ask_tools) = tool_caps(
             switches,
@@ -8524,7 +8524,7 @@ async fn audit_read(
     .await;
 }
 
-/// How far `run_id` may read the person's chats (owner decision on ticket 80): the person's own seat reads them all; a
+/// How far `run_id` may read the person's chats: the person's own seat reads them all; a
 /// bot's approved chat (a declining run, which the person set up) reads only inside its scope, every read logged; a run with
 /// no one present (a routine, a walk-away brief, any other held run), a peer's run and a teammate's direct message read none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10315,7 +10315,7 @@ mod tests {
         assert_ne!(base, id(&spec, &[], &Some(mate)), "persona");
     }
 
-    /// Owner decision of Oct 29 2026: a Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
+    /// A Claude run's scratch folder is inside bounds for Auto. The app tells the hub which
     /// folder that is for every Claude run it starts (a chat turn, a side thread), keyed by the folder the CLI works in; a
     /// run of another agent has none (its CLI keeps no scratch folder of Sequence's knowing), so it asks as before.
     #[test]
@@ -10958,7 +10958,7 @@ first ask"
         assert_eq!(agent_args("codex", model.clone()), model);
     }
 
-    /// Owner, wave 6: a lead asked for Claude Haiku 5.5 and the side thread ran Sonnet. `delegate` now starts the child CLI
+    /// Wave 6: a lead asked for Claude Haiku 5.5 and the side thread ran Sonnet. `delegate` now starts the child CLI
     /// with the flags for what was asked, as `Live::open_in` builds its spec; the fake Claude's init line names the
     /// `--model` it got. The header's label and the marker a reopened thread reads come from the same run.
     /// Native continuation: a finished turn keeps its vendor session for this agent, account and folder; a failed turn drops it.
@@ -13825,7 +13825,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
     }
 
     /// Polish 1.3: the app tells each run's `seqd mcp` what that run can use, and the server lists only those tools.
-    /// Contract change (the owner: "Browser can [be its own] tool"; the coordinator: "one settings model"): the browser
+    /// Contract change (the browser is its own tool, under one settings model): the browser
     /// by its one switch, on with nothing set, and the screen once the person switched it on (`tools.json`), both read at
     /// every listing so no restart, and then only where the app has them (a browser installed; computer use set up
     /// here). A teammate's own memory only on a teammate's run (bound by its run id for a direct turn, or by its side
@@ -13897,7 +13897,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Owner decision of Oct 29 2026: browser and computer stay out of a run's tool list until the person switches them on or
+    /// Browser and computer stay out of a run's tool list until the person switches them on or
     /// says yes to the run's `request_tools`. Which tools a run lists is a pure rule over the Settings switches, what the
     /// person allowed this run, and what this computer has; a run may ask while something it has is still off.
     #[test]
@@ -14110,7 +14110,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
         let _ = std::fs::remove_dir_all(&data);
     }
 
-    /// What a run is listed. Contract change (the owner: "Browser can [be its own] tool"; "one settings model"): the
+    /// What a run is listed. Contract change (the browser is its own tool, under one settings model): the
     /// browser by its one switch, on with nothing set and off once turned off, whatever `tools.json` says of it; computer
     /// use by `tools.json`; and a workspace's `tools_enabled` over both, there only.
     #[test]
@@ -14213,7 +14213,7 @@ with your Edit or Write tools, run tests with the project's own test command, an
     /// the child it delegates starts with the second account's CLAUDE_CONFIG_DIR (before, it got the provider's first
     /// account), and so does a child of that child. A pin of the child's own still wins, and another provider's
     /// account is never the lead's Claude pin.
-    /// T50 (owner, Nov 6: "it's talking to my codex ... I'm actually on Claude Opus 5.5 medium"): a Pilot's direct
+    /// T50 (a Pilot set to Claude Opus 5.5 medium was talking to Codex): a Pilot's direct
     /// thread on claude-opus-5-5 runs Claude Code even when its profile still names Codex; with Claude Code missing the
     /// turn ends with one plain line and starts nothing, never Codex.
     #[cfg(any(windows, target_os = "linux"))]
@@ -14913,7 +14913,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    // Warm chat sessions (owner decision D1, docs/POLISH-PLAN.md 3.2), checked against the fakes' own records: one line
+    // Warm chat sessions (decision D1, docs/POLISH-PLAN.md 3.2), checked against the fakes' own records: one line
     // per process start (FAKE_SPAWN_LOG), one per turn they were given (FAKE_PROMPT_LOG), every Codex request (handshake).
     struct FakeLogs {
         spawns: PathBuf,
@@ -16161,7 +16161,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Native resume is the default (owner decision D1): with no agent settings at all, a thread whose warm session closed
+    /// Native resume is the default (decision D1): with no agent settings at all, a thread whose warm session closed
     /// continues in the vendor's own session (`thread/resume`) without packed history. An explicit `false` still turns it
     /// off, and the turn then replays the history.
     #[cfg(any(windows, target_os = "linux"))]
@@ -16753,7 +16753,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    // Worktrees for writing side threads (polish 3.1, owner decision D2), with the fake Codex ("save notes" writes
+    // Worktrees for writing side threads (polish 3.1, decision D2), with the fake Codex ("save notes" writes
     // notes.md in its thread's folder) and the real git in a temporary repository.
 
     /// The test's own git: the repository's local config, never the machine's global one.
@@ -17189,8 +17189,8 @@ for line in sys.stdin:
         )
     }
 
-    /// Contract change (owner: "T3 auto settles on merged PRs, but I don't want it to auto settle on any
-    /// merged PRs just yet... people can just choose it"; the read that first saw a request merged settled its thread):
+    /// Contract change (T3 auto settles on merged PRs; here a merged PR does not settle its thread yet, and
+    /// people choose it; the read that first saw a request merged settled its thread):
     /// a request `gh` reports merged leaves its thread unsettled, pinned or not, on every read. Control: the read does
     /// see it merged.
     #[cfg(unix)]
@@ -18274,7 +18274,7 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Owner decision of Oct 29 2026: a finished writer's worktree and its `seq/<id>` branch are removed when it is clean and
+    /// A finished writer's worktree and its `seq/<id>` branch are removed when it is clean and
     /// its branch is merged. A writer that wrote nothing has nothing to merge: its folder is gone from disk and from
     /// `git worktree list` when its thread ends, the lead's report carries no worktree, the UI hears `finish`, and its next
     /// turn would get a fresh one. A writer with uncommitted work keeps its worktree, and the report says why (`left`).

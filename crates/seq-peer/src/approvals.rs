@@ -1,4 +1,4 @@
-//! The thread under an approval (owner decision Oct 23 2026, wave 18).
+//! The thread under an approval (wave 18).
 //!
 //! When a run in a peer chat asks for a tool call its decider must answer, the person who prompted it can say why it is
 //! needed and the decider and the others can answer, on a small thread bound to that approval, before the decider

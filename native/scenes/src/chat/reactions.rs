@@ -1,4 +1,4 @@
-//! Reactions on messages (owner, Nov 5 2026: Slack-like). Hovering a message slots out a quiet "add reaction" button at
+//! Reactions on messages, Slack-like. Hovering a message slots out a quiet "add reaction" button at
 //! its top right (the kit's hover fade, sliding in from the edge); it opens a small picker with the person's recent
 //! emoji, then the three statuses Pilots set. Reactions draw under the message as their emoji and count alone, the
 //! person's own count in the mention ink; a click toggles. On real data each toggle is a `reaction` event on the thread (core
@@ -312,7 +312,7 @@ const ACTION_W: f32 = 28.0;
 const ACTION_GLYPH: f32 = 16.0;
 /// A lean answer's foot strip for them: the actions and the air between them and the chips over them.
 pub const ACTION_STRIP: f32 = ACTION_H + 8.0;
-/// The gap between a message's hover actions (owner, Nov 6 2026: the buttons sat too close), on the 8 px grid.
+/// The gap between a message's hover actions (the buttons sat too close), on the 8 px grid.
 pub const ACTION_GAP: f32 = 8.0;
 /// The copy button's tooltip, and what it says once the words are on the clipboard.
 pub const COPY_LABEL: &str = "Copy message";
@@ -321,7 +321,7 @@ pub const COPIED_LABEL: &str = "Copied";
 /// The "add reaction" button that slots out at a hovered message's top right (`h`: the message's hover, 0 to 1), and
 /// the picker under it when it is open. `left`: it hangs from its anchor's left edge and slides in from there (a DM
 /// Pilot's bubble, the button just right of it); otherwise from the right edge. `reply`: a Reply button sits beside it
-/// (a channel's post: owner 23:30Z, reply in the chat box). `react`: the add button and its picker are offered (not in a
+/// (a channel's post: reply in the chat box). `react`: the add button and its picker are offered (not in a
 /// DM with one Pilot, 686). `picker`: the recent emoji and the picker's opacity (below 1 while it fades out).
 #[allow(clippy::too_many_arguments)]
 pub fn affordance<V: Reacts>(
@@ -700,7 +700,7 @@ mod tests {
     use super::*;
     use crate::chat::data::toggle_reaction;
 
-    /// Changed contract (686, owner Nov 11: the picker's emoji are the three statuses Pilots set): the recent ones led
+    /// Changed contract (686: the picker's emoji are the three statuses Pilots set): the recent ones led
     /// the common six; now they lead seen, working and done, less any already among them.
     #[test]
     fn the_picker_leads_with_recent_emoji_then_the_three_statuses() {

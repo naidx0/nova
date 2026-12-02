@@ -1,5 +1,5 @@
-//! The optional Sequence account registry (docs/plans/PLAN-connections-add-and-auth.md, owner decision Nov 16
-//! 2026): a coordination server, never a data server. An account is a secondary convenience on top of the
+//! The optional Sequence account registry (docs/plans/PLAN-connections-add-and-auth.md): a coordination server,
+//! never a data server. An account is a secondary convenience on top of the
 //! device-to-device model — chats, sync and links keep working with no account at all. What the registry does is
 //! map a person to their machine keys, so signing in (Google or an emailed code) lets a new computer be linked
 //! without a code and friends be found by email.
