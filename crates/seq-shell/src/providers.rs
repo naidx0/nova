@@ -1463,6 +1463,42 @@ mod tests {
         );
     }
 
+    /// While Add account looks for a login the CLI already holds, a reader that lists the accounts (the first-run row,
+    /// Settings > Providers) sees nothing: no tried home, no signed-in state for it. The first-run row drew "signed in"
+    /// from a tried home's row, and the account it stood for was gone a moment later.
+    #[tokio::test]
+    async fn a_reader_lists_nothing_while_add_account_looks_for_a_cli_login() {
+        let dir = fresh("connect-look-reader");
+        std::fs::create_dir_all(dir.join("home/.claude")).unwrap();
+        std::fs::write(dir.join("home/.claude/.signed-in"), "").unwrap();
+        // The status command takes a while, as a cold start does, so the reader lists while the look runs.
+        std::fs::write(dir.join("home/.claude/.fake-status-ms"), "1500").unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (db, done) = (accounts_at(&dir)().unwrap(), done.clone());
+            std::thread::spawn(move || {
+                let (mut reads, mut seen) = (0, vec![]);
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    let list = db.list().unwrap();
+                    reads += 1;
+                    seen.extend(list.into_iter().map(|a| a.id));
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                (reads, seen)
+            })
+        };
+        let (got, steps) = connect_steps(&dir, "claude", "fake-claude", &[]).await;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (reads, seen) = reader.join().unwrap();
+        assert_eq!(got.unwrap_err(), NOTHING_ADDED);
+        assert!(
+            matches!(steps.last(), Some(Connect::Already { .. })),
+            "it found the login: {steps:?}"
+        );
+        assert!(reads >= 50, "the reader listed through the look: {reads} reads");
+        assert!(seen.is_empty(), "listed while looking: {seen:?}");
+    }
+
     #[tokio::test]
     async fn a_cli_already_signed_in_asks_and_sign_in_as_someone_else_runs_the_login() {
         let dir = fresh("connect-already");
