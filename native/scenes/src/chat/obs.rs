@@ -567,6 +567,14 @@ pub struct Run {
     pub windows: Vec<LimitWindow>,
 }
 
+impl Run {
+    /// The run's place, as its head and its rail read it.
+    fn place(&self, cx: &App) -> Place {
+        let folder: Option<&str> = self.repo.as_ref().map(|p| p.path.as_ref());
+        Place::new(self.machine, self.computer.clone(), folder, &crate::pages::settings::setup::home(cx))
+    }
+}
+
 fn commit(sha: &str, subject: &str, age: &str) -> Commit {
     Commit { sha: sha.to_string().into(), subject: subject.to_string().into(), age: age.to_string().into() }
 }
@@ -1327,7 +1335,7 @@ fn sections(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut Ap
 fn card_head(r: &Run, end: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let t = cx.theme().clone();
     let path = r.repo.as_ref().map(|p| p.path.to_string());
-    let place = Place::new(r.machine, r.computer.clone(), path.as_deref(), &crate::pages::settings::setup::home(cx));
+    let place = r.place(cx);
     let open_in = super::side::head_button(
         "obs-open-in",
         "folder-open",
@@ -1543,10 +1551,10 @@ fn rail(r: &Run, room: bool, view: &Entity<ThreadView>, window: &mut Window, cx:
         .pb(u(sp_4))
         .gap(u(sp_2));
     col = col.child(rail_button("obs-rail-open", icon("panel-right", ICON, t.text2), None, "Show details".into(), room, view, window, cx)).child(rail_rule(cx));
-    col = col.child(rail_button("obs-rail-computer", icon(r.machine, ICON, t.text3), None, r.computer.clone(), room, view, window, cx));
-    if let Some(repo) = r.repo.as_ref() {
-        let tip = format!("{}{}", repo.name, repo.branch.as_ref().map(|b| format!(" on {b}")).unwrap_or_default());
-        col = col.child(rail_button("obs-rail-branch", icon("git-branch", ICON, t.text3), None, tip.into(), room, view, window, cx));
+    col = col.child(rail_button("obs-rail-computer", icon(r.machine, ICON, t.text3), None, r.place(cx).tip(), room, view, window, cx));
+    // A folder with no branch is the place's own mark: it wears no branch.
+    if let Some((repo, branch)) = r.repo.as_ref().and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
+        col = col.child(rail_button("obs-rail-branch", icon("git-branch", ICON, t.text3), None, format!("{} on {branch}", repo.name).into(), room, view, window, cx));
     }
     if let Some(p) = r.prs.iter().find(|p| p.state == PrState::Open).or(r.prs.first()) {
         let tip = format!("{}{}{SEP}{}", p.number.map(|n| format!("#{n} ")).unwrap_or_default(), p.title, p.state.word());

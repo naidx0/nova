@@ -314,6 +314,22 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     let (row, glyph, words) = (b(vcx, "details-workspace-folder"), b(vcx, &format!("details-place-icon-{icon}")), b(vcx, "details-workspace-folder-words"));
     assert!(row.contains(&glyph.center()) && words.left() >= glyph.right(), "Details: the same icon, then the path: {glyph:?} {words:?} in {row:?}");
     assert!(at(vcx, "details-workspace-computer").is_none(), "Details names the place once");
+
+    // Put away, the rail's mark for the place says the same, and a folder with no branch wears no branch mark.
+    view.update(vcx, |v, cx| v.toggle_details(cx));
+    settle(vcx);
+    let away = b(vcx, "obs-minimize");
+    vcx.simulate_click(away.center(), Modifiers::none());
+    vcx.simulate_mouse_move(gpui::point(px(400.), px(400.)), None, Modifiers::none());
+    vcx.executor().advance_clock(std::time::Duration::from_millis(600));
+    settle(vcx);
+    assert!(at(vcx, "obs-card").is_none() && at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: the card is put away, and no tooltip stands");
+    let mark = b(vcx, "obs-rail-computer");
+    assert!(at(vcx, "obs-rail-branch").is_none(), "no branch mark for a folder with no branch");
+    vcx.simulate_mouse_move(mark.center(), None, Modifiers::none());
+    vcx.executor().advance_clock(std::time::Duration::from_millis(600));
+    settle(vcx);
+    assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_some(), "the rail's mark says the same place");
 }
 
 /// A long path gives way from its start, a folder at a time, so the thread's own folder stays; a short one is whole.
