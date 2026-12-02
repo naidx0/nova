@@ -1161,7 +1161,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
             update(w, cx, |s| s.attached[i] = true);
             go(to.clone())(e, w, cx);
         };
-        grid = grid.child(tool_row(i, tool.brand.to_string(), brand(tool.brand, ROW_ICON, cx), tool.name.into(), sub, on, wait, who, slug, connect, k + 1 == shown.len(), cx));
+        grid = grid.child(tool_row(i, tool.brand.to_string(), brand(tool.brand, ROW_ICON, cx), tool.name.into(), sub, on, wait, who, slug, connect, None, k + 1 == shown.len(), cx));
     }
     // The sample's card is the one the person's data draws: the same two rows, kept in the page's local settings.
     if COMPUTER_ON_STAGE.with(|b| b.replace(false)) {
