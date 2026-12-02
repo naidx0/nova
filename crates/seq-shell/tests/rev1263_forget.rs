@@ -130,7 +130,7 @@ async fn connector_remove_forgets_the_hubs_rules_and_a_readded_id_asks_read_and_
 
 /// tools_remove (catalogue id) forgets the real connector id's rules; tools_connect again gives the same id, which asks.
 /// The tool is Linear: Connect installs no server for Gmail any more (it comes through the person's agent). Linear has
-/// no scope table, so both of its calls are writes; the read is covered by the test above.
+/// no scope table, so its read is the tool its listing hinted read-only (`read_hints`) and its write any other.
 #[tokio::test]
 async fn tools_remove_forgets_the_real_ids_rules_and_the_reconnected_id_asks() {
     let _profile = profile().await;
@@ -145,8 +145,10 @@ async fn tools_remove_forgets_the_real_ids_rules_and_the_reconnected_id_asks() {
     assert!(api.tools_remove("linear".into()).unwrap());
     assert_eq!(rules_of(&api, &c.id), Vec::<String>::new());
     assert_eq!(rules_of(&api, "c-rev1263b-other").len(), 5);
-    let again = api.tools_connect("linear".into(), None).unwrap();
+    let mut again = api.tools_connect("linear".into(), None).unwrap();
     assert_eq!(again.id, c.id, "the catalogue gives the same id again");
+    again.read_hints.insert("list_issues".into());
+    api.store.lock().unwrap().put_connector(&again).unwrap();
     for tool in ["create_issue", "list_issues"] {
         let o = call(&api, &mut asks, "r", &again.id, tool, Decision::Deny).await;
         assert_eq!(o, Out::Asked, "reconnected: first {tool}");
