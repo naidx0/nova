@@ -105,8 +105,10 @@ fn join_of(j: &Value) -> Join {
     }
 }
 
+/// A computer asking to link through a device code is no person's ask: it waits on Devices and in the inbox as a
+/// computer (`Api::devices_list`), never here as someone who wants to be a friend.
 pub fn joins(p: &Peers) -> Vec<Join> {
-    commands::pending_joins(p).unwrap_or_default().iter().map(join_of).collect()
+    commands::pending_joins(p).unwrap_or_default().iter().filter(|j| j["target"]["into"] != "device").map(join_of).collect()
 }
 
 /// How long ago `at` was, as an ask row says it: "now", "12m", "1h", "2d" (939).

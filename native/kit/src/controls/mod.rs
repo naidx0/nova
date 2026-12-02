@@ -32,6 +32,7 @@ pub mod text_area;
 pub mod text_sink;
 mod text_field;
 mod toggle;
+pub mod yes_no;
 
 pub use attachment::{attachment, Attachment};
 pub use button::{Button, ButtonKind, ButtonRole, FocusRingShape, Hierarchy, PillSize, Shot, INK_PRIMARY, LONG_MIN, OUTLINE_W, QUIET_HIT_H, SEND_CIRCLE};
@@ -61,6 +62,7 @@ pub use tags::{avatar, chip, face_stack, stack_face, Avatar, AvatarFace, dot, ST
 pub use text_area::{AreaStyle, TextArea, TextAreaEvent};
 pub use text_field::{bind_text_field_keys, input_edge, pill_host, pill_host_h, secure_input, TextField};
 pub use toggle::{track_colour, Toggle};
+pub use yes_no::YesNo;
 
 use std::rc::Rc;
 

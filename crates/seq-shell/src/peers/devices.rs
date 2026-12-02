@@ -114,6 +114,9 @@ pub struct DevicePick {
     pub effort: Option<String>,
 }
 
+/// The most addresses kept in memory (a person's own computers and the few being paired, not a directory).
+const MAX_ADDRS: usize = 64;
+
 /// What this computer keeps about its links besides the links themselves (kept in `Social`).
 #[derive(Default)]
 pub struct DeviceState {
@@ -123,6 +126,9 @@ pub struct DeviceState {
     labels: Vec<(KeyId, String)>,
     /// The computers the person's GitHub account linked (`github_link`), until their link ends: stored.
     accounts: Vec<KeyId>,
+    /// Where each computer said it can be reached (its relay and direct addresses). The linked computers' are stored:
+    /// the network forgets every address when it stops, and after both sides restart neither could dial the other.
+    pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
     /// The agents this computer offers in a link's chat (`(id, name, provider)`).
     pub agents: Vec<(String, String, String)>,
     /// The work folder every link's chat this computer hosts runs in, chosen here only (538); stored.
@@ -1408,6 +1414,9 @@ impl Machine {
         self.social.set_left_circles(left);
         let seen: Vec<(KeyId, i64)> = self.db.get("seen")?.unwrap_or_default();
         self.dev.seen = seen.into_iter().collect();
+        let addrs: Vec<(KeyId, seq_peer::transport::PeerAddr)> =
+            self.db.get("device_addrs")?.unwrap_or_default();
+        self.dev.addrs = addrs.into_iter().filter(|(_, a)| a.valid()).collect();
         self.dev.folder = self.db.get("device_folder")?.flatten();
         let told = self.work_folder().map(|p| p.display().to_string());
         self.social.set_work_folder(told);
@@ -1621,8 +1630,41 @@ impl Machine {
         self.dev.asks_dirty = false;
     }
 
+    /// Where `key` said it can be reached: the network dials it there, and a linked computer's is kept for the next
+    /// start.
+    pub(crate) fn learn_addr(&mut self, key: KeyId, addr: seq_peer::transport::PeerAddr) {
+        self.net.add_addr(key, addr.clone());
+        // Pairing teaches addresses of computers that never link: they go when the map fills.
+        if self.dev.addrs.len() >= MAX_ADDRS && !self.dev.addrs.contains_key(&key) {
+            let linked = self.social.device_keys();
+            self.dev.addrs.retain(|k, _| linked.contains(k));
+        }
+        let changed = self.dev.addrs.insert(key, addr.clone()) != Some(addr);
+        if changed && self.social.device_keys().contains(&key) {
+            let addrs = self.linked_addrs();
+            let _ = self.save("device_addrs", &addrs);
+        }
+    }
+
+    /// The linked computers' addresses, as stored.
+    fn linked_addrs(&self) -> Vec<(KeyId, seq_peer::transport::PeerAddr)> {
+        let linked = self.social.device_keys();
+        (self.dev.addrs.iter())
+            .filter(|(k, _)| linked.contains(k))
+            .map(|(k, a)| (*k, a.clone()))
+            .collect()
+    }
+
+    /// The network has just started and knows no one: the linked computers' last addresses go back in.
+    pub(crate) fn restore_addrs(&mut self) {
+        for (k, a) in self.linked_addrs() {
+            self.net.add_addr(k, a);
+        }
+    }
+
     pub(crate) fn save_devices(&mut self) -> R<()> {
         let links = self.social.devices().to_vec();
+        let addrs = self.linked_addrs();
         let parting = self.dev.parting.clone();
         let asks = self.dev.device_asks.clone();
         let circle = self.social.circle().map(|c| c.entries().to_vec());
@@ -1647,6 +1689,7 @@ impl Machine {
                 t.put("device_labels", &labels)?;
                 t.put("device_accounts", &accounts)?;
                 t.put("devices", &links)?;
+                t.put("device_addrs", &addrs)?;
                 t.put("parting", &parting)?;
                 t.put("held", &held)?;
                 t.put("circle", &circle)?;

@@ -282,8 +282,11 @@ Measured on demo.reasonmachines.com (computed styles, `~/dev/lanes/reason-ref/li
   preview card, and "Open beside" puts the file in the right pane next to the chat.
 - MUST address an approval to the person who owns the work. In a team the card names them in its
   title and says who can approve at the right of its header.
-- MUST give an approval full-length buttons: Approve and Decline, 32 high and 140 wide at least, stretched to fill the card's row.
-  A third action ("Always allow", "Read the email") is a grey pill between them, so Decline ends the row. NEVER a bare text link.
+- MUST give a plain yes/no pair (accept or decline, nothing else to choose) two icon buttons on the ask's own line: the X, then the
+  check, each with its word as its tooltip and its accessible label. No row of buttons under the ask.
+- MUST give an approval with options full-length buttons with their words: Approve and Decline, 32 high and 140 wide at least,
+  stretched to fill the card's row. A third action ("Always allow", "Read the email") is a grey pill between them, so Decline ends
+  the row. NEVER a bare text link.
 - NEVER make a separate enterprise look.
 
 ### 11. Mission Control is a board of tickets

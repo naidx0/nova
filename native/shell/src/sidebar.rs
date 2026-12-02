@@ -1125,6 +1125,8 @@ pub struct Request {
     pub line: SharedString,
     /// A room invitation: it leads with the room's small icon, as People's row does, not the inviter's disc.
     pub room: bool,
+    /// A computer asking to link: it leads with that computer's icon, bare.
+    pub glyph: Option<&'static str>,
 }
 
 /// What waits for the person's yes now, as the app last listed it.
@@ -1158,6 +1160,9 @@ pub fn on_answer(f: fn(&str, bool, &mut Window, &mut App)) {
 pub const INBOX: &str = "sb-inbox";
 /// The inbox's width: an ask's two lines, its answers on a strip under them.
 const INBOX_W: f32 = 320.0;
+/// An ask's lead (its face, room or computer) and the gap to its words; the line under the title starts at the words.
+const INBOX_LEAD: f32 = 28.0;
+const INBOX_GAP: f32 = 10.0;
 
 /// One live thread or Pilot in the footer pill's menu.
 #[derive(Clone)]
@@ -1297,7 +1302,7 @@ pub fn open_inbox(at: nova_kit::overlays::Rect, window: &mut Window, cx: &mut Ap
     nova_kit::overlays::open(Overlay::popover(INBOX, at, Placement::new(Side::Top, Align::Start).gap(6.), move |w, cx| inbox(&[], nav.clone(), w, cx)), window, cx);
 }
 
-/// The inbox over the needs-you line: each request as two lines with Decline and Accept under them, then the threads
+/// The inbox over the needs-you line: each request as its lines with Decline and Accept (the X and the check) beside them, then the threads
 /// and Pilots that are live, each a row that opens it. It closes once nothing is left in it.
 #[allow(clippy::type_complexity)]
 fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
@@ -1311,43 +1316,37 @@ fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, win
     }
     let mut list = div().debug_selector(|| INBOX.into()).w(u(INBOX_W)).p(u(6.)).flex().flex_col();
     for (i, a) in asks.into_iter().enumerate() {
-        let answer = |yes: bool| {
-            let id = a.id.clone();
-            move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                let f = *ANSWER.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(f) = f {
-                    f(&id, yes, w, cx);
-                }
-                w.refresh();
+        let id = a.id.clone();
+        // The kit's plain yes/no pair, at the card's right on the title's line: Decline is the X, Accept the check.
+        let answers = nova_kit::controls::YesNo::new(format!("sb-inbox-{i}"), "Decline", "Accept").on_answer(move |yes, w, cx| {
+            let f = *ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(f) = f {
+                f(&id, yes, w, cx);
             }
-        };
-        let pill = |end: &'static str, text: &'static str, main: bool, f: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
-            let sel = format!("sb-inbox-{i}-{end}");
-            div().flex_none().debug_selector(move || sel.clone()).child(Button::decision(ElementId::Name(format!("sb-inbox-{i}-{end}-b").into()), text, main).in_list().on_click(f))
-        };
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            // A long name ends in an ellipsis on the second line, so the answers keep their place.
-            .child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().line_clamp(2).text_ellipsis().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }))
-            .child(label(a.line.clone(), SUBLINE, t.text2).whitespace_nowrap().text_ellipsis());
-        // The ask reads whole on its two lines; its answers sit on a strip under them, Accept at the right edge.
+            w.refresh();
+        });
+        // A long name ends in an ellipsis on the second line, so the answers keep their place.
+        let words = div().flex_1().min_w_0().child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().line_clamp(2).text_ellipsis().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }));
+        // Never cut: a computer's ask says its pairing number here, and the person compares all of it. The line runs
+        // under the title to the card's edge, so the six groups stay on one line beside nothing.
+        let line = div().pl(u(INBOX_LEAD + INBOX_GAP)).child(label(a.line.clone(), SUBLINE, t.text2).whitespace_normal().debug_selector({ let s = format!("sb-inbox-{i}-line"); move || s.clone() }));
+        // The ask reads whole on its lines; its answers sit beside it, so the card has no row under its words.
         let head = div()
             .flex()
             .items_start()
-            .gap(u(10.))
-            .child(div().flex_none().child(if a.room {
+            .gap(u(INBOX_GAP))
+            .child(div().flex_none().child(if let Some(glyph) = a.glyph {
+                let sel = format!("sb-inbox-{i}-computer");
+                div().debug_selector(move || sel).size(u(INBOX_LEAD)).flex().items_center().justify_center().child(icon(glyph, 16., t.text2))
+            } else if a.room {
                 let sel = format!("sb-inbox-{i}-room");
                 div().debug_selector(move || sel).size(u(28.)).rounded_full().bg(t.fill).flex().items_center().justify_center().child(icon("hashtag", 16., t.text2))
             } else {
                 nova_kit::marks::person_disc(a.initials.clone(), a.fill, 28., SharedString::from(format!("sb-inbox-{i}-face")))
             }))
-            .child(words);
-        let strip = div().pt(u(8.)).flex().justify_end().gap(u(6.)).child(pill("no", "Decline", false, Box::new(answer(false)))).child(pill("yes", "Accept", true, Box::new(answer(true))));
-        list = list.child(div().debug_selector({ let s = format!("sb-inbox-{i}"); move || s.clone() }).px(u(8.)).py(u(8.)).flex().flex_col().child(head).child(strip));
+            .child(words)
+            .child(answers);
+        list = list.child(div().debug_selector({ let s = format!("sb-inbox-{i}"); move || s.clone() }).px(u(8.)).py(u(8.)).flex().flex_col().child(head).child(line));
     }
     for (i, r) in rows.iter().enumerate() {
         let (nav, route) = (nav.clone(), r.route.clone());

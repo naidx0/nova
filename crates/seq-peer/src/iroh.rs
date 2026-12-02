@@ -272,7 +272,7 @@ struct ConnEntry {
     id: u64,
     conn: Connection,
     tx: tokio::sync::mpsc::Sender<Vec<u8>>,
-    /// Who dialed: on a double connection both ends send on the one the lower key dialed.
+    /// Who dialed: a machine dials only while it has no connection, so its new dial ends its older ones.
     dialer: KeyId,
 }
 
@@ -531,12 +531,25 @@ impl Shared {
     }
 
     fn register(&self, k: KeyId, entry: ConnEntry) {
-        let first = {
+        // A machine dials only while it has no connection here (`start_dial`). So when `k` dials while this side still
+        // holds a connection `k` dialed before, `k` lost every connection here: it restarted, and they are dead on
+        // its side though not timed out here. They all close, and the link is said down and up again, as after any
+        // drop: what was sent on a dead connection goes again and a chat's member greets its host. Two dials that
+        // cross (each side's first, at once) leave no older connection of `k`'s, so they stay as they were.
+        let (first, restarted) = {
             let mut conns = lock(&self.conns);
             let v = conns.entry(k).or_default();
+            let restarted = entry.dialer == k && v.iter().any(|c| c.dialer == k);
+            let stale = if restarted { std::mem::take(v) } else { vec![] };
             v.push(entry);
-            v.len() == 1
+            (v.len() == 1, stale)
         };
+        for c in &restarted {
+            c.conn.close(VarInt::from_u32(0), b"superseded");
+        }
+        if !restarted.is_empty() {
+            self.broadcast(LinkEvent::PeerDown(k));
+        }
         if first {
             self.broadcast(LinkEvent::PeerUp(k));
         }

@@ -125,6 +125,7 @@ fn every_test_file_is_registered() {
         "state_icon.rs",
         "toast_exit_slot.rs",
         "ui_pass_atoms.rs",
+        "yes_no.rs",
     ]
     .into_iter()
     .collect();
@@ -142,3 +143,5 @@ fn every_test_file_is_registered() {
     }
     assert!(missing.is_empty(), "unregistered test file(s) in tests/ (add to tests/integration.rs or Cargo.toml): {missing:?}");
 }
+#[path = "yes_no.rs"]
+mod yes_no;

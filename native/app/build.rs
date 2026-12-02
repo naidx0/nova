@@ -15,6 +15,21 @@ fn main() {
     if let Some(rc) = windows_resource::rc(&target_os, &version) {
         embed(&rc);
     }
+    main_stack(&target_os);
+}
+
+/// The main thread's stack on Windows: 8 MiB, as macOS and Linux give theirs. The linker's default there is 1 MiB, and
+/// the UI runs on that thread: one deep turn (linking a computer from Settings) overflowed it and the app closed.
+fn main_stack(target_os: &str) {
+    const BYTES: u32 = 8 << 20;
+    if target_os != "windows" {
+        return;
+    }
+    let arg = match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+        Ok("msvc") => format!("/STACK:{BYTES}"),
+        _ => format!("-Wl,--stack,{BYTES}"),
+    };
+    println!("cargo:rustc-link-arg-bin=sequence={arg}");
 }
 
 /// `sequence --version` names the commit it was built from: build/commit.rs says how.

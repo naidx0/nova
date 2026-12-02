@@ -77,13 +77,40 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open(confirm_sheet(id, title, line, action, destructive, on_yes), window, cx);
+}
+
+/// [`confirm`] over whatever is open, closing nothing: a question asked from inside the Settings sheet leaves the page
+/// it was asked on open underneath.
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_over(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    line: Option<SharedString>,
+    action: impl Into<SharedString>,
+    destructive: bool,
+    on_yes: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    super::open_over(confirm_sheet(id, title, line, action, destructive, on_yes), window, cx);
+}
+
+fn confirm_sheet(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    line: Option<SharedString>,
+    action: impl Into<SharedString>,
+    destructive: bool,
+    on_yes: impl Fn(&mut Window, &mut App) + 'static,
+) -> Overlay {
     let id: SharedString = id.into();
     let (title, action) = (title.into(), action.into());
     let yes: OnYes = Rc::new(on_yes);
     let (draw_yes, key_yes) = (yes.clone(), yes);
     let ok_id = SharedString::from(format!("{id}-ok"));
     let sheet_id = id.clone();
-    let o = Overlay::sheet(id.clone(), 160., dialog::NARROW, move |_, cx| {
+    Overlay::sheet(id.clone(), 160., dialog::NARROW, move |_, cx| {
         let run = draw_yes.clone();
         let kind = if destructive { ButtonKind::Destructive } else { ButtonKind::Primary };
         let ok = Button::new(ok_id.clone(), kind).label(action.clone()).size(crate::controls::PillSize::Medium).on_click(move |_, w, cx| {
@@ -99,8 +126,7 @@ pub fn confirm(
             return true;
         }
         false
-    });
-    open(o, window, cx);
+    })
 }
 
 /// What a name field's save returns: `Err` keeps the sheet open and shows why.

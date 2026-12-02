@@ -5,6 +5,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_data::peers::{self, Chat, Code, Invitation, Join, Leads, Person, Preview};
+use nova_data::seq_shell::peers::devices::DeviceJoin;
 use nova_data::{AppEvent, Peers};
 use nova_kit::controls::{dialog, Button, ButtonKind, PillSize, TextField, Toggle};
 use nova_kit::overlays::{self, Toast};
@@ -242,12 +243,18 @@ fn sheet(seen: Preview, on_yes: impl Fn(Preview, &mut App) + 'static, window: &m
         Leads::Friend => return friend_sheet(seen, on_yes, window, cx),
         Leads::Chat(to) | Leads::Team(to) => format!("{} invites you to {to}", seen.maker),
         Leads::Device { name, pair_number } => {
-            let (title, line) = (format!("Link this computer to {name}'s devices?"), pair_number.clone());
-            return overlays::context::confirm("devices-preview", title, Some(line.into()), "Connect", false, move |_, cx| on_yes(seen.clone(), cx), window, cx);
+            let (title, line) = device_preview_words(name, pair_number);
+            // Over the Settings sheet, not in its place: the yes lands back on Devices, where the wait is shown.
+            return overlays::context::confirm_over("devices-preview", title, Some(line.into()), "Link", false, move |_, cx| on_yes(seen.clone(), cx), window, cx);
         }
     };
     let (key, fingerprint) = (seen.key.clone(), seen.fingerprint.clone());
     who_sheet("people-preview", title, &key, &fingerprint, "Join", move |_, cx| on_yes(seen.clone(), cx), window, cx);
+}
+
+/// A computer's preview in words: which computer this one links to, and the number that computer will show.
+pub(super) fn device_preview_words(name: &str, number: &str) -> (String, String) {
+    (format!("Link to {name}?"), format!("It will show {number}."))
 }
 
 /// Whose key this is (839), from the key and never from the name: the name saved here for a friend's key, then for a
@@ -413,6 +420,8 @@ fn answer(p: Peers, seen: Preview, device: bool, cx: &mut App) {
                     let why = why.as_str();
                     let toast = match reply.as_str() {
                         "accepted" => Some(Toast::done("You are in.")),
+                        // A computer's wait is its row on Devices, which stays open under the sheet.
+                        "pending" if device => None,
                         "pending" => Some(Toast::done("Waiting for their yes.")),
                         // A device's refusal is its row on Devices, in plain words (840).
                         _ if device => None,
@@ -797,13 +806,29 @@ pub fn requests_of(joins: &[Join], invitations: &[Invitation], friends: &[Person
     let initials = |n: &str| SharedString::from(crate::chat::add::initials(n));
     let joins = joins.iter().filter(|j| !(j.chat.is_none() && !j.key.is_empty() && friends.iter().any(|f| f.key == j.key))).map(|j| {
         let (text, line) = join_words(j);
-        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into(), room: false }
+        nova_shell::sidebar::Request { id: format!("join:{}", j.request).into(), initials: initials(&j.name), fill: crate::people::fill(&j.key), text: text.into(), line: line.into(), room: false, glyph: None }
     });
     let invitations = invitations.iter().map(|inv| {
         let (text, line) = invitation_words(inv);
-        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into(), room: true }
+        nova_shell::sidebar::Request { id: format!("inv:{}", inv.chat_id).into(), initials: initials(&inv.by_name), fill: crate::people::fill(&inv.by_key), text: text.into(), line: line.into(), room: true, glyph: None }
     });
     joins.chain(invitations).collect()
+}
+
+/// What a computer's ask says over its pairing number in the inbox; the number has the next line to itself.
+pub(super) const CHECK_NUMBER: &str = "Check that the other screen shows";
+
+/// The computers that wait for this person's yes, as the inbox lists them: one that asked to link here
+/// ("dev:<request>") and one that said yes to this computer's ask and waits for this one's ("held:<request>"). Each
+/// leads with a computer's icon and says the whole number the other screen shows, to compare before the yes.
+pub fn device_requests(waiting: &[DeviceJoin], held: &[DeviceJoin]) -> Vec<nova_shell::sidebar::Request> {
+    let ask = |tag: &str, d: &DeviceJoin, held: bool| {
+        let (text, _) = super::where_::ask_words(&d.name, &d.pair_number, held);
+        // Any kind but the default (a computer) is a served client: a server.
+        let glyph = crate::computers::device_form(&d.name, d.kind != Default::default());
+        nova_shell::sidebar::Request { id: format!("{tag}:{}", d.request).into(), initials: SharedString::default(), fill: 0, text: text.into(), line: format!("{CHECK_NUMBER}\n{}", d.pair_number).into(), room: false, glyph: Some(glyph) }
+    };
+    held.iter().map(|d| ask("held", d, true)).chain(waiting.iter().map(|d| ask("dev", d, false))).collect()
 }
 
 /// Lists what waits for the sidebar's inbox: the node's asks, or the scenes' staged ones while no node runs.
@@ -812,7 +837,10 @@ pub fn publish_requests(cx: &mut App) {
         Some(p) => {
             let people = peers::people(&p);
             let joins = settle_known(Some(&p), peers::joins(&p), &people.friends);
-            requests_of(&joins, &peers::invitations(&p), &people.friends, &people.teammates)
+            // Computers first: a device code lasts minutes, a friend's ask a day.
+            let mut list = nova_data::api(cx).and_then(|api| api.devices_list().ok()).map(|l| device_requests(&l.waiting, &l.confirm)).unwrap_or_default();
+            list.extend(requests_of(&joins, &peers::invitations(&p), &people.friends, &people.teammates));
+            list
         }
         None => {
             let s = state(cx);
@@ -832,6 +860,14 @@ pub fn answer_request(id: &str, yes: bool, window: &mut Window, cx: &mut App) {
         return publish_requests(cx);
     };
     let done = match id.split_once(':') {
+        // A computer's ask is answered as its row on Devices answers it; a refusal there is its own toast.
+        Some((tag @ ("dev" | "held"), r)) => {
+            if let Some(api) = nova_data::api(cx) {
+                let what = if tag == "dev" { super::where_::Action::Answer(r.into(), yes) } else { super::where_::Action::Confirm(r.into(), yes) };
+                super::where_::act(&api, what, cx);
+            }
+            Ok(())
+        }
         Some(("join", r)) => peers::answer_join(&p, r, yes),
         Some(("inv", chat)) => peers::answer_invitation(&p, chat, yes).map(|_| {
             if yes {
@@ -1835,6 +1871,68 @@ mod tests {
         assert!(f32::from(long.size.height) <= 2. * f32::from(one.size.height) + 1., "two lines at most: {long:?} vs {one:?}");
         assert!(vcx.debug_bounds("sb-inbox-2-room").is_some() && vcx.debug_bounds("sb-inbox-2-face").is_none(), "the invitation leads with its room");
         assert!(vcx.debug_bounds("sb-inbox-0-face").is_some(), "a person's ask leads with their disc");
+    }
+
+    /// An ask's answers in the inbox are two icon buttons, the X then the check, at the card's right on the title's
+    /// line: the card has no row of buttons under its words. The X says no and the check says yes, to the ask's id.
+    #[gpui::test]
+    fn the_inbox_answers_are_an_x_and_a_check_on_the_asks_line(cx: &mut TestAppContext) {
+        static HEARD: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+        fn record(id: &str, yes: bool, _: &mut Window, _: &mut App) {
+            HEARD.lock().unwrap().push((id.to_string(), yes));
+        }
+        let vcx = people_with(cx, &["Mia"], false);
+        vcx.update(|_, cx| publish_requests(cx));
+        nova_shell::sidebar::on_answer(record);
+        vcx.run_until_parked();
+        let words = vcx.debug_bounds("sb-working-words").expect("the needs-you line");
+        vcx.simulate_click(words.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        let mut at = |sel: &'static str| vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
+        let (card, text, line, no, yes) = (at("sb-inbox-0"), at("sb-inbox-0-text"), at("sb-inbox-0-line"), at("sb-inbox-0-no"), at("sb-inbox-0-yes"));
+        let side = gpui::px(28.);
+        assert_eq!([no.size.width, no.size.height, yes.size.width, yes.size.height], [side; 4], "two icon buttons, no words: {no:?} {yes:?}");
+        assert!(text.right() <= no.left() && no.right() <= yes.left() && yes.right() <= card.right(), "at the card's right, the X then the check: {text:?} {no:?} {yes:?}");
+        assert!(no.top() == yes.top() && no.top() < text.bottom() && no.bottom() > text.top(), "on the title's line: {no:?} vs {text:?}");
+        assert!(card.bottom() - line.bottom().max(yes.bottom()) <= gpui::px(9.), "no row of buttons under the words: {card:?} {line:?}");
+        vcx.simulate_click(no.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_click(yes.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(*HEARD.lock().unwrap(), [("join:Mia".to_string(), false), ("join:Mia".to_string(), true)], "the X declines and the check accepts");
+    }
+
+    /// A computer's ask shows the whole pairing number in the inbox, all six groups: the person compares it with the
+    /// other screen, so it is never shortened or cut. Under the title, inside the card, it says what to check and then
+    /// the number on a line of its own (it wraps, never cuts, at a larger text size). Checked at the default window
+    /// and sidebar width.
+    #[gpui::test]
+    fn a_computers_ask_shows_the_whole_number_in_the_inbox(cx: &mut TestAppContext) {
+        const NUMBER: &str = "3f2a 9c01 77de 0b4e 51aa c2f0";
+        let vcx = people_with(cx, &[], false);
+        let ask = |request: &str, name: &str| DeviceJoin { request: request.into(), name: name.into(), pair_number: NUMBER.into(), kind: Default::default(), at: None };
+        let listed = device_requests(&[ask("r1", "Ana's MacBook Air")], &[ask("r2", "Studio")]);
+        for r in &listed {
+            assert!(r.line.contains(NUMBER), "all six groups are in the ask's line: {:?}", r.line);
+        }
+        vcx.update(|_, cx| nova_shell::sidebar::set_requests(listed, cx));
+        vcx.run_until_parked();
+        let words = vcx.debug_bounds("sb-working-words").expect("the needs-you line");
+        vcx.simulate_click(words.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        for i in 0..2 {
+            let mut at = |part: &str| vcx.debug_bounds(Box::leak(format!("sb-inbox-{i}{part}").into_boxed_str())).unwrap_or_else(|| panic!("sb-inbox-{i}{part} is drawn"));
+            let (card, text, line) = (at(""), at("-text"), at("-line"));
+            assert!(line.left() == text.left() && line.right() <= card.right(), "the number's line starts at the words and stays inside the card: {line:?} in {card:?}");
+            // The answers sit beside the title now, so the line has the card's width under it.
+            assert!(line.top() >= text.bottom() && line.bottom() <= card.bottom(), "under the title: {line:?} vs {text:?}");
+            let one = nova_kit::typeface::line_px(Role::CAPTION);
+            assert!(f32::from(line.size.height) <= 2. * one + 0.5, "what to check, then the six groups whole on a line of their own: {line:?}");
+        }
     }
 
     /// A friend's key asking to be a friend is

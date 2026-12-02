@@ -1358,6 +1358,50 @@ fn a_restart_mid_sync_converges() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Both computers quit and come back with their own profiles: each reaches the other again with no code typed, and
+/// the link's chat carries a message each way. Neither process was left running to remember where the other is.
+#[test]
+fn a_link_survives_both_computers_restarting() {
+    let _one = serial();
+    let (relay, _keep) = relay();
+    let env = relay_env(&relay);
+    let dir = root("both-restart");
+    let (home_dir, laptop_dir) = (dir.join("home"), dir.join("laptop"));
+    let mut home = Proc::spawn("Home", &home_dir, &refs(&env));
+    let mut laptop = Proc::spawn("Laptop", &laptop_dir, &refs(&env));
+    ready(&home);
+    ready(&laptop);
+    link(&home, &laptop);
+    chat_both_ways(&home, &laptop);
+    home.kill();
+    laptop.kill();
+    home = Proc::spawn("Home", &home_dir, &refs(&env));
+    laptop = Proc::spawn("Laptop", &laptop_dir, &refs(&env));
+    ready(&home);
+    ready(&laptop);
+    for (from, to, text) in [
+        (&home, &laptop, "the always-on side, after both restarted"),
+        (&laptop, &home, "the laptop, after both restarted"),
+    ] {
+        from.json(json!({ "cmd": "say", "text": text }));
+        assert!(
+            wait(90, || to.cmd(json!({ "cmd": "heard", "text": text }))
+                ["heard"]
+                == true),
+            "{} never heard {:?} from {} after both restarted:
+{}
+sender:
+{}",
+            to.name,
+            text,
+            from.name,
+            to.tail(),
+            from.tail()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn refs(env: &[(String, String)]) -> Vec<(&str, &str)> {
     env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
 }
