@@ -233,6 +233,14 @@ fn width_override(v: Option<&str>) -> Option<f32> {
     v.and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| *w >= 320.0)
 }
 
+/// SEQUENCE_SHOT_TILE=<w>x<h> draws in tiles of that many px, no larger than the window's (the tile check draws a scene
+/// in quarter tiles: a tile drawn unlike its neighbours moves with the tile edges).
+fn tile_override(v: Option<&str>) -> Option<(f32, f32)> {
+    let (w, h) = v?.trim().split_once('x')?;
+    let (w, h) = (w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?);
+    (w >= 100.0 && h >= 100.0 && w <= WINDOW_W && h <= WINDOW_H).then_some((w, h))
+}
+
 /// SEQUENCE_SHOT_TEXT=small|default|large renders every scene at that text size (Small and Large are looked at, not
 /// only tested).
 fn text_override(v: Option<&str>) -> Option<nova_kit::typeface::TextSize> {
@@ -310,6 +318,9 @@ fn canvas_of(scene: &Scene) -> gpui::Size<Pixels> {
     size(nova_kit::units::u(width_of(scene)), nova_kit::units::u(scene.height))
 }
 
+/// Frames drawn before the first tile is kept (see `capture`).
+const SETTLE_FRAMES: u32 = 2;
+
 fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     cx.set_global(Theme::for_mode(job.mode));
     if let Some(text) = text_override(std::env::var("SEQUENCE_SHOT_TEXT").ok().as_deref()) {
@@ -345,12 +356,26 @@ fn capture(job: &Job, cx: &mut App) -> anyhow::Result<(u32, u32, usize)> {
     set_zoom(2.0 / scale);
     let (cw, ch) = ((width_of(scene) * 2.0).round() as u32, (scene.height * 2.0).round() as u32);
     handle.update(cx, |v, _, _| v.canvas = Some(canvas_of(scene)))?;
-    let (tw, th) = ((WINDOW_W * scale).round() as u32, (WINDOW_H * scale).round() as u32);
+    let (tile_w, tile_h) = tile_override(std::env::var("SEQUENCE_SHOT_TILE").ok().as_deref()).unwrap_or((WINDOW_W, WINDOW_H));
+    let (tw, th) = ((tile_w * scale).round() as u32, (tile_h * scale).round() as u32);
     let (nx, ny) = (cw.div_ceil(tw), ch.div_ceil(th));
+    // A chat's list, anchored to its end, settles over the first frames it draws: the first tile drew it unsettled,
+    // shifted from its neighbours (a seam). These frames settle the view before any tile is kept.
+    // SEQUENCE_SHOT_SETTLE=0: none (the tile check's control draws the seam with it).
+    let settle = std::env::var("SEQUENCE_SHOT_SETTLE").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(SETTLE_FRAMES);
+    for _ in 0..settle {
+        handle.update(cx, |v, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: pointer(scene, v.offset), pressed_button: None, modifiers: Modifiers::default() }), cx);
+        })?;
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+    }
     let mut canvas = image::RgbaImage::new(cw, ch);
     for ty in 0..ny {
         for tx in 0..nx {
-            handle.update(cx, |v, _, _| v.offset = point(px(-(tx as f32) * WINDOW_W), px(-(ty as f32) * WINDOW_H)))?;
+            handle.update(cx, |v, _, _| v.offset = point(px(-(tx as f32) * tile_w), px(-(ty as f32) * tile_h)))?;
             // Two passes (`stages::passes`): the first lays out and loads SVGs and keyed state, the second draws settled.
             let mut img = None;
             for pass in 0..stages::passes(scene.id) {
@@ -495,6 +520,16 @@ mod tests {
         assert_eq!(width_override(Some("100")), None);
         assert_eq!(width_override(Some("wide")), None);
         assert_eq!(width_override(None), None);
+    }
+
+    #[test]
+    fn shot_tile_override_takes_a_tile_the_window_holds_only() {
+        assert_eq!(tile_override(Some("702x432")), Some((702.0, 432.0)));
+        assert_eq!(tile_override(Some(&format!(" {WINDOW_W}x{WINDOW_H} "))), Some((WINDOW_W, WINDOW_H)));
+        assert_eq!(tile_override(Some(&format!("{}x432", WINDOW_W + 1.0))), None, "wider than the window");
+        assert_eq!(tile_override(Some("50x50")), None);
+        assert_eq!(tile_override(Some("702")), None);
+        assert_eq!(tile_override(None), None);
     }
 
     #[test]

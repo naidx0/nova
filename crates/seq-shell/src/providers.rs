@@ -255,10 +255,11 @@ impl Connect {
 }
 
 /// A login the CLI already holds on this computer, found without adding anything the person did not add: the CLI's own
-/// default home (when no account uses it yet), then a fresh home of its own (a login kept outside the home). Each is
-/// tried as an account and taken away again (an adopted home is never deleted), so looking lists nothing; `keep` keeps
-/// the one that is signed in, which is the person's "add it" (`adopt_login`). Claude Code keeps its default login in
-/// the OS keychain, so the status command decides, not a file. Returns the account and the name the CLI reports.
+/// default home (when no account uses it yet), then a fresh home of its own (a login kept outside the home). Looking
+/// checks each home without storing an account (`Accounts::probe`), so a reader lists nothing meanwhile; `keep` adds
+/// each as an account and keeps the one that is signed in, which is the person's "add it" (`adopt_login`), taking the
+/// others away again (an adopted home is never deleted). Claude Code keeps its default login in the OS keychain, so
+/// the status command decides, not a file. Returns the account and the name the CLI reports.
 fn find_login(
     db: &seq_accounts::Accounts,
     provider: &str,
@@ -275,15 +276,27 @@ fn find_login(
     }
     tries.push(false);
     for imported in tries {
-        let a = if imported {
-            db.add(provider, "Default", None, true).map_err(e)?
+        let label = if imported {
+            "Default".to_string()
         } else {
-            crate::accounts::add(
-                db,
-                provider,
-                &format!("Account {n}"),
-                crate::accounts::NewAccount::CliSignIn,
-            )?
+            format!("Account {n}")
+        };
+        if !keep {
+            match db.probe(provider, &label, imported, Some(program)) {
+                Ok((a, st)) if st.state == seq_accounts::SignInState::SignedIn => {
+                    let name = st
+                        .identity
+                        .or(st.plan.map(|p| p.name))
+                        .unwrap_or_else(|| a.label.clone());
+                    return Ok(Some((a, name)));
+                }
+                _ => continue,
+            }
+        }
+        let a = if imported {
+            db.add(provider, &label, None, true).map_err(e)?
+        } else {
+            crate::accounts::add(db, provider, &label, crate::accounts::NewAccount::CliSignIn)?
         };
         match db.status(&a.id, Some(program)) {
             Ok(st) if st.state == seq_accounts::SignInState::SignedIn => {
@@ -294,11 +307,7 @@ fn find_login(
                     .identity
                     .or(st.plan.map(|p| p.name))
                     .unwrap_or_else(|| a.label.clone());
-                if keep {
-                    return Ok(Some((db.get(&a.id).map_err(e)?, name)));
-                }
-                let _ = db.remove_with_pins(&a.id);
-                return Ok(Some((a, name)));
+                return Ok(Some((db.get(&a.id).map_err(e)?, name)));
             }
             _ => {
                 let _ = db.remove_with_pins(&a.id);
@@ -1460,6 +1469,98 @@ mod tests {
             accounts_at(&dir)().unwrap().list().unwrap().len(),
             1,
             "the tried default home is not kept"
+        );
+    }
+
+    /// While Add account looks for a login the CLI already holds, a reader that lists the accounts (the first-run row,
+    /// Settings > Providers) sees nothing: no tried home, no signed-in state for it. The first-run row drew "signed in"
+    /// from a tried home's row, and the account it stood for was gone a moment later.
+    #[tokio::test]
+    async fn a_reader_lists_nothing_while_add_account_looks_for_a_cli_login() {
+        let dir = fresh("connect-look-reader");
+        std::fs::create_dir_all(dir.join("home/.claude")).unwrap();
+        std::fs::write(dir.join("home/.claude/.signed-in"), "").unwrap();
+        // The status command takes a while, as a cold start does, so the reader lists while the look runs.
+        std::fs::write(dir.join("home/.claude/.fake-status-ms"), "1500").unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (db, done) = (accounts_at(&dir)().unwrap(), done.clone());
+            std::thread::spawn(move || {
+                let (mut reads, mut seen) = (0, vec![]);
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    let list = db.list().unwrap();
+                    reads += 1;
+                    seen.extend(list.into_iter().map(|a| a.id));
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                (reads, seen)
+            })
+        };
+        let (got, steps) = connect_steps(&dir, "claude", "fake-claude", &[]).await;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (reads, seen) = reader.join().unwrap();
+        assert_eq!(got.unwrap_err(), NOTHING_ADDED);
+        assert!(
+            matches!(steps.last(), Some(Connect::Already { .. })),
+            "it found the login: {steps:?}"
+        );
+        assert!(
+            reads >= 50,
+            "the reader listed through the look: {reads} reads"
+        );
+        assert!(seen.is_empty(), "listed while looking: {seen:?}");
+    }
+
+    /// A look leaves no folder behind: after one that finds nothing and one that finds the login, the accounts folder
+    /// holds only the homes of accounts that exist (a left-over home would be the next account's with the same id).
+    #[test]
+    fn a_look_leaves_no_home_that_is_not_an_accounts() {
+        let strays = |dir: &std::path::Path| {
+            let db = accounts_at(dir)().unwrap();
+            let homes: Vec<PathBuf> = db.list().unwrap().into_iter().map(|a| a.home).collect();
+            let mut v: Vec<PathBuf> = std::fs::read_dir(dir.join("data/accounts"))
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir())
+                        .collect()
+                })
+                .unwrap_or_default();
+            v.retain(|p| !homes.contains(p));
+            v
+        };
+        let dir = fresh("look-leaves-nothing");
+        let db = accounts_at(&dir)().unwrap();
+        assert!(
+            find_login(&db, "claude", &fake("fake-claude"), false)
+                .unwrap()
+                .is_none(),
+            "no login to find"
+        );
+        assert_eq!(
+            strays(&dir),
+            Vec::<PathBuf>::new(),
+            "a look that found nothing"
+        );
+        std::fs::create_dir_all(dir.join("data/accounts")).unwrap();
+        std::fs::write(dir.join("data/accounts/.shared-signed-in"), "").unwrap();
+        assert!(
+            find_login(&db, "claude", &fake("fake-claude"), false)
+                .unwrap()
+                .is_some(),
+            "the login is found"
+        );
+        assert_eq!(
+            strays(&dir),
+            Vec::<PathBuf>::new(),
+            "a look that found the login"
+        );
+        let a = adopt_login(&db, "claude", &fake("fake-claude")).unwrap();
+        assert!(a.home.is_dir(), "the added account keeps its home");
+        assert_eq!(
+            strays(&dir),
+            Vec::<PathBuf>::new(),
+            "after the person's yes"
         );
     }
 
