@@ -10,6 +10,8 @@
 //!                       as its routines and tickets do: what it asks waits in Needs you. " | " starts a new line of
 //!                       the prompt; the first line is the chat's title
 //!   channel <name> <pilot>     a channel with the person and that Pilot (its id) in it, opened
+//!   coding <pilot> <title>     a coding thread in a folder inside the debug profile, with the person and that Pilot
+//!                       (its id) in it, opened
 //!   open <route>        a route as the app saves it: new, home, dm:<pilot>, thread:<key>/<key>, page:<id>
 //!   type <text>         the text, key by key, into what has focus
 //!   key <keystroke>     one keystroke, as GPUI writes it: enter, escape, cmd-k
@@ -52,6 +54,7 @@ pub enum Step {
     PilotAs(String, String),
     Work(String, String),
     Channel(String, String),
+    Coding(String, String),
     Open(String),
     Type(String),
     Key(String),
@@ -110,6 +113,11 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
                 let r = need("a name and a pilot")?;
                 let (name, who) = r.rsplit_once(' ').ok_or_else(|| format!("line {}: channel <name> <pilot>", n + 1))?;
                 Step::Channel(name.trim().into(), who.into())
+            }
+            "coding" => {
+                let r = need("a pilot and a title")?;
+                let (who, title) = r.split_once(' ').ok_or_else(|| format!("line {}: coding <pilot> <title>", n + 1))?;
+                Step::Coding(who.into(), title.trim().into())
             }
             "open" => Step::Open(need("a route")?),
             "type" => Step::Type(need("text")?),
@@ -171,7 +179,7 @@ fn route(step: &Step) -> Route {
     match step {
         Step::WaitMs(_) | Step::WaitFor(_) | Step::Shot(_) | Step::Quit => Route::Runner,
         Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) => Route::Window,
-        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Open(_) => Route::Root,
+        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) => Route::Root,
     }
 }
 
@@ -404,6 +412,21 @@ fn act(handle: gpui::WindowHandle<nova_scenes::Nova>, step: &Step, out: &Path, c
                 };
                 nova.go_to(nova_shell::Route::Channel(nova_scenes::real::thread_key(c).into()), window, cx);
             }
+            Step::Coding(who, title) => {
+                let api = nova_data::api(cx).ok_or("no app data")?;
+                let profile = std::env::var_os(PROFILE_ENV).map(PathBuf::from).ok_or("no debug profile")?;
+                let dir = profile.join("code");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let dir = dir.canonicalize().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+                let c = {
+                    let s = api.store.lock().map_err(|e| e.to_string())?;
+                    let c = s.create_thread_as(title, "claude", None, "chat", Some(&dir)).map_err(|e| e.to_string())?;
+                    s.add_thread_person(c, "me", "Jordan Lee").map_err(|e| e.to_string())?;
+                    s.add_thread_teammate(c, who, "me").map_err(|e| e.to_string())?.ok_or_else(|| format!("no Pilot {who}"))?;
+                    c
+                };
+                nova.go_to(nova_shell::Route::Channel(nova_scenes::real::thread_key(c).into()), window, cx);
+            }
             Step::Open(route) => {
                 let r = nova_scenes::decode_route(route).ok_or_else(|| format!("no route {route}"))?;
                 nova.go_to(r, window, cx);
@@ -448,7 +471,7 @@ mod tests {
         for s in &steps {
             assert_eq!(route(s), Route::Window, "{s:?} is input, so the window runs it");
         }
-        for s in parse("connect claude\npilot Ada\nchannel site ada\nopen new").unwrap() {
+        for s in parse("connect claude\npilot Ada\nchannel site ada\ncoding ada Fix the form\nopen new").unwrap() {
             assert_eq!(route(&s), Route::Root, "{s:?} is the app's");
         }
     }
@@ -500,6 +523,7 @@ mod tests {
         assert!(parse("hover").unwrap_err().contains("hover needs a selector"));
         assert!(parse("work bo").unwrap_err().contains("work <pilot> <prompt>"));
         assert_eq!(parse("pilot Ada Lovelace").unwrap(), [Step::Pilot("Ada Lovelace".into())], "a name of two words");
+        assert_eq!(parse("coding ada Fix the form").unwrap(), [Step::Coding("ada".into(), "Fix the form".into())], "a coding thread's title keeps its words");
         assert!(parse("theme blue").is_err());
         assert!(parse("clock soon").unwrap_err().contains("clock soon"));
         assert!(parse("scroll chat-list far").unwrap_err().contains("scroll far"));

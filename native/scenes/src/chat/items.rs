@@ -3564,11 +3564,11 @@ pub fn working_line(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    staged_line(id, words, live, open, false, on_click, window, cx)
+    staged_line(id, words, live, open, false, true, on_click, window, cx)
 }
 
 /// [`working_line`] whose first word is its run's stage (a coding run's line): when it changes, the new word `sweeps`
-/// in.
+/// in. A line with nothing under it (`opens` off) is its words alone: no chevron, and a press does nothing.
 #[allow(clippy::too_many_arguments)]
 fn staged_line(
     id: String,
@@ -3576,6 +3576,7 @@ fn staged_line(
     live: bool,
     open: bool,
     sweeps: bool,
+    opens: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -3592,16 +3593,15 @@ fn staged_line(
     let says = format!("{id}-says-{stage}");
     let swept = sweep.is_some().then(|| format!("{id}-sweep"));
     let marks = [Some(says), swept].into_iter().flatten().map(|sel| div().absolute().size_0().debug_selector(move || sel));
-    let words: AnyElement = match live {
-        true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|p| (p, stage.chars().count())), window, cx)
-            .min_w(px(0.))
-            .text_ellipsis()
-            .into_any_element(),
-        false => label(words, WORK_ROLE, mix(t.text3, t.text2, h))
-            .min_w(px(0.))
-            .text_ellipsis()
-            .into_any_element(),
+    let words = match live {
+        true => nova_kit::controls::shimmer_swept(words, WORK_ROLE, t.text3, t.text1, true, sweep.map(|p| (p, stage.chars().count())), window, cx),
+        false => label(words, WORK_ROLE, mix(t.text3, t.text2, h)),
     };
+    // The kit's label never shrinks on its own, so long words ran past the row and the window: they sit in a box that
+    // shrinks to the row and are cut there with an ellipsis.
+    let named = format!("{id}-words");
+    let chevron = format!("{id}-chevron");
+    let words = div().flex_shrink(1.).min_w(px(0.)).child(words.overflow_hidden().text_ellipsis().debug_selector(move || named));
     let k = nova_kit::controls::turn_mix(gpui::ElementId::Name(format!("{id}-turn").into()), open, window, cx);
     div()
         .id(gid)
@@ -3611,13 +3611,12 @@ fn staged_line(
         .items_center()
         .gap(u(WORK_GAP))
         .min_w(px(0.))
-        .cursor_pointer()
-        .on_hover(fade_listener(hs))
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(div().flex_none().child(nova_kit::icons::turned(
-            icon("chevron-right", WORK_CHEVRON, mix(t.text3, t.text1, h)),
-            90. * k,
-        )))
+        .when(opens, |d| {
+            d.cursor_pointer().on_hover(fade_listener(hs)).on_click(move |_, window, cx| on_click(window, cx)).child(div().flex_none().debug_selector(move || chevron).child(nova_kit::icons::turned(
+                icon("chevron-right", WORK_CHEVRON, mix(t.text3, t.text1, h)),
+                90. * k,
+            )))
+        })
         .child(words)
         .children(marks)
         .into_any_element()
@@ -3633,7 +3632,7 @@ pub fn work_words(duration: &SharedString, steps: &[Step], collapsed: bool, live
         // the running step reads in the list under the line, and the line names the stage it is in.
         Some(s) if !collapsed && s.glyph == THOUGHT => (stage_summary("Thinking", duration), true),
         Some(_) if !collapsed => (working_summary(duration), true),
-        Some(s) => (step_said(s), true),
+        Some(s) => (line_said(s), true),
         None if live => (working_summary(duration), true),
         // Closed, a finished run's line also counts what it did; open, the steps say it.
         None => match step_tally(steps).filter(|_| collapsed) {
@@ -3641,6 +3640,18 @@ pub fn work_words(duration: &SharedString, steps: &[Step], collapsed: bool, live
             None => (work_summary(duration), false),
         },
     }
+}
+
+/// A running step's words on the folded working line, which is one line: a thought's newest line as it streams, else
+/// the step's first line. A thought's paragraphs drew there as a block, over the rows above and below the line.
+fn line_said(s: &Step) -> SharedString {
+    let said = step_said(s);
+    if !said.contains('\n') {
+        return said;
+    }
+    let mut lines = said.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = if s.glyph == THOUGHT { lines.next_back() } else { lines.next() };
+    line.unwrap_or_default().to_string().into()
 }
 
 /// What a run's track asks of whoever draws it: which of its folds, groups and commands stand open, and what a press
@@ -3725,6 +3736,7 @@ pub fn work_row(
         live,
         !collapsed,
         coding,
+        true,
         move |window, cx| act(TrackAct::Run(ix), window, cx),
         window,
         cx,
@@ -8024,7 +8036,8 @@ fn thinking(
     let line = match (face_only, own_chat(m).filter(|_| ui.room)) {
         (true, _) => div().into_any_element(),
         (false, Some(key)) => working_line(format!("thinking-{ix}"), l.clone(), !waiting, false, move |window, cx| nova_shell::navigate(nova_shell::Route::Dm(key.clone().into()), window, cx), window, cx),
-        (false, None) => working_line(format!("thinking-{ix}"), l.clone(), !waiting, open, move |_, cx| v.update(cx, |v, cx| v.toggle_rail(ix, cx)), window, cx),
+        // Nothing is listed under it (the provider sent no reads): its words alone, with no chevron to open onto nothing.
+        (false, None) => staged_line(format!("thinking-{ix}"), l.clone(), !waiting, open, false, !subs.is_empty(), move |_, cx| v.update(cx, |v, cx| v.toggle_rail(ix, cx)), window, cx),
     };
     let direct = ui.dm && !ui.group;
     // In a channel the line centres on the Pilot's face beside it.
@@ -8056,10 +8069,14 @@ fn thinking(
                         .items_center()
                         .gap(u(8.))
                         .child(icon(glyph, STEP_GLYPH, t.text3))
+                        // The label never shrinks on its own: it is cut at the row's end in a box that does.
                         .child(
-                            label(s.clone(), Role::SECONDARY, t.text2)
-                                .min_w(px(0.))
-                                .text_ellipsis(),
+                            div().flex_shrink(1.).min_w(px(0.)).child(
+                                label(s.clone(), Role::SECONDARY, t.text2)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .debug_selector(move || format!("thinking-sub-words-{i}")),
+                            ),
                         )
                         .into_any_element()
                 }),

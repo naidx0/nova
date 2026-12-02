@@ -371,9 +371,23 @@ impl gc::MemberRunner for SessionRunner<'_> {
             Err(why) => Err(gc::TurnError::Spawn(crate::turn::start_failure(
                 agent, &why,
             ))),
-            Ok(session) => Ok(self
-                .drive(&lv, session, agent, &run_id, prompt, own, on)
-                .await),
+            Ok(session) => {
+                // A coding thread keeps the run inline as it goes, as a one-on-one turn does (`keeps_run_here`).
+                // Under its member id in this chat (`mate:<id>`), as its reply row is stored.
+                let by = {
+                    let s = self.api.store.lock().unwrap();
+                    let here = own.is_none() && gc::keeps_run_inline(&s, self.thread);
+                    let members = s.chat_members(&self.chat).unwrap_or_default();
+                    let member = members.into_iter().find(|m| {
+                        m.id == t.id || gc::member_teammate(&m.id) == Some(t.id.as_str())
+                    });
+                    here.then(|| member.map_or_else(|| t.id.clone(), |m| m.id))
+                };
+                let by = by.as_deref();
+                Ok(self
+                    .drive(&lv, session, agent, &run_id, prompt, own, by, on)
+                    .await)
+            }
         }
     }
 
@@ -388,6 +402,10 @@ impl gc::MemberRunner for SessionRunner<'_> {
         own.retain(|(k, _)| *k != t.id);
         own.push((t.id.clone(), id));
         Some(id)
+    }
+
+    fn keeps_run_here(&self, s: &Store, thread_id: i64) -> bool {
+        gc::keeps_run_inline(s, thread_id)
     }
 }
 
@@ -404,8 +422,9 @@ impl Drop for Bound<'_> {
 
 impl SessionRunner<'_> {
     /// One reply on `session`: the hub hears its questions (`drive_outcome` attaches the run), each event goes to `on` as
-    /// it comes (and is kept in the Pilot's `own` chat when it answers in a room), and a Stop of the run reaches it. The
-    /// reply text, however the run ended (its end event says how).
+    /// it comes (and is kept in the Pilot's `own` chat when it answers in a room, or in this thread under member `here`
+    /// when it answers in a coding thread), and a Stop of the run reaches it. The reply text, however the run ended (its
+    /// end event says how).
     #[allow(clippy::too_many_arguments)]
     async fn drive(
         &self,
@@ -415,6 +434,7 @@ impl SessionRunner<'_> {
         run_id: &str,
         prompt: &str,
         own: Option<i64>,
+        here: Option<&str>,
         on: &(dyn Fn(&sequence_core::AgentEvent) + Sync),
     ) -> String {
         let guard = lv.run_guard(run_id);
@@ -478,6 +498,22 @@ impl SessionRunner<'_> {
                     eprintln!(
                         "[team] {agent}: a step of its run was not kept in its own chat: {x}"
                     );
+                }
+            }
+            // Kept here, its failure or limit is the turn's own card row (`groupchat::end_row`), stored once.
+            let ends = matches!(
+                ev,
+                sequence_core::AgentEvent::Error { .. } | sequence_core::AgentEvent::Paused { .. }
+            );
+            if let (Some(by), false) = (here, ends) {
+                let kept = self
+                    .api
+                    .store
+                    .lock()
+                    .unwrap()
+                    .keep_event_by(self.thread, ev, Some(by));
+                if let Err(x) = kept {
+                    eprintln!("[team] {agent}: a step of its run was not kept in the thread: {x}");
                 }
             }
             on(ev);

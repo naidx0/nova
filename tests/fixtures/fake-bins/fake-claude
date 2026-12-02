@@ -407,6 +407,27 @@ for line in turns:
         # The delegation scenario writes its own lines below, never an echo of its prompt; a steer into it gets an answer.
         if "two threads" not in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S) and "SLOWSTEP" not in text:
             out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": "The launch docs are the oldest: last changed in March."}]}})
+    elif "NARRATE" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S):
+        # A run that thinks, says what it is about to do, calls tools between its words and then answers, the way a
+        # real coding run streams: thinking, a line of narration before each tool call, the call and its result, then
+        # the answer. FAKE_NARRATE_MS apart (default 0); a long thought line tests wrapping.
+        _ms = int(os.environ.get("FAKE_NARRATE_MS", "0"))
+        def _pause():
+            if _ms: time.sleep(_ms / 1000)
+        _think = "The ask is a research brief on a model factory for a grid platform built on a native stack, so the first thing to settle is what the folder already holds and which runtime the factory would sit on before any recommendation is written down"
+        _calls = [("Let me look at the folder first.", "Bash", {"command": "ls -la", "description": "List the folder"}, "total 0"),
+                  ("Found it: the folder is empty. Checking the notes next.", "Read", {"file_path": os.path.join(os.getcwd(), "NOTES.md")}, "No notes yet."),
+                  ("Confirmed. One more search, then I'll write it up.", "Grep", {"pattern": "factory", "path": os.getcwd()}, "No matches.")]
+        out({"type": "assistant", "message": {"id": f"msg_{n}t", "content": [{"type": "thinking", "thinking": _think}]}})
+        _pause()
+        for _k, (_said, _tool, _input, _result) in enumerate(_calls):
+            out({"type": "assistant", "message": {"id": f"msg_{n}n{_k}", "content": [{"type": "text", "text": _said}]}})
+            _pause()
+            _tu = f"tu_narrate_{n}_{_k}"
+            out({"type": "assistant", "message": {"id": f"msg_{n}c{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _tool, "input": _input}]}})
+            _pause()
+            out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _result}]}})
+        out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": "The research brief is ready: a native serving layer with a pluggable training step."}]}})
     elif _says:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _says}]}})
     elif os.environ.get("FAKE_REPLY_FILE"):

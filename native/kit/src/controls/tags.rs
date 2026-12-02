@@ -12,7 +12,7 @@ use super::focus::KeyRing;
 use super::hover::{fade_listener, hover_mix, hover_state, mix, on_press, press_state, pressed};
 use super::OnClick;
 use crate::icons::icon;
-use crate::motion::{self, shimmer_phase, shimmer_weight};
+use crate::motion::{self, shimmer_at};
 use crate::theme::{ActiveTheme, Theme};
 use crate::typeface::{label, mono, styled, Role};
 use crate::units::{radius, sp_2, sp_3, sp_4, u};
@@ -335,14 +335,13 @@ pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, brig
     let text: SharedString = text.into();
     let d = styled(role, base);
     if let Some((p, word)) = sweep.filter(|_| !cx.reduce_motion()) {
-        let started = *SHIMMER_EPOCH;
-        let phase = shimmer_phase(motion::now().saturating_duration_since(started));
-        let n = text.chars().count().max(1) as f32;
+        let since = motion::now().saturating_duration_since(*SHIMMER_EPOCH);
+        let n = text.chars().count();
         let runs: Vec<_> = text
             .char_indices()
             .enumerate()
             .map(|(i, (at, ch))| {
-                let w = if running { shimmer_weight((i as f32 + 0.5) / n, phase) } else { 0.0 };
+                let w = if running { shimmer_at(i, n, since) } else { 0.0 };
                 let mut c = mix(base, bright, w);
                 if i < word {
                     c.a *= motion::present::sweep_alpha(i, word, p);
@@ -355,7 +354,7 @@ pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, brig
     if !running || cx.reduce_motion() {
         return d.child(text);
     }
-    // Decorative: redraws by timer while the text is on screen, none while scrolled out of view.
+    // The band moves on every display frame while the text is on screen, and asks for none while scrolled out of view.
     let _ = window;
     if motion::staging() {
         let stand_in = styled(role, gpui::transparent_black()).child(StyledText::new(text.clone()));
@@ -372,18 +371,17 @@ pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, brig
 }
 
 fn shimmering(d: Div, text: SharedString, base: Hsla, bright: Hsla) -> Div {
-    let started = *SHIMMER_EPOCH;
-    let phase = shimmer_phase(motion::now().saturating_duration_since(started));
-    let n = text.chars().count().max(1) as f32;
+    let since = motion::now().saturating_duration_since(*SHIMMER_EPOCH);
+    let n = text.chars().count();
     let mut runs = Vec::new();
     for (i, (at, ch)) in text.char_indices().enumerate() {
-        let w = shimmer_weight((i as f32 + 0.5) / n, phase);
+        let w = shimmer_at(i, n, since);
         if w > 0.02 {
             let c = mix(base, bright, w);
             runs.push((at..at + ch.len_utf8(), HighlightStyle { color: Some(c), ..Default::default() }));
         }
     }
-    d.child(StyledText::new(text).with_highlights(runs)).child(motion::decorative_probe())
+    d.child(StyledText::new(text).with_highlights(runs)).child(motion::fluid_probe())
 }
 
 static SHIMMER_EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);

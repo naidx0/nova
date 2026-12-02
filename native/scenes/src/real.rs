@@ -314,7 +314,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             let s = s.as_ref()?;
             // A channel's line is its newest message whoever said it ("No messages yet" after a hello); a
             // chat's is its newest answer, else its newest words ("No messages yet" beside an unread dot).
-            let said = if room_kind(t) == Kind::Channel { s.last_said(t.id).ok()? } else { s.last_reply(t.id).ok()?.or(s.last_said(t.id).ok()?) };
+            let said = if room_kind(t) == Kind::Channel { s.last_said(t.id).ok()? } else { s.last_answer(t.id).ok()?.or(s.last_said(t.id).ok()?) };
             Some((t.id, said?))
         }).collect()
     };
@@ -1070,6 +1070,47 @@ mod tests {
         let m = sidebar(&api);
         let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
         assert_eq!(row(came).line.as_deref(), Some("Read the logs, the stack and the config, then fix it."), "one part: a chat line keeps its commas as written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A run says a line before each tool call, then answers. Its thread's row said the run's first words ("Let me look
+    /// at the folder first."): the line was every text row of the turn joined. It says the answer: for a coding thread,
+    /// for a chat, and for a Pilot's run kept in a coding thread under its member id.
+    #[test]
+    fn a_thread_row_says_its_runs_answer_not_what_it_said_on_the_way() {
+        let api = nova_data::testing::boot_temp("sidebar-answer-line").api;
+        let dir = std::env::temp_dir().join(format!("sidebar-answer-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = || Some(dir.to_string_lossy().into_owned());
+        let run = |id: i64, by: Option<&str>| {
+            let rows = [
+                ("text", serde_json::json!({"type": "text", "delta": "Let me look at the folder first."})),
+                ("step", serde_json::json!({"type": "step", "kind": "term", "label": "Ran", "target": "ls -la", "status": "done"})),
+                ("text", serde_json::json!({"type": "text", "delta": "Found it: the folder is empty. Checking the notes next."})),
+                ("step", serde_json::json!({"type": "step", "kind": "read", "label": "Read", "target": "NOTES.md", "status": "done"})),
+                ("text", serde_json::json!({"type": "text", "delta": "The research brief is ready.\nIt has three parts."})),
+                ("done", serde_json::json!({"type": "done", "summary": ""})),
+            ];
+            let s = api.store.lock().unwrap();
+            s.add_message(id, "user", "text", "Research the model factory").unwrap();
+            for (kind, body) in rows {
+                s.add_message_by(id, "agent", kind, &body.to_string(), by).unwrap();
+            }
+        };
+        let code = api.create_thread("Model factory".into(), "claude".into(), None, folder(), None).unwrap();
+        run(code, None);
+        let chat = api.create_thread("Trip plan".into(), "claude".into(), None, None, None).unwrap();
+        run(chat, None);
+        let joined = api.create_thread("Launch page".into(), "claude".into(), None, folder(), None).unwrap();
+        run(joined, Some("mate:atlas"));
+        let m = sidebar(&api);
+        // A coding row's line leads with its folder (#29), then the answer; a chat's is the answer alone.
+        let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let in_folder = format!("{folder}{}The research brief is ready.", nova_kit::typeface::SEP);
+        for (id, what, want) in [(code, "a coding thread", in_folder.as_str()), (chat, "a chat", "The research brief is ready."), (joined, "a Pilot's run in a coding thread", in_folder.as_str())] {
+            let row = m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
+            assert_eq!(row.line.as_deref(), Some(want), "{what}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
