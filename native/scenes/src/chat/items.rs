@@ -3649,8 +3649,7 @@ pub fn work_words(duration: &SharedString, steps: &[Step], collapsed: bool, live
 /// the step's first line. A thought's paragraphs drew there as a block, over the rows above and below the line.
 fn line_said(s: &Step) -> SharedString {
     let said = step_said(s);
-    if !said.contains('
-') {
+    if !said.contains('\n') {
         return said;
     }
     let mut lines = said.lines().map(str::trim).filter(|l| !l.is_empty());
