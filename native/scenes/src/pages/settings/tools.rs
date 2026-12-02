@@ -442,20 +442,6 @@ fn catalogue(cx: &mut App) -> Vec<CatalogRow> {
     }
 }
 
-/// What a connector runs and how it signs in: "api.githubcopilot.com/mcp | Token" (the app's " | " separator;
-/// rule 6 bans the middle dot).
-#[cfg(test)]
-pub fn connector_line(k: &Known) -> String {
-    let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
-    let auth = match k.auth {
-        // GitHub signs in with Nova's GitHub App (Settings > Profile); a token is the Advanced route only.
-        Auth::Token if k.id == nova_data::seq_shell::connectors::GITHUB => "Sign in",
-        Auth::Token => "Token",
-        Auth::OAuth => "Sign in",
-    };
-    format!("{server} | {auth}")
-}
-
 /// The words a sign-in ends with when the server refused it with `error=access_denied` (seq-accounts `mcp_auth` asserts
 /// them): the scenes show these, never words the code does not produce.
 #[cfg(any(test, feature = "catalog"))]
@@ -1616,6 +1602,19 @@ fn plugins_with(tabbed: bool, window: &mut Window, cx: &mut App) -> Div {
 
 #[cfg(test)]
 mod tests {
+    /// What a connector runs and how it signs in: "api.githubcopilot.com/mcp | Token" (the app's " | " separator;
+    /// rule 6 bans the middle dot).
+    fn connector_line(k: &nova_data::seq_shell::connectors::Known) -> String {
+        use nova_data::seq_shell::connectors::Auth;
+        let server = if k.url.is_empty() { k.args.last().copied().unwrap_or(k.command).to_string() } else { k.url.trim_start_matches("https://").trim_end_matches('/').to_string() };
+        let auth = match k.auth {
+            // GitHub signs in with Nova's GitHub App (Settings > Profile); a token is the Advanced route only.
+            Auth::Token if k.id == nova_data::seq_shell::connectors::GITHUB => "Sign in",
+            Auth::Token => "Token",
+            Auth::OAuth => "Sign in",
+        };
+        format!("{server} | {auth}")
+    }
 
     /// Contract change (consistency first, Devices' pills included; the coordinator's call for Tools: every row action
     /// the same small outlined pill as Remove and Add MCP server). Before, every Connect was plain, so a column of
@@ -1674,7 +1673,7 @@ mod tests {
         use nova_data::seq_shell::connectors::CATALOG;
         for k in CATALOG {
             assert!(nova_kit::logos::key(k.logo).is_some(), "{}: a real logo", k.id);
-            assert!(super::connector_line(k).contains(" | "), "{}", k.id);
+            assert!(connector_line(k).contains(" | "), "{}", k.id);
         }
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
@@ -1992,7 +1991,7 @@ mod tests {
         cx.update(|_, cx| super::set_sample("github", nova_data::seq_shell::connectors::ToolState::Available, cx));
         cx.run_until_parked();
         let k = nova_data::seq_shell::connectors::CATALOG.iter().find(|k| k.id == "github").unwrap();
-        assert!(super::connector_line(k).ends_with("| Sign in"), "{}", super::connector_line(k));
+        assert!(connector_line(k).ends_with("| Sign in"), "{}", connector_line(k));
         let connect = cx.debug_bounds("connector-connect-github").expect("GitHub offers Connect");
         cx.simulate_click(connect.center(), gpui::Modifiers::none());
         cx.run_until_parked();
@@ -2083,7 +2082,7 @@ mod tests {
         assert!(cx.debug_bounds(tile).is_some(), "the server's row");
         let said = details(cx);
         let plain = format!("Not working: nothing answered at 127.0.0.1:{port}");
-        assert!(said.iter().any(|s| *s == plain), "{plain:?} in {said:?}");
+        assert!(said.contains(&plain), "{plain:?} in {said:?}");
         assert!(cx.debug_bounds(retry).is_some(), "Try again");
         assert!(cx.debug_bounds(connect).is_none(), "no Connect on a server that does not answer");
         // The server comes up; its last answer is fresh, so only Try again asks it now.
