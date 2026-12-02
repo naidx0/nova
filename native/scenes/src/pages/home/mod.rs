@@ -493,10 +493,12 @@ pub fn view_switch(selected: usize, window: &mut Window, cx: &mut App) -> gpui::
         w if w > 0. => w,
         _ => f32::from(window.viewport_size().width),
     };
-    let room = nova_shell::header::custom_title_room(w, nova_shell::chrome::active(cx)) - BAR_GAP;
-    let pad = [nova_kit::controls::segmented::PICK_PAD, TIGHT_PAD].into_iter().find(|&p| nova_kit::controls::segmented::view_width(&VIEWS, p, window) <= room);
-    let switch = match pad {
-        Some(p) => Segmented::view("home-view", VIEWS, selected).padding(p).on_change(pick).into_any_element(),
+    let room = nova_shell::header::custom_title_room(w, nova_shell::chrome::active(cx));
+    // Its own padding, centred on the bar; else its words closer and the centring gap given up.
+    let fit = [(nova_kit::controls::segmented::PICK_PAD, BAR_GAP), (TIGHT_PAD, 0.)].into_iter().find(|&(p, gap)| nova_kit::controls::segmented::view_width(&VIEWS, p, window) <= room - gap);
+    let lead = fit.map_or(BAR_GAP, |(_, gap)| gap);
+    let switch = match fit {
+        Some((p, _)) => Segmented::view("home-view", VIEWS, selected).padding(p).on_change(pick).into_any_element(),
         None => {
             let menu = crate::pages::settings::ui::choice_of("home-view", VIEWS[selected], VIEWS.iter().map(|&v| v.into()).collect()).on_pick(|v, window, cx| {
                 if let Some(i) = VIEWS.iter().position(|&x| *x == *v) {
@@ -510,7 +512,7 @@ pub fn view_switch(selected: usize, window: &mut Window, cx: &mut App) -> gpui::
     // draws no name beside it (401 said "Home" twice). A page's own title takes the bar's left column, which ends one
     // gap short of the bar's right end: as far in on its left keeps the switch on the bar's centre.
     let switch = div().debug_selector(|| "home-view".into()).occlude().child(switch);
-    div().w_full().pl(u(BAR_GAP)).flex().justify_center().child(switch).into_any_element()
+    div().w_full().pl(u(lead)).flex().justify_center().child(switch).into_any_element()
 }
 
 /// The padding either side of a view's word when the bar is too narrow for the switch's own.
