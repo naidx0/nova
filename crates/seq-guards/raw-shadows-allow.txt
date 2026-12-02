@@ -1,0 +1,11 @@
+# Shadows a file makes for itself, counted by crates/seq-guards/tests/raw_shadows.rs.
+# `path count`, from native/. A count may only go down: when a file loses one, lower its line; at 0, remove it.
+
+# Owed. Each floats over the page, so each wants the one shadow, `t.shadow_popover()` (y 6, blur 18, black at 8%).
+# That is a visible change: it moves with a before and an after shot.
+# A queued message being dragged: y 6, blur 16, black at 12%.
+scenes/src/chat/tray.rs 1
+# The quote button over selected text: gpui's small ready-made shadow.
+kit/src/selectable.rs 1
+# A ticket being dragged: gpui's medium ready-made shadow.
+scenes/src/pages/factory/later.rs 1

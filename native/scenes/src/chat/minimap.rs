@@ -305,7 +305,7 @@ impl ThreadView {
                         .child(div().absolute().left_0().top(u(rail_h + NAV_GAP)).child(down))
                 })
                 // Over the rows' own layered marks (a Pilot's avatar paints late): the card is display only.
-                .children(card.map(|c| gpui::deferred(c).with_priority(2)))
+                .children(card.map(|c| gpui::deferred(c).with_priority(nova_kit::units::layer::PICKER)))
                 .into_any_element(),
         )
     }

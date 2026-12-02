@@ -11,7 +11,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, AppContext, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window};
 use nova_data::serde_json::{self, Value};
 use nova_kit::controls::{card, card_header, fade_listener, hover_mix, hover_state, mix, row_fade_listener, shimmer_text, slot_out, Button, Composer, ComposerConfig, ComposerEvent};
-use nova_kit::typeface::{label, mono, styled, Role};
+use nova_kit::typeface::{label, styled, Role};
 use nova_kit::{u, ActiveTheme, Theme};
 use nova_kit::units::{sp_5, sp_6, sp_8};
 use nova_shell::HeaderTitle;
@@ -122,7 +122,7 @@ fn run_steps(tk: &Ticket, window: &mut Window, cx: &mut App) -> Option<Div> {
                 .gap(u(10.))
                 .child(status_icon(tick, 13., window, cx))
                 .child(div().flex_1().min_w_0().child(text))
-                .children(st.meta.clone().map(|m| mono(m, 12., t.text3))),
+                .children(st.meta.clone().map(|m| label(m, Role::MONO_META, t.text3))),
         );
     }
     Some(c.child(div().h(u(RUN_TOOK_H)).flex().items_center().child(label(run.line(), Role::META, t.text3))))
@@ -185,7 +185,7 @@ fn changes(tk: &Ticket, cx: &mut App) -> Div {
         let n = tk.links.len();
         for (i, l) in tk.links.iter().enumerate() {
             let sel = format!("ticket-link-{i}");
-            c = c.child(row(36., i + 1 == n, &t).child(at_x(14.).child(crate::pages::home::ui::clipped(mono(l.clone(), 13.0, t.text1), SIDE - 2. * 16. - 28.).debug_selector(move || sel))));
+            c = c.child(row(36., i + 1 == n, &t).child(at_x(14.).child(crate::pages::home::ui::clipped(label(l.clone(), Role::MONO, t.text1), SIDE - 2. * 16. - 28.).debug_selector(move || sel))));
         }
         return c;
     }
@@ -201,8 +201,8 @@ fn changes(tk: &Ticket, cx: &mut App) -> Div {
     for (i, st) in edits.into_iter().enumerate() {
         c = c.child(
             row(36., i + 1 == n, &t)
-                .child(at_x(14.).child(mono(st.text.trim_start_matches("Edited ").to_string(), 13.0, t.text1)))
-                .children(st.meta.clone().map(|m| at_right(14.).child(mono(m, 12., t.text3)))),
+                .child(at_x(14.).child(label(st.text.trim_start_matches("Edited ").to_string(), Role::MONO, t.text1)))
+                .children(st.meta.clone().map(|m| at_right(14.).child(label(m, Role::MONO_META, t.text3)))),
         );
     }
     c

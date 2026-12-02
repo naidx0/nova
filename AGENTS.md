@@ -73,7 +73,8 @@ sequence --scene <id> --theme light|dark --shot <png>                 # render o
 10. **Simplest thing that works.** Reuse before writing new; no abstraction, dependency, option or file the task did
     not need. Comments only for a short "why".
 11. **UI work** follows the brand book, `docs/brand/concepts/good-company/BRAND.md`, and its tokens in
-    `docs/brand/concepts/good-company/tokens.json`.
+    `docs/brand/concepts/good-company/tokens.json`. `docs/design/TOKENS.md` lists every token the kit has: its name,
+    its value and what it is for. Use one; never a raw colour, size or duration in a screen.
     Shoot every touched scene light and dark and look at both. No middle dot characters (U+00B7) in code, docs or
     copy; separators render as a gap.
 12. **Real-app runs** use `SEQUENCE_DEBUG_PROFILE=<dir>` and an isolated `SEQUENCE_DATA`, never your own data.

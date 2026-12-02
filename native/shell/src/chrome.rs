@@ -1,7 +1,7 @@
 //! Window chrome per platform (TOKENS 9).
 
 use gpui::{
-    div, hsla, px, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    div, px, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea,
 };
 use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix};
@@ -92,7 +92,7 @@ fn caption(id: &'static str, glyph: &'static str, area: WindowControlArea, close
     let t = cx.theme().clone();
     let hs = hover_state(ElementId::Name(id.into()), window, cx);
     let h = hover_mix(&hs, window, cx);
-    let clear = hsla(0., 0., 0., 0.);
+    let clear = gpui::transparent_black();
     // Hover fills are the platform's (not drawn in the PNGs): close turns Windows red with a
     // white glyph, minimise and maximise take a faint neutral wash.
     let (bg, fg) = if close {
