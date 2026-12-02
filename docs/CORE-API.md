@@ -1958,6 +1958,29 @@ from it and follows the events `thread://handoff {id, from, to, stage}` (a hando
 {thread_id}` (everything waiting for that thread went out with its turn). The chip is a count with the list on hover; it draws
 nothing when the inbox is empty.
 
+ACP session updates (`seq_providers::acp::Mapper::events`) beyond text, thoughts and usage:
+
+- `plan` is the `plan` event (`content` as `text`; `in_progress` is `active`, `completed` is `done`, anything else
+  `pending`; an empty entry is dropped), replacing the whole list as Claude's and Codex's do.
+- A tool call's `diff` content is one `edit` step per file, as Codex's file changes are: `label` "Edited" ("Wrote" for a
+  new file, `oldText` null), `target` the file's path, `added`, `removed` and `patch` as for a Claude `Edit` or `Write`.
+  The first file's step keeps the call's `id`, so the call's row becomes the edit; the others are `<id>:<path>`. A later
+  update of the call with only a status settles the same edit steps.
+- A tool call of kind `execute`, or with `terminal` content, is a `term` step. The text of its `content` blocks is its
+  output: `output_hash` and the proof store's copy, as for Codex's commands, and a failed call's `detail` is that output's
+  first line that says why. A `terminal` block names a terminal the client made with `terminal/create`; Nova does not
+  offer terminals, so such a step has no output of its own.
+- `available_commands_update` is `{ "type": "commands", "commands": [{ "name": string, "description": string, "hint"?:
+  string }] }`, the agent's own slash commands, replaced whole on every update. Not stored.
+- `current_mode_update` is `{ "type": "mode", "mode": string }`, the mode's id as the agent names it; a
+  `config_option_update` whose `mode` option changed says the same. One whose model option changed is a `session` event
+  with the session's id and the model's name, as at start. Neither is stored.
+
+```jsonc
+{"type":"commands","commands":[{"name":"review","description":"Review the branch"},{"name":"search","description":"Search the web","hint":"query to search for"}]}
+{"type":"mode","mode":"architect"}
+```
+
 ACP agents (Gemini, OpenCode) announce the harness tools by title (`computer (seq MCP Server)`, `seq_computer`) or with only the
 arguments; `seq_providers::acp::harness_step` maps the `computer` tool to the Computer step kind and the same phrase ("Clicked in
 Notepad") as the Claude and Codex mappers, also when the arguments arrive with a later update of the same call.
