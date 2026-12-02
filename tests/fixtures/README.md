@@ -11,6 +11,8 @@ sidebar.
 
 Set `FAKE_SHOT=1` and the fakes answer the way an agent would:
 
+Shot mode lives in `fake_shot.py`, beside the fakes. A test that copies one fake alone into its own folder gets the echo, with or without `FAKE_SHOT`.
+
 - a short answer that fits the ask ("Make the header stay put on scroll" gets "Header now stays put on scroll.");
 - one or two tool steps before it (a file read, an edit, the project's tests), in each CLI's own wire shape. Nothing
   is read, written or run;

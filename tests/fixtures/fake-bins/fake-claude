@@ -9,7 +9,11 @@ id>.jsonl as an assistant line with message.usage (input 10, output 5, cache cre
 started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home."""
 import json, os, re as _re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import fake_shot
+try:
+    import fake_shot
+except ImportError:  # copied alone into a test's own folder, without the helper: no shot mode there
+    class fake_shot:
+        on = staticmethod(lambda: False)
 a = sys.argv[1:]
 # The default home as the real CLI finds it (Node os.homedir): USERPROFILE on Windows, where Git Bash also sets HOME.
 _user_home = lambda: os.environ.get("USERPROFILE", "") if os.name == "nt" else os.environ.get("HOME") or os.environ.get("USERPROFILE", "")
