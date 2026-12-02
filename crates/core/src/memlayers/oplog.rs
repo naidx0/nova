@@ -1627,3 +1627,6 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
 }
+
+#[cfg(test)]
+mod threads_tests;
