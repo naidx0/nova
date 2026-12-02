@@ -674,9 +674,11 @@ fn a_test_boot_opens_its_own_copy_of_one_built_store() {
 /// product's, so it reads as the person's work in Documents and in every thread's folder label.
 #[test]
 fn the_default_folder_has_a_neutral_name() {
-    let _g = crate::testing::EnvGuard::new(&["HOME"]);
+    let _g = crate::testing::EnvGuard::new(&["HOME", "SEQUENCE_DEBUG_PROFILE"]);
     let home = crate::testing::TestDir::new(format!("nova-default-folder-{}", std::process::id()));
     std::env::set_var("HOME", &*home);
+    // The person's own app: no debug profile.
+    std::env::remove_var("SEQUENCE_DEBUG_PROFILE");
     let path = super::default_folder_path().expect("a home has a Documents folder");
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
     assert_eq!(path.parent(), dirs::document_dir().as_deref(), "it sits in Documents");
@@ -685,6 +687,24 @@ fn the_default_folder_has_a_neutral_name() {
     assert!(path.starts_with(&home), "under the person's home: {}", path.display());
     assert!(!name.is_empty(), "it has a name");
     assert!(!name.contains(sequence_core::brand::PRODUCT) && !name.contains("Sequence"), "no product name: {name}");
+}
+
+/// A debug profile (a verify run, a lane's capture) keeps a chat's default folder inside the profile: on Windows
+/// Documents is a known folder that no HOME or USERPROFILE moves, so a Pilot's DM would otherwise work in the person's
+/// real Documents (AGENTS.md rule 12).
+#[test]
+fn a_debug_profile_keeps_the_default_folder_inside_it() {
+    let _g = crate::testing::EnvGuard::new(&["SEQUENCE_DEBUG_PROFILE"]);
+    let profile = crate::testing::TestDir::new(format!("nova-default-folder-profile-{}", std::process::id()));
+    std::env::set_var("SEQUENCE_DEBUG_PROFILE", &*profile);
+    let path = super::default_folder_path().expect("a debug profile has a default folder");
+    assert!(path.starts_with(&*profile), "inside the debug profile: {}", path.display());
+    assert_eq!(path.file_name().and_then(|n| n.to_str()), Some(super::DEFAULT_FOLDER_NAME));
+    let made = super::default_folder().expect("it is made on the first ask");
+    assert!(std::path::Path::new(&made).is_dir() && std::path::Path::new(&made).starts_with(&*profile), "{made}");
+    if let Some(docs) = dirs::document_dir() {
+        assert!(!path.starts_with(docs), "never the person's Documents: {}", path.display());
+    }
 }
 
 /// The app's boot starts computer use ([`boot`] runs [`start_computer`] with `seq_shell::computer::start`): on Windows and
