@@ -651,3 +651,5 @@ mod tests {
         assert!(bad.is_empty(), "read a computer through crate::computers: {bad:?}");
     }
 }
+
+// probe, not for merge: a change to a file with macOS-only code
