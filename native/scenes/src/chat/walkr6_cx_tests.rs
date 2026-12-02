@@ -321,9 +321,16 @@ fn a_threads_place_is_one_row_of_the_devices_icon_and_its_folders_path(cx: &mut 
     let away = b(vcx, "obs-minimize");
     vcx.simulate_click(away.center(), Modifiers::none());
     vcx.simulate_mouse_move(gpui::point(px(400.), px(400.)), None, Modifiers::none());
-    vcx.executor().advance_clock(std::time::Duration::from_millis(600));
-    settle(vcx);
-    assert!(at(vcx, "obs-card").is_none() && at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: the card is put away, and no tooltip stands");
+    // The card leaves on an animation: wait for it, up to two seconds, before the controls.
+    for _ in 0..20 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+        settle(vcx);
+        if at(vcx, "obs-card").is_none() && at(vcx, &format!("tooltip-{}", place.tip())).is_none() {
+            break;
+        }
+    }
+    assert!(at(vcx, "obs-card").is_none(), "control: the card is put away");
+    assert!(at(vcx, &format!("tooltip-{}", place.tip())).is_none(), "control: no tooltip stands");
     // The rail slides in: measure its mark once it stands still, or the hover can land where it was a frame ago.
     let mut mark = b(vcx, "obs-rail-computer");
     for _ in 0..20 {
