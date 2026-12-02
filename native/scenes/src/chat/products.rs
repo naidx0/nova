@@ -486,11 +486,11 @@ mod tests {
         let page = docs.join("model-factory.html").to_string_lossy().into_owned();
         let notes = docs.join("notes.md").to_string_lossy().into_owned();
 
-        assert_eq!(resolve("model-factory.md", f, &[page.clone()]), Some(docs.join("model-factory.md")), "beside the page the run wrote");
-        assert_eq!(resolve("docs/model-factory.md", f, &[page.clone()]), Some(docs.join("model-factory.md")), "a relative path under a folder the run touched");
+        assert_eq!(resolve("model-factory.md", f, std::slice::from_ref(&page)), Some(docs.join("model-factory.md")), "beside the page the run wrote");
+        assert_eq!(resolve("docs/model-factory.md", f, std::slice::from_ref(&page)), Some(docs.join("model-factory.md")), "a relative path under a folder the run touched");
         assert_eq!(resolve("notes.md", f, &[notes.clone(), page.clone()]), Some(docs.join("notes.md")), "a file of that name the run read");
-        assert_eq!(resolve("here.md", f, &[page.clone()]), None, "control: in the folder, the folder's (kept as it is)");
-        assert_eq!(resolve("missing.md", f, &[page.clone()]), None, "control: nowhere known, never guessed");
+        assert_eq!(resolve("here.md", f, std::slice::from_ref(&page)), None, "control: in the folder, the folder's (kept as it is)");
+        assert_eq!(resolve("missing.md", f, std::slice::from_ref(&page)), None, "control: nowhere known, never guessed");
         assert_eq!(resolve("model-factory.md", f, &[]), None, "control: nothing touched, nothing guessed");
         assert_eq!(resolve(&page, f, &[]), None, "control: a whole path is kept");
         assert_eq!(resolve("../Pure3SI/docs/notes.md", f, &[page]), None, "control: never climbs");
