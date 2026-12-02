@@ -38,6 +38,17 @@ pub fn tile_at(path: Option<&str>, rows: &[ProjectRow]) -> Option<ProjectTile> {
     })
 }
 
+/// The tile a thread wears wherever it is drawn (its header, its row): its folder's ([`tile_at`]), except the folder
+/// every chat starts in while no one added it as a project: that one is no project, so the thread keeps its glyph.
+pub fn thread_tile(path: Option<&str>, rows: &[ProjectRow]) -> Option<ProjectTile> {
+    let p = path?;
+    let usual = nova_data::default_folder_path().map(|d| d.to_string_lossy().into_owned());
+    if usual.as_deref() == Some(p.trim_end_matches(['/', '\\'])) && !rows.iter().any(|r| r.path == p || r.id == p) {
+        return None;
+    }
+    tile_at(Some(p), rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +70,18 @@ mod tests {
         assert_eq!(plain.fill, gpui::rgb(project_look::color_hex(project_look::default_color("mobile-app")).unwrap()).into());
         let loose = tile_at(Some("/work/infra-tools/"), &rows).expect("a folder no one added");
         assert_eq!(loose.letters.as_ref(), "IT", "the folder's own name");
+    }
+
+    /// A chat in the folder every chat starts in wore "AW" (Agent Work) in its header while its row kept its glyph: that
+    /// folder is no project, so no surface draws its letters and the thread keeps its own glyph. Controls: a folder no
+    /// one added still wears its name's tile, and the default folder added as a project wears the look picked for it.
+    #[test]
+    fn the_folder_every_chat_starts_in_wears_no_tile() {
+        let usual = nova_data::default_folder_path().expect("a Documents folder").to_string_lossy().into_owned();
+        assert!(thread_tile(Some(&usual), &[]).is_none(), "no AW for {usual}");
+        assert!(thread_tile(Some("/work/infra-tools"), &[]).is_some(), "control: another folder");
+        let added = vec![row(&usual, "Agent Work", Some("globe"), Some("teal"))];
+        assert_eq!(thread_tile(Some(&usual), &added).and_then(|t| t.glyph), Some("globe"), "control: added, its own look");
     }
 
     /// The ink is the one the palette's contrast check picked, so navy's letters are white and sky's are ink.
