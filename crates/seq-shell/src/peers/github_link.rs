@@ -3,11 +3,13 @@
 //! [`GIST_FILE`]: each computer lists its peer key and name there, and the computer that hosts a link leaves a device
 //! code for each listed computer it has not linked yet. The other computer redeems that code, and both say the two
 //! yeses of a device pairing (840) on their own, but only for keys the account lists: a key it does not list waits for
-//! its person's yes, as every device code does. Code pairing stays the way to link without an account.
+//! its person's yes, as every device code does. Code pairing stays the way to link without an account. Each computer's
+//! line also names the relay it listens on, so linked computers that both restarted without each other's address
+//! find each other again (the network has no address lookup of its own).
 //!
 //! The token is the GitHub App session from the OS credential store (`github_app::token`), never a file, and it
-//! reaches curl on its standard input, never its command line. The gist holds keys, names and device codes that end in
-//! ten minutes, never a token. A secret gist is unlisted, not private: a code read from it lets a stranger ask, and the
+//! reaches curl on its standard input, never its command line. The gist holds keys, names, relays (never a direct
+//! address) and device codes that end in ten minutes, never a token. A secret gist is unlisted, not private: a code read from it lets a stranger ask, and the
 //! ask waits for a yes because the stranger's key is not on the account's list.
 use super::commands::{now_ms, Peers};
 use super::machine::{Machine, RedeemTicket, Redeemed, R};
@@ -85,12 +87,24 @@ pub struct Invite {
     pub expires_at: i64,
 }
 
+/// A relay URL a computer may put on the account's list: `https://`, short, nothing else.
+fn relay_ok(r: &str) -> bool {
+    let a = seq_peer::transport::PeerAddr {
+        relay: Some(r.into()),
+        direct: vec![],
+    };
+    a.valid()
+}
+
 impl Board {
     /// What GitHub handed back, kept only where it is well formed: hex keys, short names and codes, and caps.
     fn clean(mut self) -> Board {
         let key = |k: &str| KeyId::from_hex(k).is_some();
         self.devices.retain(|e| key(&e.key) && e.name.len() <= 128);
         self.devices.truncate(MAX_DEVICES);
+        for e in self.devices.iter_mut() {
+            e.relay = e.relay.take().filter(|r| relay_ok(r));
+        }
         self.invites
             .retain(|i| key(&i.from) && key(&i.to) && i.code.len() <= 256);
         self.invites.truncate(MAX_INVITES);
@@ -396,6 +410,7 @@ impl Linker {
         let me_hex = me.to_hex();
         let linked = m.social.devices().len();
         let name = m.device_name();
+        let relay = m.net.relay().filter(|r| relay_ok(r));
         let mut changed = false;
         // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
         // goes to off).
@@ -409,9 +424,13 @@ impl Linker {
             }
         }
         match board.devices.iter_mut().find(|e| e.key == me_hex) {
-            Some(e) if e.name == name && e.linked == linked && now - e.at < REFRESH_MS => {}
+            Some(e)
+                if e.name == name
+                    && e.linked == linked
+                    && e.relay == relay
+                    && now - e.at < REFRESH_MS => {}
             Some(e) => {
-                (e.name, e.linked, e.at) = (name, linked, now);
+                (e.name, e.linked, e.at, e.relay) = (name, linked, now, relay);
                 changed = true;
             }
             None => {
@@ -420,12 +439,28 @@ impl Linker {
                     name,
                     linked,
                     at: now,
-                    relay: None,
+                    relay,
                 });
                 changed = true;
             }
         }
         let listed = board.listed(&me);
+        // A linked computer this one knows no relay for (a link made before linked computers kept each other's address,
+        // both restarted since) or an old one: its line says where it listens, and the network dials it there.
+        for e in &board.devices {
+            let (Some(key), Some(relay)) = (KeyId::from_hex(&e.key), e.relay.clone()) else {
+                continue;
+            };
+            if key == me || !m.is_linked(&e.key) {
+                continue;
+            }
+            let known = m.dev.addrs.get(&key);
+            if known.and_then(|a| a.relay.as_deref()) != Some(relay.as_str()) {
+                let direct = known.map(|a| a.direct.clone()).unwrap_or_default();
+                let relay = Some(relay);
+                m.learn_addr(key, seq_peer::transport::PeerAddr { relay, direct });
+            }
+        }
         // The maker's yes for a listed computer's ask on a device code (one removed or blocked here before still
         // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
@@ -1237,27 +1272,41 @@ mod tests {
         // The Mac's line says where it listens, as the Mac writes it.
         let relay = "https://use1-1.relay.n0.iroh.link./";
         let mut r = fetch(&gh, "tok_mac").unwrap();
-        let line = (r.board.devices.iter_mut()).find(|e| e.key == mac.to_hex()).unwrap();
+        let line = (r.board.devices.iter_mut())
+            .find(|e| e.key == mac.to_hex())
+            .unwrap();
         line.relay = Some(relay.into());
         store(&gh, "tok_mac", &mut r).unwrap();
         w.round(&gh, &[1]);
         let known = w.m[0].dev.addrs.get(&mac).cloned();
-        assert_eq!(known.and_then(|a| a.relay).as_deref(), Some(relay), "the PC can dial the Mac again");
+        assert_eq!(
+            known.and_then(|a| a.relay).as_deref(),
+            Some(relay),
+            "the PC can dial the Mac again"
+        );
         let kept: Vec<(KeyId, seq_peer::transport::PeerAddr)> =
             w.m[0].db.get("device_addrs").unwrap().unwrap_or_default();
         assert!(
-            kept.iter().any(|(k, a)| *k == mac && a.relay.as_deref() == Some(relay)),
+            kept.iter()
+                .any(|(k, a)| *k == mac && a.relay.as_deref() == Some(relay)),
             "kept for the next start: {kept:?}"
         );
         // Only a relay ever goes on the list: no direct address, and nothing that is not https.
         let raw = &gh.gists_of("octo")[0].1;
         assert!(!raw.contains("127.0.0.1"), "{raw}");
         let mut r = fetch(&gh, "tok_mac").unwrap();
-        let line = (r.board.devices.iter_mut()).find(|e| e.key == mac.to_hex()).unwrap();
+        let line = (r.board.devices.iter_mut())
+            .find(|e| e.key == mac.to_hex())
+            .unwrap();
         line.relay = Some("http://evil.example/".into());
         store(&gh, "tok_mac", &mut r).unwrap();
         let read = fetch(&gh, "tok_pc").unwrap().board;
-        let line = (read.devices.iter()).find(|e| e.key == mac.to_hex()).unwrap();
-        assert_eq!(line.relay, None, "a relay that is not https is dropped as it is read");
+        let line = (read.devices.iter())
+            .find(|e| e.key == mac.to_hex())
+            .unwrap();
+        assert_eq!(
+            line.relay, None,
+            "a relay that is not https is dropped as it is read"
+        );
     }
 }
