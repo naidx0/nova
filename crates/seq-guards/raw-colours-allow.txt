@@ -26,8 +26,7 @@ kit/src/typeface.rs 1
 scenes/src/pages/settings/ui.rs 1
 shell/src/sidebar.rs 1
 
-# A shadow set by hand. The shadow family moves these onto `Theme::shadow_popover`.
-kit/src/controls/slider.rs 1
+# A shadow set by hand: crates/seq-guards/raw-shadows-allow.txt says what it waits for.
 scenes/src/chat/tray.rs 1
 
 # A see-through black or white worked out from two theme colours, so a glide can pass over text.

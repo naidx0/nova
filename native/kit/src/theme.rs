@@ -293,6 +293,10 @@ impl Theme {
     pub fn shadow_toast(&self) -> Vec<BoxShadow> {
         self.shadow_popover()
     }
+    /// A slider's thumb: a 1 px soft drop under the knob, so it reads as the part you hold.
+    pub fn shadow_thumb(&self) -> Vec<BoxShadow> {
+        vec![shadow(1.0, 2.0, 0.10)]
+    }
     /// An approval card's fill: ink at 3.5% on light, white at 5.5% on dark (owner, Nov 20 2026 review 10: "the light
     /// grey is a little better ... but that hint is kind of cool"; review 8 had washed it in the signal). The hint of
     /// the signal stays in its hairline ([`Theme::approval_line`]).
