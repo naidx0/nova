@@ -248,7 +248,7 @@ pub fn model_name(id: &str) -> SharedString {
     nova_kit::catalog::MODELS.iter().find(|m| key(m.name) == want).map(|m| SharedString::from(m.name)).unwrap_or_else(|| id.to_string().into())
 }
 
-/// A usage row's model as Usage names it (Max, Nov 23: raw ids sat beside their names in the legend). `None` for a
+/// A usage row's model as Usage names it (raw ids once sat beside their names in the legend). `None` for a
 /// harness placeholder (`<synthetic>`), which spends nothing. A catalogue model keeps its name ([`model_name`]); any
 /// other id reads as a name ("claude-opus-4-8" is "Opus 4.8", "gpt-6.1-terra" is "GPT-6.1 Terra", a date suffix
 /// dropped). An id with no version in it (a harness's own pass, "codex-auto-review") is [`super::usage::OTHER`].

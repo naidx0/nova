@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// CI only: says which of the long jobs a pull request reaches, so a change that reaches none of what a job builds or
+// reads (docs, a script, a crate it never links) skips it; and gives the `checks` job its verdict.
+//
+//   node scripts/ci-changes.mjs reach [<base> <head>]   prints native=true|false and desktop=true|false, and writes
+//                                                       both to $GITHUB_OUTPUT
+//   node scripts/ci-changes.mjs verdict                 exit 0 when every job in $NEEDS passed (see `verdict`)
+//
+//   native    the native app's jobs: the whole native workspace
+//   desktop   the root tests that need a desktop, on macOS: one package of the root workspace
+//
+// Nothing here is a hand-kept list. What a job reads is derived from the tree:
+//   - its crates (cargo metadata, no network): the workspace's members or the named package, and every crate they
+//     link, followed through path dependencies. Dev-dependencies count for the crates whose tests run, and not for the
+//     crates below them. A whole workspace also counts everything in its folder;
+//   - the manifest of the workspace each of those crates belongs to (it inherits from it), and the lock file and
+//     nextest settings of the job's own workspace;
+//   - every tracked file or folder outside those that their sources name in a string (a fixture a test opens, an icon a
+//     build script packs, a brand file a test checks), read against the crate, the source file and the repository root;
+//   - the workflows, and every script a workflow names.
+// Any doubt runs the job: a failure to derive, a diff that cannot be read, or an event that is not a pull request.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** What each answer is about: a whole workspace, or the named packages of one. The workflow contract test holds the
+ *  jobs to these (the native jobs build the manifest; the desktop job tests the package). */
+export const TARGETS = {
+  native: { manifest: "native/Cargo.toml" },
+  desktop: { manifest: "Cargo.toml", packages: ["seq-shell"] },
+};
+const WORKFLOWS = ".github/workflows";
+
+const run = (cmd, args, cwd) => {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr || r.error}`);
+  return r.stdout;
+};
+const slash = (p) => p.split(path.sep).join("/");
+const under = (dir, f) => f === dir || f.startsWith(dir + "/");
+
+/** The crates a target builds, as repo-relative folders. `folder`: the workspace's own folder when the target is a
+ *  whole workspace (all of it counts). `members`: the crates whose tests run. `crates`: every crate linked, outside
+ *  `folder`. `files`: the workspace manifests those crates inherit from, and the target workspace's lock file and
+ *  nextest settings. */
+export function crateClosure(repo, { manifest, packages = null }) {
+  const real = fs.realpathSync(repo);
+  const rel = (abs) => {
+    const r = slash(path.relative(real, fs.realpathSync(abs)));
+    if (r.startsWith("..") || path.isAbsolute(r)) throw new Error(`${abs} is outside the repository`);
+    return r;
+  };
+  const pkgs = new Map(); // crate folder -> { name, deps: [{ dir, kind }], workspace }
+  const load = (manifestRel) => {
+    const meta = JSON.parse(run("cargo", ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifestRel], real));
+    for (const p of meta.packages) {
+      pkgs.set(rel(path.dirname(p.manifest_path)), {
+        name: p.name,
+        deps: p.dependencies.filter((d) => d.path).map((d) => ({ dir: rel(d.path), kind: d.kind ?? "normal" })),
+        workspace: rel(meta.workspace_root),
+      });
+    }
+    return meta;
+  };
+  const meta = load(manifest);
+  const workspace = rel(meta.workspace_root);
+  const all = meta.packages.map((p) => rel(path.dirname(p.manifest_path)));
+  const members = new Set(packages ? all.filter((d) => packages.includes(pkgs.get(d).name)) : all);
+  if (packages && members.size !== packages.length) throw new Error(`${manifest} has no package ${packages.filter((n) => ![...members].some((d) => pkgs.get(d).name === n)).join(", ")}`);
+  const folder = packages ? null : workspace;
+  if (folder === "") throw new Error(`${manifest} is the repository's root workspace: name its packages`);
+  const seen = new Set(), files = new Set([path.posix.join(workspace, "Cargo.lock"), path.posix.join(workspace, ".config")]);
+  const queue = [...members];
+  while (queue.length) {
+    const dir = queue.pop();
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    if (!pkgs.has(dir)) load(`${dir}/Cargo.toml`);
+    const p = pkgs.get(dir);
+    if (!p) throw new Error(`cargo metadata did not describe ${dir}`);
+    files.add(path.posix.join(p.workspace, "Cargo.toml"));
+    for (const d of p.deps) if (d.kind !== "dev" || members.has(dir)) queue.push(d.dir);
+  }
+  const outside = (f) => folder === null || !under(folder, f);
+  return { folder, members: [...members].sort(), crates: [...seen].filter(outside).sort(), files: [...files].filter(outside).sort() };
+}
+
+/** The string literals of a Rust source, whole-line comments left out. */
+export function literals(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*\/\//.test(line)) continue;
+    for (const m of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) out.push(m[1]);
+  }
+  return out;
+}
+
+/** Tracked paths outside `dirs` that the sources under `dirs` name: a literal that, read against the crate, the source
+ *  file or the repository root, is a tracked file or a folder of tracked files. `sources` maps a crate folder to the
+ *  files to read (repo-relative). */
+export function namedPaths(repo, tracked, dirs, sources) {
+  const folders = new Set();
+  for (const f of tracked) for (let d = path.posix.dirname(f); d !== "."; d = path.posix.dirname(d)) folders.add(d);
+  const inside = (f) => dirs.some((d) => under(d, f));
+  const out = new Set();
+  for (const [crate, files] of sources) {
+    for (const f of files) {
+      const here = path.posix.dirname(f);
+      for (const lit of literals(fs.readFileSync(path.join(repo, f), "utf8"))) {
+        // A path, or the tail of one glued to CARGO_MANIFEST_DIR ("/../../assets"). Not prose, not a URL.
+        if (!/^[\w.\/-]+$/.test(lit) || !/[\w]/.test(lit) || lit.length > 200) continue;
+        const tail = lit.replace(/^\/+/, "").replace(/\/+$/, "");
+        const climbs = tail.startsWith("../");
+        // Against the repository root only a path with a folder in it counts: a bare word ("docs", "app") is a label far
+        // more often than a folder.
+        const bases = climbs ? [crate, here] : tail.includes("/") ? [crate, here, ""] : [];
+        for (const base of bases) {
+          const p = path.posix.normalize(path.posix.join(base, tail));
+          if (p.startsWith("..") || p === "." || inside(p)) continue;
+          if (tracked.has(p) || folders.has(p)) out.add(p);
+        }
+      }
+    }
+  }
+  return [...out].sort();
+}
+
+/** Everything a target's jobs build or read, as repo-relative paths: a folder stands for all it holds. */
+export function inputs(repo, target) {
+  const tracked = new Set(run("git", ["ls-files", "-z"], repo).split("\0").filter(Boolean));
+  const c = crateClosure(repo, target);
+  const dirs = [...(c.folder ? [c.folder] : []), ...c.crates];
+  // The crates whose tests run: every Rust source. A crate below them: what compiles into them (src and build.rs).
+  // Manifests are cargo metadata's to read. A workspace's vendored crates sit inside its folder already.
+  const rust = (f) => f.endsWith(".rs");
+  const sources = new Map();
+  for (const m of c.members) sources.set(m, [...tracked].filter((f) => under(m, f) && rust(f)));
+  for (const d of c.crates) if (!sources.has(d)) sources.set(d, [...tracked].filter((f) => (under(`${d}/src`, f) || f === `${d}/build.rs`) && rust(f)));
+  const named = namedPaths(repo, tracked, dirs, sources);
+  const workflows = [...tracked].filter((f) => under(WORKFLOWS, f));
+  const scripts = new Set();
+  for (const w of workflows) for (const m of fs.readFileSync(path.join(repo, w), "utf8").matchAll(/\bscripts\/[\w.\/-]+/g)) if (tracked.has(m[0])) scripts.add(m[0]);
+  return { ...c, named, paths: [...new Set([...dirs, ...c.files, ...named, WORKFLOWS, ...scripts])].sort() };
+}
+
+/** The changed files that reach a target's jobs. */
+export function touching(inputs, changed) {
+  return changed.filter((f) => inputs.paths.some((p) => under(p, f)));
+}
+
+/** The `checks` verdict over the workflow's `needs` context: every job passed. A job in `skippable` (job -> the
+ *  changes job's answer that decides it) may be skipped instead, and only when the changes job itself passed and that
+ *  answer is "false". */
+export function verdict(needs, skippable) {
+  const said = needs.changes?.result === "success" ? needs.changes.outputs ?? {} : {};
+  const maySkip = (job) => Object.hasOwn(skippable, job) && said[skippable[job]] === "false";
+  const bad = Object.entries(needs).filter(([job, n]) => n.result !== "success" && !(n.result === "skipped" && maySkip(job)));
+  return { ok: Object.keys(needs).length > 0 && bad.length === 0, bad: bad.map(([job, n]) => `${job} ${n.result}`) };
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [cmd, base, head] = process.argv.slice(2);
+  if (cmd === "verdict") {
+    const needs = JSON.parse(process.env.NEEDS || "{}");
+    // SKIPPABLE: "<job>:<answer> ..."
+    const skippable = Object.fromEntries((process.env.SKIPPABLE || "").split(/\s+/).filter(Boolean).map((s) => s.split(":")));
+    const v = verdict(needs, skippable);
+    for (const [job, n] of Object.entries(needs)) console.log(`${job}: ${n.result}`);
+    console.log(v.ok ? "every job passed" : `not green: ${v.bad.join(", ") || "no jobs"}`);
+    process.exit(v.ok ? 0 : 1);
+  }
+  if (cmd !== "reach") {
+    console.error("usage: node scripts/ci-changes.mjs reach [<base> <head>] | verdict");
+    process.exit(2);
+  }
+  const repo = process.cwd();
+  let changed = null, noDiff = "not a pull request";
+  if (base && head) {
+    try { changed = run("git", ["diff", "--name-only", "-z", "--no-renames", base, head], repo).split("\0").filter(Boolean); } catch (e) { noDiff = `could not tell (${String(e.message).trim().split("\n")[0]})`; }
+  }
+  for (const [name, target] of Object.entries(TARGETS)) {
+    let reached = true, why = `${noDiff}: the job runs`;
+    if (changed) {
+      try {
+        const hit = touching(inputs(repo, target), changed);
+        reached = hit.length > 0;
+        why = reached ? `${hit.length} of ${changed.length} changed files reach it: ${hit.slice(0, 5).join(", ")}${hit.length > 5 ? ", ..." : ""}` : `none of the ${changed.length} changed files reaches it`;
+      } catch (e) {
+        why = `could not tell (${String(e.message).trim().split("\n")[0]}): the job runs`;
+      }
+    }
+    console.log(`${name}=${reached} (${why})`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${reached}\n`);
+  }
+}

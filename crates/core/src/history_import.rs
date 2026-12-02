@@ -338,7 +338,7 @@ fn open_listed(
 
 /// The opened file is the session's own: a regular file of at most `max` bytes with one name only (a hard link is
 /// refused), not one of the agents' credential files (`never`: a hard link whose other name was replaced between the
-/// open and here has one name again, review 860 r13), still named by `path`, and with its names unchanged from the first
+/// open and here has one name again), still named by `path`, and with its names unchanged from the first
 /// look to the last (the fd's id, link count and ctime, read twice). Left open: a hard link made before a credential file
 /// was rewritten or deleted keeps the old contents under one name, which no name or inode check can tell.
 fn vouch(
@@ -587,7 +587,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
 
-    /// r15 (review 860), on the product's check: the session name is a hard link to the credential file when it is opened
+    /// On the product's check: the session name is a hard link to the credential file when it is opened
     /// (two names); a plain file is then renamed over the session name, so the opened file has one name again, its own
     /// `.credentials.json`. The check refuses it as a credential file, and (with no credential list) because the path no
     /// longer names it. Deterministic: the open and the swap happen in this order, then the check runs.

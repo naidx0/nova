@@ -923,7 +923,7 @@ pub fn tool_step(name: &str, input: &Value) -> (StepKind, String, String) {
                 g("skill")
             },
         ),
-        // Walk r4, 23: the raw `select:mcp__seq__delegate,...` ran off the line. How many reads; the names wait.
+        // The raw `select:mcp__seq__delegate,...` would run off the line. How many reads; the names wait.
         "ToolSearch" => match g("query").strip_prefix("select:") {
             Some(list) => {
                 let names: Vec<&str> = list
@@ -1818,7 +1818,7 @@ mod tests {
         let none = Mutex::new(HashMap::new());
         assert!(places(&none).values().all(Option::is_none));
     }
-    /// Walk r2 T2, finding 10: the parts of one answer were glued ("...as Claude Code.tool allow Starting a Codex
+    /// The parts of one answer must not be glued ("...as Claude Code.tool allow Starting a Codex
     /// thread"). Text from another assistant message than the one shown before it starts a paragraph of its own, as
     /// Codex's does; blocks of one message stay as they came, and the next turn starts clean.
     #[test]
@@ -2233,7 +2233,7 @@ mod tests {
         assert_eq!((l.as_str(), t.as_str()), ("Used SomethingNew", ""));
     }
 
-    /// Walk r4 (owner, Nov 28, 23: "Loaded tools select:mcp__seq__delegate,..." ran off the line): loading tools reads
+    /// "Loaded tools select:mcp__seq__delegate,..." must not run off the line: loading tools reads
     /// as how many, the names (without their server prefix) are what the opened row shows; a keyword search says so.
     #[test]
     fn loading_tools_reads_as_how_many_not_the_raw_query() {
@@ -2259,7 +2259,7 @@ mod tests {
         (l, t)
     }
 
-    /// Walk r4, 29: a harness thread tool reads as the same phrase Codex and ACP calls get, never its raw name
+    /// A harness thread tool reads as the same phrase Codex and ACP calls get, never its raw name
     /// ("Used thread read").
     #[test]
     fn a_thread_tool_call_reads_as_its_harness_phrase() {
@@ -2823,7 +2823,7 @@ more"})
         );
     }
 
-    /// Max, Nov 30: "Coding tasks should be routed to coding threads no matter where." A run that is not a coding
+    /// Coding tasks route to coding threads wherever they start: a run that is not a coding
     /// thread lists no shell or edit tool: the CLI is told to disallow them, before any other flag ends the list, and
     /// still reads; a coding thread's run lists them all.
     #[test]
@@ -2867,9 +2867,9 @@ more"})
         );
     }
 
-    /// Rewritten (Max, Nov 30 23:53: "I never implemented a plan mode, so I don't even know why that's there."): a run's
-    /// arguments carry no plan mode by default, in every mode. Was the_plan_switch_runs_claude_code_in_its_plan_mode
-    /// (walk r6 RT). Control: Accept edits still passes its own mode.
+    /// Rewritten (the app has no plan mode switch): a run's
+    /// arguments carry no plan mode by default, in every mode. Was the_plan_switch_runs_claude_code_in_its_plan_mode.
+    /// Control: Accept edits still passes its own mode.
     #[test]
     fn a_claude_run_carries_no_plan_mode_by_default() {
         use sequence_core::approval::Mode;

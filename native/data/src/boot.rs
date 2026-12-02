@@ -390,11 +390,11 @@ mod peer_name_tests {
     }
 
     /// A friend sees the name the person gave themselves on the first run ("What's your name?"), not the computer's
-    /// login (walk r6: two people on fresh installs saw each other as their login names, or "User").
+    /// login (two people on fresh installs saw each other as their login names, or "User").
     #[test]
     fn the_peer_node_starts_with_the_name_the_person_gave() {
-        let d = data_dir("given", Some(r#"{"me.name": "  Max  ", "nav.last_route": "home"}"#));
-        assert_eq!(peer_name(&d.join("peers")), "Max");
+        let d = data_dir("given", Some(r#"{"me.name": "  Ana  ", "nav.last_route": "home"}"#));
+        assert_eq!(peer_name(&d.join("peers")), "Ana");
         let _ = std::fs::remove_dir_all(&d);
     }
 

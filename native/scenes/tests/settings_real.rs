@@ -94,7 +94,7 @@ fn settings_read_and_save_through_the_core(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| state::ui(cx).real.is_some()), "the app reads the person's data");
     assert_eq!(app(cx, "theme"), "System");
     assert_eq!(app(cx, "permission"), "Full access");
-    assert_eq!(app(cx, "new_permission"), "Full access", "the Defaults card starts on Full access (B15; named so on the Nov 25 walk)");
+    assert_eq!(app(cx, "new_permission"), "Full access", "the Defaults card starts on Full access (B15)");
     assert_eq!(
         serde_json::to_value(api.pilot_defaults_get().unwrap()).unwrap()["permission"],
         "full_autonomy"
@@ -450,8 +450,8 @@ fn agent_programs_show_their_version_and_sign_in_from_the_fake_clis(cx: &mut Tes
     let kinds: Vec<&str> = list.iter().map(|c| c.kind.as_str()).collect();
     // 738: opencode joined the core's list in ee48b5509 (558); Settings follows the core, each row with its logo.
     // Devin joined in 5841c5f4c: it speaks ACP, uses the Devin.app binary when installed — uninstalled in the fakes.
-    // Contract change (review 6, Nov 20): Kiro's CLI and fx joined the core's list, as T3 Code runs them.
-    // Contract change (review 12, Nov 24): Gemini CLI is listed nowhere (Antigravity is Google's entry); the registry keeps
+    // Contract change: Kiro's CLI and fx joined the core's list, as T3 Code runs them.
+    // Contract change: Gemini CLI is listed nowhere (Antigravity is Google's entry); the registry keeps
     // it to run, and the list is the core's shown providers.
     assert_eq!(kinds, ["claude", "codex", "grok", "cursor", "opencode", "antigravity", "devin", "kiro", "fx", "pi"], "every agent program Sequence shows, in the core's order");
     let reg = nova_data::sequence_core::providers::registry();
@@ -760,7 +760,7 @@ fn import_counts_each_agents_past_sessions(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("history-claude-later").is_none() && vcx.debug_bounds("history-claude-imported").is_none(), "the row says only the count before an import");
     assert_eq!(vcx.debug_bounds("history-codex-count").is_some(), has("codex"), "and Codex's");
     assert!(vcx.debug_bounds("history-cursor-count").is_none(), "no row for an agent with none");
-    // Contract change (Max's rule, walk r6: "People aren't stupid... minimal friction"; drop "Nothing to import yet"):
+    // Contract change (minimal friction; drop "Nothing to import yet"):
     // with no sessions found there is no History card at all.
     assert!(vcx.debug_bounds("history-none").is_none(), "no empty line");
     assert_eq!(vcx.debug_bounds("table-History and import-top").is_some(), !drawn.is_empty(), "the card only with sessions");
@@ -768,8 +768,8 @@ fn import_counts_each_agents_past_sessions(cx: &mut TestAppContext) {
     assert!(offer.is_empty(), "sessions alone are not offered on the first New thread: {offer:?}");
 }
 
-/// T78 (owner: "browse plugins doesn't work. No plugins at all"): the core has no plugin catalog, so on the person's
-/// data the page says so. Changed contract (1038, walk Nov 12: "Plugins, browse plugins. Nothing's clear at all"): no
+/// T78 (Browse plugins did nothing, and there were no plugins): the core has no plugin catalog, so on the person's
+/// data the page says so. Changed contract (1038, nothing on the page was clear): no
 /// disabled Browse; the empty state says what a plugin is and how to add one today.
 #[gpui::test]
 fn plugins_say_there_is_no_catalog_and_how_to_add_one(cx: &mut TestAppContext) {
@@ -777,7 +777,7 @@ fn plugins_say_there_is_no_catalog_and_how_to_add_one(cx: &mut TestAppContext) {
     cx.update(state::ensure);
     let (_nova, vcx) = cx.add_window_view(|_, _| nova_scenes::Nova::new(nova_shell::Route::SettingsPage("plugins".into()), nova_shell::Chrome::Win));
     vcx.run_until_parked();
-    // Contract change (Max's rule, walk r6: "People aren't stupid... minimal friction"; drop "No plugins installed
+    // Contract change (minimal friction; drop "No plugins installed
     // yet" and the line explaining plugins): with none installed the page is the way to add one.
     assert!(vcx.debug_bounds("no-plugin-catalog").is_none() && vcx.debug_bounds("plugins-how").is_none(), "no empty state");
     assert!(vcx.debug_bounds("browse-plugins-off").is_none() && vcx.debug_bounds("browse-plugins").is_none(), "no dead Browse button");
@@ -812,10 +812,10 @@ fn privacy_has_no_training_switch_and_says_how_sync_works(cx: &mut TestAppContex
     let said = vcx.debug_bounds("p-sync-detail").expect("the sync row says how sync works in visible words");
     assert!(said.size.width > gpui::px(0.) && said.size.height > gpui::px(0.), "the words are drawn: {said:?}");
     let title = vcx.debug_bounds("p-sync").expect("the sync block");
-    // Contract change (coordinator on the after shots, Max's rule, walk r6: "tighten the three 'Where your data goes'
-    // lines to one short phrase each"): one line, not a wrapped paragraph.
+    // Contract change (minimal friction: the three 'Where your data goes' lines are one short phrase
+    // each): one line, not a wrapped paragraph.
     assert!(said.size.height < gpui::px(30.), "one line: {said:?} in {title:?}");
-    // Owner, walk Nov 29 16:22, shot 30 (Security: "more flaws"): the sync block sat at the card's edge with no glyph
+    // Security: the sync block sat at the card's edge with no glyph
     // and its words ran past the card. It is a row like the two above it: its words start where theirs do and end
     // inside the card's padding.
     let above = vcx.debug_bounds("info-card:Model providers-title").expect("the providers row's title");
@@ -828,7 +828,7 @@ fn privacy_has_no_training_switch_and_says_how_sync_works(cx: &mut TestAppContex
     assert!(note.contains("encrypted") && !note.to_lowercase().contains("train"), "{note}");
     // The short phrase still says what syncs (notes, so not chats) and keeps no cloud in it.
     assert!(note.starts_with("Notes only") && !note.to_lowercase().contains("cloud"), "{note}");
-    // Max's rule (walk r6: "minimal friction"): one short phrase like the rows above it, no full stop, no second clause.
+    // Minimal friction: one short phrase like the rows above it, no full stop, no second clause.
     assert!(!note.contains('.') && note.split_whitespace().count() <= 5, "one short phrase: {note}");
     assert!(real::settings(&api, "privacy_get", json!({})).unwrap().get("sync_chats").is_none(), "the core drops the old key (1107); the page never writes it");
 }
@@ -972,7 +972,7 @@ fn a_fresh_store_never_sees_the_read_only_notice(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("grants-notice").is_none(), "a fresh store had nothing to turn read only");
 }
 
-/// Walk round 2: a store with no tools showed the Connectors list, then "No tools yet" under it, as if there were
+/// A store with no tools showed the Connectors list, then "No tools yet" under it, as if there were
 /// nothing to add. The list is what there is to add: the empty state is only for a page with no list either.
 #[gpui::test]
 fn tools_never_says_no_tools_under_the_connector_list(cx: &mut TestAppContext) {

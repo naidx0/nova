@@ -808,9 +808,9 @@ pub mod fake {
         }
     }
 
-    /// A computer on `net` named `name`, its person "Max", past the notice.
+    /// A computer on `net` named `name`, its person "Rae", past the notice.
     pub fn machine(net: &MemNetwork, name: &str) -> Machine {
-        let mut m = person(net, "Max");
+        let mut m = person(net, "Rae");
         m.set_device_name(name);
         m
     }
@@ -888,7 +888,7 @@ mod tests {
         }
     }
 
-    /// Owner: "log into the GitHub account on your phone or your Mac or your other device, and you're in."
+    /// Sign in to the GitHub account on a phone, a Mac or another device, and you're in.
     /// Two computers signed in to one GitHub account link with no click on either; a computer signed in to another
     /// account is never listed or linked; the account's list is one secret gist with keys and names, never a token.
     #[test]
@@ -904,7 +904,7 @@ mod tests {
             &net,
             &[
                 ("Home PC", Some("tok_home")),
-                ("Max's laptop", Some("tok_laptop")),
+                ("Rae's laptop", Some("tok_laptop")),
                 ("Other PC", Some("tok_other")),
             ],
         );
@@ -971,7 +971,7 @@ mod tests {
             &net,
             &[
                 ("Home PC", Some("tok_home")),
-                ("Max's laptop", Some("tok_laptop")),
+                ("Rae's laptop", Some("tok_laptop")),
                 ("Studio", Some("tok_studio")),
                 ("Old PC", None),
             ],
@@ -1048,7 +1048,7 @@ mod tests {
             &net,
             &[
                 ("Home PC", Some("tok_home")),
-                ("Max's laptop", Some("tok_laptop")),
+                ("Rae's laptop", Some("tok_laptop")),
                 ("Stranger", None),
             ],
         );
@@ -1118,7 +1118,7 @@ mod tests {
                 "{bad:?}"
             );
         }
-        // Contract change (friends by GitHub name, Max: "connect everything through there like friend"): turning it
+        // Contract change (friends by GitHub name, connected through GitHub like a friend): turning it
         // off removes the public card's gist, so DELETE is allowed on a gist, and only a gist; any other is refused.
         assert!(curl_config("DELETE", "/gists/g1", "ghu_abc", None).is_ok());
         assert!(curl_config("DELETE", "/user", "ghu_abc", None).is_err());
@@ -1176,7 +1176,7 @@ mod tests {
             &net,
             &[
                 ("Home PC", Some("tok_home")),
-                ("Max's laptop", Some("tok_laptop")),
+                ("Rae's laptop", Some("tok_laptop")),
             ],
         );
         w.round(&gh, &[]);

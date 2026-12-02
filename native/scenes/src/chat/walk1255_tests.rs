@@ -1,4 +1,4 @@
-//! Max's walk of Nov 27 12:55, lane T (the transcript): each test fails on main 86a785af3.
+//! The transcript: each test fails on main 86a785af3.
 #![cfg(test)]
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use nova_kit::icons::Mark;
@@ -49,9 +49,9 @@ fn thinking(mark: Mark) -> Item {
     Item::Thinking { mark, state: MarkState::Working, label: "Thinking".into(), subs: vec![] }
 }
 
-/// T2 (07, 16): the live line under a turn repeated the step the Worked row already held ("Ran cd ..." twice). After a
-/// step it says only that the turn is working. Contract change, walk r6: in a room the line also says who, as
-/// the Pilots "do their thinking inside [their own] chat ... and they report back in the group chat" (Max): the room's
+/// The live line under a turn repeated the step the Worked row already held ("Ran cd ..." twice). After a
+/// step it says only that the turn is working. Contract change: in a room the line also says who, as
+/// the Pilots do their thinking in their own chat and report back in the group chat: the room's
 /// one quiet line is "Lead is working".
 #[gpui::test]
 fn t2_the_live_line_never_repeats_a_step(cx: &mut TestAppContext) {
@@ -141,8 +141,8 @@ fn t2_a_running_line_stays_inside_the_column(cx: &mut TestAppContext) {
     assert!(f32::from(line.right()) <= 720.0, "inside the window: {line:?}");
 }
 
-/// T1 (04, 07, 12): a coding thread and a plain agent chat draw no face on the live line or a run; a Pilot chat draws
-/// one face per turn, never a second. Rewritten for Max's walk, Nov 27 17:39 (T1, "one clean track"): the live line
+/// A coding thread and a plain agent chat draw no face on the live line or a run; a Pilot chat draws
+/// one face per turn, never a second. Rewritten for one clean track: the live line
 /// folds into the turn's work row, so the one face leads that row.
 #[gpui::test]
 fn t1_activity_rows_carry_no_face(cx: &mut TestAppContext) {

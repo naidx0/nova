@@ -80,7 +80,7 @@ fn homes_composer_keeps_a_draft_and_a_send_opens_the_thread(cx: &mut TestAppCont
     cx.update(|cx| {
         nova_kit::theme::init(cx);
         nova_kit::controls::text_area::bind_keys(cx);
-        // A send from Home starts an agent thread (Max, Nov 22 walk): the repo's fake CLIs answer.
+        // A send from Home starts an agent thread: the repo's fake CLIs answer.
         nova_data::install(nova_data::testing::boot_fakes("rev1184-send"), cx);
             crate::chat::real::add_test_provider(cx);
         crate::pages::settings::clis::set(

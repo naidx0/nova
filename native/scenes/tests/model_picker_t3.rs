@@ -1,9 +1,9 @@
-//! Nov 22 (Max): the composer's model picker in T3 Code's shape, on our own kit. Search filters across providers and
+//! The composer's model picker in T3 Code's shape, on our own kit. Search filters across providers and
 //! groups the matches by provider; the list holds only providers Settings has switched on (`providers.off`); the keys
 //! pick; "Manage providers" opens Settings > Providers. Scene data; points the UI settings at a test folder.
 //!
-//! The layered picker (Max: "there's a cool system inside of t3 code where provider favorites models reasoning levels
-//! and then to the bottom you can see you know Permission access modes and I just want to bring that to life"): a rail
+//! The layered picker (as in T3 Code: provider, favourites, models and reasoning levels, with the permission access
+//! modes at the bottom): a rail
 //! of the Favourites star and the agents, the chosen agent's current models, the highlighted model's reasoning levels,
 //! and a bar with the access button under them.
 
@@ -148,9 +148,8 @@ fn names_of(cx: &mut VisualTestContext, agent: &str) -> Vec<String> {
     listed.iter().filter(|p| p.agent.as_ref() == agent).flat_map(|p| p.models.iter().map(|m| m.0.to_string())).collect()
 }
 
-/// Max on access ("If you look at T3 Code, the access levels... you choose them at the model picker"; "when you're
-/// using that agent, it has to route properly to that agent's actual permission systems"). Contract change (Max: "to
-/// the bottom you can see you know Permission access modes"; his 01 showed the pills under the list cut off by the
+/// Access, as in T3 Code, is chosen at the model picker and routes to that agent's own permission system. Contract
+/// change (the permission access modes sit at the bottom; the pills under the list were cut off by the
 /// window): the bar under the picker holds one access button named for the level the chosen model's agent runs at, and
 /// its popover holds that agent's own levels. Claude Code's three and its Plan; Codex's own three, Read only and no
 /// Accept edits; Pi runs every call unasked, so Full access alone, lit as its nearest to Auto, and a pick of its model
@@ -266,7 +265,7 @@ fn the_access_popover_keeps_its_words_inside_at_large_text(cx: &mut TestAppConte
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// Max ("you're running that provider's CLI headless... you're bound to their permissions"): a press is the chosen
+/// A provider's CLI runs headless, bound to its own permissions: a press is the chosen
 /// model's agent's at once and keeps the menu open; a pick then carries it, or the picked agent's nearest where its CLI
 /// lacks it: Claude Code's Plan is Codex's Read only (both ask). Contract change: the levels are in the bar's popover.
 #[gpui::test]
@@ -326,8 +325,8 @@ fn each_offered_access_level_reaches_its_clis_own_setting(cx: &mut TestAppContex
     );
 }
 
-/// Max: "It should, you know, next to [Claude Code] or [Codex], it should be like a star maybe for... favorites... A bit
-/// more layered". Contract change (was the favourites over the agents in the one list, leaving their agent's): the
+/// A Favourites star stands next to the agents, a bit
+/// more layered. Contract change (was the favourites over the agents in the one list, leaving their agent's): the
 /// rail's first item is the Favourites star, quiet while nothing is starred (a press then changes nothing). A star on
 /// a row lists that model under the star, across agents, led by its agent's logo; it stays in its own agent's list
 /// where it was; a pick there picks it.
@@ -354,9 +353,9 @@ fn a_starred_model_lists_under_the_favourites_star(cx: &mut TestAppContext) {
     settings::set(STARRED_KEY, "");
 }
 
-/// Max: "narrow stuff down by provider first then you get your model". Contract change (was one list with no rail, and
+/// Narrow down by provider first, then pick the model. Contract change (was one list with no rail, and
 /// the number keys on the pointed row only): the rail, then the list beside it; the first nine rows wear their number
-/// key without the pointer, as T3 Code's and Codex's pickers do (his 02 and 04), and cmd-2 picks the second and closes.
+/// key without the pointer, as T3 Code's and Codex's pickers do, and cmd-2 picks the second and closes.
 #[gpui::test]
 fn the_rows_carry_their_number_keys_and_cmd_2_picks_the_second(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -378,9 +377,9 @@ fn the_rows_carry_their_number_keys_and_cmd_2_picks_the_second(cx: &mut TestAppC
     assert_eq!(heard.borrow().iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["Sonnet 5.5"], "the second row");
 }
 
-/// Nov 25 walk: the Pilot's Model row said Medium while the menu it opens checked High. A menu opened with the thread's
-/// own level checks that level, whatever the saved preference says. Contract change (Max: "provider favorites models
-/// reasoning levels"): the levels stand in the reasoning column beside the list, no row says its effort.
+/// The Pilot's Model row said Medium while the menu it opens checked High. A menu opened with the thread's
+/// own level checks that level, whatever the saved preference says. Contract change (provider, favourites, models,
+/// reasoning levels): the levels stand in the reasoning column beside the list, no row says its effort.
 #[gpui::test]
 fn a_menu_opened_with_the_threads_level_checks_that_level(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -402,8 +401,8 @@ fn a_menu_opened_with_the_threads_level_checks_that_level(cx: &mut TestAppContex
     assert!(!drawn(cx, &format!("model-menu-row-effort-Sonnet 5.5:{}", other.label)), "the row itself says no effort");
 }
 
-/// Nov 25 walk ("these are so small to click on"): a model row is as wide as its list less the padding and a row high,
-/// and a level is a row of its column. Contract change (Max: "A bit more layered"): the list is the middle column.
+/// Rows were too small to click: a model row is as wide as its list less the padding and a row high,
+/// and a level is a row of its column. Contract change (a bit more layered): the list is the middle column.
 #[gpui::test]
 fn the_rows_and_levels_are_big_enough_to_click(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -415,8 +414,8 @@ fn the_rows_and_levels_are_big_enough_to_click(cx: &mut TestAppContext) {
     assert!(row.size.height >= px(28.) && row.size.width >= px(140.), "a level row is {:?}", row.size);
 }
 
-/// Walk-r2 lane R, after T3 Code's picker: the menu keeps its size. Contract change (Max: "even stuff like this is kind
-/// of veered off and it's difficult to actually you know navigate"): the highlight walks every model of two agents,
+/// After T3 Code's picker: the menu keeps its size. Contract change (the menu veered off and was hard to
+/// navigate): the highlight walks every model of two agents,
 /// with levels and without, and the menu never changes size; the reasoning column shows the highlighted model's levels
 /// and nothing for a model with none (no note: "People aren't stupid... minimal friction for their interfaces").
 #[gpui::test]
@@ -443,7 +442,7 @@ fn the_menu_holds_its_size_while_the_highlight_walks(cx: &mut TestAppContext) {
     assert!(with > 0 && bare > 0, "the walk met models with levels ({with}) and without ({bare})");
 }
 
-/// Walk-r2 lane R, the owner's "hyper ugly" menu, and Max: "it just feels like a lot kind of slop at once". Contract
+/// The menu looked too busy, a lot at once. Contract
 /// change (was the number key and the effort on the pointed row): a row is its name, its number key and, chosen, its
 /// check; the pointer adds its star. No row says Default or its effort; the levels are the column's.
 #[gpui::test]
@@ -465,7 +464,7 @@ fn a_row_is_its_name_its_key_and_its_check(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "model-menu-star-Opus 5.5"), "Opus stays its name and key");
 }
 
-/// Max: "there's a cool system inside of t3 code where provider favorites models reasoning levels". Contract change (was
+/// As T3 Code layers provider, favourites, models and reasoning levels. Contract change (was
 /// a flyout out of the menu, and no panel): the reasoning column stands right of the list, in the menu, headed by its
 /// model; it lists the highlighted model's own levels in the registry's order, its recommended one tagged Default, the
 /// level in use checked. The chosen model is highlighted on open.
@@ -512,8 +511,8 @@ fn the_column_follows_the_pointer_and_a_level_press_picks(cx: &mut TestAppContex
     assert_eq!(heard.borrow().as_slice(), &[("Opus 5.5".to_string(), levels.len() - 1)], "Opus at the pressed level");
 }
 
-/// The keys (Max: "narrow stuff down by provider first then you get your model then you know you can figure those
-/// things"). Contract change (was Right opening a flyout): Tab and Shift-Tab, Left and Right move between the rail, the
+/// The keys (narrow down by provider first, then the model, then the rest).
+/// Contract change (was Right opening a flyout): Tab and Shift-Tab, Left and Right move between the rail, the
 /// list and the reasoning column. In the list Up and Down move the model and the column follows; in the column they step
 /// its levels and Enter picks the model at the level; in the rail they change the agent and the list follows. Escape
 /// with nothing open closes the picker.
@@ -584,9 +583,8 @@ fn the_keys_walk_rail_list_and_reasoning(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, cx| overlays::is_open(SELECTOR_ID, cx)), "Escape with nothing open closes the picker");
 }
 
-/// The owner: "I don't like this model picker at all... choose your agent first... you're just scrolling through so much
-/// space." Contract change (Max: "narrow stuff down by provider first then you get your model then you know you can
-/// figure those things and sort"; was a row of agent tabs over the list): the agents are a rail on the left; the list
+/// The old picker meant scrolling through too much: the agent is chosen first. Contract change (narrow down by
+/// provider first, then the model; was a row of agent tabs over the list): the agents are a rail on the left; the list
 /// holds the chosen agent's models; the reasoning column is right of it. The menu stays within the brand's 420 high.
 #[gpui::test]
 fn the_picker_is_rail_then_list_then_reasoning(cx: &mut TestAppContext) {
@@ -613,8 +611,8 @@ fn the_picker_is_rail_then_list_then_reasoning(cx: &mut TestAppContext) {
     assert_eq!(heard.borrow().last().map(|h| h.0.as_str()), Some("Composer 2"), "a model of the chosen agent picks");
 }
 
-/// The owner, on the agents ("multiple providers and not just Claude Code and Codex"). Contract change (Max: "next to
-/// [Claude Code] or [Codex]"; was a sideways row of tabs): every registry agent offered is a logo in the rail, its name
+/// The agents are many providers, not just Claude Code and Codex. Contract change (next to Claude Code
+/// or Codex; was a sideways row of tabs): every registry agent offered is a logo in the rail, its name
 /// on hover; the rail never spills out of the menu, it scrolls, and its far end is in reach. The subjects come from the
 /// registry, not a hand list.
 #[gpui::test]
@@ -647,7 +645,7 @@ fn the_rail_holds_every_connected_agent_within_the_menu(cx: &mut TestAppContext)
     assert!(heard.borrow().is_empty(), "choosing an agent picks nothing");
 }
 
-/// Max: "even stuff like this is kind of veered off" (his 01: the access row under the list cut off by the window). The
+/// The access row under the list was cut off by the window. The
 /// picker sizes itself to the room the window gives it: at the smallest window (720 by 480) and the default one, over a
 /// thread's box at the foot and over New's box in the middle, the menu is whole in the window, its bar under the list
 /// and whole, its list scrolling inside, and the open access popover in the window too.
@@ -691,7 +689,7 @@ fn the_picker_and_its_access_popover_stay_inside_the_window(cx: &mut TestAppCont
     assert!(at(cx, "model-menu-bar").is_some_and(|b| b.top() >= list.bottom() - px(0.5)), "the bar stays put under it");
 }
 
-/// Max: "all these older models these can be kind of hidden behind something... i only want to see new models". An
+/// Older models hide behind something, so the list shows the new ones. An
 /// agent's list holds its current models; the ones a newer model of their family replaces sit behind one quiet "Older
 /// models" row at the end, which a press expands in place. An agent with no older model has no such row. A search
 /// still finds an older model. Which models are older comes from the registry's own names (see the next test).
@@ -752,7 +750,7 @@ fn older_flags_mark_a_lower_version_of_a_family_older() {
 
 /// The same rule on the shipped registry, its subjects derived from it: every row whose own description says it is a
 /// previous one ("Previous Opus") is older (the positive control), and every row marked older has a newer model of its
-/// family in the same agent's list. Max's circles in his 01 are exactly these rows.
+/// family in the same agent's list.
 #[test]
 fn the_shipped_registry_hides_exactly_the_previous_generations() {
     use nova_scenes::pages::foundations::data::older_flags;
@@ -827,7 +825,7 @@ fn a_description_is_the_models_own_or_nothing(cx: &mut TestAppContext) {
     assert!(none, "a model the CLI says nothing about has no line");
 }
 
-/// Max's 04 (Codex's picker): where the window is too narrow for the reasoning column beside the list, the levels fold
+/// As in Codex's picker: where the window is too narrow for the reasoning column beside the list, the levels fold
 /// into a stepped slider under the list; the column is gone and the menu fits.
 #[gpui::test]
 fn a_narrow_window_folds_reasoning_into_a_slider(cx: &mut TestAppContext) {
@@ -859,7 +857,7 @@ fn a_switched_off_provider_is_not_offered(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "model-menu-row-Composer 2") && !drawn(cx, "model-menu-group-Cursor"), "nor do its models match");
 }
 
-/// Max, Nov 22 (T3 Code's rule): the picker offers only providers switched on AND connected. Codex is on, but its
+/// T3 Code's rule: the picker offers only providers switched on AND connected. Codex is on, but its
 /// sign-in expired in the sample: it is not in the rail and no search reaches its models; Settings > Providers is where
 /// it is fixed. "More" names no provider Settings connects, so it goes too. Claude Code and Cursor are signed in.
 #[gpui::test]
@@ -945,7 +943,7 @@ fn manage_providers_opens_settings_providers(cx: &mut TestAppContext) {
     assert!(drawn(cx, "settings-nav") && drawn(cx, "providers-card"), "Settings is up on Providers");
 }
 
-/// Walk 1739 K9 (1754/02): "I don't see enough fine lines. A lot of the lines can be fading on the sides." Every rule
+/// Fine lines that fade at the sides: every rule
 /// in the model menu is one device pixel thick and fades out at both ends; none is a thick border.
 #[gpui::test]
 fn the_model_menus_rules_are_fine_and_fade_at_their_ends(cx: &mut TestAppContext) {
@@ -986,8 +984,8 @@ fn the_model_menus_rules_are_fine_and_fade_at_their_ends(cx: &mut TestAppContext
     assert!(faded >= 4, "each rule fades out at both ends: {faded} faded of {}", rules.len());
 }
 
-/// Walk 1739 K5 (14): the menu "looks hyper ugly": every row kept an empty check column at its start. Contract change
-/// (walk-r2 lane L, Reason's submenu): a model row is its words, no empty column and no logo; the logo is on its
+/// Every row of the menu kept an empty check column at its start. Contract change
+/// (Reason's submenu): a model row is its words, no empty column and no logo; the logo is on its
 /// provider's group header (the picker redo, Nov 28). The chosen one is ticked after its name.
 #[gpui::test]
 fn a_model_row_is_its_words_and_its_provider_row_carries_the_logo(cx: &mut TestAppContext) {
@@ -1003,7 +1001,7 @@ fn a_model_row_is_its_words_and_its_provider_row_carries_the_logo(cx: &mut TestA
     assert!(tick.left() > row.left() + gpui::px(60.), "the tick follows the name");
 }
 
-/// Walk-r2 lane R, the owner's "hyper ugly" menu measured against Reason's live chooser (Nov 27): the chosen model's
+/// The menu measured against Reason's live chooser: the chosen model's
 /// check stands at the row's end with no fill, and the models column is near Reason's 242 (ours keeps a number key).
 #[gpui::test]
 fn the_chosen_model_is_checked_at_the_rows_end_as_reasons_is(cx: &mut TestAppContext) {

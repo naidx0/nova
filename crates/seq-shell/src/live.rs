@@ -8453,7 +8453,7 @@ const NO_POLICY_REFUSED: &str =
 
 /// The `workspace` actions that read the person's chats (`dm::workspace_call`): only the person's own seat may call them.
 pub fn workspace_reads_chats(action: &str) -> bool {
-    matches!(action, "chats" | "search")
+    matches!(action, "chats" | "search" | "read" | "file")
 }
 
 /// The refusal `workspace` gives a chat-reading action outside the person's own seat.
@@ -8857,6 +8857,7 @@ mod tests {
     #[test]
     fn workspace_chats_and_search_need_the_persons_seat() {
         assert!(workspace_reads_chats("chats") && workspace_reads_chats("search"));
+        assert!(workspace_reads_chats("read") && workspace_reads_chats("file"));
         assert!(!workspace_reads_chats("usage") && !workspace_reads_chats("control"));
         let (hub, _asks) = ApprovalHub::new(Mode::Ask);
         hub.set_run_mode("mine", Mode::Ask);
@@ -8950,11 +8951,11 @@ mod tests {
                 run_id: run.into(),
                 depth: 0,
             };
-            for action in ["chats", "search"] {
+            for action in ["chats", "search", "read", "file"] {
                 let args = seq_mcp::WorkspaceArgs {
                     action: action.into(),
                     query: Some("x".into()),
-                    limit: None,
+                    ..Default::default()
                 };
                 let e = h.workspace(&caller, &args).await.unwrap_err().to_string();
                 assert!(
@@ -19551,6 +19552,14 @@ for line in sys.stdin:
         (heard, turn)
     }
 
+    /// Turns Home's "Pilots decide" off: a Pilot's own permission and the chat's mode decide what asks.
+    fn pilots_do_not_decide(store: &Store) {
+        let mut d = store.pilot_defaults().unwrap();
+        d.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        store.set_pilot_defaults(&d).unwrap();
+        assert!(!pilots_decide(store));
+    }
+
     /// #547: in Ask, Ada's write reaches the hub as exactly one question and runs only once it is allowed; her CLI starts
     /// as a Session (stream-json in, the stdio approval route, harness MCP) on the thread's pinned account, and the group
     /// view hears the approval under her mark. Red before: the reply ran on `AgentSpec::for_cli` (a one-shot `-p` prompt,
@@ -19559,6 +19568,8 @@ for line in sys.stdin:
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_group_chat_pilot_asks_the_hub_on_the_threads_account() {
         let mut g = group_fake("group-asks-hub", Mode::Ask, "claude");
+        // A fresh profile's Pilots approve on their own; this test is about the hub's question, so that switch is off.
+        pilots_do_not_decide(&g.live.store.lock().unwrap());
         let (heard, mut turn) = group_reply(&g, "@Ada write the file");
         let argv = || std::fs::read_to_string(g.dir.join("argv")).unwrap_or_default();
         let questions = &mut g.questions;
@@ -19613,6 +19624,101 @@ for line in sys.stdin:
                 .iter()
                 .any(|(m, e)| m == "mate:ada" && matches!(e, AgentEvent::Approval { .. })),
             "the group view hears the approval under Ada's mark"
+        );
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// Why the test above gets no question: a fresh profile has "Pilots decide" on (`PilotDefaults::default`), so
+    /// `apply_setup` marks Ada's run as on its own, and the hub answers her write itself and logs "approved on its own"
+    /// under her mark instead of raising a card.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_pilot_on_a_fresh_profile_approves_on_its_own_and_logs_it() {
+        let mut g = group_fake("group-on-its-own", Mode::Ask, "claude");
+        assert!(pilots_decide(&g.live.store.lock().unwrap()));
+        let (heard, turn) = group_reply(&g, "@Ada write the file");
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        assert!(
+            replies[0].body.contains("call 0 Write: allow"),
+            "{replies:?}"
+        );
+        assert!(g.questions.try_recv().is_err(), "no card");
+        let logged = heard.lock().unwrap().iter().any(|(m, e)| {
+            m == "mate:ada"
+                && serde_json::to_value(e)
+                    .is_ok_and(|v| v["label"] == sequence_core::approval::ON_ITS_OWN)
+        });
+        assert!(logged, "the group view hears the row under Ada's mark");
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// The other side of "Pilots decide": on a fresh profile an install is still the person's question, and a no is
+    /// what the agent is told.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_pilot_on_a_fresh_profile_still_asks_before_an_install() {
+        let mut g = group_fake("group-install-asks", Mode::Ask, "claude");
+        assert!(pilots_decide(&g.live.store.lock().unwrap()));
+        let install = json!([["Bash", { "command": "npm install left-pad" }]]);
+        std::fs::write(g.dir.join("asks.json"), install.to_string()).unwrap();
+        let (_heard, mut turn) = group_reply(&g, "@Ada add left-pad");
+        let questions = &mut g.questions;
+        let asked = async {
+            tokio::select! {
+                q = questions.recv() => q.expect("the hub's question"),
+                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}"),
+            }
+        };
+        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+            .await
+            .expect("a question in 60 s");
+        assert_eq!(q.tool, "Bash", "{q:?}");
+        g.live
+            .hub
+            .respond(&q.id, sequence_core::approval::Decision::Deny);
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        assert!(replies[0].body.contains("call 0 Bash: deny"), "{replies:?}");
+        assert!(g.questions.try_recv().is_err(), "exactly one question");
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// With the switch off, the same write is the person's question.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_pilot_asks_the_hub_once_pilots_do_not_decide() {
+        let mut g = group_fake("group-ask-first", Mode::Ask, "claude");
+        pilots_do_not_decide(&g.live.store.lock().unwrap());
+        let (_heard, mut turn) = group_reply(&g, "@Ada write the file");
+        let questions = &mut g.questions;
+        let asked = async {
+            tokio::select! {
+                q = questions.recv() => q.expect("the hub's question"),
+                r = &mut turn => panic!("the reply ended without asking the hub: {r:?}"),
+            }
+        };
+        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+            .await
+            .expect("a question in 60 s");
+        assert_eq!(q.tool, "Write", "{q:?}");
+        g.live
+            .hub
+            .respond(&q.id, sequence_core::approval::Decision::Allow);
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        assert!(
+            replies[0].body.contains("call 0 Write: allow"),
+            "{replies:?}"
         );
         let _ = std::fs::remove_dir_all(&g.dir);
     }

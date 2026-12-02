@@ -13,9 +13,9 @@ use gpui::SharedString;
 
 pub use crate::keys::{is_mac, shortcut};
 
-/// The macOS window-vibrancy trial (Max, Nov 27 walk: "almost like a macOS native app... transparency... blend in
-/// really smoothly"): the window is blurred behind and the sidebar's ground lets it through. Off unless
-/// `SEQUENCE_VIBRANCY` is set, until its contrast and frame cost are judged on a real window.
+/// The macOS window-vibrancy trial (like a native macOS app, with transparency that blends in smoothly): the window is
+/// blurred behind and the sidebar's ground lets it through. Off unless `SEQUENCE_VIBRANCY` is set, until its contrast
+/// and frame cost are judged on a real window.
 pub fn vibrancy() -> bool {
     cfg!(target_os = "macos") && std::env::var_os("SEQUENCE_VIBRANCY").is_some()
 }
@@ -615,7 +615,7 @@ mod vibrancy_tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
-    /// O7 (Nov 27 walk): off, the sidebar keeps the theme's own ground; on, whatever the blur shows behind it (white
+    /// Off, the sidebar keeps the theme's own ground; on, whatever the blur shows behind it (white
     /// or black at the extremes), its text-1 and text-2 hold AA and text-3 holds 3:1.
     #[test]
     fn the_vibrant_sidebar_keeps_its_text_readable_over_any_backdrop() {

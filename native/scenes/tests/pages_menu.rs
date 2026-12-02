@@ -1,4 +1,4 @@
-//! ui-w20 (owner): Settings keeps only settings. People, Team and Skills live in the Customize sheet, over the screen
+//! ui-w20: Settings keeps only settings. People, Team and Skills live in the Customize sheet, over the screen
 //! they were clicked on. UX batch 3 removes the footer's Customize palette as visual bloat: in-app routes still open the
 //! sheet, and an old route to one of them (`Route::SettingsPage("people")`, a deep link, a toast's action) still draws
 //! the standalone page. Memory is not a Settings page: it is the fourth view of Home's switch.
@@ -17,7 +17,7 @@ fn click(cx: &mut VisualTestContext, s: &'static str) {
     cx.simulate_click(at, Modifiers::none());
     frame(cx);
     frame(cx);
-    // A pane slides and a dialog fades (round 2, lane M): wait out the motion the click started.
+    // A pane slides and a dialog fades: wait out the motion the click started.
     nova_kit::motion::run_out();
     cx.update(|w, cx| { w.simulate_next_frame(cx); });
     cx.run_until_parked();
@@ -62,18 +62,17 @@ fn customize_leaves_the_footer_and_settings_stays_on_the_gear(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("settings-back").is_some(), "with Back to app");
     // A rail row swaps the page inside the sheet; the route still does not move.
     click(vcx, "settings-nav-tools-label");
-    // The Tools page's own first row (its audience line is gone: Max's rule, walk r6, "minimal friction").
+    // The Tools page's own first row (its audience line is gone: minimal friction).
     assert!(vcx.debug_bounds("connector-github").is_some(), "the Tools page draws in the sheet");
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::Home);
     click(vcx, "settings-back");
     assert!(vcx.debug_bounds("settings-sheet").is_none(), "Back to app closes the sheet");
 }
 
-/// Contract change (owner: "we talked about the new memory system unless he's in settings. I want people to manage it
-/// I think for home, you know we have Home docs usage one of those should be memory"): Memory is the fourth view of
-/// Home's switch, so Settings, Memory opens it by any path: a launch on it, a link inside the Settings sheet (a Pilot's
-/// Memory row), a sub-path of the old page, a saved route. The name is kept from when Memory was a Settings page beside
-/// Pilots; Settings, Memory is now the old page.
+/// Contract change (people manage memory from Home, beside Docs and Usage, not in Settings): Memory is the fourth view
+/// of Home's switch, so Settings, Memory opens it by any path: a launch on it, a link inside the Settings sheet (a
+/// Pilot's Memory row), a sub-path of the old page, a saved route. The name is kept from when Memory was a Settings
+/// page beside Pilots; Settings, Memory is now the old page.
 #[gpui::test]
 fn memorys_old_page_opens_settings_memory(cx: &mut TestAppContext) {
     cx.update(nova_kit::theme::init);
@@ -135,8 +134,8 @@ fn the_customize_sheet_swaps_pages_on_its_tabs_and_escape_closes(cx: &mut TestAp
     nova_kit::motion::run_out();
     vcx.update(|w, cx| { w.simulate_next_frame(cx); });
     frame(vcx);
-    // A9: the sheet is one card with the four pill tabs; each tab reuses the page's own body. Contract change (owner:
-    // "I didn't really see it in play anywhere"): Memory left the sheet, where it was the third tab; it is now a view of
+    // A9: the sheet is one card with the four pill tabs; each tab reuses the page's own body. Contract change (the
+    // tab was not seen in use): Memory left the sheet, where it was the third tab; it is now a view of
     // Home's switch.
     vcx.update(|w, cx| nova_scenes::pages::settings::navigate(Route::Page("people".into()), w, cx));
     frame(vcx);
@@ -145,7 +144,8 @@ fn the_customize_sheet_swaps_pages_on_its_tabs_and_escape_closes(cx: &mut TestAp
     frame(vcx);
     assert!(vcx.debug_bounds("customize-sheet").is_some(), "navigate opens the sheet");
     assert_eq!(vcx.update(|_, cx| nova.read(cx).route.clone()), Route::Home, "route stays Home");
-    assert!(vcx.debug_bounds("people-relay").is_some(), "People body");
+    // the relay waits behind Advanced, so the People body is its Friends card.
+    assert!(vcx.debug_bounds("people-friends").is_some(), "People body");
     assert!(vcx.debug_bounds("customize-tabs-seg3").is_some(), "four pill tabs drawn");
     assert!(vcx.debug_bounds("customize-tabs-seg4").is_none(), "no fifth, Memory, tab");
     // Tab Team swaps the body in place — the sheet does not close, the route does not move.
@@ -169,9 +169,8 @@ fn the_settings_nav_lists_none_of_the_menu_pages() {
     for (page, ..) in nova_shell::sidebar::PAGES {
         assert!(!slugs.contains(page), "{page} left Settings");
     }
-    // Contract change (review 9): Metrics is part of Settings, Usage, not a page of its own. Contract change (owner: "I
-    // want people to manage it I think for home, you know we have Home docs usage one of those should be memory"):
-    // Memory left Settings for Home's switch; it sat beside Pilots.
+    // Contract change: Metrics is part of Settings, Usage, not a page of its own. Contract change (memory is managed
+    // from Home, beside Docs and Usage): Memory left Settings for Home's switch; it sat beside Pilots.
     assert_eq!(nova_shell::sidebar::PAGES.iter().map(|p| p.0).collect::<Vec<_>>(), ["people", "team", "skills"]);
     assert!(slugs.contains(&"pilots") && slugs.contains(&"tools"), "Pilots and Tools stay: {slugs:?}");
     assert!(!slugs.contains(&"memory"), "Memory is Home's, not a setting: {slugs:?}");

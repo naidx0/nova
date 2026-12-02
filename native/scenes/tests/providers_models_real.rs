@@ -52,7 +52,7 @@ fn a_connected_providers_fold_out_lists_the_pickers_models_for_it(cx: &mut TestA
     let (_nova, cx) = cx.add_window_view(move |_, _| {
         Nova::new(Route::SettingsPage("providers/claude".into()), Chrome::Mac)
     });
-    // Max Nov 22: an opened provider lists its models right under it, no click.
+    // An opened provider lists its models right under it, no click.
     settle(cx, |cx| cx.debug_bounds("models-claude-search").is_some());
     for id in &ids {
         assert!(

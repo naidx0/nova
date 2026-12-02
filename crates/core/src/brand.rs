@@ -3,7 +3,7 @@
 
 /// What the person reads where the product names itself.
 pub const PRODUCT: &str = "Sequence Nova";
-/// What the app is called where macOS shows it: the menu bar, the Dock, Finder and the window title (Max, Nov 21 2026).
+/// What the app is called where macOS shows it: the menu bar, the Dock, Finder and the window title.
 /// PRODUCT stays in prompts and folder names, so data paths do not move.
 pub const APP_NAME: &str = "Nova";
 

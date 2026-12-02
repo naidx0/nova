@@ -1,4 +1,4 @@
-// Review of PR 1259 (adopted): revoking a scope on 614b while a run is going. Included as a child of `mod tests` in
+// Revoking a scope on 614b while a run is going. Included as a child of `mod tests` in
 // crates/seq-shell/src/live.rs. Temp dirs and an in-memory store only.
 use super::*;
 use sequence_core::approval::Decision;

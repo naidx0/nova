@@ -26,9 +26,9 @@ pub const ATTACH_GLYPH: f32 = crate::markdown::FILE_GLYPH;
 pub const ATTACH_GAP: f32 = crate::markdown::FILE_GLYPH_GAP;
 /// The card's one width (a phone bubble's measure), so files under a message line up; a narrower column shrinks it.
 pub const ATTACH_W: f32 = 280.0;
-/// Max, Nov 30 19:28 (1928-02, a thumbnail beside two cards: "this little blob"): images stand on their own row over the
-/// cards, as iMessage and Slack show them. One keeps its shape inside this box; several make a grid of two columns of
-/// square tiles, an even gap between.
+/// A thumbnail beside two cards read as a little blob: images stand on their own row over the cards, as iMessage and
+/// Slack show them. One keeps its shape inside this box; several make a grid of two columns of square tiles, an even
+/// gap between.
 pub const IMAGE_MAX_W: f32 = 320.0;
 pub const IMAGE_MAX_H: f32 = 240.0;
 pub const IMAGE_GAP: f32 = 8.0;
@@ -157,8 +157,7 @@ pub fn attachment(id: impl Into<SharedString>, a: &Attachment, fill: Hsla, windo
 mod tests {
     use super::*;
 
-    /// Max, Nov 30 (1842-04: "I hate how this attached looks"): the line under the name is the kind and size with a
-    /// comma, never "(21 KB)".
+    /// The line under the name is the kind and size with a comma, never "(21 KB)".
     #[test]
     fn the_meta_line_is_kind_then_size_without_brackets() {
         assert_eq!(meta("PDF", Some(21_000)), "PDF, 21 KB");
@@ -172,8 +171,7 @@ mod tests {
         }
     }
 
-    /// Max, Nov 30 19:28 (1928-02): one image keeps its shape inside 320 by 240; a grid's two tiles and their gap fill
-    /// the same width.
+    /// One image keeps its shape inside 320 by 240; a grid's two tiles and their gap fill the same width.
     #[test]
     fn an_image_keeps_its_shape_inside_the_bound_and_two_tiles_fill_it() {
         assert_eq!(image_box(1600., 900.), (320., 180.), "wide: the width binds");

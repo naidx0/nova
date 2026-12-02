@@ -362,7 +362,7 @@ fn selected_row(model: &SidebarModel, route: &Route, collapsed: &[bool], unfolde
         }
     }
     let mut bottom = nav_y + pitch * model.nav.len() as f32;
-    // The Pilots block under the nav (owner, Nov 15): the bots, two lines each unless "Bigger Pilot rows" is off.
+    // The Pilots block under the nav: the bots, two lines each unless "Bigger Pilot rows" is off.
     let pilot = |d: &&nova_shell::Dm| d.is_pilot() && !model.is_pinned(&Route::Dm(d.key.clone()));
     if model.direct.iter().any(|d| pilot(&d)) {
         let mut y = bottom + gap + under;
@@ -402,7 +402,7 @@ fn selected_row(model: &SidebarModel, route: &Route, collapsed: &[bool], unfolde
                     if shut || model.is_pinned(&r) || d.is_pilot() {
                         continue;
                     }
-                    // A person's or group's row is two lines, as a Pilot's (walk r4).
+                    // A person's or group's row is two lines, as a Pilot's.
                     let h = nova_shell::sidebar::bot_h(d, model.small_pilots);
                     if *route == r {
                         return Some(Row { x: ROW_X, y, w: row_w(), h, dm: true });
@@ -467,7 +467,7 @@ pub(crate) fn see_through(over: gpui::Hsla, under: gpui::Hsla) -> gpui::Hsla {
 }
 
 /// Which sidebar sections are folded, by title, as the person left them ("sidebar.collapsed.<title>").
-/// 06 (walk 1430): the thread or Pilot on screen is being read, so its row shows no unread dot. A thread the store
+/// The thread or Pilot on screen is being read, so its row shows no unread dot. A thread the store
 /// still counts unread is marked seen (only then, so the `thread://unread` echo of that write rebuilds once and stops).
 pub fn quiet_open(model: &mut SidebarModel, route: &Route, api: Option<&nova_data::Api>) {
     match route {
@@ -501,6 +501,8 @@ impl Nova {
         nova_shell::on_profile(crate::pages::foundations::usage_corner::open);
         nova_shell::on_avatar(crate::pages::foundations::picture_corner::open);
         nova_shell::on_computer(crate::computers::edit_thread_computer);
+        nova_shell::sidebar::on_add_friend(crate::pages::settings::people::add_friend);
+        nova_shell::sidebar::on_answer(crate::pages::settings::people::answer_request);
         crate::people::load_profile();
         let model = fixtures::sidebar();
         let collapsed = vec![false; nova_shell::sidebar::fold_keys(&model).len()];
@@ -564,7 +566,7 @@ impl Nova {
         self.model.usage = usage;
     }
 
-    /// Focus mode (Reason's, walk-r2 lane R): with the sidebar open, closes it and the shown thread's Details panel;
+    /// Focus mode (Reason's): with the sidebar open, closes it and the shown thread's Details panel;
     /// with it closed, opens it again. The thread, its top bar and the chat box stay.
     pub fn toggle_focus(&mut self, cx: &mut Context<Self>) {
         if nova_kit::units::sidebar_shut() {
@@ -627,7 +629,7 @@ impl Nova {
             nova_kit::overlays::close(window, cx);
         }
         // A Pilot's DM going back to its own page lifts its panes into the bar again, whatever its code pane left
-        // (owner's walk, Nov 28, 39). Set here, never while drawing: the DM's view is drawn by both layouts.
+        // behind. Set here, never while drawing: the DM's view is drawn by both layouts.
         if let Route::Dm(d) = &route {
             if crate::chat::has_thread(&format!("dm:{d}"), cx) {
                 crate::chat::thread(&format!("dm:{d}"), cx).update(cx, |v, cx| {
@@ -657,7 +659,7 @@ impl Nova {
 fn shown_thread(route: &Route, cx: &mut gpui::App) -> Option<String> {
     let key = match route {
         Route::NewThread => "new".to_string(),
-        // A thread beside its open pane (walk 1739 K1: typing there reached nothing).
+        // A thread beside its open pane (typing there must reach its composer).
         Route::Surface(inner, _) => return shown_thread(inner, cx),
         Route::Thread(_, t) => t.to_string(),
         Route::Dm(d) if crate::real::person_of(d).is_none() => format!("dm:{d}"),
@@ -746,8 +748,8 @@ const RESTORING: &str = "nav.restoring";
 
 /// Where the app opens: the last route when "Restore last thread" is on (the default), else New thread. Call it once
 /// per launch: a saved route is marked until it has drawn, and a mark the last launch left behind means that route
-/// never drew (it hung or the app died), so this launch opens New thread and forgets it (walk r2 finding 1: every
-/// later launch ran with no window).
+/// never drew (it hung or the app died), so this launch opens New thread and forgets it (else every later
+/// launch ran with no window).
 pub fn launch_route() -> Route {
     use crate::pages::foundations::settings::{flag, get, set};
     if !flag("settings.restore_last", true) {
@@ -935,9 +937,9 @@ impl Nova {
         h.finish()
     }
 
-    /// The route the sidebar selects: the new one from the first frame (owner, Nov 28 2026: input stays instant, only
-    /// the highlight moves). A foundations overlay lights the row of the page drawn under it (walk r6: an overlay
-    /// over #site-launch lights #site-launch, as 102 does).
+    /// The route the sidebar selects: the new one from the first frame (input stays instant, only the highlight
+    /// moves). A foundations overlay lights the row of the page drawn under it (an overlay over #site-launch lights
+    /// #site-launch, as 102 does).
     fn sidebar_route(&self) -> std::borrow::Cow<'_, Route> {
         match &self.route {
             Route::Foundation(id) => foundations::backdrop(id).map_or(std::borrow::Cow::Borrowed(&self.route), std::borrow::Cow::Owned),
@@ -967,7 +969,7 @@ impl Nova {
             return;
         }
         // A Pilot's DM and a channel are conversations, never a code view: the page opens beside them, the room kept
-        // (owner's walk, Nov 28, 31: "they can't make a page out of Pilots' DMs"). A coding thread (one with a folder)
+        // (a Pilot's DM never becomes a page view). A coding thread (one with a folder)
         // opens it in its own Preview.
         let conversation = match &self.route {
             Route::Dm(d) => Some(format!("dm:{d}")),
@@ -1005,6 +1007,7 @@ impl Nova {
             }
             nova_data::Source::Real(api) => {
                 self.model = crate::real::sidebar(&api);
+                pages::settings::people::publish_requests(cx);
                 quiet_open(&mut self.model, &self.route, Some(&*api));
                 foundations::sidebar_menu::apply(&mut self.model, cx);
                 self.collapsed = folds(&self.model);
@@ -1067,6 +1070,7 @@ impl Nova {
                                     this.sidebar_dirty = false;
                                     if let Some(api) = nova_data::api(cx) {
                                         this.model = crate::real::sidebar(&api);
+                                        pages::settings::people::publish_requests(cx);
                                         quiet_open(&mut this.model, &this.route, Some(&*api));
                                         foundations::sidebar_menu::apply(&mut this.model, cx);
                                         this.collapsed = folds(&this.model);
@@ -1099,7 +1103,7 @@ impl Render for Nova {
         }
         crate::takeover::claim(&self.route, window, cx);
         crate::seen::looked(window, cx);
-        // The profile popover's numbers are read once at launch, so its first opening shows them at once (walk r6, 09).
+        // The profile popover's numbers are read once at launch, so its first opening shows them at once.
         foundations::usage_corner::warm_once(cx);
         crate::chat::obs::set_page(&self.route);
         let this = cx.entity();
@@ -1470,7 +1474,7 @@ impl Render for Nova {
                     pages::settings::close(window, cx);
                     cx.stop_propagation();
                 } else if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() && !bare_open && nova_kit::overlays::open_id(cx).is_none() && (close_newest_pane(&shown, cx) || pages::surfaces::close_shown(window, cx)) {
-                    // Walk r2 finding 5: an Escape that reached here was used by nothing (no field, menu or sheet).
+                    // An Escape that reached here was used by nothing (no field, menu or sheet).
                     cx.stop_propagation();
                 } else if !bare_open
                     && nova_kit::overlays::open_id(cx).is_none()
@@ -1481,7 +1485,7 @@ impl Render for Nova {
                     && !ev.keystroke.modifiers.function
                 {
                     // Typing anywhere on a chat surface where no text input has focus (a clicked button, a hidden
-                    // pane) lands straight in its composer (walk 1739 K1).
+                    // pane) lands straight in its composer.
                     let ch = ev.keystroke.key_char.as_deref().or_else(|| (ev.keystroke.key.len() == 1).then_some(ev.keystroke.key.as_str()));
                     if let Some(ch) = ch.filter(|s| !s.is_empty() && !s.chars().all(char::is_control)) {
                         if let Some(comp) = active_composer(&shown, window, cx) {
@@ -1530,13 +1534,13 @@ mod tests {
         let b = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
         cx.simulate_click(b.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        // A pane slides and a dialog fades (round 2, lane M): wait out the motion the click started.
+        // A pane slides and a dialog fades: wait out the motion the click started.
         nova_kit::motion::run_out();
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
         cx.run_until_parked();
     }
 
-    /// 06 (walk 1430): the open thread shows no unread dot, the store counts it read, a rebuild keeps it quiet, and a
+    /// The open thread shows no unread dot, the store counts it read, a rebuild keeps it quiet, and a
     /// thread that is not open keeps its count.
     #[test]
     fn the_open_thread_shows_no_unread_and_others_keep_theirs() {
@@ -1562,10 +1566,10 @@ mod tests {
         assert_eq!((unread(&again, a), unread(&again, b)), (None, Some(1)), "a reply landing while it is open stays quiet");
     }
 
-    /// Max, Nov 25 walk: "show me where and open it": a Pilot's `artifact {open: true}` (`thread://open`) opened nothing
+    /// "Show me where and open it": a Pilot's `artifact {open: true}` (`thread://open`) opened nothing
     /// unless the pane was already on screen. A person on another page stays where they are.
     ///
-    /// Contract change (owner's walk, Nov 28, 31, and DECISIONS "Pages side by side"): this test expected a project-less
+    /// Contract change (DECISIONS "Pages side by side"): this test expected a project-less
     /// thread (shown as a channel) to move to a coding layout's Preview. A channel is a conversation: its page opens
     /// beside it, the channel kept, as in a Pilot DM. Only a coding thread (one with a folder) moves to its Preview.
     #[gpui::test]
@@ -1659,7 +1663,7 @@ mod tests {
         nova_kit::units::set_sidebar_shut(false);
     }
 
-    /// Walk-r2 lane R, Reason's focus mode (demo.reasonmachines.com, Nov 27): one key closes the sidebar and the
+    /// Reason's focus mode (demo.reasonmachines.com): one key closes the sidebar and the
     /// Details panel, leaving the thread, its top bar and the chat box; the same key brings the sidebar back.
     #[gpui::test]
     fn focus_mode_closes_the_sidebar_and_details_and_comes_back(cx: &mut TestAppContext) {
@@ -1713,7 +1717,7 @@ mod tests {
         nova_kit::units::set_sidebar_shut(false);
     }
 
-    /// Walk-r2 lane R, Reason's focus mode keeps Back and Forward beside the sidebar button in the top bar; ours went
+    /// Reason's focus mode keeps Back and Forward beside the sidebar button in the top bar; ours went
     /// with the sidebar. Closed, the top bar holds the button, then Back and Forward, and Back goes back.
     #[gpui::test]
     fn a_closed_sidebar_keeps_back_and_forward_in_the_top_bar(cx: &mut TestAppContext) {
@@ -1737,7 +1741,7 @@ mod tests {
         nova_kit::units::set_sidebar_shut(false);
     }
 
-    /// The top pill's name keeps the tails of its letters (owner, Nov 20 review 7: "the g isn't even rendering"): the
+    /// The top pill's name keeps the tails of its letters (the g must render whole): the
     /// name is cut sideways only, by a clip that reaches the ink's overhang above and below the line. The label
     /// clipped its own 17 px line box before, which took the tail off every g, p and y.
     #[gpui::test]
@@ -1763,7 +1767,7 @@ mod tests {
         let route = crate::pages::surfaces::scene_route("file/docs/launch-plan.md");
         let (_nova, cx) = cx.add_window_view(move |_, _| Nova::new(route, Chrome::Mac));
         cx.run_until_parked();
-        // Contract change (walk-r2 lane L, Reason 03): a coding session's title is its mark and plain words on the bar's
+        // Contract change (as Reason): a coding session's title is its mark and plain words on the bar's
         // left, no pill; the mark is Reason's 16 place glyph (was the pill's 20).
         let pill = cx.debug_bounds("header-session-title").expect("the room's name");
         let tile = cx.debug_bounds("header-tile").expect("the project's tile in the title");
@@ -1774,7 +1778,7 @@ mod tests {
         assert!(crate::fixtures::sample_tile("launch-email").is_none(), "a chat has none");
     }
 
-    /// Walk r2 finding 5: Escape left the Preview open. Only the chat box closed a pane on Escape, and a page chip
+    /// Escape left the Preview open. Only the chat box closed a pane on Escape, and a page chip
     /// opened by keyboard keeps the keyboard on the chip. Escape that nothing else used closes the newest pane beside
     /// the shown thread, wherever the keyboard is; an open menu or sheet still gets its Escape first.
     #[gpui::test]
@@ -1819,7 +1823,7 @@ mod tests {
     }
 
     /// The same Escape shuts the work pane (Changes, Files, Preview) beside a thread, as its close button does: on a
-    /// stored thread the page chip opened its Preview there, and Escape left it open (walk r2 finding 5).
+    /// stored thread the page chip opened its Preview there, and Escape left it open.
     #[gpui::test]
     fn escape_nothing_else_used_shuts_the_work_pane(cx: &mut TestAppContext) {
         cx.update(nova_kit::init);
@@ -1883,8 +1887,8 @@ mod tests {
         cx.update(nova_kit::theme::init);
         let (nova, cx) = cx.add_window_view(|_, _| Nova::new(Route::Home, Chrome::Mac));
         cx.run_until_parked();
-        // Contract change (owner, on the channel name row: "maybe a pop-up will be cleaner"): the
-        // plus on Channels opens New with the channel's name dialog over it.
+        // Contract change (a pop-up is cleaner than a channel name row): the plus on Channels opens New with the
+        // channel's name dialog over it.
         press(cx, "sb-threads-add");
         assert_eq!(nova.read_with(cx, |n, _| n.route.clone()), Route::NewThread, "the threads plus opens New");
         assert_eq!(cx.update(|_, cx| crate::chat::thread("new", cx).read(cx).new_kind), crate::chat::add::NewKind::Code, "on a coding thread");
@@ -1902,7 +1906,7 @@ mod tests {
         dir
     }
 
-    /// Walk r2 finding 1: a saved route that hung its first frame left every later launch with no window. A launch
+    /// A saved route that hung its first frame left every later launch with no window. A launch
     /// marks the route it reopens until that route has drawn; the next launch reads a mark left behind as "this route
     /// never drew" and opens New thread instead, once, and forgets the route.
     #[test]
@@ -2010,7 +2014,7 @@ mod tests {
             });
             cx.run_until_parked();
         }
-        // Contract change (owner, Nov 23 2026, new-thread plan slice 4): New is Thread or Channel, like T3 Code's New. A
+        // Contract change (new-thread plan slice 4): New is Thread or Channel, like T3 Code's New. A
         // chat and a coding thread are one thing (a thread); Pilots are hired, messaged and grouped from the plus on Pilots.
         for s in ["sb-new-menu-new-thread", "sb-new-menu-new-channel"] {
             assert!(cx.debug_bounds(s).is_some(), "{s} is offered");
@@ -2266,7 +2270,7 @@ mod tests {
             }
             assert!((mid - (row.y + row.h / 2.0)).abs() <= 1.0, "{selector}: label middle {mid}, row {row:?}");
         }
-        // A route change starts the glide. Contract change (owner, Nov 28 2026, the morph): the new row is selected on
+        // A route change starts the glide. Contract change (the morph): the new row is selected on
         // the first frame (its ink, its weight); only its fill is lifted off while the one highlight travels to it.
         let t0 = Instant::now();
         motion::set_virtual_now(Some(t0));
@@ -2294,7 +2298,7 @@ mod tests {
         motion::set_virtual_now(None);
     }
 
-    /// The owner: "we have Home docs usage one of those should be memory". Memory is a view of Home's switch, not a
+    /// One of Home, Docs and Usage holds memory: Memory is a view of Home's switch, not a
     /// row of its own: the sidebar has no Memory row, and on Memory Home's row is the one lit.
     #[gpui::test]
     fn memory_lights_homes_row_and_has_none_of_its_own(cx: &mut TestAppContext) {
@@ -2356,7 +2360,7 @@ mod tests {
                 cx.default_global::<nova_shell::sidebar::Unfolded>().0.insert(title);
             });
             many_threads(&nova, 40, cx);
-            // Contract change (owner, Nov 27: Search is a nav row under New): the head's glyph is the sidebar button.
+            // Contract change (Search is a nav row under New): the head's glyph is the sidebar button.
             let (ws, search) = (cx.debug_bounds("sb-workspace").unwrap(), cx.debug_bounds("sb-toggle").unwrap());
             assert!(cx.debug_bounds("sb-head-fade").is_none(), "{chrome:?}: at rest nothing is under the head, no fade");
             cx.simulate_event(gpui::ScrollEvent {
@@ -2379,8 +2383,8 @@ mod tests {
         }
     }
     /// Rows that run on under the pinned footer met it with a hard cut (a half face showed), then
-    /// with a soft fade. Contract change (owner: "a bunch of random jitter stuff bottom
-    /// left": the fade let a cut row's top show through): the list ends on a whole row above the footer, with no fade,
+    /// with a soft fade. Contract change (jitter at the bottom left: the
+    /// fade let a cut row's top show through): the list ends on a whole row above the footer, with no fade,
     /// and scrolled to its end its last row is whole above the footer too.
     #[gpui::test]
     fn rows_under_the_footer_end_on_a_whole_row_until_the_list_ends(cx: &mut TestAppContext) {
@@ -2420,7 +2424,7 @@ mod tests {
         assert!(cx.debug_bounds("sb-foot-fade").is_none(), "scrolled to the end, no fade either");
         assert!(lowest_shown(cx) <= foot_top + 0.5, "scrolled to the end, the last row is whole above the footer");
     }
-    /// Walk r2, F3 (owner, Nov 27): the sidebar's last row ("People" and the people under it) sat under the footer's
+    /// The sidebar's last row ("People" and the people under it) sat under the footer's
     /// fade. Scrolled to the end, at each text size, the last row is whole above the footer and nothing fades over it.
     #[gpui::test]
     fn scrolled_to_the_end_the_last_people_row_is_whole_above_the_footer(cx: &mut TestAppContext) {
@@ -2569,9 +2573,8 @@ mod tests {
         let more = cx.debug_bounds("sb-fold-0-text").expect("its label");
         assert!(fold.contains(&more.center()));
         assert_eq!(cx.update(|_, cx| nova_shell::sidebar::shown_channels(&nova.read(cx).model, 0, &Route::Home, false).1), Some(nova_shell::sidebar::Fold::More(5)));
-        // The next block starts under the fold row, not under the hidden threads. Contract change (owner, Nov 29:
-        // "Threads should be [above] people and people should be at the bottom"): Threads follows Channels again (People
-        // did from Nov 28 walk r3).
+        // The next block starts under the fold row, not under the hidden threads. Contract change (Threads above
+        // People, People at the bottom): Threads follows Channels again (for a time People did).
         let next = cx.debug_bounds("section-title-1").unwrap();
         assert!(next.origin.y > fold.origin.y + fold.size.height && next.origin.y - (fold.origin.y + fold.size.height) < gpui::px(60.), "{next:?} after {fold:?}");
 
@@ -2583,7 +2586,7 @@ mod tests {
         assert!(drawn(cx, "extra-5") && !drawn(cx, "extra-4"), "the open thread shows, the other stays folded");
         let label = cx.debug_bounds("ch-extra-5-label").unwrap();
         let row = cx.update(|_, cx| { let n = nova.read(cx); selected_row(&n.model, &n.route, &n.collapsed, &Default::default()) }).expect("a row");
-        // Contract change (walk-r2 lane L, owner Nov 28): a channel is two lines, its name on the first; the glide's row
+        // Contract change: a channel is two lines, its name on the first; the glide's row
         // is the one that holds it (was: the name on the row's centre line).
         assert!(f32::from(label.top()) >= row.y && f32::from(label.bottom()) <= row.y + row.h && row.h == nova_shell::sidebar::TWO_LINE_H, "the glide's row is the drawn one: {label:?} {row:?}");
 
@@ -2593,7 +2596,7 @@ mod tests {
         frame(cx);
         assert!(drawn(cx, "extra-4") && drawn(cx, "extra-5"), "opened, every thread shows");
         assert_eq!(cx.update(|_, cx| nova_shell::sidebar::shown_channels(&nova.read(cx).model, 0, &Route::Home, true).1), Some(nova_shell::sidebar::Fold::Less));
-        // Contract change (Max, Nov 30 23:53: "I don't mind a little bit of space for channels and threads"): with 56
+        // Contract change (channels and threads may take a little more space): with 56
         // rows the opened list runs "Show less" under the footer of this window, so it is scrolled up into view first,
         // as a person would.
         let foot_top = cx.update(|w, _| f32::from(w.viewport_size().height)) - nova_shell::sidebar::foot_h(cx.debug_bounds("sb-working").is_some());

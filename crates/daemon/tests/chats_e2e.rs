@@ -1,5 +1,5 @@
-//! Ticket 80, end to end (the owner's walkthrough of Oct 31, item 11): in his own chat he asked "can you see my chats in
-//! this app"; the agent worked, failed, tried the Sequence tool, and its call was declined. Here the fake Claude CLI asks
+//! Ticket 80, end to end: in their own chat a person asks "can you see my chats in this app"; the agent must not fail
+//! and have its Sequence tool call declined. Here the fake Claude CLI asks
 //! for the harness `chats` tool exactly as the real CLI does under `--permission-prompt-tool stdio` (a `can_use_tool`
 //! for `mcp__seq__chats`), the answer comes from the app's approval hub in the person's own mode, and on a yes it calls
 //! the real `seqd mcp`, which reaches this test's harness over the IPC endpoint. The person's chats come back, by id and

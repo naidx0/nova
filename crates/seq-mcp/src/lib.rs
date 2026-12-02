@@ -1166,17 +1166,21 @@ pub fn corpus_doc_json(d: &sequence_core::corpus::DocFull, offset: usize) -> Val
 /// `workspace`: one read-only action (the tool description says what each answers).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkspaceArgs {
-    // search, control, usage or chats.
+    // search, control, usage, chats, read or file.
     pub action: String,
     // search: the words to look for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// The actions `workspace` answers; anything else is refused before the host.
-pub const WORKSPACE_ACTIONS: [&str; 4] = ["search", "control", "usage", "chats"];
+pub const WORKSPACE_ACTIONS: [&str; 6] = ["search", "control", "usage", "chats", "read", "file"];
 
 /// `request_tools`: the one tool a run asks for.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -2301,7 +2305,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Read-only view of this workspace: search {query}: chats and files that match; control: what runs and is idle; usage: tokens and plan limits; chats: your chats and which are running."
+        description = "Read-only workspace view: search {query}: chats and files; control: what runs; usage: plan limits; chats: every chat; read {chat_id}: messages, files; file {chat_id, path}."
     )]
     async fn workspace(
         &self,
@@ -2313,7 +2317,12 @@ impl HarnessServer {
         let action = a.action.trim().to_lowercase();
         if !WORKSPACE_ACTIONS.contains(&action.as_str()) {
             return err_text(format!(
-                "workspace has no action {action:?}: use search, control, usage or chats"
+                "workspace has no action {action:?}: use search, control, usage, chats, read or file"
+            ));
+        }
+        if matches!(action.as_str(), "read" | "file") && a.chat_id.is_none() {
+            return err_text(format!(
+                "workspace {action} needs chat_id: from chats or search"
             ));
         }
         if action == "search" && a.query.as_deref().is_none_or(|q| q.trim().is_empty()) {
@@ -3141,7 +3150,7 @@ mod tool_count {
 
     /// Every listed tool's definition rides in every turn of every run. A lead with every capability lists 12,308 bytes
     /// (Nov 20 2026, about 3,100 tokens; docs/memory-research-agenda.md section 7). The listing may shrink, never grow:
-    /// lower the cap when it shrinks. Changed contract (walk 1127): delegate and thread_child say which of the two
+    /// lower the cap when it shrinks. Changed contract: delegate and thread_child say which of the two
     /// starts work, then the delegate wording slimmed to what picks the tool: 12,342 measured bytes; the cap sits
     /// just above (lane W's artifact id wording, about 17 bytes, still fits). Changed contract (lane BR1, owner's
     /// call): the one `browser` tool became eight `browser_*` tools, which hold a cap of their own (2,560 bytes as

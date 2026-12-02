@@ -145,7 +145,7 @@ fn the_sidebar_chevrons_step_and_fit_the_head(cx: &mut TestAppContext) {
     }
 }
 
-/// Review of PR 1266: a thread deleted while it sits ahead in the history is skipped by Forward, as Back skips one behind.
+/// A thread deleted while it sits ahead in the history is skipped by Forward, as Back skips one behind.
 #[gpui::test]
 fn forward_skips_a_deleted_thread(cx: &mut TestAppContext) {
     // The real back end wakes this test from its runtime threads (real_backend_parking).

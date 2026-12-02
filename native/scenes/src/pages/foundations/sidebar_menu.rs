@@ -6,7 +6,7 @@
 //! (`thread_set_project`), a thread's Settle and Restore (`thread_settle`, T3 Code's archive), a channel's Archive
 //! (`thread_set_archived`, with Undo), a section's New thread
 //! (`create_thread`), a Pilot's Pause (`pilot_pause`), its settings and Remove
-//! (`teammate_remove`, after a confirm). Review 10 (Max, Nov 20 2026: "whatever T3 Code allows"): a thread also marks
+//! (`teammate_remove`, after a confirm). Whatever T3 Code allows, Nova allows: a thread also marks
 //! unread (`thread_mark_unread`), forks (`thread_fork`), copies its id and its folder, and deletes (`thread_delete`,
 //! after a confirm); a group chat renames; a row the store does not hold (a friend's chat) still pins and takes an
 //! icon. Items with no back end are not offered. Scenes and tests on the sample change the drawn model the same way.
@@ -32,7 +32,7 @@ pub const MOVE_MENU: &str = "sidebar-move-menu";
 pub const ICON_MENU: &str = "sidebar-icon-menu";
 pub const COLOR_MENU: &str = "sidebar-color-menu";
 
-/// The icons a person can give a row (Max, Nov 19: "allow people to change the icons"), all from the brand's
+/// The icons a person can give a row, all from the brand's
 /// icons.json: the icon's name and the word the menu says. A row with none chosen draws its kind's own, so a coding
 /// thread on this computer is the laptop by default.
 pub const ICON_CHOICES: [(&str, &str); 8] = [
@@ -78,11 +78,21 @@ pub fn set_icon(nova: &WeakEntity<Nova>, key: &SharedString, icon: Option<&'stat
     });
 }
 
+/// Settles row `key` in the store, or restores it: a thread's mark (`thread_settle`), a peer chat's kept mark.
+pub fn settle_store(api: &Api, key: &str, on: bool) -> Result<(), String> {
+    if let Some(chat) = crate::chat::peer::chat_of(key) {
+        let at = on.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64));
+        return nova_data::peers::set_settled(api, chat, at);
+    }
+    let id = crate::real::thread_id(key).ok_or("This row cannot be settled.")?;
+    api.thread_settle(id, on).map(|_| ())
+}
+
 /// Settles thread `key`, or restores it (T3 Code's settle): the store's mark on the person's data, the drawn row's on
 /// the sample. A settled thread leaves the list, so its open page goes back to New thread, as an archived one's does.
 pub fn settle(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, on: bool, cx: &mut App) {
-    if let (Some(api), Some(id)) = (&api, crate::real::thread_id(&key)) {
-        if !say(api.thread_settle(id, on), cx) {
+    if let Some(api) = api.as_ref().filter(|_| crate::real::thread_id(&key).is_some() || crate::chat::peer::chat_of(&key).is_some()) {
+        if !say(settle_store(api, &key, on), cx) {
             return;
         }
         reload(nova, api, cx);
@@ -104,7 +114,7 @@ pub fn settle(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString,
     }
 }
 
-/// The menu the Threads head's archive box opens (owner: "it pops over your archived threads to pull it back").
+/// The menu the Threads head's archive box opens (it pops over the archived threads to pull one back).
 pub const SETTLED_MENU: &str = nova_shell::sidebar::SETTLED_MENU;
 
 /// The settled threads' keys, the one settled last first: what the archive box lists.
@@ -119,13 +129,12 @@ const SETTLED_PAD: f32 = 6.0;
 /// The soft fade on the archive list's bottom edge while more lies below.
 const SETTLED_FADE: f32 = 24.0;
 
-/// The archive box's popover (owner: "the little archive box, and it pops over your archived threads to pull it
-/// back"): under the Threads head's box, hung from where the box is drawn (review: "Anchor it to its trigger... It must
-/// not cover the rows above its trigger"; `at`, the press, only until the box is first drawn). Its rows say who ran
-/// each thread, where, how it ended and when it settled (owner, Nov 30 01:05: "She should definitely provide more
-/// information there"); a row's Restore pulls it back and leaves the popover for the rest, and a click on the row opens
-/// the thread, left settled (the coordinator's call with the note). Past [`nova_shell::sidebar::SETTLED_ROWS`] rows
-/// the list scrolls inside a popover that keeps that height.
+/// The archive box's popover (it pops over the archived threads to pull one back): under the Threads head's box, hung
+/// from where the box is drawn (anchored to its trigger, never covering the rows above it; `at`, the press, only until
+/// the box is first drawn). Its rows say who ran each thread, where, how it ended and when it settled (more information
+/// than a bare title); a row's Restore pulls it back and leaves the popover for the rest, and a click on the row opens
+/// the thread, left settled (the coordinator's call with the note). Past [`nova_shell::sidebar::SETTLED_ROWS`] rows the
+/// list scrolls inside a popover that keeps that height.
 pub fn open_settled(nova: WeakEntity<Nova>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let Some(v) = nova.upgrade() else { return };
     if settled_keys(&v.read(cx).model).is_empty() {
@@ -298,7 +307,7 @@ pub fn stage_settle(settled: &[(&'static str, i64)], folded: &[&'static str]) {
     STAGED_SETTLE.with(|s| *s.borrow_mut() = (settled.to_vec(), folded.to_vec()));
 }
 
-/// The archive scenes (owner, Nov 30 01:05): the first `n` of the archive sample's finished threads join the sample's
+/// The archive scenes: the first `n` of the archive sample's finished threads join the sample's
 /// Threads, settled, with who ran each, where and how it ended.
 pub fn stage_archive(n: usize) {
     STAGED_ARCHIVE.with(|s| s.set(n));
@@ -369,12 +378,12 @@ pub fn lay(layout: &Layout, model: &mut SidebarModel) {
         nova_data::sequence_core::sort::by_key(&mut model.sections, |s| rank(&layout.sections, &s.title));
         // Every pin or drop captured the whole layout, so a saved People above the end was the old default (above
         // Threads, Nov 28 to 29) far more often than a choice: it counts only when the person dragged People there
-        // themselves (owner, Nov 29: "people should be at the bottom").
+        // themselves (People belong at the bottom).
         if let Some(d) = layout.sections.iter().position(|s| s == DIRECT).filter(|d| d + 1 < layout.sections.len() && people_placed()) {
             model.direct_at = Some(model.sections.iter().filter(|s| rank(&layout.sections, &s.title) < d as i64).count());
         }
     }
-    // Threads go by latest activity, under the pins (Reason's sessions; Max, 17:39 walk, P6): an order saved before is
+    // Threads go by latest activity, under the pins (Reason's sessions): an order saved before is
     // not laid over them, so a thread with new work comes up.
     for (title, keys) in layout.rows.iter().filter(|(t, _)| t != nova_shell::sidebar::THREADS) {
         if title == DIRECT {
@@ -665,7 +674,7 @@ pub struct Spot {
     pub muted: bool,
 }
 
-/// A channel's menu (Slack's, owner Nov 28 walk r3: "must be easy to manage"): rename, mute, read, pin, move up or
+/// A channel's menu (Slack's, easy to manage): rename, mute, read, pin, move up or
 /// down, its project and icon, copy its id, and archive (with Undo) or delete.
 #[allow(clippy::too_many_arguments)]
 fn channel_entries(
@@ -810,6 +819,11 @@ fn thread_entries(
         out.push(pin_item(nova, Route::Channel(key.clone()), pinned));
         let (nova2, key2) = (nova.clone(), key.clone());
         out.push(MenuEntry::Item(item("icon", "image", "Change icon").on_select(move |w, cx| open_icons(nova2.clone(), key2.clone(), at, w, cx))));
+        // A peer chat settles and deletes as a thread does.
+        if crate::chat::peer::chat_of(&key).is_some() {
+            out.push(MenuEntry::Divider);
+            out.extend(settle_delete(nova, api, key, title, settled));
+        }
         return out;
     }
     // A thread the person can act on as T3 Code lets them: a stored one, or any on the sample.
@@ -894,7 +908,7 @@ fn thread_entries(
         })));
     }
 
-    // Change icon: a second menu at the same spot (Max, Nov 19); a thread's colour is its last row (still-open S1).
+    // Change icon: a second menu at the same spot; a thread's colour is its last row (still-open S1).
     {
         let colour = own && group_chat.is_none();
         let (nova2, api2, key2) = (nova.clone(), api.clone(), key.clone());
@@ -914,12 +928,24 @@ fn thread_entries(
         }
     }
 
-    // Settle, T3 Code's archive (owner: "right click, settle the thread... could also delete"): the thread leaves the
+    // Settle, T3 Code's archive (right click settles the thread; delete is beside it): the thread leaves the
     // list for the Threads head's settled list; a settled one restores. A group chat is a Direct row and stays.
     if own {
         out.push(MenuEntry::Divider);
     }
     if own && group_chat.is_none() {
+        out.extend(settle_delete(nova, api, key, title, settled));
+    } else if own {
+        out.extend(settle_delete(nova, api, key, title, settled).into_iter().skip(1));
+    }
+    out
+}
+
+/// Settle (or Restore) and Delete, after a question: the thread and its messages leave the store; a peer chat ends for
+/// everyone when hosted here, else this person leaves it.
+fn settle_delete(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, title: SharedString, settled: bool) -> Vec<MenuEntry> {
+    let mut out = Vec::new();
+    {
         let (nova, api, key) = (nova.clone(), api.clone(), key.clone());
         let (glyph, text) = if settled { ("archive", "Restore") } else { ("check", "Settle") };
         out.push(MenuEntry::Item(item("settle", glyph, text).on_select(move |w, cx| {
@@ -930,19 +956,16 @@ fn thread_entries(
             settle_row(nova.clone(), key.clone(), w, cx);
         })));
     }
-    // Delete, after a question: the thread and its messages leave the store.
-    if own {
-        let (nova, api, key, name) = (nova.clone(), api.clone(), key.clone(), title.clone());
-        out.push(MenuEntry::Item(item("delete", "trash", "Delete").on_select(move |w, cx| {
-            if !asks(CONFIRM_DELETE, cx) {
-                return delete(&nova, api.clone(), key.clone(), cx);
-            }
-            let (nova, api, key) = (nova.clone(), api.clone(), key.clone());
-            context::confirm(DELETE_ASK, format!("Delete #{name}?"), Some("Its messages go too.".into()), "Delete", true, move |_, cx| {
-                delete(&nova, api.clone(), key.clone(), cx);
-            }, w, cx);
-        })));
-    }
+    let (nova, name) = (nova.clone(), title);
+    out.push(MenuEntry::Item(item("delete", "trash", "Delete").on_select(move |w, cx| {
+        if !asks(CONFIRM_DELETE, cx) {
+            return delete(&nova, api.clone(), key.clone(), cx);
+        }
+        let (nova, api, key) = (nova.clone(), api.clone(), key.clone());
+        context::confirm(DELETE_ASK, format!("Delete #{name}?"), Some("Its messages go too.".into()), "Delete", true, move |_, cx| {
+            delete(&nova, api.clone(), key.clone(), cx);
+        }, w, cx);
+    })));
     out
 }
 
@@ -994,9 +1017,18 @@ pub fn fork(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, n
 
 /// Removes thread `key` for good: from the store on the person's data, and from the drawn list; its page closes.
 fn delete(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, cx: &mut App) {
+    let peer = crate::chat::peer::chat_of(&key).map(str::to_string);
     match (&api, crate::real::thread_id(&key)) {
         (Some(api), Some(id)) => {
             if !say(api.thread_delete(id), cx) {
+                return;
+            }
+            reload(nova, api, cx);
+        }
+        // A peer chat: ended for everyone when hosted here, else left.
+        (Some(api), None) if peer.is_some() => {
+            let gone = nova_data::peers(cx).ok_or_else(|| "Chats with people are off.".to_string()).and_then(|p| nova_data::peers::delete_chat(api, &p, peer.as_deref().unwrap_or_default()));
+            if !say(gone, cx) {
                 return;
             }
             reload(nova, api, cx);
@@ -1005,7 +1037,7 @@ fn delete(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, cx:
             for s in m.sections.iter_mut() {
                 s.channels.retain(|c| c.key != key);
             }
-            // The Threads head stays with nothing under it (owner: "that header should always stay there").
+            // The Threads head stays with nothing under it (that header always stays).
             m.sections.retain(|s| !s.channels.is_empty() || s.title.as_ref() == nova_shell::sidebar::THREADS);
             m.pinned.retain(|r| *r != Route::Channel(key.clone()));
         }),
@@ -1164,8 +1196,8 @@ fn section_entries(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, i: usize, cx:
     };
     let _ = keys;
     let mut out = Vec::new();
-    // The Threads head opens its archive box's popover (owner: "hide [the] archive in the header of the threads... the
-    // little archive box"; Nov 29 21:25: no per-row Restore list).
+    // The Threads head opens its archive box's popover (the archive hides in the Threads header's little archive
+    // box; no per-row Restore list).
     if title.as_ref() == nova_shell::sidebar::THREADS && v.read(cx).model.has_settled() {
         let nova = nova.clone();
         out.push(MenuEntry::Item(item("settled", "archive", "Settled threads").on_select(move |w, cx| {
@@ -1358,7 +1390,7 @@ fn dm_items(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, n
 }
 
 /// Delete on a Pilot (its right-click menu and its Details), after one confirm: its row goes, its notes with it,
-/// and a screen showing it moves to New thread. Never on a double-click (Max, Nov 25 walk): losing a Pilot takes a
+/// and a screen showing it moves to New thread. Never on a double-click: losing a Pilot takes a
 /// deliberate menu pick and a confirm.
 pub fn delete_pilot(nova: &WeakEntity<Nova>, api: Option<Arc<Api>>, key: SharedString, name: SharedString, w: &mut Window, cx: &mut App) {
     let nova = nova.clone();
@@ -1480,7 +1512,7 @@ pub fn dropped(nova: WeakEntity<Nova>, what: SidebarTarget, onto: SidebarTarget,
 mod tests {
     use super::*;
 
-    /// Max, 17:39 walk (P6): pinned first, then Threads by latest activity, as Reason lists its sessions. An order saved
+    /// Pinned first, then Threads by latest activity, as Reason lists its sessions. An order saved
     /// with a pin or a drop (the whole sidebar is captured) never freezes Threads; Channels and Direct keep theirs.
     #[test]
     fn threads_stay_by_latest_activity_under_a_saved_layout() {
@@ -1554,9 +1586,8 @@ mod tests {
         assert_eq!(capture(&m, vec![]).sections, [threads, DIRECT, channels], "capture names Direct's place");
         let mut fresh = crate::fixtures::sidebar();
         lay(&Layout::default(), &mut fresh);
-        // Contract change (owner, Nov 29: "Threads should be [above] people and people should be at the bottom"; from
-        // Nov 28 walk r3 to now it was Channels, People, Threads): with no layout kept the order is Channels, Threads,
-        // then People, BRAND 10's again.
+        // Contract change (Threads above People, People at the bottom; for a time it was Channels, People, Threads):
+        // with no layout kept the order is Channels, Threads, then People, BRAND 10's again.
         assert_eq!(fresh.sections.iter().map(|s| s.title.as_ref()).collect::<Vec<_>>(), [channels, threads], "the default is the brand's order");
         assert_eq!(fresh.blocks(), [Some(0), Some(1), None], "and People last");
         // A layout a pin captured before (People above Threads, never dragged there) reads as the default now.

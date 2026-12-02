@@ -1,4 +1,4 @@
-//! Walk r6 RT: coding goes to coding threads. The person asks `@Lead` in a channel to fix a typo in a repository; Lead
+//! Coding goes to coding threads. The person asks `@Lead` in a channel to fix a typo in a repository; Lead
 //! hands the fix to a coding thread under its own chat (the run itself is proven through the harness in
 //! crates/seq-shell/tests/coding_threads.rs; a scene test boot has no seqd for the agent's MCP). Here the store is as
 //! that run leaves it, and the channel shows the person's line, Lead's short answer and one card for the coding thread
@@ -46,7 +46,7 @@ fn a_pilots_answer_in_a_channel_carries_one_card_for_the_coding_thread_it_starte
         let t: Teammate = nova_data::serde_json::from_value(nova_data::serde_json::json!({ "id": "lead", "name": "Lead", "agent": "claude" })).unwrap();
         s.put_teammate(&t).unwrap();
         let c = s.create_thread_as("site", "claude", None, "project", None).unwrap();
-        s.add_thread_person(c, "me", "Max").unwrap();
+        s.add_thread_person(c, "me", "Ana").unwrap();
         s.add_thread_teammate(c, "lead", "me").unwrap();
         let own = nova_data::seq_shell::dm::open(&s, &t, None).unwrap();
         let ask = s.add_message_by(c, "user", "text", "@Lead fix the typo in README of ~/tmp/demo", Some("me")).unwrap();

@@ -25,7 +25,7 @@ pub struct Style {
     pub link: Option<SharedString>,
     /// A colour of its own (a pilot's @mention).
     pub color: Option<Hsla>,
-    /// A file link's icon (walk r4, T3 Code's file links, shot 02): the run shows this icon and the file's name, the
+    /// A file link's icon (as T3 Code's file links): the run shows this icon and the file's name, the
     /// whole path in its tooltip, and a copy gives the path as written.
     pub file: Option<&'static str>,
 }
@@ -208,8 +208,8 @@ pub fn openable(url: &str) -> bool {
     ["https://", "http://", "mailto:"].iter().any(|p| lower.starts_with(p))
 }
 
-/// A link the app opens itself (a file an answer names, Max's walk, Nov 27 17:39: "I can't click anything like
-/// preview, files"): its target follows this prefix and goes to the app's [`LocalOpen`], never to the system.
+/// A link the app opens itself (a file an answer names, which must be clickable, not plain text): its target follows
+/// this prefix and goes to the app's [`LocalOpen`], never to the system.
 pub const LOCAL_LINK: &str = "nova-open:";
 
 /// Where the app opens a [`LOCAL_LINK`]'s target (set once by the app; with none set, such a link is plain text).
@@ -229,15 +229,14 @@ pub struct Look {
     pub color: Hsla,
 }
 
-/// Inline code's fill: a faint wash of ink, one quiet step off whatever it sits on, the page and a bubble alike (Max's
-/// walk, Nov 27 17:39, 15.png: on the fill grey a Pilot's bubble shares, code drew as loose mono words with gaps, "a
-/// little bit hard to read"). Walk r4, 18:54 03 ("the way you highlight text here is a little bit ugly"): the solid pill
-/// grey drew a hard block the line's full height; a wash keeps the step and loses the block.
+/// Inline code's fill: a faint wash of ink, one quiet step off whatever it sits on, the page and a bubble alike (on the
+/// fill grey a Pilot's bubble shares, code drew as loose mono words with gaps, hard to read). The solid pill grey drew
+/// a hard block the line's full height; a wash keeps the step and loses the block.
 pub fn code_fill(t: &crate::theme::Theme) -> Hsla {
     t.text1.opacity(CODE_WASH)
 }
 
-/// Inline code this many characters long or shorter never breaks inside (walk r4, 18:54 03: `docs/PEER-CHATS-PLAN.md`
+/// Inline code this many characters long or shorter never breaks inside (`docs/PEER-CHATS-PLAN.md` once
 /// split over two lines, its fill broken with it): when a line would end inside it, the line ends before it and the code
 /// starts the next one whole. Longer code still wraps to the column.
 pub const CODE_KEEP: usize = 48;
@@ -320,15 +319,15 @@ pub fn plain(text: &str) -> String {
     text.replace(&format!("\n{PAD_IN}"), "").chars().filter(|c| !matches!(*c, PAD_IN | PAD_OUT)).collect()
 }
 
-/// Inline code's chip corner (walk r5, owner Nov 29 13:59: "round the square edges... the Apple design kit"): 6, the
+/// Inline code's chip corner (round, not square, as the Apple design kit): 6, the
 /// step of Apple's corner scale for a small control about 20 high, drawn as a continuous corner as every kit quad is.
 /// Fenced code blocks take the same 6.
 pub const CODE_RADIUS: f32 = 6.0;
 /// The chip's padding as a share of the code's size, the same on every side of the code's em box.
 pub const CODE_PAD: f32 = 0.25;
 
-/// A file's glyph and the gap to its name: one spec for a file link in text and the attachment tile and chip (walk r5,
-/// owner Nov 29 13:59: "the code icon in signup.rs, you can see right away the spacing is not there").
+/// A file's glyph and the gap to its name: one spec for a file link in text and the attachment tile and chip (the
+/// gap between a file's icon and its name must be visible).
 pub const FILE_GLYPH: f32 = 16.0;
 pub const FILE_GLYPH_GAP: f32 = 10.0;
 
@@ -459,10 +458,10 @@ pub fn code_paths(runs: &[Run]) -> std::borrow::Cow<'_, [Run]> {
 
 /// Inline runs as one text element at `size`: highlights over the inherited style, the mono face for code at
 /// [`inline_code_size`] on the same baseline, and the link ranges clickable (pointing hand, opens the address). Links
-/// take the link colour and no underline until the pointer is over one (walk r4, owner Nov 28: "this underline under
-/// links ... too squared off", T3 Code's look, shot 02); a file link shows its icon and name, its path in a tooltip.
-/// Inline code sits on a chip with a continuous corner, centred on its line and padded evenly (walk r5, owner Nov 29
-/// 13:59: "those squares where you hide commands... are super unclean... round the square edges").
+/// take the link colour and no underline until the pointer is over one (a standing underline looks too squared off;
+/// T3 Code's look); a file link shows its icon and name, its path in a tooltip.
+/// Inline code sits on a chip with a continuous corner, centred on its line and padded evenly (square
+/// chips around commands read as unclean).
 pub fn inline(id: ElementId, runs: &[Run], size: f32, cx: &App) -> AnyElement {
     let runs = code_paths(runs);
     let runs = &*runs;
@@ -711,8 +710,7 @@ impl WhenLink for Div {
     }
 }
 
-/// Space above a block that follows another. Paragraphs stand 14 apart, the reference reply's rhythm (walk r5, owner
-/// Nov 29 12:28, 02.png; was 10).
+/// Space above a block that follows another. Paragraphs stand 14 apart, the reference reply's rhythm (was 10).
 fn gap(prev: &Block, next: &Block) -> f32 {
     match (prev, next) {
         (_, Block::Heading(..)) => 16.0,
@@ -856,13 +854,54 @@ pub fn view(id: &str, doc: &Doc, look: Look, cx: &App) -> Div {
     blocks(id, &doc.0, look, 0, cx)
 }
 
+/// One message as a preview's plain words, never raw Markdown: its first line with words on it,
+/// with no heading, quote or list lead, no emphasis, strike or code marks, and a link as its words. The one place a
+/// sidebar row, an inbox card or a notification turns Markdown into a line; `None` when nothing has words.
+pub fn preview(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| l.chars().any(char::is_alphanumeric))?;
+    let line = line.trim_start_matches(['#', '>', ' ']);
+    let line = ["- [ ] ", "- [x] ", "- ", "* ", "+ "].iter().find_map(|p| line.strip_prefix(p)).unwrap_or(line);
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while !rest.is_empty() {
+        // A link or an image, [words](where): its words.
+        let at = rest.trim_start_matches('!');
+        if let Some(inner) = at.strip_prefix('[') {
+            if let Some((words, after)) = inner.split_once("](") {
+                if let Some((_, tail)) = after.split_once(')').filter(|_| !words.contains('[')) {
+                    out.push_str(words);
+                    rest = tail;
+                    continue;
+                }
+            }
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    let out = out.replace("**", "").replace("__", "").replace("~~", "").replace('`', "");
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!out.is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Walk r4, 18:54 03 ("the way you highlight text here is a little bit ugly"): inline code's fill is a faint wash of
+    /// A preview is plain words: no Markdown marks show in a row's line.
+    #[test]
+    fn a_preview_is_the_first_line_in_plain_words() {
+        assert_eq!(preview("**Thread audit:** The workspace reports **0 threads**").as_deref(), Some("Thread audit: The workspace reports 0 threads"));
+        assert_eq!(preview("\n---\n## Plan\nmore").as_deref(), Some("Plan"), "a rule is passed over, a heading loses its marks");
+        assert_eq!(preview("- read `main.rs` and [the doc](https://x.y/z) ~~now~~").as_deref(), Some("read main.rs and the doc now"));
+        assert_eq!(preview("> __quoted__ ![shot](a.png)").as_deref(), Some("quoted shot"));
+        assert_eq!(preview("snake_case stays and 2 * 3 too").as_deref(), Some("snake_case stays and 2 * 3 too"));
+        assert_eq!(preview("  \n---\n"), None);
+    }
+
+    /// Inline code's fill is a faint wash of
     /// ink, one quiet step off whatever it sits on (the page or a bubble), never the solid pill-grey block.
-    /// Walk r4, 18:54 03: a short path in code keeps to one line wherever the line ends: where a line would end inside
+    /// A short path in code keeps to one line wherever the line ends: where a line would end inside
     /// it, the line ends before it and the code starts the next line whole. A copy gives back the words as written.
     /// Contract change (orchestrator, U+2060 has no glyph in our faces): no joiner characters inside the code.
     #[gpui::test]
@@ -950,7 +989,7 @@ mod tests {
         assert!(moved, "control: at some width the path starts a later line");
     }
 
-    /// Walk r5 (owner Nov 29 12:28, 02.png, the reference reply): its paragraphs stand about 14 apart at a 22 line, so a
+    /// The reference reply: its paragraphs stand about 14 apart at a 22 line, so a
     /// structured reply reads in clear paragraphs; a heading keeps its own room above and its tight step below.
     #[test]
     fn paragraphs_stand_the_reference_replys_gap_apart() {
@@ -992,7 +1031,7 @@ mod tests {
         assert_eq!(d.text(), "ask @Shipper and @Shipper@Shipper\n");
     }
 
-    /// Walk r6 (owner, Nov 29, 05: streaming text motion): a streaming reply's newest characters take its colour at
+    /// Streaming text motion: a streaming reply's newest characters take its colour at
     /// their fade, counted as `text()` reads, across paragraphs and past a code block; links and code keep their look
     /// and what came before the tail is untouched.
     #[test]

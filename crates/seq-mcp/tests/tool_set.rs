@@ -206,7 +206,7 @@ async fn the_tool_names_per_depth_are_pinned() {
         ],
     )
     .await;
-    // Changed contract (walk 1127): a DM also lists the one work-start path, delegate + await.
+    // Changed contract: a DM also lists the one work-start path, delegate + await.
     check(
         Caps { dm: true, ..all() },
         0,

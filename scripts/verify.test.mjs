@@ -1271,13 +1271,16 @@ test("tier 1 lanes run at once: two 600 ms checks overlap, a shared lane runs th
     const t1 = Date.now();
     await runTiers(r, [{ ...tier("clippy", () => sleeper(r, "c")), lane: "cargo" }, { ...tier("guards", () => sleeper(r, "d")), lane: "cargo" }], [], { tiers: true });
     const shared = Date.now() - t1;
-    return { parallel, shared, ms: r.steps.map((s) => s.ms), ns: r.steps.map((s) => s.n), logs: new Set(r.steps.map((s) => s.log)).size, order: r.steps.map((s) => s.name) };
+    return { parallel, shared, ms: r.steps.map((s) => s.ms), at: r.steps.map((s) => s.at), ns: r.steps.map((s) => s.n), logs: new Set(r.steps.map((s) => s.log)).size, order: r.steps.map((s) => s.name) };
   });
-  // Against the steps' own times, not a wall clock: a loaded PC starts node in 500 ms or more (1657 ms for two 600 ms lanes).
+  // Against the steps' own start and end times, not a wall clock: a loaded machine starts node in 500 ms or more, and the
+  // run's own bookkeeping between steps is not the steps' time (a 2-core runner took 1042 ms for two overlapping 621 ms steps).
   const [a, b, c, d] = seen.ms;
   assert.ok(Math.min(a, b, c, d) >= 600, `every check slept its 600 ms: ${seen.ms}`);
-  assert.ok(seen.parallel < 0.8 * (a + b), `two independent lanes took ${seen.parallel} ms for checks of ${a} and ${b} ms: they ran one after another`);
-  assert.ok(seen.shared >= 0.95 * (c + d), `one shared lane took ${seen.shared} ms for checks of ${c} and ${d} ms: its checks overlapped`);
+  const [sa, sb, sc, sd] = seen.at;
+  assert.ok(seen.at.every((s) => Number.isFinite(s)), `every step records when it started: ${seen.at}`);
+  assert.ok(Math.max(sa, sb) < Math.min(sa + a, sb + b), `two independent lanes ran one after another: [${sa}, ${sa + a}] and [${sb}, ${sb + b}]`);
+  assert.ok(sd >= sc + c, `one shared lane overlapped its checks: [${sc}, ${sc + c}] and [${sd}, ${sd + d}]`);
   assert.deepEqual(seen.ns, ["01", "02", "03", "04"]);
   assert.equal(seen.logs, 4, "every step has its own log file");
   assert.deepEqual(seen.order.slice(2), ["c", "d"], "a lane keeps its order");
@@ -2241,7 +2244,7 @@ test("planted queue: 2 light held, 4 heavy free, 6 light waiters: 4 start at onc
   assert.equal(waiting, 2, "the other two were still waiting in line when the test stopped them");
 });
 
-// Max, Nov 28 2026: "Run the test. Go. Go to the next guy... Use the PC." One line, seven workers: three on the Mac, four on the PC.
+// Every free worker starts at once, the PC included. One line, seven workers: three on the Mac, four on the PC.
 test("one line, two machines: 6 jobs and 7 free workers (3 Mac, 4 PC) all start at once, PC first", async () => {
   const { takeGateSlot } = await import("./verify.mjs");
   const dir = tmp("gate-one-line-"), now = () => 1_000_000, say = () => {}, alive = () => true;

@@ -38,6 +38,8 @@ mod no_cube_icon;
 mod no_doc_tests;
 #[path = "no_middle_dot.rs"]
 mod no_middle_dot;
+#[path = "no_person.rs"]
+mod no_person;
 #[path = "no_tauri.rs"]
 mod no_tauri;
 #[path = "no_token_reads.rs"]
@@ -50,6 +52,8 @@ mod outbound_hosts;
 mod perf_probe_drift;
 #[path = "pinned_actions.rs"]
 mod pinned_actions;
+#[path = "row_parts.rs"]
+mod row_parts;
 #[path = "sample_only_draws.rs"]
 mod sample_only_draws;
 #[path = "scene_sizes.rs"]

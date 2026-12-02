@@ -27,7 +27,7 @@ local gate = new Step {
 }
 
 // A push whose new commits carry a co-author trailer, an agent attribution line or an agent author is refused
-// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are Max's. The commit-msg hook
+// (scripts/authorship.mjs; `node scripts/authorship.mjs fix <base>` rewrites them): commits are the maintainer's. The commit-msg hook
 // (scripts/hooks/commit-msg, installed by setup-dev.sh) refuses one when it is made; this step stays as the backstop.
 local authorship = new Step {
   check = "if [ \"$(git rev-list --count origin/main..HEAD)\" = 0 ]; then echo 'authorship: no commit beyond origin/main'; else node scripts/authorship.mjs check \"$(git merge-base HEAD origin/main)\"; fi"

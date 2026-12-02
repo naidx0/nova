@@ -5,11 +5,12 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, img, AnyElement, App, AppContext, ElementId, Entity, FocusHandle, Focusable, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, WindowControlArea};
-use nova_kit::controls::{card, spinner, Button, ButtonKind, TextField};
+use nova_kit::controls::item::ITEM_LINE;
+use nova_kit::controls::{card, glyph_lead, logo_lead, Button, ButtonKind, End, ItemRow, Lead, StatusMark, TextField, LEAD_ICON};
 use nova_kit::glass;
 use nova_kit::icons::icon;
 use nova_kit::typeface::{label, mono, parted, Role};
-use nova_kit::units::{hair, radius, sp_2, sp_3, sp_4, sp_6, sp_8, sp_12};
+use nova_kit::units::{hair, radius, sp_2, sp_3, sp_4, sp_8, sp_12};
 use nova_kit::{u, ActiveTheme};
 
 use super::super::pilot_form;
@@ -20,7 +21,6 @@ use nova_data::sequence_core::accounts::{AccountRow, ProviderAccounts as Account
 
 /// The step's type: the question in the page head, the short line and names in the body's roles.
 const HEAD: Role = Role::PAGE_HEAD;
-const TITLE: Role = Role::BUTTON;
 const LINE: Role = Role::MESSAGE;
 const SECONDARY: Role = Role::SECONDARY;
 
@@ -28,9 +28,6 @@ const FOCUS_TOPBAR_H: f32 = 52.;
 /// Where macOS's window buttons end in the top bar (three, 20 apart and 12 across, the first centred at
 /// `LIGHTS_CENTRE`).
 const LIGHTS_END: f32 = nova_kit::theme::chrome::LIGHTS_CENTRE.0 + 2. * 20. + 6.;
-/// A provider's logo or a row's mark, and the slot it sits in.
-const TILE_LOGO: f32 = nova_kit::controls::CHOICE_MARK;
-const LEAD_SLOT: f32 = 28.;
 /// The panel: compact, as macOS's welcome windows are, and wide enough for the Pilot's row of looks.
 const PANEL_W: f32 = 560.;
 /// The tallest step's panel at the default text size (the look step, and the sign-in step with a code field): it stands
@@ -41,14 +38,11 @@ const STAGE_H: f32 = 408.;
 const PAD: f32 = sp_12;
 /// The panel's width inside its padding, where a step's rows are laid.
 const INSIDE: f32 = PANEL_W - 2. * PAD;
-/// A row on the glass, as tall as a list row in a macOS sheet.
-const ROW_H: f32 = 52.;
 /// A step's dot, large enough that where you are reads at a glance, and how faint the others are.
 const DOT: f32 = 8.;
 const DOT_OFF: f32 = 0.25;
 /// How far a step slides as it comes in.
 const SLIDE: f32 = 24.;
-const ROW_INDENT: f32 = 32.;
 
 /// The one sign-in waiting for a code pasted back from the browser: the sign-in row's own field takes it and hands it
 /// to `submit`, never into a transcript, a draft or a log.
@@ -487,21 +481,17 @@ fn group(sel: &'static str, rows: Vec<gpui::Div>, night: bool, t: &nova_kit::The
     div().debug_selector(move || format!("{sel}:{state}")).w_full().rounded(u(radius::GROUP)).when_some(ground, |d, w| d.bg(w)).flex().flex_col().children(rows)
 }
 
-/// One row on the glass: its lead, its name (and a line under it), and what sits at its end.
-fn glass_row(sel: String, lead: AnyElement, name: impl Into<SharedString>, line: Option<SharedString>, end: Option<AnyElement>, t: &nova_kit::Theme) -> gpui::Div {
-    let line_sel = format!("{sel}-line");
-    div()
-        .debug_selector(move || sel)
-        .w_full()
-        .min_h(u(ROW_H))
-        .px(u(sp_6))
-        .flex()
-        .items_center()
-        .gap(u(sp_4))
-        .child(div().flex_none().size(u(LEAD_SLOT)).flex().items_center().justify_center().child(lead))
-        .child(div().flex_1().min_w_0().child(card::title_detail(label(name.into(), TITLE, t.text1), line.map(|l| label(l, SECONDARY, t.text2).debug_selector(move || line_sel)))))
-        .children(end.map(|e| div().flex_none().flex().items_center().gap(u(sp_2)).child(e)))
+/// One row on the glass: the kit's item row, so the first run's lists are Settings' lists.
+fn glass_row(row: ItemRow) -> gpui::Div {
+    div().w_full().child(row)
 }
+
+/// A row's done state: its check and its word, under `sel` (the end's own selector).
+fn done(sel: String, word: &'static str) -> (String, End) {
+    let mark = StatusMark::ok(sel.clone(), word);
+    (sel, End::Status(mark))
+}
+
 
 /// Shape `i` in colour `c`: the face its Pilot is hired with.
 fn draw_look() -> pilot_form::DrawLook {
@@ -595,7 +585,7 @@ fn model_offer(run: &Run, cx: &mut App) -> Vec<Found> {
 }
 
 /// Its model, then the access the model's provider offers (each provider's CLI has its own modes). The menu offers every
-/// provider the run lists (Max, Dec 1: "we want them to choose if they want to use those tools"); a model from one not
+/// provider the run lists (the person chooses which providers' tools to use); a model from one not
 /// signed in yet brings that provider's own sign-in row onto this step, so the person signs in here and carries on.
 fn model_step(run: &Run, night: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let (s, on) = (shape(run, cx), on());
@@ -625,10 +615,13 @@ fn folder(run: &Run, night: bool, cx: &mut App) -> AnyElement {
     let path = run.folder.clone().or_else(|| nova_data::default_folder_path().map(|p| p.to_string_lossy().into_owned())).unwrap_or_default();
     let name = if path.is_empty() { nova_data::DEFAULT_FOLDER_NAME.to_string() } else { folder_name(&path) };
     let place = std::path::Path::new(&path).parent().map(|p| crate::pages::settings::memory::tilde(p, &home)).filter(|p| !p.is_empty());
-    let change = Button::secondary("first-folder-change", "Change").on_click(|_, _, cx| choose_folder(cx));
-    let end = div().debug_selector(|| "first-folder-change".into()).child(change).into_any_element();
+    let change = Button::setting("first-folder-change-btn", "Change", ButtonKind::Secondary).on_click(|_, _, cx| choose_folder(cx));
     let sel = format!("first-folder:{}", if run.folder.is_some() { "chosen" } else { "default" });
-    let row = glass_row(sel, icon("folder", TILE_LOGO, t.text2).into_any_element(), name, place.map(SharedString::from), Some(end), &t);
+    let row = ItemRow::new(sel, glyph_lead("folder", &t), name).end_named("first-folder-change", End::Buttons(vec![change]));
+    let row = glass_row(match place {
+        Some(p) => row.line(p, &t),
+        None => row,
+    });
     group("first-folder-rows", vec![row], night, &t).into_any_element()
 }
 
@@ -656,7 +649,7 @@ fn computer(night: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     rows.extend(tools::grants().into_iter().map(|(g, missing)| grant_row(g, missing, cx)));
     if let Some((y, done, line, busy)) = browser::first_run_yours(cx) {
         let address = browser::needs_address(&y, done).then(|| browser::address("first-chrome", &y, cx));
-        rows.push(chrome_row(y.name, done, line, busy, address, window, cx));
+        rows.push(chrome_row(y.name, done, line, busy, address, cx));
     }
     group("first-computer-rows", rows, night, &t).into_any_element()
 }
@@ -685,44 +678,46 @@ fn grant_row(g: Grant, missing: bool, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let (name, url) = crate::pages::settings::tools::grant_link(g);
     let slug = name.to_lowercase().replace(' ', "-");
-    let lead = icon(if g == Grant::Accessibility { "pointer" } else { "monitor" }, TILE_LOGO, t.text2).into_any_element();
+    let lead = glyph_lead(if g == Grant::Accessibility { "pointer" } else { "monitor" }, &t);
     let opened = cx.try_global::<Opened>().is_some_and(|o| o.0.contains(&g));
-    let end = if !missing {
-        let s = format!("first-grant-{slug}-done");
-        div().debug_selector(move || s).child(icon("check", 16., t.ok)).into_any_element()
+    let (end_sel, end) = if !missing {
+        done(format!("first-grant-{slug}-done"), "Allowed")
     } else if g == Grant::ScreenRecording && opened {
         let s = format!("first-grant-{slug}-reopen");
-        let go = Button::setting(ElementId::Name(s.clone().into()), "Reopen", ButtonKind::Secondary).large().on_click(|_, _, cx| cx.restart());
-        div().debug_selector(move || s).child(go).into_any_element()
+        let go = Button::setting(ElementId::Name(s.clone().into()), "Reopen", ButtonKind::Secondary).on_click(|_, _, cx| cx.restart());
+        (s, End::Buttons(vec![go]))
     } else {
         let s = format!("first-grant-{slug}-open");
-        let go = Button::setting(ElementId::Name(s.clone().into()), "Open", ButtonKind::Secondary).large().icon("external").on_click(move |_, _, cx| {
+        let go = Button::setting(ElementId::Name(s.clone().into()), "Open", ButtonKind::Secondary).icon("external").on_click(move |_, _, cx| {
             cx.default_global::<Opened>().0.push(g);
             cx.open_url(url);
             cx.refresh_windows();
         });
-        div().debug_selector(move || s).child(go).into_any_element()
+        (s, End::Buttons(vec![go]))
     };
-    glass_row(format!("first-grant-{slug}:{}", if missing { "missing" } else { "done" }), lead, name, None, Some(end), &t)
+    glass_row(ItemRow::new(format!("first-grant-{slug}:{}", if missing { "missing" } else { "done" }), lead, name).end_named(end_sel, end))
 }
 
-/// GitHub, first on the computer step (Max: "log into the GitHub account on your phone or your Mac or your other
-/// device, and you're in"): Sign in is one press; the code then shows with Copy code and open GitHub, one press for
-/// both, as on Profile; once GitHub says yes the row is done and this computer links to the person's others there.
-/// Signed out it has no line under it, only why a sign-in failed. Continue skips it and turns nothing on.
+/// GitHub, first on the computer step: Sign in is one press; the code then shows with Copy code and open GitHub, one
+/// press for both, as on Profile; once GitHub says yes the row is done and this computer links to the person's others
+/// there. Signed out it has no line under it, only why a sign-in failed. Continue skips it and turns nothing on.
 fn github_row(cx: &mut App) -> gpui::Div {
     use crate::pages::settings::github;
     let t = cx.theme().clone();
     let (signed_in, user) = crate::pages::settings::github_now(cx);
     let (starting, waiting, failed) = github::app_flow(cx);
-    let lead = || nova_kit::logos::logo("GitHub", TILE_LOGO, &t).map_or_else(|| icon("git-branch", TILE_LOGO, t.text2).into_any_element(), IntoElement::into_any_element);
+    let lead = || logo_lead("GitHub", "git-branch", &t);
     if signed_in == Some(true) {
-        let end = div().debug_selector(|| "first-github-done".into()).child(icon("check", 16., t.ok)).into_any_element();
-        return glass_row("first-github:done".into(), lead(), "GitHub", user.map(|u| SharedString::from(format!("@{}", u.login))), Some(end), &t);
+        let (sel, end) = done("first-github-done".into(), "Signed in");
+        let row = ItemRow::new("first-github:done", lead(), "GitHub").end_named(sel, end);
+        return glass_row(match user {
+            Some(u) => row.line(format!("@{}", u.login), &t),
+            None => row,
+        });
     }
     if let Some(p) = waiting {
         let code = p.user_code.clone();
-        let open = Button::setting(ElementId::Name("first-github-open-btn".into()), "Copy code and open GitHub", ButtonKind::Secondary).large().on_click(move |_, _, cx| github::app_open(&p, cx));
+        let open = Button::setting(ElementId::Name("first-github-open-btn".into()), "Copy code and open GitHub", ButtonKind::Secondary).on_click(move |_, _, cx| github::app_open(&p, cx));
         let cancel = Button::quiet_text(ElementId::Name("first-github-cancel-btn".into()), "Cancel").on_click(|_, _, cx| github::app_cancel(cx));
         let end = div()
             .flex()
@@ -731,46 +726,54 @@ fn github_row(cx: &mut App) -> gpui::Div {
             .child(div().debug_selector(|| "first-github-cancel".into()).child(cancel))
             .child(div().debug_selector(|| "first-github-open".into()).child(open))
             .into_any_element();
-        return glass_row("first-github:waiting".into(), lead(), code, Some("Enter it on GitHub".into()), Some(end), &t);
+        return glass_row(ItemRow::new("first-github:waiting", lead(), code).line("Enter it on GitHub", &t).end(End::Control(end)));
     }
-    let end = (signed_in == Some(false)).then(|| {
+    let mut row = ItemRow::new("first-github:off", lead(), "GitHub");
+    if signed_in == Some(false) {
         let word = if starting { "Starting" } else if failed.is_some() { "Try again" } else { "Sign in" };
-        let go = Button::setting(ElementId::Name("first-github-sign-in-btn".into()), word, ButtonKind::Secondary).large().on_click(|_, _, cx| github::app_start_linking(cx));
-        div().debug_selector(|| "first-github-sign-in".into()).child(go).into_any_element()
-    });
-    glass_row("first-github:off".into(), lead(), "GitHub", failed.map(SharedString::from), end, &t)
+        let go = Button::setting(ElementId::Name("first-github-sign-in-btn".into()), word, ButtonKind::Secondary).on_click(|_, _, cx| github::app_start_linking(cx));
+        row = row.end_named("first-github-sign-in", End::Buttons(vec![go]));
+    }
+    glass_row(match failed {
+        Some(f) => row.line(f, &t),
+        None => row,
+    })
 }
 
 /// The person's own Chrome: Connect chooses it, opens its remote debugging page and attaches in the background the
 /// moment it listens; the line says what Chrome needs from them (turn it on, then Allow), and the row is done once they
 /// allow. While its switch is off, its page's address sits under the row with Copy ([`browser::address`]): Chrome takes
 /// that address only from its own address bar, so the person always has it in hand.
-fn chrome_row(name: &str, done: bool, line: Option<String>, busy: bool, address: Option<AnyElement>, window: &mut Window, cx: &mut App) -> gpui::Div {
+fn chrome_row(name: &str, is_done: bool, line: Option<String>, busy: bool, address: Option<AnyElement>, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
-    let state = if done { "done" } else if busy { "waiting" } else { "off" };
-    let end = if done {
-        div().debug_selector(|| "first-chrome-done".into()).child(icon("check", 16., t.ok)).into_any_element()
+    let state = if is_done { "done" } else if busy { "waiting" } else { "off" };
+    let (end_sel, end) = if is_done {
+        done("first-chrome-done".into(), "Connected")
     } else if busy {
-        div().debug_selector(|| "first-chrome-spinner".into()).child(spinner(14., t.text3, window, cx)).into_any_element()
+        ("first-chrome-spinner".into(), End::Busy("Waiting".into()))
     } else {
-        let go = Button::setting(ElementId::Name("first-chrome-connect".into()), "Connect", ButtonKind::Secondary).large().on_click(|_, w, cx| crate::pages::settings::browser::use_yours(w, cx));
-        div().debug_selector(|| "first-chrome-connect".into()).child(go).into_any_element()
+        let go = Button::setting(ElementId::Name("first-chrome-connect".into()), "Connect", ButtonKind::Secondary).on_click(|_, w, cx| crate::pages::settings::browser::use_yours(w, cx));
+        ("first-chrome-connect".into(), End::Buttons(vec![go]))
     };
-    let line = line.filter(|_| !done).map(SharedString::from);
-    let row = glass_row(format!("first-chrome:{state}"), icon("globe", TILE_LOGO, t.text2).into_any_element(), format!("Your {name}"), line, Some(end), &t);
-    div().w_full().flex().flex_col().child(row).children(address.map(|a| div().px(u(sp_6)).pb(u(sp_4)).child(div().pl(u(ROW_INDENT)).child(a))))
+    let mut row = ItemRow::new(format!("first-chrome:{state}"), glyph_lead("globe", &t), format!("Your {name}")).end_named(end_sel, end);
+    if let Some(l) = line.filter(|_| !is_done) {
+        row = row.line(l, &t);
+    }
+    if let Some(a) = address {
+        row = row.below(a);
+    }
+    glass_row(row)
 }
 
-/// The last look: what the run set up, a row each, before the app.
+/// The last look: what the run set up, a row each, before the app. Each says what it is and, under it, what was chosen.
 fn ready(run: &Run, night: bool, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
-    let value = |text: String| parted(text, SECONDARY, t.text2).into_any_element();
     let mut rows = vec![];
     for p in run.providers.iter().filter(|p| run.picked.contains(&p.provider)) {
-        let lead = nova_kit::logos::logo(&p.name, TILE_LOGO, &t).map_or_else(|| icon("terminal", TILE_LOGO, t.text2).into_any_element(), IntoElement::into_any_element);
-        rows.push(glass_row(format!("first-ready-{}", p.provider), lead, p.name.clone(), None, Some(icon("check", TILE_LOGO, t.ok).into_any_element()), &t));
+        let (sel, end) = done(format!("first-ready-{}-done", p.provider), "Signed in");
+        rows.push(glass_row(ItemRow::new(format!("first-ready-{}", p.provider), logo_lead(&p.name, "terminal", &t), p.name.clone()).end_named(sel, end)));
     }
-    rows.push(glass_row("first-ready-name".into(), icon("user", TILE_LOGO, t.text2).into_any_element(), "Name", None, Some(value(run.name.clone().unwrap_or_default())), &t));
+    rows.push(glass_row(ItemRow::new("first-ready-name", glyph_lead("user", &t), "Name").line(run.name.clone().unwrap_or_default(), &t)));
     let agent = run.default.clone().unwrap_or_default();
     let model = run.model.clone().unwrap_or_else(|| super::DEFAULT_MODEL.into());
     let word = super::models(&agent).into_iter().find(|(m, _)| *m == model).map_or(model, |(_, l)| l);
@@ -779,9 +782,11 @@ fn ready(run: &Run, night: bool, cx: &mut App) -> AnyElement {
         Some(m) => format!("{word}{}{}", nova_kit::typeface::SEP, m.1),
         None => word,
     };
-    rows.push(glass_row("first-ready-pilot".into(), face(run, LEAD_SLOT, t.bg, cx), run.pilot.clone().unwrap_or_default(), None, Some(value(runs)), &t));
+    // The Pilot's own face at the icons' size, in their column.
+    let pilot = Lead::Face(face(run, LEAD_ICON, t.bg, cx));
+    rows.push(glass_row(ItemRow::new("first-ready-pilot", pilot, run.pilot.clone().unwrap_or_default()).line_el(parted(runs, ITEM_LINE, t.text2))));
     let folder = run.folder.as_deref().map_or_else(|| nova_data::DEFAULT_FOLDER_NAME.to_string(), folder_name);
-    rows.push(glass_row("first-ready-folder".into(), icon("folder", TILE_LOGO, t.text2).into_any_element(), "Folder", None, Some(value(folder)), &t));
+    rows.push(glass_row(ItemRow::new("first-ready-folder", glyph_lead("folder", &t), "Folder").line(folder, &t)));
     group("first-ready-rows", rows, night, &t).into_any_element()
 }
 
@@ -794,7 +799,7 @@ const NOT_OFFERED: [&str; 1] = ["cursor"];
 /// Other's order after the apps on this computer: the most used first; any other app follows in the registry's order.
 const POPULAR: [&str; 6] = ["grok", "devin", "pi", "opencode", "kiro", "fx"];
 
-/// How many apps Other lists (Max: "around 3-5"); more than that, and its last row is More in Settings. Three keep
+/// How many apps Other lists (three to five); more than that, and its last row is More in Settings. Three keep
 /// Continue on a 900 px window with Other open.
 const OTHER_MAX: usize = 3;
 
@@ -845,7 +850,7 @@ fn sign_in(run: &Run, night: bool, window: &mut Window, cx: &mut App) -> AnyElem
 
 /// One app under Other. An app the run signs in to, once on this computer, is the tile's own row (Sign in ends in an
 /// account here); otherwise it ends in what Settings > Coding apps gives it (Install, Get it, its own Sign in, Connect),
-/// or the check once it is set up.
+/// or its done state once it is set up.
 #[allow(clippy::too_many_arguments)]
 fn other_app(i: usize, c: &clis::Cli, run: &Run, held: &[Accounts], loading: bool, window: &mut Window, cx: &mut App) -> gpui::Div {
     let sel = format!("first-other-{}", c.kind);
@@ -853,43 +858,49 @@ fn other_app(i: usize, c: &clis::Cli, run: &Run, held: &[Accounts], loading: boo
         return div().debug_selector(move || sel).child(sign_in_row(p, held, window, cx));
     }
     let t = cx.theme().clone();
-    let lead = nova_kit::logos::logo(&c.name, TILE_LOGO, &t).or_else(|| nova_kit::logos::logo(&c.kind, TILE_LOGO, &t)).map_or_else(|| icon("terminal", TILE_LOGO, t.text2).into_any_element(), IntoElement::into_any_element);
-    let mut ends = crate::pages::settings::developer::setup_ends(i, c, loading, Vec::new(), window, cx);
-    if ends.is_empty() && c.installed() {
-        let s = format!("first-other-done-{}", c.kind);
-        ends.push(div().debug_selector(move || s).child(icon("check", 16., t.ok)).into_any_element());
-    }
-    let end = div().flex().items_center().gap(u(sp_2)).children(ends).into_any_element();
-    glass_row(sel, lead, c.name.clone(), None, Some(end), &t)
+    let named = if nova_kit::logos::key(&c.name).is_some() { c.name.as_str() } else { c.kind.as_str() };
+    let lead = logo_lead(named, "terminal", &t);
+    let ends = crate::pages::settings::developer::setup_ends(i, c, loading, Vec::new(), window, cx);
+    let row = ItemRow::new(sel, lead, c.name.clone());
+    let row = if ends.is_empty() && c.installed() {
+        let (s, end) = done(format!("first-other-done-{}", c.kind), "Signed in");
+        row.end_named(s, end)
+    } else if ends.is_empty() {
+        row
+    } else {
+        row.end(End::Control(div().flex().items_center().gap(u(sp_4)).children(ends).into_any_element()))
+    };
+    glass_row(row)
 }
 
-/// More in Settings: taken, Settings > Coding apps opens when the run ends; the row then holds the check.
+/// More in Settings: taken, Settings > Coding apps opens when the run ends; the row then says so.
 fn more_row(cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let on = cx.try_global::<OtherApps>().is_some_and(|o| o.more);
-    let end = if on {
-        div().debug_selector(|| "first-other-more-on".into()).child(icon("check", 16., t.ok)).into_any_element()
+    let row = ItemRow::new("first-other-more-row", glyph_lead("settings", &t), "More in Settings");
+    let row = if on {
+        let (s, end) = done("first-other-more-on".into(), "Opens after setup");
+        row.end_named(s, end)
     } else {
-        icon("chevron-right", 14., t.text3).into_any_element()
+        row.end(End::Control(icon("chevron-right", 14., t.text3).into_any_element()))
     };
-    let row = glass_row("first-other-more-row".into(), icon("settings", TILE_LOGO, t.text2).into_any_element(), "More in Settings", None, Some(end), &t);
-    div().debug_selector(|| "first-other-more".into()).child(row.id("first-other-more").cursor_pointer().on_click(|_, _, cx| {
-        let o = cx.default_global::<OtherApps>();
-        o.more = !o.more;
-        cx.refresh_windows();
-    }))
+    div().child(div().debug_selector(|| "first-other-more".into()).id("first-other-more").cursor_pointer().on_click(|_, _, cx| {
+            let o = cx.default_global::<OtherApps>();
+            o.more = !o.more;
+            cx.refresh_windows();
+        }).child(row))
 }
 
 /// Other: opens and closes the list of the rest.
 fn other_row(open: bool, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
-    let end = icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text3).into_any_element();
-    let row = glass_row(format!("first-sign-in-other:{}", if open { "open" } else { "closed" }), icon("plus", TILE_LOGO, t.text2).into_any_element(), "Other", None, Some(end), &t);
-    div().debug_selector(|| "first-sign-in-other".into()).child(row.id("first-sign-in-other").cursor_pointer().on_click(|_, _, cx| {
-        let o = cx.default_global::<OtherApps>();
-        o.open = !o.open;
-        cx.refresh_windows();
-    }))
+    let end = End::Control(icon(if open { "chevron-up" } else { "chevron-down" }, 14., t.text3).into_any_element());
+    let row = ItemRow::new(format!("first-sign-in-other:{}", if open { "open" } else { "closed" }), glyph_lead("plus", &t), "Other").end(end);
+    div().child(div().debug_selector(|| "first-sign-in-other".into()).id("first-sign-in-other").cursor_pointer().on_click(|_, _, cx| {
+            let o = cx.default_global::<OtherApps>();
+            o.open = !o.open;
+            cx.refresh_windows();
+        }).child(row))
 }
 
 /// Whether `kind` signs in through Connect (its own home and login, ending in a Nova account) rather than an inline
@@ -914,7 +925,7 @@ fn added(kind: &str, accounts: &[Accounts], cx: &App) -> bool {
 }
 
 /// A provider's row: its logo, its name and real state (Checking with a spinner while its CLI is asked), and Sign in.
-pub(super) fn sign_in_row(p: &Found, accounts: &[Accounts], window: &mut Window, cx: &mut App) -> gpui::Div {
+pub(super) fn sign_in_row(p: &Found, accounts: &[Accounts], _window: &mut Window, cx: &mut App) -> gpui::Div {
     let t = cx.theme().clone();
     let staged = cx.try_global::<super::Staged>().is_some();
     if !staged && nova_data::api(cx).is_some() && prov::probe_row_inline(&p.provider, cx).is_none() && !prov::probe_checking_inline(&p.provider, cx) {
@@ -946,58 +957,43 @@ pub(super) fn sign_in_row(p: &Found, accounts: &[Accounts], window: &mut Window,
     let state_sel = format!("first-sign-in-{}-state:{}", p.provider, if signed_in { "signed" } else if checking { "checking" } else { "out" });
 
     let sel = format!("first-sign-in-{}", p.provider);
-    let action: AnyElement = if checking {
-        let s = format!("first-sign-in-{}-spinner", p.provider);
-        div().debug_selector(move || s).child(spinner(14., t.text3, window, cx)).into_any_element()
+    let (end_sel, end) = if checking {
+        (format!("first-sign-in-{}-spinner", p.provider), End::Busy("Checking".into()))
     } else if row.is_some() && !installed {
         let k = p.provider.clone();
         let s = format!("first-sign-in-{}-retry", p.provider);
-        let retry = Button::setting(ElementId::Name(s.clone().into()), "Retry", ButtonKind::Secondary).large().on_click(move |_, _, cx| prov::probe_pick_inline(&k, cx, true));
-        div().debug_selector(move || s).child(retry).into_any_element()
+        let retry = Button::setting(ElementId::Name(s.clone().into()), "Retry", ButtonKind::Secondary).on_click(move |_, _, cx| prov::probe_pick_inline(&k, cx, true));
+        (s, End::Buttons(vec![retry]))
     } else if signed_in {
-        let s = format!("first-sign-in-{}-done", p.provider);
-        div().debug_selector(move || s).child(icon("check", 16., t.ok)).into_any_element()
+        done(format!("first-sign-in-{}-done", p.provider), "Signed in")
     } else if signing {
-        let s = format!("first-sign-in-{}-signing", p.provider);
-        div().debug_selector(move || s).flex().items_center().gap(u(sp_2)).child(spinner(14., t.text3, window, cx)).child(label("Signing in", SECONDARY, t.text2)).into_any_element()
+        (format!("first-sign-in-{}-signing", p.provider), End::Busy("Signing in".into()))
     } else {
         let kind = p.provider.clone();
         let s = format!("first-sign-in-{}-go", p.provider);
-        let go = Button::setting(ElementId::Name(s.clone().into()), "Sign in", ButtonKind::Secondary).large().on_click(move |_, _, cx| {
+        let go = Button::setting(ElementId::Name(s.clone().into()), "Sign in", ButtonKind::Secondary).on_click(move |_, _, cx| {
             if connects(&kind) {
                 prov::connect_for_first_run(&kind, cx);
             } else {
                 prov::setup_sign_in_inline(&kind, cx);
             }
         });
-        div().debug_selector(move || s).child(go).into_any_element()
+        (s, End::Buttons(vec![go]))
     };
 
-    let mut wrap = div()
-        .debug_selector(move || sel.clone())
-        .px(u(sp_6))
-        .py(u(sp_4))
-        .flex()
-        .flex_col()
-        .gap(u(sp_2))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(sp_4))
-                .child(div().flex_none().size(u(LEAD_SLOT)).flex().items_center().justify_center().children(nova_kit::logos::logo(&p.name, TILE_LOGO, &t)))
-                .child(div().debug_selector(move || state_sel).flex_1().min_w_0().child(card::title_detail(label(p.name.clone(), TITLE, t.text1), status.map(|(text, colour)| parted(text, SECONDARY, colour)))))
-                .child(div().flex_none().flex().items_center().child(action)),
-        );
+    let mut item = ItemRow::new(sel, logo_lead(&p.name, "terminal", &t), p.name.clone()).end_named(end_sel, end);
+    if let Some((text, colour)) = status {
+        item = item.line_el(parted(text, ITEM_LINE, colour));
+    }
 
     if row.is_some() && !installed {
         if let Some(command) = clis::install_command(&p.provider) {
             let copy_cmd = command.clone();
-            let copy_btn = Button::setting(SharedString::from(format!("first-install-copy-{}", p.provider)), "Copy", ButtonKind::Secondary).large().icon("copy").on_click(move |_, _, cx| {
+            let copy_btn = Button::setting(SharedString::from(format!("first-install-copy-{}", p.provider)), "Copy", ButtonKind::Secondary).icon("copy").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_cmd.clone()));
                 nova_kit::overlays::toast(nova_kit::overlays::Toast::info("Install command copied"), cx);
             });
-            wrap = wrap.child(div().pl(u(ROW_INDENT)).flex().items_center().gap(u(sp_2)).child(div().flex_1().min_w_0().child(mono(command, SECONDARY.size, t.text2))).child(copy_btn));
+            item = item.below(div().flex().items_center().gap(u(sp_2)).child(div().flex_1().min_w_0().child(mono(command, SECONDARY.size, t.text2))).child(copy_btn));
         }
     }
     if let Some(ask) = asked_for_code(cx).filter(|a| a.provider == p.provider) {
@@ -1019,16 +1015,17 @@ pub(super) fn sign_in_row(p: &Found, accounts: &[Accounts], window: &mut Window,
                 nova_kit::overlays::toast(nova_kit::overlays::Toast::error("That code did not work. Copy it again from your browser."), cx);
             }
         });
-        wrap = wrap.child(div().pl(u(ROW_INDENT)).flex().items_center().gap(u(sp_3)).child(div().flex_1().min_w_0().child(pilot_form::framed("first-code-field", f, cx))).child(send));
-        wrap = wrap.children(url.map(|url| {
+        item = item.below(div().flex().items_center().gap(u(sp_3)).child(div().flex_1().min_w_0().child(pilot_form::framed("first-code-field", f, cx))).child(send));
+        if let Some(url) = url {
             let open = Button::new(SharedString::from(format!("first-code-open-{}", p.provider)), ButtonKind::Text).label("Open sign-in page").large().on_click(move |_, _, cx| cx.open_url(&url));
-            div().pl(u(ROW_INDENT)).flex().child(open)
-        }));
+            item = item.below(div().flex().child(open));
+        }
     } else if let Some(panel) = prov::code_login_panel(&p.provider, cx) {
-        wrap = wrap.child(div().pl(u(ROW_INDENT)).child(panel));
+        item = item.below(panel);
     }
     if let Some(line) = prov::connect_line_for(&p.provider, cx).filter(|_| !signed_in) {
-        wrap = wrap.child(line);
+        item = item.below(line);
     }
-    wrap
+    // The state the row was drawn in, under its own selector, so a check can read it.
+    div().w_full().debug_selector(move || state_sel).child(item)
 }

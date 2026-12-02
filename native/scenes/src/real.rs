@@ -257,6 +257,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     nova_shell::sidebar::on_local_date(|ms| nova_data::local_time(ms).map(|(y, m, d, ..)| (y, m, d)));
     // The current workspace (kept by id; an older value by name), else the first: its projects are the sections.
     let mut list = api.workspaces_list(None).unwrap_or_default();
+    let known: std::collections::HashSet<String> = list.iter().map(|w| w.id.clone()).collect();
     let key = crate::pages::foundations::workspace::current_in(api);
     let at = crate::pages::foundations::workspace::shown(&list, key.as_deref());
     // A project no workspace links belongs to Personal (spaces slice 2).
@@ -288,9 +289,15 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     let removed = workspace.as_ref().map(|w| crate::pages::foundations::workspace::removed(api, &w.id)).unwrap_or_default();
     // Only the current workspace's threads; a projectless one, or one no workspace links, lists under Personal only.
     let linked = |p: &String| workspace.as_ref().is_none_or(|w| w.projects.contains(p)) || (personal && !anywhere.contains(p));
-    let shown = |t: &Thread| match t.project.as_ref().filter(|p| !p.is_empty()) {
+    // A thread in a folder no workspace links (a chat's default folder), or in none, lists in the workspace it was made
+    // in; one whose workspace this store no longer knows, under Personal.
+    let homes = api.store.lock().ok().and_then(|s| s.thread_workspaces().ok()).unwrap_or_default();
+    let shown = |t: &Thread| match t.project.as_ref().filter(|p| !p.is_empty() && anywhere.contains(*p)) {
         Some(p) => !removed.contains(p) && linked(p),
-        None => personal,
+        None => match homes.get(&t.id).filter(|w| known.contains(*w)) {
+            Some(home) => workspace.as_ref().is_some_and(|w| &w.id == home),
+            None => personal,
+        },
     };
     // BRAND 10: channels in one flat list and threads in another, newest first; no project folders and nothing nested.
     // A lead that plans and starts side threads (kind "project") is a channel, and its row says its project. A thread
@@ -311,6 +318,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             Some((t.id, said?))
         }).collect()
     };
+    // The folder every chat starts in when the person picked none: its rows do not name it.
+    let usual = nova_data::default_folder_path().map(|p| p.to_string_lossy().into_owned());
     let row_of = |t: &Thread, kind: Kind, from: Option<&Thread>| {
         let path = t.project.as_deref().or(from.and_then(|f| f.project.as_deref())).filter(|p| !p.is_empty());
         let project = path.map(title_of);
@@ -319,14 +328,16 @@ pub fn sidebar(api: &Api) -> SidebarModel {
         let asks = if from.is_some() { asking.contains(&t.id) } else { needs.contains(&t.id) };
         let fails = if from.is_some() { t.status == "failed" } else { failed.contains(&t.id) };
         let line = if kind.is_code() {
-            // Walk r2, P5: with no branch of its own it says its newest answer, as a chat does (its tile already shows the
-            // project); before one, the project. The row parts a line at SEP, so an answer's own stays
-            // one part.
-            let said = || replies.get(&t.id).and_then(|r| first_line(r)).map(|l| one_part(&plain_line(&l))).filter(|l| !l.is_empty());
-            let at = t.worktree.as_ref().map(|w| w.branch.clone()).or_else(said).or(project.clone());
+            // Its folder, then its branch, else its newest answer as a chat says it. The row parts a line at SEP, so an
+            // answer's own stays one part.
+            let said = || replies.get(&t.id).and_then(|r| preview(r)).map(|l| one_part(&l));
+            let at = t.worktree.as_ref().map(|w| w.branch.clone()).or_else(said).filter(|a| Some(a) != project.as_ref());
             let state = nova_shell::SessionStatus::from_thread(&t.status, asks).map(|s| s.word().to_string());
             let on = places.elsewhere(t.id).map(String::from);
-            Some(on.into_iter().chain(at).chain(state).collect::<Vec<_>>().join(nova_kit::typeface::SEP))
+            // The folder it works in leads the line, quiet like the rest of it, so every coding row says where it works;
+            // the default folder says nothing new and is left off.
+            let named = project.clone().filter(|_| path != usual.as_deref());
+            Some(on.into_iter().chain(named).chain(at).chain(state).collect::<Vec<_>>().join(nova_kit::typeface::SEP))
         } else {
             chat_line(t, replies.get(&t.id).map(String::as_str))
         };
@@ -461,6 +472,7 @@ pub fn sidebar(api: &Api) -> SidebarModel {
     let mut friend_unread: HashMap<String, Option<u32>> = HashMap::new();
     // Peer chats this machine is in (the peer node's store): they open the peer thread, `peer:<chat>`.
     // Each with the messages past the person's last read (1236).
+    let local: std::collections::HashSet<i64> = all.iter().map(|t| t.id).collect();
     let peer_chats: Vec<Channel> = api
         .live
         .get()
@@ -470,18 +482,18 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             // People row (its unread count too), never again as a thread named after them.
             chats
                 .into_iter()
-                .filter(|(c, unread)| match nova_data::peers::dm_partner(&p, c).filter(|k| friends.iter().any(|f| &f.key == k)) {
+                .filter(|(c, unread, _)| match nova_data::peers::dm_partner(&p, c).filter(|k| friends.iter().any(|f| &f.key == k)) {
                     Some(k) => {
                         friend_unread.insert(k, *unread);
                         false
                     }
-                    None => true,
+                    None => peer_listed(&c.chat_id, &local, personal),
                 })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default()
         .into_iter()
-        .map(|(c, unread)| Channel { key: crate::chat::peer::key_of(&c.chat_id).into(), name: c.title.into(), live: c.link == "online", unread, kind: Kind::Chat, ..Default::default() })
+        .map(|(c, unread, said)| peer_row_in(api, c, unread, said))
         .collect();
     // A chat with a friend's Pilot is a chat: it lists with the threads.
     threads.extend(peer_chats);
@@ -511,8 +523,8 @@ pub fn sidebar(api: &Api) -> SidebarModel {
             let (live, label, working) = if sub_busy { (MarkState::Working, "Working".into(), true) } else { (live, label, working) };
             let idle = !sub_busy && st.is_none_or(|s| matches!(s.state, PilotState::Idle | PilotState::Done));
             // R2: the bot row's second line is its latest message whatever its state (Reason's teammate row).
-            let latest: Option<SharedString> = dm.as_ref().and_then(|(_, r)| r.as_deref().and_then(first_line)).map(Into::into);
-            let last = dm.as_ref().and_then(|(_, r)| r.as_deref().and_then(first_line)).filter(|_| idle);
+            let latest: Option<SharedString> = dm.as_ref().and_then(|(_, r)| r.as_deref().and_then(preview)).map(Into::into);
+            let last = dm.as_ref().and_then(|(_, r)| r.as_deref().and_then(preview)).filter(|_| idle);
             let unread = dm.and_then(|(id, _)| unread.get(&id).copied()).filter(|n| *n > 0).map(|n| n as u32);
             Dm { key: t.id.clone().into(), who: DmWho::Pilot(mark_of(t)), name: t.name.clone().into(), status: last.map_or(label, Into::into), working, live, unread, presence: None, latest }
         })
@@ -589,13 +601,33 @@ pub fn note_opened(model: &mut SidebarModel, route: &Route) {
 /// A chat row's second line (Max, 17:39 walk, 01 and Grok's 12: "Chat" under the name said nothing): what it is doing
 /// while it works, else the first line of its newest answer, without Markdown's marks.
 /// `reply`: its newest answer (`Store::last_reply`). Nothing said and nothing wrong: no line.
+/// Whether peer chat `chat` gets a Threads row of its own: not a thread's own chat (`n<id>` of a thread in `local`),
+/// and a chat joined from someone else only in Personal. (A chat with one friend is their People row: `dm_partner`.)
+pub fn peer_listed(chat: &str, local: &std::collections::HashSet<i64>, personal: bool) -> bool {
+    let own = chat.strip_prefix('n').and_then(|n| n.parse::<i64>().ok()).is_some_and(|id| local.contains(&id));
+    !own && personal
+}
+
+/// [`peer_row`] with the person's own marks on it from the store: settled.
+pub fn peer_row_in(api: &Api, c: nova_data::peers::Chat, unread: Option<u32>, said: Option<String>) -> Channel {
+    let settled_at = nova_data::peers::settled_at(api, &c.chat_id);
+    Channel { settled_at, ..peer_row(c, unread, said) }
+}
+
+/// A peer chat's Threads row: it opens the peer thread, `peer:<chat>`, with its unread count and its newest words.
+pub fn peer_row(c: nova_data::peers::Chat, unread: Option<u32>, said: Option<String>) -> Channel {
+    // The link being up is no work: a row shimmers only while a run works, so an idle chat never shimmers for ever.
+    let line = said.as_deref().and_then(preview).map(|l| one_part(&l).into());
+    Channel { key: crate::chat::peer::key_of(&c.chat_id).into(), name: c.title.into(), live: false, unread, kind: Kind::Chat, line, ..Default::default() }
+}
+
 pub fn chat_line(t: &Thread, reply: Option<&str>) -> Option<String> {
     if busy(t) {
         return Some(nova_shell::SessionStatus::Working.word().to_string());
     }
     // The row parts its line at SEP (a coding line's branch and count), so a sentence reads whole, never
     // "I'll read...  search the repo...".
-    reply.and_then(first_line).map(|l| one_part(&plain_line(&l))).filter(|l| !l.is_empty()).or_else(|| nova_shell::SessionStatus::from_thread(&t.status, false).map(|s| s.word().to_string()))
+    reply.and_then(preview).map(|l| one_part(&l)).or_else(|| nova_shell::SessionStatus::from_thread(&t.status, false).map(|s| s.word().to_string()))
 }
 
 /// Words that stand as one part of a row's line: a SEP inside them is held together, so the row never parts them.
@@ -603,12 +635,7 @@ fn one_part(words: &str) -> String {
     words.replace(nova_kit::typeface::SEP, " |\u{a0}")
 }
 
-/// One line of Markdown as plain words: no emphasis or code marks, no heading, list or quote lead.
-fn plain_line(l: &str) -> String {
-    let l = l.trim_start_matches(['#', '>', ' ']);
-    let l = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).unwrap_or(l);
-    l.replace("**", "").replace("__", "").replace('`', "").trim().to_string()
-}
+use nova_kit::markdown::preview;
 
 /// The first line with words on it: a rule or a table's marks alone (a row of dashes) is passed over.
 /// How many of a Pilot's newest DM rows [`outcome`] reads back for its run's end.
@@ -879,7 +906,10 @@ mod tests {
         };
         let m = sidebar(&api);
         let th = m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(code)).expect("its row");
-        assert_eq!(th.line.as_deref(), Some(format!("seq/{code}{}Failed", nova_kit::typeface::SEP).as_str()), "the branch, then the state, a gap apart");
+        // Contract change: the folder leads a coding thread's line.
+        let folder_name = std::path::Path::new(&folder).file_name().unwrap().to_string_lossy().into_owned();
+        let sep = nova_kit::typeface::SEP;
+        assert_eq!(th.line.as_deref(), Some(format!("{folder_name}{sep}seq/{code}{sep}Failed").as_str()), "the folder, the branch, then the state, a gap apart");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -919,7 +949,7 @@ mod tests {
         let project = dir.file_name().unwrap().to_str();
         let (ch, th) = (&m.sections[0].channels[0], &m.sections[1].channels[0]);
         assert_eq!((ch.kind, ch.project.as_deref(), ch.from.as_deref(), ch.line.as_deref()), (Kind::Channel, project, None, None));
-        assert_eq!((th.kind, th.project.as_deref(), th.from.as_deref(), th.line.as_deref()), (Kind::Code, project, Some(lead_key.as_str()), Some(format!("seq/{code}").as_str())), "its branch is the worktree's");
+        assert_eq!((th.kind, th.project.as_deref(), th.from.as_deref(), th.line.as_deref()), (Kind::Code, project, Some(lead_key.as_str()), Some(format!("{}{}seq/{code}", project.unwrap(), nova_kit::typeface::SEP).as_str())), "its folder, then its branch, the worktree's");
         assert_eq!(th.route(), Route::Thread(lead_key.clone().into(), code_key.clone().into()), "it opens as the channel's thread");
         assert_eq!(m.lit(&th.route()).as_deref(), Some(code_key.as_str()), "and its own row lights, not the channel's");
         // Without a worktree of its own it is a side thread again.
@@ -1023,15 +1053,15 @@ mod tests {
         assert_eq!(row(said).line.as_deref(), Some("Norwegian is the better value."));
         assert_eq!(row(busy).line.as_deref(), Some("Working"));
         assert_eq!(row(old).kind, Kind::Code, "a thread in a folder is a coding thread");
-        // Walk r2, P5: a coding thread with no branch of its own said its project's name under its title, which the
-        // row's tile already shows. It says its newest answer, as a chat does; before one, the project.
+        // A coding thread's line leads with its folder (contract change: the folder shows on every coding row), then its
+        // newest answer, as a chat says it; before one, the folder alone.
         let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(row(old).line.as_deref(), Some(folder.as_str()), "nothing said yet");
         let reply = serde_json::json!({"type": "text", "delta": "Tests pass, 3 files changed.\nMore."}).to_string();
         api.store.lock().unwrap().add_message(old, "agent", "text", &reply).unwrap();
         let m = sidebar(&api);
         let row = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed").clone();
-        assert_eq!(row(old).line.as_deref(), Some("Tests pass, 3 files changed."), "one part: a comma is no part");
+        assert_eq!(row(old).line.as_deref(), Some(format!("{folder}{}Tests pass, 3 files changed.", nova_kit::typeface::SEP).as_str()), "the folder, then the answer, one part: a comma is no part");
         // Owner, walk Nov 29 16:22, shot 29 ("look at how it loads in. That is just so bugged"): an imported session is
         // a chat, and its reply's commas cut the line into dotted shreds ("R... ...and..."). A chat's line is one part too.
         let imported = serde_json::json!({"type": "text", "delta": "Read the logs, the stack and the config, then fix it.\nMore."}).to_string();
@@ -1325,6 +1355,69 @@ mod tests {
         api.store.lock().unwrap().add_message(id, "user", "text", "thanks").unwrap();
         let row = sidebar(&api).direct.into_iter().find(|d| d.key.as_ref() == mate.id).map(|d| (d.unread, d.status.to_string()));
         assert_eq!(row, Some((Some(1), "Found three flaky tests.".to_string())), "the first line of the reply, not its stored JSON");
+    }
+
+    /// A coding thread's row names the folder it works in, first on its second line, before its reply or branch, so
+    /// the working folder shows on every coding row. A thread with no folder, or in the default folder, names none.
+    #[test]
+    fn a_coding_threads_row_names_its_folder_before_its_reply() {
+        use crate::pages::foundations::workspace;
+        let api = nova_data::testing::boot_temp("sidebar-folder-line").api;
+        let root = nova_data::testing::TestDir::new(format!("sidebar-folder-line-{}", std::process::id()));
+        let folder = root.join("landing-site");
+        std::fs::create_dir_all(&folder).unwrap();
+        let code = api.create_thread("Fix the header".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+        let loose = api.create_thread("Loose".into(), "claude".into(), None, None, None).unwrap();
+        let default = nova_data::default_folder_path().unwrap().to_string_lossy().into_owned();
+        let usual = api.create_thread("In the default folder".into(), "claude".into(), None, Some(default), None).unwrap();
+        for id in [code, loose, usual] {
+            api.store.lock().unwrap().add_message(id, "agent", "text", "Moved the **logo** left.").unwrap();
+        }
+        let personal = api.workspaces_list(None).unwrap().into_iter().find(|w| w.personal).unwrap().id;
+        workspace::keep_current(&api, &personal).unwrap();
+        let rows: Vec<Channel> = sidebar(&api).sections.into_iter().flat_map(|s| s.channels).collect();
+        let line = |id: i64| rows.iter().find(|c| c.key.as_ref() == thread_key(id)).and_then(|c| c.line.clone()).map(|l| l.to_string());
+        let sep = nova_kit::typeface::SEP;
+        assert_eq!(line(code), Some(format!("landing-site{sep}Moved the logo left.")), "the folder, then the reply");
+        assert!(line(loose).is_some_and(|l| !l.contains("landing-site")), "control: no folder, none named: {:?}", line(loose));
+        // Only a folder the person picked is named: the default one every chat starts in says nothing new.
+        assert_eq!(line(usual).as_deref(), Some("Moved the logo left."), "the default folder is not named");
+    }
+
+    /// A Pilot's row says its reply's first line as plain words, never Markdown's marks.
+    #[test]
+    fn a_pilots_row_says_its_reply_without_markdown_marks() {
+        let api = nova_data::testing::boot_temp("pilot-row-md").api;
+        let draft = nova_data::sequence_core::teammates::Draft { name: "Ada".into(), agent: "claude".into(), ..Default::default() };
+        let mate = api.teammate_save(draft, None, None).unwrap();
+        let id = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+        api.store.lock().unwrap().add_message(id, "agent", "text", "**Thread audit:** The workspace reports **0 threads** and `no` [runs](https://x.y).").unwrap();
+        let d = sidebar(&api).direct.into_iter().find(|d| d.key.as_ref() == mate.id).expect("the Pilot's row");
+        let want = "Thread audit: The workspace reports 0 threads and no runs.";
+        assert_eq!((d.status.as_ref(), d.latest.as_deref()), (want, Some(want)));
+    }
+
+    /// One chat, one row: a channel's chat never lists again under Threads, nor a direct chat with a friend. A thread's
+    /// own chat (`n<id>`) is its thread's row (a chat with one friend is their People row, on main since #9), and a
+    /// friend's chat this machine joined lists under Personal only.
+    #[test]
+    fn a_peer_chat_lists_once_in_its_own_place() {
+        let local: std::collections::HashSet<i64> = [7].into();
+        let listed = |chat: &str, personal: bool| peer_listed(chat, &local, personal);
+        assert!(!listed("n7", true), "the channel's own chat: its channel row stands for it");
+        assert!(listed("c2b", true), "a friend's group chat this machine joined, in Personal");
+        assert!(!listed("c2b", false), "and not in another workspace");
+        assert!(listed("n9", true), "a chat named for a thread this machine does not have is a joined chat");
+    }
+
+    /// A peer chat with messages never reads "No messages yet" and never shimmers while idle: its row says its newest
+    /// words as plain words, and an online link is no work, so its line never shimmers.
+    #[test]
+    fn a_peer_chats_row_says_its_newest_words_and_never_shimmers_for_its_link() {
+        let chat = |link: &str| nova_data::peers::Chat { chat_id: "c1".into(), title: "planning".into(), role: "host".into(), link: link.into() };
+        let row = peer_row(chat("online"), Some(2), Some("**we can** brainstorm".into()));
+        assert_eq!((row.line.as_deref(), row.live, row.unread, row.name.as_ref()), (Some("we can brainstorm"), false, Some(2), "planning"));
+        assert_eq!(peer_row(chat("offline"), None, None).line, None, "nothing said: no line (the row says No messages yet)");
     }
 
     /// 1239: a friend's row is keyed by machine key; online shows the dot and what they are doing, away the ring (the

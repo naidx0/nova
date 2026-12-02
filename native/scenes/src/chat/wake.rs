@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(last_words(true, Some(&run("skipped", now - 60_000)), now), "Skipped 1m ago");
         assert_eq!(last_words(true, Some(&run("running", now)), now), "Running now");
         assert_eq!(last_words(false, Some(&run("done", now)), now), "Paused");
-        // Contract change (owner, Nov 30 walk r6: the hand "just doesn't fit" for needs you): the exclamation is Needs
+        // Contract change (the hand did not fit needs you): the exclamation is Needs
         // you's now, so a failed run wears the circle with an x (was alert-circle).
         for (words, glyph) in [("Succeeded 2h ago", "check"), ("Failed 5m ago", "x-circle"), ("Paused", "pause"), ("Running now", "spinner"), ("Skipped 1m ago", "clock"), ("Not run yet", "clock")] {
             assert_eq!(last_run(words).0, glyph, "{words}");

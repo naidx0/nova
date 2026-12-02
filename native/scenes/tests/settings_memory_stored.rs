@@ -65,7 +65,7 @@ fn the_explainer_lists_every_store_path_and_one_row_per_pilot(cx: &mut TestAppCo
     let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
     vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1600.)));
     draw(vcx);
-    // Contract change (walk r6, Max: Storage and Show in Finder kept, at the foot of the Overview; access set once, in
+    // Contract change (Storage and Show in Finder kept, at the foot of the Overview; access set once, in
     // the sheet the Access line opens).
     assert!(vcx.debug_bounds("memory-show-in-finder").is_some(), "Show in Finder is drawn");
     assert!(vcx.debug_bounds("memory-store").is_some(), "the one store row");
@@ -445,7 +445,7 @@ fn a_note_a_run_wrote_is_unverified_until_the_person_accepts_it(cx: &mut TestApp
     if wrote.workspace.is_some() {
         cx.update(|cx| cx.global_mut::<state::Ui>().memory_scope = 1);
     }
-    // The notes are the Notes part (walk r6: the page in four parts).
+    // The notes are the Notes part (the page is in four parts).
     cx.update(|cx| nova_scenes::pages::memory::show_part(1, cx));
     let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
     draw(vcx);

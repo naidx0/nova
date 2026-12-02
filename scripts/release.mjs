@@ -10,7 +10,7 @@
 //    (install.sh, install.ps1, install-node.sh) and notes.md (docs/release-notes/v<version>.md) into dist-release/;
 // 4. prints the one `gh release create` command that would publish it.
 //
-// It never publishes, tags or uploads: that waits for Max's yes.
+// It never publishes, tags or uploads: that waits for the maintainer's yes.
 //
 // Flags:
 //   --tag <tag>        the release tag (default v<version>; the old tool's v0.1.x tags on naidx0/nova are never reused)

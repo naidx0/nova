@@ -5,8 +5,8 @@
 //! draw. The choice is the person's own running Chrome, attached with their Allow (the core's `browser_use`), or Nova's
 //! browser, where the person signs in themselves: no sign-in is copied from their Chrome. Approvals follow each run's
 //! access mode, so there is no asking choice here. T3's Open links in, floating preview, search engine and recording
-//! options have no behaviour in Nova yet; they are specced in `~/dev/lanes/b4-plan.md` and ship with it, never as a switch
-//! that does nothing.
+//! options have no behaviour in Nova yet; they ship with the browser work that gives them one, never as a switch that
+//! does nothing.
 
 use gpui::{div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window};
 use nova_kit::controls::{Button, ButtonKind, Toggle};
@@ -102,7 +102,7 @@ pub fn needs_address(y: &Yours, attached: bool) -> bool {
 
 /// The page where the person turns remote debugging on, as text they can select, with Copy beside it (it says Copied
 /// for a moment). Chrome accepts the address only typed or pasted into its own address bar, so the person always has
-/// it in hand, whatever the open did (Max, Dec 1: the first run "doesn't ... let you copy that link"). `prefix` names
+/// it in hand, whatever the open did (the first run did not let you copy that link). `prefix` names
 /// the line's selectors: `<prefix>-address`, `-copy`, `-copied`.
 pub fn address(prefix: &'static str, y: &Yours, cx: &mut App) -> AnyElement {
     use nova_kit::typeface::Role;
@@ -113,8 +113,9 @@ pub fn address(prefix: &'static str, y: &Yours, cx: &mut App) -> AnyElement {
     let url = y.switch_url.clone();
     let key = format!("{prefix}-address");
     let text = nova_kit::typeface::styled(Role { mono: true, ..Role::SECONDARY }, t.text2).child(nova_kit::selectable::selectable(key.clone(), gpui::StyledText::new(url.clone())));
-    let (words, glyph, sel) = if done { ("Copied", "check", format!("{prefix}-address-copied")) } else { ("Copy", "copy", format!("{prefix}-address-copy")) };
-    let copy = Button::setting(ElementId::Name(format!("{prefix}-address-copy").into()), words, ButtonKind::Secondary).icon(glyph).on_click(move |_, window, cx| {
+    // Words only: a row's small button carries no glyph, so Copy reads the size of the Connect above it.
+    let (words, sel) = if done { ("Copied", format!("{prefix}-address-copied")) } else { ("Copy", format!("{prefix}-address-copy")) };
+    let copy = Button::setting(ElementId::Name(format!("{prefix}-address-copy").into()), words, ButtonKind::Secondary).on_click(move |_, window, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
         COPIED_AT.with(|c| *c.borrow_mut() = Some((prefix, std::time::Instant::now())));
         window.refresh();
@@ -457,8 +458,8 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
 mod tests {
     use super::*;
 
-    /// The Browser page on the person's data. Contract change (Max: "No 'Ask each time'"; "I prefer to just use their
-    /// browser"; the coordinator: "one settings model, not two copies of the same switch"): the select holds the
+    /// The Browser page on the person's data. Contract change (no "Ask each time"; use the person's own
+    /// browser; the coordinator: "one settings model, not two copies of the same switch"): the select holds the
     /// person's own browser and Nova's, and the browser's one switch is its own: a pick leaves it as it was (on by
     /// default) and writes nothing into `tools.json`. A test never reaches the person's own browser, so here the default
     /// is Nova's and the select offers it alone; picking it is kept, and a word that is no choice writes nothing. The
@@ -600,7 +601,7 @@ mod tests {
         stage_yours();
     }
 
-    /// Max (Dec 1, Nova 0.2.1): the remote debugging page's address was never shown and could not be copied. Settings >
+    /// Nova 0.2.1: the remote debugging page's address was never shown and could not be copied. Settings >
     /// Browser shares the first run's attach, so its row shows the address too while their Chrome is chosen with its
     /// switch off: selectable, with Copy, which puts it on the clipboard and says Copied. Attached: no address (control).
     #[gpui::test]
@@ -635,7 +636,7 @@ mod tests {
     /// Contract change (the coordinator: "Browser should be listed in Settings > Tools as a tool, like the Computer row:
     /// on/off, which browser (your Chrome or Nova's own), and a link to Settings > Browser"; then: "The Browser
     /// row in Settings > Tools > Built in becomes the only way in. Its gear, or a click on the row, opens the Browser
-    /// detail as a sub-page of Tools: "Tools > Browser" with a back control"; then, walk r6: "Make the Built in rows calm
+    /// detail as a sub-page of Tools: "Tools > Browser" with a back control"; then: "Make the Built in rows calm
     /// and identical in shape ... Browser row: icon, "Browser", the current choice as meta text ..., its switch, and a
     /// chevron. A row click opens Tools > Browser ... Drop the inline select and the gear"): Tools > Built in's Browser
     /// row is the browser's switch, the same one this page draws (one setting: turning it off there reads off here),

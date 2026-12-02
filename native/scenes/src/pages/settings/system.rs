@@ -19,7 +19,7 @@ use super::state::{ui, update};
 use super::ui::{app_setting, app_switch, column, gap, glyph, line, meta, row, open_section};
 use crate::pages::home::platform::{biometric, this_device_lower};
 
-/// Usage's lower half: the workspace's runs, then by person and by Pilot (review 9, Nov 20 2026: Metrics was a page of
+/// Usage's lower half: the workspace's runs, then by person and by Pilot (Metrics was a page of
 /// its own that nobody could find; it is part of Usage now). Nothing while there is no workspace to count.
 fn runs_parts(cx: &mut App) -> Vec<gpui::AnyElement> {
     match super::metrics::load(cx) {
@@ -39,7 +39,7 @@ fn stacked(first: Option<gpui::AnyElement>, rest: Vec<gpui::AnyElement>, cx: &mu
 /// 621 on the person's data: `usage.db`'s last 30 days, its top coding apps (usage is counted per app, not per Pilot),
 /// then the workspace's runs.
 /// R10j: how Usage's breakdown reads: the grouping (of [`super::real::DIMS`]) and the sorted column of [`USE_COLS`]
-/// (falling when the flag is set), newest first to start; its range is the page's one (walk r6).
+/// (falling when the flag is set), newest first to start; its range is the page's one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseTable {
     pub dim: usize,
@@ -54,14 +54,13 @@ impl Default for UseTable {
 
 impl gpui::Global for UseTable {}
 
-/// The breakdown's columns: where each starts in the card, as a share of the row (walk r6: at the narrowest Settings,
+/// The breakdown's columns: where each starts in the card, as a share of the row (at the narrowest Settings,
 /// the last columns fell off the card at 420 and 520), and its head; Name keeps the row's 16 inset and the last (1.0)
-/// ends at it, so it holds whole at any width. No Cost (walk r6,
-/// Max: "stuff like cost I don't care about... it's just not relevant for me nor for the users").
+/// ends at it, so it holds whole at any width. No Cost: it is not relevant to the person or the users.
 pub const USE_COLS: [(f32, &str); 3] = [(0., "Name"), (0.5, "Tokens"), (1., "Last used")];
 
-/// Settings > Usage's stat cards, in order (walk r6: no Spend; no Models card, the table under the chart lists them).
-/// Walk r6 (a Runs card said 2,314 over the Runs section's 27, both "Last 30 days"): Runs is the Runs
+/// Settings > Usage's stat cards, in order (no Spend; no Models card, the table under the chart lists them).
+/// A Runs card said 2,314 over the Runs section's 27, both "Last 30 days": Runs is the Runs
 /// section's alone here; Home's Usage, with no Runs section, keeps its Runs card.
 pub const STATS: [&str; 1] = ["Tokens"];
 
@@ -82,7 +81,7 @@ pub fn sample_breakdown(now: i64) -> super::real::Breakdown {
     )
 }
 
-/// The breakdown with its By model rows for the page's range taken from the chart's own series (walk r6: one range,
+/// The breakdown with its By model rows for the page's range taken from the chart's own series (one range,
 /// totals that agree); a model keeps when it was last used from the breakdown.
 fn aligned(b: &super::real::Breakdown, home: &crate::pages::home::HomeState) -> super::real::Breakdown {
     let mut b = b.clone();
@@ -99,22 +98,22 @@ fn aligned(b: &super::real::Breakdown, home: &crate::pages::home::HomeState) -> 
     b
 }
 
-/// A breakdown row's Last used: how long ago, or nothing for a model the breakdown never saw (walk r6: a chart model
+/// A breakdown row's Last used: how long ago, or nothing for a model the breakdown never saw (a chart model
 /// with no event read "20786d ago").
 fn last_word(last: i64, now: i64) -> String {
     if last > 0 { nova_kit::platform::ago(((now - last).max(0) / 60_000) as u32) } else { String::new() }
 }
 
-/// A stat card at its narrowest: four side by side on a wide page, two by two on the narrowest (walk r6, Max: "it's
-/// still all bunched together... a lot of stats show up a little weird").
+/// A stat card at its narrowest: four side by side on a wide page, two by two on the narrowest (bunched together,
+/// the stats read oddly).
 pub(crate) const STAT_MIN_W: f32 = 148.;
 /// Between the stat cards, and between their row and the chart's card (shadcn's dashboard).
 pub(crate) const STAT_GAP: f32 = 12.;
 pub(crate) const CHART_GAP: f32 = 16.;
 
-/// Usage's head, as Home draws it (walk r6: the Spend card said $54 over a chart's $344 for the same 30 days, under three
-/// range controls; then Max: "it's still all bunched together"; then "stuff like cost I don't care about... it's just
-/// not relevant for me nor for the users"): the period and the one range, the range's tokens (what the chart draws)
+/// Usage's head, as Home draws it (the Spend card said $54 over a chart's $344 for the same 30 days, under three
+/// range controls; it was bunched together; and cost is not relevant to the person or the users): the period and
+/// the one range, the range's tokens (what the chart draws)
 /// and runs each in its own card, then Usage's chart in its own card, all one series.
 pub(crate) fn usage_head(home: &crate::pages::home::HomeState, cx: &mut App) -> Div {
     stat_head(home, true, cx)
@@ -194,7 +193,7 @@ pub(crate) fn usage_breakdown(home: &crate::pages::home::HomeState, cx: &mut App
 }
 
 /// R10j: what each model, agent or project used over the picked range: Name, Tokens, Last used; a head sorts. Its
-/// figures are tabular, in the one muted ink, never bold (walk r6, on 402's loud Tokens column).
+/// figures are tabular, in the one muted ink, never bold (402's Tokens column was loud).
 pub(crate) fn breakdown_section(b: &super::real::Breakdown, home: &crate::pages::home::HomeState, cx: &mut App) -> Div {
     use super::real::DIMS;
     let b = &aligned(b, home);
@@ -280,7 +279,7 @@ fn real_usage(view: Option<super::real::UsageView>, cx: &mut App) -> Div {
         if !runs.is_empty() {
             return stacked(None, runs, cx);
         }
-        // Nothing used yet: the page's title alone (walk r6: no empty-state filler).
+        // Nothing used yet: the page's title alone (no empty-state filler).
         return column("Usage", None, cx);
     };
     let home = crate::pages::home::usage::usage_state(cx);
@@ -486,7 +485,7 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
         .map(|c| (c.id, c.name))
         .collect();
     let mut list = super::ui::table("Always allowed", cx);
-    // Max's rule (walk r6, "minimal friction"): nothing saved, no list; it appears with the first rule.
+    // Minimal friction: nothing saved, no list; it appears with the first rule.
     if rules.is_empty() {
         return None;
     }
@@ -557,7 +556,7 @@ fn always_rules_list(api: Option<std::sync::Arc<nova_data::Api>>, cx: &mut App) 
 /// direct path fails, and sees no contents (`seq_peer::iroh`). There is no switch: pairing is the consent.
 /// Privacy's one line while the saved settings cannot be read (1137).
 pub const UNREADABLE_NOTE: &str = "These are the defaults: your saved privacy settings could not be read.";
-/// Coordinator on the after shots (Max's rule, walk r6: "minimal friction"): each of Where your data goes' lines is
+/// Minimal friction: each of Where your data goes' lines is
 /// one short phrase.
 pub const SYNC_NOTE: &str = "Notes only, end-to-end encrypted";
 /// What stays on this computer, as Where your data goes says it.
@@ -706,8 +705,8 @@ mod allow_tests {
         assert_eq!(rules, ["Write"], "one click allows it");
     }
 
-    /// Coordinator on the after shots (Max's rule, walk r6: "People aren't stupid... minimal friction"): "tighten the
-    /// three 'Where your data goes' lines to one short phrase each".
+    /// Minimal friction (people can interpret things): the three "Where your data goes" lines are one short phrase
+    /// each.
     #[test]
     fn where_your_data_goes_is_one_short_phrase_each() {
         let short = |s: &str| s.split_whitespace().count() <= 5 && !s.trim_end_matches('.').contains(". ");
@@ -772,7 +771,7 @@ mod allow_tests {
         assert!(cx.debug_bounds("rule-grants:Every Write inside a chat's folder").is_none(), "the removed rule's row is gone");
     }
 
-    /// Contract change (Max's rule, walk r6: "People aren't stupid... minimal friction"; drop empty-state filler): with
+    /// Contract change (people can interpret things; minimal friction; drop empty-state filler): with
     /// nothing saved there is no Always allowed list and no line saying so; it appears with the first rule.
     #[gpui::test]
     fn nothing_always_allowed_draws_no_list(cx: &mut TestAppContext) {
@@ -789,7 +788,7 @@ mod usage_tests {
 
     use super::super::real::{Breakdown, DIMS, RANGES};
 
-    /// R10j (review 10: "usage like T3 Code ... tokens ... sort by dates and times"): the breakdown groups what was used
+    /// R10j (usage like T3 Code's: tokens, sorted by dates and times): the breakdown groups what was used
     /// by model, agent or project over a range, newest first, and sorts by any column.
     #[test]
     fn usage_breaks_down_by_model_agent_and_project_over_a_range() {
@@ -840,8 +839,8 @@ mod usage_tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("usage".into()), Chrome::Mac));
         cx.run_until_parked();
         assert!(cx.debug_bounds("usage-row-0").is_some() && cx.debug_bounds("usage-dim").is_some() && cx.debug_bounds("usage-range").is_some());
-        // Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for
-        // the users"; was Name, Tokens, Cost, Last used): Last used is the third head.
+        // Contract change (cost is not relevant to the person or the users; was Name, Tokens, Cost, Last used): Last
+        // used is the third head.
         assert!(cx.debug_bounds("usage-head-2-desc").is_some(), "Last used, newest first, to start");
         let head = cx.debug_bounds("usage-head-1").expect("the Tokens head");
         cx.simulate_click(head.center(), Modifiers::none());
@@ -851,7 +850,7 @@ mod usage_tests {
     }
 
     /// The chart is as wide as the rows under it (it stopped at 560 and left a quarter of the row empty).
-    /// Contract change (walk r6, Max on Usage: "if it actually stays that consistent that's good"): the chart is Home >
+    /// Contract change (one consistent chart): the chart is Home >
     /// Usage's card, whose plot keeps its card's inset on the right; it spans the row less that inset.
     #[gpui::test]
     fn the_chart_fills_its_row(cx: &mut TestAppContext) {
@@ -859,7 +858,7 @@ mod usage_tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("usage".into()), Chrome::Mac));
         cx.run_until_parked();
         let chart = cx.debug_bounds("usage-chart").expect("the chart");
-        // Walk r6 ("it's still all bunched together"): the chart sits in its own bordered card, as wide as the rows.
+        // Not bunched together: the chart sits in its own bordered card, as wide as the rows.
         let card = cx.debug_bounds("usage-chart-card").expect("the chart's card");
         let row = cx.debug_bounds("usage-row-0").expect("a breakdown row");
         let px = |v: gpui::Pixels| f32::from(v);
@@ -867,8 +866,8 @@ mod usage_tests {
         assert!(px(chart.size.width) >= px(row.size.width) - 32.0, "chart {chart:?} spans the row {row:?} less its inset");
     }
 
-    /// Walk r6 (Max on Settings > Usage: "it's still all bunched together... a lot of stats show up a little weird";
-    /// "make sure we're providing the right spacing for it, depending on how big the numbers can get"): at the narrowest
+    /// Settings > Usage was bunched together and its stats read oddly; the spacing must hold however big the numbers
+    /// get: at the narrowest
     /// window and the largest numbers, every stat card holds its figure whole, the cards sit under the head, and the
     /// chart's card stands a clear gap under them.
     #[gpui::test]
@@ -886,15 +885,15 @@ mod usage_tests {
         }
         let sheet = cx.debug_bounds("usage-stats").expect("the stat cards");
         assert!(f32::from(sheet.right()) <= nova_kit::units::WINDOW_MIN_W, "laid out at the narrowest window: {sheet:?}");
-        // Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for
-        // the users"; was Spend $12,346 first): the cards are the range's tokens, runs and models.
+        // Contract change (cost is not relevant to the person or the users; was Spend $12,346 first): the cards are
+        // the range's tokens, runs and models.
         let used = cx.update(|_, cx| {
             let s = crate::pages::home::state(cx);
             crate::pages::home::usage::tokens_panel(&s, cx).1
         });
         assert!(cx.debug_bounds(Box::leak(format!("usage-stat-tokens:{used}").into_boxed_str())).is_some(), "the stress case is on screen");
-        // Contract change (walk r6, review 9 in settings/data.rs: "'Runs' and 'Success' here repeated them with other
-        // numbers"; the Runs card said 1,234 over the Runs section's 27 for the same 30 days): one Runs figure, the
+        // Contract change (settings/data.rs: "Runs" and "Success" here repeated them with other
+        // numbers; the Runs card said 1,234 over the Runs section's 27 for the same 30 days): one Runs figure, the
         // section's, so the cards are the tokens alone (was Tokens 1.2B and Runs 1,234).
         let figures = [crate::pages::home::data::tokens(used)];
         assert_eq!(figures, ["1.2B"]);
@@ -926,7 +925,7 @@ mod usage_tests {
         }
     }
 
-    /// Walk r6: Grok 4, on the chart but never in the breakdown, read "20786d ago"; a model with no last use says nothing.
+    /// Grok 4, on the chart but never in the breakdown, read "20786d ago"; a model with no last use says nothing.
     #[test]
     fn a_model_never_seen_has_no_last_used() {
         let now = 1_800_000_000_000i64;
@@ -934,10 +933,10 @@ mod usage_tests {
         assert_eq!(super::last_word(now - 5 * 3_600_000, now), nova_kit::platform::ago(300));
     }
 
-    /// Walk r6 (coordinator on after-popover-settings: the Spend card said $54 and the chart $344 for the same "last 30
-    /// days", under three range controls): one range control, and for each range the lead card is what the chart draws.
-    /// Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the
-    /// users"; was the Spend card against the spend chart): the Tokens card against the tokens chart.
+    /// The Spend card said $54 and the chart $344 for the same "last 30
+    /// days", under three range controls: one range control, and for each range the lead card is what the chart draws.
+    /// Contract change (cost is not relevant to the person or the users; was the Spend card against the spend chart):
+    /// the Tokens card against the tokens chart.
     #[gpui::test]
     fn the_tokens_card_and_the_chart_agree_for_every_range(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -964,7 +963,7 @@ mod usage_tests {
         assert!(seen[0] < seen[1] && seen[1] < seen[2], "each range its own total: {seen:?}");
     }
 
-    /// Walk r6, Max on Usage: "stuff like cost I don't care about... it's just not relevant for me nor for the users".
+    /// Cost is not relevant to the person or the users.
     /// Settings > Usage says no cost: no Spend card, no Cost column, no cost of a run and no person's or Pilot's spend.
     #[gpui::test]
     fn settings_usage_shows_no_cost(cx: &mut TestAppContext) {
@@ -980,8 +979,8 @@ mod usage_tests {
         for (i, name) in super::STATS.iter().enumerate() {
             assert!(cx.debug_bounds(Box::leak(format!("usage-stat-{i}").into_boxed_str())).is_some(), "the {name} card");
         }
-        // Walk r6 review of after3: the full-width Models card at the narrowest was filler; the table lists the models.
-        // Contract change (walk r6: "Usage shows two run counts for the same 30 days"; the coordinator's call:
+        // The full-width Models card at the narrowest was filler; the table lists the models.
+        // Contract change (Usage showed two run counts for the same 30 days:
         // one Runs figure, the top cards keep Tokens): was two cards, Tokens and Runs.
         assert!(cx.debug_bounds("usage-stat-1").is_none() && cx.debug_bounds("usage-head-3").is_none(), "one card, three columns");
         assert!(cx.debug_bounds("metrics-summary").is_some() && cx.debug_bounds("metrics-stat-cost").is_none(), "the runs, with no cost of a run");
@@ -991,10 +990,10 @@ mod usage_tests {
         }
     }
 
-    /// Walk r6 (Max on Usage: "looks much cleaner now... if it actually stays that consistent that's good"): Settings >
+    /// One consistent chart: Settings >
     /// Usage draws Home > Usage's chart, its series with their legend and its range, not a grey area of its own.
-    /// Contract change (walk r6, Max: "stuff like cost I don't care about... it's just not relevant for me nor for the
-    /// users"; was the spend chart, a series a model): the tokens chart, a series a program.
+    /// Contract change (cost is not relevant to the person or the users; was the spend chart, a series a model): the
+    /// tokens chart, a series a program.
     #[gpui::test]
     fn the_settings_chart_is_the_usage_pages(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
@@ -1005,7 +1004,7 @@ mod usage_tests {
         assert!(cx.debug_bounds("usage-range-seg2").is_some(), "the 7, 30 and 90 day range");
     }
 
-    /// Walk r6, 12: the last 30 days were a bare line with no axis ("you can tell right away it's just so un-well made").
+    /// The last 30 days were a bare line with no axis, plainly unfinished.
     /// The chart has a y axis (zero and a round top), dated days on its x axis ending today, and a hover on every day.
     #[gpui::test]
     fn the_chart_has_axes_and_a_hover_per_day(cx: &mut TestAppContext) {

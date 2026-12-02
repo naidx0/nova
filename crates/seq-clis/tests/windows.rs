@@ -78,7 +78,7 @@ fn opts() -> UpdateOptions {
 #[test]
 fn npm_cmd_ps1_and_sh_script_make_one_npm_install() {
     let d = tmp("npm");
-    let prefix = d.join(r"Max Smith\AppData\Roaming\npm");
+    let prefix = d.join(r"Ana Ruiz\AppData\Roaming\npm");
     npm_global(&prefix, "2.1.290");
     let v = scan_path(&path_of(&[&prefix]), &["claude"]);
     assert_eq!(v.len(), 1, "cmd and ps1 share a target: {v:?}");
@@ -147,7 +147,7 @@ fn exe_wins_over_cmd_in_one_dir_and_path_order_decides_the_active_install() {
 #[test]
 fn path_with_empty_quoted_and_case_variant_entries_finds_each_install_once() {
     let d = tmp("pathq");
-    let prefix = d.join(r"Max Smith\npm");
+    let prefix = d.join(r"Ana Ruiz\npm");
     npm_global(&prefix, "2.1.290");
     let upper = prefix.to_string_lossy().to_uppercase();
     let raw = format!(
@@ -272,7 +272,7 @@ fn bare_program_names_resolve_to_cmd_shims_on_path() {
 #[test]
 fn npm_update_on_windows_waits_for_the_run_then_installs_and_smoke_tests() {
     let d = tmp("upd");
-    let prefix = d.join(r"Max Smith\npm");
+    let prefix = d.join(r"Ana Ruiz\npm");
     npm_global(&prefix, "2.1.290");
     let path = path_of(&[&prefix]);
     let i = &scan_path(&path, &["claude"])[0];
@@ -449,7 +449,7 @@ fn gemini_is_updated_for_the_person_with_progress_and_a_result() {
     // The app says Gemini CLI has an update: the runner runs npm itself (a fake one), streams what it prints and
     // ends with an outcome whose smoke test saw the new version. It never hands the person a command to type.
     let d = tmp("gem");
-    let prefix = d.join(r"Max Smith\npm");
+    let prefix = d.join(r"Ana Ruiz\npm");
     npm_gemini(&prefix, "0.5.0");
     let path = path_of(&[&prefix]);
     let i = &scan_path(&path, &["gemini"])[0];

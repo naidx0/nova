@@ -1,4 +1,4 @@
-//! Review of PR 1077 (ticket 1044), written from the done-when before reading the builder's tests.
+//! Ticket 1044, written from the done-when before reading the builder's tests.
 #![cfg(test)]
 use super::view::{flip_cloud, run_places, sandboxes};
 use crate::pages::home::data::{Fixtures as HomeFixtures, HomeSource};

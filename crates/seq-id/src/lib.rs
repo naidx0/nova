@@ -297,7 +297,7 @@ fn nonce_hash(owner: &str, purpose: AttestPurpose, nonce: &str) -> String {
     hash(&format!("nonce\n{owner}\0{}\0{nonce}", purpose.as_str()))
 }
 
-/// One spelling per address: trimmed and lowercased, so `Max@x.com` and `max@x.com` are one account.
+/// One spelling per address: trimmed and lowercased, so `Ana@x.com` and `ana@x.com` are one account.
 fn clean_email(email: &str) -> String {
     email.trim().to_lowercase()
 }

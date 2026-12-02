@@ -1,4 +1,4 @@
-//! Walk r6 CX (Max, Nov 30 23:53: "context is obviously under the wrong thing. We had it in some other screenshots"):
+//! Context in its own section:
 //! DECISIONS' "One Details panel" orders Workspace, Working, Usage, then Context, its own section with one thin bar,
 //! "124k / 200k" and Compact context. The coding thread's card and Details both draw it there, never as a Usage row,
 //! and only once a run has said how full the context is. The box's warning mark stands past three quarters full.

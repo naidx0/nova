@@ -1,4 +1,4 @@
-//! Nov 25 walk, lane `pilots`: the Details pane on the person's data. Rename in place with the creation's name check,
+//! The Details pane on the person's data. Rename in place with the creation's name check,
 //! Delete after one confirm (and never on a double-click), the Sub-threads block listing the threads a Pilot opened,
 //! and one name for a Pilot's autonomy on every surface. Fake data only: a temp profile, no provider.
 
@@ -202,7 +202,7 @@ fn a_child_pulse_shows_the_threads_state_and_last_step_on_its_row(cx: &mut TestA
 }
 
 
-/// Walk r4, 29 ("sessions stuff doesn't update that often"): the step that opened a sub-thread shows the child's last
+/// A sub-thread's progress updated too rarely: the step that opened a sub-thread shows the child's last
 /// step while it runs; when the child ends (`thread://report`) that live line goes at once, not on the next reopen.
 #[gpui::test]
 fn a_sub_threads_live_line_goes_when_it_reports(cx: &mut TestAppContext) {
@@ -334,7 +334,7 @@ fn a_hovered_pilot_row_keeps_its_rule(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    // Contract change (Max, Nov 27 walk: "match it thing for thing"; reason-ref/09-settings): the rows sit in one group
+    // Contract change (match the reference thing for thing; reason-ref/09-settings): the rows sit in one group
     // card with no line between them, so a hover shows no rule and its wash stays inside the row.
     let (w, b) = (cx.debug_bounds(wash).expect("the wash"), cx.debug_bounds(row).expect("the row"));
     assert!(cx.debug_bounds(rule).is_none(), "no rule under the hovered row in the group card");

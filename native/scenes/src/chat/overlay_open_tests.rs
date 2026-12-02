@@ -1,4 +1,4 @@
-//! Walk r6 (Nov 30): a hover card, tooltip or reaction picker the thread had open as a modal overlay opened still
+//! A hover card, tooltip or reaction picker the thread had open as a modal overlay opened still
 //! drew over it. Opening one (the search palette here) closes the thread's own popovers first, each fading out on its
 //! close curve from where it stood, and nothing the thread draws shows over the overlay.
 #![cfg(test)]

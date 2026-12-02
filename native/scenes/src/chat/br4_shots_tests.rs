@@ -182,7 +182,7 @@ fn a_fold_of_n_steps_lists_n(cx: &mut TestAppContext) {
         assert!(vcx.debug_bounds(Box::leak(format!("step-shot-1-{k}").into_boxed_str())).is_some(), "shot {k} under it");
     }
     assert!(vcx.debug_bounds("step-row-1-3").is_none(), "three, no more");
-    // Contract change (Max, Nov 30: "as soon as its done it has to close or minimze asap", walk r6 lane LR): the run's
+    // Contract change (a finished run closes its steps at once): the run's
     // steps box grows to the opened fold on the kit's size motion, so the press waits out the motion to reach the
     // third shot.
     nova_kit::motion::run_out();

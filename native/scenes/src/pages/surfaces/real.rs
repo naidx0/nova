@@ -76,7 +76,7 @@ fn origin_from(t: &nova_data::sequence_core::store::Thread, lead: Option<&nova_d
     let own = t.worktree.as_ref().map(|w| w.path.clone()).filter(|p| !p.is_empty());
     let mut origin = super::origin::Origin {
         kind: nova_shell::Kind::Code,
-        // Max, Nov 22: the channel only when the thread really hangs under one.
+        // The channel only when the thread really hangs under one.
         from: lead.filter(|l| l.kind == "project").map(|l| (crate::real::thread_key(l.id).into(), l.title.clone().into())),
         folder: own.clone().or(t.project.clone()).filter(|p| !p.is_empty()).map(|p| (folder_name(Path::new(&p)).into(), p.into())),
         branch: t.worktree.as_ref().map(|w| w.branch.clone()).filter(|b| !b.is_empty()).map(Into::into),
@@ -286,7 +286,7 @@ pub fn heard(st: &mut PaneState, ev: &AppEvent, cx: &mut Context<PaneState>) {
             r.origin.status = status;
             cx.notify();
         }
-        // Walk r4 (19): renamed in its own top bar, the title follows.
+        // Renamed in its own top bar, the title follows.
         if r.title.as_ref() != t.title {
             r.title = t.title.into();
             cx.notify();

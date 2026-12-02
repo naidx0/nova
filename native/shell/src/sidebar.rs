@@ -64,14 +64,25 @@ pub fn tag_shows(name: &str, role: Role, project: &str, light: bool, window: &Wi
 /// A read channel's name: the row size in the regular weight. Unread it takes [`UNREAD_ROLE`].
 pub const CHANNEL_ROLE: Role = Role { weight: gpui::FontWeight::NORMAL, ..SB_ROW };
 
+/// The gap between a coding line's parts (the computer, the folder, the branch or newest answer): wider than a meta
+/// line's SEP_GAP, so where a thread works and what it last did read as separate things.
+pub const CODE_PART_GAP: f32 = 12.0;
+
+/// The widest a coding line's leading part (its folder, its computer) stands before it too gives way: half the line.
+const CODE_LEAD_MAX: f32 = 120.0;
+
 /// A coding thread's second line (BRAND 10): its branch and where it stands in third text, a count ("+5 -2") in mono.
 /// Its parts are joined with SEP and drawn a gap apart, never with a comma.
 fn code_line(text: &SharedString, t: &Theme) -> Div {
     // The line is as tall as its slot: a box only as tall as the caption's own line cut the descenders ("g", "p") off.
     // It takes the room its row leaves and no more, so the branch has an edge to give way at.
-    let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+    let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(CODE_PART_GAP)).overflow_hidden().whitespace_nowrap();
+    let words: Vec<&str> = text.split(SEP).filter(|p| !p.starts_with(['+', '-', '\u{2212}'])).collect();
+    let last = words.last().copied();
     for part in text.split(SEP) {
         let count = part.starts_with(['+', '-', '\u{2212}']);
+        // A leading part (the folder it works in, the computer) stays whole up to a cap; the last one gives way.
+        let lead = !count && words.len() > 1 && Some(part) != last;
         let part = part.to_string();
         // The count stays whole; the branch gives way with an ellipsis (at Large it was cut mid-letter: "+30 -!").
         d = if count {
@@ -79,7 +90,8 @@ fn code_line(text: &SharedString, t: &Theme) -> Div {
         } else {
             // Reason's subline (walk-r2 lane L, owner Nov 28 "the font hierarchies ... are really clean"): 12 at the
             // third ink, under the 13 title (was 13 in text 2, as loud as the title).
-            d.child(label(part, SUBLINE, t.text3).flex_shrink(1.).min_w_0().text_ellipsis().debug_selector(|| "sb-code-branch".into()))
+            let l = label(part, SUBLINE, t.text3).text_ellipsis().debug_selector(|| "sb-code-branch".into());
+            d.child(if lead { l.flex_none().max_w(u(CODE_LEAD_MAX)) } else { l.flex_shrink(1.).min_w_0() })
         };
     }
     d
@@ -859,7 +871,8 @@ impl SidebarModel {
     /// there, even if you don't have any open at the moment").
     pub fn shows(&self, b: Option<usize>) -> bool {
         match b {
-            None => self.direct.iter().any(|d| !d.is_pilot() && !self.is_pinned(&Route::Dm(d.key.clone()))),
+            // People always: its + is Add friend.
+            None => true,
             Some(si) => self.sections.get(si).is_some_and(|s| s.title.as_ref() == THREADS || s.channels.iter().any(|c| !c.settled() && !self.is_pinned(&c.route()))),
         }
     }
@@ -1097,7 +1110,57 @@ pub fn figures_w(words: &str, window: &Window) -> f32 {
     f32::from(shaped.width) / nova_kit::units::zoom()
 }
 
+/// A request waiting for the person's yes: a friend
+/// request or an invitation into a chat, answered in the inbox the needs-you line opens. The app lists them
+/// ([`set_requests`]) and answers them ([`on_answer`]); the shell only draws them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    /// What [`on_answer`]'s function is given back.
+    pub id: SharedString,
+    pub initials: SharedString,
+    pub fill: u32,
+    /// The whole ask ("Ana Kim wants to be your friend").
+    pub text: SharedString,
+    /// One quiet line under it (how it reached you).
+    pub line: SharedString,
+    /// A room invitation: it leads with the room's small icon, as People's row does, not the inviter's disc.
+    pub room: bool,
+}
+
+/// What waits for the person's yes now, as the app last listed it.
+#[derive(Default)]
+pub struct Requests(pub Vec<Request>);
+impl gpui::Global for Requests {}
+
+/// The app lists what waits; the sidebar redraws only when that changed.
+pub fn set_requests(list: Vec<Request>, cx: &mut App) {
+    if cx.try_global::<Requests>().is_some_and(|r| r.0 == list) {
+        return;
+    }
+    cx.set_global(Requests(list));
+    cx.refresh_windows();
+}
+
+fn requests(cx: &App) -> Vec<Request> {
+    cx.try_global::<Requests>().map(|r| r.0.clone()).unwrap_or_default()
+}
+
+/// How a request is answered (the app sets it): its id, and yes or no.
+#[allow(clippy::type_complexity)] // one-off callback slot
+static ANSWER: std::sync::Mutex<Option<fn(&str, bool, &mut Window, &mut App)>> = std::sync::Mutex::new(None);
+
+/// The app's answer to a request in the inbox.
+pub fn on_answer(f: fn(&str, bool, &mut Window, &mut App)) {
+    *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+}
+
+/// The inbox's popover id.
+pub const INBOX: &str = "sb-inbox";
+/// The inbox's width: an ask's two lines, its answers on a strip under them.
+const INBOX_W: f32 = 320.0;
+
 /// One live thread or Pilot in the footer pill's menu.
+#[derive(Clone)]
 struct WorkingRow {
     route: Route,
     text: SharedString,
@@ -1142,9 +1205,9 @@ fn working_rows(model: &SidebarModel) -> Vec<WorkingRow> {
     needs
 }
 
-/// The pill's words: the count that needs the person wins, else the count working.
-fn working_words(rows: &[WorkingRow]) -> String {
-    let needs = rows.iter().filter(|r| r.needs).count();
+/// The pill's words: the count that needs the person (requests too) wins, else the count working.
+fn working_words(rows: &[WorkingRow], asks: usize) -> String {
+    let needs = rows.iter().filter(|r| r.needs).count() + asks;
     if needs > 0 {
         format!("{needs} needs you")
     } else {
@@ -1153,14 +1216,15 @@ fn working_words(rows: &[WorkingRow]) -> String {
 }
 
 /// The footer pill, and its upward menu of everything live across the workspace.
-fn working_button(rows: &[WorkingRow], ev: &SidebarEvents, window: &mut Window, cx: &mut App) -> Option<gpui::Stateful<Div>> {
-    if rows.is_empty() {
+fn working_button(rows: &[WorkingRow], asks: usize, ev: &SidebarEvents, window: &mut Window, cx: &mut App) -> Option<gpui::Stateful<Div>> {
+    if rows.is_empty() && asks == 0 {
         return None;
     }
     use nova_kit::overlays::{MenuEntry, MenuItem, Placement};
     let t = cx.theme().clone();
-    let needs = rows.iter().any(|r| r.needs);
-    let words = working_words(rows);
+    let needs = asks > 0 || rows.iter().any(|r| r.needs);
+    let words = working_words(rows, asks);
+    let (inbox_rows, inbox_nav) = (rows.to_vec(), ev.navigate.clone());
     let entries: Vec<MenuEntry> = rows
         .iter()
         .enumerate()
@@ -1205,6 +1269,12 @@ fn working_button(rows: &[WorkingRow], ev: &SidebarEvents, window: &mut Window, 
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 let Some(at) = probe.rect(cx) else { return };
+                // Something waits for a yes: the inbox, each ask with its answers inline and the live rows under them.
+                if !requests(cx).is_empty() {
+                    let (rows, nav) = (inbox_rows.clone(), inbox_nav.clone());
+                    let o = nova_kit::overlays::Overlay::popover(INBOX, at, Placement::new(nova_kit::overlays::Side::Top, nova_kit::overlays::Align::Start).gap(6.), move |w, cx| inbox(&rows, nav.clone(), w, cx));
+                    return nova_kit::overlays::open(o, w, cx);
+                }
                 nova_kit::overlays::open_menu(
                     "sb-working-menu",
                     at,
@@ -1218,6 +1288,94 @@ fn working_button(rows: &[WorkingRow], ev: &SidebarEvents, window: &mut Window, 
                 );
             }),
     )
+}
+
+/// The inbox opened over `at` with no live rows (the scenes' stage of it).
+pub fn open_inbox(at: nova_kit::overlays::Rect, window: &mut Window, cx: &mut App) {
+    use nova_kit::overlays::{Align, Overlay, Placement, Side};
+    let nav: Rc<dyn Fn(Route, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
+    nova_kit::overlays::open(Overlay::popover(INBOX, at, Placement::new(Side::Top, Align::Start).gap(6.), move |w, cx| inbox(&[], nav.clone(), w, cx)), window, cx);
+}
+
+/// The inbox over the needs-you line: each request as two lines with Decline and Accept under them, then the threads
+/// and Pilots that are live, each a row that opens it. It closes once nothing is left in it.
+#[allow(clippy::type_complexity)]
+fn inbox(rows: &[WorkingRow], nav: Rc<dyn Fn(Route, &mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
+    let t = cx.theme().clone();
+    let asks = requests(cx);
+    if asks.is_empty() && rows.is_empty() {
+        let w = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = w.update(cx, |_, w, cx| nova_kit::overlays::close(w, cx));
+        });
+    }
+    let mut list = div().debug_selector(|| INBOX.into()).w(u(INBOX_W)).p(u(6.)).flex().flex_col();
+    for (i, a) in asks.into_iter().enumerate() {
+        let answer = |yes: bool| {
+            let id = a.id.clone();
+            move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                let f = *ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(f) = f {
+                    f(&id, yes, w, cx);
+                }
+                w.refresh();
+            }
+        };
+        let pill = |end: &'static str, text: &'static str, main: bool, f: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
+            let sel = format!("sb-inbox-{i}-{end}");
+            div().flex_none().debug_selector(move || sel.clone()).child(Button::decision(ElementId::Name(format!("sb-inbox-{i}-{end}-b").into()), text, main).in_list().on_click(f))
+        };
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            // A long name ends in an ellipsis on the second line, so the answers keep their place.
+            .child(label(a.text.clone(), Role::BODY, t.text1).whitespace_normal().line_clamp(2).text_ellipsis().debug_selector({ let s = format!("sb-inbox-{i}-text"); move || s.clone() }))
+            .child(label(a.line.clone(), SUBLINE, t.text2).whitespace_nowrap().text_ellipsis());
+        // The ask reads whole on its two lines; its answers sit on a strip under them, Accept at the right edge.
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(u(10.))
+            .child(div().flex_none().child(if a.room {
+                let sel = format!("sb-inbox-{i}-room");
+                div().debug_selector(move || sel).size(u(28.)).rounded_full().bg(t.fill).flex().items_center().justify_center().child(icon("hashtag", 16., t.text2))
+            } else {
+                nova_kit::marks::person_disc(a.initials.clone(), a.fill, 28., SharedString::from(format!("sb-inbox-{i}-face")))
+            }))
+            .child(words);
+        let strip = div().pt(u(8.)).flex().justify_end().gap(u(6.)).child(pill("no", "Decline", false, Box::new(answer(false)))).child(pill("yes", "Accept", true, Box::new(answer(true))));
+        list = list.child(div().debug_selector({ let s = format!("sb-inbox-{i}"); move || s.clone() }).px(u(8.)).py(u(8.)).flex().flex_col().child(head).child(strip));
+    }
+    for (i, r) in rows.iter().enumerate() {
+        let (nav, route) = (nav.clone(), r.route.clone());
+        let hs = hover_state(ElementId::Name(format!("sb-inbox-live-{i}-h").into()), window, cx);
+        let h = hover_mix(&hs, window, cx);
+        list = list.child(
+            div()
+                .id(ElementId::Name(format!("sb-inbox-live-{i}").into()))
+                .debug_selector({ let s = format!("sb-inbox-live-{i}"); move || s.clone() })
+                .h(u(32.))
+                .px(u(8.))
+                .rounded(u(nova_kit::units::radius::ROW))
+                .bg(mix(gpui::transparent_black(), t.sidebar_hover, h))
+                .cursor_pointer()
+                .on_hover(row_fade_listener(hs))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .child(div().w(u(28.)).flex().justify_center().child(nova_kit::overlays::menu::lead(&r.lead, 14., t.text2, &t)))
+                .child(label(r.text.clone(), Role::BODY, t.text1).flex_1().min_w_0().whitespace_nowrap().text_ellipsis())
+                .child(label(r.hint, SUBLINE, if r.needs { t.signal } else { t.text3 }))
+                .on_click(move |_, w, cx| {
+                    nova_kit::overlays::close(w, cx);
+                    nav(route.clone(), w, cx)
+                }),
+        );
+    }
+    list.into_any_element()
 }
 
 /// A ring's fill: the used share of its window, clamped to the ring; a provider with no window fills none (the bare
@@ -1477,12 +1635,24 @@ fn direct_add(ev: &SidebarEvents, t: &nova_kit::Theme) -> gpui::Stateful<Div> {
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .tooltip(nova_kit::overlays::Tooltip::text("Invite"))
+        .tooltip(nova_kit::overlays::Tooltip::text("Add friend"))
         .child(icon("plus", 12., t.text3))
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
-            nav(Route::Page("people".into()), w, cx);
+            let add = *ADD_FRIEND.lock().unwrap_or_else(|e| e.into_inner());
+            match add {
+                Some(f) => f(w, cx),
+                None => nav(Route::Page("people".into()), w, cx),
+            }
         })
+}
+
+/// What the People head's + opens (the app sets it: Add friend's sheet); unset, People.
+static ADD_FRIEND: std::sync::Mutex<Option<fn(&mut Window, &mut App)>> = std::sync::Mutex::new(None);
+
+/// The app's Add friend, for the People head's +.
+pub fn on_add_friend(f: fn(&mut Window, &mut App)) {
+    *ADD_FRIEND.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
 }
 
 /// The + on the Pilots header (owner, Nov 17: "the same way Direct has a plus"): New Pilot (the New Pilot flow),
@@ -1677,10 +1847,10 @@ pub fn row_w() -> f32 {
 /// its latest message: 44).
 /// Good Company BRAND 16: a chat row is 32, a two-line row (a coding thread, a Pilot) 48.
 pub const ROW_H: f32 = 32.0;
-/// The one two-line row (Pilots, People, Channels, Threads): 56, so text-only rows read as units the way a face
-/// groups a Pilot's lines (Max, Nov 30 23:53: "I don't mind a little bit of space for channels and threads, the same
-/// way you can kind of see the spacing for like pilots"; was 52, a 1.87 between-to-inside gap ratio, now 2.21).
-pub const TWO_LINE_H: f32 = 56.0;
+/// The one two-line row (Pilots, People, Channels, Threads): 60, so text-only rows read as units the way a face
+/// groups a Pilot's lines. The gap between rows stays at least twice the gap inside one ([`row::LINE_GAP`]); 52 gave
+/// 1.87, 56 with a 4 gap gave 2.21, 60 with a 6 gap gives 2.03.
+pub const TWO_LINE_H: f32 = 60.0;
 /// The sidebar's two row formats, as Reason's (owner, Nov 29 14:07: "Channels and threads have their own way of
 /// showing, the same way Reason does under Sessions"). A face row (Pilots and People): a face, the title and a second
 /// line beside it. A session row (Channels and Threads): text-led, the title and a small meta line under it. Both
@@ -1699,19 +1869,19 @@ pub mod row {
     pub const SESSION_UNREAD: Role = TITLE_UNREAD;
     /// Either format's second line: Reason's 12 / 16 in third text.
     pub const SUB: Role = Role::CAPTION;
-    /// The room between the title's line and the second line: 4, so the gap the eye sees (the title's baseline to the
-    /// second line's capitals) is 11.5 at Default, at least Reason's 10.0 (Max, Nov 30: "the Reason machines has better
-    /// spacing here between the title and kind of the subtext"; was 2, a 9.5 gap).
-    pub const LINE_GAP: f32 = nova_kit::units::sp_2;
-    /// The least air over the title's line and under the second line's: 9 in the 56 row at Default text, which keeps
-    /// the row 56 at Default and 62 at Large (was 7 in a 52 row, 58 at Large).
+    /// The room between the title's line and the second line: 6, so the gap the eye sees (the title's baseline to the
+    /// second line's capitals) is 13.5 at Default, 3 over Reason's 10.0: the title and its description read apart
+    /// (it was 4, an 11.5 gap, and 2, a 9.5 gap, before that).
+    pub const LINE_GAP: f32 = nova_kit::units::sp_3;
+    /// The least air over the title's line and under the second line's: 10 in the 60 row at Default text, which keeps
+    /// the row 60 at Default and grows it at Large (was 9 in a 56 row, 7 in a 52 row).
     pub const PAD_Y: f32 = (super::TWO_LINE_H - 18.0 - LINE_GAP - 16.0) / 2.0;
     /// The face column's inset from the row's left edge (owner, Nov 17: one 4 px step inside the selected fill).
     pub const FACE_X: f32 = 6.0;
     /// The text's inset from the row's right edge.
     pub const RIGHT: f32 = 10.0;
     /// A two-line row's fill in from its pitch over and under: lit rows stand 4 apart (Reason's session rows: 42
-    /// fills 3 apart in a 45 pitch, measured on 03-session-thread-light.png), and the pitch keeps BRAND's 56.
+    /// fills 3 apart in a 45 pitch, measured on 03-session-thread-light.png), and the pitch keeps BRAND's 60.
     pub const FILL_Y: f32 = 2.0;
 
     /// The two lines' stack under a `title`: its line, the gap, the second line.
@@ -1724,11 +1894,17 @@ pub mod row {
         ((h - stack(title)) / 2.0).round()
     }
 
-    /// Either format's height: 56 at Default text, grown at Large so the lines keep [`PAD_Y`] over and under them
+    /// Either format's height: 60 at Default text, grown at Large so the lines keep at least [`PAD_Y`] over and under them
     /// (walk r5 lane S2: at Large two-line rows nearly touched their edges).
     pub fn h() -> f32 {
-        super::TWO_LINE_H.max(stack(TITLE) + 2.0 * PAD_Y).max(stack(SESSION_TITLE) + 2.0 * PAD_Y)
+        // Grown in step with the lines at Large, not by their growth alone: the gap inside keeps its fixed 6, so the
+        // gap between rows keeps twice it (an even [`PAD_Y`] gave 1.92 at Large).
+        let grown = |title: Role| super::TWO_LINE_H * stack(title) / DEFAULT_STACK;
+        super::TWO_LINE_H.max(grown(TITLE)).max(grown(SESSION_TITLE))
     }
+
+    /// The two lines' stack at Default text: an 18 title line, the gap and a 16 second line.
+    const DEFAULT_STACK: f32 = 18.0 + LINE_GAP + 16.0;
 
     /// A face row's title type, read or unread.
     pub fn title(unread: bool) -> Role {
@@ -2336,8 +2512,11 @@ fn channel_more(me: &SidebarTarget, ch: &Channel, h: f32, selected: bool, k: f32
         .opacity(k)
         .children(shown)
         .child(icon("dots", 14., t.text2))
+        // No `occlude`: a control that blocks the row's hitbox takes the row's hover away, the row's fade runs out,
+        // the control (drawn only while the row is hovered) goes and the row is hovered again, a blink every 150 ms
+        // under a resting pointer. Its click still stops here.
         .when(k > 0.0, |d| {
-            d.cursor_pointer().occlude().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("More")).on_click(move |e, w, cx| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("More")).on_click(move |e, w, cx| {
                 cx.stop_propagation();
                 open(me.clone(), e.position(), w, cx);
                 menu_opened(me.clone(), cx);
@@ -2388,8 +2567,11 @@ fn settle_check(ch: &Channel, h: f32, selected: bool, k: f32, ev: &SidebarEvents
         .opacity(k)
         .children(shown)
         .child(icon("check", SETTLE_GLYPH, t.text2))
+        // No `occlude`: a control that blocks the row's hitbox takes the row's hover away, the row's fade runs out,
+        // the control (drawn only while the row is hovered) goes and the row is hovered again, a blink every 150 ms
+        // under a resting pointer. Its click still stops here.
         .when(k > 0.0, |d| {
-            d.cursor_pointer().occlude().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("Settle")).on_click(move |_, w, cx| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).tooltip(nova_kit::overlays::Tooltip::text("Settle")).on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 settle(key.clone(), w, cx)
             })
@@ -2466,7 +2648,7 @@ fn session_lines(model: &SidebarModel, ch: &Channel, text: &SharedString, select
                 let (head, count) = split_count(text);
                 let parts: Vec<String> = head.split(SEP).map(str::to_string).collect();
                 let last = parts.len() - 1;
-                let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(SEP_GAP)).overflow_hidden().whitespace_nowrap();
+                let mut d = div().h_full().flex_1().min_w_0().flex().items_center().gap(u(CODE_PART_GAP)).overflow_hidden().whitespace_nowrap();
                 for (i, part) in parts.into_iter().enumerate() {
                     let s = nova_kit::controls::shimmer_text(part, SUBLINE, t.text3, t.text1, true, window, cx);
                     d = d.child(if i < last { s.flex_none() } else { s.flex_shrink(1.).min_w_0().text_ellipsis().debug_selector(|| "sb-code-live".into()) });
@@ -3412,7 +3594,8 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
     let (initials, name, fill) = model.user.clone();
     let settings = matches!(route, Route::Settings | Route::SettingsPage(_));
     let work_rows = working_rows(model);
-    let busy = !work_rows.is_empty();
+    let asks = requests(cx).len();
+    let busy = !work_rows.is_empty() || asks > 0;
     let foot_h = foot_h(busy);
     let profile_width = profile_w(nova_kit::platform::search_x());
     // Always there, a bare ring before any provider signs in, so Usage is one click away (Max, Nov 27 walk, 05.png).
@@ -3561,7 +3744,7 @@ pub fn sidebar(model: &SidebarModel, route: &Route, collapsed: &[bool], chrome: 
             .bottom_0()
             .w(u(nova_kit::units::sidebar_open_w()))
             .h(u(foot_h))
-            .when(!editing && busy, |d| d.children(working_button(&work_rows, ev, window, cx)))
+            .when(!editing && busy, |d| d.children(working_button(&work_rows, asks, ev, window, cx)))
             .child(
                 div()
                     .id("profile")

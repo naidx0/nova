@@ -586,7 +586,7 @@ pub fn ask_device(
     ask_device_with(live, parent, t, prompt, mode, None)
 }
 
-/// [`ask_device`] with the agent, model and effort the person picked for the turn (walk r6): that computer's agent for
+/// [`ask_device`] with the agent, model and effort the person picked for the turn: that computer's agent for
 /// the picked provider runs it with that model, in that computer's own work folder.
 pub fn ask_device_with(
     live: &Arc<crate::live::Live>,
@@ -752,7 +752,7 @@ pub(crate) fn take_kept_line(s: &sequence_core::Store, thread: i64, who: &str) -
 
 /// The owner's own thread, when a guest's prompt comes in its chat (`n<id>`): the guest's turn runs there, as the
 /// owner's, whichever agent or Pilot it calls, so everyone reads one conversation (T3 Code's guests) and any ask is the
-/// owner's normal approval card in that thread (review 15: a guest's Pilot asked on a member thread nobody opens). A
+/// owner's normal approval card in that thread (a guest's Pilot must not ask on a member thread nobody opens). A
 /// member thread or a chat that is not a thread keeps its own member thread.
 pub(crate) fn guest_thread(s: &sequence_core::Store, chat: &str) -> Option<i64> {
     let id = chat.strip_prefix('n')?.parse::<i64>().ok()?;
@@ -1487,6 +1487,11 @@ pub fn peer_search(p: P<'_>, chat_id: String, query: String, limit: Option<i64>)
     p.with(|m| m.search(&chat_id, &query, limit.unwrap_or(50)))
 }
 
+/// Delete a chat from this machine (`Machine::delete_chat`): ended for everyone when hosted here, left otherwise.
+pub fn peer_delete_chat(p: P<'_>, chat_id: String) -> R<Value> {
+    p.with(|m| m.delete_chat(&chat_id, now_ms()))
+}
+
 /// Share one of this person's Pilots into a chat (`Machine::share_pilot`).
 pub fn peer_share_pilot(app: &Api, p: P<'_>, chat_id: String, pilot: String) -> R<Value> {
     let t = app.store.lock().unwrap().teammate(&pilot.to_lowercase());
@@ -1866,7 +1871,7 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
 mod tests {
     use super::*;
 
-    /// Walk r6: a linked computer's line and reply land in the thread that asked (the side thread's parent),
+    /// A linked computer's line and reply land in the thread that asked (the side thread's parent),
     /// each once; one with no asking thread here lands nowhere.
     #[test]
     fn a_linked_computers_line_and_reply_are_kept_once_in_the_asking_thread() {

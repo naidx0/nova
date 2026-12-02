@@ -161,8 +161,8 @@ impl Machine {
         .auto_accept(auto_accept)
         .uses(uses)
         .ttl(expires_in_ms.unwrap_or(seq_peer::codes::DEFAULT_TTL_MS));
-        // With relays on, a code with no relay hint is found on the same network only (walk r6: "What if I'm not
-        // home?"): it waits until this computer has reached its relay.
+        // With relays on, a code with no relay hint is found on the same network only (a person away
+        // from home still needs it to work): it waits until this computer has reached its relay.
         let hint = self.net.relay_hint();
         if hint == 0 && self.net.relays_on() {
             return Err(RELAY_WAIT.into());
@@ -1356,6 +1356,26 @@ impl Machine {
         Ok(json!({ "seq": seq }))
     }
 
+    /// Delete a chat from this machine's list (the sidebar's Delete): the host ends it for everyone (`Delete`), a member
+    /// leaves it (`Leave`); either way it is forgotten here and lists no more.
+    pub fn delete_chat(&mut self, chat_id: &str, now: i64) -> R<Value> {
+        if self.hosted(chat_id).is_some() {
+            self.with_host(chat_id, |s, _| s.local_op(MemberOp::Delete, now))?
+                .map_err(refusal_text)?;
+        } else if self.joined_session(chat_id).is_some() {
+            // Gone from this machine either way: a host that is away hears the leave when it next can, or not at all.
+            if self
+                .with_member(chat_id, |s| s.send_op(MemberOp::Leave, now))
+                .is_ok()
+            {
+                // Sent before the chat's link is dropped with it below.
+                let _ = self.pump(now);
+            }
+        }
+        self.forget_chat(chat_id)?;
+        Ok(json!({ "deleted": chat_id }))
+    }
+
     /// Share one of this person's Pilots into a chat: an agent member that bills this person and carries the Pilot's
     /// card. Its id is the Pilot's id and this person's, so two people's Pilots of one name stay two members.
     pub fn share_pilot(
@@ -2338,6 +2358,55 @@ mod tests {
         t
     }
 
+    /// A chat deletes from its row. A member's delete leaves the chat (the host's roster loses them) and forgets it here; the host's delete
+    /// ends it for everyone and forgets it here. Neither lists the chat again.
+    #[test]
+    fn a_chat_deletes_for_a_member_by_leaving_and_for_its_host_for_everyone() {
+        let mut t = two();
+        let listed = |m: &Machine| {
+            m.db.chats()
+                .unwrap()
+                .into_iter()
+                .map(|c| c.chat_id)
+                .collect::<Vec<_>>()
+        };
+        for chat in ["c2", "c3"] {
+            t.a.host_chat(chat, "Docs", None, &[], Mode::Ask, None, t.now)
+                .unwrap();
+            let kb = t.b.key().to_hex();
+            t.a.invite_to_chat(chat, &kb, t.now).unwrap();
+            t.until("Bo gets the invitation", |t| {
+                t.b.invitations.iter().any(|i| i.chat_id == chat)
+            });
+            let now = t.now;
+            t.b.accept_invite(chat, true, None, now).unwrap();
+            t.until("Bo is in", |t| {
+                t.a.members(chat)
+                    .is_ok_and(|m| m.iter().any(|p| p["id"] == "bo"))
+            });
+        }
+        let now = t.now;
+        t.b.delete_chat("c2", now).unwrap();
+        assert!(
+            !listed(&t.b).contains(&"c2".to_string()),
+            "gone from Bo's list"
+        );
+        t.until("Alex's roster loses Bo", |t| {
+            t.a.members("c2")
+                .is_ok_and(|m| !m.iter().any(|p| p["id"] == "bo"))
+        });
+        let now = t.now;
+        t.a.delete_chat("c3", now).unwrap();
+        assert!(
+            !listed(&t.a).contains(&"c3".to_string()),
+            "gone from Alex's list"
+        );
+        assert!(
+            listed(&t.a).contains(&"c2".to_string()),
+            "control: the other chat stays"
+        );
+    }
+
     /// Guest links (Nov 24): the member list marks a person this machine does not trust as a guest. A friend is not
     /// one; the same person is once unfriended; this machine's own person never is (control).
     #[test]
@@ -2676,7 +2745,7 @@ mod tests {
         );
     }
 
-    /// The maker's yes to a friend code reaches the joiner at once over the peer channel (walk r6): it used to wait
+    /// The maker's yes to a friend code reaches the joiner at once over the peer channel: it used to wait
     /// for the joiner's 30 s re-ask, so the person who typed the code sat looking at "waiting" after the yes.
     #[test]
     fn a_friends_yes_reaches_the_joiner_at_once() {
@@ -2937,7 +3006,7 @@ mod tests {
 
     /// The real Studio shows a device code; `b` (a laptop of the same person) is about to use it.
     fn studio_and_laptop(net: &MemNetwork) -> (Machine, Machine, String) {
-        let (mut studio, mut b) = (machine(net, "Max"), machine(net, "Max"));
+        let (mut studio, mut b) = (machine(net, "Ana"), machine(net, "Ana"));
         studio.acknowledge(T0).unwrap();
         b.acknowledge(T0).unwrap();
         studio.set_device_name("Studio");
@@ -3045,7 +3114,7 @@ mod tests {
             b.social.devices().is_empty(),
             "nothing linked before this person's yes"
         );
-        // Contract change (owner, walk r6: "Make the yes reach the joiner at once, over the existing peer channel"): the
+        // Contract change (the yes reaches the joiner at once, over the existing peer channel): the
         // network lets the held computer in so its connection lasts through this person's yes; nothing is linked.
         assert!(b.allows(&eve.key), "reachable while its yes is held");
         let heard = b.take_events();
@@ -3808,7 +3877,7 @@ mod tests {
         got.expect("Bo's prompt reached Alex's runner")
     }
 
-    /// Owner decision Oct 23 2026 (wave 18): the owner picks each person's mode when adding them, sees it in the
+    /// Wave 18: the owner picks each person's mode when adding them, sees it in the
     /// roster, changes it there, and the next run uses it; nobody else sets it, from any machine.
     #[test]
     fn the_owner_picks_a_persons_mode_when_inviting_them_and_changes_it_from_the_roster() {
@@ -3919,7 +3988,7 @@ mod tests {
         assert_eq!(t.a.active_root_run("c9", &run.run), Some(run.run.as_str()));
     }
 
-    /// Owner decision Oct 23 2026 (wave 18): the person who asked writes on the approval's thread, the owner reads and
+    /// Wave 18: the person who asked writes on the approval's thread, the owner reads and
     /// answers it; the thread never answers the approval, and it is not history.
     #[test]
     fn a_note_on_a_waiting_approval_reaches_the_owner_and_answers_nothing() {

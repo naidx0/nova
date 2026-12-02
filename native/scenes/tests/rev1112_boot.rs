@@ -1,4 +1,4 @@
-//! Review of PR 1112 (1098), item 4, on a test boot: its own process, because a test boot makes every Install in the
+//! 1098, item 4, on a test boot: its own process, because a test boot makes every Install in the
 //! process run its fake. PATH is one folder of fakes under the real installers' names, so no real installer can start
 //! even where the fix is missing.
 #![cfg(unix)]

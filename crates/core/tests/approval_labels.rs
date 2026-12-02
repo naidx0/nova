@@ -19,8 +19,8 @@ fn sequence_approval_labels_are_plain_and_never_the_acp_other_kind() {
     assert!(!label_for("other", &json!({})).contains("other"));
 }
 
-/// Walk Nov 27 1255 (S1, 01.png): an ACP agent's ask whose kind is `edit` or `execute` was labelled with the bare kind,
-/// so the card and the sidebar's Recent read "edit", "execute". The agent's own title names the call.
+/// An ACP agent's ask whose kind is `edit` or `execute` must not be labelled with the bare kind (the card and the
+/// sidebar's Recent reading "edit", "execute"). The agent's own title names the call.
 #[test]
 fn an_acp_kind_never_labels_an_ask() {
     for kind in [

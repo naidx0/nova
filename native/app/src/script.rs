@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(out_dir(Path::new("/tmp/s/walk.txt"), env(&[(OUT_ENV, "/tmp/o")])), PathBuf::from("/tmp/o"));
     }
 
-    /// Walk r6 (Nov 30): a step at an element's centre moves the window's pointer there, so it goes through the
+    /// A step at an element's centre moves the window's pointer there, so it goes through the
     /// window. `hover` went to the root view's update, which ran nothing for it, and a strip's hover card never opened
     /// while the script logged the step as done. The control: the app's own steps still go to the root.
     #[test]

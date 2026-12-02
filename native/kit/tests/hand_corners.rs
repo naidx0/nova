@@ -1,12 +1,12 @@
-//! Walk r4 (owner, Nov 28 23:21: "instead of our hard-coded boxes ... I want to use pills ... nice and consistent"):
-//! corners come from the kit (`units::radius`, `controls::field_well`, the kit's cards, pills and menus), not from a
-//! number typed at the call site. Every `.rounded(u(<number>))` or `.rounded(px(<number>))` outside the kit is counted
-//! per file; a file may only lose them. Move a box onto a kit token or primitive and lower its count here.
+//! Pills instead of hard-coded boxes, consistent everywhere: corners come from the kit (`units::radius`,
+//! `controls::field_well`, the kit's cards, pills and menus), not from a number typed at the call site. Every
+//! `.rounded(u(<number>))` or `.rounded(px(<number>))` outside the kit is counted per file; a file may only lose them.
+//! Move a box onto a kit token or primitive and lower its count here.
 
 use std::path::Path;
 
 /// The hand-set corners each file may still have; none may be added, and a file not listed has none. Nov 28 2026 it was
-/// 135 in 47 files (and 36 more the scan missed, after a mid-file `#[cfg(test)]`); walk r4 lane F3 moved the rest onto the
+/// 135 in 47 files (and 36 more the scan missed, after a mid-file `#[cfg(test)]`); a later pass moved the rest onto the
 /// kit's tokens. What stays is either special or another lane's open work:
 const BASELINE: &[(&str, usize)] = &[
     // Chat items, reactions, the thread view and the channel header: lane F1's files while it works on them.
