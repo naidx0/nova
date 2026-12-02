@@ -1145,7 +1145,7 @@ static BRIDGES: std::sync::LazyLock<seq_http_bridge::Bridges> =
     std::sync::LazyLock::new(Default::default);
 
 /// The header secrets of an HTTP connector, from the credential store `vault`.
-fn header_secrets(
+pub(crate) fn header_secrets(
     vault: &dyn seq_vault::Store,
     c: &Connector,
 ) -> Result<Vec<(String, String)>, String> {
