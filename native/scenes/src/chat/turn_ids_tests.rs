@@ -214,3 +214,73 @@ fn two_calls_the_agent_named_stay_two_rows_whatever_their_words() {
         }
     }
 }
+
+/// A Pilot chat's run: its person's ask and live line, then `events` through the live builder.
+fn live_dm(view: &Entity<ThreadView>, vcx: &mut VisualTestContext, before: Vec<Item>, events: &[Value]) {
+    view.update(vcx, |v, cx| {
+        let dm = v.model.kind.direct();
+        let mut items = before;
+        let mut b = Builder::new(dm, Mark::Lead);
+        b.person(&mut items, PROMPT, 0);
+        items.push(Item::Thinking { mark: Mark::Lead, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] });
+        v.set_items(items);
+        b.live = true;
+        v.live = Some(b);
+        for e in events {
+            v.demo_event(e.clone(), cx);
+        }
+    });
+    frames(vcx);
+}
+
+/// A file read again anywhere in a Pilot chat's run is one row that says how many times it ran, as it was when the
+/// builder folded a call into another's row by its words; each read is its own step now, so the row is drawn that way.
+#[gpui::test]
+fn a_call_made_again_in_a_pilot_chats_run_is_one_row_with_its_count(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("dm:Lead"), cx));
+    live_dm(&view, vcx, vec![], &[read("src/a.rs", "toolu_1", "done"), read("src/b.rs", "toolu_2", "done"), read("src/a.rs", "toolu_3", "done")]);
+    view.update(vcx, |v, cx| v.demo_event(json!({ "type": "done", "summary": "" }), cx));
+    frames(vcx);
+    let ix = view.read_with(vcx, |v, _| v.model.items.iter().position(|i| matches!(i, Item::Activity { .. }))).expect("the run's row");
+    assert_eq!(view.read_with(vcx, |v, _| calls(&v.model.items).len()), 3, "control: three calls, three steps");
+    let b = vcx.debug_bounds(Box::leak(format!("work-row-{ix}").into_boxed_str())).expect("the run's line");
+    vcx.simulate_click(b.center(), gpui::Modifiers::none());
+    frames(vcx);
+    let drawn: Vec<usize> = (0..3).filter(|k| vcx.debug_bounds(Box::leak(format!("step-row-{ix}-{k}").into_boxed_str())).is_some()).collect();
+    assert_eq!(drawn, [0, 1], "a.rs is one row where it first stood, b.rs its own");
+    assert!(vcx.debug_bounds("step-times-Read src/a.rs-2").is_some(), "the a.rs row says it ran twice");
+}
+
+/// A reader up the thread while a reply said after a question becomes the turn's work: the reply's row goes and the
+/// "New messages" pill counts what came, never a row past the list's end.
+#[gpui::test]
+fn a_reply_folded_into_the_work_while_the_reader_is_up_the_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        nova_kit::theme::init(cx);
+        nova_kit::controls::text_area::bind_keys(cx);
+    });
+    let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
+    vcx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(480.)));
+    view.update(vcx, |v, _| v.coding = true);
+    let earlier: Vec<Item> = (0..40).map(|k| Item::message(Who::Pilot(Mark::Lead), "9:00", vec![data::t(&format!("Earlier line {k}"))])).collect();
+    live_dm(&view, vcx, earlier, &[read("src/form.tsx", "toolu_r1", "done"), json!({ "type": "approval", "id": "ap1", "label": "Run npm test?", "tool": "Bash", "input": { "command": "npm test" } })]);
+    // A run drawn with no live line of its own (a demo's, a followed run's before its first word).
+    view.update(vcx, |v, _| {
+        v.model.items.retain(|i| !matches!(i, Item::Thinking { .. }));
+        v.list.reset(v.model.items.len());
+        v.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
+    });
+    frames(vcx);
+    assert!(view.read_with(vcx, |v, _| !v.follows_tail()), "control: the reader is up the thread");
+    for e in [said("Running the tests."), ran("npm test", "toolu_t1", "running")] {
+        view.update(vcx, |v, cx| v.demo_event(e, cx));
+        frames(vcx);
+    }
+    let (rows, count) = view.read_with(vcx, |v, _| (work_rows(&v.model.items), v.list.item_count() == v.model.items.len()));
+    assert_eq!(rows, 1, "one work row");
+    assert!(count, "the list holds the thread's rows");
+}
