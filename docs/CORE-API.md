@@ -2678,7 +2678,7 @@ The person's own mail becomes notes in their own memory, read through a connecto
 never an agent: a stdio server runs through `seqd connector-run` in a run of the import's own, whose grant
 (`connector_grant`, and the app's check before the hub) is `search_threads`, `get_thread` and `list_labels`, read only,
 and nothing else, whatever the connector's stored grant lets agents do; an HTTP server is called through the app's bridge
-with those tools only. A pick is `{ label?, search?, days? }`, read as Gmail search words (`label:<name>`, spaces as
+with those tools only. The wrapper's fence around tool output (for agents) is taken off for these reads (`connectors::unfence`). A pick is `{ label?, search?, days? }`, read as Gmail search words (`label:<name>`, spaces as
 `-`; `newer_than:<n>d`; the search as typed); a pick with none is refused.
 
 | Command | Arguments | Returns |
@@ -2686,7 +2686,7 @@ with those tools only. A pick is `{ label?, search?, days? }`, read as Gmail sea
 | `gmail_import_source` | `{}` | `{ id, name }` or `null`: the connector the import reads through. |
 | `gmail_import_labels` | `{}` | `[string]`: the mailbox's label names, for the picker. Reads no mail. |
 | `gmail_import_count` | `{ pick }` | `{ query, count, capped }`: how many mails match, from thread ids only (no mail is read), at most 200 (`capped` when more match). The count is the person's yes: it is kept with its query and time. |
-| `gmail_import_run` | `{ pick }` | `{ query, added, kept, failed }`. Refused ("Count the mails first, then import them.") unless the same query was counted in the last 30 minutes; the yes is used once. Reads the newest 200 threads that match, and each message becomes one note in the person's own memory (`Layer::Person`, source `Gmail import`, no topic, `origin: { kind: "import", ref: <the mail's view URL, else its id>, label: "Gmail" }`): its subject, sender's name, date and words on one line, cut to 2000 characters. A mail whose words are already a note adds nothing (`kept`); a thread the server cannot give is `failed`. Then one `memory_requests` row with `via: "import"` lists the notes. |
+| `gmail_import_run` | `{ pick }` | `{ query, added, kept, failed }`. Refused ("Count the mails first, then import them.") unless the same query was counted in the last 30 minutes; the yes is used once. Reads the newest 200 threads that match, and each message becomes one note in the person's own memory, unverified until they accept it (`reviewed: false`, as a run's note: someone else wrote it, so a turn is given it only in the unverified lane) (`Layer::Person`, source `Gmail import`, no topic, `origin: { kind: "import", ref: <the mail's view URL, else its id>, label: "Gmail" }`): its subject, sender's name, date and words on one line, cut to 2000 characters. A mail whose words are already a note adds nothing (`kept`); a thread the server cannot give is `failed`. Then one `memory_requests` row with `via: "import"` lists the notes. |
 
 ## Backend round 2: project members, group chats with AI teammates, session location, rail width (schema 10)
 

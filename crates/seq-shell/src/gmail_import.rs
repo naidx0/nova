@@ -302,6 +302,8 @@ pub fn write(
                 },
                 label: LABEL.into(),
             },
+            // Someone else wrote it: unverified until the person accepts it, as a run's note is.
+            unreviewed: true,
             ..Default::default()
         };
         let before = store.mem_last_id();
@@ -671,6 +673,10 @@ mod tests {
             (SOURCE, "import", LABEL)
         );
         assert_eq!(n.origin.reference, "https://mail.example/#all/t-2");
+        assert!(
+            notes.iter().all(|n| !n.reviewed),
+            "a mail is someone else's words: unverified until accepted"
+        );
         assert_eq!(
             n.text,
             "Staging access. From Rosa Vint on 2026-11-30: The password rotates monthly."
