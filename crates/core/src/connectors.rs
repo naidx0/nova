@@ -2489,6 +2489,46 @@ mod tests {
         assert_eq!(cfg["mcpServers"].as_object().unwrap().len(), 3);
     }
 
+    /// `npx -y <package>` fetches whatever release is newest on every start, so a release nobody here has read would
+    /// run with the person's token. A catalogue package named with no version starts at the version pinned for it.
+    #[test]
+    fn a_catalogue_npx_package_starts_at_its_pinned_version() {
+        let ran = |command: &str, package: &str| {
+            let d = Draft {
+                name: "Pin".into(),
+                command: command.into(),
+                args: vec!["-y".into(), package.into()],
+                ..Default::default()
+            };
+            let l = launch(&validate(&d, &[], &[]).unwrap(), "seqd", "S", None);
+            assert_eq!(l.args[l.args.len() - 3..l.args.len() - 1], [command, "-y"]);
+            l.args.last().cloned().unwrap()
+        };
+        for package in [GMAIL_PACKAGE, DRIVE_PACKAGE, NOTION_PACKAGE] {
+            let got = ran("npx", package);
+            let version = got
+                .strip_prefix(&format!("{package}@"))
+                .unwrap_or_else(|| panic!("{got} has no version"));
+            let exact = version.split('.').count() == 3
+                && version
+                    .split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            assert!(exact, "{got}");
+            // The program's full path and its Windows shim are npx too.
+            assert_eq!(ran("C:/tools/npx.cmd", package), got);
+        }
+        // Negative controls: a version the person wrote, another package and another program stay as written.
+        for (command, package) in [
+            ("npx", format!("{NOTION_PACKAGE}@latest")),
+            ("npx", format!("{NOTION_PACKAGE}@1.0.0")),
+            ("npx", format!("{NOTION_PACKAGE}-evil")),
+            ("npx", "@modelcontextprotocol/server-github".to_string()),
+            ("node", NOTION_PACKAGE.to_string()),
+        ] {
+            assert_eq!(ran(command, &package), package, "{command}");
+        }
+    }
+
     /// The scope env a thread-scoped `seq` gets (the merged server, ticket 1053): the same pairs `thread_launch` puts
     /// on the standalone `sequence` server, without its own command or args.
     #[test]
