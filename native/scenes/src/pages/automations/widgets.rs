@@ -252,7 +252,7 @@ impl RenderOnce for Dropdown {
         let h = hover_mix(&hs, window, cx);
         let clear = gpui::transparent_black();
         let (text, face) = if self.mono {
-            (nova_kit::typeface::mono(self.text.clone(), 13., t.text1), "mono")
+            (label(self.text.clone(), Role::MONO, t.text1), "mono")
         } else {
             (timed(self.text.clone(), Role::SECONDARY, t.text1), "timed")
         };

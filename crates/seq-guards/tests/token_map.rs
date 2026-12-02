@@ -10,8 +10,8 @@
 //! - `consts`: a row cites a file and a constant, and its value is that constant's.
 //! - `lines`: a row cites a file and a line of code, and the file holds that line.
 //!
-//! The brand's `tokens.json` lists the main colour roles too. A second test reads those against the same source, so the
-//! json cannot keep an older value.
+//! The brand's `tokens.json` lists the main colour roles and text styles too. Two more tests read those against the
+//! same source, so the json cannot keep an older value.
 
 use seq_guards::repo_root;
 use std::collections::BTreeMap;
@@ -944,6 +944,133 @@ fn the_brand_json_lists_the_colours_the_theme_draws() {
     assert!(
         found.is_empty(),
         "{JSON} and the theme disagree. Change the json to say what the code says:\n{}",
+        found.join("\n")
+    );
+}
+
+/// A line of the json's `type.product` and the `Role` it is.
+const JSON_TYPE: [(&str, &str); 13] = [
+    ("screenTitle", "NAME"),
+    ("badgeName", "PAGE_HEAD"),
+    ("message", "MESSAGE"),
+    ("sender", "NAME"),
+    ("pilotName", "NAME"),
+    ("sidebarRow", "ROW"),
+    ("workingLine", "WORKING"),
+    ("button", "BUTTON"),
+    ("mark", "MARK"),
+    ("chip", "CONTROL"),
+    ("meta", "META"),
+    ("lastLine", "CAPTION"),
+    ("code", "CODE"),
+];
+
+/// The lines of `type.product` that are not a role: its note, and two styles the kit has no role for.
+const JSON_TYPE_UNCHECKED: [&str; 3] = ["note", "step", "label"];
+
+/// Every text style the brand's json and the roles disagree on.
+fn json_type_problems(json: &str, root: &Path) -> Vec<String> {
+    let code = match roles(&read(root, TYPEFACE)) {
+        Ok(code) => code,
+        Err(e) => return vec![e],
+    };
+    let rows = match json_object(json, &["type", "product"]) {
+        Ok(rows) => rows,
+        Err(e) => return vec![e],
+    };
+    let mut bad = vec![];
+    for (key, _) in JSON_TYPE {
+        if !rows.iter().any(|(k, _)| k == key) {
+            bad.push(format!("{JSON}: `type.product` has no `{key}`"));
+        }
+    }
+    for (key, said) in &rows {
+        if JSON_TYPE_UNCHECKED.contains(&key.as_str()) {
+            continue;
+        }
+        let Some(&(_, role)) = JSON_TYPE.iter().find(|(k, _)| *k == key.as_str()) else {
+            bad.push(format!(
+                "{JSON}: `type.product.{key}` is a line token_map does not know: add it to JSON_TYPE with the `Role` it is"
+            ));
+            continue;
+        };
+        let Some((_, size_line, weight, face)) = code.iter().find(|(n, ..)| n == role) else {
+            bad.push(format!(
+                "`Role::{role}` is gone: `type.product.{key}` names it"
+            ));
+            continue;
+        };
+        // "14/18 Inter 500", then the colour it is drawn in.
+        let want = format!("{} {face} {weight}", size_line.replace(' ', ""));
+        if said != &want && !said.starts_with(&format!("{want} ")) {
+            bad.push(format!(
+                "{JSON}: `type.product.{key}` is {said}; `Role::{role}` is {want}"
+            ));
+        }
+    }
+    // The weights the reading face is drawn at.
+    let listed = between(json, "\"type\": {", "\"mono\": {")
+        .and_then(|text| between(text, "\"weights\": [", "]"))
+        .map(|list| sorted(list.split(',').map(|w| w.trim().to_string()).collect()));
+    let mut drawn: Vec<String> = code
+        .iter()
+        .filter(|(_, _, _, face)| face == "Inter")
+        .map(|(_, _, weight, _)| weight.clone())
+        .collect();
+    drawn = sorted(drawn);
+    drawn.dedup();
+    match listed {
+        Err(e) => bad.push(format!("{JSON}: `type.text.weights`: {e}")),
+        Ok(listed) if listed != drawn => bad.push(format!(
+            "{JSON}: `type.text.weights` is {listed:?}; the roles are drawn at {drawn:?}"
+        )),
+        Ok(_) => {}
+    }
+    bad
+}
+
+#[test]
+fn the_brand_json_lists_the_text_styles_the_roles_draw() {
+    let root = repo_root();
+    let json = read(&root, JSON);
+    // Controls: each planted drift is caught, and named. (what the json says, what it is changed to, what the problem
+    // names)
+    let planted = [
+        (
+            "\"sender\": \"14/18 Inter 500 text\"",
+            "\"sender\": \"14/18 Inter 600 text\"",
+            "type.product.sender",
+        ),
+        (
+            "\"message\": \"14/20 Inter 400 text\"",
+            "\"message\": \"14/18 Inter 400 text\"",
+            "type.product.message",
+        ),
+        (
+            "\"code\": \"13/20 Geist Mono 400 text\"",
+            "\"code\": \"13/20 Inter 400 text\"",
+            "type.product.code",
+        ),
+        ("\"meta\": \"12/16 Inter 400 text3\",", "", "has no `meta`"),
+        (
+            "\"meta\": \"12/16 Inter 400 text3\",",
+            "\"meta\": \"12/16 Inter 400 text3\",\n      \"made_up\": \"12/16 Inter 400 text3\",",
+            "`type.product.made_up`",
+        ),
+        ("        420,\n", "", "type.text.weights"),
+    ];
+    for (says, changed, names) in planted {
+        assert!(json.contains(says), "control: the json says {says:?}");
+        let found = json_type_problems(&json.replacen(says, changed, 1), &root);
+        assert!(
+            found.iter().any(|p| p.contains(names)),
+            "control: {says:?} changed to {changed:?} is caught: {found:#?}"
+        );
+    }
+    let found = json_type_problems(&json, &root);
+    assert!(
+        found.is_empty(),
+        "{JSON} and the roles disagree. Change the json to say what the code says:\n{}",
         found.join("\n")
     );
 }
