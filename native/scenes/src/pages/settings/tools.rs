@@ -2212,4 +2212,82 @@ mod tests {
         assert_eq!(super::grant_link(Grant::ScreenRecording).1, "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
         assert_eq!(super::grant_link(Grant::ScreenRecording).0, "Screen Recording");
     }
+
+    /// A row drawn as the kit's list row: its height, its logo's box in the lead column, its name where every row's
+    /// title starts.
+    fn is_the_kits_row(cx: &mut gpui::VisualTestContext, sel: &str) {
+        use nova_kit::controls::{item::ITEM_PAD, ITEM_H, ITEM_TEXT_X, LEAD};
+        let css = |p: gpui::Pixels| f32::from(p) / f32::from(nova_kit::units::u(1.));
+        let mut at = |s: String| {
+            let s: &'static str = Box::leak(s.into_boxed_str());
+            cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} drawn"))
+        };
+        let (row, lead, name) = (at(sel.to_string()), at(format!("{sel}-lead")), at(format!("{sel}-title-label")));
+        assert_eq!(css(row.size.height), ITEM_H, "{sel}: the one row height");
+        assert_eq!((css(lead.origin.x - row.origin.x), css(lead.size.width)), (ITEM_PAD, LEAD), "{sel}: its logo in the lead column");
+        assert_eq!(css(name.origin.x - row.origin.x), ITEM_TEXT_X, "{sel}: its name where every row's title starts");
+    }
+
+    /// A state drawn as its glyph and its word: never the 6 px dot alone, never the word alone.
+    fn is_a_glyph_and_a_word(cx: &mut gpui::VisualTestContext, id: &str) {
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let mark = cx.debug_bounds(leak(format!("status-{id}-mark"))).unwrap_or_else(|| panic!("{id}: its state's mark"));
+        assert_eq!(f32::from(mark.size.width) / f32::from(nova_kit::units::u(1.)), nova_kit::controls::STATUS_GLYPH, "{id}: a glyph, not the dot");
+        assert!(cx.debug_bounds(leak(format!("status-{id}-label"))).is_some(), "{id}: and its word");
+    }
+
+    /// Connector and tool rows are the kit's list row, as Settings' other lists are: one height whether or not a line
+    /// hangs under the name, the logo bare in the lead column, the name where every row's title starts, the small
+    /// pill, and a connected row's state as a glyph and its word. They stood 68 high with a line under the name and 52
+    /// without, and a connected row drew a bare dot beside Manage.
+    #[gpui::test]
+    fn connector_and_tool_rows_are_the_kits_list_row(cx: &mut gpui::TestAppContext) {
+        super::stage_agents(vec![("gmail", "claude")], vec!["claude"]);
+        let cx = tools_window(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1400.)));
+        cx.run_until_parked();
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        // The tools under More tools, read off the page: connected ones (a line under the name) and offered ones.
+        let tools: Vec<String> = (0..super::TOOLS.len()).map(|i| format!("tool-{i}")).filter(|s| cx.debug_bounds(leak(s.clone())).is_some()).collect();
+        assert!(tools.len() >= 2, "More tools draws its rows: {tools:?}");
+        // Nova's own server connected, a service through an agent, one an agent could bring, one only offered.
+        for sel in ["github", "gmail", "drive", "slack"].map(|id| format!("connector-{id}")).into_iter().chain(tools) {
+            is_the_kits_row(cx, &sel);
+        }
+        is_a_glyph_and_a_word(cx, "connector-github");
+        for b in ["connector-manage-github", "connector-manage-gmail", "connector-connect-drive", "connector-connect-slack"] {
+            let h = f32::from(cx.debug_bounds(b).unwrap_or_else(|| panic!("{b} drawn")).size.height) / f32::from(nova_kit::units::u(1.));
+            assert_eq!(h, nova_kit::controls::PillSize::Small.height(), "{b}: the small pill");
+        }
+    }
+
+    /// The same for a connector that waits for its sign-in: its words carry the waiting glyph.
+    #[gpui::test]
+    fn a_waiting_connector_says_so_with_a_glyph_and_its_words(cx: &mut gpui::TestAppContext) {
+        let url = "https://example.test/authorize".into();
+        super::stage_sign_in("slack", Some(nova_data::seq_shell::providers::Connect::Browser { url, host: None }));
+        let cx = tools_window(cx);
+        is_a_glyph_and_a_word(cx, "connector-slack");
+    }
+
+    /// The same for Plugins: each is the kit's list row, and one already added says so with a glyph and the word. It
+    /// drew the bare word "Added" where the others drew an Add pill.
+    #[gpui::test]
+    fn plugin_rows_are_the_kits_list_row_and_added_is_a_state(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("plugins".into()), nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        let added = cx.update(|_, cx| super::ui(cx).plugins.clone());
+        assert_eq!(added.len(), super::data::PLUGINS.len());
+        assert!(added.contains(&true) && added.contains(&false), "the sample has plugins added and plugins on offer: {added:?}");
+        for (i, on) in added.iter().enumerate() {
+            is_the_kits_row(cx, &format!("plugin-{i}"));
+            if *on {
+                is_a_glyph_and_a_word(cx, &format!("plugin-{i}"));
+            } else {
+                let mark: &'static str = Box::leak(format!("status-plugin-{i}-mark").into_boxed_str());
+                assert!(cx.debug_bounds(mark).is_none(), "plugin {i}: on offer, no state");
+            }
+        }
+    }
 }
