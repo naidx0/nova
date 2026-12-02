@@ -997,3 +997,44 @@ fn the_top_bar_and_every_memory_part_fit_a_narrow_window(cx: &mut TestAppContext
     assert!(drawn(&mut vcx, "home-view-menu".into()) && !drawn(&mut vcx, "home-view-seg0".into()), "the widest sidebar: the views are a menu");
     clear(&mut vcx, "Home beside the widest sidebar");
 }
+
+/// Gmail into memory on the person's own store. With no server that has Gmail's tools, Import's From Gmail card
+/// offers Tools. An import's notes are listed by its one row in Requests: Imported, from Gmail, and each note opens.
+#[gpui::test]
+fn a_gmail_import_is_a_requests_row_from_gmail_and_its_notes_open(cx: &mut TestAppContext) {
+    use nova_data::seq_shell::gmail_import::{self, Mail};
+    let api = boot(cx, "memory-page-gmail");
+    let mail = |id: &str, subject: &str, body: &str| Mail {
+        id: id.into(),
+        from: "Rosa Vint <rosa@harbor-labs.example>".into(),
+        subject: subject.into(),
+        date: "2026-11-30T09:00:00Z".into(),
+        body: body.into(),
+        url: format!("https://mail.example/#all/{id}"),
+    };
+    let mails = [mail("t-1", "Launch date", "We moved the launch to April 14."), mail("t-2", "Invoices", "Send invoices to finance from May.")];
+    let done = gmail_import::write(&api.store.lock().unwrap(), "label:Clients", &mails, 0).unwrap();
+    assert_eq!((done.added, done.kept), (2, 0));
+    let row = api.store.lock().unwrap().mem_requests(1).unwrap().remove(0);
+    assert_eq!((row.via.as_str(), row.place.as_deref(), row.notes.len()), ("import", Some("Gmail"), 2));
+    let (_import, icx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("import".into()), Chrome::Mac));
+    let mut icx = icx.clone();
+    icx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1600.)));
+    draw(&mut icx);
+    assert!(drawn(&mut icx, "import-gmail".into()) && drawn(&mut icx, "import-gmail-connect".into()), "no Gmail server: the card offers Tools");
+    assert!(!drawn(&mut icx, "import-gmail-pick".into()), "and nothing to pick");
+    cx.update(|cx| show_part(3, cx));
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
+    let mut vcx = vcx.clone();
+    vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1200.)));
+    draw(&mut vcx);
+    assert!(drawn(&mut vcx, format!("memory-request-{}-action:import", row.id)), "the import's row");
+    click(&mut vcx, format!("memory-request-{}", row.id).leak());
+    draw(&mut vcx);
+    for uid in &row.notes {
+        assert!(drawn(&mut vcx, format!("memory-request-note-{uid}")), "its note {uid}");
+    }
+    click(&mut vcx, format!("memory-request-note-{}", row.notes[0]).leak());
+    draw(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| cx.global_mut::<Ui>().memory_note.clone()), Some(row.notes[0].clone()), "the note opens from the row");
+}

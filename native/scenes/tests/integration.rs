@@ -111,6 +111,8 @@ mod providers_models_review;
 mod providers_page;
 #[path = "providers_plans.rs"]
 mod providers_plans;
+#[path = "provider_tools.rs"]
+mod provider_tools;
 #[path = "quiet_text_hits.rs"]
 mod quiet_text_hits;
 #[path = "quit_while_woken.rs"]

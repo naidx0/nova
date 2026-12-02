@@ -356,6 +356,8 @@ pub struct MemOpts {
     pub aliases: String,
     pub origin: Origin,
     pub local_only: bool,
+    /// Words someone else wrote (an imported mail): kept unverified, as a run's note is, until the person accepts it.
+    pub unreviewed: bool,
 }
 
 /// One recalled entry and why it was given.
@@ -780,7 +782,8 @@ impl Store {
         self.mem_room(text.len())?;
         let at = now();
         // A bot's note from a run is untrusted until a person accepts it; the source is set by the harness, never the agent.
-        let reviewed = !(matches!(who, Who::Bot(_)) && opts.source.starts_with("run:"));
+        let reviewed =
+            !(matches!(who, Who::Bot(_)) && opts.source.starts_with("run:")) && !opts.unreviewed;
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         let same: Option<i64> = tx

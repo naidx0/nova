@@ -480,9 +480,10 @@ async fn tools_read_codex_services_too_and_keep_the_pick() {
         &through[3..],
         [("calendar", "claude"), ("calendar", "codex")]
     );
+    // Slack became a service agents bring (#96); the name no service has is the one to refuse.
     assert!(r
         .api
-        .tools_through_pick("slack".into(), "codex".into())
+        .tools_through_pick("nowhere".into(), "codex".into())
         .is_err());
     assert!(r
         .api
@@ -680,9 +681,10 @@ async fn removing_one_agent_from_a_service_removes_only_its_own_entry() {
             .await,
         Ok(Removal::OnPage("https://antigravity.google/docs/mcp"))
     );
+    // Slack became a service agents bring (#96); the name no service has is the one to refuse.
     assert!(hosted
         .api
-        .tools_through_remove("slack".into(), "codex".into())
+        .tools_through_remove("nowhere".into(), "codex".into())
         .await
         .is_err());
     for d in [

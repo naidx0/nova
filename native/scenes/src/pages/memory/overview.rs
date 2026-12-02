@@ -117,10 +117,10 @@ pub fn kind_word(k: MatchKind) -> Option<&'static str> {
 }
 
 /// The actions a request can be, in the order the filter lists them: the log's word, then the table's.
-pub const ACTIONS: [(&str, &str); 5] = [("search", "Searched"), ("turn", "Recalled"), ("write", "Added"), ("update", "Changed"), ("keep", "Kept")];
+pub const ACTIONS: [(&str, &str); 6] = [("search", "Searched"), ("turn", "Recalled"), ("write", "Added"), ("update", "Changed"), ("keep", "Kept"), ("import", "Imported")];
 
-/// What a request did, in one word: a Pilot's search, a turn's recall, or a write (a new note, a note that replaced
-/// older ones on its topic, the same words kept again).
+/// What a request did, in one word: a Pilot's search, a turn's recall, a write (a new note, a note that replaced
+/// older ones on its topic, the same words kept again), or the person's import.
 pub fn action_word(via: &str) -> &'static str {
     ACTIONS.iter().find(|(v, _)| *v == via).map_or("Asked", |(_, w)| w)
 }
@@ -133,6 +133,7 @@ fn action_line(via: &str) -> &'static str {
         "write" => "Added a note",
         "update" => "Changed a note",
         "keep" => "Kept a note again",
+        "import" => "Imported notes",
         _ => "Asked memory",
     }
 }
@@ -223,6 +224,7 @@ fn fold_line(via: &str, n: usize) -> String {
         "write" => format!("Added {n} notes"),
         "update" => format!("Changed {n} notes"),
         "keep" => format!("Kept {n} notes again"),
+        "import" => format!("Imported {n} times"),
         _ => format!("Asked {n} times"),
     }
 }
@@ -924,6 +926,21 @@ mod tests {
         assert_eq!(["write", "update", "keep", "search", "turn"].map(is_write), [true, true, true, false, false]);
     }
 
+    /// An import is the person's: it says Imported, counts the notes it brought in, stands where its source is named,
+    /// is a filter of its own, and is not a read (the chart and the week's searches leave it out).
+    #[test]
+    fn an_import_says_imported_and_where_it_came_from() {
+        let mut r = req(1_000, "import");
+        (r.query, r.hits, r.place, r.thread) = ("label:Clients".into(), 3, Some("Gmail".into()), None);
+        assert_eq!((action_word(&r.via), notes_word(&r), where_word(&r)), ("Imported", "3 notes".to_string(), "Gmail"));
+        assert_eq!((action_line("import"), fold_line("import", 2)), ("Imported notes", "Imported 2 times".to_string()));
+        assert!(ACTIONS.iter().any(|(v, w)| *v == "import" && *w == "Imported"), "a filter of its own");
+        assert!(!is_write("import"));
+        let tz = jiff::tz::TimeZone::UTC;
+        let (turns, searches) = per_day(std::slice::from_ref(&r), jiff::civil::date(1970, 1, 1), 30, &tz);
+        assert_eq!(turns.iter().sum::<f64>() + searches.iter().sum::<f64>(), 0.0);
+    }
+
     /// The words asked are never in a row's cells: a read's Notes cell counts its notes and a write's names its note;
     /// Where says the chat, that it was deleted since, or that none was recorded.
     #[test]
@@ -1020,7 +1037,8 @@ mod tests {
         assert_eq!(ids(None, Some("search")), [1, 2]);
         assert_eq!(ids(Some("scout"), Some("search")), [1]);
         assert!(ids(Some("atlas"), Some("write")).is_empty());
-        assert_eq!(ACTIONS.map(|(_, w)| w), ["Searched", "Recalled", "Added", "Changed", "Kept"], "the action filter's order");
+        // Contract change: the person's import (Gmail into memory) is an action of the log too, last in the filter.
+        assert_eq!(ACTIONS.map(|(_, w)| w), ["Searched", "Recalled", "Added", "Changed", "Kept", "Imported"], "the action filter's order");
     }
 
     /// The quiet lines in words.
