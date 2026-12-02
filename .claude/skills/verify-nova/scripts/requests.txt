@@ -1,9 +1,11 @@
-# requests: a Pilot that asks first works alone; its ask waits in Needs you (Home and the sidebar inbox).
+# requests: a Pilot working alone asks before an install; its ask waits in Needs you (Home and the sidebar inbox).
+# A fresh profile has Home's "Pilots decide" on, so a plain command is approved on its own whatever the Pilot's own
+# permission; spending and installs still ask (seq-shell live.rs, apply_setup and PILOTS_DECIDE_ASKS).
 connect claude
 pilot Bo ask_first
 wait 1500
 theme light
-work bo Tidy the notes | ASK Bash touch notes.md
+work bo Add left-pad | ASK Bash npm install left-pad
 wait sb-working
 wait 4000
 open home
