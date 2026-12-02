@@ -2548,7 +2548,8 @@ is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` 
 failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
 CLI reports as connected still reads `connected`.
 
-**What one agent gets** (`connectors::agent_servers`; the app command comes with the page that draws it). One `AgentServer` per server in that agent's run config, Nova's own first:
+**What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
+draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:
 `{ "server": "seqc_github", "name": "GitHub", "from": "connector", "connector": "c-github", "answer": "ok", "tools":
 ["create_issue"], "tool_count": 26, "checked_at": 1792600000000, "error": "..." }`. `from` is `nova` (the `seq` server,
 with its tool count and no list), `connector` (each connector switched on for the agent; a teammate's own switch and
