@@ -64,6 +64,7 @@ mod message_files_tests;
 mod live_run_fold_tests;
 mod live_run_stage_tests;
 mod steady_run_tests;
+mod turn_ids_tests;
 mod side_thread_panel_tests;
 mod spacing_tests;
 mod thread_reading_tests;
