@@ -274,8 +274,7 @@ impl RenderOnce for Segmented {
 
 /// The width a view switch (`Segmented::view`) of `items` takes with `pad` either side of each word, as it lays out.
 pub fn view_width(items: &[&str], pad: f32, window: &Window) -> f32 {
-    let role = Role { size: PICK_WORD.size, ..Role::SECONDARY };
-    items.iter().map(|s| (2.0 * pad + measure(s, role, window)).ceil()).sum::<f32>() + 2.0 * sp_1
+    items.iter().map(|s| (2.0 * pad + measure(s, PICK_WORD, window)).ceil()).sum::<f32>() + 2.0 * sp_1
 }
 
 /// A label's width in CSS px at `role`, as the label is laid out.
