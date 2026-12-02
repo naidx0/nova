@@ -2115,6 +2115,62 @@ mod tests {
         assert_eq!(at(cx), before, "Try again stays on Tools, never opening the row's page");
     }
 
+    /// Coordinator, after #89 (its shot 05): a server added through Add MCP server that answered with its tools read
+    /// "2 tools" and still offered Connect. Connect switched it on for the agents: until it was pressed no Pilot got
+    /// the server. Adding it is connecting it, as the catalogue's Connect is: Save switches it on for every agent, and
+    /// the row says Connected, with no Connect.
+    #[gpui::test]
+    fn a_server_added_that_answers_reads_connected_with_no_connect(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("tools-added-connected");
+        let api = booted.api.clone();
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let _server = FakeServer::start(port);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
+        cx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1000.)));
+        cx.run_until_parked();
+        let click = |cx: &mut gpui::VisualTestContext, s: &'static str| {
+            let b = cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|_, cx| nova_kit::overlays::settle(cx));
+            cx.run_until_parked();
+        };
+        let until = |cx: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+            while !done(cx) {
+                assert!(std::time::Instant::now() < end, "never happened: {what}");
+                cx.run_until_parked();
+                cx.update(|w, cx| w.draw(cx).clear(cx));
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        click(cx, "add-mcp");
+        cx.simulate_input("Docs");
+        click(cx, "mcp-add-kind-seg1");
+        click(cx, "mcp-add-next");
+        click(cx, "mcp-add-url");
+        cx.simulate_input(&format!("http://127.0.0.1:{port}/mcp"));
+        click(cx, "mcp-add-next");
+        click(cx, "mcp-add-save");
+        let stored = || api.store.lock().unwrap().connectors().unwrap().into_iter().find(|c| c.name == "Docs");
+        // Save's count is over once the row's line is its answer.
+        let counted = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| super::super::mcp_add::fresh("c-docs", cx).is_some_and(|l| l.as_ref() != "Checking\u{2026}"));
+        until(cx, "the server to be added and counted", &|cx| counted(cx));
+        assert_eq!(stored().and_then(|c| c.tool_count), Some(2), "it answered with its tools");
+        let c = stored().unwrap();
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let (connected, connect) = (leak(format!("tile-{}-connected", c.id)), leak(format!("tile-{}-connect", c.id)));
+        until(cx, "the row to be drawn", &|cx| cx.debug_bounds(leak(format!("tile-{}", c.id))).is_some());
+        assert!(c.providers.values().any(|on| *on), "Save switched it on for the agents: {:?}", c.providers);
+        assert!(cx.debug_bounds(connected).is_some(), "the row says Connected");
+        assert!(cx.debug_bounds(connect).is_none(), "and offers no Connect");
+    }
+
     fn tools_window(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
         cx.update(nova_kit::theme::init);
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
