@@ -40,8 +40,8 @@ pub const SLIDER_SNAP: Duration = Duration::from_millis(120);
 pub const TRAY: Duration = Duration::from_millis(200);
 /// Owner-delegated choice (orchestrator ruling 4, Nov 5): the shimmer on a running tool call is a
 /// 1400 ms linear loop with a band about 30 % of the text width; reduced motion shows a static colour.
-/// The work-line shimmer (owner, Nov 16: "a little bit choppy"): a slower sweep with a wider feather,
-/// so the 30 fps decorative clock reads smooth instead of stepping.
+/// The work-line shimmer (owner, Nov 16: "a little bit choppy"): a slower sweep with a wider feather. It moves on
+/// every display frame ([`fluid_frame_in`]) and its band is never narrower than [`SHIMMER_LETTERS`].
 pub const SHIMMER: Duration = Duration::from_millis(2400);
 /// A skeleton's one shimmer sweep when what it waits for comes into focus; nothing moves after it. A loop's length,
 /// like [`SHIMMER`], so it sits beside it and not in the [`ease`] table of moves (the four tiers end at 260 ms).
@@ -566,8 +566,8 @@ pub fn fixed_clock() -> bool {
     VIRTUAL_NOW.with(|v| v.get()).is_some()
 }
 
-/// Decorative loops (live pilot marks, spinners, the shimmer, the recording waveform) redraw at
-/// most this often: 30 a second, not every vsync (PERFORMANCE.md slice B).
+/// Decorative loops (live pilot marks, spinners, the recording waveform) redraw at most this often: 30 a second, not
+/// every vsync (PERFORMANCE.md slice B). The shimmer's band is the one loop on display frames ([`fluid_frame_in`]).
 pub const DECORATIVE_FRAME: Duration = Duration::from_millis(33);
 
 /// One frame of the spec's 60 Hz clock.
@@ -642,7 +642,24 @@ pub fn decorative_wake_in(bounds: gpui::Bounds<gpui::Pixels>, after: Duration, w
     .detach();
 }
 
-/// For a loop built while rendering (the spinner, the shimmer, the recording waveform): an invisible
+/// [`decorative_frame_in`] for a loop that reads as fluid only when it moves on every display frame: the shimmer's
+/// band, which stepped at the timer's 30 a second. It asks for the drawing view's next frame, under the same rules:
+/// nothing at rest, with the clock held, in a background window or while no part of `bounds` is on screen.
+pub fn fluid_frame_in(bounds: gpui::Bounds<gpui::Pixels>, window: &mut gpui::Window) {
+    if resting() || VIRTUAL_NOW.with(|v| v.get()).is_some() || !window.is_window_active() || !window.content_mask().bounds.intersects(&bounds) {
+        return;
+    }
+    ASKS.with(|a| a.set(a.get() + 1));
+    window.request_animation_frame();
+}
+
+/// [`decorative_probe`] on display frames ([`fluid_frame_in`]).
+pub fn fluid_probe() -> impl gpui::IntoElement {
+    use gpui::Styled;
+    gpui::canvas(|_, _, _| (), |bounds, _, window, _| fluid_frame_in(bounds, window)).absolute().size_full()
+}
+
+/// For a loop built while rendering (the spinner, the recording waveform): an invisible
 /// full-size probe to put inside the animated element, which asks for the loop's next frame only
 /// when the element is painted on screen ([`decorative_frame_in`]).
 pub fn decorative_probe() -> impl gpui::IntoElement {
@@ -1772,9 +1789,25 @@ pub fn shimmer_weight(x: f32, phase: f32) -> f32 {
     }
 }
 
-/// The shimmer's brightness (0..1) on letter `i` of a text of `n` letters, `t` after its loop began.
+/// The shimmer's band is at least this many letters wide. A band [`SHIMMER_BAND`] of the text is three letters on
+/// "Working", so the light jumped from letter to letter; over twelve, a letter's brightness is within about a quarter
+/// of its neighbour's.
+pub const SHIMMER_LETTERS: f32 = 12.0;
+
+/// The shimmer's brightness (0..1) on letter `i` of a text of `n` letters, `t` after its loop began: the band of
+/// [`shimmer_weight`], [`SHIMMER_BAND`] of the text wide and never under [`SHIMMER_LETTERS`], sweeping from off the
+/// text's left to off its right once every [`SHIMMER`].
 pub fn shimmer_at(i: usize, n: usize, t: Duration) -> f32 {
-    shimmer_weight((i as f32 + 0.5) / n.max(1) as f32, shimmer_phase(t))
+    let n = n.max(1) as f32;
+    let band = SHIMMER_BAND.max(SHIMMER_LETTERS / n);
+    let p = (t.as_secs_f32() / SHIMMER.as_secs_f32()).fract();
+    let phase = -band + p * (1.0 + 2.0 * band);
+    let d = ((i as f32 + 0.5) / n - phase).abs() / (band / 2.0);
+    if d >= 1.0 {
+        0.0
+    } else {
+        0.5 + 0.5 * (std::f32::consts::PI * d).cos()
+    }
 }
 
 #[cfg(test)]

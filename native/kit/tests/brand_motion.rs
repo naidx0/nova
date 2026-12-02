@@ -30,7 +30,7 @@ fn allowed(path: &str, list: &[&str]) -> bool {
 
 /// A loop that redraws by itself in `code`.
 fn loops(code: &str) -> bool {
-    ["decorative_frame(", "decorative_frame_in(", "decorative_wake_in(", "decorative_probe("].iter().any(|p| code.contains(p))
+    ["decorative_frame(", "decorative_frame_in(", "decorative_wake_in(", "decorative_probe(", "fluid_frame_in(", "fluid_probe("].iter().any(|p| code.contains(p))
 }
 
 /// Progress made from elapsed time by hand in `code`: a line that reads a time since something and divides its
@@ -97,6 +97,7 @@ fn every_source() -> Vec<(String, String)> {
 #[test]
 fn every_motion_goes_through_the_kits_tokens() {
     assert!(loops("motion::decorative_frame_in(bounds, window, cx)"));
+    assert!(loops(".child(motion::fluid_probe())"), "a loop on display frames is a loop too");
     assert!(timed("let k = now.duration_since(at).as_secs_f32() / FADE.as_secs_f32();"));
     assert!(!timed("let mins = since.elapsed().as_secs() / 60;"), "whole seconds for a label are not a motion");
     let all = sources();

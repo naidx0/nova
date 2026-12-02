@@ -354,7 +354,7 @@ pub fn shimmer_swept(text: impl Into<SharedString>, role: Role, base: Hsla, brig
     if !running || cx.reduce_motion() {
         return d.child(text);
     }
-    // Decorative: redraws by timer while the text is on screen, none while scrolled out of view.
+    // The band moves on every display frame while the text is on screen, and asks for none while scrolled out of view.
     let _ = window;
     if motion::staging() {
         let stand_in = styled(role, gpui::transparent_black()).child(StyledText::new(text.clone()));
@@ -381,7 +381,7 @@ fn shimmering(d: Div, text: SharedString, base: Hsla, bright: Hsla) -> Div {
             runs.push((at..at + ch.len_utf8(), HighlightStyle { color: Some(c), ..Default::default() }));
         }
     }
-    d.child(StyledText::new(text).with_highlights(runs)).child(motion::decorative_probe())
+    d.child(StyledText::new(text).with_highlights(runs)).child(motion::fluid_probe())
 }
 
 static SHIMMER_EPOCH: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
