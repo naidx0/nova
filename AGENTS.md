@@ -49,6 +49,9 @@ sequence --scene <id> --theme light|dark --shot <png>                 # render o
 ```
 
 - CI also runs a secret scan (gitleaks, `.gitleaks.toml`). Never add a real key to get past it.
+- A pull request's title is `type(scope): what changes` and its body follows `.github/pull_request_template.md`
+  (TL;DR, Problem, Cause, Change, Scope, Before and after, Verification), with no attribution footer; the `pr` workflow
+  checks both (CONTRIBUTING.md).
 - Run the native tests with nextest: each test gets its own process, and the motion tests need that.
 - Never `cargo fmt` under `native/`: it is hand-formatted and source-reading tests break.
 - Prove a change in the real app with `.claude/skills/verify-nova/SKILL.md`: launch, doctor, drive, shots, cleanup.
