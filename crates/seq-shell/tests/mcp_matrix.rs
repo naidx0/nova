@@ -91,7 +91,9 @@ struct HttpServer {
 
 impl HttpServer {
     fn start(record: &Path) -> Self {
-        let mut child = Command::new("node")
+        let mut node = Command::new("node");
+        sequence_core::process::hide_console(&mut node);
+        let mut child = node
             .arg(fixture("fake-mcp/server.mjs"))
             .args(["--http", "--tools", "2", "--record"])
             .arg(record)
@@ -341,7 +343,7 @@ async fn finished(ended: oneshot::Receiver<Option<Outcome>>, cell: &str) {
 }
 
 /// One cell: `agent` against connector `c`, whose fake server records to `record` and answers a call with text that
-/// starts with `answer`. Two turns, each in a chat of its own: the person says no, then yes.
+/// holds `answer`. Two turns, each in a chat of its own: the person says no, then yes.
 async fn cell(
     rig: &mut Rig,
     project: &Path,
@@ -430,8 +432,10 @@ async fn cell(
         (&Value::from("tool_0"), &Value::from(agent)),
         "{at}: (d) the server got the agent's call"
     );
+    // The wrapper hands the answer over fenced as data from the connector; the tool's own text follows the fence.
+    let result = text.split(" result: ").nth(1).unwrap_or_default();
     assert!(
-        text.contains(&format!(" result: {answer}")),
+        result.contains(answer),
         "{at}: (d) the tool's answer did not come back into the turn: {text}"
     );
     assert!(rig.asks.try_recv().is_err(), "{at}: one question per call");
