@@ -68,6 +68,32 @@ pub fn fresh(id: &str, cx: &App) -> Option<SharedString> {
     cx.try_global::<Fresh>().and_then(|f| f.0.get(id).cloned())
 }
 
+/// Whether connector `id`'s count is under way.
+pub fn checking(id: &str, cx: &App) -> bool {
+    fresh(id, cx).is_some_and(|l| l == CHECKING)
+}
+
+/// Count connector `id`'s tools now, off the window's thread ([`CHECKING`] meanwhile), then say what it found on its
+/// row and read the page again: Save's first count, and Try again on a server that did not answer.
+pub fn recount(api: Arc<Api>, id: String, handle: gpui::AnyWindowHandle, cx: &mut App) {
+    say(&id, CHECKING, cx);
+    cx.spawn(async move |cx| {
+        let job = nova_data::seq_shell::rt::spawn({
+            let id = id.clone();
+            async move { api.connector_test(id).await }
+        });
+        let line = job
+            .await
+            .map(|r| r.map(counted).unwrap_or_else(|e| e.into()))
+            .unwrap_or_else(|e| e.to_string().into());
+        cx.update(|cx| {
+            say(&id, line, cx);
+            let _ = handle.update(cx, |_, w, cx| update(w, cx, |s| s.reload()));
+        });
+    })
+    .detach();
+}
+
 fn say(id: &str, line: impl Into<SharedString>, cx: &mut App) {
     cx.default_global::<Fresh>()
         .0
@@ -245,23 +271,13 @@ fn save(api: Option<Arc<Api>>, form: Rc<RefCell<Form>>, w: &mut Window, cx: &mut
                 });
             }
         };
-        let id = c.id;
         cx.update(|cx| {
-            say(&id, CHECKING, cx);
             let _ = handle.update(cx, |_, w, cx| {
                 overlays::close(w, cx);
                 update(w, cx, |s| s.reload());
             });
+            recount(api, c.id, handle, cx);
         });
-        let job = nova_data::seq_shell::rt::spawn({
-            let id = id.clone();
-            async move { api.connector_test(id).await }
-        });
-        let line = job
-            .await
-            .map(|r| r.map(counted).unwrap_or_else(|e| e.into()))
-            .unwrap_or_else(|e| e.to_string().into());
-        cx.update(|cx| say(&id, line, cx));
     })
     .detach();
 }

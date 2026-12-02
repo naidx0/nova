@@ -4148,7 +4148,9 @@ mod sign_in_tests {
         let (state, why) = row("linear");
         assert_eq!(state, ToolState::Broken, "{why:?}");
         let why = why.expect("a broken row says why");
-        assert!(why.contains("did not answer"), "{why}");
+        // Contract change (coordinator, after #85): the reason is plain words naming the address, not the HTTP
+        // library's "did not answer: error sending request for url (...)".
+        assert_eq!(why, format!("nothing answered at 127.0.0.1:{port}"));
         assert!(!why.contains("tok-fake-r6"), "{why}");
         // Up again at the same address: the next probe brings it back.
         let _again = FakeHttp::start(port);
@@ -4899,7 +4901,11 @@ mod sign_in_tests {
         let (n, row) = (renews.load(Ordering::SeqCst), kept_401(&c).is_some());
         BRIDGES.forget(&format!("{}\n", c.id));
         assert!(
-            e2.contains("did not answer") && n == 1 && !row,
+            // Contract change (after #85): the dropped connection says so in plain words, not "did not answer: ...".
+            (e2.ends_with("closed the connection without answering")
+                || e2.starts_with("nothing answered at "))
+                && n == 1
+                && !row,
             "the dropped connection came back as {e2:?}; renews {n} (want 1); kept 401: {row}"
         );
     }
