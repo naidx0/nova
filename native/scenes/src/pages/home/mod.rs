@@ -478,21 +478,45 @@ pub const VIEWS: [&str; 4] = ["Home", "Docs", "Usage", "Memory"];
 /// Memory's place in [`VIEWS`].
 pub const MEMORY_VIEW: usize = 3;
 
-/// The header's view switch with view `selected` lit: Home, Docs and Usage open on Home, Memory opens its page.
-pub fn view_switch(selected: usize) -> gpui::AnyElement {
-    let switch = Segmented::view("home-view", VIEWS, selected).on_change(|i, window, cx| {
+/// The header's view switch with view `selected` lit: Home, Docs and Usage open on Home, Memory opens its page. It
+/// stands whole in the bar, clear of the window's controls: where the bar is too narrow for it (a small window, a wide
+/// sidebar, Large text) its words sit closer, and where they still would not fit it is a menu naming the open view.
+pub fn view_switch(selected: usize, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
+    fn pick(i: usize, window: &mut Window, cx: &mut App) {
         if i == MEMORY_VIEW {
             return ui::go(nova_shell::sidebar::memory(), window, cx);
         }
         open_tab(Tab::ALL[i], window, cx);
         ui::go(Route::Home, window, cx);
-    });
+    }
+    let w = match nova_kit::overlays::root_size().0 {
+        w if w > 0. => w,
+        _ => f32::from(window.viewport_size().width),
+    };
+    let room = nova_shell::header::custom_title_room(w, nova_shell::chrome::active(cx));
+    // Its own padding, centred on the bar; else its words closer and the centring gap given up.
+    let fit = [(nova_kit::controls::segmented::PICK_PAD, BAR_GAP), (TIGHT_PAD, 0.)].into_iter().find(|&(p, gap)| nova_kit::controls::segmented::view_width(&VIEWS, p, window) <= room - gap);
+    let lead = fit.map_or(BAR_GAP, |(_, gap)| gap);
+    let switch = match fit {
+        Some((p, _)) => Segmented::view("home-view", VIEWS, selected).padding(p).on_change(pick).into_any_element(),
+        None => {
+            let menu = crate::pages::settings::ui::choice_of("home-view", VIEWS[selected], VIEWS.iter().map(|&v| v.into()).collect()).on_pick(|v, window, cx| {
+                if let Some(i) = VIEWS.iter().position(|&x| *x == *v) {
+                    pick(i, window, cx);
+                }
+            });
+            div().debug_selector(|| "home-view-menu".into()).child(menu).into_any_element()
+        }
+    };
     // The switch says which view is open, so it stands in the bar's centre, where a page's name stands, and the bar
     // draws no name beside it (401 said "Home" twice). A page's own title takes the bar's left column, which ends one
     // gap short of the bar's right end: as far in on its left keeps the switch on the bar's centre.
     let switch = div().debug_selector(|| "home-view".into()).occlude().child(switch);
-    div().w_full().pl(u(BAR_GAP)).flex().justify_center().child(switch).into_any_element()
+    div().w_full().pl(u(lead)).flex().justify_center().child(switch).into_any_element()
 }
+
+/// The padding either side of a view's word when the bar is too narrow for the switch's own.
+const TIGHT_PAD: f32 = 8.;
 
 pub fn page(window: &mut Window, cx: &mut App) -> Page {
     let s = state(cx);
@@ -501,7 +525,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
         Tab::Docs => docs::body(&s, window, cx),
         Tab::Usage => usage::body(&s, window, cx),
     };
-    Page { title: HeaderTitle::Custom(view_switch(s.tab.index())), right: None, body }
+    Page { title: HeaderTitle::Custom(view_switch(s.tab.index(), window, cx)), right: None, body }
 }
 
 /// The gap between the top bar's columns (nova_shell::header).
