@@ -399,3 +399,31 @@ async fn a_count_says_whether_the_wrapper_defers_the_list() {
         assert_eq!(got.deferred, deferred, "{tools} tools in {pages} pages");
     }
 }
+
+/// On Windows a `#!` script starts as the interpreter its first line names. When that interpreter is not installed, the
+/// reason names it: the script is there, and naming the script would send the person looking for the wrong thing.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_script_whose_interpreter_is_missing_names_the_interpreter() {
+    use sequence_core::connectors::{not_started, spawn_server};
+    let dir = std::env::temp_dir().join(format!("seq-probe-interp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("plugin");
+    std::fs::write(&script, "#!/usr/bin/env no-such-interpreter-5521\n").unwrap();
+    let script = script.to_string_lossy().into_owned();
+    let why = |program: &str| match spawn_server(program, &[], &[]) {
+        Ok(_) => panic!("{program} started"),
+        Err(e) => not_started("Plugin", program, &[], &e),
+    };
+    let script_why = why(&script);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        script_why.contains("no command named no-such-interpreter-5521"),
+        "{script_why}"
+    );
+    // Control: a bare command that is not there is still named itself.
+    assert_eq!(
+        why("no-such-command-5521"),
+        "Plugin did not start: this computer has no command named no-such-command-5521."
+    );
+}

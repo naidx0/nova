@@ -49,19 +49,6 @@ fn fail(msg: impl std::fmt::Display) -> ! {
     std::process::exit(2)
 }
 
-/// Why a server did not start, in words a person can act on.
-fn not_started(name: &str, program: &str, e: &std::io::Error) -> String {
-    match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            format!("{name} did not start: this computer has no command named {program}.")
-        }
-        std::io::ErrorKind::PermissionDenied => {
-            format!("{name} did not start: {program} is not allowed to run.")
-        }
-        _ => format!("{name} did not start: {e}"),
-    }
-}
-
 /// Ask the run's approval hub about one call (fail closed: no run, no hub, no yes).
 async fn approve(
     socket: &str,
@@ -251,7 +238,7 @@ pub async fn run(args: &[String]) {
         fail(format!("{name} did not start: {e}"));
     }
     let child = cx::spawn_server(program, &args[dash + 2..], &env)
-        .unwrap_or_else(|e| fail(not_started(&name, program, &e)));
+        .unwrap_or_else(|e| fail(cx::not_started(&name, program, &env, &e)));
     // The grant (#1051): a call or method out of it is refused here, before the hub is asked. #1205: it is the app's
     // stored row's grant, asked over `--socket` before every tool or scoped method (as the HTTP bridge reloads the row),
     // so a scope turned off mid-run refuses the next message; no answer (no app, no row, an error) is no scopes.

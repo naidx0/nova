@@ -1649,6 +1649,24 @@ fn stripped_var(key: &std::ffi::OsStr) -> bool {
         || crate::accounts::SECRET_VARS.contains(&k.as_str())
 }
 
+/// Why [`spawn_server`] could not start `program` (with the server's `env`), in words a person can act on.
+pub fn not_started(
+    name: &str,
+    program: &str,
+    _env: &[(String, String)],
+    e: &std::io::Error,
+) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            format!("{name} did not start: this computer has no command named {program}.")
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            format!("{name} did not start: {program} is not allowed to run.")
+        }
+        _ => format!("{name} did not start: {e}"),
+    }
+}
+
 /// Start a stdio server with piped stdin and stdout, `env` added, in its own process tree (a Job Object on Windows, a
 /// process group on Unix) that is killed when the handle drops. The [`stripped_var`]s are taken out first (#1221), so a
 /// wrapper's run secret or an account key does not leak into the person's server by accident; `env` goes in after, so

@@ -58,3 +58,21 @@ lines.on("line", (line) => {
     let own = own.expect("the script starts by itself");
     assert_eq!(own.tools.len(), 1, "{:?}", own.tools);
 }
+
+/// When a `#!` script's interpreter is not installed, the reason names that interpreter, not the script that is there.
+#[cfg(windows)]
+#[test]
+fn a_script_whose_interpreter_is_missing_names_the_interpreter() {
+    use nova_data::sequence_core::connectors::{not_started, spawn_server};
+    let dir = std::env::temp_dir().join(format!("nova-connector-interp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("plugin");
+    std::fs::write(&script, "#!/usr/bin/env no-such-interpreter-5521\n").unwrap();
+    let script = script.to_string_lossy().into_owned();
+    let why = |program: &str| nova_data::seq_shell::rt::block_on(async { match spawn_server(program, &[], &[]) { Ok(_) => panic!("{program} started"), Err(e) => not_started("Plugin", program, &[], &e) } });
+    let script_why = why(&script);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(script_why.contains("no command named no-such-interpreter-5521"), "{script_why}");
+    // Control: a bare command that is not there is still named itself.
+    assert_eq!(why("no-such-command-5521"), "Plugin did not start: this computer has no command named no-such-command-5521.");
+}
