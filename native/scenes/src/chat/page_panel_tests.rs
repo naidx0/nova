@@ -754,3 +754,105 @@ fn a_page_beside_a_pilots_thread_by_its_code_pane_keeps_its_close(cx: &mut TestA
     }
     assert!(!view.read_with(vcx, |v, _| v.beside), "on its own page the DM's panes lift into the bar again");
 }
+
+/// "Make sure our pages actually have multiple formats": a page beside a chat reads as its page or as its markup, one
+/// press apart, as a file's page does in the Files pane (Page and Source).
+#[gpui::test]
+fn an_html_page_beside_a_chat_reads_as_its_page_or_its_source(cx: &mut TestAppContext) {
+    let api = boot("page-panel-source", cx);
+    let mate = api
+        .teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None)
+        .unwrap();
+    let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    api.store.lock().unwrap().add_message(dm, "user", "text", "show my usage").unwrap();
+    api.store.lock().unwrap().add_artifact(dm, "usage", "Your usage", "", "html", "html", "<h1>Usage</h1>\n<p>Twelve runs.</p>").unwrap();
+    let start = Route::Dm(mate.id.clone().into());
+    let (nova, vcx) = cx.add_window_view({
+        let r = start.clone();
+        move |_, _| Nova::new(r, Chrome::Mac)
+    });
+    for _ in 0..3 {
+        frame(&nova, vcx);
+    }
+    let view = vcx
+        .update(|_, cx| {
+            let views: Vec<_> = super::store(cx).views.values().cloned().collect();
+            views.into_iter().find(|v| v.read(cx).model.real.as_ref().and_then(|r| r.thread_id) == Some(dm))
+        })
+        .expect("the DM's view");
+    vcx.update(|window, cx| super::items::open_link(super::items::Link::Chip("artifact/usage"), &view.downgrade(), window, cx));
+    for _ in 0..2 {
+        frame(&nova, vcx);
+    }
+    assert!(vcx.debug_bounds("page-panel-web").is_some(), "control: the page shows first");
+    assert!(vcx.debug_bounds("page-panel-source").is_none());
+    let source = vcx.debug_bounds("page-panel-mode-seg1").expect("Page and Source in the pane's head").center();
+    vcx.simulate_click(source, gpui::Modifiers::none());
+    for _ in 0..2 {
+        frame(&nova, vcx);
+    }
+    assert!(vcx.debug_bounds("page-panel-source").is_some(), "Source shows the page's markup");
+    assert!(vcx.debug_bounds("page-panel-web").is_none(), "in place of the page");
+    let page = vcx.debug_bounds("page-panel-mode-seg0").expect("Page").center();
+    vcx.simulate_click(page, gpui::Modifiers::none());
+    for _ in 0..2 {
+        frame(&nova, vcx);
+    }
+    assert!(vcx.debug_bounds("page-panel-web").is_some(), "and back to the page");
+}
+
+/// Pointcast 2026-12-02 (13, 26): file links in a chat opened in Notepad or Notion, and "Source `model-factory.md`"
+/// opened the Files pane on "Cannot read model-factory.md": the thread's folder was Agent Work, while the run had
+/// written `Pure3SI/docs/model-factory.html` by its whole path, the brief beside it. A file link opens inside Nova, in
+/// the thread's Files pane, at the file the run meant (the system app is never asked: the test platform has none).
+#[gpui::test]
+fn a_file_link_opens_in_the_pane_at_the_file_the_run_meant(cx: &mut TestAppContext) {
+    let api = boot("file-link-resolve", cx);
+    let dir = std::env::temp_dir().join(format!("file-link-resolve-{}", std::process::id()));
+    let (folder, docs) = (dir.join("Agent Work"), dir.join("Pure3SI").join("docs"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(docs.join("model-factory.md"), "# Model Factory\n").unwrap();
+    std::fs::write(docs.join("model-factory.html"), "<h1>Model Factory</h1>").unwrap();
+    std::fs::write(dir.join("crash.log"), "panicked at nested_pump.rs\n").unwrap();
+    let id = {
+        let s = api.store.lock().unwrap();
+        let id = s.create_thread_as("Pure3SI page", "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
+        s.add_message(id, "user", "text", "make the brief a page").unwrap();
+        let wrote = nova_data::serde_json::json!({"type": "step", "kind": "edit", "label": "Wrote", "target": docs.join("model-factory.html").to_string_lossy(), "status": "done"});
+        s.add_message(id, "assistant", "step", &wrote.to_string()).unwrap();
+        s.add_message(id, "assistant", "text", "Done. Source `model-factory.md` untouched.").unwrap();
+        id
+    };
+    let start = crate::pages::surfaces::real_route(id, &crate::pages::surfaces::Open::Changes);
+    let (nova, vcx) = cx.add_window_view({
+        let r = start.clone();
+        move |_, _| Nova::new(r, Chrome::Mac)
+    });
+    for _ in 0..3 {
+        frame(&nova, vcx);
+    }
+    let view = vcx
+        .update(|_, cx| {
+            let views: Vec<_> = super::store(cx).views.values().cloned().collect();
+            views.into_iter().find(|v| v.read(cx).model.real.as_ref().and_then(|r| r.thread_id) == Some(id))
+        })
+        .expect("the thread's view");
+    let whole = |p: std::path::PathBuf| p.to_string_lossy().replace('\\', "/");
+    let opened = |vcx: &mut VisualTestContext| match nova.read_with(vcx, |n, _| n.route.clone()) {
+        Route::Surface(_, key) => key.to_string(),
+        r => format!("{r:?}"),
+    };
+
+    // A bare name the run's folder does not hold: the file beside what the run wrote.
+    vcx.update(|window, cx| super::items::open_link(super::items::Link::Chip("file/model-factory.md"), &view.downgrade(), window, cx));
+    frame(&nova, vcx);
+    assert_eq!(opened(vcx), format!("file/{}", whole(docs.join("model-factory.md"))), "the brief, in the pane");
+
+    // A whole path outside the folder: in the pane too, never the system app.
+    let log = format!("file/{}", whole(dir.join("crash.log")));
+    vcx.update(|window, cx| super::items::open_link(super::items::Link::Chip(&log), &view.downgrade(), window, cx));
+    frame(&nova, vcx);
+    assert_eq!(opened(vcx), log, "the log, in the pane");
+    let _ = std::fs::remove_dir_all(&dir);
+}

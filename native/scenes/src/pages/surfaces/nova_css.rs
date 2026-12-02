@@ -216,6 +216,45 @@ mod tests {
         assert!(body[0].contains("680px"), "a plain page still reads in its 680 column: {}", body[0]);
     }
 
+    /// The ground and ink a page is given, from its injected sheet.
+    fn ground(page: &str) -> (bool, String) {
+        let dark = page.contains("color-scheme:dark;");
+        let bg = page.split("--seq-bg:").nth(1).and_then(|r| r.split(';').next()).unwrap_or_default().to_string();
+        (dark, bg)
+    }
+
+    /// Pointcast 2026-12-02 08: a page styled for a light ground (its own dark ink, no ground of its own, as a browser
+    /// shows it on white) was given the dark app's ground and colour scheme, and read as dark text on dark. A page
+    /// renders as its author styled it: one with its own design and no word on dark gets the light ground, one that
+    /// asks for dark only gets dark, one that supports both and a plain page follow the app.
+    #[test]
+    fn a_page_keeps_the_scheme_its_author_styled_it_for() {
+        let (light, dark) = (Theme::light(), Theme::dark());
+        let (light_bg, dark_bg) = (css(light.bg), css(dark.bg));
+        let authored = "<html><head><style>body{color:#1a1a1a;font:16px sans-serif}.box{border:1px solid #e5e5e5}</style></head><body><h1>Model Factory</h1></body></html>";
+        assert_eq!(ground(&with_tokens(authored, &dark)), (false, light_bg.clone()), "a light page in the dark app keeps a light ground");
+        assert_eq!(ground(&with_tokens(authored, &light)), (false, light_bg.clone()));
+        let inline = "<p style=\"color:#222\">Plan</p>";
+        assert_eq!(ground(&with_tokens(inline, &dark)), (false, light_bg.clone()), "inline colours are a design too");
+
+        let dark_only = "<html><head><meta name=\"color-scheme\" content=\"dark\"><style>body{background:#0b0b0c;color:#fff}</style></head></html>";
+        assert_eq!(ground(&with_tokens(dark_only, &light)), (true, dark_bg.clone()), "a dark page in the light app stays dark");
+        let dark_css = "<style>:root{color-scheme: dark}body{color:#eee}</style><p>x</p>";
+        assert_eq!(ground(&with_tokens(dark_css, &light)), (true, dark_bg.clone()));
+        let meta_first = "<meta content='dark' name='color-scheme'><style>body{color:#eee}</style>";
+        assert_eq!(ground(&with_tokens(meta_first, &light)), (true, dark_bg.clone()), "attribute order does not matter");
+
+        let both = "<style>body{color:#111}@media (prefers-color-scheme: dark){body{color:#eee}}</style><p>x</p>";
+        assert_eq!(ground(&with_tokens(both, &dark)), (true, dark_bg.clone()), "a page that supports both follows the app");
+        assert_eq!(ground(&with_tokens(both, &light)), (false, light_bg.clone()));
+        let both_meta = "<meta name=\"color-scheme\" content=\"light dark\"><style>body{color:CanvasText}</style>";
+        assert_eq!(ground(&with_tokens(both_meta, &dark)), (true, dark_bg.clone()));
+
+        let plain = "<h1>Plan</h1><p>No design of its own.</p>";
+        assert_eq!(ground(&with_tokens(plain, &dark)), (true, dark_bg), "control: a plain page reads as Nova, in the app's dark");
+        assert_eq!(ground(&with_tokens(plain, &light)), (false, light_bg));
+    }
+
     /// Tokens go first in the head, wrap a fragment, and are never added twice.
     #[test]
     fn the_tokens_go_first_and_once() {

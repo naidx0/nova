@@ -498,6 +498,28 @@ mod tests {
         assert!(ws.read("../Cargo.toml").is_err(), "never leaves the root");
     }
 
+    /// A file a run named by its whole path outside the thread's folder (Pointcast 2026-12-02: `model-factory.md` in
+    /// another project while the thread's folder was Agent Work) reads in the pane, in a folder or none; a relative
+    /// name still never climbs out of the folder.
+    #[test]
+    fn a_file_named_by_its_whole_path_reads_in_any_workspace() {
+        let dir = std::env::temp_dir().join(format!("ws-abs-{}", std::process::id()));
+        let (root, other) = (dir.join("Agent Work"), dir.join("Pure3SI").join("docs"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let file = other.join("model-factory.md");
+        std::fs::write(&file, "# Model Factory\n").unwrap();
+        let whole = file.to_string_lossy().replace('\\', "/");
+        let ws = DiskWorkspace::folder(&root);
+        assert_eq!(ws.read(&whole).unwrap(), b"# Model Factory\n");
+        assert_eq!(ws.abs(&whole).map(|p| p.exists()), Some(true));
+        assert_eq!(NoFolder.read(&whole).unwrap(), b"# Model Factory\n", "a thread with no folder reads it too");
+        assert!(NoFolder.abs(&whole).is_some());
+        assert!(ws.read("../Pure3SI/docs/model-factory.md").is_err(), "control: a relative name never leaves the folder");
+        assert!(NoFolder.read("model-factory.md").is_err(), "control: no folder, no relative names");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn changes_are_read_from_disk_with_the_reference_counts() {
         let ws = DiskWorkspace::fixture();

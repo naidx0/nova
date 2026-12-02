@@ -256,6 +256,19 @@ pub fn target(key: &str, folder: Option<&Path>) -> Target {
     }
 }
 
+/// The file a bare or relative name `rel` stands for on a thread working in `folder`, whose runs touched `touched`
+/// (whole paths, oldest first). `None` keeps the name as it is.
+pub fn resolve(rel: &str, folder: Option<&Path>, touched: &[String]) -> Option<PathBuf> {
+    let _ = (rel, folder, touched);
+    None
+}
+
+/// The paths a thread's runs read and wrote, oldest first, from its stored rows.
+pub fn touched_paths(rows: &[nova_data::sequence_core::store::Message]) -> Vec<String> {
+    let _ = rows;
+    Vec::new()
+}
+
 /// The extension a published artifact of `kind` is written out with.
 pub fn artifact_ext(kind: &str, language: &str) -> &'static str {
     match (kind, language) {
@@ -397,16 +410,78 @@ mod tests {
             Target::Pane("file/out/pages.csv".into()),
             "an absolute path in the folder opens in the pane"
         );
+        // Was `Target::System`: a file the pane can show opened in Notepad or Notion when it sat outside the folder
+        // (Pointcast 2026-12-02, `crash.log`, `model-factory.md`). Every file Nova can show opens in its own pane,
+        // by its whole path; only what it cannot show (a spreadsheet, a Word file) goes to the system app.
         let outside = std::env::temp_dir().join("elsewhere.md");
+        let whole = outside.to_string_lossy().replace('\\', "/");
         assert_eq!(
             target(&format!("file/{}", outside.display()), f),
-            Target::System(outside)
+            Target::Pane(format!("file/{whole}"))
         );
+        assert_eq!(
+            target(&format!("file/{whole}"), None),
+            Target::Pane(format!("file/{whole}")),
+            "with no folder too"
+        );
+        let sheet = std::env::temp_dir().join("elsewhere.xlsx");
+        assert_eq!(target(&format!("file/{}", sheet.display()), f), Target::System(sheet), "control: a spreadsheet outside still goes to its app");
         assert_eq!(
             target("artifact/tiers", f),
             Target::Artifact("tiers".into())
         );
         assert_eq!(target("canvas", f), Target::Pane("canvas".into()));
+    }
+
+    /// Pointcast 2026-12-02 13 and 26: "Source `model-factory.md`" opened the pane on "Cannot read model-factory.md":
+    /// the name was read against the thread's folder (Agent Work) while the run had worked on
+    /// `Pure3SI/docs/model-factory.html` by its whole path. A bare or relative name resolves against where the run that
+    /// said it worked: the folder when the file is there, else a file of that name the run read or wrote, else that
+    /// name beside a file the run touched. Never a guessed root: nowhere known leaves the name as it was.
+    #[test]
+    fn a_bare_file_name_resolves_against_where_the_run_worked() {
+        let dir = std::env::temp_dir().join(format!("resolve-{}", std::process::id()));
+        let (folder, docs) = (dir.join("Agent Work"), dir.join("Pure3SI").join("docs"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("model-factory.md"), "# brief").unwrap();
+        std::fs::write(docs.join("model-factory.html"), "<h1>page</h1>").unwrap();
+        std::fs::write(docs.join("notes.md"), "n").unwrap();
+        std::fs::write(folder.join("here.md"), "h").unwrap();
+        let f = Some(folder.as_path());
+        let page = docs.join("model-factory.html").to_string_lossy().into_owned();
+        let notes = docs.join("notes.md").to_string_lossy().into_owned();
+
+        assert_eq!(resolve("model-factory.md", f, &[page.clone()]), Some(docs.join("model-factory.md")), "beside the page the run wrote");
+        assert_eq!(resolve("docs/model-factory.md", f, &[page.clone()]), Some(docs.join("model-factory.md")), "a relative path under a folder the run touched");
+        assert_eq!(resolve("notes.md", f, &[notes.clone(), page.clone()]), Some(docs.join("notes.md")), "a file of that name the run read");
+        assert_eq!(resolve("here.md", f, &[page.clone()]), None, "control: in the folder, the folder's (kept as it is)");
+        assert_eq!(resolve("missing.md", f, &[page.clone()]), None, "control: nowhere known, never guessed");
+        assert_eq!(resolve("model-factory.md", f, &[]), None, "control: nothing touched, nothing guessed");
+        assert_eq!(resolve(&page, f, &[]), None, "control: a whole path is kept");
+        assert_eq!(resolve("../Pure3SI/docs/notes.md", f, &[page]), None, "control: never climbs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The paths a thread's runs read and wrote, oldest first, from its stored rows: each read or edit step's target
+    /// and each artifact's path; words, commands and searches are not paths.
+    #[test]
+    fn the_paths_a_run_touched_come_from_its_step_rows() {
+        use nova_data::sequence_core::store::Message;
+        let row = |id: i64, kind: &str, body: &str| Message { id, thread_id: 1, role: "assistant".into(), kind: kind.into(), body: body.into(), created_at: id };
+        let rows = [
+            row(1, "text", "Here it is"),
+            row(2, "step", r#"{"type":"step","kind":"read","label":"Read","target":"C:\\w\\Pure3SI\\docs\\model-factory.md","status":"done"}"#),
+            row(3, "step", r#"{"type":"step","kind":"term","label":"Ran","target":"cargo test","status":"done"}"#),
+            row(4, "step", r#"{"type":"step","kind":"search","label":"Searched","target":"model factory","status":"done"}"#),
+            row(5, "step", r#"{"type":"step","kind":"edit","label":"Wrote","target":"C:\\w\\Pure3SI\\docs\\model-factory.html","status":"done"}"#),
+            row(6, "artifact", r#"{"type":"artifact","key":"k","title":"t","path":"C:\\w\\out\\plan.md","kind":"markdown"}"#),
+            row(7, "step", r#"{"type":"step","kind":"read","label":"Read","target":"","status":"done"}"#),
+        ];
+        assert_eq!(
+            touched_paths(&rows),
+            [r"C:\w\Pure3SI\docs\model-factory.md", r"C:\w\Pure3SI\docs\model-factory.html", r"C:\w\out\plan.md"]
+        );
     }
 
     /// Only a page inside the thread's folder is a Preview target. One outside is marked `System` here so a caller can

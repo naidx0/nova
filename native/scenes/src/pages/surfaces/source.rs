@@ -306,6 +306,39 @@ mod tests {
         assert!(!open);
     }
 
+    struct Host(Arc<Doc>);
+
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().child(view("src-test", self.0.clone(), 0., cx))
+        }
+    }
+
+    /// Pointcast 2026-12-02: a JSON file in the pane "doesn't really select anything". A file's text in the viewer
+    /// selects like any text: a drag from one line into the next picks the words across both, for Copy.
+    #[gpui::test]
+    fn a_files_text_selects_across_lines_for_copy(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_kit::selectable::bind_keys(cx);
+        });
+        let doc = Arc::new(Doc::new("{\n  \"name\": \"site\",\n  \"pages\": 3\n}\n", "config/site.json"));
+        let (_, vcx) = cx.add_window_view(|_, _| Host(doc));
+        vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(400.)));
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let run = vcx.debug_bounds("sel:src:src-test").expect("the file's text is a selectable run");
+        let row = gpui::px(ROW_H);
+        let (from, to) = (gpui::point(run.left() + gpui::px(1.), run.top() + row / 2.), gpui::point(run.left() + gpui::px(60.), run.top() + row * 1.5));
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let picked = vcx.update(|_, cx| nova_kit::selectable::selected_text(cx)).expect("the drag selected the file's words");
+        assert!(picked.starts_with("{\n") && picked.contains("\"na"), "across both lines: {picked:?}");
+    }
+
     #[test]
     fn a_large_file_loads_once_and_reloads_when_it_changes() {
         let dir = std::env::temp_dir().join(format!("source-view-{}", std::process::id()));

@@ -618,6 +618,11 @@ fn lines(
     }
 }
 
+/// A Markdown file's blocks.
+fn md_doc(ws: &dyn Workspace, file: &str) -> Result<Arc<Vec<Block>>, String> {
+    read_text(ws, file).map(|text| Arc::new(parse::markdown(&text)))
+}
+
 fn read_text(ws: &dyn Workspace, file: &str) -> Result<String, String> {
     ws.read(file)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -1321,6 +1326,24 @@ mod tests {
         assert_eq!(f[1].text, "\"pages\": [ 3 items ],");
         assert_eq!(f.len(), 5);
         assert_eq!(f[1].opens.as_deref(), Some("/pages"));
+    }
+
+    /// Pointcast 2026-12-02 13 ("look how it loads"): the Read view read and parsed the whole file again on every
+    /// frame. A Markdown file is parsed once and kept while it is unchanged on disk; a change is read again.
+    #[test]
+    fn a_markdown_file_is_parsed_once_until_it_changes() {
+        let dir = std::env::temp_dir().join(format!("md-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("brief.md"), "# Model Factory\n\nThe idea.\n").unwrap();
+        let ws = super::super::data::DiskWorkspace::folder(&dir);
+        let first = md_doc(&ws, "brief.md").expect("it reads");
+        assert!(matches!(first.first(), Some(Block::Heading(1, _))), "{first:?}");
+        assert!(Arc::ptr_eq(&first, &md_doc(&ws, "brief.md").unwrap()), "parsed once");
+        std::fs::write(dir.join("brief.md"), "# Model Factory\n\nThe idea, longer now.\n\n## Next\n").unwrap();
+        let again = md_doc(&ws, "brief.md").unwrap();
+        assert!(!Arc::ptr_eq(&first, &again) && again.len() > first.len(), "read again once it changed: {again:?}");
+        assert!(md_doc(&ws, "gone.md").is_err(), "control: a missing file says so");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Ticket 1059: data.rs lists .jpg as an image, so the codec set must decode it (8x8 px, 4x4 CSS px).
