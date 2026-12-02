@@ -848,6 +848,17 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
                 step_status(status),
             ))
         }
+        // How full the context is, and nothing else: no totals for the turn, and its cost is the whole session's.
+        SessionUpdate::UsageUpdate(u) => Some(AgentEvent::Usage {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+            reasoning_tokens: 0,
+            context_tokens: u.used,
+            context_window: u.size,
+            cost_micro_usd: None,
+        }),
         _ => None,
     }
 }
@@ -1919,15 +1930,34 @@ mod tests {
                 context_window,
                 cost_micro_usd,
             }) => {
-                let totals = [input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens];
+                let totals = [
+                    input_tokens,
+                    output_tokens,
+                    cache_read_tokens,
+                    cache_creation_tokens,
+                    reasoning_tokens,
+                ];
                 assert_eq!(totals, [0; 5], "no totals for the turn");
-                assert_eq!(cost_micro_usd, None, "a session's running cost is not the turn's");
+                assert_eq!(
+                    cost_micro_usd, None,
+                    "a session's running cost is not the turn's"
+                );
                 (context_tokens, context_window)
             }
             other => panic!("not a usage event: {other:?}"),
         };
-        assert_eq!(context(UsageUpdate::new(41_000, 200_000)), (41_000, 200_000));
-        assert_eq!(context(UsageUpdate::new(53_000, 200_000).cost(Cost::new(0.045, "USD"))), (53_000, 200_000));
-        assert_eq!(context(UsageUpdate::new(41_000, 0)), (41_000, 0), "no window: never a guess");
+        assert_eq!(
+            context(UsageUpdate::new(41_000, 200_000)),
+            (41_000, 200_000)
+        );
+        assert_eq!(
+            context(UsageUpdate::new(53_000, 200_000).cost(Cost::new(0.045, "USD"))),
+            (53_000, 200_000)
+        );
+        assert_eq!(
+            context(UsageUpdate::new(41_000, 0)),
+            (41_000, 0),
+            "no window: never a guess"
+        );
     }
 }

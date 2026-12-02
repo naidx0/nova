@@ -980,17 +980,25 @@ async fn an_acp_agents_usage_update_is_the_threads_context() {
     let usage = |evs: &[AgentEvent]| {
         evs.iter()
             .filter_map(|e| match e {
-                AgentEvent::Usage { context_tokens, context_window, .. } => Some((*context_tokens, *context_window)),
+                AgentEvent::Usage {
+                    context_tokens,
+                    context_window,
+                    ..
+                } => Some((*context_tokens, *context_window)),
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
-    for (knob, want) in [(Some("41000/200000"), vec![(41_000, 200_000)]), (None, vec![])] {
+    for (knob, want) in [
+        (Some("41000/200000"), vec![(41_000, 200_000)]),
+        (None, vec![]),
+    ] {
         let d = tempdir::Dir::new("acp-usage");
         let env: Vec<(&str, &str)> = knob.map(|k| ("FAKE_ACP_USAGE", k)).into_iter().collect();
-        let mut s = acp::AcpSession::start(SessionSpec::new(bin("fake-acp"), acp_account(&d, &env)))
-            .await
-            .unwrap();
+        let mut s =
+            acp::AcpSession::start(SessionSpec::new(bin("fake-acp"), acp_account(&d, &env)))
+                .await
+                .unwrap();
         s.prompt("hi").await.unwrap();
         let evs = until(&mut s, is_done).await;
         assert_eq!(usage(&evs), want, "{knob:?}: {evs:?}");
