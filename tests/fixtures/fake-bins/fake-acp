@@ -32,7 +32,11 @@ if os.environ.get("FAKE_TOKEN_PROBE"):  # written whole, then renamed into place
     with open(_probe + ".tmp", "w") as _f: _f.write(str(any(k.lower() == "seq_run_token" for k in os.environ)))
     os.replace(_probe + ".tmp", _probe)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import fake_shot
+try:
+    import fake_shot
+except ImportError:  # copied alone into a test's own folder, without the helper: no shot mode there
+    class fake_shot:
+        on = staticmethod(lambda: False)
 def out(o): o["jsonrpc"] = "2.0"; sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def chunk(sid, text): out({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
 def update(sid, u): out({"method": "session/update", "params": {"sessionId": sid, "update": u}})
