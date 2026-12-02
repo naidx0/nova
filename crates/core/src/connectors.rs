@@ -544,6 +544,28 @@ const NOTION_PACKAGE: &str = "@notionhq/notion-mcp-server";
 const LINEAR_URL: &str = "https://mcp.linear.app/mcp";
 const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
 
+/// The version each catalogue package runs at under `npx`. `npx -y <package>` alone fetches whatever release is newest
+/// on every start, so a release nobody here has read would run with the person's token and with the trust the tables
+/// and [`vetted`] give that server. The stored row keeps the bare name; a release of Nova moves a pin.
+const PINS: &[(&str, &str)] = &[
+    (GMAIL_PACKAGE, "1.1.11"),
+    (DRIVE_PACKAGE, "2025.1.14"),
+    (NOTION_PACKAGE, "2.6.1"),
+];
+
+/// A stdio server's arguments as they are run: under `npx`, a catalogue package named with no version runs at its pin
+/// ([`PINS`]). A version the person wrote themselves (`name@1.2.3`, `name@latest`) is theirs and stays.
+fn run_args(c: &Connector) -> Vec<String> {
+    let npx = std::path::Path::new(&c.command)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("npx"));
+    let pin = |a: &String| PINS.iter().find(|(p, _)| npx && a == p);
+    c.args
+        .iter()
+        .map(|a| pin(a).map_or_else(|| a.clone(), |(p, v)| format!("{p}@{v}")))
+        .collect()
+}
+
 /// The scope table for a server we know, by the server it runs (an exact stdio package or an exact HTTP URL), never
 /// by its name: a second account under another name keeps its table, and a server named after one we know gets none.
 fn table_of(c: &Connector) -> &'static [(&'static str, Scope)] {
@@ -1095,7 +1117,7 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         Kind::Stdio => {
             args.push("--".into());
             args.push(c.command.clone());
-            args.extend(c.args.iter().cloned());
+            args.extend(run_args(c));
         }
     }
     Launch {
@@ -2674,6 +2696,46 @@ mod tests {
         );
         assert_eq!(cfg["mcpServers"]["seqc_docs"]["command"], "seqd");
         assert_eq!(cfg["mcpServers"].as_object().unwrap().len(), 3);
+    }
+
+    /// `npx -y <package>` fetches whatever release is newest on every start, so a release nobody here has read would
+    /// run with the person's token. A catalogue package named with no version starts at the version pinned for it.
+    #[test]
+    fn a_catalogue_npx_package_starts_at_its_pinned_version() {
+        let ran = |command: &str, package: &str| {
+            let d = Draft {
+                name: "Pin".into(),
+                command: command.into(),
+                args: vec!["-y".into(), package.into()],
+                ..Default::default()
+            };
+            let l = launch(&validate(&d, &[], &[]).unwrap(), "seqd", "S", None);
+            assert_eq!(l.args[l.args.len() - 3..l.args.len() - 1], [command, "-y"]);
+            l.args.last().cloned().unwrap()
+        };
+        for package in [GMAIL_PACKAGE, DRIVE_PACKAGE, NOTION_PACKAGE] {
+            let got = ran("npx", package);
+            let version = got
+                .strip_prefix(&format!("{package}@"))
+                .unwrap_or_else(|| panic!("{got} has no version"));
+            let exact = version.split('.').count() == 3
+                && version
+                    .split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            assert!(exact, "{got}");
+            // The program's full path and its Windows shim are npx too.
+            assert_eq!(ran("C:/tools/npx.cmd", package), got);
+        }
+        // Negative controls: a version the person wrote, another package and another program stay as written.
+        for (command, package) in [
+            ("npx", format!("{NOTION_PACKAGE}@latest")),
+            ("npx", format!("{NOTION_PACKAGE}@1.0.0")),
+            ("npx", format!("{NOTION_PACKAGE}-evil")),
+            ("npx", "@modelcontextprotocol/server-github".to_string()),
+            ("node", NOTION_PACKAGE.to_string()),
+        ] {
+            assert_eq!(ran(command, &package), package, "{command}");
+        }
     }
 
     /// The scope env a thread-scoped `seq` gets (the merged server, ticket 1053): the same pairs `thread_launch` puts
