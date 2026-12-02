@@ -131,7 +131,7 @@ function python() {
 }
 
 /** A throwaway world for one run: the layout tests/fixtures' shot recipe uses, and the environment the app gets. */
-function makeWorld(run, o, script) {
+export function makeWorld(run, o, script) {
   const { world, evidence } = run;
   for (const d of ["bin", "data", "Studio", "tmp", ...CLIS.map((c) => `home/.${c}`)]) fs.mkdirSync(path.join(world, d), { recursive: true });
   fs.mkdirSync(path.join(evidence, "shots"), { recursive: true });
@@ -350,27 +350,29 @@ function list() {
   }
 }
 
-const [cmd, ...rest] = process.argv.slice(2);
-const o = opts(rest);
-if (cmd === "build") build();
-else if (cmd === "doctor") process.exit(doctor(o._[0]) ? 0 : 1);
-else if (cmd === "launch") {
-  const { run, ok } = await launch(o._[0], o);
-  if (!ok) die(`launch failed: run cleanup ${run.run}`);
-}
-else if (cmd === "wait") process.exit((await wait(o._[0], o)) ? 0 : 1);
-else if (cmd === "cleanup") process.exit(cleanup(o._[0]) ? 0 : 1);
-else if (cmd === "list") list();
-else if (cmd === "run") {
-  const { run, ok: up } = await launch(o._[0], o);
-  let ok = false;
-  try {
-    if (up) {
-      ok = doctor(run.run);
-      ok = (await wait(run.run, o)) && ok;
-    }
-  } finally {
-    ok = cleanup(run.run) && ok;
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const o = opts(rest);
+  if (cmd === "build") build();
+  else if (cmd === "doctor") process.exit(doctor(o._[0]) ? 0 : 1);
+  else if (cmd === "launch") {
+    const { run, ok } = await launch(o._[0], o);
+    if (!ok) die(`launch failed: run cleanup ${run.run}`);
   }
-  process.exit(ok ? 0 : 1);
-} else die("usage: verify-nova.mjs build | doctor [run] | launch <script> [opts] | wait <run> | cleanup <run> | run <script> [opts] | list", 2);
+  else if (cmd === "wait") process.exit((await wait(o._[0], o)) ? 0 : 1);
+  else if (cmd === "cleanup") process.exit(cleanup(o._[0]) ? 0 : 1);
+  else if (cmd === "list") list();
+  else if (cmd === "run") {
+    const { run, ok: up } = await launch(o._[0], o);
+    let ok = false;
+    try {
+      if (up) {
+        ok = doctor(run.run);
+        ok = (await wait(run.run, o)) && ok;
+      }
+    } finally {
+      ok = cleanup(run.run) && ok;
+    }
+    process.exit(ok ? 0 : 1);
+  } else die("usage: verify-nova.mjs build | doctor [run] | launch <script> [opts] | wait <run> | cleanup <run> | run <script> [opts] | list", 2);
+}
