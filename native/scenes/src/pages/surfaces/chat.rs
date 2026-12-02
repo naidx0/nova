@@ -31,8 +31,11 @@ mod turns_tests {
         assert!(f32::from(work.left()) - f32::from(column.left()) <= 1.0, "no face column beside the reply: {work:?} in {column:?}");
         // Contract change (a working run stands open, as in T3 Code, and closes as soon as it is done; was DECISIONS'
         // "'Worked for Xs' collapsed" for a run still working too):
-        // the run that works stands open, its running edit drawn. The working line above is the control.
-        assert!(vcx.debug_bounds("step-glyph-Editing src/signup/SignupForm.tsx").is_some(), "a coding thread's live run stands open");
+        // the run that works stands open on its steps. The working line above is the control. Contract change (a
+        // group that stood open while its step ran shut between steps, so the rows under it jumped): its group opens
+        // only on a press, the running edit shimmering on the closed group's row.
+        assert!(vcx.debug_bounds("step-group-3-0").is_some(), "a coding thread's live run stands open on its group row");
+        assert!(vcx.debug_bounds("step-glyph-Editing src/signup/SignupForm.tsx").is_none(), "the group stays closed while its edit runs");
         // The message that waits is a ghost bubble over the chat box (as in T3 Code), and the thread has no
         // goal bar.
         let queued = vcx.debug_bounds("ghost-0").expect("the queued message's ghost");

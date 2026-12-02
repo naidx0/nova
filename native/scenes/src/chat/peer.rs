@@ -158,7 +158,6 @@ pub struct RunShow {
 pub struct TrackOpenState {
     pub runs: HashSet<usize>,
     pub folds: HashSet<(usize, usize)>,
-    pub shut: HashSet<(usize, usize)>,
     pub commands: HashSet<(usize, usize)>,
 }
 
@@ -171,7 +170,6 @@ impl TrackOpenState {
         super::items::Track {
             is: std::rc::Rc::new(move |q, _| match q {
                 TrackOpen::Fold(ix, from) => now.folds.contains(&(ix, from)),
-                TrackOpen::Shut(ix, from) => now.shut.contains(&(ix, from)),
                 TrackOpen::Command(ix, k) => now.commands.contains(&(ix, k)),
             }),
             act: std::rc::Rc::new(move |a, _, cx| {
@@ -190,10 +188,8 @@ impl TrackOpenState {
                         TrackAct::Fold(ix, from, open) => {
                             if open {
                                 v.track.folds.insert((ix, from));
-                                v.track.shut.remove(&(ix, from));
                             } else {
                                 v.track.folds.remove(&(ix, from));
-                                v.track.shut.insert((ix, from));
                             }
                         }
                         TrackAct::Command(ix, k) => flip(&mut v.track.commands, (ix, k)),

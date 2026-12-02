@@ -169,6 +169,8 @@ pub fn pane(v: &ThreadView, host: &Entity<ThreadView>, window: &mut Window, cx: 
         .unwrap_or(0);
     let row = rows.get(active)?.clone();
     let child = child_view(v, &row, cx)?;
+    // Its moving words draw with the channel's (`thread_panel::pane`).
+    v.stage.adopt(&child.read(cx).stage);
     let t = cx.theme().clone();
     let mut meta = vec![row.status.map_or("Done".into(), |s| s.word().into())];
     meta.push(row.on.clone().unwrap_or_else(|| nova_kit::platform::this_device().into()));

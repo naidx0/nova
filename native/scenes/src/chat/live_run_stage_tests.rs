@@ -78,7 +78,7 @@ email go. I will add a check that the email stays, then move the reset so it tou
 form's tests and the lint again before I say it is done.";
 
 /// The live thought is one step row, the brain then its words on that row, in the finished rows' text, with
-/// no "Thinking" title over a paragraph. It shows its newest words, at most three lines; its chevron opens it whole; and
+/// no "Thinking" title over a paragraph. It shows its newest words on one line; its chevron opens it whole; and
 /// once said it keeps the same glyph and the same text column.
 #[gpui::test]
 fn a_live_thought_is_its_brain_and_its_newest_words_on_one_row(cx: &mut TestAppContext) {
@@ -92,11 +92,12 @@ fn a_live_thought_is_its_brain_and_its_newest_words_on_one_row(cx: &mut TestAppC
     assert!((f32::from(text.top()) - f32::from(glyph.top())).abs() <= 1.0, "the words start on the brain's row: {glyph:?} {text:?}");
     assert!(text.left() > glyph.right(), "right of the brain: {glyph:?} {text:?}");
     assert!(at(vcx, format!("step-thought-whole-{ix}-1")).is_none(), "no paragraph under a title while it streams");
+    // Contract change (the thought grew to three lines while it streamed and dropped to one when the next
+    // step came, so every row under it jumped): one line, the line it keeps once said.
     let h = f32::from(text.size.height);
-    assert!(h > WORK_LINE_H + 1.0, "a long thought wraps: {h}");
-    assert!(h <= 3.0 * WORK_LINE_H + 0.5, "to three lines at most: {h}");
+    assert!((h - WORK_LINE_H).abs() <= 0.5, "a long thought keeps one line: {h}");
     let words = at(vcx, format!("step-thought-words-{ix}-1")).expect("the words themselves");
-    assert!(f32::from(words.size.height) > h + 1.0, "control: the thought is longer than its three lines: {words:?}");
+    assert!(f32::from(words.size.height) > h + 1.0, "control: the thought is longer than its one line: {words:?}");
     assert!((f32::from(words.bottom()) - f32::from(text.bottom())).abs() <= 0.5, "the newest words show, the oldest go over the top: {words:?} {text:?}");
     // Its chevron opens it whole, as a said thought's does.
     let row = at(vcx, format!("step-thought-{ix}-1")).expect("the row");
