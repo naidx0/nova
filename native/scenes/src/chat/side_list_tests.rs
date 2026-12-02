@@ -8,6 +8,8 @@
 use gpui::{px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use nova_shell::{Chrome, Route};
 
+use super::data::{self, DocChip, Item};
+
 
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -29,8 +31,9 @@ fn settle(vcx: &mut VisualTestContext) {
 
 /// The lift's fade, walked on the clock until it has landed (it is a menu's: 160 ms in, 100 out).
 fn walk(vcx: &mut VisualTestContext) {
-    for _ in 0..6 {
+    for _ in 0..3 {
         vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+        nova_kit::motion::skip_ahead(std::time::Duration::from_millis(100));
         settle(vcx);
     }
 }
@@ -51,6 +54,20 @@ fn scene<'a>(cx: &'a mut TestAppContext, id: &str) -> &'a mut VisualTestContext 
     vcx.simulate_resize(size(px(s.width), px(s.height)));
     settle(vcx);
     vcx
+}
+
+/// The lift of the list last drawn (0 at rest, 1 lifted) and its lit rows.
+fn lift() -> (f32, Vec<String>) {
+    let (k, lit) = super::side_list::drawn();
+    (k, lit.into_iter().map(|s| s.to_string()).collect())
+}
+
+fn lifted() -> bool {
+    lift().0 > 0.999
+}
+
+fn lit(key: &str) -> bool {
+    lift().1.iter().any(|k| k == key)
 }
 
 const ROWS: [&str; 3] = ["side-list-context", "side-list-changes", "side-list-outputs"];
@@ -77,9 +94,10 @@ fn a_coding_threads_side_panel_rests_as_plain_rows(cx: &mut TestAppContext) {
     }
     let (context, changes, outputs) = (b(vcx, ROWS[0]), b(vcx, ROWS[1]), b(vcx, ROWS[2]));
     assert!(context.bottom() <= changes.top() + px(0.5) && changes.bottom() <= outputs.top() + px(0.5), "Context, Changes, Outputs in that order: {context:?} {changes:?} {outputs:?}");
-    for sel in ["obs-card", "obs-rail", "side-list-lifted", "side-list-more", "side-list-changes-lit"] {
+    for sel in ["obs-card", "obs-rail", "side-list-more"] {
         assert!(at(vcx, sel).is_none(), "at rest no {sel}");
     }
+    assert_eq!(lift(), (0.0, Vec::new()), "at rest the rows are not lifted, none lit");
     let window = vcx.update(|w, _| w.viewport_size());
     assert!(window.width - list.right() <= px(super::obs::CARD_INSET + 0.5), "at the window's right: {list:?} in {window:?}");
     let boxed = b(vcx, &format!("composer-{}-box", crate::pages::surfaces::SAMPLE_THREAD));
@@ -96,17 +114,16 @@ fn hover_lifts_the_rows_into_a_card_and_nothing_moves(cx: &mut TestAppContext) {
     let changes = b(vcx, "side-list-changes");
     vcx.simulate_mouse_move(changes.center(), None, Modifiers::none());
     walk(vcx);
-    assert!(at(vcx, "side-list-lifted").is_some(), "the hover lifts the rows into the card");
-    assert!(at(vcx, "side-list-changes-lit").is_some(), "the row under the pointer is lit");
-    assert!(at(vcx, "side-list-context-lit").is_none(), "control: the row away from the pointer is not");
+    assert!(lifted(), "the hover lifts the rows into the card");
+    assert!(lit("changes"), "the row under the pointer is lit");
+    assert!(!lit("context"), "control: the row away from the pointer is not");
     let (more, outputs) = (b(vcx, "side-list-more"), b(vcx, "side-list-outputs"));
     assert!(more.top() >= outputs.bottom() - px(0.5) && b(vcx, "side-list").contains(&more.center()), "More stands last, in the card: {more:?} under {outputs:?}");
     assert_eq!(places(vcx), rest, "lifted, nothing moved");
     vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
     walk(vcx);
-    for sel in ["side-list-lifted", "side-list-more", "side-list-changes-lit"] {
-        assert!(at(vcx, sel).is_none(), "away, it settles: no {sel}");
-    }
+    assert!(at(vcx, "side-list-more").is_none(), "away, it settles: no More");
+    assert_eq!(lift(), (0.0, Vec::new()), "away, it settles: not lifted, none lit");
     assert_eq!(places(vcx), rest, "settled, nothing moved");
 }
 
@@ -118,7 +135,7 @@ fn under_reduced_motion_the_lift_lands_at_once(cx: &mut TestAppContext) {
     let changes = b(vcx, "side-list-changes");
     vcx.simulate_mouse_move(changes.center(), None, Modifiers::none());
     settle(vcx);
-    assert!(at(vcx, "side-list-lifted").is_some(), "lifted at once");
+    assert!(lifted(), "lifted at once");
 }
 
 /// The keyboard reaches the rows: Tab moves focus through the window's controls, and once a row holds it the list is
@@ -136,8 +153,8 @@ fn keyboard_focus_in_the_rows_lifts_them(cx: &mut TestAppContext) {
         }
     }
     let sel = reached.expect("Tab reaches a row of the side panel");
-    assert!(at(vcx, "side-list-lifted").is_some(), "focus in the rows lifts them");
-    assert!(at(vcx, &format!("{sel}-lit")).is_some(), "the focused row is lit");
+    assert!(lifted(), "focus in the rows lifts them");
+    assert!(lit(sel.trim_start_matches("side-list-")), "the focused row is lit");
 }
 
 /// Context opens the run card from its row: the card over the chat, with its Context section; its minimise puts it
@@ -175,22 +192,59 @@ fn the_panel_toggle_hides_the_side_panel_and_the_choice_is_kept(cx: &mut TestApp
     assert!(at(vcx, "side-list-context").is_some() && !super::obs::minimized(), "shown again, and that is kept too");
 }
 
-/// A Pilot's chat gets the same list once a run said how full its context is: a Context row at its right, and the
-/// row opens Details, where the context reads whole.
+/// A Pilot's chat gets the same list once a run said how full its context is, and never gives it room: at the
+/// reference window the column's gutter holds the panel glyph, not the rows, so the glyph stands and the chat box stays
+/// where it stood. The glyph lifts the rows, and Context opens Details, where the context reads whole.
 #[gpui::test]
-fn a_pilots_chat_rests_its_context_as_a_row_that_opens_details(cx: &mut TestAppContext) {
+fn a_pilots_chat_keeps_its_context_behind_the_glyph_and_it_opens_details(cx: &mut TestAppContext) {
     init(cx);
     super::stage(super::Moment::Thread102);
     let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Dm("Scout".into()), Chrome::Mac));
     vcx.simulate_resize(size(px(1404.), px(864.)));
     settle(vcx);
     let view = vcx.update(|_, cx| super::thread("dm:Scout", cx));
+    view.update(vcx, |v, cx| {
+        v.context = None;
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(at(vcx, "side-list-open").is_none(), "control: nothing said about context yet, no panel");
+    let boxed = b(vcx, "composer-dm:Scout-box");
     view.update(vcx, |v, cx| v.demo_event(serde_json::json!({ "type": "usage", "input_tokens": 10, "output_tokens": 5, "context_tokens": 124_000, "context_window": 200_000 }), cx));
     settle(vcx);
     assert!(at(vcx, "details-pane").is_none(), "control: Details is shut");
-    let row = at(vcx, "side-list-context").expect("the Pilot's chat rests its context as a row");
+    assert_eq!(b(vcx, "composer-dm:Scout-box"), boxed, "the chat box stays where it stood");
+    let glyph = at(vcx, "side-list-open").expect("the Pilot's chat keeps its panel behind the glyph");
+    assert!(at(vcx, "side-list-context").is_none(), "no rows at rest where the gutter cannot hold them");
+    vcx.simulate_mouse_move(glyph.center(), None, Modifiers::none());
+    walk(vcx);
+    let row = at(vcx, "side-list-context").expect("the glyph lifts the Context row");
     assert!(at(vcx, "side-list-changes").is_none(), "a Pilot's chat is a conversation: no Changes");
     vcx.simulate_click(row.center(), Modifiers::none());
     walk(vcx);
     assert!(at(vcx, "details-pane").is_some() && at(vcx, "details-context").is_some(), "Context opens Details on the context");
+}
+
+fn chip(name: &str, kind: &str, open: &str) -> DocChip {
+    DocChip { glyph: "file-text", name: name.to_string().into(), kind: kind.to_string().into(), card: None, open: open.to_string().into(), sections: Vec::new() }
+}
+
+fn reply(products: Vec<DocChip>) -> Item {
+    let mut m = data::items_products().into_iter().find(|i| matches!(i, Item::Message { .. })).expect("a sample message");
+    if let Item::Message { products: p, .. } = &mut m {
+        *p = products;
+    }
+    m
+}
+
+/// The files the run made are listed newest first, each once, at most four.
+#[test]
+fn the_files_the_run_made_list_newest_first_once_each() {
+    let items = vec![
+        reply(vec![chip("brief.md", "Doc", "file/brief.md"), chip("plan.pdf", "PDF", "file/plan.pdf")]),
+        reply(vec![chip("brief.md", "Doc", "file/brief.md")]),
+        reply(vec![chip("a.csv", "CSV", "file/a.csv"), chip("b.csv", "CSV", "file/b.csv"), chip("c.csv", "CSV", "file/c.csv")]),
+    ];
+    let names: Vec<String> = super::side_list::made(&items).into_iter().map(|c| c.name.to_string()).collect();
+    assert_eq!(names, ["c.csv", "b.csv", "a.csv", "brief.md"], "newest first, each once, four at most");
 }

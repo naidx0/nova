@@ -7,8 +7,9 @@
 //! page's ground with a hairline and no shadow (a large shadow read heavy), regular weight, one size for rows, 14 glyphs, and by default only the computer, the scripts on
 //! one line, the repository on its branch, the open pull requests, the servers, the threads running and the usage; the
 //! commits, the other repositories and the finished threads wait behind a press.
-//! - Floating card, the default: the card floats at the chat's right; its minimize puts it away to the full-height rail
-//!   of marks at the window's right edge, remembered.
+//! - Floating card, the default: the thread's side panel rests as plain rows at its right ([`super::side_list`]), and
+//!   its Context row opens the card over the chat; its minimise puts it back. The header's panel toggle hides the
+//!   panel, remembered.
 //! - Under the chat box (Settings, Appearance): one line under the box; a press opens the card over it.
 //!
 //! Only a coding thread draws either: a Pilot chat and a channel stay as they are.
@@ -22,7 +23,7 @@ use nova_kit::controls::{fade_listener, hover_mix, hover_state, mix, turn_mix};
 use nova_kit::icons::Mark;
 use nova_kit::overlays::Tooltip;
 use nova_kit::typeface::{figures, text_width, SEP};
-use nova_kit::units::{hair, sp_1, sp_2, sp_3, sp_4, sp_5, sp_6, sp_8, sp_12, sp_14, sp_16};
+use nova_kit::units::{hair, sp_1, sp_2, sp_3, sp_4, sp_5, sp_6, sp_8, sp_12, sp_14};
 use nova_kit::{icon, label, u, ActiveTheme, Role, Theme};
 use nova_shell::{Route, SessionStatus};
 
@@ -78,10 +79,8 @@ pub const SHOWN: usize = 3;
 pub const PRS_SHOWN: usize = 2;
 /// A script's run button, on one line under the head.
 const CHIP_H: f32 = sp_12;
-/// The rail: shadcn's icon sidebar (`SIDEBAR_WIDTH_ICON`, 3rem) and its buttons, floating on the card's ground.
+/// The strip at the edge where the side panel's rows have no room: shadcn's icon sidebar (`SIDEBAR_WIDTH_ICON`, 3rem).
 pub const RAIL_W: f32 = 48.;
-const RAIL_BUTTON: f32 = sp_16;
-const RAIL_RULE_W: f32 = sp_8;
 /// The line under the box: its height, its distance under the box and over the floor, and its items' gaps.
 pub const LINE_H: f32 = sp_14;
 const LINE_GAP: f32 = sp_1;
@@ -101,8 +100,10 @@ const PACE_BAND: f64 = 5.0;
 
 /// Settings, Appearance: where a coding thread's run details stand (ui-settings.json; native/README.md).
 pub const PLACEMENT_KEY: &str = "settings.run_details";
-/// The card put away to its rail, for every coding thread, until the person opens it again.
+/// The side panel hidden by the header's toggle, for every coding thread, until the person shows it again.
 pub const MINIMIZED_KEY: &str = "run_card.minimized";
+/// The same for every Pilot's chat.
+pub const PILOT_HIDDEN_KEY: &str = "side_panel.pilot.hidden";
 
 /// The folds a section's label opens and shuts (every one open at first), the folds shut until pressed, and the lists
 /// shown whole.
@@ -154,7 +155,8 @@ pub enum Sample {
     Idle,
 }
 
-/// What a scene stages: the sample, where the details stand, the card put away, the line's card open, a tooltip held.
+/// What a scene stages: the sample, where the details stand, the side panel hidden, the card open (over the chat, or
+/// over the line under the box), a tooltip held.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stage {
     pub sample: Sample,
@@ -296,8 +298,9 @@ thread_local! {
     static STAGED: Cell<Option<Stage>> = const { Cell::new(None) };
     static PLACEMENT: Cell<Option<Placement>> = const { Cell::new(None) };
     static MINIMIZED: Cell<Option<bool>> = const { Cell::new(None) };
-    /// A window too narrow for the card: the rail stands, and a press shows the card over the chat until put away.
-    static PEEK: Cell<bool> = const { Cell::new(false) };
+    static PILOT_HIDDEN: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The thread whose run card stands over its chat, opened from its side panel's Context row until put away.
+    static PEEK: RefCell<Option<SharedString>> = const { RefCell::new(None) };
     /// A scene asks the line's card open: it opens once the line has been drawn.
     static OPEN: Cell<bool> = const { Cell::new(false) };
     /// Where the line was drawn, for its card to hang from.
@@ -323,7 +326,10 @@ pub fn stage(s: Option<Stage>) {
     SETTINGS_STAGED.with(|c| c.set(None));
     PLACEMENT.with(|c| c.set(s.map(|s| s.placement)));
     MINIMIZED.with(|c| c.set(s.map(|s| s.minimized)));
-    PEEK.with(|c| c.set(false));
+    PILOT_HIDDEN.with(|c| c.set(s.map(|_| false)));
+    let peek = s.filter(|s| s.open && s.placement == Placement::Side).map(|_| crate::pages::surfaces::SAMPLE_THREAD.into());
+    PEEK.with(|c| *c.borrow_mut() = peek);
+    super::side_list::hold(None);
     OPEN.with(|c| c.set(s.is_some_and(|s| s.open)));
     FOLDED.with(|f| f.borrow_mut().clear());
     OPENED.with(|f| f.borrow_mut().clear());
@@ -362,7 +368,7 @@ pub fn set_placement(p: Placement) {
     settings::set(PLACEMENT_KEY, p.key());
 }
 
-/// Whether the person put the card away to its rail.
+/// Whether the person hid a coding thread's side panel.
 pub fn minimized() -> bool {
     MINIMIZED.with(Cell::get).unwrap_or_else(|| settings::flag(MINIMIZED_KEY, false))
 }
@@ -370,6 +376,36 @@ pub fn minimized() -> bool {
 pub fn set_minimized(on: bool) {
     MINIMIZED.with(|c| c.set(Some(on)));
     settings::set(MINIMIZED_KEY, if on { "true" } else { "false" });
+}
+
+/// Whether the side panel of thread `v` is hidden: the person's choice for its kind (a coding thread, a Pilot's chat).
+pub fn hidden(v: &ThreadView) -> bool {
+    if coding(v) {
+        minimized()
+    } else {
+        PILOT_HIDDEN.with(Cell::get).unwrap_or_else(|| settings::flag(PILOT_HIDDEN_KEY, false))
+    }
+}
+
+/// The header's panel toggle: hides the side panel of every thread of `v`'s kind, or shows it again, kept.
+pub fn toggle_hidden(v: &ThreadView) {
+    let on = !hidden(v);
+    PEEK.with(|p| *p.borrow_mut() = None);
+    if coding(v) {
+        set_minimized(on);
+    } else {
+        PILOT_HIDDEN.with(|c| c.set(Some(on)));
+        settings::set(PILOT_HIDDEN_KEY, if on { "true" } else { "false" });
+    }
+}
+
+/// The run card of thread `key` over its chat (its Context row's press), or put away (`None`).
+pub fn peek(key: Option<SharedString>) {
+    PEEK.with(|p| *p.borrow_mut() = key);
+}
+
+fn peeking(v: &ThreadView) -> bool {
+    PEEK.with(|p| p.borrow().as_ref() == Some(&v.model.key))
 }
 
 fn folded(key: &str) -> bool {
@@ -725,6 +761,21 @@ fn coding(v: &ThreadView) -> bool {
     v.coding && v.model.kind != super::data::Kind::NewThread
 }
 
+/// A coding thread's side panel lists Context, Changes and Outputs, and its Context opens the run card.
+pub fn coding_room(v: &ThreadView) -> bool {
+    coding(v)
+}
+
+/// The thread has a side panel at its right, shown or hidden: a coding thread's (Side) or a Pilot's chat's.
+pub fn has_side(v: &ThreadView) -> bool {
+    (coding(v) && placement() == Placement::Side) || pilot_chat(v)
+}
+
+/// A Pilot's own chat: its side panel lists its context and the files its runs made, and Context opens Details.
+fn pilot_chat(v: &ThreadView) -> bool {
+    !v.coding && v.model.kind == super::data::Kind::Dm && v.model.pilot.is_some()
+}
+
 /// This thread is the window's page, not a sub-thread opened in a panel beside another chat.
 fn on_page(v: &ThreadView) -> bool {
     PAGE.with(|p| p.borrow().as_ref().is_none_or(|k| *k == v.model.key))
@@ -744,11 +795,11 @@ pub fn set_page(route: &Route) {
     PAGE.with(|p| *p.borrow_mut() = key(route));
 }
 
-/// The card or its rail stands at this coding thread's right (Side); open Details takes its place, and a work panel
-/// open beside it takes it away completely, rail and all. In a panel beside another chat it starts on its rail
-/// ([`wrap`]).
+/// The side panel stands at this thread's right: a coding thread's (Side) and a Pilot's chat's. Open Details takes its
+/// place, and a work panel open beside it takes it away completely. In a panel beside another chat it waits behind its
+/// glyph ([`wrap`]).
 pub fn card_on(v: &ThreadView) -> bool {
-    coding(v) && placement() == Placement::Side && !v.details_open && !v.beside
+    has_side(v) && !v.details_open && !v.beside
 }
 
 /// The line under this coding thread's box (Under the chat box), on its own page.
@@ -764,16 +815,16 @@ pub fn foot(v: &ThreadView) -> Option<f32> {
 /// The room the card takes at the chat's right: its width, its inset from the edge and its gap from the column.
 const CARD_ROOM: f32 = CARD_W + CARD_INSET + CARD_GAP;
 
-/// Whether a chat `area` wide holds the card beside a chat at least `CHAT_MIN` wide.
+/// Whether a chat `area` wide holds the side panel's rows beside a chat at least `CHAT_MIN` wide.
 pub fn fits(area: f32) -> bool {
     area - CARD_ROOM >= super::side::CHAT_MIN
 }
 
-/// The chat's inset from its right while the card stands: none while the coding column, centred on the whole area,
-/// clears the card; then as much as keeps it clear, the column moving left as the window narrows; at most the card's
-/// room, the column centred on what is left.
-pub fn card_pad(area: f32) -> f32 {
-    (nova_kit::units::chat_column(true) + 2. * CARD_ROOM - area).clamp(0., CARD_ROOM)
+/// The chat's inset from its right while the side panel's rows stand: none while the column (a coding thread's, else
+/// a chat's), centred on the whole area, clears them; then as much as keeps it clear, the column moving left as the
+/// window narrows; at most the rows' room, the column centred on what is left.
+pub fn card_pad(area: f32, coding: bool) -> f32 {
+    (nova_kit::units::chat_column(coding) + 2. * CARD_ROOM - area).clamp(0., CARD_ROOM)
 }
 
 /// Where a window's clock stands, as a bar of what is used draws it: the share of the window gone (the pace tick), and
@@ -1420,35 +1471,44 @@ fn card_body(r: &Run, sel: &'static str, end: Option<AnyElement>, view: &Entity<
         .child(div().relative().mt(u(SECTION_GAP)).flex_shrink(1.).min_h_0().flex().flex_col().child(list).child(fades))
 }
 
-/// Side: the chat in `root`, `area` wide, with the card at its right (or its rail, put away or short of room).
+/// Side: the chat in `root`, `area` wide, with its side panel at its right: the rows where there is room beside the
+/// chat, else their glyph at the edge; nothing while the person hid it. Its Context row's run card stands over the chat
+/// until put away.
 pub fn wrap(v: &ThreadView, view: &Entity<ThreadView>, root: AnyElement, area: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-    // A sub-thread opened in a panel beside another chat has the panel's width, not the page's: the card stood beside
-    // its words there and left them a sliver, so it starts on its rail and a press shows it over the thread.
-    let room = fits(area) && on_page(v);
-    let r = run(v, cx);
+    // A sub-thread opened in a panel beside another chat has the panel's width, not the page's: rows there would leave
+    // its words a sliver, so they wait behind their glyph.
+    // A Pilot's chat never gives the panel its room: its rows stand only where the column's gutter holds them, else
+    // their glyph where the gutter holds that, so a run's first usage never moves its chat.
+    let coding = coding(v);
+    let gutter = (area - nova_kit::units::chat_column(false)) / 2.;
+    let room = on_page(v) && if coding { fits(area) } else { gutter >= CARD_ROOM };
     let chat = div().flex_1().min_w_0().h_full().child(root);
     let out = div().relative().flex().flex_1().min_w_0().size_full().child(chat);
-    if room && !minimized() {
-        let card = card_body(&r, "obs-card", Some(away_button(room, view, window, cx)), view, window, cx);
-        return out.child(div().flex_none().w(u(card_pad(area))).h_full()).child(floating(card.into_any_element(), 0.)).into_any_element();
+    if hidden(v) || (!coding && !room && gutter < RAIL_W) {
+        return out.into_any_element();
     }
-    // Put away, or short of room: the rail at the window's edge; a narrow window's press shows the card over the chat
-    // beside it, until put away.
-    let peek = !room && PEEK.with(Cell::get);
-    out.child(rail(&r, room, view, window, cx))
-        .when(peek, |d| d.child(floating(card_body(&r, "obs-card", Some(away_button(room, view, window, cx)), view, window, cx).into_any_element(), RAIL_W)))
-        .into_any_element()
+    let Some(list) = super::side_list::list(v, view, room, coding, window, cx) else {
+        return out.into_any_element();
+    };
+    let out = if room && coding { out.child(div().flex_none().w(u(card_pad(area, true))).h_full()).child(list) } else { out.child(list) };
+    let card = (coding && peeking(v)).then(|| {
+        let r = run(v, cx);
+        floating(card_body(&r, "obs-card", Some(away_button(view, window, cx)), view, window, cx).into_any_element(), if room { 0. } else { RAIL_W })
+    });
+    out.children(card).into_any_element()
 }
 
 /// The card standing at the right (`right` more from the edge), just under the top bar, as tall as it is and never
 /// past the floor's inset.
 fn floating(card: AnyElement, right: f32) -> Div {
-    div().absolute().top(u(CARD_INSET)).bottom(u(CARD_INSET)).right(u(right + CARD_INSET)).w(u(CARD_W)).flex().flex_col().child(card)
+    // It paints over the chat: a layer of its own for the text-size sweep, as a popover's.
+    let layer = div().absolute().top_0().left_0().size_full().debug_selector(|| "overlay-layer".into());
+    div().absolute().top(u(CARD_INSET)).bottom(u(CARD_INSET)).right(u(right + CARD_INSET)).w(u(CARD_W)).flex().flex_col().child(layer).child(card)
 }
 
-/// The card's put away at its top right (easy to put away to its icon): the panel glyph in
-/// the secondary ink, plain to find; to the rail (remembered), or, shown over a narrow chat, back to it.
-fn away_button(room: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The card's put away at its top right (easy to put away to its icon): the panel glyph in the secondary ink, plain to
+/// find; the side panel's rows stand again.
+fn away_button(view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let hs = hover_state(gpui::ElementId::Name("obs-hover-minimize".into()), window, cx);
     let h = hover_mix(&hs, window, cx);
@@ -1469,121 +1529,11 @@ fn away_button(room: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &
         .tooltip(Tooltip::text("Minimise"))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            if room {
-                set_minimized(true);
-            } else {
-                PEEK.with(|p| p.set(false));
-            }
+            peek(None);
             host.update(cx, |_, cx| cx.notify());
         })
         .child(icon("panel-right", ICON, mix(t.text2, t.text1, h)))
         .into_any_element()
-}
-
-/// The person's open, from the rail or the top bar's Details: the card back (and remembered), or over a narrow chat.
-pub fn open_card(area_fits: bool) {
-    if area_fits {
-        set_minimized(false);
-    } else {
-        PEEK.with(|p| p.set(!p.get()));
-    }
-}
-
-/// One of the rail's marks: its glyph, its words on hover; a press opens the card.
-#[allow(clippy::too_many_arguments)]
-fn rail_button(sel: &'static str, lead: impl IntoElement, under: Option<Div>, tip: SharedString, room: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    let t = cx.theme().clone();
-    let hs = hover_state(gpui::ElementId::Name(format!("obs-hover-{sel}").into()), window, cx);
-    let h = hover_mix(&hs, window, cx);
-    let host = view.clone();
-    div()
-        .id(sel)
-        .debug_selector(move || sel.into())
-        .flex_none()
-        .w(u(RAIL_BUTTON))
-        .min_h(u(RAIL_BUTTON))
-        .py(u(sp_3))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(u(sp_1))
-        .rounded(u(ROW_R))
-        .bg(mix(gpui::transparent_black(), t.hover, h))
-        .cursor_pointer()
-        .on_hover(fade_listener(hs))
-        .tooltip(Tooltip::text(tip))
-        .on_click(move |_, _, cx| {
-            open_card(room);
-            host.update(cx, |_, cx| cx.notify());
-        })
-        .child(lead)
-        .children(under)
-}
-
-fn rail_rule(cx: &App) -> Div {
-    div().flex_none().w(u(RAIL_RULE_W)).h(hair(0.5)).bg(cx.theme().hairline).my(u(sp_2))
-}
-
-/// The card put away (a full-height rail reads cleaner): a full-height rail flush
-/// on the window's right edge behind one hairline, the card's own glyph first to bring it back; each mark one fact
-/// with its state and its words on hover, and a press on any brings the card back.
-fn rail(r: &Run, room: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let t = cx.theme().clone();
-    let n = running(r);
-    let mut col = div()
-        .id("obs-rail")
-        .debug_selector(|| "obs-rail".into())
-        .flex_none()
-        .w(u(RAIL_W))
-        .h_full()
-        .border_l(hair(0.5))
-        .border_color(t.hairline)
-        .flex()
-        .flex_col()
-        .items_center()
-        .pt(u(CARD_INSET))
-        .pb(u(sp_4))
-        .gap(u(sp_2));
-    col = col.child(rail_button("obs-rail-open", icon("panel-right", ICON, t.text2), None, "Show details".into(), room, view, window, cx)).child(rail_rule(cx));
-    col = col.child(rail_button("obs-rail-computer", icon(r.machine, ICON, t.text3), None, r.place().tip(), room, view, window, cx));
-    // A folder with no branch is the place's own mark: it wears no branch.
-    if let Some((repo, branch)) = r.repo.as_ref().and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
-        col = col.child(rail_button("obs-rail-branch", icon("git-branch", ICON, t.text3), None, format!("{} on {branch}", repo.name).into(), room, view, window, cx));
-    }
-    if let Some(p) = r.prs.iter().find(|p| p.state == PrState::Open).or(r.prs.first()) {
-        let tip = format!("{}{}{SEP}{}", p.number.map(|n| format!("#{n} ")).unwrap_or_default(), p.title, p.state.word());
-        col = col.child(rail_button("obs-rail-pr", icon(p.state.glyph(), ICON, p.state.ink(&t)), None, tip.into(), room, view, window, cx));
-    }
-    if let Some(s) = r.servers.first() {
-        col = col.child(rail_button("obs-rail-server", glyph_box(icon("globe", ICON, t.text3)), None, format!("{}{SEP}{}", s.at, s.what).into(), room, view, window, cx));
-    }
-    if n > 0 {
-        col = col.child(rail_button(
-            "obs-rail-lineage",
-            glyph_box(icon("agent", ICON, t.text3)),
-            Some(figures(n.to_string(), Role::META, t.text2)),
-            format!("{n} running").into(),
-            room,
-            view,
-            window,
-            cx,
-        ));
-    }
-    // The one warning: the mark warms near the point where the CLI compacts, as the card's bar does.
-    if let Some(c) = r.context {
-        col = col.child(rail_button(
-            "obs-rail-context",
-            div().w(u(sp_12)).child(crate::pages::foundations::usage_corner::quiet_bar(c.bar(), c.ink(&t), cx)),
-            Some(figures(c.figure(), Role::META, t.text2)),
-            c.words().into(),
-            room,
-            view,
-            window,
-            cx,
-        ));
-    }
-    col.into_any_element()
 }
 
 /// One item on the line: its glyph, its word while there is room, its whole words on hover.

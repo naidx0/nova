@@ -86,6 +86,7 @@ pub mod shots;
 pub mod stash;
 mod share_tests;
 pub mod sessions;
+pub mod side_list;
 pub mod side;
 pub mod thread_panel;
 pub mod tools;
@@ -1383,6 +1384,30 @@ pub const HEADER_ICON: f32 = nova_kit::icons::BOX_ICON;
 pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
     let v = view.clone();
     details_button(move |_, cx| v.update(cx, |v, cx| v.toggle_details(cx)))
+}
+
+/// The header's panel toggle: hides the thread's side panel ([`side_list`]) or shows it again, the choice kept for
+/// its kind; none where the thread has no side panel or nothing to list.
+pub fn side_toggle(view: &Entity<ThreadView>, cx: &App) -> Option<AnyElement> {
+    use nova_kit::overlays::KitTooltip;
+    let v = view.read(cx);
+    if !obs::has_side(v) || side_list::entries(v, cx).is_empty() {
+        return None;
+    }
+    let words = if obs::hidden(v) { "Show side panel" } else { "Hide side panel" };
+    let host = view.clone();
+    let press = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+        host.update(cx, |v, cx| {
+            obs::toggle_hidden(v);
+            cx.notify();
+        })
+    };
+    Some(
+        gpui::InteractiveElement::debug_selector(div().id("hdr-side-tip"), || "hdr-side".into())
+            .kit_tooltip(words)
+            .child(Button::icon_only("hdr-side", side_list::GLYPH_PANEL).icon_size(HEADER_ICON).on_click(press))
+            .into_any_element(),
+    )
 }
 
 /// Details beside an open work panel (one side panel at a time): `shut` puts the panel away, and
@@ -7194,8 +7219,10 @@ and pages"));
         // Contract change (the run card floats at a coding thread's right; the
         // column stays centred wherever its gutter holds the card, and moves left only as far as the card needs). At
         // 1400 the gutter is 260, short of the card's room, so the column keeps its width and stands clear of the card.
-        let card = cx.debug_bounds("obs-card").expect("the run card");
-        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "clear of the card: {col:?} {card:?}");
+        // Contract change (the card opens from the side panel's Context row; at rest its rows stand where it stood, in
+        // the same room): the column stands clear of the rows.
+        let card = cx.debug_bounds("side-list").expect("the side panel's rows");
+        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "clear of the rows: {col:?} {card:?}");
         // The card's room is read from the page beside the sidebar (`side::page_w`): at 1800 its gutter holds the card.
         cx.simulate_resize(gpui::size(gpui::px(1800.), gpui::px(900.)));
         cx.run_until_parked();
@@ -7227,9 +7254,11 @@ and pages"));
         // Contract change (the run card floats at a coding thread's right and puts away to its rail):
         // beside the card the reference window's column gives the card its room; put away, the thread reads in the
         // coding column.
-        let (col, card) = (cx.debug_bounds("composer-column").unwrap(), cx.debug_bounds("obs-card").expect("the run card"));
-        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "the column clear of the card: {col:?} {card:?}");
-        let away = cx.debug_bounds("obs-minimize").expect("the card's put away");
+        // Contract change (the card opens from the side panel's Context row, and the header's panel toggle hides the
+        // panel): the column stands clear of the rows at rest; hidden, the thread reads in the coding column.
+        let (col, card) = (cx.debug_bounds("composer-column").unwrap(), cx.debug_bounds("side-list").expect("the side panel's rows"));
+        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "the column clear of the rows: {col:?} {card:?}");
+        let away = cx.debug_bounds("hdr-side").expect("the header's panel toggle");
         cx.simulate_click(away.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
