@@ -1637,11 +1637,23 @@ pub fn spawn_server(
     args: &[String],
     env: &[(String, String)],
 ) -> std::io::Result<Box<dyn ChildWrapper>> {
+    spawn_with(program, args, env, Stdio::null())
+}
+
+/// [`spawn_server`] with the child's stderr going to `stderr`. A person's server gets none: what it prints there is
+/// not Nova's words and may hold a secret.
+fn spawn_with(
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+    stderr: Stdio,
+) -> std::io::Result<Box<dyn ChildWrapper>> {
+    let mut stderr = Some(stderr);
     let mut c = CommandWrap::with_new(program, |cmd| {
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(stderr.take().unwrap_or_else(Stdio::null));
         for (k, _) in std::env::vars_os().filter(|(k, _)| stripped_var(k)) {
             cmd.env_remove(k);
         }
@@ -2045,22 +2057,54 @@ impl Probe {
     }
 }
 
+/// How `seqd connector-run` starts the line of its stderr that says why it stopped. Its warnings start otherwise, so
+/// only the reason it ended on is read back.
+pub const WRAPPER_SAYS: &str = "seqd connector-run stopped: ";
+
+/// What [`list_tools`] says of a server that ended without answering and gave no reason.
+const CLOSED: &str = "The server closed before it answered.";
+
 /// Ask a stdio server for its tools: start it, `initialize`, `tools/list` (every page), then kill the process tree and
 /// wait for it. Fails after `timeout` (the server is killed then too). Each tool's schema gets the same lean trim
-/// [`server_line`] applies, and the [`Probe`] carries the trimmed list's bytes.
+/// [`server_line`] applies, and the [`Probe`] carries the trimmed list's bytes. A wrapper that stopped before it
+/// answered and said why ([`WRAPPER_SAYS`]) fails with that reason.
 pub async fn list_tools(
     program: &str,
     args: &[String],
     env: &[(String, String)],
     timeout: Duration,
 ) -> Result<Probe, String> {
-    let mut child =
-        spawn_server(program, args, env).map_err(|e| format!("The server did not start: {e}"))?;
+    let mut child = spawn_with(program, args, env, Stdio::piped())
+        .map_err(|e| format!("The server did not start: {e}"))?;
+    // The wrapper's own reason, when it gives one: the last line of its stderr under its prefix. The server it wraps
+    // has no stderr (`spawn_server`), so nothing a server prints is ever read here.
+    let said = child.stderr().take().map(|err| {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            let mut last = None;
+            while let Ok(Some(l)) = lines.next_line().await {
+                if let Some(why) = l.strip_prefix(WRAPPER_SAYS) {
+                    last = Some(why.trim().chars().take(400).collect::<String>());
+                }
+            }
+            last
+        })
+    });
     let got = tokio::time::timeout(timeout, talk(child.as_mut())).await;
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     drop(child);
+    let why = match said {
+        Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .flatten()
+            .filter(|w| !w.is_empty()),
+        None => None,
+    };
     match got {
+        Ok(Err(e)) if e == CLOSED => Err(why.unwrap_or(e)),
         Ok(r) => r,
         Err(_) => Err(format!(
             "The server did not list its tools within {} seconds.",
@@ -2138,7 +2182,7 @@ pub(crate) async fn read_reply<R: tokio::io::AsyncBufRead + Unpin>(
 ) -> Result<Value, String> {
     loop {
         let Some(l) = lines.next_line().await.map_err(|e| e.to_string())? else {
-            return Err("The server closed before it answered.".into());
+            return Err(CLOSED.into());
         };
         let Ok(v) = crate::json_from_str::<Value>(&l) else {
             continue;
