@@ -75,6 +75,8 @@ mod secure_field_zeroes;
 mod segments;
 #[path = "shared_mark.rs"]
 mod shared_mark;
+#[path = "shimmer.rs"]
+mod shimmer;
 #[path = "state_icon.rs"]
 mod state_icon;
 #[path = "toast_exit_slot.rs"]
@@ -122,6 +124,7 @@ fn every_test_file_is_registered() {
         "secure_field_zeroes.rs",
         "segments.rs",
         "shared_mark.rs",
+        "shimmer.rs",
         "state_icon.rs",
         "toast_exit_slot.rs",
         "ui_pass_atoms.rs",
