@@ -30,7 +30,7 @@ test("evidence that names this computer is caught, in any case and any text file
   const dir = tmp("evidence");
   fs.mkdirSync(path.join(dir, "shots"));
   fs.writeFileSync(path.join(dir, "app.log"), `first frame drawn\nthis computer is ${NEUTRAL}\n`);
-  fs.writeFileSync(path.join(dir, "shots", "01.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(dir, "shots", "frame.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   assert.deepEqual(vn.leaks(dir), [], "control: clean evidence passes");
   fs.writeFileSync(path.join(dir, "store.json"), JSON.stringify({ messages: [[`ran on ${host.toLowerCase()}`]] }));
   assert.deepEqual(vn.leaks(dir), ["store.json"], "the planted name is found");
