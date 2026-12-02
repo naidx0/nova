@@ -1277,7 +1277,10 @@ mod tests {
             .unwrap();
         line.relay = Some(relay.into());
         store(&gh, "tok_mac", &mut r).unwrap();
-        w.round(&gh, &[1]);
+        // The PC's next pass on the list, and no pump: after the restart the two are not connected, so no address
+        // comes from the Mac itself (in this world they still are, and its own address could land first).
+        let mut r = fetch(&gh, "tok_pc").unwrap();
+        w.l[0].step(&mut w.m[0], &mut r.board, w.now + 500).unwrap();
         let known = w.m[0].dev.addrs.get(&mac).cloned();
         assert_eq!(
             known.and_then(|a| a.relay).as_deref(),
