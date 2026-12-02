@@ -11,7 +11,8 @@ use nova_data::sequence_core::accounts::{AccountRow, ConnectedAs, ProviderAccoun
 use nova_data::seq_shell::accounts::{CustomProvider, NewAccount};
 use nova_data::seq_shell::providers::{self as shell, Connect};
 use std::collections::HashMap;
-use nova_kit::controls::{card, Button, ButtonKind, TextField, Toggle};
+use nova_kit::controls::{card, Button, ButtonKind, StatusMark, StatusState, TextField, Toggle};
+use nova_data::seq_shell::connectors::{AgentServer, Answer};
 use nova_kit::overlays::{self, AnchorSlot};
 use nova_kit::icons::icon;
 use nova_kit::overlays::tooltip::Tooltip;
@@ -298,6 +299,49 @@ fn env_section(kind: &str, cx: &mut App) -> Option<Div> {
         });
         let controls = div().flex().items_center().gap(u(sp_2)).child(switch).child(remove);
         d = d.child(super::master_detail::field_row(sel, v.name.clone(), Some(env_sub(v.secret, v.value.as_deref()).into()), Some(controls.into_any_element()), i + 1 == n, cx));
+    }
+    Some(d)
+}
+
+/// A Tools row's state, in Tools' own words.
+pub fn tool_state(answer: Answer) -> (StatusState, &'static str) {
+    match answer {
+        Answer::Ok => (StatusState::Ok, "Connected"),
+        Answer::NeedsSignIn => (StatusState::Warn, "Waiting for sign-in"),
+        Answer::Broken => (StatusState::Bad, "Not working"),
+        Answer::NotAsked => (StatusState::Neutral, "Not asked yet"),
+    }
+}
+
+/// A Tools row's second line: where the server comes from and how many tools it listed, or why it is not working.
+pub fn tool_sub(s: &AgentServer, agent: &str) -> String {
+    if let (Answer::Broken, Some(why)) = (s.answer, &s.error) {
+        return why.clone();
+    }
+    let from = match s.from {
+        "nova" => "Built into Nova".to_string(),
+        "connector" => "Added in Nova".to_string(),
+        _ => format!("From {agent}'s own settings"),
+    };
+    match s.tool_count {
+        Some(1) => format!("{from}, 1 tool"),
+        Some(n) => format!("{from}, {n} tools"),
+        None => from,
+    }
+}
+
+/// "Tools": what the opened provider's own runs get on this computer, server by server (Nova's own, each connector
+/// switched on for it, each server its own CLI brings), with what each last said. A plain read; it asks no server.
+fn tools_section(kind: &str, agent: &str, cx: &mut App) -> Option<Div> {
+    let servers = nova_data::api(cx)?.agent_tools(kind.to_string()).ok()?;
+    let mut d = div().child(super::master_detail::heading("provider-detail", "Tools", None, cx));
+    let n = servers.len();
+    for (i, s) in servers.iter().enumerate() {
+        let id = format!("provider-{kind}-tool-{}", s.server);
+        let (state, word) = tool_state(s.answer);
+        let sel = format!("{id}-state:{word}");
+        let mark = div().debug_selector(move || sel).child(StatusMark::new(format!("{id}-state"), state, word).glyph().build(cx.theme()));
+        d = d.child(super::master_detail::field_row(id, s.name.clone(), Some(tool_sub(s, agent).into()), Some(mark.into_any_element()), i + 1 == n, cx));
     }
     Some(d)
 }
@@ -3684,6 +3728,8 @@ fn detail(p: &Prov, window: &mut Window, cx: &mut App) -> Div {
     d = d.child(sign_in_lines(&kind, window, cx));
     // Runtime: the program its turns run through.
     d = d.child(md::heading("provider-detail", "Runtime", None, cx)).children(program_row(&kind, cx)).child(args_row(&kind, cx)).children(env_section(&kind, cx));
+    // Tools: what its runs get, server by server, with what each last said.
+    d = d.children(tools_section(&kind, &pname(p), cx));
     // Models: the default, the Shown Select (the one place a model is hidden), then the list: star and order on hover
     // or right-click.
     d = d.child(md::heading("provider-detail", "Models", None, cx)).children(default_model_row(&kind, cx)).children(shown_models_row(&kind, window, cx));
