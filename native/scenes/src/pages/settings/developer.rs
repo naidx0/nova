@@ -524,7 +524,7 @@ pub(super) fn model_row(i: usize, kind: &str, name: SharedString, provider: Shar
     let t = cx.theme().clone();
     let r = row(ElementId::Name(format!("model-{i}").into()), name).lead(brand(kind, 14., cx), 14., 46.).role(Role::BODY);
     if wide {
-        r.col(492., meta(provider, cx)).col(CONTEXT_X, mono(context, 12., t.text3))
+        r.col(492., meta(provider, cx)).col(CONTEXT_X, label(context, Role::MONO_META, t.text3))
     } else {
         r.sub(format!("{provider}, {context}"))
     }
@@ -621,7 +621,7 @@ fn rule_preview(cx: &mut App) -> Div {
     let open = if r.path.as_os_str().is_empty() { open } else { open.on_click(move |_, _, cx| open_rule(r.path.clone(), cx)) };
     let mut body = div().px(u(16.)).py(u(14.)).flex().flex_col().gap(u(8.));
     for l in r.text.lines() {
-        body = body.child(mono(l.to_string(), 13., t.text2));
+        body = body.child(label(l.to_string(), Role::MONO, t.text2));
     }
     nova_kit::controls::card(cx)
         .child(

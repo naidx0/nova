@@ -220,7 +220,7 @@ impl Mark {
             Mark::Scout => "Scout",
             Mark::Shipper => "Shipper",
             Mark::Reviewer => "Reviewer",
-            Mark::Pilot(i) => ROSTER.with(|r| r.borrow().get(i as usize).map(|c| c.1).unwrap_or("Pilot")),
+            Mark::Pilot(i) => roster(|r| r.get(i as usize).map(|c| c.1).unwrap_or("Pilot")),
         }
     }
 }
@@ -245,22 +245,25 @@ pub fn set_custom(m: Mark, spec: Option<crate::marks::MarkSpec>) {
 /// The look a pilot was given, if any (a roster pilot always has one).
 pub fn custom(m: Mark) -> Option<crate::marks::MarkSpec> {
     CUSTOM.with(|c| c.borrow().get(&m).copied()).or_else(|| match m {
-        Mark::Pilot(i) => ROSTER.with(|r| r.borrow().get(i as usize).map(|c| c.2)),
+        Mark::Pilot(i) => roster(|r| r.get(i as usize).map(|c| c.2)),
         _ => None,
     })
 }
 
-thread_local! {
-    /// The person's pilots, as the store names them: (id, name, look). Names are leaked once per pilot, so
-    /// `Mark::name` stays `&'static str`.
-    static ROSTER: std::cell::RefCell<Vec<(String, &'static str, crate::marks::MarkSpec)>> = Default::default();
+/// The person's pilots, as the store names them: (id, name, look). Names are leaked once per pilot, so `Mark::name`
+/// stays `&'static str`. One list for the process: a mark made off the UI thread (a thread's rows read
+/// in the background) names the same pilot on it.
+type Roster = Vec<(String, &'static str, crate::marks::MarkSpec)>;
+static ROSTER: std::sync::Mutex<Roster> = std::sync::Mutex::new(Vec::new());
+
+fn roster<T>(f: impl FnOnce(&mut Roster) -> T) -> T {
+    f(&mut ROSTER.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 /// The mark of the person's pilot `id` called `name`, drawn with `spec`; the same pilot keeps its `Mark`.
 pub fn pilot(id: &str, name: &str, spec: crate::marks::MarkSpec) -> Mark {
     let spec = crate::marks::spec::known(id, spec);
-    ROSTER.with(|r| {
-        let mut r = r.borrow_mut();
+    roster(|r| {
         if let Some(i) = r.iter().position(|c| c.0 == id) {
             if r[i].1 != name {
                 r[i].1 = Box::leak(name.to_string().into_boxed_str());
@@ -276,14 +279,13 @@ pub fn pilot(id: &str, name: &str, spec: crate::marks::MarkSpec) -> Mark {
 /// The mark the roster already holds for pilot `id` (the sidebar's), without drawing or changing one: `None` when no
 /// surface has drawn that pilot yet.
 pub fn known_pilot(id: &str) -> Option<Mark> {
-    ROSTER.with(|r| r.borrow().iter().position(|c| c.0 == id).map(|i| Mark::Pilot(i as u16)))
+    roster(|r| r.iter().position(|c| c.0 == id).map(|i| Mark::Pilot(i as u16)))
 }
 
 /// Updates a roster pilot's spec in-place when its look is saved, so every surface holding its `Mark` redraws at once.
 pub fn update_pilot_spec(id: &str, spec: crate::marks::MarkSpec) {
     let spec = crate::marks::spec::known(id, spec);
-    ROSTER.with(|r| {
-        let mut r = r.borrow_mut();
+    roster(|r| {
         if let Some(entry) = r.iter_mut().find(|c| c.0 == id) {
             entry.2 = spec;
         }
@@ -293,7 +295,7 @@ pub fn update_pilot_spec(id: &str, spec: crate::marks::MarkSpec) {
 /// The store id of a roster pilot.
 pub fn pilot_id(m: Mark) -> Option<String> {
     match m {
-        Mark::Pilot(i) => ROSTER.with(|r| r.borrow().get(i as usize).map(|c| c.0.clone())),
+        Mark::Pilot(i) => roster(|r| r.get(i as usize).map(|c| c.0.clone())),
         _ => m.preset_id().map(str::to_string),
     }
 }
@@ -553,6 +555,26 @@ pub fn face_tile(face: AnyElement, size: f32, _ink: Hsla, _surface: Hsla, _t: &T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A coding thread's finished reply, read again off the UI thread, was labelled with another Pilot (Scout over
+    /// Atlas's words): the roster was per thread, so the worker's `Mark::Pilot(0)` was Atlas there
+    /// and the person's first Pilot on the UI thread. A mark names the same Pilot on every thread. Control: the two
+    /// threads register their Pilots in opposite orders.
+    #[test]
+    fn a_pilots_mark_names_the_same_pilot_on_every_thread() {
+        let spec = crate::marks::MarkSpec::from_seed(7);
+        let mine = pilot("scout", "Scout", spec);
+        let theirs = std::thread::spawn(move || {
+            let atlas = pilot("atlas", "Atlas", spec);
+            let _ = pilot("scout", "Scout", spec);
+            atlas
+        })
+        .join()
+        .unwrap();
+        assert_eq!(mine.name(), "Scout", "control");
+        assert_eq!(theirs.name(), "Atlas", "the worker's mark reads Atlas here too");
+        assert_eq!(pilot_id(theirs).as_deref(), Some("atlas"));
+    }
 
     /// C5 (Nov 22): a Pilot's face says who it is under the pointer, so a body never has to explain itself: its name
     /// and, for a house Pilot, what it does. Control: a Pilot with no house role says its name alone.

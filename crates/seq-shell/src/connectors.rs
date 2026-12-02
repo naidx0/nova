@@ -603,8 +603,8 @@ fn google_rows_moved(
     Ok(all)
 }
 
-/// Install catalogue entry `id` as a connector switched on for `agents` (every Pilot's CLI gets it), or give an
-/// installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
+/// Install catalogue entry `id` as a connector switched on for every agent (every Pilot's CLI gets it; `agents` names
+/// more), or give an installed one its token. The token goes to the credential store only; an OAuth one without it waits signed out.
 pub fn connect(
     s: &sequence_core::Store,
     vault: &dyn cx::Secrets,
@@ -697,11 +697,45 @@ pub fn connect_with(
             give_bridges(&c, &h);
         }
     }
+    // Connect is for every Pilot's agent, not only the ones `agents` names.
+    cx::switch_agents(&mut c, true);
     for a in agents {
         c.providers.insert(a.to_string(), true);
     }
     s.put_connector(&c).map_err(e)?;
     Ok(c)
+}
+
+/// Whether catalogue entry `id` is a service that reaches Pilots through the person's agent
+/// ([`crate::through_agents`]), not through a server of Nova's.
+fn comes_through_an_agent(id: Option<&str>) -> bool {
+    crate::through_agents::SERVICES
+        .iter()
+        .any(|s| Some(s.0) == id)
+}
+
+/// A row an older build installed for a service that now comes through the person's agent. Its server wants
+/// credential files Nova never writes and exits at once, so no run starts it.
+pub(crate) fn through_agent_row(c: &Connector) -> bool {
+    comes_through_an_agent(c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str()))
+}
+
+/// Connect on catalogue entry `id`, as Tools and a chat's Connect card ask for it ([`connect_with`]). A service that
+/// comes through the person's agent installs nothing here: the answer says where it connects.
+pub fn tools_connect(
+    s: &sequence_core::Store,
+    vault: &dyn cx::Secrets,
+    id: &str,
+    token: Option<&str>,
+    github_app: bool,
+) -> R<Connector> {
+    if comes_through_an_agent(Some(id)) {
+        let name = CATALOG.iter().find(|k| k.id == id).map_or(id, |k| k.name);
+        return Err(format!(
+            "{name} connects through your agent: use Connect on Tools."
+        ));
+    }
+    connect_with(s, vault, id, token, PROVIDERS, github_app)
 }
 
 /// Remove catalogue entry `id`'s connector and its token: the removed connector's id, if there was one.
@@ -773,14 +807,9 @@ impl Api {
 
     pub fn tools_connect(&self, id: String, token: Option<String>) -> R<Connector> {
         let github_app = id == GITHUB && crate::github_app::here::signed_in();
-        let c = connect_with(
-            &self.store.lock().unwrap(),
-            &Vault,
-            &id,
-            token.as_deref(),
-            PROVIDERS,
-            github_app,
-        )?;
+        let s = self.store.lock().unwrap();
+        let c = tools_connect(&s, &Vault, &id, token.as_deref(), github_app)?;
+        drop(s);
         changed(self);
         Ok(c)
     }
@@ -2270,6 +2299,44 @@ mod catalog_tests {
         }
     }
 
+    /// Every package the catalogue runs through `npx` starts at one exact version, never at whatever is newest that
+    /// day. The entries come from `CATALOG`, so one added later is held to it too.
+    #[test]
+    fn every_npx_package_the_catalogue_runs_starts_at_an_exact_version() {
+        let exact = |v: &str| {
+            v.split('.').count() == 3
+                && v.split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        // Controls for the check itself.
+        assert!(
+            exact("2.6.1") && !exact("latest") && !exact("^2.6.1") && !exact("2.6") && !exact("")
+        );
+        let mut seen = 0;
+        for k in CATALOG.iter().filter(|k| k.command == "npx") {
+            let d = Draft {
+                name: k.name.into(),
+                kind: k.kind,
+                command: k.command.into(),
+                args: k.args.iter().map(|a| a.to_string()).collect(),
+                url: String::new(),
+            };
+            let run = cx::launch(&cx::validate(&d, &[], &[]).unwrap(), "seqd", "S", None).args;
+            for package in k.args.iter().filter(|a| !a.starts_with('-')) {
+                let ran = run
+                    .iter()
+                    .find_map(|a| a.strip_prefix(&format!("{package}@")))
+                    .unwrap_or_else(|| panic!("{} runs {package} with no version: {run:?}", k.id));
+                assert!(exact(ran), "{}: {package}@{ran}", k.id);
+                seen += 1;
+            }
+        }
+        assert!(
+            seen >= 1,
+            "the catalogue runs no npx package: this test checks nothing"
+        );
+    }
+
     /// What is wrong with a catalogue entry under OpenBot's catalogue rules (Nov 20): an http server has an https address
     /// and no program; a stdio server has a program and no address; and nothing in it is a secret, since the person
     /// types the key in Connect and it goes to the credential store.
@@ -2392,6 +2459,52 @@ mod catalog_tests {
             let bad = entry_problems(&planted);
             assert!(bad.iter().any(|b| b.contains(rule)), "{rule}: {bad:?}");
         }
+    }
+
+    /// Connect is for every Pilot's agent: the ones a person picks (an ACP agent such as OpenCode or Devin), not only
+    /// the three the catalogue once named, and the GitHub row Nova's own sign-in installs too.
+    #[test]
+    fn connect_switches_the_connector_on_for_every_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        connect(&s, &v, "notion", Some("ntn-fake-r4"), PROVIDERS).unwrap();
+        github_by_app(&s, &v, true, PROVIDERS).unwrap().unwrap();
+        let all = s.connectors().unwrap();
+        for p in [
+            "claude",
+            "codex",
+            "opencode",
+            "devin",
+            "antigravity",
+            "grok",
+        ] {
+            let mut on: Vec<&str> = cx::for_run(&all, p, None, 0)
+                .into_iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            on.sort();
+            assert_eq!(on, ["GitHub", "Notion"], "{p}");
+        }
+    }
+
+    /// Gmail and Drive reach Pilots through the person's agent. Connect installs no server of Nova's for them (the one
+    /// it had exits at once: it wants credential files Nova never writes), and says where to connect instead; a
+    /// connector of Nova's own still installs.
+    #[test]
+    fn connect_installs_no_server_for_a_service_that_comes_through_the_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        for (id, name) in [("gmail", "Gmail"), ("drive", "Google Drive")] {
+            let e = tools_connect(&s, &v, id, None, false).unwrap_err();
+            assert_eq!(
+                e,
+                format!("{name} connects through your agent: use Connect on Tools.")
+            );
+        }
+        assert!(s.connectors().unwrap().is_empty(), "nothing was installed");
+        // Control: Connect still installs a connector of Nova's own.
+        tools_connect(&s, &v, "notion", Some("ntn-fake-r3"), false).unwrap();
+        assert_eq!(s.connectors().unwrap().len(), 1);
     }
 
     /// T46: Connect with a (fake) token puts the server in every Pilot's MCP config, the token only in the credential

@@ -1518,7 +1518,7 @@ pub fn line(v: &ThreadView, view: &Entity<ThreadView>, gutter: f32, window: &mut
             .when(held == Some(sel), |d| {
                 let tip = div().absolute().bottom_full().mb(u(sp_2)).debug_selector(move || format!("{sel}-tip"));
                 let tip = if 2 * i >= last { tip.right_0() } else { tip.left_0() };
-                d.child(tip.child(gpui::deferred(nova_kit::controls::tooltip(tip_words, cx)).with_priority(3)))
+                d.child(tip.child(gpui::deferred(nova_kit::controls::tooltip(tip_words, cx)).with_priority(nova_kit::units::layer::TIP)))
             })
     }));
     let c = r.context;

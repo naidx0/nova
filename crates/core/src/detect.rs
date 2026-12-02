@@ -276,3 +276,83 @@ pub fn resolve_program(program: &Path, env: &[(String, String)]) -> PathBuf {
     }
     program.to_path_buf()
 }
+
+/// The interpreter a script's first line names, and the arguments it gives it: `#!/usr/bin/env node` is `node` with
+/// none, `#!/usr/bin/python3 -u` is `python3` with `-u`. `env`'s own flags (`-S`) are skipped. `None` for a first line
+/// that is no `#!` line.
+pub fn shebang(first_line: &str) -> Option<(String, Vec<String>)> {
+    let mut words = first_line.strip_prefix("#!")?.split_whitespace();
+    let name = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string();
+    let mut program = name(words.next()?);
+    if program == "env" {
+        program = name(words.find(|w| !w.starts_with('-'))?);
+    }
+    Some((program, words.map(String::from).collect()))
+}
+
+/// How a command starts: the program, and the arguments that go before its own. On Windows a file that starts with
+/// `#!` is no program (Unix runs it under the interpreter that line names; Windows refuses it), so there it starts as
+/// that interpreter, found on the child's PATH ([`resolve_program`]), with the file as its first argument. `python3`
+/// falls back to `python`, the name Windows installs it under. Any other file, and every file on macOS and Linux, is
+/// the program itself, resolved the same way.
+pub fn launch(program: &Path, env: &[(String, String)]) -> (PathBuf, Vec<String>) {
+    let resolved = resolve_program(program, env);
+    // A bare name nothing on the PATH answered to is left to the system, not read from the working folder.
+    if !cfg!(windows) || resolved.components().count() == 1 {
+        return (resolved, vec![]);
+    }
+    let Some((interpreter, mut lead)) = first_line(&resolved).as_deref().and_then(shebang) else {
+        return (resolved, vec![]);
+    };
+    let found = |name: &str| {
+        let p = resolve_program(Path::new(name), env);
+        (p.components().count() > 1).then_some(p)
+    };
+    let interpreter = found(&interpreter)
+        .or_else(|| found("python").filter(|_| interpreter == "python3"))
+        .unwrap_or_else(|| PathBuf::from(&interpreter));
+    lead.push(resolved.to_string_lossy().into_owned());
+    (interpreter, lead)
+}
+
+/// The first line of `file`, from its first 256 bytes; `None` when it cannot be read.
+fn first_line(file: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut buf = [0u8; 256];
+    let n = std::fs::File::open(file).ok()?.read(&mut buf).ok()?;
+    String::from_utf8_lossy(&buf[..n])
+        .lines()
+        .next()
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::shebang;
+
+    /// The interpreter a `#!` line names, by its file name, with its arguments; `env` passes its own flags over.
+    #[test]
+    fn a_shebang_line_names_its_interpreter_and_arguments() {
+        let read = |line: &str| shebang(line).map(|(p, a)| (p, a.join(" ")));
+        let is = |p: &str, a: &str| Some((p.to_string(), a.to_string()));
+        assert_eq!(read("#!/usr/bin/env node"), is("node", ""));
+        assert_eq!(read("#! /usr/bin/env python3 -u"), is("python3", "-u"));
+        assert_eq!(
+            read("#!/usr/bin/env -S deno run --allow-net"),
+            is("deno", "run --allow-net")
+        );
+        assert_eq!(read("#!/usr/bin/python3"), is("python3", ""));
+        assert_eq!(read("#!/bin/sh -e"), is("sh", "-e"));
+        // Negative controls: no `#!` line, and one that names nothing.
+        for none in [
+            "",
+            "MZ\u{90}",
+            "// #!/usr/bin/env node",
+            "#!",
+            "#!/usr/bin/env",
+            "#!/usr/bin/env -S",
+        ] {
+            assert_eq!(read(none), None, "{none:?}");
+        }
+    }
+}

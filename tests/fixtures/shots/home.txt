@@ -1,0 +1,5 @@
+# A real-app script for a pull request's `shots` block: a fresh profile's first screen after onboarding.
+# CI runs it once per theme and sets the theme itself; native/app/src/script.rs lists the steps.
+wait 2500
+shot home
+quit

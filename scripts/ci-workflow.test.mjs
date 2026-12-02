@@ -13,6 +13,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cvss3Score, severityOf, gate } from "./audit-gate.mjs";
 import { failedSteps, summary } from "./ci-summary.mjs";
+import { TARGETS } from "./ci-changes.mjs";
+import { RENDERED_ON } from "./pr-shots.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WF = path.join(ROOT, ".github", "workflows");
@@ -84,19 +86,113 @@ test("every workflow parses and uses only the keys of the workflow syntax", () =
   }
 });
 
-test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand", () => {
+test("the public repository's CI is one workflow, ci.yml, beside release.yml, which runs by hand, caches.yml, which tidies main's caches, and the two shots workflows", () => {
   // One CI, on every pull request and every push to main. The nightly suite, the Linux gate and the bundle run stay private.
-  assert.deepEqual([...PUB.keys()].sort(), ["ci.yml", "release.yml"]);
+  // shots.yml and shots-publish.yml make a pull request's screenshots; neither is a required check.
+  assert.deepEqual([...PUB.keys()].sort(), ["caches.yml", "ci.yml", "release.yml", "shots-publish.yml", "shots.yml"]);
+  // caches.yml tidies main's caches after each CI run of main: the one job that may write, and only to the caches. It
+  // runs from the default branch after the run, never on a pull request's code.
+  const caches = loadPublic("caches.yml");
+  assert.deepEqual(caches.on, { workflow_run: { workflows: [loadPublic("ci.yml").name], types: ["completed"] } });
+  assert.deepEqual(caches.permissions, {});
+  assert.deepEqual(caches.jobs.prune.permissions, { actions: "write", contents: "read" });
+  assert.equal(caches.jobs.prune.if, "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'");
+  assert.deepEqual(caches.jobs.prune.steps.filter((s) => s.run).map((s) => s.run), ["node scripts/ci-caches.mjs prune"]);
+  assert.deepEqual(caches.jobs.prune.steps.find((s) => s.uses).with, { "sparse-checkout": "scripts/ci-caches.mjs", "sparse-checkout-cone-mode": false, "persist-credentials": false });
   assert.deepEqual(Object.keys(loadPublic("release.yml").on), ["workflow_dispatch"], "a release is published by hand");
 });
 
-test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows and the secret scan; `checks` needs them all", () => {
+/** Whether a `permissions` value lets a token write. None given is the repository's default, which may. */
+const mayWrite = (perms) => perms === undefined || perms === "write-all" || (typeof perms === "object" && Object.values(perms).some((v) => v === "write"));
+
+test("shots: the workflow that runs a pull request's code only reads; the one job that writes never runs that code", () => {
+  // A fork's pull request must not be able to push, comment or read a secret. shots.yml builds and runs its code, so its
+  // token reads only and it hands its PNGs over as an artifact. shots-publish.yml runs after it, from the default
+  // branch, and is the only place a token may write.
+  assert.deepEqual([mayWrite(undefined), mayWrite("write-all"), mayWrite({ contents: "write" }), mayWrite({ contents: "read" }), mayWrite({}), mayWrite("read-all")], [true, true, true, false, false, false]);
+  const shots = loadPublic("shots.yml"), pub = loadPublic("shots-publish.yml");
+  const text = (f) => fs.readFileSync(PUB.get(f), "utf8");
+  // Every job of every workflow a pull request or a push starts: which may write?
+  const writers = ["ci.yml", "shots.yml", "shots-publish.yml"].flatMap((f) => {
+    const doc = loadPublic(f);
+    return Object.entries(doc.jobs).filter(([, j]) => mayWrite(j.permissions ?? doc.permissions)).map(([name]) => `${f} ${name}`);
+  });
+  assert.deepEqual(writers, ["shots-publish.yml publish"], "only the workflow_run job may write");
+  for (const f of ["ci.yml", "shots.yml", "shots-publish.yml"]) {
+    assert.doesNotMatch(text(f), /pull_request_target/, `${f}: never the event that hands a pull request a writing token`);
+    assert.doesNotMatch(text(f).replace(/secrets\.GITHUB_TOKEN/g, ""), /\bsecrets\./, `${f}: no secret`);
+  }
+
+  // shots.yml: on a pull request, also when its body is edited (the block) and when it closes (the ref is pruned).
+  assert.deepEqual(Object.keys(shots.on), ["pull_request"]);
+  assert.deepEqual([...shots.on.pull_request.types].sort(), ["closed", "edited", "opened", "reopened", "synchronize"]);
+  assert.deepEqual(shots.permissions, { contents: "read" });
+  for (const [name, j] of Object.entries(shots.jobs)) assert.equal(j.permissions, undefined, `shots.yml ${name}: the workflow's read-only token`);
+  const plan = shots.jobs.plan.steps.find((s) => s.id === "plan");
+  assert.match(String(shots.jobs.plan["runs-on"]), /ubuntu/);
+  assert.equal(plan.run, "node scripts/pr-shots.mjs plan");
+  assert.deepEqual(plan.env, { PR_BODY: "${{ github.event.pull_request.body }}", ACTION: "${{ github.event.action }}", BODY_EDITED: "${{ github.event.changes.body != null }}", OLD_BODY: "${{ github.event.changes.body.from }}" }, "the author's text goes through the environment");
+  const render = shots.jobs.render;
+  assert.equal(render.if, "needs.plan.outputs.render == 'true'", "no block, no Windows runner");
+  // The comment says where the shots were rendered: the runner and the words move together.
+  assert.match(String(render["runs-on"]), /windows/);
+  assert.match(RENDERED_ON, /Windows runner/);
+  assert.equal(render.concurrency["cancel-in-progress"], true);
+  assert.match(render.concurrency.group, /github\.event\.pull_request\.number/, "a new render replaces the one under way, per pull request");
+  assert.equal(shots.concurrency, undefined, "an edit that renders nothing must not cancel a render");
+  const runs = render.steps.map((s) => s.run ?? "").join("\n");
+  // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
+  assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
+  assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
+  // The sources were dated back for the cached target, so git's index no longer matches them, and a forced checkout
+  // writes every such file anew: the before then rebuilt the whole workspace. Git re-reads them first.
+  assert.match(runs, /git update-index -q --refresh \|\| true\n\s*git checkout --quiet --force --detach HEAD\^1/, "the index is refreshed before the checkout to the base");
+  // The runner's screen is smaller than the app's window, and Windows clamps a window to its screen: a scene's tiles
+  // came out with black bands between them. A step before the first render sets a screen the window fits, and fails
+  // the job if the screen stayed small.
+  const units = fs.readFileSync(path.join(ROOT, "native", "kit", "src", "units.rs"), "utf8");
+  const [w, h] = ["W", "H"].map((d) => Number(new RegExp(`pub const WINDOW_${d}: f32 = (\\d+)`).exec(units)[1]));
+  const screen = render.steps.find((s) => /Set-DisplayResolution/.test(s.run ?? ""));
+  assert.ok(screen, "the render job sets the screen's size");
+  const [, sw, sh] = /Set-DisplayResolution -Width (\d+) -Height (\d+) -Force/.exec(screen.run).map(Number);
+  assert.ok(sw > w && sh > h, `a ${w} by ${h} window and its frame fit a ${sw} by ${sh} screen`);
+  assert.ok(screen.run.includes(`-lt ${sw}`) && screen.run.includes(`-lt ${sh}`) && /\bthrow\b/.test(screen.run), "a screen that stayed small fails the job");
+  assert.ok(render.steps.indexOf(screen) < render.steps.findIndex((s) => /render head/.test(s.run ?? "")), "before the first render");
+  assert.equal(render.steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2);
+  // It restores caches and never saves one: a pull request's cache would crowd out main's.
+  assert.ok(!render.steps.some((s) => /actions\/cache\/save@|actions\/cache@/.test(s.uses ?? "")));
+  assert.equal(String(render.steps.find((s) => /Swatinem\/rust-cache@/.test(s.uses ?? "")).with["save-if"]), "false");
+  const upload = render.steps.find((s) => /actions\/upload-artifact@/.test(s.uses ?? ""));
+  assert.deepEqual([upload.with.name, upload.with.path], ["shots", "${{ runner.temp }}/shots"]);
+
+  // shots-publish.yml: after shots, from the default branch.
+  assert.deepEqual(pub.on, { workflow_run: { workflows: [shots.name], types: ["completed"] } });
+  assert.deepEqual(pub.permissions, {}, "nothing unless a job asks");
+  assert.deepEqual(Object.keys(pub.jobs), ["publish"]);
+  const job = pub.jobs.publish;
+  assert.deepEqual(job.permissions, { actions: "read", contents: "write", "pull-requests": "write" }, "the artifact, the ref and the comment: nothing more");
+  assert.equal(job.if, "github.event.workflow_run.event == 'pull_request'");
+  // It never checks out or runs the pull request's code: one checkout, of the default branch (no ref, no repository),
+  // of the one script, without leaving the token in the checkout; no other action; and what it runs is that script.
+  const uses = job.steps.filter((s) => s.uses);
+  assert.equal(uses.length, 1);
+  assert.match(uses[0].uses, /^actions\/checkout@/);
+  assert.deepEqual(uses[0].with, { "sparse-checkout": "scripts/pr-shots.mjs", "sparse-checkout-cone-mode": false, "persist-credentials": false });
+  const ran = job.steps.filter((s) => s.run).map((s) => s.run.trim());
+  assert.deepEqual(ran, ['gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name shots --dir "$RUNNER_TEMP/shots" || echo "no shots in that run"', 'node scripts/pr-shots.mjs publish "$RUNNER_TEMP/shots"']);
+  for (const s of job.steps) for (const v of Object.values(s.env ?? {})) assert.match(v, /^\$\{\{ github\.(token|repository|event\.workflow_run\.(id|head_sha|head_branch|head_repository\.owner\.login)) \}\}$/, `${s.name}: ${v}`);
+  assert.doesNotMatch(text("shots-publish.yml"), /cargo|npm |pip |\bsh |bash /, "it builds and installs nothing");
+});
+
+test("ci.yml: every pull request and push to main runs lint, scripts, the Rust tests, the app on macOS and Windows (when the change reaches it) and the secret scan; `checks` needs them all", () => {
   // The product ships on macOS and Windows, so a break on either shows on the pull request.
   const doc = loadPublic("ci.yml");
   assert.deepEqual(Object.keys(doc.on).sort(), ["pull_request", "push"]);
   assert.deepEqual(doc.on.push.branches, ["main"]);
   assert.deepEqual(doc.permissions, { contents: "read" });
-  assert.equal(doc.concurrency["cancel-in-progress"], true, "a new push cancels the run it replaces");
+  // A new push cancels the pull request run it replaces. A run of main finishes: it saves the cached targets, and a
+  // merge landing during it would otherwise leave every pull request without one.
+  assert.equal(doc.concurrency["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}");
   assert.match(doc.concurrency.group, /github\.ref/);
   const job = (j) => doc.jobs[j] ?? assert.fail(`no ${j} job`);
   const run = (j) => job(j).steps.map((s) => s.run ?? "").join("\n");
@@ -138,13 +234,30 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.equal(doc.env.CARGO_INCREMENTAL, "0");
   assert.equal(doc.env.CARGO_PROFILE_DEV_DEBUG, "0");
   assert.equal(doc.env.CARGO_PROFILE_TEST_DEBUG, "0");
-  // The Rust and native jobs build from main's cached target (about 8 minutes). A run with no cache builds everything (up
-  // to 25 minutes on Windows), and main has none until its first run with this workflow saves one: until then those jobs
-  // may take up to 35, and the next change brings them to 15.
-  const coldStart = { rust: 25, macos: 25, windows: 35 };
+  // Every job stops at 15 minutes, but the native ones: with no cached target they build for 19 minutes on macOS and 20
+  // on Windows before 7 of tests, and a job cut off there fails the pull request for a cache it could not have. They
+  // keep 35 until a pull request has been seen to restore main's target; then they go to 15.
+  const slow = { macos: 35, windows: 35 };
   for (const [j, d] of Object.entries(doc.jobs)) {
-    assert.ok(Number(d["timeout-minutes"]) <= (coldStart[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${coldStart[j] ?? 15}`);
+    assert.ok(Number(d["timeout-minutes"]) <= (slow[j] ?? 15), `${j}: timeout-minutes ${d["timeout-minutes"]} is over ${slow[j] ?? 15}`);
     for (const st of d.steps) if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(String(st.with?.["cache-on-failure"]), "true", `${j}: rust-cache keeps a failed run's build`);
+  }
+  // The cached target dirs. Only main saves one, and only after its build finished; a pull request restores main's and
+  // never saves. The repository's caches are capped at 10 GB: with a gigabyte saved per pull request GitHub evicted
+  // main's newest macOS target, and every pull request built cold (19 minutes) until its job was cut off.
+  for (const j of ["rust", "rust-macos", "macos", "windows"]) {
+    const st = job(j).steps;
+    const build = st.find((s) => /--no-run/.test(s.run ?? ""));
+    assert.equal(build.id, "build");
+    assert.match(build.run, /--no-run\n.*ci-mtimes\.mjs stamp/s, `${j}: the stamp is written after the build, in the same step`);
+    const first = job(j).strategy ? "matrix.part == 1 && " : "";
+    assert.equal(st.find((s) => /actions\/cache\/save@/.test(s.uses ?? "")).if, `always() && ${first}github.ref == 'refs/heads/main' && steps.build.outcome == 'success'`, `${j}: when the target is saved`);
+  }
+  // No step of a pull request's run saves any cache: the registry caches rust-cache keeps are main's to save too.
+  for (const [j, st] of Object.entries(doc.jobs).flatMap(([j, d]) => d.steps.map((st) => [j, st]))) {
+    if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only`);
+    if (/actions\/cache@/.test(st.uses ?? "")) assert.fail(`${j}: actions/cache saves on every ref; use cache/restore and a main-only cache/save`);
+    if (/actions\/cache\/save@/.test(st.uses ?? "")) assert.match(st.if, /github\.ref == 'refs\/heads\/main'/, `${j}: only main saves`);
   }
   // Only the Windows native tests may report without failing their job: 23 are red on the runner and being fixed. Every
   // other step counts, so a red there turns `checks` red.
@@ -161,6 +274,35 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   const others = Object.keys(doc.jobs).filter((j) => j !== "checks");
   assert.deepEqual([doc.jobs.checks.needs].flat().sort(), others.sort(), "the one required job waits on every other job");
   assert.equal(doc.jobs.checks.if, "always()", "a failed or skipped job turns it red, never skipped");
+  // A pull request skips a long job when it reaches nothing that job builds or reads, and only these jobs: the ones that
+  // build the native workspace (answer `native`) and the one that tests the desktop package on macOS (answer `desktop`).
+  // The changes job decides (scripts/ci-changes.mjs, from the pull request's own diff), a push to main runs everything,
+  // and `checks` takes a skip as a pass only on that job's word (scripts/ci-changes.test.mjs).
+  const answer = Object.fromEntries(others.flatMap((j) => {
+    if (run(j).includes(`--manifest-path ${TARGETS.native.manifest}`)) return [[j, "native"]];
+    if (TARGETS.desktop.packages.some((p) => run(j).includes(`-p ${p} `)) && /macos/.test(runner(j))) return [[j, "desktop"]];
+    return [];
+  }));
+  assert.deepEqual(answer, { "rust-macos": "desktop", macos: "native", windows: "native" });
+  assert.ok(String(doc.env.MACOS_TESTS).startsWith(`package(${TARGETS.desktop.packages[0]}) & `), "the desktop tests are that package's");
+  for (const j of others) {
+    assert.equal(job(j).if, answer[j] ? `needs.changes.outputs.${answer[j]} == 'true'` : undefined, `${j}: only these jobs may be skipped`);
+    if (answer[j]) assert.deepEqual([job(j).needs].flat(), ["changes"], `${j} waits for the changes job`);
+  }
+  assert.match(runner("changes"), /ubuntu/);
+  assert.deepEqual(job("changes").outputs, { native: "${{ steps.reach.outputs.native }}", desktop: "${{ steps.reach.outputs.desktop }}" });
+  assert.deepEqual(Object.keys(job("changes").outputs).sort(), Object.keys(TARGETS).sort(), "an output per answer");
+  const diff = job("changes").steps.find((s) => s.id === "reach");
+  assert.match(diff.run, /"\$EVENT" = pull_request \]; then node scripts\/ci-changes\.mjs reach HEAD\^1 HEAD; else node scripts\/ci-changes\.mjs reach; fi/, "the merge commit against its first parent, main; any other event runs everything");
+  assert.equal(diff.env.EVENT, "${{ github.event_name }}");
+  assert.equal(job("changes").steps.find((s) => /actions\/checkout@/.test(s.uses ?? "")).with["fetch-depth"], 2, "the merge commit and its parents");
+  const verdict = job("checks").steps.find((s) => s.run);
+  assert.equal(verdict.run.trim(), "node scripts/ci-changes.mjs verdict");
+  assert.equal(verdict.env.NEEDS, "${{ toJSON(needs) }}");
+  assert.deepEqual(Object.fromEntries(verdict.env.SKIPPABLE.split(" ").map((s) => s.split(":"))), answer, "the verdict may take a skip for exactly these jobs, each on its own answer");
+  // The app embeds its build commit; one fixed name in CI keeps a new commit from rebuilding the app crate. 12 hex digits,
+  // as a checkout's own build embeds (native/app/src/main.rs a_build_from_a_checkout_names_its_commit).
+  assert.match(String(doc.env.NOVA_BUILD_COMMIT), /^[0-9a-f]{12}$/);
   const text = fs.readFileSync(PUB.get("ci.yml"), "utf8");
   for (const bad of [/action-gh-release/, /gh release/, /signtool/i, /contents:\s*write/, /npm publish/, /cargo publish/]) assert.doesNotMatch(text, bad, `ci.yml never signs or publishes (${bad})`);
 });

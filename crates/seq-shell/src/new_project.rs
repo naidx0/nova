@@ -148,10 +148,17 @@ fn run(mut c: Command, what: &str) -> R<()> {
 
 /// Clone `source` ([`clone_source`]) into `parent`, in a folder named for the repository. Blocking (git).
 pub fn clone_into(source: &str, parent: &Path) -> R<NewFolder> {
+    clone_into_with(source, parent, &[])
+}
+
+/// [`clone_into`] with `env` set for git's run only (a sign-in's header, `github_import::auth_env`): it is never
+/// written to the clone's config.
+pub fn clone_into_with(source: &str, parent: &Path, env: &[(String, String)]) -> R<NewFolder> {
     let (url, name) = clone_source(source)?;
     let dest = target(parent, &name)?;
     let made_here = !dest.exists();
     let mut c = git(None);
+    c.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     c.args(["clone", "--quiet", "--"]).arg(&url).arg(&dest);
     if let Err(e) = run(c, &format!("Cloning {}", source.trim())) {
         if made_here {

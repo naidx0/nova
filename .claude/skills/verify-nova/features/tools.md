@@ -1,0 +1,39 @@
+# Tools and connectors
+
+Settings > Tools is where a person sees what their agents and Pilots can use: the built-in tools (the browser,
+computer use), Connectors (MCP servers and accounts such as GitHub), and the button that adds a server.
+
+## Sub-features
+
+- `tools-page` shows Settings > Tools with its tabs and the Connectors section.
+- `tools-add-server` opens the add-a-server card from Add.
+- `tools-builtin` shows the built-in browser and computer use, each with its own settings.
+- `tools-grant` shows what a connected account lets the agents do, and disconnects it.
+
+## How to get to it (user POV)
+
+- Settings > Tools (`open settings:tools`), from the sidebar's Settings or the Settings nav.
+- Settings > Tools > Browser (`open settings:tools/browser`).
+
+## Driving it with verify-nova
+
+Preconditions:
+
+- None beyond the baseline: a fresh world has no connector connected.
+
+- **Page.** `open settings:tools`, `wait tools-connectors`, `wait 300`, `shot 01-tools-light`, `theme dark`,
+  `wait 300`, `shot 02-tools-dark`. Settings opens as a sheet on Tools: the filters All, Connected, MCP and Built in,
+  a search field, Add MCP server, and Connectors listing GitHub, Gmail, Google Drive, Google Calendar, Slack, Linear,
+  Supermemory and Notion, each with Connect.
+- **Add a server.** `theme light`, `click add-mcp`, `wait mcp-add-card`, `wait 300`, `shot 03-add-server-light`,
+  `theme dark`, `wait 300`, `shot 04-add-server-dark`. The Add MCP server dialog opens on its first of three steps
+  (Server, Connection, Secrets): a Name field and Command or URL, with Next disabled until a name is typed.
+- **Whole journey.** `run .claude/skills/verify-nova/scripts/tools.txt --run tools-1`: exit 0, four shots.
+
+## Gotchas
+
+- A debug profile never sees the person's own Chrome; `chrome off` and `chrome on` stage an installed Chrome with
+  remote debugging off or listening, for the browser rows.
+- Adding a real server would start a real process: drive the card to its form and stop, or point it at
+  `tests/fixtures/fake-bins/fake-mcp-stdio` when a journey must connect.
+- Secrets typed into the card go to the run's `test-only-vault`, never the OS store; still type made-up values only.

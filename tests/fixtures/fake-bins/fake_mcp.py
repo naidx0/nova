@@ -34,6 +34,35 @@ def child_env(env=None):
     return child
 
 
+def names(servers):
+    """Sorted names of the servers an agent was configured with: Claude's mcpServers object, Codex's thread/start
+    config (a dotted key per server, or the whole mcp_servers table when only Nova's list loads), ACP's list."""
+    if isinstance(servers, list): return sorted(str(s.get("name")) for s in servers if isinstance(s, dict))
+    table = servers.get("mcp_servers") if isinstance(servers.get("mcp_servers"), dict) else {}
+    dotted = [k[len("mcp_servers."):] for k in servers if k.startswith("mcp_servers.")]
+    plain = [k for k, v in servers.items() if isinstance(v, dict) and "command" in v and not k.startswith("mcp_servers")]
+    return sorted(set(dotted) | set(table) | set(plain))
+
+
+def named(servers, name):
+    """One configured server by name, in any of the three shapes names() reads; None when it is not there."""
+    if isinstance(servers, list): return next((s for s in servers if isinstance(s, dict) and s.get("name") == name), None)
+    table = servers.get("mcp_servers") if isinstance(servers.get("mcp_servers"), dict) else {}
+    return servers.get("mcp_servers." + name) or table.get(name) or servers.get(name)
+
+
+def open_named(servers, name):
+    """(client, tools) for the configured server `name`, started and listed the way an agent does when its session
+    starts; (None, why) when it is not configured or did not start."""
+    cfg = named(servers, name)
+    if not cfg: return (None, "not configured")
+    try:
+        c = Client([cfg["command"]] + list(cfg.get("args", [])), configured_env(cfg.get("env")))
+        return (c, c.tools())
+    except (OSError, ValueError, KeyError) as e:
+        return (None, "did not start: " + type(e).__name__)
+
+
 class Client:
     def __init__(self, argv, env=None):
         self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=child_env(env))
@@ -58,6 +87,14 @@ class Client:
         try: v = json.loads(t)
         except ValueError: v = t
         return (not r.get("isError", False), v)
+
+    def call(self, name, args):
+        """(ok, text) of a tool call on any server: its text content, or the message of the error it answered with."""
+        try: r = self.rpc("tools/call", {"name": name, "arguments": args})
+        except (OSError, ValueError): return (False, "the server closed")
+        if "error" in r: return (False, str(r["error"].get("message", "")))
+        res = r["result"]
+        return (not res.get("isError", False), "".join(str(c.get("text", "")) for c in res.get("content", [])))
 
     def tools(self):
         """Sorted tool names from tools/list."""

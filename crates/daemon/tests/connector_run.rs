@@ -155,6 +155,59 @@ fn stdio_server_through_the_wrapper() {
     check(&talk(&args), "fake-mcp");
 }
 
+/// A server the wrapper cannot start tells the probe behind Add and Test why. Before, the wrapper's reason went to a
+/// stderr nobody read, and every failure read "The server closed before it answered."
+#[test]
+fn a_server_the_wrapper_cannot_start_tells_the_probe_why() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let wrapped = |command: &[&str]| -> Vec<String> {
+        [
+            "connector-run",
+            "--id",
+            "c-fake",
+            "--name",
+            "Fake",
+            "--socket",
+            "none",
+            "--",
+        ]
+        .iter()
+        .chain(command)
+        .map(|s| s.to_string())
+        .collect()
+    };
+    let probe = |raw: Vec<String>| {
+        let (args, token, _guard) = authorized(&raw);
+        rt.block_on(sequence_core::connectors::list_tools(
+            env!("CARGO_BIN_EXE_seqd"),
+            &args,
+            &[("SEQ_RUN_TOKEN".to_string(), token)],
+            std::time::Duration::from_secs(30),
+        ))
+    };
+    let why = probe(wrapped(&["no-such-command-5521"])).unwrap_err();
+    assert!(
+        why.starts_with("Fake did not start") && why.contains("no-such-command-5521"),
+        "{why}"
+    );
+    // Positive control: the same probe on a command that starts lists its tools.
+    let live = probe(wrapped(&["node", &fixture(), "--tools", "2"])).unwrap();
+    assert_eq!(live.tools.len(), 2);
+    // Negative control: what a server prints is never the reason shown. It is not Nova's words and may hold a secret,
+    // so a server that copies the wrapper's own prefix and dies still reads as a server that closed. And it reads so
+    // at once: the wrapper ends with its server, where it used to stay until the probe gave up waiting.
+    let quiet = probe(wrapped(&[
+        "node",
+        "-e",
+        "console.error('seqd connector-run stopped: tok-5521'); process.exit(3)",
+    ]))
+    .unwrap_err();
+    assert_eq!(quiet, "The server closed before it answered.");
+}
+
 /// Slice A: the wrapper answers only the exact live registered call. These all stop before the vault or the server.
 #[test]
 fn connector_run_acl_fails_closed_for_wrong_token_id_env_or_command() {

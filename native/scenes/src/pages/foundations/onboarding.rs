@@ -527,7 +527,7 @@ impl Flow {
                     let hs = hover_state(id.clone(), window, cx);
                     let h = hover_mix(&hs, window, cx);
                     let (n, me) = (next.clone(), me.clone());
-                    let clear = gpui::hsla(0., 0., 0., 0.);
+                    let clear = gpui::transparent_black();
                     let ring_id = id.clone();
                     rows = rows.child(
                         div()
@@ -629,7 +629,7 @@ impl Flow {
                     let lift = tile_lift(h, s, cx.reduce_motion());
                     let me = me.clone();
                     let ring_id = id.clone();
-                    let clear = gpui::hsla(0., 0., 0., 0.);
+                    let clear = gpui::transparent_black();
                     tiles = tiles.child(
                         div()
                             .id(id)

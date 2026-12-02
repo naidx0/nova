@@ -1,0 +1,78 @@
+# Text set by hand outside kit/src/typeface.rs, counted by crates/seq-guards/tests/raw_type.rs.
+# `path count`, from native/. A count may only go down: when a file loses one, lower its line; at 0, remove it.
+# A new line needs a reason a reviewer accepts. Each group says why its lines are here.
+
+# A kit control that sets its own text: from the role or the size it is given, or on a line of its own height.
+kit/src/controls/button.rs 1
+kit/src/controls/composer.rs 1
+kit/src/controls/rows.rs 2
+kit/src/controls/segmented.rs 1
+kit/src/controls/status.rs 1
+kit/src/controls/tags.rs 5
+kit/src/controls/text_area.rs 3
+kit/src/controls/text_atoms.rs 2
+kit/src/controls/text_field.rs 5
+kit/src/selectable.rs 2
+
+# A document drawn in the app: its headings, body and code follow the document's own scale, not a screen's roles.
+kit/src/markdown.rs 9
+scenes/src/pages/home/docs.rs 5
+scenes/src/pages/surfaces/canvas.rs 5
+scenes/src/pages/surfaces/doc.rs 8
+scenes/src/pages/surfaces/files.rs 12
+
+# Letters that scale with the thing they sit on: a face's initials, a project tile, a reaction.
+kit/src/marks/paint.rs 9
+kit/src/project_tile.rs 3
+scenes/src/chat/reactions.rs 2
+scenes/src/pages/settings/account.rs 1
+
+# A picture of something that is not the app, or text at a size a person chose: a web page, a video, a PDF, the
+# terminal's cells, the code size in Settings, the window's caption glyphs.
+scenes/src/pages/surfaces/media.rs 7
+scenes/src/pages/surfaces/preview.rs 13
+scenes/src/pages/surfaces/terminal_live.rs 2
+scenes/src/pages/settings/code_font.rs 1
+shell/src/chrome.rs 2
+
+# Design sheets: specimens captioned in mono 12 and 11.
+scenes/src/pages/foundations/pilot_states.rs 2
+scenes/src/pages/foundations/shape_candidates.rs 5
+scenes/src/pages/foundations/spec.rs 2
+scenes/src/pages/tokens.rs 6
+
+# Held. An open pull request changes these files; their `mono(.., 13., ..)` and `Role { mono: true, .. }` lines are
+# `Role::MONO` and move after it.
+scenes/src/chat/items.rs 14
+scenes/src/pages/settings/people.rs 1
+scenes/src/pages/settings/tools.rs 1
+scenes/src/pages/settings/where_.rs 8
+scenes/src/pages/settings/where_add.rs 3
+
+# Owed. A screen that sets a size and a line from a role's own numbers (`.text_size(u(Role::MESSAGE.size))`), changes
+# one field of a role in place (`Role { weight: .., ..Role::ROW }`), or draws mono at 14 or 15, which no role has.
+# Each wants a named role or `styled(role, colour)`, and a shot to show nothing moved.
+scenes/src/chat/bot_cards.rs 2
+scenes/src/chat/details.rs 3
+scenes/src/chat/minimap.rs 1
+scenes/src/chat/mod.rs 2
+scenes/src/chat/refs.rs 5
+scenes/src/chat/search.rs 2
+scenes/src/pages/automations/detail.rs 5
+scenes/src/pages/automations/draft.rs 2
+scenes/src/pages/factory/board.rs 1
+scenes/src/pages/factory/ticket.rs 3
+scenes/src/pages/foundations/switcher.rs 1
+scenes/src/pages/home/limits.rs 1
+scenes/src/pages/home/waiting.rs 2
+scenes/src/pages/settings/agent_page.rs 3
+scenes/src/pages/settings/checks.rs 1
+scenes/src/pages/settings/developer.rs 1
+scenes/src/pages/settings/mod.rs 1
+scenes/src/pages/settings/pilots.rs 2
+scenes/src/pages/settings/providers.rs 2
+scenes/src/pages/settings/skills.rs 2
+scenes/src/pages/settings/system.rs 1
+scenes/src/pages/surfaces/widgets.rs 2
+shell/src/header.rs 1
+shell/src/sidebar.rs 3

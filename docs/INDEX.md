@@ -23,6 +23,7 @@ and the doc gets fixed.
 | [SECURITY.md](../SECURITY.md) | How to report a vulnerability privately |
 
 Reference for contributors, checked by tests: [CORE-API.md](CORE-API.md) (the JSON contract between the core, `seqd` and
-the app) and [CODEMAP.md](CODEMAP.md) (one line per crate, module and script).
+the app), [CODEMAP.md](CODEMAP.md) (one line per crate, module and script) and [design/TOKENS.md](design/TOKENS.md)
+(every design token: its name, its value and what it is for).
 
 Naming: the product calls an agent a Pilot. Older names still work for one release (`crates/core/src/legacy.rs`).

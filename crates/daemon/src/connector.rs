@@ -42,8 +42,10 @@ fn keys(args: &[String], k: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Stop, saying why on stderr under the prefix the app's probe reads back (`cx::list_tools`): the reason is what Add
+/// and Test show the person.
 fn fail(msg: impl std::fmt::Display) -> ! {
-    eprintln!("seqd connector-run: {msg}");
+    eprintln!("{}{msg}", cx::WRAPPER_SAYS);
     std::process::exit(2)
 }
 
@@ -236,7 +238,7 @@ pub async fn run(args: &[String]) {
         fail(format!("{name} did not start: {e}"));
     }
     let child = cx::spawn_server(program, &args[dash + 2..], &env)
-        .unwrap_or_else(|e| fail(format!("{name} did not start: {e}")));
+        .unwrap_or_else(|e| fail(cx::not_started(&name, program, &env, &e)));
     // The grant (#1051): a call or method out of it is refused here, before the hub is asked. #1205: it is the app's
     // stored row's grant, asked over `--socket` before every tool or scoped method (as the HTTP bridge reloads the row),
     // so a scope turned off mid-run refuses the next message; no answer (no app, no row, an error) is no scopes.
@@ -314,7 +316,11 @@ pub async fn run(args: &[String]) {
         renew,
         search_over,
     );
-    if let Err(e) = relay.await {
-        fail(e);
+    // The relay ends when the agent or the server closes its side. Leave at once: returning would wait on the read of
+    // stdin, which an agent still waiting for its answer never ends, so it would wait on a server that is gone. A pipe
+    // closed under a write is the same ending, not a reason of the wrapper's.
+    match relay.await {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => fail(e),
+        _ => std::process::exit(0),
     }
 }
