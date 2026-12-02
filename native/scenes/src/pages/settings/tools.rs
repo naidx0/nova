@@ -56,8 +56,22 @@ fn who_cell(i: usize, who: Vec<super::data::PilotRow>, cx: &mut App) -> Div {
 /// BRAND 18: a tool is one row. Its logo, its name and one line; then Connect, or the Pilots that can use it and
 /// the way into its own page.
 #[allow(clippy::too_many_arguments)]
+/// A connector's, a tool's or a plugin's row: the kit's list row, as Settings' other lists are. One height whether or
+/// not a line hangs under the name, the logo bare in the lead column (no tile), the name where every row's title
+/// starts, and the line under it at the kit row's size.
+fn list_row(id: ElementId, name: impl Into<SharedString>, logo: AnyElement) -> super::ui::Row {
+    use nova_kit::controls::{item::ITEM_TITLE, LEAD};
+    let lead = div().w(u(LEAD)).flex().justify_center().child(logo);
+    row(id, name).flush().lead(lead, super::ui::LIST_PAD, super::ui::LIST_TITLE_X).role(ITEM_TITLE).sub_meta().height(super::ui::LIST_ROW)
+}
+
+/// A row's state at its end: a glyph and its word ("Connected", "Added"), never a dot or a word alone.
+fn state_mark(mark: nova_kit::controls::StatusMark, cx: &App) -> Div {
+    mark.glyph().build(cx.theme())
+}
+
 fn tool_row(i: usize, key: String, logo: gpui::AnyElement, name: SharedString, sub: SharedString, on: bool, wait: bool, who: Vec<super::data::PilotRow>, slug: String, connect: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static, last: bool, cx: &mut App) -> Div {
-    let r = row(ElementId::Name(format!("tool-{i}").into()), name).flush().lead(logo, 16., 48.).height(52.).last(last);
+    let r = list_row(ElementId::Name(format!("tool-{i}").into()), name, logo).last(last);
     let r = if sub.is_empty() { r } else { r.sub(sub) };
     let r = match on {
         true => r.right(who_cell(i, who, cx)).chevron().on_click(go(slug)),
@@ -294,7 +308,7 @@ fn builtin_card(cx: &mut App) -> Option<Div> {
 }
 
 // A sub-row starts under the row's text.
-const SUB_X: f32 = 48.;
+const SUB_X: f32 = super::ui::LIST_TITLE_X;
 fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, cx: &mut App) -> Div {
     let col = tools_head(cx).children(read_only_notice(&tools, cx)).child(super::ui::lead(bar));
     // The Built-in chip keeps its card alone on screen, as the sample's does.
@@ -323,7 +337,7 @@ fn real_page(tools: Vec<ToolRow>, filter: usize, bar: Div, window: &mut Window, 
             tool_write(move |api| real::attach(api, &id, true), w, cx);
             go(to.clone())(e, w, cx);
         };
-        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, 20., cx), tool.name.clone(), sub, on, wait, who, slug, connect, i + 1 == n, cx));
+        grid = grid.child(tool_row(i, tool.id.to_string(), tool_mark(&tool, ROW_ICON, cx), tool.name.clone(), sub, on, wait, who, slug, connect, i + 1 == n, cx));
     }
     // With search words, a card none of them is in is left out.
     // The connectors on offer are what there is to add (Max's rule, walk r6: no "No tools yet").
@@ -892,7 +906,7 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
             .collect();
         right = right.child(div().debug_selector(move || format!("connector-{id}-via")).flex().items_center().gap(u(8.)).child(label("via", Role::SECONDARY, t.text2)).children(marks));
     } else if own == Some(ToolState::Connected) {
-        right = right.child(nova_kit::controls::StatusMark::ok(format!("connector-{id}"), "Connected").mark(&t));
+        right = right.child(state_mark(nova_kit::controls::StatusMark::ok(format!("connector-{id}"), "Connected"), cx));
     }
     if !vias.is_empty() || own == Some(ToolState::Connected) {
         right = right.child(manage(id));
@@ -905,12 +919,13 @@ fn agent_row(id: &'static str, (name, does, logo): (&'static str, &'static str, 
             right = right.child(div().debug_selector(move || format!("connector-remove-{id}")).child(b));
         }
     }
-    let row = row(ElementId::Name(format!("connector-{id}").into()), name).flush().lead(brand(logo, ROW_ICON, cx), 16., 48.).sub(does).height(52.).right(right).last(last);
+    let row = list_row(ElementId::Name(format!("connector-{id}").into()), name, brand(logo, ROW_ICON, cx)).sub(does).right(right).last(last);
     div().debug_selector(move || format!("connector-{id}")).child(row)
 }
 
-/// The size a row's icons are drawn at (its lead logo, and the marks of the agents a service comes through).
-const ROW_ICON: f32 = 20.;
+/// The size a row's icons are drawn at (its lead logo, and the marks of the agents a service comes through): the kit
+/// row's.
+const ROW_ICON: f32 = nova_kit::controls::LEAD_ICON;
 
 /// Google Calendar, which comes through an agent only (Nova has no server of its own for it).
 const CALENDAR: (&str, &str, &str) = ("Google Calendar", "Pilots read and add calendar events.", "calendar");
@@ -949,14 +964,13 @@ fn remove_clicked(id: String, window: &mut Window, cx: &mut App) {
 }
 
 fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
-    let t = cx.theme().clone();
     let k: &'static Known = CATALOG.iter().find(|k| k.id == r.known.id).expect("a catalogue entry");
     let id = k.id;
     let state: Div = match r.state {
         ToolState::Available => div(),
-        // Max's rule (walk r6): status as a small dot where that's clear; Manage beside it holds the rest.
-        ToolState::Connected => div().flex().items_center().child(nova_kit::controls::StatusMark::ok(format!("connector-{id}"), "Connected").mark(&t)),
-        ToolState::NeedsSignIn => div().child(label(WAITING, Role::SECONDARY, t.text2)),
+        // A state is a glyph and its word; Manage beside it holds the rest.
+        ToolState::Connected => div().flex().items_center().child(state_mark(nova_kit::controls::StatusMark::ok(format!("connector-{id}"), "Connected"), cx)),
+        ToolState::NeedsSignIn => div().flex().items_center().child(state_mark(nova_kit::controls::StatusMark::neutral(format!("connector-{id}"), WAITING), cx)),
     };
     let action: Div = match r.state {
         ToolState::Available => {
@@ -987,10 +1001,8 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let open = token_form(id, cx).filter(|_| !waits || advanced_open(id, cx)).or_else(|| (waits && advanced_open(id, cx)).then(|| token_field(id, cx)));
     let fold = waits && !busy;
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));
-    let row = row(ElementId::Name(format!("connector-{id}").into()), k.name).flush()
-        .lead(brand(k.logo, 20., cx), 16., 48.)
+    let row = list_row(ElementId::Name(format!("connector-{id}").into()), k.name, brand(k.logo, ROW_ICON, cx))
         .sub(k.does)
-        .height(52.)
         .right(right)
         .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold);
     let mut d = div().debug_selector(move || format!("connector-{id}")).child(row);
@@ -1110,7 +1122,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Div {
             update(w, cx, |s| s.attached[i] = true);
             go(to.clone())(e, w, cx);
         };
-        grid = grid.child(tool_row(i, tool.brand.to_string(), brand(tool.brand, 20., cx), tool.name.into(), sub, on, wait, who, slug, connect, k + 1 == shown.len(), cx));
+        grid = grid.child(tool_row(i, tool.brand.to_string(), brand(tool.brand, ROW_ICON, cx), tool.name.into(), sub, on, wait, who, slug, connect, k + 1 == shown.len(), cx));
     }
     // The sample's card is the one the person's data draws: the same two rows, kept in the page's local settings.
     if COMPUTER_ON_STAGE.with(|b| b.replace(false)) {
@@ -1560,9 +1572,9 @@ fn plugins_with(tabbed: bool, window: &mut Window, cx: &mut App) -> Div {
     let n = data::PLUGINS.len();
     for (i, (b, name, line_, _)) in data::PLUGINS.iter().enumerate() {
         let on = added.get(i).copied().unwrap_or(false);
-        let mut r = row(ElementId::Name(format!("plugin-{i}").into()), *name).flush().lead(brand(b, 20., cx), 16., 48.).detail_at(super::ui::DETAIL_X, *line_).last(i + 1 == n);
+        let mut r = list_row(ElementId::Name(format!("plugin-{i}").into()), *name, brand(b, ROW_ICON, cx)).detail_at(super::ui::DETAIL_X, *line_).last(i + 1 == n);
         r = match on {
-            true => r.right(meta("Added", cx)),
+            true => r.right(state_mark(nova_kit::controls::StatusMark::ok(format!("plugin-{i}"), "Added"), cx)),
             false => r.right(Button::setting(ElementId::Name(format!("plugin-add-{i}").into()), "Add", ButtonKind::Secondary).on_click(move |_, w, cx| update(w, cx, |s| s.plugins[i] = true))),
         };
         grid = grid.child(r);
@@ -1643,11 +1655,11 @@ mod tests {
             let sel: &'static str = Box::leak(format!("connector-{id}").into_boxed_str());
             assert!(cx.debug_bounds(sel).is_some(), "{sel} drawn");
         }
-        // Contract change (Max's rule, walk r6: "People aren't stupid... minimal friction"; status as small dots over
-        // words where that's clear): GitHub's state is a dot beside its action, no longer the word Connected.
+        // Contract change: GitHub's state was a bare dot beside its action. Every list's state is a glyph and its
+        // word now, so it reads Connected beside its check.
         let state = cx.debug_bounds("connector-github-state").expect("GitHub's state");
-        assert!(f32::from(state.size.width) > 0.0 && f32::from(state.size.width) < 12.0, "GitHub's state is a dot: {state:?}");
-        assert!(cx.debug_bounds("status-connector-github-mark").is_some(), "the connected dot");
+        assert!(f32::from(state.size.width) > 40.0, "GitHub's state is its glyph and the word Connected: {state:?}");
+        assert!(cx.debug_bounds("status-connector-github-mark").is_some() && cx.debug_bounds("status-connector-github-label").is_some(), "the check and the word");
         assert!(cx.debug_bounds("connector-gmail-state").map_or(0.0, |b| f32::from(b.size.width)) < 1.0, "Gmail is offered");
     }
 
