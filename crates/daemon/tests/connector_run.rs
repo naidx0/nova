@@ -197,7 +197,8 @@ fn a_server_the_wrapper_cannot_start_tells_the_probe_why() {
     let live = probe(wrapped(&["node", &fixture(), "--tools", "2"])).unwrap();
     assert_eq!(live.tools.len(), 2);
     // Negative control: what a server prints is never the reason shown. It is not Nova's words and may hold a secret,
-    // so a server that copies the wrapper's own prefix and dies still reads as a server that closed.
+    // so a server that copies the wrapper's own prefix and dies still reads as a server that closed. And it reads so
+    // at once: the wrapper ends with its server, where it used to stay until the probe gave up waiting.
     let quiet = probe(wrapped(&[
         "node",
         "-e",

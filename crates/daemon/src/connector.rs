@@ -329,7 +329,11 @@ pub async fn run(args: &[String]) {
         renew,
         search_over,
     );
-    if let Err(e) = relay.await {
-        fail(e);
+    // The relay ends when the agent or the server closes its side. Leave at once: returning would wait on the read of
+    // stdin, which an agent still waiting for its answer never ends, so it would wait on a server that is gone. A pipe
+    // closed under a write is the same ending, not a reason of the wrapper's.
+    match relay.await {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => fail(e),
+        _ => std::process::exit(0),
     }
 }
