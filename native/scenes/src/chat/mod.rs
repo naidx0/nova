@@ -65,6 +65,7 @@ mod live_run_fold_tests;
 mod live_run_stage_tests;
 mod steady_run_tests;
 mod side_thread_panel_tests;
+mod side_list_tests;
 mod spacing_tests;
 mod thread_reading_tests;
 mod needs_you_glyph_tests;

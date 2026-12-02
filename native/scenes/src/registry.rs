@@ -1284,6 +1284,8 @@ pub const SCENES: &[Scene] = &[
     ob_scene!("ob-card-many-end", "run-card-scrolled-to-usage", Many, Side, false, false, None, WINDOW_W, WINDOW_H, scrolled: true),
     ob_scene!("ob-card-idle", "run-card-nothing-running", Idle, Side, false, false, None, WINDOW_W, WINDOW_H),
     ob_scene!("ob-rail", "run-card-minimized", Plain, Side, true, false, None, WINDOW_W, WINDOW_H),
+    // The side panel at rest: the thread's Context, Changes and Outputs as plain rows at its right.
+    ob_scene!("ob-side", "side-panel-at-rest", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
     ob_scene!("ob-narrow", "run-card-narrow-window", Plain, Side, false, false, None, OB_NARROW_W, WINDOW_H),
     ob_scene!("ob-min", "run-card-min-window", Plain, Side, false, false, None, WINDOW_MIN_W, OB_MIN_H),
     // The header's three buttons each name themselves; the + held on its "Add panel".
