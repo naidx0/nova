@@ -974,4 +974,26 @@ fn the_top_bar_and_every_memory_part_fit_a_narrow_window(cx: &mut TestAppContext
         }
         vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
     }
+    // Home draws the same switch, whole at the smallest window. With the sidebar at its widest there, the words would
+    // not fit even close together: the switch is a menu naming the open view, still clear of the window's controls.
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(Route::Home, Chrome::Win));
+    let mut vcx = vcx.clone();
+    vcx.simulate_resize(gpui::size(gpui::px(nova_kit::units::WINDOW_MIN_W), gpui::px(964.)));
+    let clear = |vcx: &mut VisualTestContext, what: &str| {
+        let switch = vcx.debug_bounds("home-view").unwrap_or_else(|| panic!("{what}: the view switch"));
+        let room = vcx.debug_bounds("header-title").expect("the title's place");
+        assert!(switch.left() >= room.left() && switch.right() <= room.right(), "{what}: the switch stands whole in the bar: {switch:?} in {room:?}");
+    };
+    for size in [TextSize::Default, TextSize::Large] {
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
+        draw(&mut vcx);
+        draw(&mut vcx);
+        assert!(drawn(&mut vcx, "home-view-seg3".into()), "{size:?}: Home's four views stand as a switch");
+        clear(&mut vcx, &format!("Home, {size:?}"));
+    }
+    nova_kit::units::set_sidebar_w(nova_kit::units::SIDEBAR_MAX_W);
+    draw(&mut vcx);
+    draw(&mut vcx);
+    assert!(drawn(&mut vcx, "home-view-menu".into()) && !drawn(&mut vcx, "home-view-seg0".into()), "the widest sidebar: the views are a menu");
+    clear(&mut vcx, "Home beside the widest sidebar");
 }

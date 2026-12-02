@@ -131,6 +131,19 @@ pub fn title_fade() -> f32 {
     TITLE_FADE.with(|f| f.get()).map_or(1.0, |tr| tr.progress())
 }
 
+/// The room a page's own title (`HeaderTitle::Custom`) has in the top bar of a window `window_w` wide: the bar beside
+/// the sidebar, less where its row starts (clear of the sidebar button and Back and Forward while the sidebar is shut),
+/// the window's controls at its right and the gap before the right slot.
+pub fn custom_title_room(window_w: f32, chrome: Chrome) -> f32 {
+    let shut = nova_kit::units::sidebar_shut();
+    let main = window_w - nova_kit::units::sidebar_w() - if shut { 0. } else { 1. };
+    let start = match shut {
+        true => crate::sidebar_button_x(chrome == Chrome::Mac) + crate::SIDEBAR_BUTTON + 12. + crate::sidebar::HISTORY_W + 12.,
+        false => 20.,
+    };
+    main - start - chrome.header_right_inset() - 12.
+}
+
 pub fn header(title: HeaderTitle, right: Option<AnyElement>, chrome: Chrome, window: &mut Window, cx: &mut App) -> Div {
     cx.set_global(crate::chrome::ActiveChrome(chrome));
     let t = cx.theme().clone();

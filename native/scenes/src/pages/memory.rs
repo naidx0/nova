@@ -946,8 +946,8 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
     let tid = team.as_ref().map(|t| t.id.as_str());
     let (mine, shared) = (side(&notes, tid, false), side(&notes, tid, true));
     let part = cx.default_global::<Part>().0.min(PARTS.len() - 1);
-    // Requests fits the page beside the sidebar, down to the smallest window, so it never scrolls sideways.
-    let width = if part == 3 { home::ui::fit(home::COLUMN) } else { home::COLUMN };
+    // Every part fits the page beside the sidebar, down to the smallest window, so none scrolls sideways.
+    let width = home::ui::fit(home::COLUMN);
     let switch = Segmented::view("memory-part", PARTS, part).on_change(|i, w, cx| {
         cx.default_global::<Part>().0 = i;
         w.refresh();
@@ -999,7 +999,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> Page {
         .child(div().flex().flex_wrap().items_center().gap(u(sp_6)).children(tools).children(count.map(|c| meta(c, cx).debug_selector(|| "memory-part-count".into()))));
     parts.insert(0, head.into_any_element());
     let body = home::ui::column("memory-page", width, home::TOP, parts).into_any_element();
-    Page { title: HeaderTitle::Custom(home::view_switch(MEMORY_VIEW)), right: None, body }
+    Page { title: HeaderTitle::Custom(home::view_switch(MEMORY_VIEW, window, cx)), right: None, body }
 }
 
 /// The Graph part: the graph on its card; with no notes, says so.
