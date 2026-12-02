@@ -236,7 +236,7 @@ pub fn close(window: &mut Window, cx: &mut App) {
 
 /// The layer's deferred priority: it paints after every popover a page draws deferred over itself (hover cards 1,
 /// reaction pickers and composer menus 2, held tooltips 3, the quote bar 9), so an overlay is never under one.
-pub const PRIORITY: usize = 100;
+pub const PRIORITY: usize = crate::units::layer::OVERLAY;
 
 /// The id of the open overlay.
 pub fn open_id(cx: &mut App) -> Option<SharedString> {

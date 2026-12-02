@@ -96,6 +96,21 @@ pub mod radius {
     pub const WINDOW_WIN: f32 = 8.0;
 }
 
+/// What paints over what, where a screen floats something over itself: `gpui::deferred(card).with_priority(layer::CARD)`.
+/// A larger number paints later, so it is on top. Never a bare number: a new layer gets a name here.
+pub mod layer {
+    /// A card or a picker a page floats over itself: a hover card in a thread.
+    pub const CARD: usize = 1;
+    /// A picker or a menu that opens over such a card: the reaction picker, the chat box's menu.
+    pub const PICKER: usize = 2;
+    /// A tooltip a screen holds open itself, over the picker it explains.
+    pub const TIP: usize = 3;
+    /// The quote bar over selected text: above every card, picker and tooltip a page draws.
+    pub const QUOTE: usize = 9;
+    /// The overlay layer: every menu, popover, sheet, dialog and toast the kit opens. Always on top.
+    pub const OVERLAY: usize = 100;
+}
+
 /// The window the reference draws: 1404 x 864 inside a 1440 x 900 canvas (TOKENS 3).
 pub const WINDOW_W: f32 = 1404.0;
 pub const WINDOW_H: f32 = 864.0;
