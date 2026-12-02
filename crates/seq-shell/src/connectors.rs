@@ -706,6 +706,38 @@ pub fn connect_with(
     Ok(c)
 }
 
+/// Whether catalogue entry `id` is a service that reaches Pilots through the person's agent
+/// ([`crate::through_agents`]), not through a server of Nova's.
+fn comes_through_an_agent(id: Option<&str>) -> bool {
+    crate::through_agents::SERVICES
+        .iter()
+        .any(|s| Some(s.0) == id)
+}
+
+/// A row an older build installed for a service that now comes through the person's agent. Its server wants
+/// credential files Nova never writes and exits at once, so no run starts it.
+pub(crate) fn through_agent_row(c: &Connector) -> bool {
+    comes_through_an_agent(c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str()))
+}
+
+/// Connect on catalogue entry `id`, as Tools and a chat's Connect card ask for it ([`connect_with`]). A service that
+/// comes through the person's agent installs nothing here: the answer says where it connects.
+pub fn tools_connect(
+    s: &sequence_core::Store,
+    vault: &dyn cx::Secrets,
+    id: &str,
+    token: Option<&str>,
+    github_app: bool,
+) -> R<Connector> {
+    if comes_through_an_agent(Some(id)) {
+        let name = CATALOG.iter().find(|k| k.id == id).map_or(id, |k| k.name);
+        return Err(format!(
+            "{name} connects through your agent: use Connect on Tools."
+        ));
+    }
+    connect_with(s, vault, id, token, PROVIDERS, github_app)
+}
+
 /// Remove catalogue entry `id`'s connector and its token: the removed connector's id, if there was one.
 pub fn forget(s: &sequence_core::Store, vault: &dyn cx::Secrets, id: &str) -> R<Option<String>> {
     if id == GITHUB {
@@ -775,14 +807,9 @@ impl Api {
 
     pub fn tools_connect(&self, id: String, token: Option<String>) -> R<Connector> {
         let github_app = id == GITHUB && crate::github_app::here::signed_in();
-        let c = connect_with(
-            &self.store.lock().unwrap(),
-            &Vault,
-            &id,
-            token.as_deref(),
-            PROVIDERS,
-            github_app,
-        )?;
+        let s = self.store.lock().unwrap();
+        let c = tools_connect(&s, &Vault, &id, token.as_deref(), github_app)?;
+        drop(s);
         changed(self);
         Ok(c)
     }
@@ -2420,6 +2447,26 @@ mod catalog_tests {
             on.sort();
             assert_eq!(on, ["GitHub", "Notion"], "{p}");
         }
+    }
+
+    /// Gmail and Drive reach Pilots through the person's agent. Connect installs no server of Nova's for them (the one
+    /// it had exits at once: it wants credential files Nova never writes), and says where to connect instead; a
+    /// connector of Nova's own still installs.
+    #[test]
+    fn connect_installs_no_server_for_a_service_that_comes_through_the_agent() {
+        let s = Store::memory_db().unwrap();
+        let v = cx::MemSecrets::default();
+        for (id, name) in [("gmail", "Gmail"), ("drive", "Google Drive")] {
+            let e = tools_connect(&s, &v, id, None, false).unwrap_err();
+            assert_eq!(
+                e,
+                format!("{name} connects through your agent: use Connect on Tools.")
+            );
+        }
+        assert!(s.connectors().unwrap().is_empty(), "nothing was installed");
+        // Control: Connect still installs a connector of Nova's own.
+        tools_connect(&s, &v, "notion", Some("ntn-fake-r3"), false).unwrap();
+        assert_eq!(s.connectors().unwrap().len(), 1);
     }
 
     /// T46: Connect with a (fake) token puts the server in every Pilot's MCP config, the token only in the credential
