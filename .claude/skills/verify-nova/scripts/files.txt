@@ -1,0 +1,43 @@
+# files: an answer links a Markdown file and an HTML page in the chat's folder; each opens inside Nova beside the
+# chat, never in an outside app: the .md in Read and Source, the page in Page and Source, light and dark.
+# Launch with --seed .claude/skills/verify-nova/fixtures/files --reply .claude/skills/verify-nova/fixtures/files-reply.txt
+connect claude
+pilot Ada
+wait 1500
+theme light
+type Where are the launch brief and the pricing page?
+send
+wait page-ref-1-0
+wait 1000
+shot 01-answer-links-light
+click page-ref-1-0
+wait md-read
+wait 600
+shot 02-md-read-light
+theme dark
+wait 300
+shot 03-md-read-dark
+theme light
+click md-mode-seg1
+wait 600
+shot 04-md-source-light
+theme dark
+wait 300
+shot 05-md-source-dark
+theme light
+click page-ref-1-1
+wait page-panel
+wait 2500
+shot 06-page-light
+click page-panel-mode-seg1
+wait page-panel-source
+wait 600
+shot 07-page-source-light
+theme dark
+wait 300
+shot 08-page-source-dark
+click page-panel-mode-seg0
+wait page-panel-web
+wait 1500
+shot 09-page-dark
+quit
