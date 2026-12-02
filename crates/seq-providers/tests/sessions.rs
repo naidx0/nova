@@ -1156,6 +1156,56 @@ async fn acp_tool_call_updates_change_step_status() {
     s.close().await;
 }
 
+/// A full ACP agent's turn over the wire: its slash commands, its mode, a model switch, its plan, an edit with its diff
+/// and a failed command with its output all reach the run as events. Before, all of it but the bare steps was dropped.
+#[tokio::test]
+async fn an_acp_agents_plan_diff_output_commands_and_mode_reach_the_run() {
+    let d = tempdir::Dir::new("acp-fidelity");
+    let spec = SessionSpec::new(
+        bin("fake-acp"),
+        acp_account(&d, &[("FAKE_ACP_FIDELITY", "1")]),
+    );
+    let mut s = acp::AcpSession::start(spec).await.unwrap();
+    s.prompt("work").await.unwrap();
+    let evs = until(&mut s, is_done).await;
+    let has = |f: &dyn Fn(&AgentEvent) -> bool| evs.iter().any(f);
+    assert!(
+        has(
+            &|e| matches!(e, AgentEvent::Commands { commands } if commands.iter().map(|c| c.name.as_str()).collect::<Vec<_>>() == ["review", "search"])
+        ),
+        "{evs:?}"
+    );
+    assert!(
+        has(&|e| matches!(e, AgentEvent::Mode { mode } if mode == "architect")),
+        "{evs:?}"
+    );
+    assert!(
+        has(
+            &|e| matches!(e, AgentEvent::Session { session_id, model } if session_id == "acp-1" && model == "SWE-2.1")
+        ),
+        "{evs:?}"
+    );
+    assert!(
+        has(&|e| matches!(e, AgentEvent::Plan { items } if items.len() == 2)),
+        "{evs:?}"
+    );
+    assert!(
+        has(
+            &|e| matches!(e, AgentEvent::Step { kind: sequence_core::StepKind::Edit, label, target, added: Some(1), removed: Some(0), patch: Some(p), .. }
+            if label == "Wrote" && target.ends_with("fidelity.txt") && p == "+added by the agent\n")
+        ),
+        "{evs:?}"
+    );
+    assert!(
+        has(
+            &|e| matches!(e, AgentEvent::Step { kind: sequence_core::StepKind::Term, status: sequence_core::StepStatus::Failed, detail: Some(why), output_hash: Some(_), .. }
+            if why == "error: test failed")
+        ),
+        "{evs:?}"
+    );
+    s.close().await;
+}
+
 /// An agent that is not signed in answers `session/new` with ACP's auth-required error (-32000; Antigravity:
 /// "Authentication required"). The start says so as its own kind of error, so the app offers the agent's sign-in only
 /// then, as T3 Code does, and never for an agent that is signed in or that failed for another reason.

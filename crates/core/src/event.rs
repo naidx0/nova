@@ -45,6 +45,18 @@ pub struct PlanItem {
     pub status: PlanStatus,
 }
 
+/// One of the agent's own slash commands, as it lists them (ACP `available_commands_update`): typed in the composer as
+/// `/<name>`, it reaches the agent as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// What the command's argument is ("query to search for"), when it takes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
 /// Which of the run's two folders a step worked in, when it is not the project folder. Auto treats the run's scratch
 /// folder (the agent CLI's own temp files) as inside bounds like the project folder; the mark keeps the trace honest about
 /// where an output came from.
@@ -200,6 +212,15 @@ pub enum AgentEvent {
     /// The agent's own to-do list (Claude Code `TodoWrite`), replaced whole on every update.
     Plan {
         items: Vec<PlanItem>,
+    },
+    /// The agent's own slash commands (ACP `available_commands_update`), replaced whole on every update.
+    Commands {
+        commands: Vec<AgentCommand>,
+    },
+    /// The agent's own mode changed, by the id the agent gives it (ACP `current_mode_update`, or a session config
+    /// option of category `mode`).
+    Mode {
+        mode: String,
     },
     Text {
         delta: String,
@@ -1371,6 +1392,39 @@ mod tests {
         );
         let line = crate::json_to_string(&AgentEvent::parse_line(l)).unwrap();
         assert!(line.starts_with(r#"{"type":"plan""#), "{line}");
+    }
+    /// The `commands` and `mode` lines as docs/CORE-API.md writes them parse as those events and write back the same.
+    #[test]
+    fn an_agents_commands_and_mode_are_events_of_their_own() {
+        let commands = r#"{"type":"commands","commands":[{"name":"review","description":"Review the branch"},{"name":"search","description":"Search the web","hint":"query to search for"}]}"#;
+        let ev = AgentEvent::parse_line(commands);
+        assert_eq!(
+            ev,
+            AgentEvent::Commands {
+                commands: vec![
+                    AgentCommand {
+                        name: "review".into(),
+                        description: "Review the branch".into(),
+                        hint: None,
+                    },
+                    AgentCommand {
+                        name: "search".into(),
+                        description: "Search the web".into(),
+                        hint: Some("query to search for".into()),
+                    },
+                ]
+            }
+        );
+        assert_eq!(crate::json_to_string(&ev).unwrap(), commands);
+        let mode = r#"{"type":"mode","mode":"architect"}"#;
+        let ev = AgentEvent::parse_line(mode);
+        assert_eq!(
+            ev,
+            AgentEvent::Mode {
+                mode: "architect".into()
+            }
+        );
+        assert_eq!(crate::json_to_string(&ev).unwrap(), mode);
     }
     #[test]
     fn memory_tool_calls_show_their_key_or_query() {
