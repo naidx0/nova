@@ -599,13 +599,14 @@ may only shrink.
 | Space | `crates/seq-guards/tests/spacing_grid.rs` | A literal gap is a step of the `sp_*` scale. |
 | Space, heights | `crates/seq-guards/tests/scene_sizes.rs` | No new hand-set height or padding in a screen. |
 | Corners | `native/kit/tests/brand_corners.rs` | A card and a group of rows round as the brand book says. |
+| Corners | `crates/seq-guards/tests/raw_corners.rs` | No `.rounded(u(6.))`: a corner is a name of `units::radius`, or a pill. |
 | Rows | `crates/seq-guards/tests/row_parts.rs` | A list row's lead, done state and button are the kit's, not a screen's own. |
 | Icons | `native/kit/tests/brand_icons.rs` | Every icon is drawn at one of the six sizes. |
 | Motion | `native/kit/tests/brand_motion.rs` | No duration or curve is written outside `motion.rs`; nothing loops at rest. |
 | Motion | `crates/seq-guards/tests/duration_literals.rs` | A duration in the kit is a named constant. |
 | This page | `crates/seq-guards/tests/token_map.rs` | Every value above is the code's, and so is every colour and text style of `tokens.json`. |
 
-Corners (beyond the card) and faces have no guard yet.
+Face sizes have no guard yet.
 
 ## Known differences from tokens.json and BRAND.md
 

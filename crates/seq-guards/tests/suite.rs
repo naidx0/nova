@@ -52,6 +52,8 @@ mod perf_probe_drift;
 mod pinned_actions;
 #[path = "raw_colours.rs"]
 mod raw_colours;
+#[path = "raw_corners.rs"]
+mod raw_corners;
 #[path = "raw_layers.rs"]
 mod raw_layers;
 #[path = "raw_shadows.rs"]
