@@ -134,6 +134,9 @@ test("shots: the workflow that runs a pull request's code only reads; the one jo
   // A debug build's scene render overflows the 1 MiB main-thread stack the Windows linker gives: both builds reserve 8.
   assert.equal(runs.split("cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608").length - 1, 2, "the after and the before, built alike");
   assert.ok(runs.indexOf("render head") < runs.indexOf("git checkout --quiet --force --detach HEAD^1") && runs.indexOf("HEAD^1") < runs.indexOf("render base"), "the after from the merge commit, then the before from its first parent");
+  // The sources were dated back for the cached target, so git's index no longer matches them, and a forced checkout
+  // writes every such file anew: the before then rebuilt the whole workspace. Git re-reads them first.
+  assert.match(runs, /git update-index -q --refresh \|\| true\n\s*git checkout --quiet --force --detach HEAD\^1/, "the index is refreshed before the checkout to the base");
   // The runner's screen is smaller than the app's window, and Windows clamps a window to its screen: a scene's tiles
   // came out with black bands between them. A step before the first render sets a screen the window fits, and fails
   // the job if the screen stayed small.

@@ -115,6 +115,9 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
         shell: bash
         run: |
+          # The sources were dated back above, and a forced checkout writes anew every file whose date is not the one
+          # git recorded: the whole workspace then rebuilt. Git re-reads them first, so only what differs is written.
+          git update-index -q --refresh || true
           git checkout --quiet --force --detach HEAD^1
           if cargo rustc --locked --manifest-path native/Cargo.toml -p sequence --bin sequence --features shot -- -C link-arg=/STACK:8388608; then
             node "$RUNNER_TEMP/pr-shots.mjs" render base "$RUNNER_TEMP/shots"
