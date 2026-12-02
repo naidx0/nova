@@ -93,28 +93,34 @@ fn a_channel_and_a_pilot_chat_draw_no_run_details(cx: &mut TestAppContext) {
     assert!(at(vcx, "obs-card").is_none() && at(vcx, "obs-rail").is_none(), "a Pilot chat draws no run details");
 }
 
+/// Contract change (minimise put the card away to a full-height rail of marks, any of which brought it back, kept):
+/// the card opens from the side panel's Context row, so minimise puts it back to the rows, and the person's own choice
+/// to hide the panel (the header's toggle) is untouched; the Context row opens it again.
 #[gpui::test]
-fn minimize_puts_the_card_away_to_its_rail_and_a_mark_brings_it_back(cx: &mut TestAppContext) {
+fn minimize_puts_the_card_back_to_the_rows_and_context_opens_it_again(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-card");
     click(vcx, "obs-minimize");
-    assert!(at(vcx, "obs-card").is_none(), "put away");
-    assert!(at(vcx, "obs-rail").is_some() && obs::minimized(), "the rail stands, and the choice is kept");
-    // A full-height rail reads cleaner than the floating tab.
-    let rail = at(vcx, "obs-rail").expect("the rail");
-    let window = vcx.update(|w, _| w.viewport_size());
-    assert!(rail.right() >= window.width - px(0.5) && rail.bottom() >= window.height - px(0.5), "flush on the window's right edge, its full height: {rail:?} in {window:?}");
-    click(vcx, "obs-rail-pr");
-    assert!(at(vcx, "obs-card").is_some() && at(vcx, "obs-rail").is_none(), "any mark brings the card back");
-    assert!(!obs::minimized(), "and that is kept too");
+    assert!(at(vcx, "obs-card").is_none() && at(vcx, "obs-rail").is_none(), "put away, and no rail");
+    assert!(at(vcx, "side-list-context").is_some() && !obs::minimized(), "the rows stand, the panel not hidden");
+    click(vcx, "side-list-context");
+    assert!(at(vcx, "obs-card").is_some(), "Context brings the card back");
 }
 
+/// Contract change (a narrow window drew the rail, and a press on it showed the card over the chat): with no room for
+/// the rows the panel glyph stands at the edge; a pointer over it lifts the rows, and Context shows the card over the
+/// chat. Neither is the person hiding the panel.
 #[gpui::test]
-fn a_narrow_window_draws_the_rail_and_a_press_shows_the_card_over_the_chat(cx: &mut TestAppContext) {
+fn a_narrow_window_keeps_the_rows_behind_their_glyph_and_context_shows_the_card_over_the_chat(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-narrow");
-    assert!(at(vcx, "obs-rail").is_some() && at(vcx, "obs-card").is_none(), "no room for the card: its rail");
-    click(vcx, "obs-rail-open");
-    assert!(at(vcx, "obs-card").is_some(), "a press shows the card");
-    assert!(!obs::minimized(), "a peek on a narrow window is not the person putting the card away or back");
+    let glyph = at(vcx, "side-list-open").expect("no room for the rows: their glyph");
+    assert!(at(vcx, "obs-card").is_none() && at(vcx, "side-list-context").is_none(), "neither the card nor the rows at rest");
+    vcx.simulate_mouse_move(glyph.center(), None, Modifiers::none());
+    settle(vcx);
+    nova_kit::motion::skip_ahead(std::time::Duration::from_millis(300));
+    settle(vcx);
+    click(vcx, "side-list-context");
+    assert!(at(vcx, "obs-card").is_some(), "Context shows the card");
+    assert!(!obs::minimized(), "a peek on a narrow window is not the person hiding the panel");
 }
 
 #[gpui::test]

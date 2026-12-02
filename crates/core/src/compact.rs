@@ -261,6 +261,7 @@ impl Store {
                     kind: r.get(3)?,
                     body: r.get(4)?,
                     created_at: r.get(5)?,
+                    run_id: None,
                 })
             })?
             .collect::<Result<_>>()?;

@@ -44,12 +44,22 @@ pub fn file_url(path: &Path) -> String {
     out
 }
 
+/// The ground a page held in memory was given with the app's tokens (`--seq-bg` in its `seq-tokens` sheet), `None`
+/// when it has none.
+pub fn html_ground(html: &str) -> Option<(u8, u8, u8, u8)> {
+    let sheet = &html[html.find("<style id=\"seq-tokens\">")?..];
+    let hex = sheet[..sheet.find("</style>")?].split("--seq-bg:#").nth(1)?.get(..6)?;
+    let n = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some((n(0)?, n(2)?, n(4)?, 255))
+}
+
 /// What the webview shows before and under its page: white for a page (a page without its own background reads
 /// black text on it, as in a browser; on black it was a black pane, T87), black under a video or a PDF. A page or SVG
-/// file is a page.
+/// file is a page; a page held in memory with the app's tokens stands on their ground.
 pub fn background(source: &Source) -> (u8, u8, u8, u8) {
     match source {
-        Source::Url(_) | Source::Html(_) => (255, 255, 255, 255),
+        Source::Html(h) => html_ground(h).unwrap_or((255, 255, 255, 255)),
+        Source::Url(_) => (255, 255, 255, 255),
         Source::File(u) if is_page(u) => (255, 255, 255, 255),
         Source::File(_) => (0, 0, 0, 255),
     }
@@ -100,6 +110,18 @@ impl Web {
 
     pub fn source(&self) -> &Source {
         &self.source
+    }
+
+    /// Shows `source` from now on, on its ground. `script`, when given, makes the page already shown into it in place
+    /// (its place and state kept); otherwise the view loads it anew.
+    pub fn show_source(&mut self, source: Source, script: Option<&str>) {
+        let _ = self.view.set_background_color(background(&source));
+        let _ = match (script, &source) {
+            (Some(js), _) => self.view.evaluate_script(js),
+            (None, Source::Html(h)) => self.view.load_html(h),
+            (None, Source::Url(u) | Source::File(u)) => self.view.load_url(u),
+        };
+        self.source = source;
     }
 
     /// Hides it while its surface is not shown, so it does not draw over the pane (a native child sits above GPUI).
@@ -165,6 +187,8 @@ mod tests {
     #[test]
     fn a_page_opens_on_white_and_a_video_on_black() {
         assert_eq!(background(&Source::Html("<p>hi</p>".into())), (255, 255, 255, 255));
+        let dark = "<style id=\"seq-tokens\">:root{color-scheme:dark;--seq-bg:#121212;--seq-fill:#ffffff}</style><p>hi</p>";
+        assert_eq!(background(&Source::Html(dark.into())), (18, 18, 18, 255), "a page with the app's tokens opens on their ground");
         assert_eq!(background(&Source::Url("http://localhost:3000/".into())), (255, 255, 255, 255));
         assert_eq!(background(&Source::file(Path::new("/v.mp4"))), (0, 0, 0, 255));
         assert_eq!(background(&Source::file(Path::new("/site/index.HTML"))), (255, 255, 255, 255));

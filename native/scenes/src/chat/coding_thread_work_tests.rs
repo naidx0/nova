@@ -147,6 +147,10 @@ fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: 
     let read = again.read_with(acx, |v, _| v.context);
     assert_eq!(read, Some(want), "opened again, the thread reads its last usage");
     assert_eq!(read.map(|c| c.percent()), Some(12));
+    // Contract change (the run card opens from the side panel's Context row, no longer standing at rest).
+    let row = at(acx, "side-list-context".into()).expect("control: the side panel's Context row");
+    acx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(acx);
     assert!(at(acx, "obs-card".into()).is_some(), "control: the panel is drawn");
     let row = at(acx, "obs-context".into()).expect("the Context block in the panel");
     // Contract change: the block reads the share of the room first, the totals under it, one bar, and Compact context
@@ -156,6 +160,9 @@ fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: 
     assert!(row.contains(&end.center()) && compact.top() >= end.bottom() && compact.right() <= row.right(), "the count, then Compact under it, inside the block: {end:?} {compact:?} in {row:?}");
 
     let (none, ncx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&thread_key(idle)), cx));
+    draw(ncx);
+    let row = at(ncx, "side-list-context".into()).expect("control: the idle thread's Context row");
+    ncx.simulate_click(row.center(), gpui::Modifiers::none());
     draw(ncx);
     assert!(at(ncx, "obs-card".into()).is_some(), "control: the idle thread's panel is drawn");
     assert_eq!(none.read_with(ncx, |v, _| v.context), None, "no usage, no context");

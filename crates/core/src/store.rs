@@ -241,6 +241,11 @@ pub struct Message {
     pub kind: String,
     pub body: String,
     pub created_at: i64,
+    /// The turn that wrote the row: its run's id (`run_messages`), so a reader groups a turn's rows by it. `None` for a
+    /// row no run wrote (a thread tool's, an older writer's). Filled by the thread page reads ([`Store::messages`],
+    /// [`Store::messages_before`]) and a run's own read; the prompt-history reads leave it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3479,9 +3484,12 @@ impl Store {
                 kind: r.get(3)?,
                 body: r.get(4)?,
                 created_at: r.get(5)?,
+                run_id: None,
             })
         })?;
-        r.collect()
+        let mut rows = r.collect::<Result<Vec<_>>>()?;
+        self.fill_runs(thread_id, &mut rows)?;
+        Ok(rows)
     }
     /// The `limit` messages just before `before_id`, oldest first: the page before the one a reader already has.
     pub fn messages_before(
@@ -3499,9 +3507,30 @@ impl Store {
                 kind: r.get(3)?,
                 body: r.get(4)?,
                 created_at: r.get(5)?,
+                run_id: None,
             })
         })?;
-        r.collect()
+        let mut rows = r.collect::<Result<Vec<_>>>()?;
+        self.fill_runs(thread_id, &mut rows)?;
+        Ok(rows)
+    }
+    /// Each row's turn ([`Message::run_id`]), read for the rows' id range in one pass over the thread's run rows. A
+    /// prompt several runs answered (a group's shared input) names the first of them by id.
+    fn fill_runs(&self, thread_id: i64, rows: &mut [Message]) -> Result<()> {
+        let (Some(lo), Some(hi)) = (rows.first().map(|m| m.id), rows.last().map(|m| m.id)) else {
+            return Ok(());
+        };
+        let runs: std::collections::HashMap<i64, String> = self
+            .conn
+            .prepare_cached(
+                "SELECT msg_id, MIN(run_id) FROM run_messages WHERE thread_id=?1 AND msg_id BETWEEN ?2 AND ?3 GROUP BY msg_id",
+            )?
+            .query_map(params![thread_id, lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_>>()?;
+        for m in rows {
+            m.run_id = runs.get(&m.id).cloned();
+        }
+        Ok(())
     }
     /// The newest `limit` text messages of a thread (what a prompt can carry as history), oldest first. Workbench
     /// rows (steps, plans, approvals, patches) are not read at all, so they cannot crowd the conversation out of the
@@ -3516,6 +3545,7 @@ impl Store {
                 kind: r.get(3)?,
                 body: r.get(4)?,
                 created_at: r.get(5)?,
+                run_id: None,
             })
         })?;
         r.collect()
@@ -4640,6 +4670,7 @@ impl Store {
                         kind: r.get(3)?,
                         body: r.get(4)?,
                         created_at: r.get(5)?,
+                        run_id: Some(run_id.to_string()),
                     })
                 })?
                 .collect::<Result<Vec<_>>>()?;
@@ -5925,6 +5956,71 @@ mod tests {
         s.add_text_events(bare, &deltas[100..]).unwrap();
         s.record_event(bare, "claude", "d0", &done).unwrap();
         assert_eq!(reply_rows(&s, bare), (1, whole));
+    }
+
+    /// A thread's rows say which turn wrote them, so a reader keys a turn's work on its id and not on where its rows
+    /// fall: the page reads carry each row's run, a row no run wrote (a thread tool's, an older writer's) has none, and
+    /// a step keeps the agent's own call id in its body.
+    #[test]
+    fn each_thread_row_says_which_turn_wrote_it() {
+        use crate::event::{StepKind, StepStatus};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("Form fix", "claude", None).unwrap();
+        let read = |id: &str| AgentEvent::Step {
+            kind: StepKind::Read,
+            label: "Read".into(),
+            target: "src/form.tsx".into(),
+            status: StepStatus::Done,
+            id: Some(id.into()),
+            detail: None,
+            added: None,
+            removed: None,
+            patch: None,
+            exit_code: None,
+            output_hash: None,
+            duration_ms: None,
+            place: None,
+            output: None,
+            output_bytes: None,
+        };
+        let prompt = s
+            .add_run_message("run-1", t, "user", "text", "Keep the email")
+            .unwrap();
+        s.record_run_event_id("run-1", t, "claude", "d0", &read("toolu_1"))
+            .unwrap();
+        s.add_message(
+            t,
+            "system",
+            "activity",
+            r#"{"type":"activity","tool":"memory","text":"looked up memory"}"#,
+        )
+        .unwrap();
+        s.record_run_event_id("run-2", t, "claude", "d0", &read("toolu_2"))
+            .unwrap();
+        s.record_event(t, "claude", "d0", &read("toolu_3")).unwrap();
+        let runs = |rows: &[Message]| rows.iter().map(|m| m.run_id.clone()).collect::<Vec<_>>();
+        let run = |r: &str| Some(r.to_string());
+        let want = [run("run-1"), run("run-1"), None, run("run-2"), None];
+        let all = s.messages(t, 0, 100).unwrap();
+        assert_eq!(runs(&all), want, "the newest page");
+        assert_eq!(
+            runs(&s.messages(t, prompt, 100).unwrap()),
+            want[1..],
+            "paged forward"
+        );
+        assert_eq!(
+            runs(&s.messages_before(t, all[4].id, 100).unwrap()),
+            want[..4],
+            "the page before"
+        );
+        let body: Value = serde_json::from_str(&all[1].body).unwrap();
+        assert_eq!(body["id"], "toolu_1", "the step names the agent's call");
+        // On the wire (`thread_messages`): `run_id` beside the row, left out when no run wrote it.
+        assert_eq!(serde_json::to_value(&all[1]).unwrap()["run_id"], "run-1");
+        assert!(serde_json::to_value(&all[2])
+            .unwrap()
+            .get("run_id")
+            .is_none());
     }
 
     /// 1057: a thread stored the old way (one row per delta) is not rewritten and still reads back the same text.

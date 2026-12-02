@@ -840,7 +840,7 @@ fn timestamp_ms(v: &Value) -> Option<i64> {
 
 /// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
 /// a bare "Exit code 1" when a reason follows; "failed" when there is none.
-fn first_error_line(text: &str) -> String {
+pub(crate) fn first_error_line(text: &str) -> String {
     let lines: Vec<&str> = text
         .lines()
         .map(|l| {

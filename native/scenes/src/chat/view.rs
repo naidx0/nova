@@ -5888,6 +5888,7 @@ mod tests {
             steps: vec![],
             closing: None,
             collapsed: true,
+            turn: None,
         };
         let gaps = |items: Vec<Item>, cx: &mut VisualTestContext| {
             view.update(cx, |v, _| {
@@ -7416,6 +7417,7 @@ mod tests {
                     }],
                     closing: Some(("Done.".into(), None)),
                     collapsed: true,
+                    turn: None,
                 },
                 cx,
             );

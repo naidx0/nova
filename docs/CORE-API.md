@@ -666,7 +666,7 @@ Members of a group chat are people or agents. Who pays for an agent's tokens is 
 | `project_remove` (v9) | `{ id }` | `ProjectRow[]` after the removal. The folder and its chats are untouched. |
 | `audit_log` | `{ limit? }` (default 20) | `AuditRow[]` |
 | `chats_list` | | `Chat[]` |
-| `thread_messages` (v6) | `{ thread_id, limit? }` (default 2000) | `Message[]` oldest first, and the NEWEST `limit` messages when the thread has more (`Store::messages(thread, 0, n)`; with a cursor `after_id > 0` it pages forward as before): `{ id, thread_id, role, kind, body, created_at }`. `role` "user" bodies are the prompt text; "agent" bodies are the `AgentEvent` JSON whose `type` is `kind` (text, step, approval, approval_resolved, error, widget, failover, done; v11 also `who`, the agent a mentioned turn ran on, which is a marker and not an `AgentEvent`). The Overview opens a stored thread with it. |
+| `thread_messages` (v6) | `{ thread_id, limit? }` (default 2000) | `Message[]` oldest first, and the NEWEST `limit` messages when the thread has more (`Store::messages(thread, 0, n)`; with a cursor `after_id > 0` it pages forward as before): `{ id, thread_id, role, kind, body, created_at, run_id? }`. `run_id` is the turn that wrote the row (its run's id from `run_messages`; a prompt several runs answered names the first by id), absent for a row no run wrote (a thread tool's row, an older writer's); a reader groups a turn's work by it, and a `step` body's own `id` is the agent's call id (Claude's `tool_use` id, Codex's item id, ACP's `toolCallId`). `role` "user" bodies are the prompt text; "agent" bodies are the `AgentEvent` JSON whose `type` is `kind` (text, step, approval, approval_resolved, error, widget, failover, done; v11 also `who`, the agent a mentioned turn ran on, which is a marker and not an `AgentEvent`). The Overview opens a stored thread with it. |
 | `chat_create` | `{ id, title }` | `null` (no-op when the id exists) |
 | `chat_add_member` | `{ chat_id, member: ChatMember }` | `null` (the same id replaces the member in place; an id already used by a member of the other kind is an error, so a person typing "Claude" cannot overwrite the agent or take its bill. A stored kind other than person or agent reads back as an agent with no origin, i.e. unattributed) |
 | `chat_members` | `{ chat_id }` | `ChatMember[]` in join order |
@@ -1957,6 +1957,29 @@ still waiting in any chat (`pending` or `inflight`), oldest first, at most 200; 
 from it and follows the events `thread://handoff {id, from, to, stage}` (a handoff was stored) and `thread://handoff-delivered
 {thread_id}` (everything waiting for that thread went out with its turn). The chip is a count with the list on hover; it draws
 nothing when the inbox is empty.
+
+ACP session updates (`seq_providers::acp::Mapper::events`) beyond text, thoughts and usage:
+
+- `plan` is the `plan` event (`content` as `text`; `in_progress` is `active`, `completed` is `done`, anything else
+  `pending`; an empty entry is dropped), replacing the whole list as Claude's and Codex's do.
+- A tool call's `diff` content is one `edit` step per file, as Codex's file changes are: `label` "Edited" ("Wrote" for a
+  new file, `oldText` null), `target` the file's path, `added`, `removed` and `patch` as for a Claude `Edit` or `Write`.
+  The first file's step keeps the call's `id`, so the call's row becomes the edit; the others are `<id>:<path>`. A later
+  update of the call with only a status settles the same edit steps.
+- A tool call of kind `execute`, or with `terminal` content, is a `term` step. The text of its `content` blocks is its
+  output: `output_hash` and the proof store's copy, as for Codex's commands, and a failed call's `detail` is that output's
+  first line that says why. A `terminal` block names a terminal the client made with `terminal/create`; Nova does not
+  offer terminals, so such a step has no output of its own.
+- `available_commands_update` is `{ "type": "commands", "commands": [{ "name": string, "description": string, "hint"?:
+  string }] }`, the agent's own slash commands, replaced whole on every update. Not stored.
+- `current_mode_update` is `{ "type": "mode", "mode": string }`, the mode's id as the agent names it; a
+  `config_option_update` whose `mode` option changed says the same. One whose model option changed is a `session` event
+  with the session's id and the model's name, as at start. Neither is stored.
+
+```jsonc
+{"type":"commands","commands":[{"name":"review","description":"Review the branch"},{"name":"search","description":"Search the web","hint":"query to search for"}]}
+{"type":"mode","mode":"architect"}
+```
 
 ACP agents (Gemini, OpenCode) announce the harness tools by title (`computer (seq MCP Server)`, `seq_computer`) or with only the
 arguments; `seq_providers::acp::harness_step` maps the `computer` tool to the Computer step kind and the same phrase ("Clicked in

@@ -64,7 +64,9 @@ mod message_files_tests;
 mod live_run_fold_tests;
 mod live_run_stage_tests;
 mod steady_run_tests;
+mod turn_ids_tests;
 mod side_thread_panel_tests;
+mod side_list_tests;
 mod spacing_tests;
 mod thread_reading_tests;
 mod needs_you_glyph_tests;
@@ -85,6 +87,7 @@ pub mod shots;
 pub mod stash;
 mod share_tests;
 pub mod sessions;
+pub mod side_list;
 pub mod side;
 pub mod thread_panel;
 pub mod tools;
@@ -730,7 +733,7 @@ pub(crate) fn items_107_live() -> Vec<data::Item> {
     let Some(data::Item::Message { work: Some(w), .. }) = items.pop() else {
         return items;
     };
-    items.push(data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: w.duration, steps: w.steps, closing: None, collapsed: true });
+    items.push(data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: w.duration, steps: w.steps, closing: None, collapsed: true, turn: w.turn });
     items.push(data::Item::Thinking { mark: Mark::Lead, state: nova_kit::MarkState::Working, label: "Lead is working".into(), subs: vec![] });
     items
 }
@@ -1384,6 +1387,30 @@ pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
     details_button(move |_, cx| v.update(cx, |v, cx| v.toggle_details(cx)))
 }
 
+/// The header's panel toggle: hides the thread's side panel ([`side_list`]) or shows it again, the choice kept for
+/// its kind; none where the thread has no side panel or nothing to list.
+pub fn side_toggle(view: &Entity<ThreadView>, cx: &App) -> Option<AnyElement> {
+    use nova_kit::overlays::KitTooltip;
+    let v = view.read(cx);
+    if !obs::has_side(v) || side_list::entries(v, cx).is_empty() {
+        return None;
+    }
+    let words = if obs::hidden(v) { "Show side panel" } else { "Hide side panel" };
+    let host = view.clone();
+    let press = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+        host.update(cx, |v, cx| {
+            obs::toggle_hidden(v);
+            cx.notify();
+        })
+    };
+    Some(
+        gpui::InteractiveElement::debug_selector(div().id("hdr-side-tip"), || "hdr-side".into())
+            .kit_tooltip(words)
+            .child(Button::icon_only("hdr-side", side_list::GLYPH_PANEL).icon_size(HEADER_ICON).on_click(press))
+            .into_any_element(),
+    )
+}
+
 /// Details beside an open work panel (one side panel at a time): `shut` puts the panel away, and
 /// Details opens in its place.
 pub fn details_instead(view: &Entity<ThreadView>, shut: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
@@ -1784,7 +1811,9 @@ pub fn channel(name: &str, window: &mut Window, cx: &mut App) -> Page {
         .real
         .as_ref()
         .is_some_and(|r| r.imported);
-    let right = members.map(|m| member_cluster(&view, &m, &t, !imported));
+    // A coding thread's panel toggle ends the row, after Details.
+    let side = side_toggle(&view, cx);
+    let right = members.map(|m| div().flex().items_center().child(member_cluster(&view, &m, &t, !imported)).children(side.map(|s| div().ml(u(4.)).child(s))).into_any_element());
     let title = view.read(cx).model.name.clone();
     if view.read(cx).model.real.is_some() {
         nova_shell::note_title(name, title.clone(), cx);
@@ -7031,6 +7060,7 @@ and pages"));
             steps: vec![step("Read src/app.rs", "file"), step("Searched the docs", "search")],
             closing: None,
             collapsed: false,
+            turn: None,
         };
         view.update(cx, |v, _| v.set_items(vec![run]));
         for _ in 0..3 {
@@ -7066,6 +7096,7 @@ and pages"));
                 steps: vec![step("Used thread_child", "wrench"), step(&heredoc, "play"), step("Used workspace", "wrench")],
                 closing: None,
                 collapsed: false,
+                turn: None,
             },
             data::Item::message(data::Who::Pilot(Mark::Lead), "11:41", vec![data::t("Started a coding thread.")]),
         ];
@@ -7098,7 +7129,7 @@ and pages"));
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::Fixtures.thread("site-launch"), cx));
         let step = data::Step { glyph: "arrow-right", text: "Opened a sub-thread".into(), meta: None, running: false, failed: false, opens: Some(7), call: None };
         view.update(cx, |v, _| {
-            v.set_items(vec![data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "9s".into(), steps: vec![step], closing: None, collapsed: false }])
+            v.set_items(vec![data::Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "9s".into(), steps: vec![step], closing: None, collapsed: false, turn: None }])
         });
         view.update(cx, |v, cx| v.child_pulse(&serde_json::json!({"parent": 1, "thread_id": 7, "state": "running", "step": {"kind": "term", "label": "Ran", "target": "cargo test"}}), cx));
         let (live, meta) = view.read_with(cx, |v, _| {
@@ -7132,6 +7163,7 @@ and pages"));
                     // thread: "'Worked for Xs' collapsed"): a coding thread's runs start closed too, so the flag
                     // reads the other way only where the person's Steps choice opens runs (it read `coding`).
                     collapsed: crate::pages::settings::appearance::steps_open(coding),
+                    turn: None,
                 }])
             });
             for _ in 0..3 {
@@ -7193,8 +7225,10 @@ and pages"));
         // Contract change (the run card floats at a coding thread's right; the
         // column stays centred wherever its gutter holds the card, and moves left only as far as the card needs). At
         // 1400 the gutter is 260, short of the card's room, so the column keeps its width and stands clear of the card.
-        let card = cx.debug_bounds("obs-card").expect("the run card");
-        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "clear of the card: {col:?} {card:?}");
+        // Contract change (the card opens from the side panel's Context row; at rest its rows stand where it stood, in
+        // the same room): the column stands clear of the rows.
+        let card = cx.debug_bounds("side-list").expect("the side panel's rows");
+        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "clear of the rows: {col:?} {card:?}");
         // The card's room is read from the page beside the sidebar (`side::page_w`): at 1800 its gutter holds the card.
         cx.simulate_resize(gpui::size(gpui::px(1800.), gpui::px(900.)));
         cx.run_until_parked();
@@ -7226,9 +7260,11 @@ and pages"));
         // Contract change (the run card floats at a coding thread's right and puts away to its rail):
         // beside the card the reference window's column gives the card its room; put away, the thread reads in the
         // coding column.
-        let (col, card) = (cx.debug_bounds("composer-column").unwrap(), cx.debug_bounds("obs-card").expect("the run card"));
-        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "the column clear of the card: {col:?} {card:?}");
-        let away = cx.debug_bounds("obs-minimize").expect("the card's put away");
+        // Contract change (the card opens from the side panel's Context row, and the header's panel toggle hides the
+        // panel): the column stands clear of the rows at rest; hidden, the thread reads in the coding column.
+        let (col, card) = (cx.debug_bounds("composer-column").unwrap(), cx.debug_bounds("side-list").expect("the side panel's rows"));
+        assert!(f32::from(card.left() - col.right()) >= crate::chat::obs::CARD_GAP - 0.5, "the column clear of the rows: {col:?} {card:?}");
+        let away = cx.debug_bounds("hdr-side").expect("the header's panel toggle");
         cx.simulate_click(away.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -8317,6 +8353,7 @@ name: old
                     duration: "14s".into(),
                     steps: steps.clone(),
                     collapsed: true,
+                    turn: None,
                 });
             }
             v.set_items(vec![reply]);

@@ -375,13 +375,28 @@ pub fn close_shown(window: &mut Window, cx: &mut App) -> bool {
 /// Opens the Changes pane beside the thread this window draws, as the + menu's Changes does (the thread's panel
 /// shows the plus and minus changes); `false` when the window draws no pane.
 pub fn show_changes(window: &mut Window, cx: &mut App) -> bool {
+    show_panel(super::panels::Panel::Changes, window, cx)
+}
+
+/// Opens panel `p` beside the thread this window draws, as the + menu's pick of it does (a side panel's row);
+/// `false` when the window draws no pane.
+pub fn show_panel(p: super::panels::Panel, window: &mut Window, cx: &mut App) -> bool {
     let shown = SHOWN.with_borrow(|m| m.get(&window.window_handle()).and_then(|st| st.upgrade()));
     let Some(st) = shown else { return false };
     update(&st, window, cx, |s| {
-        if super::panels::showing(s) != Some(super::panels::Panel::Changes) {
-            super::panels::pick(s, super::panels::Panel::Changes);
+        if super::panels::showing(s) != Some(p) {
+            super::panels::pick(s, p);
         }
     });
+    true
+}
+
+/// The + menu of the pane this window draws, hung from `anchor` (the side panel's More); `false` when the window
+/// draws no pane.
+pub fn panels_menu(anchor: nova_kit::overlays::Rect, window: &mut Window, cx: &mut App) -> bool {
+    let shown = SHOWN.with_borrow(|m| m.get(&window.window_handle()).and_then(|st| st.upgrade()));
+    let Some(st) = shown else { return false };
+    super::panels::menu(&st, anchor, nova_kit::overlays::Align::End, window, cx);
     true
 }
 
@@ -881,8 +896,9 @@ fn header_right(st: &Entity<PaneState>, open: bool, key: Option<&str>, window: &
             .children(working)
             .children(key.map(|k| crate::chat::more_button(&crate::chat::thread(k, cx))))
             .children(key.map(|k| crate::chat::pane_toggle(&crate::chat::thread(k, cx))))
-            // Three buttons with distinct jobs; the </> reopen is gone, the + opens a panel.
+            // Three buttons with distinct jobs; the </> reopen is gone, the + opens a panel. Then the side panel's toggle.
             .child(super::panels::plus(&st, nova_kit::overlays::Align::End, window, cx))
+            .children(key.and_then(|k| crate::chat::side_toggle(&crate::chat::thread(k, cx), cx)))
             .into_any_element();
     }
     // On Windows the caption buttons take the header's right end: "Open in" shows its icon only,
