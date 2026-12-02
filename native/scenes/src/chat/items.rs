@@ -3568,11 +3568,11 @@ pub fn working_line(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    staged_line(id, words, live, open, false, on_click, window, cx)
+    staged_line(id, words, live, open, false, true, on_click, window, cx)
 }
 
 /// [`working_line`] whose first word is its run's stage (a coding run's line): when it changes, the new word `sweeps`
-/// in.
+/// in. A line with nothing under it (`opens` off) is its words alone: no chevron, and a press does nothing.
 #[allow(clippy::too_many_arguments)]
 fn staged_line(
     id: String,
@@ -3580,6 +3580,7 @@ fn staged_line(
     live: bool,
     open: bool,
     sweeps: bool,
+    opens: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -3603,6 +3604,7 @@ fn staged_line(
     // The kit's label never shrinks on its own, so long words ran past the row and the window: they sit in a box that
     // shrinks to the row and are cut there with an ellipsis.
     let named = format!("{id}-words");
+    let chevron = format!("{id}-chevron");
     let words = div().flex_shrink(1.).min_w(px(0.)).child(words.overflow_hidden().text_ellipsis().debug_selector(move || named));
     let k = nova_kit::controls::turn_mix(gpui::ElementId::Name(format!("{id}-turn").into()), open, window, cx);
     div()
@@ -3613,13 +3615,12 @@ fn staged_line(
         .items_center()
         .gap(u(WORK_GAP))
         .min_w(px(0.))
-        .cursor_pointer()
-        .on_hover(fade_listener(hs))
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(div().flex_none().child(nova_kit::icons::turned(
-            icon("chevron-right", WORK_CHEVRON, mix(t.text3, t.text1, h)),
-            90. * k,
-        )))
+        .when(opens, |d| {
+            d.cursor_pointer().on_hover(fade_listener(hs)).on_click(move |_, window, cx| on_click(window, cx)).child(div().flex_none().debug_selector(move || chevron).child(nova_kit::icons::turned(
+                icon("chevron-right", WORK_CHEVRON, mix(t.text3, t.text1, h)),
+                90. * k,
+            )))
+        })
         .child(words)
         .children(marks)
         .into_any_element()
@@ -3680,6 +3681,7 @@ pub fn work_row(
         live,
         !collapsed,
         coding,
+        true,
         move |_, cx| v.update(cx, |v, cx| v.toggle_activity(ix, cx)),
         window,
         cx,
@@ -7983,7 +7985,8 @@ fn thinking(
     let line = match (face_only, own_chat(m).filter(|_| ui.room)) {
         (true, _) => div().into_any_element(),
         (false, Some(key)) => working_line(format!("thinking-{ix}"), l.clone(), !waiting, false, move |window, cx| nova_shell::navigate(nova_shell::Route::Dm(key.clone().into()), window, cx), window, cx),
-        (false, None) => working_line(format!("thinking-{ix}"), l.clone(), !waiting, open, move |_, cx| v.update(cx, |v, cx| v.toggle_rail(ix, cx)), window, cx),
+        // Nothing is listed under it (the provider sent no reads): its words alone, with no chevron to open onto nothing.
+        (false, None) => staged_line(format!("thinking-{ix}"), l.clone(), !waiting, open, false, !subs.is_empty(), move |_, cx| v.update(cx, |v, cx| v.toggle_rail(ix, cx)), window, cx),
     };
     let direct = ui.dm && !ui.group;
     // In a channel the line centres on the Pilot's face beside it.
