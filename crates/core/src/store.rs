@@ -5983,10 +5983,7 @@ mod tests {
             .iter()
             .map(|x| (x.title.as_str(), x.by.as_str()))
             .collect();
-        assert_eq!(
-            by,
-            [("Notes", "claude"), ("model-factory", "devin")]
-        );
+        assert_eq!(by, [("Notes", "claude"), ("model-factory", "devin")]);
     }
 
     #[test]

@@ -164,7 +164,11 @@ mod tests {
             home.join("settings.json"),
             r#"{"autoCompactWindow":500000,"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"400000"}}"#,
         );
-        assert_eq!(read(), Some(367_000), "the file's variable wins over its key");
+        assert_eq!(
+            read(),
+            Some(367_000),
+            "the file's variable wins over its key"
+        );
         write(
             folder.join(".claude/settings.json"),
             r#"{"autoCompactEnabled":false}"#,
