@@ -54,6 +54,23 @@ created and loaded but hidden under GPUI's drawing: the preview pane showed the 
 else in the app is a child window. Guard: `gpuis_composition_sits_behind_the_child_webview` in
 `native/scenes/src/pages/surfaces/preview.rs`.
 
+### Nothing takes the app from a nested message loop
+
+**What changes.** `platform.rs`: while the app is borrowed (`gpui::app_is_borrowed`, below), the platform window keeps
+the messages it answers by calling into the app (queued foreground tasks, a dock menu action, a keyboard layout or
+display change) and the power broadcasts' callbacks (sleep, wake, battery saver) in `Deferred`, and the main loop runs
+them, in order, before it waits for the next message (`run_deferred`). `events.rs`: the size-move timer runs the queued
+tasks only when the app is free.
+
+**Why.** The app closed by itself three times on Dec 2 2026 (crash.log, 0.2.2): "RefCell already borrowed: attempted
+mutable App borrow at async_context.rs:178; existing mutable borrow group began at window.rs:2073". The Preview makes its
+WebView2 child as a frame draws, and WebView2's creation runs a message loop of its own: that loop dispatched the
+platform's "a task is queued" message, and the task took the app the draw held. A COM call or a modal loop does the
+same, and every message above panicked the same way. Locked by `native/app/tests/nested_pump.rs` (eight cases, one per
+path, each fails without this change; `webview_in_draw` is the crash itself, with the real WebView2).
+
+**Dropping it.** When upstream's Windows platform defers app work from nested loops: the test still has to pass.
+
 ## gpui-pre 0.3.11 (patched)
 
 Upstream: `gpui-pre` 0.3.11 on crates.io, Zed's `gpui` at zed@f816e1f (Apache-2.0,
@@ -206,6 +223,18 @@ measured saving and the 17 MiB macOS release cap it restores. Locked by
 `crates/seq-guards/tests/native_emoji_table.rs`.
 
 **Dropping it.** Restore the regex function and the `[dependencies.regex]` table from git history.
+
+### Whether the app is borrowed
+
+**What changes.** `src/app.rs`: `app_is_borrowed()` (doc-hidden), true while an `AppRef` or `AppRefMut` is live on this
+thread, counted as `AppCell` hands them out and as they drop. `src/window.rs`: a window's display change is handled as
+a foreground task, as its appearance change already was, instead of taking the app in the platform's callback.
+
+**Why.** The Windows platform asks it before it lets a nested message loop run a task or an app callback (see "Nothing
+takes the app from a nested message loop" above); a display change sent to a window during that loop panicked on its
+own. Locked by `native/app/tests/nested_pump.rs` (`window_display_change`).
+
+**Dropping it.** With the Windows patch above.
 
 ## gpui-pre-scheduler 0.3.11 (patched)
 

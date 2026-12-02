@@ -79,6 +79,23 @@ mod visual_test_context;
 /// [Context::on_app_quit] before fully quitting.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(200);
 
+thread_local! {
+    /// How many borrows of an App are live on this thread ([`app_is_borrowed`]).
+    static APP_BORROWS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether code on this thread holds the App borrowed now. A message loop can run nested in app code (a COM call, a
+/// native child window's creation, a modal loop): a platform defers whatever would take the App from there (a
+/// foreground task, an app callback) until this is false, or the App's `RefCell` panics.
+#[doc(hidden)]
+pub fn app_is_borrowed() -> bool {
+    APP_BORROWS.with(|borrows| borrows.get() > 0)
+}
+
+fn count_borrow(delta: isize) {
+    APP_BORROWS.with(|borrows| borrows.set(borrows.get().wrapping_add_signed(delta)));
+}
+
 /// Temporary(?) wrapper around [`RefCell<App>`] to help us debug any double borrows.
 /// Strongly consider removing after stabilization.
 #[doc(hidden)]
@@ -147,6 +164,7 @@ impl AppCell {
             self.borrow_origin
                 .set(Some((std::panic::Location::caller(), "shared")));
         }
+        count_borrow(1);
         AppRef(borrow)
     }
 
@@ -176,6 +194,7 @@ impl AppCell {
         };
         self.borrow_origin
             .set(Some((std::panic::Location::caller(), "mutable")));
+        count_borrow(1);
         Ok(AppRefMut(borrow))
     }
 }
@@ -186,6 +205,7 @@ pub struct AppRef<'a>(Ref<'a, App>);
 
 impl Drop for AppRef<'_> {
     fn drop(&mut self) {
+        count_borrow(-1);
         if option_env!("TRACK_THREAD_BORROWS").is_some() {
             let thread_id = std::thread::current().id();
             eprintln!("dropped borrow from {thread_id:?}");
@@ -199,6 +219,7 @@ pub struct AppRefMut<'a>(RefMut<'a, App>);
 
 impl Drop for AppRefMut<'_> {
     fn drop(&mut self) {
+        count_borrow(-1);
         if option_env!("TRACK_THREAD_BORROWS").is_some() {
             let thread_id = std::thread::current().id();
             eprintln!("dropped {thread_id:?}");
