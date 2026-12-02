@@ -361,7 +361,7 @@ one-line row elsewhere and 56 for two lines.
 | Card option row | 36 | `native/kit/src/controls/card.rs` `ROW_H` | A choice inside a question card. |
 | Card two-line row | 48 | `native/kit/src/controls/card.rs` `TWO_LINE_ROW_H` | A choice with a line under its name. |
 | Sidebar row | 32 | `native/shell/src/sidebar.rs` `ROW_H` | A one-line sidebar row: a chat, a nav row. |
-| Sidebar two-line row | 56 | `native/shell/src/sidebar.rs` `TWO_LINE_H` | A Pilot, a person, a channel, a coding thread. |
+| Sidebar two-line row | 60 | `native/shell/src/sidebar.rs` `TWO_LINE_H` | A Pilot, a person, a channel, a coding thread. |
 | Details row | 48 | `native/scenes/src/chat/details.rs` `ROW_H` | A row in the Details pane. |
 | Settings nav row | 34 | `native/scenes/src/pages/settings/mod.rs` `NAV_ROW` | A row in the Settings rail. |
 | Home row | 46 | `native/scenes/src/pages/home/ui.rs` `HOME_ROW_H` | A row in Home's lists. |
@@ -624,7 +624,7 @@ Kept by hand. A row leaves in the pull request that fixes it.
 | Card corners | 12 | 12 | 12 in section 16; 20 and 16 in section 20 |
 | Window corners | 14 on macOS, 8 on Windows | 20 | 20 |
 | Sidebar width | 280 | 264 | 264 |
-| Two-line sidebar row | 56 | 48 | 56 |
+| Two-line sidebar row | 60 | 48 | 56 |
 | Switch | 36 by 20 | 46 by 28 | 36 by 20 |
 | Chat box buttons | 32 | 28, and a mic | 32, no mic |
 | Icon sizes and stroke | Six sizes, stroke 1.25 | Four sizes, stroke 1.5 | Six sizes, stroke 1.25 |
