@@ -1020,6 +1020,40 @@ async fn acp_marker_args_set_config_options_and_stay_out_of_argv() {
     s.close().await;
 }
 
+/// An ACP agent's `usage_update` reaches the session as a usage event with the context it reports, so the thread's
+/// context reads for Gemini, Devin and the other ACP agents as it does for Claude and Codex. Control: an agent that
+/// sends none gives no usage event.
+#[tokio::test]
+async fn an_acp_agents_usage_update_is_the_threads_context() {
+    let usage = |evs: &[AgentEvent]| {
+        evs.iter()
+            .filter_map(|e| match e {
+                AgentEvent::Usage {
+                    context_tokens,
+                    context_window,
+                    ..
+                } => Some((*context_tokens, *context_window)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (knob, want) in [
+        (Some("41000/200000"), vec![(41_000, 200_000)]),
+        (None, vec![]),
+    ] {
+        let d = tempdir::Dir::new("acp-usage");
+        let env: Vec<(&str, &str)> = knob.map(|k| ("FAKE_ACP_USAGE", k)).into_iter().collect();
+        let mut s =
+            acp::AcpSession::start(SessionSpec::new(bin("fake-acp"), acp_account(&d, &env)))
+                .await
+                .unwrap();
+        s.prompt("hi").await.unwrap();
+        let evs = until(&mut s, is_done).await;
+        assert_eq!(usage(&evs), want, "{knob:?}: {evs:?}");
+        s.close().await;
+    }
+}
+
 /// Antigravity names a model with its thinking level in one id (`agy models`: `gemini-3.8-flash-low`) while its model
 /// select lists the base (`gemini-3.8-flash`) and the level is a select of its own. An asked id the model select does
 /// not list, ending in a level the thinking select lists, sets both; it used to be skipped, so the turn ran on the

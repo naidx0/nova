@@ -848,6 +848,17 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
                 step_status(status),
             ))
         }
+        // How full the context is, and nothing else: no totals for the turn, and its cost is the whole session's.
+        SessionUpdate::UsageUpdate(u) => Some(AgentEvent::Usage {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+            reasoning_tokens: 0,
+            context_tokens: u.used,
+            context_window: u.size,
+            cost_micro_usd: None,
+        }),
         _ => None,
     }
 }
@@ -1900,5 +1911,53 @@ mod tests {
         );
         assert_eq!(permission_tool("", "other"), "action");
         assert_ne!(permission_tool("", "other"), "other");
+    }
+
+    /// An ACP agent says how full its context is with a `usage_update` (tokens in context, the window's size), and that
+    /// is all it says: no token totals for the turn, and a cost that is the whole session's so far, not this turn's.
+    /// So the event carries the context alone. A size of 0 stays 0, which the store and the view take as no figure.
+    #[test]
+    fn a_usage_update_says_how_full_the_context_is_and_nothing_else() {
+        use agent_client_protocol::schema::v1::{Cost, UsageUpdate};
+        let context = |u: UsageUpdate| match map_update(&SessionUpdate::UsageUpdate(u)) {
+            Some(AgentEvent::Usage {
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_creation_tokens,
+                reasoning_tokens,
+                context_tokens,
+                context_window,
+                cost_micro_usd,
+            }) => {
+                let totals = [
+                    input_tokens,
+                    output_tokens,
+                    cache_read_tokens,
+                    cache_creation_tokens,
+                    reasoning_tokens,
+                ];
+                assert_eq!(totals, [0; 5], "no totals for the turn");
+                assert_eq!(
+                    cost_micro_usd, None,
+                    "a session's running cost is not the turn's"
+                );
+                (context_tokens, context_window)
+            }
+            other => panic!("not a usage event: {other:?}"),
+        };
+        assert_eq!(
+            context(UsageUpdate::new(41_000, 200_000)),
+            (41_000, 200_000)
+        );
+        assert_eq!(
+            context(UsageUpdate::new(53_000, 200_000).cost(Cost::new(0.045, "USD"))),
+            (53_000, 200_000)
+        );
+        assert_eq!(
+            context(UsageUpdate::new(41_000, 0)),
+            (41_000, 0),
+            "no window: never a guess"
+        );
     }
 }

@@ -5840,6 +5840,18 @@ impl ApprovalHub {
             self.expire_pending(&id, &mut rx)
         } else {
             let awaiting_answer = async {
+                // The run's chats hear the question before the person can answer it: once the answer is in, the wait
+                // below stops sending, and a room would hear the answer to a question it never saw. Only a sink that
+                // is full waits, and then races the answer (a held question must not stall on a stalled chat).
+                let mut sink_delivered = false;
+                let mut full = Vec::new();
+                for s in sink.iter().chain(above.iter()) {
+                    match s.try_send(asked.clone()) {
+                        Ok(()) => sink_delivered = true,
+                        Err(mpsc::error::TrySendError::Full(_)) => full.push(s),
+                        Err(mpsc::error::TrySendError::Closed(_)) => {}
+                    }
+                }
                 let mut delivered = self.asks.send(req).is_ok();
                 if !delivered && sink.is_none() && above.is_empty() && hold.is_none() {
                     self.questions
@@ -5850,8 +5862,7 @@ impl ApprovalHub {
                     return (Decision::Deny, true, false);
                 }
                 let delivery = async {
-                    let mut sink_delivered = false;
-                    for s in sink.iter().chain(above.iter()) {
+                    for s in full {
                         if s.send(asked.clone()).await.is_ok() {
                             sink_delivered = true;
                         }

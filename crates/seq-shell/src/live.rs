@@ -10946,6 +10946,36 @@ first ask"
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// An ACP agent's context reaches its thread: a Gemini chat turn whose agent reports 41,000 of 200,000 tokens in
+    /// context leaves the thread's context at that, which the card and Details read. Control: an agent that reports
+    /// none leaves none.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_acp_agents_reported_context_is_its_threads() {
+        for (tag, usage, want) in [
+            ("acp-context", Some("41000/200000"), Some((41_000, 200_000))),
+            ("acp-no-context", None, None),
+        ] {
+            let dir = scratch(tag);
+            let env: Vec<(&str, String)> = usage
+                .map(|u| ("FAKE_ACP_USAGE", u.to_string()))
+                .into_iter()
+                .collect();
+            let acp = fake_with_env(&dir, "fake-acp", &env);
+            let app = live_app(&dir, vec![("gemini", acp.clone())]);
+            let live = &app.live;
+            let thread = thread_of(live, "gemini");
+            let t = chat_turn(live, thread, "gemini", &acp, "hello", vec![]).await;
+            assert_eq!(t.outcome, fo::Outcome::Finished, "{}", t.text);
+            assert_eq!(
+                live.store.lock().unwrap().thread_context(thread),
+                want,
+                "{usage:?}"
+            );
+            live.close_sessions();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn an_acp_agent_starts_with_its_acp_switch_before_the_model_flags() {
         let model = vec!["--model".to_string(), "fast-1".to_string()];
