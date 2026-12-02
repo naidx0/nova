@@ -511,10 +511,15 @@ impl Shared {
         lock(&self.conns).get(k).is_some_and(|v| !v.is_empty())
     }
 
-    /// The connection this side sends on: the newest. An older one may be dead on the other side (it restarted) and
-    /// not have timed out here yet; every connection is read.
+    /// The connection both ends send on: the one the lower key dialed, else the newest.
     fn writer(&self, k: &KeyId) -> Option<tokio::sync::mpsc::Sender<Vec<u8>>> {
-        lock(&self.conns).get(k)?.last().map(|c| c.tx.clone())
+        let conns = lock(&self.conns);
+        let v = conns.get(k)?;
+        let low = (*k).min(self.key);
+        v.iter()
+            .find(|c| c.dialer == low)
+            .or_else(|| v.last())
+            .map(|c| c.tx.clone())
     }
 
     fn dialable(&self, k: &KeyId) -> bool {
@@ -526,33 +531,26 @@ impl Shared {
     }
 
     fn register(&self, k: KeyId, entry: ConnEntry) {
-        // A machine dials only while it has no connection here (`start_dial`). So when `k` dials and this side still
-        // holds connections to it, either `k` restarted (they are dead on its side and have not timed out here) or
-        // two dials crossed. Its own older dials are dead either way and close. The link is said down and up again,
-        // as after any drop: what was sent on a dead connection goes again and a chat's member greets its host. After
-        // two dials that crossed that costs one resend.
-        let again = entry.dialer == k;
-        let (had, stale) = {
+        // A machine dials only while it has no connection here (`start_dial`). So when `k` dials while this side still
+        // holds a connection `k` dialed before, `k` lost every connection here: it restarted, and they are dead on
+        // its side though not timed out here. They all close, and the link is said down and up again, as after any
+        // drop: what was sent on a dead connection goes again and a chat's member greets its host. Two dials that
+        // cross (each side's first, at once) leave no older connection of `k`'s, so they stay as they were.
+        let (first, restarted) = {
             let mut conns = lock(&self.conns);
             let v = conns.entry(k).or_default();
-            let had = !v.is_empty();
-            let mut stale = vec![];
-            if again {
-                let (old, rest): (Vec<ConnEntry>, Vec<ConnEntry>) =
-                    std::mem::take(v).into_iter().partition(|c| c.dialer == k);
-                *v = rest;
-                stale = old;
-            }
+            let restarted = entry.dialer == k && v.iter().any(|c| c.dialer == k);
+            let stale = if restarted { std::mem::take(v) } else { vec![] };
             v.push(entry);
-            (had, stale)
+            (v.len() == 1, stale)
         };
-        for c in &stale {
+        for c in &restarted {
             c.conn.close(VarInt::from_u32(0), b"superseded");
         }
-        if had && again {
+        if !restarted.is_empty() {
             self.broadcast(LinkEvent::PeerDown(k));
         }
-        if !had || again {
+        if first {
             self.broadcast(LinkEvent::PeerUp(k));
         }
         let waiting: Vec<Vec<u8>> = lock(&self.pending)
