@@ -284,3 +284,32 @@ fn a_reply_folded_into_the_work_while_the_reader_is_up_the_thread(cx: &mut TestA
     assert_eq!(rows, 1, "one work row");
     assert!(count, "the list holds the thread's rows");
 }
+
+/// fold_work joins a turn's rows by its turn, whatever stands between them, and never two turns' rows, even side by
+/// side; rows no run wrote (an older store's) still join as they did, the next row past at most one plain line.
+#[test]
+fn work_rows_join_by_their_turn_and_old_rows_by_position() {
+    let step = |text: &str| data::Step { glyph: "file", text: text.to_string().into(), meta: None, running: false, failed: false, opens: None, call: None };
+    let work = |turn: Option<&str>, text: &str| Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "2s".into(), steps: vec![step(text)], closing: None, collapsed: true, turn: turn.map(|t| t.to_string().into()) };
+    let question = || {
+        let q = data::Question { title: "Run npm test?".into(), options: vec![("Allow".into(), true)], other: "".into(), detail: "".into(), picked: None };
+        Item::PilotLine { mark: Mark::Lead, text: "".into(), citations: vec![], question: Some(q), id: None, reactions: vec![] }
+    };
+    let rows = |items: &[Item]| items.iter().filter_map(|i| if let Item::Activity { turn, steps, .. } = i { Some((turn.as_ref().map(|t| t.to_string()), steps.iter().map(|s| s.text.to_string()).collect::<Vec<_>>())) } else { None }).collect::<Vec<_>>();
+    // One turn's rows past a question: one row, above it.
+    let mut items = vec![Item::bubble(PROMPT), work(Some("run-1"), "Read a.rs"), question(), work(Some("run-1"), "Read b.rs")];
+    assert!(super::real::fold_work(&mut items));
+    assert_eq!(rows(&items), [(Some("run-1".to_string()), vec!["Read a.rs".to_string(), "Read b.rs".into()])], "one turn, one row: {items:#?}");
+    assert!(matches!(items.last(), Some(Item::PilotLine { question: Some(_), .. })), "the question stays under it");
+    // Two turns' rows side by side: two rows.
+    let mut items = vec![Item::bubble(PROMPT), work(Some("run-1"), "Read a.rs"), work(Some("run-2"), "Read b.rs")];
+    super::real::fold_work(&mut items);
+    assert_eq!(rows(&items).len(), 2, "two turns never join: {items:#?}");
+    // Old rows: the next row past one plain line joins, the line its thought; past a question it does not.
+    let mut items = vec![Item::bubble(PROMPT), work(None, "Read a.rs"), Item::line(Mark::Lead, "Now the form."), work(None, "Read b.rs")];
+    super::real::fold_work(&mut items);
+    assert_eq!(rows(&items), [(None, vec!["Read a.rs".to_string(), "Now the form.".into(), "Read b.rs".into()])], "old rows join by position: {items:#?}");
+    let mut items = vec![Item::bubble(PROMPT), work(None, "Read a.rs"), question(), work(None, "Read b.rs")];
+    super::real::fold_work(&mut items);
+    assert_eq!(rows(&items).len(), 2, "old rows past a question stay apart, as before: {items:#?}");
+}
