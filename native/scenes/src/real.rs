@@ -734,6 +734,8 @@ pub fn moves_sidebar(topic: &str) -> bool {
             // Group chats and pilots.
             | "teammates://changed"
             | "chats://invites"
+            // Threads, messages or their state came from another of the person's computers.
+            | "threads://synced"
     ) || nova_data::peers::moves(topic)
 }
 
@@ -830,6 +832,14 @@ mod tests {
         assert!(m.direct.is_empty(), "no pilots yet");
         assert!(moves_sidebar("pilots://status") && !moves_sidebar("thread://delta"));
         assert!(moves_sidebar("thread://child"), "a sub-agent's step repaints its row");
+    }
+
+    /// A thread renamed, settled or written on the person's other computer did not show here until something else
+    /// repainted the sidebar: the store says `threads://synced` when the device sync takes threads or messages.
+    #[test]
+    fn threads_from_the_other_computer_repaint_the_sidebar() {
+        assert_eq!(nova_data::sequence_core::changes::Change::Threads.event(), "threads://synced");
+        assert!(moves_sidebar("threads://synced"));
     }
 
     /// Recent showed approval records (`edit`, `claude | allow_always | 2h`). A store

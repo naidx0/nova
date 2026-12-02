@@ -29,6 +29,9 @@ pub enum Change {
     Notification { id: i64 },
     /// Notifications were marked read.
     NotificationsRead,
+    /// Threads, their messages or their state came from another of the person's computers: read the thread list and an
+    /// open thread again.
+    Threads,
 }
 
 impl Change {
@@ -46,6 +49,7 @@ impl Change {
             Change::Settings { .. } => "settings://changed",
             Change::Notification { .. } => "notifications://new",
             Change::NotificationsRead => "notifications://read",
+            Change::Threads => "threads://synced",
         }
     }
 }

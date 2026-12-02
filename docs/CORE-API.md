@@ -3217,7 +3217,9 @@ command to its own call with the same name and arguments. A refusal is `{ code, 
 
 **Change hook.** `Store::set_change_hook(f)` calls `f(&Change)` after every write these commands make. `Change::event()` is
 the event name a shell emits: `Pilots` -> `pilots://status` (read `pilots_status` again), `Unread { thread_id }` ->
-`thread://unread`, `Goal { thread_id }` -> `goal://changed`, `Queue { thread_id }` -> `queue://changed`.
+`thread://unread`, `Goal { thread_id }` -> `goal://changed`, `Queue { thread_id }` -> `queue://changed`, `Threads` ->
+`threads://synced` (threads, messages or thread state came from another of the person's computers: read the thread
+list and an open thread again).
 
 ### Pilots: profile fields, pause, defaults (`sequence_core::pilots`)
 
@@ -4030,6 +4032,22 @@ made on first use), a project as `git:<host>/<path>` (plus `#<path inside>`) fro
 A purge cuts the note's earlier bodies to `{ version, by, at }`. A `local_only` note logs to the `local` chain, never
 offered. Schema 40 writes the log of an older store from its `mem_history`.
 
+The same chain carries the person's other state, each kind folded by its own rule:
+
+- `msg` (uid: the message's): `{ thread, title, agent, role, kind, body, created_at, dm? }`, one per message, an
+  append-only union. `thread` is the thread's uid; a thread first seen materializes with `title` and `agent`. `dm` is
+  the Pilot whose DM the thread is: the message lands in that Pilot's DM on the receiving computer (its own DM there
+  when it has one, else this thread becomes it), so both computers read one conversation. A reply still streaming joins
+  only once it is folded into one row; an imported thread's messages never travel.
+- `thread` (uid: the thread's): `{ title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent,
+  dm }`, the thread as the person sees it; the newest op of a thread wins. `parent` is its parent's uid (a side thread
+  keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
+  Pilot's DM). A trigger marks a thread changed here (`sync_threads_dirty`) and the next `mem_vector`, `mem_ops_since`
+  or `mem_apply` logs it; a fold unmarks what it changed, so taking a change never echoes it back. Its run status,
+  folder, workspace and worktree stay on their computer, and deleting a thread does not travel.
+- `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
+- `pilot` (uid: the Pilot's): `{ id, profile }`, the Pilot's profile minus where it runs; no profile is a removal.
+
 - `Store::mem_device()`: this device's id (`app_kv` `sync.device`).
 - `Store::mem_vector()`: `{ device: highest seq }`, without `local`. `Store::mem_ops_since(device, after)`: that
   device's operations after `after`, in seq order.
@@ -4044,9 +4062,9 @@ offered. Schema 40 writes the log of an older store from its `mem_history`.
 - `Store::sync_uid(kind, local)`: the portable id of a `workspace`, `chat` or `pilot`, or the key of a `project`
   folder (`memlayers::project_key`).
 
-- `Store::on_mem_ops(hook)`: `hook` runs after each commit on the store's connection that wrote `mem_ops` (a change here,
-  or operations taken from another device), never for a rolled-back change or a write elsewhere: the device sync's
-  nudge. One hook per store.
+- `Store::on_mem_ops(hook)`: `hook` runs after each commit on the store's connection that wrote `mem_ops` or marked a
+  thread changed (a change here, or operations taken from another device), never for a rolled-back change or a write
+  elsewhere: the device sync's nudge. One hook per store.
 
 ### Device sync (S7, `seq-sync`, `seq_shell::peers::sync`)
 
