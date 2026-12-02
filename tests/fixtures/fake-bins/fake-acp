@@ -132,6 +132,32 @@ while True:
         for n_, title in enumerate(t for t in os.environ.get("FAKE_ACP_TITLES", "").split("|") if t):
             update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"title-{n_}", "title": title, "status": "in_progress"})
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": f"title-{n_}", "status": "completed"})
+        # FAKE_ACP_FIDELITY: the updates a full ACP agent sends beyond text: its slash commands, its mode, a model switch, its
+        # plan, an edit with its diff, and a command shown in a terminal that fails with its output. FAKE_ACP_EDIT names the
+        # file (relative to the session's folder) the edit really changes: "one" becomes "two", or a line is added.
+        if os.environ.get("FAKE_ACP_FIDELITY"):
+            update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "review", "description": "Review the branch"},
+                {"name": "search", "description": "Search the web", "input": {"hint": "query to search for"}}]})
+            update(sid, {"sessionUpdate": "current_mode_update", "currentModeId": "architect"})
+            update(sid, {"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "model", "name": "Model", "type": "select", "category": "model", "currentValue": "swe-2.1",
+                 "options": [{"value": "swe-1.5", "name": "SWE-1.5"}, {"value": "swe-2.1", "name": "SWE-2.1"}]}]})
+            update(sid, {"sessionUpdate": "plan", "entries": [
+                {"content": "Read the file", "priority": "high", "status": "completed"},
+                {"content": "Change the line", "priority": "medium", "status": "in_progress"}]})
+            rel = os.environ.get("FAKE_ACP_EDIT") or "fidelity.txt"; path = os.path.abspath(os.path.join(cwd, rel))
+            old = open(path, newline="").read() if os.path.exists(path) else None
+            new = old.replace("one", "two") if old and "one" in old else (old or "") + "added by the agent\n"
+            if os.environ.get("FAKE_ACP_EDIT"):
+                with open(path, "w", newline="") as f: f.write(new)
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "fe", "title": "Edit " + rel, "kind": "edit", "status": "pending"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "fe", "status": "completed",
+                         "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "fc", "title": "cargo test", "kind": "execute", "status": "in_progress",
+                         "content": [{"type": "terminal", "terminalId": "term-1"}]})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "fc", "status": "failed",
+                         "content": [{"type": "content", "content": {"type": "text", "text": "Exit code 101\nerror: test failed\n"}}]})
         if "mcp" in text: chunk(sid, " mcp=" + json.dumps(mcp, sort_keys=True))
         if "publish" in text:
             if not mcp: chunk(sid, " the artifact tool isn't available here")
