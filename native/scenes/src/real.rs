@@ -1104,9 +1104,12 @@ mod tests {
         let joined = api.create_thread("Launch page".into(), "claude".into(), None, folder(), None).unwrap();
         run(joined, Some("mate:atlas"));
         let m = sidebar(&api);
-        for (id, what) in [(code, "a coding thread"), (chat, "a chat"), (joined, "a Pilot's run in a coding thread")] {
+        // A coding row's line leads with its folder (#29), then the answer; a chat's is the answer alone.
+        let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let in_folder = format!("{folder}{}The research brief is ready.", nova_kit::typeface::SEP);
+        for (id, what, want) in [(code, "a coding thread", in_folder.as_str()), (chat, "a chat", "The research brief is ready."), (joined, "a Pilot's run in a coding thread", in_folder.as_str())] {
             let row = m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).expect("listed");
-            assert_eq!(row.line.as_deref(), Some("The research brief is ready."), "{what}");
+            assert_eq!(row.line.as_deref(), Some(want), "{what}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

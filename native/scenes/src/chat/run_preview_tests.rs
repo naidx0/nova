@@ -33,6 +33,8 @@ fn after_a_narrated_run_the_threads_row_says_its_answer(cx: &mut TestAppContext)
     let m = crate::real::sidebar(&api);
     let row = m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == key).expect("the thread's row");
     let line = row.line.as_deref().unwrap_or_default();
-    assert!(line.starts_with("The research brief is ready"), "the row says the run's answer: {line:?}");
+    // A coding row's line leads with its folder (#29); the part after it is the run's answer.
+    let said = line.rsplit(nova_kit::typeface::SEP).next().unwrap_or_default();
+    assert!(said.starts_with("The research brief is ready"), "the row says the run's answer: {line:?}");
     assert!(!line.contains("Let me look"), "and none of what it said on the way: {line:?}");
 }
