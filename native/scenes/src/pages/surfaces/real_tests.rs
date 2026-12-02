@@ -88,6 +88,7 @@ fn an_acp_agents_edit_is_its_step_and_shows_in_changes() {
     assert!(folder_changes(&dir).unwrap().is_empty(), "control: nothing changed before the agent runs");
 
     let home = std::env::temp_dir().join(format!("surfaces-acp-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fake-bins").join(if cfg!(windows) { "fake-acp.cmd" } else { "fake-acp" });
     let env = vec![("HOME".to_string(), home.to_string_lossy().into_owned()), ("FAKE_ACP_FIDELITY".into(), "1".into()), ("FAKE_ACP_EDIT".into(), "src/main.rs".into())];
@@ -129,6 +130,8 @@ fn an_acp_agents_edit_is_its_step_and_shows_in_changes() {
     let said: Vec<String> = patch.unwrap_or_default().lines().filter(|l| l.starts_with(['+', '-'])).map(String::from).collect();
     assert_eq!(shown, said, "the step's patch is the diff Changes draws");
     assert_eq!(said, ["-    println!(\"one\");", "+    println!(\"two\");"]);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Draws the page of `route` and keeps its pane state.
