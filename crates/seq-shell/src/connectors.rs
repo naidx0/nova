@@ -956,6 +956,7 @@ impl Api {
     }
 
     /// [`Api::tools_probe`] awaited, with `headers` and `renew` as [`count_in`] takes them; how many were asked.
+    #[cfg(test)]
     pub(crate) async fn probe_stale<H, G, Gut>(&self, headers: H, renew: G) -> usize
     where
         H: Fn(&Connector) -> Result<Vec<(String, String)>, String>,
