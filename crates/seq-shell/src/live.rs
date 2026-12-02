@@ -966,7 +966,7 @@ impl Live {
             aliases: Mutex::default(),
         });
         // Any turn that waits for an agent slot (a chat, a team turn, a leaf `open`) first closes this app's least
-        // recently used warm session, as [`Live::agent_slot`] does.
+        // recently used warm session, and the wait gives its CLI time to exit before it closes another.
         let weak = Arc::downgrade(&live);
         sequence_core::agent_slots::global().on_wait(Box::new(move || {
             let live = weak.upgrade()?;
@@ -3033,9 +3033,10 @@ impl Live {
     }
 
     /// Close warm sessions and forget their harness identities.
-    /// A slot for a new CLI of `thread_id` at `depth`. While none is free, the least recently used warm sessions
-    /// close (each holds one); then the turn waits, read as waiting ([`sequence_core::agent_slots::AgentSlots::is_waiting`]),
-    /// and a turn finishing meanwhile closes its CLI instead of keeping it warm ([`Live::park`]).
+    /// A slot for a new CLI of `thread_id` at `depth`. While none is free the turn waits, read as waiting
+    /// ([`sequence_core::agent_slots::AgentSlots::is_waiting`]): the wait closes the least recently used warm session
+    /// (this app's `on_wait` hook) and gives its CLI time to exit and free the slot before it closes another, and a
+    /// turn finishing meanwhile closes its CLI instead of keeping it warm ([`Live::park`]).
     async fn agent_slot(
         &self,
         thread_id: i64,
@@ -3065,13 +3066,6 @@ impl Live {
             json!({"thread_id": thread_id, "running": slots.running(), "cap": slots.cap()}),
         );
         let _waiting = slots.waiting(thread_id);
-        while let Some(warm) = self.sessions.pop_lru() {
-            self.close_warm(vec![warm]).await;
-            if let Some(slot) = slots.try_acquire(depth) {
-                restore(self);
-                return Ok(slot);
-            }
-        }
         let acquire = slots.acquire(thread_id, depth);
         tokio::pin!(acquire);
         let result = if let Some(stop) = stop {
@@ -16458,6 +16452,102 @@ for line in sys.stdin:
         let oldest = chat_turn(live, threads[0], "codex", &codex, "again", vec![]).await;
         assert!(!oldest.warm);
         assert_eq!(logs.spawns().len(), 4);
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A warm CLI whose slot comes back a while after it closes, as a real one's does: the slot frees at the CLI's
+    /// `Exit`, which its event task reads after `close` returns.
+    struct LateExit {
+        events: mpsc::Receiver<AgentEvent>,
+        slot: Option<sequence_core::agent_slots::Slot>,
+    }
+
+    #[async_trait]
+    impl Session for LateExit {
+        fn id(&self) -> Option<String> {
+            None
+        }
+        fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent> {
+            &mut self.events
+        }
+        async fn prompt(&mut self, _text: &str) -> seq_providers::Result<()> {
+            Ok(())
+        }
+        async fn steer(&mut self, _text: &str) -> seq_providers::Result<()> {
+            Ok(())
+        }
+        async fn interrupt(&mut self) -> seq_providers::Result<()> {
+            Ok(())
+        }
+        async fn respond(
+            &mut self,
+            _id: &str,
+            _d: seq_providers::Decision,
+        ) -> seq_providers::Result<()> {
+            Ok(())
+        }
+        async fn fork(&mut self) -> seq_providers::Result<String> {
+            Ok(String::new())
+        }
+        async fn close(&mut self) {
+            let slot = self.slot.take();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await; // wait: the CLI's exit, read late
+                drop(slot);
+            });
+        }
+    }
+
+    /// A turn waiting for a slot closes one warm session and waits for its slot, however late the CLI's exit frees it.
+    /// It never closes a second one meanwhile: on a 4-core runner the freed slot came a moment after `close` returned,
+    /// and the turn closed the next warm session too.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turn_waiting_for_a_slot_closes_one_warm_session_however_late_its_slot_frees() {
+        let dir = scratch("warm-slot-late");
+        let app = live_app(&dir, vec![]);
+        let live = &app.live;
+        let slots = sequence_core::agent_slots::global();
+        // The smallest machine's cap: a turn at the top takes a slot only while the deeper levels keep their reserve.
+        slots.set_cap(sequence_core::agent_slots::MIN_CAP);
+        let mut thread = 0;
+        while let Some(slot) = slots.try_acquire(0) {
+            thread += 1;
+            let warm = crate::sessions::Warm {
+                key: crate::sessions::Key {
+                    thread_id: thread,
+                    agent: "codex".into(),
+                    account_id: "acc".into(),
+                    cwd: dir.display().to_string(),
+                    config_id: String::new(),
+                },
+                session: Box::new(LateExit {
+                    events: mpsc::channel(1).1,
+                    slot: Some(slot),
+                }),
+                identity: format!("warm-{thread}"),
+                session_event: None,
+                last_used: std::time::Instant::now(),
+            };
+            assert!(live
+                .sessions
+                .put(warm, std::time::Instant::now())
+                .is_empty());
+        }
+        assert!(
+            thread >= 2,
+            "control: every slot a turn may take is held by a warm session"
+        );
+        let slot = live
+            .agent_slot(thread + 1, 0, None)
+            .await
+            .expect("the turn gets the closed session's slot");
+        assert_eq!(
+            live.sessions.len(),
+            thread as usize - 1,
+            "one warm session closed for the one turn"
+        );
+        drop(slot);
         live.close_sessions();
         let _ = std::fs::remove_dir_all(dir);
     }
