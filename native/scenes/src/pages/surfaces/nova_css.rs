@@ -137,13 +137,47 @@ pub fn icon_rules(html: &str) -> String {
     out
 }
 
+/// What a page says about light and dark: `Some(true)` dark only, `Some(false)` light only (said, or a design of its
+/// own made for a browser's white ground), `None` both or nothing said (it follows the app).
+fn page_scheme(html: &str) -> Option<bool> {
+    let lower = html.to_ascii_lowercase();
+    if lower.contains("prefers-color-scheme") {
+        return None;
+    }
+    let (mut light, mut dark) = (false, false);
+    for (i, _) in lower.match_indices("color-scheme") {
+        // In a tag (`<meta name="color-scheme" content="dark">`, either attribute first) the whole tag; in a style
+        // sheet the declaration.
+        let open = lower[..i].rfind('<').filter(|&o| lower[..i].rfind('>').is_none_or(|c| c < o));
+        let said = match open {
+            Some(o) => &lower[o..lower[i..].find('>').map_or(lower.len(), |e| i + e)],
+            None => &lower[i..lower[i..].find([';', '}', '<']).map_or(lower.len(), |e| i + e)],
+        };
+        light |= said.contains("light");
+        dark |= said.contains("dark");
+    }
+    match (light, dark) {
+        (true, true) => None,
+        (false, true) => Some(true),
+        (true, false) => Some(false),
+        // Its own colours and no word on dark: it was made for the white ground a browser gives it.
+        (false, false) => ((lower.contains("<style") || lower.contains("style=")) && lower.contains("color")).then_some(false),
+    }
+}
+
 /// `html` with Nova's tokens first in its head (or before it all, for a fragment); a page that has them already is
-/// left as it is.
+/// left as it is. The tokens are the app's theme unless the page was made for one ground (Pointcast 2026-12-02 08: a
+/// light page drew dark ink on the dark app's ground): then that ground's.
 pub fn with_tokens(html: &str, t: &Theme) -> String {
     if html.contains(MARK) {
         return html.to_string();
     }
-    let style = format!("{MARK}{}{}</style>", sheet(t), icon_rules(html));
+    let own = match page_scheme(html) {
+        Some(true) if t.mode != Mode::Dark => Some(Theme::dark()),
+        Some(false) if t.mode == Mode::Dark => Some(Theme::light()),
+        _ => None,
+    };
+    let style = format!("{MARK}{}{}</style>", sheet(own.as_ref().unwrap_or(t)), icon_rules(html));
     let lower = html.to_ascii_lowercase();
     let at = lower
         .find("<head")
