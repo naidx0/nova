@@ -16,10 +16,6 @@ use super::state::{persist, stored, ui, update, Ui};
 use super::ui::{app_setting, app_switch, column, gap, keys, line, meta, open_section, tile};
 use crate::pages::home::platform::{caps, this_device_lower};
 
-/// The Replies card's icon: the kit's reply glyph (corner-up-left), not the chat bubble (T17).
-#[cfg(test)]
-pub const REPLIES_ICON: &str = "reply";
-
 /// 1037 (a link to Pointcast and how the microphone is set up, nothing more): the Voice row's second
 /// line, drawn as text, no hover. Agents do not talk back yet, so voice input lives in Pointcast.
 pub const POINTCAST_NOTE: &str = "Talk and mark up your screen to write a prompt";
@@ -341,6 +337,10 @@ pub fn shortcuts(posed: bool, window: &mut Window, cx: &mut App) -> Div {
         .child(super::ui::lead(search_input(SHORTCUT_SEARCH, "Search shortcuts", cx).h(u(32.))))
         .child(super::ui::lead(card))
 }
+
+/// The Replies card's icon: the kit's reply glyph (corner-up-left), not the chat bubble (T17).
+#[cfg(test)]
+pub const REPLIES_ICON: &str = "reply";
 
 #[cfg(test)]
 mod tests {

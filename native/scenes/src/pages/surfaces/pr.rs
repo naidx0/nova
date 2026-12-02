@@ -80,9 +80,6 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    #[cfg(test)]
-    pub const ALL: [Verdict; 9] = [Verdict::Ready, Verdict::Merged, Verdict::Closed, Verdict::Conflicts, Verdict::Failing, Verdict::ChangesRequested, Verdict::Draft, Verdict::Running, Verdict::NeedsReview];
-
     /// `state` is open, draft, merged or closed; `mergeable` and `review` are GitHub's own words; `checks` is
     /// (all, failed, pending).
     pub fn of(state: &str, mergeable: &str, review: &str, checks: (u64, u64, u64)) -> Verdict {
@@ -743,6 +740,11 @@ fn work_on(st: &Entity<PaneState>, window: &mut Window, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+impl Verdict {
+    pub const ALL: [Verdict; 9] = [Verdict::Ready, Verdict::Merged, Verdict::Closed, Verdict::Conflicts, Verdict::Failing, Verdict::ChangesRequested, Verdict::Draft, Verdict::Running, Verdict::NeedsReview];
 }
 
 #[cfg(test)]

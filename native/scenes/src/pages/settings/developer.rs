@@ -345,12 +345,6 @@ fn remove_managed_install(kind: String, cx: &mut App) {
 /// The pill on an agent that has no installer on this computer: it opens the vendor's install page.
 pub const GET_IT: &str = "Get it";
 
-/// The Coding apps list: Cursor's own agent only where it is installed, as Cursor Agent (Grok Build is the `grok` entry).
-#[cfg(test)]
-pub(crate) fn coding_apps(list: Vec<Cli>) -> Vec<Cli> {
-    list.iter().filter_map(coding_app).collect()
-}
-
 /// One entry as Coding apps lists it, or `None` where it is not listed (see [`coding_apps`]).
 fn coding_app(c: &Cli) -> Option<Cli> {
     match c.kind.as_str() {
@@ -767,6 +761,12 @@ pub fn add_agent_page(window: &mut Window, cx: &mut App) -> Div {
         .child(super::ui::lead(super::agent_page::local_agent_card(cx).debug_selector(|| "agent-new-local".into())))
         .child(gap(super::ui::CARD_GAP, super::ui::lead(super::registry_card::registry_card(cx).debug_selector(|| "agent-new-registry".into()))))
         .child(gap(24., foot))
+}
+
+/// The Coding apps list: Cursor's own agent only where it is installed, as Cursor Agent (Grok Build is the `grok` entry).
+#[cfg(test)]
+pub(crate) fn coding_apps(list: Vec<Cli>) -> Vec<Cli> {
+    list.iter().filter_map(coding_app).collect()
 }
 
 #[cfg(test)]

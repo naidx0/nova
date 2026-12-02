@@ -845,8 +845,6 @@ fn memory_line(d: &DeviceRow, now: i64) -> Option<String> {
 /// Where a Pilot's runs go unless it has its own place (`pilot_place`'s fallback, the `sandbox` key).
 pub(super) const PILOTS_RUN_ON: &str = "Pilots run on";
 pub(super) const LIST_HEAD: &str = "Available to Pilots";
-#[cfg(test)]
-pub(super) const LIST_HEAD_SEL: &str = "section-head-Available to Pilots";
 
 /// A linked computer's state in words, and whether it is connected: the tip of the dot beside its name (Online is a
 /// green status dot, styled like the blue ones).
@@ -1733,6 +1731,9 @@ fn device_detail(d: &Dev, n: &where_map::Node, nested: Vec<AnyElement>, api: Opt
     };
     block.children(nested).child(div().pt(u(nova_kit::units::sp_6)).pb(u(nova_kit::units::sp_2)).child(foot))
 }
+
+#[cfg(test)]
+pub(super) const LIST_HEAD_SEL: &str = "section-head-Available to Pilots";
 
 #[cfg(test)]
 mod devices_tests {

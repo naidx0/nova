@@ -14,17 +14,6 @@ pub const HINT: &str = "The code or link they sent you";
 pub const ACTION: &str = "Join";
 pub const SHEET: &str = "ws-join-sheet";
 
-/// The open sheet's field, kept for the page's tests.
-#[cfg(test)]
-struct Field(gpui::Entity<nova_kit::controls::TextField>);
-#[cfg(test)]
-impl gpui::Global for Field {}
-
-#[cfg(test)]
-pub fn field(cx: &App) -> Option<gpui::Entity<nova_kit::controls::TextField>> {
-    cx.try_global::<Field>().map(|f| f.0.clone())
-}
-
 /// The code in what was pasted: a link's part after its `#`, else the text itself.
 pub fn code_of(text: &str) -> String {
     text.trim().rsplit('#').next().unwrap_or_default().trim().to_string()
@@ -99,10 +88,26 @@ pub fn open_sheet(window: &mut Window, cx: &mut App) {
         window,
         cx,
     );
-    #[cfg(test)]
+    keep(f, cx);
+}
+
+/// The open sheet's field, kept for the page's tests; the app has no use for it.
+#[cfg(test)]
+struct Field(gpui::Entity<nova_kit::controls::TextField>);
+#[cfg(test)]
+impl gpui::Global for Field {}
+
+#[cfg(test)]
+fn keep(f: gpui::Entity<nova_kit::controls::TextField>, cx: &mut App) {
     cx.set_global(Field(f));
-    #[cfg(not(test))]
-    drop(f);
+}
+
+#[cfg(not(test))]
+fn keep(_: gpui::Entity<nova_kit::controls::TextField>, _: &mut App) {}
+
+#[cfg(test)]
+pub fn field(cx: &App) -> Option<gpui::Entity<nova_kit::controls::TextField>> {
+    cx.try_global::<Field>().map(|f| f.0.clone())
 }
 
 #[cfg(test)]
