@@ -924,6 +924,21 @@ mod tests {
         assert_eq!(["write", "update", "keep", "search", "turn"].map(is_write), [true, true, true, false, false]);
     }
 
+    /// An import is the person's: it says Imported, counts the notes it brought in, stands where its source is named,
+    /// is a filter of its own, and is not a read (the chart and the week's searches leave it out).
+    #[test]
+    fn an_import_says_imported_and_where_it_came_from() {
+        let mut r = req(1_000, "import");
+        (r.query, r.hits, r.place, r.thread) = ("label:Clients".into(), 3, Some("Gmail".into()), None);
+        assert_eq!((action_word(&r.via), notes_word(&r), where_word(&r)), ("Imported", "3 notes".to_string(), "Gmail"));
+        assert_eq!((action_line("import"), fold_line("import", 2)), ("Imported notes", "Imported 2 times".to_string()));
+        assert!(ACTIONS.iter().any(|(v, w)| *v == "import" && *w == "Imported"), "a filter of its own");
+        assert!(!is_write("import"));
+        let tz = jiff::tz::TimeZone::UTC;
+        let (turns, searches) = per_day(std::slice::from_ref(&r), jiff::civil::date(1970, 1, 1), 30, &tz);
+        assert_eq!(turns.iter().sum::<f64>() + searches.iter().sum::<f64>(), 0.0);
+    }
+
     /// The words asked are never in a row's cells: a read's Notes cell counts its notes and a write's names its note;
     /// Where says the chat, that it was deleted since, or that none was recorded.
     #[test]
