@@ -630,6 +630,52 @@ pub fn compacts(provider: &str) -> bool {
     matches!(provider, "claude" | "codex")
 }
 
+/// Claude Code's own names for where it compacts by itself (code.claude.com/docs/en/env-vars): the share of its
+/// auto-compact window, that window when it is not the model's, and the switch that turns it off.
+pub const CLAUDE_COMPACT_PCT: &str = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE";
+pub const CLAUDE_COMPACT_WINDOW: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+pub const CLAUDE_COMPACT_OFF: &str = "DISABLE_AUTO_COMPACT";
+/// What Claude Code keeps free under its window before it compacts: its docs' two examples (a 400K window compacts at
+/// about 367K, a 1M window at about 967K) both stand this far under the window.
+pub const CLAUDE_COMPACT_RESERVE: u64 = 33_000;
+/// Codex's own name, in its config.toml, for the tokens it compacts at (its config reference; unset, its source
+/// takes nine tenths of the window, and never lets a set limit pass that).
+pub const CODEX_COMPACT_LIMIT: &str = "model_auto_compact_token_limit";
+
+/// The tokens at which `provider`'s CLI compacts a session by itself, in the `window` it reported. `None`: a CLI that
+/// does not ([`compacts`]), one with it turned off, or a window too small to say. `set` reads one of the CLI's own
+/// settings by its name (the constants above), as the person set it; nothing set is the CLI's default.
+pub fn compact_at(
+    provider: &str,
+    window: u64,
+    set: &dyn Fn(&str) -> Option<String>,
+) -> Option<u64> {
+    let number = |key: &str| {
+        set(key)
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|n| *n > 0)
+    };
+    let at = match provider {
+        "claude" => {
+            if set(CLAUDE_COMPACT_OFF).is_some_and(|v| matches!(v.trim(), "1" | "true")) {
+                return None;
+            }
+            let room = number(CLAUDE_COMPACT_WINDOW).map_or(window, |w| w.min(window));
+            let default = room.checked_sub(CLAUDE_COMPACT_RESERVE)?;
+            // A share past the default stops at the default, as the CLI's docs say.
+            number(CLAUDE_COMPACT_PCT)
+                .filter(|p| *p <= 100)
+                .map_or(default, |p| (room * p / 100).min(default))
+        }
+        "codex" => {
+            let default = window * 9 / 10;
+            number(CODEX_COMPACT_LIMIT).map_or(default, |n| n.min(default))
+        }
+        _ => return None,
+    };
+    (at > 0).then_some(at)
+}
+
 /// Claude Code's plan mode: it reads and plans, and asks before it leaves the plan.
 pub const PLAN: AccessLevel = AccessLevel::new("plan", "Plan", sequence_core::approval::Mode::Ask);
 /// Codex's read-only sandbox: it reads, and asks before each edit or command.
@@ -1002,6 +1048,105 @@ mod access_tests {
 #[cfg(test)]
 mod tests {
     use sequence_core::providers::{Registry, REGISTRY_JSON};
+
+    /// Where a CLI compacts by itself, from its own settings: Claude Code keeps 33k free under its window (its docs'
+    /// 400K and 1M examples), a share asked for moves it sooner and never later, a smaller auto-compact window is the
+    /// room, and the switch turns it off. Codex compacts at nine tenths of its window, or at a set limit under that.
+    /// Controls: a CLI that does not compact, and a setting that is not a number, say nothing new.
+    #[test]
+    fn a_cli_compacts_where_its_own_settings_say() {
+        let with = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let none = with(&[]);
+        for (window, at) in [(200_000, 167_000), (400_000, 367_000), (1_000_000, 967_000)] {
+            assert_eq!(
+                super::compact_at("claude", window, &none),
+                Some(at),
+                "Claude Code's default in a {window} window"
+            );
+        }
+        let claude = |pairs| super::compact_at("claude", 200_000, &with(pairs));
+        assert_eq!(
+            claude(&[(super::CLAUDE_COMPACT_PCT, "50")]),
+            Some(100_000),
+            "half the window"
+        );
+        assert_eq!(
+            claude(&[(super::CLAUDE_COMPACT_PCT, "95")]),
+            Some(167_000),
+            "a share past the default stops at the default"
+        );
+        for junk in ["0", "abc", "250", ""] {
+            assert_eq!(
+                super::compact_at("claude", 200_000, &move |k: &str| {
+                    (k == super::CLAUDE_COMPACT_PCT).then(|| junk.to_string())
+                }),
+                Some(167_000),
+                "control: {junk:?} is no share"
+            );
+        }
+        assert_eq!(
+            claude(&[(super::CLAUDE_COMPACT_WINDOW, "100000")]),
+            Some(67_000),
+            "a smaller auto-compact window is the room"
+        );
+        assert_eq!(
+            claude(&[
+                (super::CLAUDE_COMPACT_WINDOW, "100000"),
+                (super::CLAUDE_COMPACT_PCT, "50")
+            ]),
+            Some(50_000),
+            "the share is of that window"
+        );
+        assert_eq!(
+            claude(&[(super::CLAUDE_COMPACT_WINDOW, "900000")]),
+            Some(167_000),
+            "never more room than the model's window"
+        );
+        assert_eq!(
+            claude(&[(super::CLAUDE_COMPACT_OFF, "1")]),
+            None,
+            "turned off: it never compacts by itself"
+        );
+        assert_eq!(
+            super::compact_at("claude", 20_000, &none),
+            None,
+            "a window under the reserve says nothing"
+        );
+        let codex = |pairs| super::compact_at("codex", 272_000, &with(pairs));
+        assert_eq!(
+            codex(&[]),
+            Some(244_800),
+            "Codex: nine tenths of the window"
+        );
+        assert_eq!(
+            codex(&[(super::CODEX_COMPACT_LIMIT, "200000")]),
+            Some(200_000),
+            "its set limit"
+        );
+        assert_eq!(
+            codex(&[(super::CODEX_COMPACT_LIMIT, "300000")]),
+            Some(244_800),
+            "a limit past nine tenths stops there"
+        );
+        for other in ["pi", "gemini", "grok", ""] {
+            assert!(
+                !super::compacts(other),
+                "control: {other:?} does not compact"
+            );
+            assert_eq!(
+                super::compact_at(other, 200_000, &none),
+                None,
+                "{other:?}: no point"
+            );
+        }
+    }
 
     /// A fake CLI named `name` in its own folder; the returned PATH lists only that folder.
     fn fake_bin(name: &str) -> (std::path::PathBuf, String) {
