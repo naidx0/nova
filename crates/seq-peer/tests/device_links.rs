@@ -525,6 +525,7 @@ fn only_a_linked_computer_tells_its_work_folder() {
         folder: Some("/etc".into()),
         form: Some("server".into()),
         name: Some("Not yours".into()),
+        headless: true,
     })
     .unwrap();
     friend.t.send(&Route::Peer(laptop.id.key()), raw).unwrap();

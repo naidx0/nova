@@ -1567,6 +1567,8 @@ impl Machine {
         self.social.set_form(Some(this_form()));
         let forms: Vec<(KeyId, String)> = self.db.get("device_forms")?.unwrap_or_default();
         self.social.restore_forms(forms);
+        let servers: Vec<KeyId> = self.db.get("device_servers")?.unwrap_or_default();
+        self.social.restore_servers(servers);
         if let Some(name) = self.db.get::<Option<String>>("device_name")?.flatten() {
             self.dev.name = name;
         }
@@ -1832,12 +1834,14 @@ impl Machine {
         let read_held = self.dev.read_held.clone();
         let told = self.social.told_folders();
         let forms = self.social.told_forms();
+        let servers = self.social.told_servers();
         let names = self.social.told_names();
         self.db
             .write(|t| {
                 t.put("device_folder", &folder)?;
                 t.put("device_folders", &told)?;
                 t.put("device_forms", &forms)?;
+                t.put("device_servers", &servers)?;
                 t.put("device_told_names", &names)?;
                 t.put("device_name", &name)?;
                 t.put("device_labels", &labels)?;
@@ -1995,13 +1999,15 @@ impl Machine {
             && (self.social.circle()).is_some_and(|c| c.is_member(key) && !c.is_seen(key))
     }
 
-    /// This computer waits for the person to see it and `key` is a server of its circle: that server holds it back
-    /// ([`Machine::held_back`] there) until the person confirms it on another computer.
+    /// This computer waits for the person to see it and `key` is a server of its circle: one that told this one it has
+    /// no screen ([`Social::is_server`](seq_peer::social::Social::is_server), not its form, which only reads `server`
+    /// on a desktop with no display). That server holds it back ([`Machine::held_back`] there) until the person
+    /// confirms it on another computer.
     pub fn waits_on(&self, key: &KeyId) -> bool {
         let me = self.key();
         *key != me
             && !self.social.is_headless()
-            && self.social.form_of(key) == Some("server")
+            && self.social.is_server(key)
             && (self.social.circle())
                 .is_some_and(|c| c.is_member(key) && c.is_member(&me) && !c.is_seen(&me))
     }
@@ -5944,6 +5950,13 @@ mod tests {
     /// Home's yes on the laptop's code as the account gives it (the account listed the laptop; nobody compared a
     /// number on home), then the laptop's own yes; then home turns out to be a server (no screen).
     fn account_paired_server(net: &MemNetwork) -> Pair {
+        let mut p = account_paired(net);
+        p.home.set_headless(true);
+        p
+    }
+
+    /// The laptop linked to home by the account's yes, so it waits until the person sees it.
+    fn account_paired(net: &MemNetwork) -> Pair {
         let mut p = redeemed(net);
         let req = p.home.pending_joins()[0]["request"]
             .as_str()
@@ -5961,7 +5974,6 @@ mod tests {
             p.laptop.devices()["devices"].as_array().unwrap().len() == 1
                 && (p.laptop.joined_session(&chat)).is_some_and(|s| s.roster().is_some())
         });
-        p.home.set_headless(true);
         p
     }
 
@@ -6067,6 +6079,34 @@ mod tests {
             Some("stuck"),
             "seen: a stuck sync is said"
         );
+    }
+
+    /// A computer that waits says it waits on a server only of a computer that said it holds requests (`seq-node`), not
+    /// of one whose form only reads as a server (a desktop with no display and no battery): that one runs requests at
+    /// once, so no notice says it waits and its row says how the memory sync stands. Control: the same computer as a
+    /// server.
+    #[test]
+    fn a_computer_that_waits_says_so_only_of_a_computer_that_holds_requests() {
+        use crate::peers::github_link::waits_on_server;
+        let mut p = account_paired(&MemNetwork::new());
+        let hk = p.home.key();
+        p.home.pin_form("server");
+        p.until("the laptop knows home's form", |p| {
+            p.laptop.social.form_of(&hk) == Some("server")
+        });
+        assert!(
+            !p.laptop.is_seen(&p.laptop.key()),
+            "the laptop waits to be seen"
+        );
+        assert!(
+            !p.laptop.waits_on(&hk) && !waits_on_server(&p.laptop),
+            "home holds nothing back"
+        );
+        p.home.set_headless(true);
+        p.until("the laptop hears home holds requests", |p| {
+            p.laptop.waits_on(&hk)
+        });
+        assert!(waits_on_server(&p.laptop));
     }
 
     #[test]

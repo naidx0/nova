@@ -378,7 +378,8 @@ pub enum SocialFrame {
     /// Between linked computers only: the sender's work folder, where every run it takes from the link's
     /// chat works, for the other computer's New-thread picker. `None`: it has none yet. With it, what the sender is
     /// ([`DEVICE_FORMS`]), so the other computer wears its icon, and the name its person gave it, so a rename shows
-    /// there too; each absent from an older computer.
+    /// there too; each absent from an older computer. `headless`: the sender has no screen (`seq-node`), so it holds
+    /// back a computer the account added until the person sees it (its form is only an icon, a guess on the app).
     DeviceFolder {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
@@ -386,6 +387,8 @@ pub enum SocialFrame {
         form: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        headless: bool,
     },
 }
 
@@ -672,6 +675,8 @@ pub struct Social {
     form: Option<String>,
     /// What each linked computer last told this one it is.
     forms: HashMap<KeyId, String>,
+    /// The linked computers that told this one they have no screen.
+    servers: HashSet<KeyId>,
     /// This computer's name, told to its linked computers with its work folder.
     name: Option<String>,
     /// The name each linked computer last told this one.
@@ -723,15 +728,25 @@ impl Social {
             folders: HashMap::new(),
             form: None,
             forms: HashMap::new(),
+            servers: HashSet::new(),
             name: None,
             names: HashMap::new(),
             headless: false,
         })
     }
 
-    /// This computer has no screen (`seq-node`): the circle adds it signs say so.
+    /// This computer has no screen (`seq-node`): the circle adds it signs say so, and every linked computer online is
+    /// told when it changes.
     pub fn set_headless(&mut self, on: bool) {
+        if self.headless == on {
+            return;
+        }
         self.headless = on;
+        for k in self.device_keys() {
+            if self.online.contains(&k) {
+                self.send_folder(k);
+            }
+        }
     }
 
     pub fn is_headless(&self) -> bool {
@@ -895,6 +910,28 @@ impl Social {
         }
     }
 
+    /// The linked computer `key` told this one it has no screen (`seq-node`): it holds back a computer the account
+    /// added until the person sees it. Read this, not its form: a desktop with no display reads as a `server` form.
+    pub fn is_server(&self, key: &KeyId) -> bool {
+        self.servers.contains(key)
+    }
+
+    /// Every linked computer that told this one it has no screen, to keep across a restart.
+    pub fn told_servers(&self) -> Vec<KeyId> {
+        let mut v: Vec<KeyId> = self.servers.iter().copied().collect();
+        v.sort();
+        v
+    }
+
+    /// The kept [`Social::told_servers`], for the computers still linked.
+    pub fn restore_servers(&mut self, told: Vec<KeyId>) {
+        for k in told {
+            if self.is_device(&k) && !self.is_remote(&k) {
+                self.servers.insert(k);
+            }
+        }
+    }
+
     /// What the linked computer `key` last told this one it is.
     pub fn form_of(&self, key: &KeyId) -> Option<&str> {
         self.forms.get(key).map(String::as_str)
@@ -920,7 +957,16 @@ impl Social {
     fn send_folder(&mut self, to: KeyId) {
         if !self.is_remote(&to) {
             let (folder, form, name) = (self.folder.clone(), self.form.clone(), self.name.clone());
-            self.queue(to, &SocialFrame::DeviceFolder { folder, form, name });
+            let headless = self.headless;
+            self.queue(
+                to,
+                &SocialFrame::DeviceFolder {
+                    folder,
+                    form,
+                    name,
+                    headless,
+                },
+            );
         }
     }
 
@@ -1609,6 +1655,7 @@ impl Social {
         self.devblob.forget(key);
         self.folders.remove(key);
         self.forms.remove(key);
+        self.servers.remove(key);
         self.names.remove(key);
     }
 
@@ -2165,7 +2212,12 @@ impl Social {
                     self.dev_out(out);
                 }
             }
-            SocialFrame::DeviceFolder { folder, form, name } => {
+            SocialFrame::DeviceFolder {
+                folder,
+                form,
+                name,
+                headless,
+            } => {
                 if remote || !self.is_device(&from) {
                     self.events.push(drop("not a linked computer"));
                     return;
@@ -2181,8 +2233,13 @@ impl Social {
                     }
                     _ => false,
                 };
+                let held = match headless {
+                    true => self.servers.insert(from),
+                    false => self.servers.remove(&from),
+                };
                 let changed = reformed
                     | renamed
+                    | held
                     | match folder {
                         None => self.folders.remove(&from).is_some(),
                         Some(f) if plain_line(&f, MAX_FOLDER_CHARS) => {
