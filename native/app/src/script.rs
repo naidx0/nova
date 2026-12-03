@@ -23,8 +23,9 @@
 //!   release <selector>  and up again there, which clicks it
 //!   clock <ms>|off      the motion clock pinned that many ms after the script's first `clock`, so shots in between
 //!                       are frames of a motion; `off` lets it run again
-//!   wait <ms>           a pause
-//!   wait <selector>     until that element is drawn (at most 60 s)
+//!   wait <ms>           a fresh frame, then a pause (a quiet window is drawn only by a step: what the last step
+//!                       began moves only from here)
+//!   wait <selector>     a fresh frame each try, until that element is drawn (at most 60 s)
 //!   theme light|dark
 //!   chrome off|on       the person's own Chrome staged as installed, its remote debugging off or listening (a debug
 //!                       profile never sees their real one)
@@ -183,6 +184,15 @@ fn route(step: &Step) -> Route {
     }
 }
 
+/// The runner draws a fresh frame before this step: a quiet window is drawn only by a step, and a motion starts on the
+/// first frame drawn after the change that began it.
+fn draws_first(step: &Step) -> bool {
+    match step {
+        Step::WaitFor(_) | Step::WaitMs(_) => true,
+        Step::Connect(_) | Step::Pilot(_) | Step::PilotAs(..) | Step::Work(..) | Step::Channel(..) | Step::Coding(..) | Step::Open(_) | Step::Type(_) | Step::Key(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Press(_) | Step::Release(_) | Step::Clock(_) | Step::Theme(_) | Step::Chrome(_) | Step::Size(_) | Step::Window(..) | Step::Scroll(..) | Step::Shot(_) | Step::Quit => false,
+    }
+}
+
 #[cfg(feature = "shot")]
 pub fn run(handle: gpui::WindowHandle<nova_scenes::Nova>, steps: Vec<Step>, out: PathBuf, cx: &mut gpui::App) {
     use std::time::{Duration, Instant};
@@ -192,6 +202,9 @@ pub fn run(handle: gpui::WindowHandle<nova_scenes::Nova>, steps: Vec<Step>, out:
         let pause = |ms: u64| cx.background_executor().timer(Duration::from_millis(ms));
         pause(1500).await;
         for (i, step) in steps.into_iter().enumerate() {
+            if draws_first(&step) {
+                cx.update(|cx| drawn(handle, "", cx));
+            }
             let done = match &step {
                 Step::WaitMs(ms) => {
                     pause(*ms).await;
@@ -488,6 +501,17 @@ mod tests {
         assert_eq!(parse("chrome off\nchrome on").unwrap(), [Step::Chrome(false), Step::Chrome(true)]);
         assert_eq!(route(&Step::Chrome(false)), Route::Window);
         assert!(parse("chrome maybe").is_err(), "only on or off");
+    }
+
+    /// A `wait 500` after a change used to pause on an undrawn window: the shot after it was the first frame of the
+    /// motion the change began (a menu at opacity 0). Both waits now draw a frame first, so the pause runs the motion out.
+    #[test]
+    fn a_wait_draws_a_frame_before_it_pauses() {
+        assert!(draws_first(&Step::WaitMs(500)), "a timed wait draws");
+        assert!(draws_first(&Step::WaitFor("composer".into())), "control: a wait for an element draws, as it always did");
+        for s in parse("click a\ntheme dark\nshot a\nquit").unwrap() {
+            assert!(!draws_first(&s), "{s:?} draws nothing before it runs");
+        }
     }
 
     #[test]
