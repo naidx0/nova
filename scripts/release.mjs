@@ -10,12 +10,13 @@
 //    (install.sh, install.ps1, install-node.sh) and notes.md (docs/release-notes/v<version>.md) into dist-release/;
 // 4. prints the version and each sha256, signs nova.json with the release key in the login keychain (nova.json.sig,
 //    docs/SIGNING.md) and refuses to go on when the app it built would refuse that signature;
-// 5. prints the commands that would publish it: a draft with every file, nova.json last, then made public.
+// 5. prints the commands that would publish it: a draft with every file, then made public. The draft is what keeps a
+//    publish cut short from installs: gh uploads several files at once, so no upload order can.
 //
 // It never publishes, tags or uploads: that waits for the maintainer's yes.
 //
-// Flags:
-//   --tag <tag>        the release tag (default v<version>; the old tool's v0.1.x tags on naidx0/nova are never reused)
+// The tag is always v<version>, and <version> three whole numbers: a later FIRST_SIGNED makes history only of a release
+// tagged so (docs/SIGNING.md). Flags:
 //   --repo <owner/r>   default naidx0/nova
 //   --mac-dir <dir>    take Nova-aarch64-apple-darwin.zip (and the other Mac archives) from there instead of building
 //   --win-dir <dir>    take Nova-x86_64-pc-windows-msvc.zip from there instead of building it on the PC
@@ -109,8 +110,8 @@ export function keychainSeed(tool = KEYCHAIN, service = ITEM.service) {
   return Buffer.from(hex, "hex");
 }
 
-/** The files a release uploads, in a stable order, nova.json last: a release cut short has no manifest, which installs
- * skip, never a manifest without its signature, which they refuse. */
+/** The files a release uploads, in a stable order, nova.json last. That helps only an upload one file at a time; gh
+ * sends several at once, so the draft (ghCommand) is what keeps a publish cut short from installs. */
 export function uploads(out) {
   const keep = (n) => /\.(zip|tar\.gz|sha256)$/.test(n) || ["nova.json", "nova.json.sig", "SHA256SUMS", "install.sh", "install.ps1", "install-node.sh"].includes(n);
   const last = (n) => Number(n === "nova.json");
@@ -133,8 +134,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
-    if (a === "--tag") o.tag = val();
-    else if (a === "--repo") o.repo = val();
+    if (a === "--repo") o.repo = val();
     else if (a === "--mac-dir") o.macDir = path.resolve(val());
     else if (a === "--win-dir") o.winDir = path.resolve(val());
     else if (a === "--no-windows") o.windows = false;
@@ -144,9 +144,11 @@ function parse(argv) {
     else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
     else rest.push(a);
   }
-  if (rest.length !== 1) throw new Error("usage: node scripts/release.mjs <version> [--tag <tag>] [--mac-dir <dir>] [--win-dir <dir> | --no-windows]");
+  if (rest.length !== 1) throw new Error("usage: node scripts/release.mjs <version> [--mac-dir <dir>] [--win-dir <dir> | --no-windows]");
   o.version = rest[0].replace(/^v/, "");
-  o.tag ??= `v${o.version}`;
+  const whole = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(o.version) && o.version.split(".").every((n) => BigInt(n) < 2n ** 64n);
+  if (!whole) throw new Error(`${rest[0]} is not a whole version (three numbers, no leading zero): a release is tagged v<version>, and only such a tag becomes history (docs/SIGNING.md)`);
+  o.tag = `v${o.version}`;
   o.out ??= path.join(ROOT, "dist-release");
   o.baseUrl ??= `https://github.com/${o.repo}/releases/download/${o.tag}`;
   return o;
