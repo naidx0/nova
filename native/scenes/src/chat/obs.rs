@@ -863,7 +863,7 @@ fn child_state(s: Option<SessionStatus>, t: &Theme) -> Option<AnyElement> {
     }
 }
 
-fn running(r: &Run) -> usize {
+pub(super) fn running(r: &Run) -> usize {
     r.children.iter().filter(|c| c.status == Some(SessionStatus::Working)).count()
 }
 

@@ -59,7 +59,17 @@ pub struct Entry {
     pub glyph: &'static str,
     pub red: bool,
     pub figure: Option<SharedString>,
+    pub meter: Option<Meter>,
     pub act: Act,
+}
+
+/// A meter at a row's end, in place of its glyph: a thin bar and its share.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Meter {
+    /// How full the thread's context is, the bar marked where its CLI compacts.
+    Context(super::obs::Fill),
+    /// One of the plan's windows, the bar marked where its clock stands.
+    Usage(crate::pages::home::limits::LimitWindow),
 }
 
 /// The files the run made, newest first, each once, at most [`FILES`].
@@ -84,15 +94,15 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
     let coding = super::obs::coding_room(v);
     let mut out = Vec::new();
     if coding || fill.is_some() {
-        out.push(Entry { key: "context".into(), words: "Context".into(), glyph: "gauge", red: false, figure: fill.map(|f| f.figure().into()), act: Act::Context });
+        out.push(Entry { key: "context".into(), words: "Context".into(), glyph: "gauge", red: false, figure: fill.map(|f| f.figure().into()), meter: None, act: Act::Context });
     }
     if coding {
-        out.push(Entry { key: "changes".into(), words: "Changes".into(), glyph: "diff", red: false, figure: None, act: Act::Changes });
-        out.push(Entry { key: "outputs".into(), words: "Outputs".into(), glyph: "layers", red: false, figure: None, act: Act::Outputs });
+        out.push(Entry { key: "changes".into(), words: "Changes".into(), glyph: "diff", red: false, figure: None, meter: None, act: Act::Changes });
+        out.push(Entry { key: "outputs".into(), words: "Outputs".into(), glyph: "layers", red: false, figure: None, meter: None, act: Act::Outputs });
     }
     for (i, c) in made(&v.model.items).into_iter().enumerate() {
         let red = c.kind.as_ref() == "PDF";
-        out.push(Entry { key: format!("file-{i}").into(), words: c.name.clone(), glyph: c.glyph, red, figure: None, act: Act::File(c.open.clone()) });
+        out.push(Entry { key: format!("file-{i}").into(), words: c.name.clone(), glyph: c.glyph, red, figure: None, meter: None, act: Act::File(c.open.clone()) });
     }
     out
 }

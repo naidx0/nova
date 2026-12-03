@@ -225,9 +225,53 @@ fn a_pilots_chat_keeps_its_context_behind_the_glyph_and_it_opens_details(cx: &mu
     assert!(at(vcx, "details-pane").is_some() && at(vcx, "details-context").is_some(), "Context opens Details on the context");
 }
 
-/// The sample coding thread's side panel minimised: one icon per section, top to bottom. Context, Changes and Outputs,
-/// then the run's live sections (its plan's usage, its dev server, the sub-threads running).
-const ICONS: [&str; 6] = ["side-rail-context", "side-rail-changes", "side-rail-outputs", "side-rail-usage", "side-rail-servers", "side-rail-subthreads"];
+/// The sample coding thread's side panel minimised: one icon per section, top to bottom, as its rows stand: where it
+/// runs, Changes, Outputs, its dev server and the sub-threads running, its plan's usage, and Context.
+const ICONS: [&str; 7] = ["side-rail-place", "side-rail-changes", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-usage", "side-rail-context"];
+
+/// At rest a coding thread's floating panel keeps what its card holds, condensed to one line each, top to bottom: where
+/// it runs (the device's glyph and its folder's name), Changes with the lines added and removed, Outputs, its dev
+/// server and the sub-threads running while something runs, one meter per plan window (a thin bar, its share and its
+/// pace mark), and Context (the same bar, its share and the mark where it compacts). Each is one row high, in the list.
+#[gpui::test]
+fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext) {
+    use super::side_list::Meter;
+    let vcx = scene(cx, "ob-side");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let (entries, run) = view.read_with(vcx, |v, cx| (super::side_list::entries(v, cx), super::obs::run(v, cx)));
+    let keys: Vec<String> = entries.iter().map(|e| e.key.to_string()).collect();
+    let windows: Vec<String> = (0..run.windows.len()).map(|i| format!("usage-{i}")).collect();
+    assert!(!windows.is_empty(), "control: the sample plan has windows");
+    let want: Vec<String> = ["place", "changes", "outputs", "servers", "subthreads"].iter().map(|s| s.to_string()).chain(windows.clone()).chain(["context".to_string()]).collect();
+    assert_eq!(keys, want, "the card's items, in its order");
+    let place = view.read_with(vcx, |v, cx| super::obs::place_of(v, cx));
+    let e = |k: &str| entries.iter().find(|e| e.key.as_ref() == k).cloned().unwrap_or_else(|| panic!("{k}"));
+    assert_eq!((e("place").words, e("place").glyph), (place.words(), place.icon), "where it runs: its folder's name and the device's glyph");
+    let (added, removed) = run.repo.as_ref().and_then(|r| r.diff).expect("control: the sample's diff");
+    assert_eq!(e("changes").figure.as_deref(), Some(format!("+{added} \u{2212}{removed}").as_str()), "Changes says the lines added and removed");
+    assert_eq!(e("servers").words, run.servers[0].at, "its dev server where it listens");
+    assert_eq!(e("subthreads").figure.as_deref(), Some(super::obs::running(&run).to_string().as_str()), "the sub-threads running");
+    assert!(matches!(e("context").meter, Some(Meter::Context(_))), "Context is a meter");
+    let list = b(vcx, "side-list");
+    let rows: Vec<Bounds<Pixels>> = want.iter().map(|k| b(vcx, &format!("side-list-{k}"))).collect();
+    for (k, r) in want.iter().zip(&rows) {
+        assert!(list.contains(&r.center()) && (f32::from(r.size.height) - super::side_list::ROW_H).abs() < 0.5, "{k}: one line, in the list: {r:?} in {list:?}");
+    }
+    for pair in rows.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top() + px(0.5), "top to bottom: {:?} over {:?}", pair[0], pair[1]);
+    }
+    let now = nova_data::now_ms();
+    for (i, w) in run.windows.iter().enumerate() {
+        let k = format!("side-list-usage-{i}");
+        let (bar, figure) = (b(vcx, &format!("{k}-bar")), b(vcx, &format!("{k}-figure")));
+        assert!(bar.right() <= figure.left(), "{k}: the bar, then its share: {bar:?} {figure:?}");
+        let pace = super::obs::pace(w, now).expect("control: the sample window has a clock");
+        let tick = b(vcx, &format!("{k}-tick"));
+        let at_ = f32::from(bar.left()) + pace.elapsed * f32::from(bar.size.width);
+        assert!((f32::from(tick.center().x) - at_).abs() < 1.5, "{k}: the pace mark: {tick:?} on {bar:?}, {at_}");
+    }
+    assert!(at(vcx, "side-list-context-tick").is_some(), "Context's mark where it compacts");
+}
 
 fn press(vcx: &mut VisualTestContext, sel: &str) {
     let at = b(vcx, sel);
