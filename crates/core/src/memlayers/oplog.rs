@@ -819,6 +819,8 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='imported'")?
         .exists([])?
     {
+        // A reply another row ended goes as the one message its watcher saw.
+        crate::store::fold_ended_replies(c)?;
         "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL"
     } else {
         "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')"

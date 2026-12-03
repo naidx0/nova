@@ -9040,6 +9040,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A person's message written while a reply streams (a steer) ends the reply there. The pieces before it travel as
+    /// one message under the uid their live events carried and the pieces after it as another, so a watcher matches
+    /// every message the log brings.
+    #[tokio::test]
+    async fn a_message_written_mid_reply_leaves_every_stamp_matching_the_log() {
+        let dir = scratch("tap-steer");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = seen.clone();
+        let tap = live.taps.watch(
+            thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let (tx, rx) = mpsc::channel(16);
+        let run = live.pump(thread, "claude".into(), rx, |_| true, |_| {});
+        for ev in [text("Reading "), text("it.")] {
+            tx.send(ev).await.unwrap();
+        }
+        let mut waited = 0;
+        while seen.lock().unwrap().len() < 2 {
+            assert!(waited < 1000, "the pieces never reached the watcher");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            waited += 1;
+        }
+        live.store
+            .lock()
+            .unwrap()
+            .add_message(thread, "user", "text", "use the v2 API instead")
+            .unwrap();
+        for ev in [
+            text("Using "),
+            text("v2."),
+            AgentEvent::Done {
+                summary: String::new(),
+            },
+        ] {
+            tx.send(ev).await.unwrap();
+        }
+        drop(tx);
+        run.await.unwrap().unwrap();
+        live.taps.unwatch(thread, tap);
+        let seen = seen.lock().unwrap().clone();
+        let s = live.store.lock().unwrap();
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && !o.body.contains("\"role\":\"user\""))
+            .map(|o| o.uid)
+            .collect();
+        let mut stamped: Vec<String> = seen.iter().filter_map(|e| e.uid.clone()).collect();
+        stamped.dedup();
+        assert_eq!(stamped, travelled, "{seen:?}");
+        assert_eq!(
+            travelled.len(),
+            3,
+            "the reply before the message, the reply after it, the end"
+        );
+        drop(s);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A signed-in provider account in this test app's own accounts db (no credential is written).
     fn connect_provider(dir: &std::path::Path, provider: &str) {
         let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();

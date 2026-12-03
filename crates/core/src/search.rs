@@ -252,24 +252,24 @@ fn unwrapped(text: &str) -> String {
 
 /// One message being joined from its rows.
 /// A reply whose rows `first..=last` of `thread` are being folded into row `last` after the indexer read up to row
-/// `indexed` (at or past `first`): the segment holding them keeps what came before the reply, then the whole reply
-/// (`folded`) when the indexer had read all of it; otherwise the indexer adds the folded row when it reaches it. The
-/// segment moves onto the kept row when it started inside the reply, so the fold's delete leaves it.
+/// `indexed` (at or past `first`). When the indexer read all of it, the segment holding it already has its words as the
+/// folded row has them, and only moves onto the kept row when it started inside the reply (so the fold's delete leaves
+/// it). When it read part, the segment drops that part and takes the folded row whole when the indexer reaches it.
 ///
-/// The segment holding them is the thread's open one: the rows are the thread's trailing agent text, and nothing but
-/// another author's text or a turn's end closes it. An error has a closed segment of its own and leaves the open one
-/// open, so the newest segment by `ref` may be the error's.
+/// The segment holding them is the newest of the thread's that starts at a text row at or before `first`: the indexer
+/// adds a text row to the segment it has open, or starts one there. An error has a segment of its own that leaves the
+/// open one open (so the newest segment of all may be the error's, and the one holding the reply may hold words after
+/// it too); a reply another row ended may sit in a closed one.
 pub(crate) fn refold(
     c: &rusqlite::Connection,
     thread: i64,
     (first, last): (i64, i64),
     indexed: i64,
-    folded: &str,
 ) -> rusqlite::Result<()> {
     let Some((doc, from)): Option<(i64, i64)> = c
         .query_row(
-            "SELECT id, ref FROM search_docs WHERE src='message' AND thread_id=?1 AND open=1 AND ref<=?2
-             ORDER BY id DESC LIMIT 1",
+            "SELECT d.id, d.ref FROM search_docs d JOIN messages m ON m.id=d.ref AND m.kind='text'
+             WHERE d.src='message' AND d.thread_id=?1 AND d.ref<=?2 ORDER BY d.ref DESC LIMIT 1",
             rusqlite::params![thread, first],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -277,6 +277,13 @@ pub(crate) fn refold(
     else {
         return Ok(());
     };
+    c.execute(
+        "UPDATE search_docs SET ref=?2 WHERE id=?1 AND ref>=?3",
+        rusqlite::params![doc, last, first],
+    )?;
+    if indexed >= last {
+        return Ok(());
+    }
     let mut text = String::new();
     let before: Vec<String> = c
         .prepare_cached(
@@ -287,13 +294,10 @@ pub(crate) fn refold(
     for body in &before {
         text.push_str(&crate::unread::text_of(body));
     }
-    if indexed >= last {
-        text.push_str(folded);
-    }
     cap(&mut text);
     c.execute(
-        "UPDATE search_docs SET body=?2, ref=CASE WHEN ref>=?3 THEN ?4 ELSE ref END WHERE id=?1",
-        rusqlite::params![doc, unwrapped(&text), first, last],
+        "UPDATE search_docs SET body=?2 WHERE id=?1",
+        rusqlite::params![doc, unwrapped(&text)],
     )?;
     Ok(())
 }
