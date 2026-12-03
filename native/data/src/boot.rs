@@ -312,7 +312,8 @@ pub(crate) fn boot_with_seqd(
     sequence_core::connectors::flip_interim_grants(&store.lock().unwrap()).map_err(|x| e(&x))?;
     // A tool an older build left on for the three agents it named is on for every agent, once.
     sequence_core::connectors::flip_old_agents(&store.lock().unwrap()).map_err(|x| e(&x))?;
-    // Chats start with the person's saved permission mode (Settings, Agents; Auto when nothing is saved).
+    // Chats start with the person's saved permission mode (Full access when nothing is saved; never wider than a broken
+    // file's saved mode, `router::load`).
     let (hub, mut asks) = ApprovalHub::new(sequence_core::router::load(&paths.data.join("agent-settings.json")).permission);
     let rules = store.lock().unwrap().rules().unwrap_or_default();
     let s2 = store.clone();

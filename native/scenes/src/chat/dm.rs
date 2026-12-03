@@ -1267,12 +1267,13 @@ mod tests {
         assert_eq!(again.read_with(cx, |v, cx| v.thread_effort(cx)).as_deref(), Some(want.as_str()), "the reopened thread runs at it");
     }
 
-    /// Access is asked for when typing starts in the chat box, not in the middle of a turn.
-    /// Typing in a Pilot's chat whose turns would stop to ask brings the access question onto the box before anything
-    /// runs. Full access is kept for that thread, so its turns start with the answer, and the question does not come
-    /// back. An empty box and a Pilot on Full access are never asked.
+    /// Rewritten (access is chosen once, in the first run or Settings, and nothing asks for it again): typing in a
+    /// Pilot's chat never brings an access question onto the box, whatever the person chose and whatever the Pilot is
+    /// set to. Its turns run on the access chosen, not widened by the chat. Was
+    /// typing_in_a_pilots_chat_asks_for_access_up_front_once. Control: the box is drawn with the words in it, and a
+    /// thread given Full access by the old question keeps it.
     #[gpui::test]
-    fn typing_in_a_pilots_chat_asks_for_access_up_front_once(cx: &mut gpui::TestAppContext) {
+    fn a_pilots_chat_never_asks_for_access_again(cx: &mut gpui::TestAppContext) {
         use super::super::data;
         cx.update(|cx| {
             nova_kit::theme::init(cx);
@@ -1280,42 +1281,39 @@ mod tests {
             nova_data::install(nova_data::testing::boot_fakes("dm-access"), cx);
         });
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
-        let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
-        let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().expect("its DM thread");
-        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", mate.id)), cx));
+        let settings = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.join("agent-settings.json"));
         let draw = |vcx: &mut gpui::VisualTestContext| {
             vcx.run_until_parked();
             vcx.update(|w, cx| w.draw(cx).clear(cx));
         };
-        let typed = |vcx: &mut gpui::VisualTestContext, view: &gpui::Entity<ThreadView>, text: &'static str| {
-            view.update(vcx, |v, cx| v.composer.update(cx, |c, cx| c.set_text(text, cx)));
-        };
-        draw(vcx);
-        assert!(vcx.debug_bounds("access-strip").is_none(), "nothing typed, nothing asked");
-        typed(vcx, &view, "look over the site");
-        draw(vcx);
-        let strip = vcx.debug_bounds("access-strip").expect("typing asks for access on the box");
-        let full = vcx.debug_bounds("access-full").expect("Full access is offered");
-        assert!(vcx.debug_bounds("access-keep").is_some(), "and keeping the asks");
-        assert!(strip.contains(&full.center()), "the answer sits on the question: {full:?} in {strip:?}");
-        vcx.simulate_click(full.center(), gpui::Modifiers::none());
-        draw(vcx);
-        assert_eq!(api.store.lock().unwrap().thread_access(dm), Some(true), "the answer is the thread's");
+        let mut seen = Vec::new();
+        // The person chose Auto, then never chose; the Pilot never chose, is on Ask first, or on Full access.
+        for (chosen, name, permission) in [(Some("auto"), "Scout", None), (Some("auto"), "Bo", Some(0)), (None, "Wren", None), (Some("auto"), "Shipper", Some(3))] {
+            match chosen {
+                Some(m) => std::fs::write(&settings, format!(r#"{{"permission":"{m}"}}"#)).unwrap(),
+                None => drop(std::fs::remove_file(&settings)),
+            }
+            let mate = api.teammate_save(Draft { name: name.into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
+            let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().expect("its DM thread");
+            if let Some(p) = permission {
+                save(&api, &mate.id, Some(dm), &Change::Permission(p)).unwrap();
+            }
+            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", mate.id)), cx));
+            draw(vcx);
+            view.update(vcx, |v, cx| v.composer.update(cx, |c, cx| c.set_text("look over the site", cx)));
+            draw(vcx);
+            let typed = view.read_with(vcx, |v, cx| v.composer.read(cx).area.read(cx).is_empty());
+            assert!(!typed, "control: {name}'s box holds the words");
+            seen.push((name, vcx.debug_bounds("access-strip").is_some()));
+        }
+        assert!(seen.iter().all(|s| !s.1), "no Pilot's chat asks for access: {seen:?}");
+        let mate = api.teammate_save(Draft { name: "Ada".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
+        let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+        api.store.lock().unwrap().set_thread_access(dm, true).unwrap();
         let mode = nova_data::seq_shell::turn::thread_turn_mode(&api.store.lock().unwrap(), dm, "claude", Mode::Auto, Some(&mate));
-        assert_eq!(mode, Mode::Skip, "its turns start with full access, so nothing asks mid-turn");
-        assert!(vcx.debug_bounds("access-strip").is_none(), "answered, it goes");
-        typed(vcx, &view, "");
-        draw(vcx);
-        typed(vcx, &view, "and the blog");
-        draw(vcx);
-        assert!(vcx.debug_bounds("access-strip").is_none(), "and does not come back");
-        let free = api.teammate_save(Draft { name: "Shipper".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
-        let free_dm = api.teammate_dm(free.id.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
-        save(&api, &free.id, Some(free_dm), &Change::Permission(3)).unwrap();
-        let (other, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", free.id)), cx));
-        typed(vcx, &other, "ship it");
-        draw(vcx);
-        assert!(vcx.debug_bounds("access-strip").is_none(), "a Pilot on Full access never asks");
+        assert_eq!(mode, Mode::Skip, "control: a thread the old question gave Full access keeps it");
+        let none = nova_data::seq_shell::turn::thread_turn_mode(&api.store.lock().unwrap(), dm + 1000, "claude", Mode::Auto, Some(&mate));
+        assert_eq!(none, Mode::Auto, "and a thread that never answered runs on the access chosen, not widened");
     }
 
     /// The Pilot's title menu renames it in place and opens its look and settings; a rename shows at

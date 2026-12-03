@@ -60,3 +60,15 @@ fn a_workspace_cannot_change_the_global_permission(cx: &mut TestAppContext) {
     assert_eq!(serde_json::from_str::<serde_json::Value>(&saved).unwrap_or_default()["permission"], "ask", "{saved}");
     assert_eq!(api.hub.mode(), Mode::Ask, "the hub keeps Main's mode");
 }
+
+/// A settings file that is there but cannot be read back is not "never chose": the hub boots on Ask, never Full access,
+/// and Main's Permissions row says the mode runs use. The never-chose control is `settings_real`'s Full access boot.
+#[gpui::test]
+fn a_broken_settings_file_boots_on_ask_never_full_access(cx: &mut TestAppContext) {
+    std::fs::write(nova_data::testing::isolate().join("agent-settings.json"), "{ not json").unwrap();
+    let (api, _) = boot_isolated(cx);
+    assert_eq!(api.hub.mode(), Mode::Ask, "the hub");
+    assert_eq!(cx.update(|cx| turn::mode(cx)), Mode::Ask, "a new chat");
+    let shown = cx.update(|cx| state::ui(cx).store.app("permission").text().to_string());
+    assert_eq!(shown, "Ask first", "Main's row says what runs use");
+}

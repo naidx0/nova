@@ -66,6 +66,7 @@ impl Step {
     pub fn line(self) -> Option<&'static str> {
         match self {
             Step::SignIn => Some("Use a plan you already pay for."),
+            Step::Model => Some(CHOSEN_ONCE),
             _ => None,
         }
     }
@@ -302,10 +303,13 @@ pub const JOBS: [(&str, &str, &str); 4] = [
 /// its icon, what it means).
 pub const MODES: [(&str, &str, &str, &str); 3] = [
     ("skip", "Full access", "zap", "Runs everything and tells you after."),
-    ("auto", "Auto", "shield-check", "Safe steps go through. It stops at the ones that matter."),
+    ("auto", "Auto", "shield-check", nova_data::sequence_core::approval::AUTO_ASKS),
     ("edits", "Accept edits", "pencil", "Edits go through. Commands wait for you."),
 ];
 // product-copy: end
+
+/// The access step's line: the choice is made once and every new thing keeps it.
+pub const CHOSEN_ONCE: &str = "Chosen once, and everything made after keeps it.";
 
 /// A job by key.
 pub fn job(key: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -718,6 +722,26 @@ pub(crate) use view::asking_for_code;
 mod tests {
     use super::*;
 
+    /// Auto says one sentence wherever it is described, the core's, which its test keeps to what Auto asks before: the
+    /// first run and a Pilot's access pills, New Pilot's modes, the model menu's access note and Add people's modes.
+    /// They were four different lines, one of them wrong ("Does the work, then tells you what it did").
+    #[test]
+    fn every_place_that_describes_auto_says_the_one_sentence() {
+        use nova_data::sequence_core::approval::{Mode, AUTO_ASKS};
+        let first = MODES.iter().find(|m| m.0 == "auto").unwrap().3;
+        let pilot = crate::pages::settings::describe::MODES.iter().find(|m| m.0 == "act_then_tell").unwrap().2;
+        let menu = super::super::model_menu::access_note(&nova_data::seq_shell::agents::AUTO);
+        let share = crate::chat::share::MODES.iter().find(|m| m.0 == Mode::Auto).unwrap().2;
+        assert_eq!([first, pilot, menu, share], [AUTO_ASKS; 4]);
+    }
+
+    /// The access step says the choice is made once and carried to everything made after.
+    #[test]
+    fn the_access_step_says_it_is_chosen_once() {
+        assert_eq!(Step::Model.line(), Some(CHOSEN_ONCE));
+        assert!(CHOSEN_ONCE.contains("once") && CHOSEN_ONCE.matches('.').count() == 1, "{CHOSEN_ONCE}");
+    }
+
     fn found(id: &str, found: bool, signed_in: bool) -> Found {
         let name = match id {
             "claude" => "Claude Code",
@@ -1016,6 +1040,46 @@ mod tests {
             cx.refresh_windows();
         });
         vcx.run_until_parked();
+    }
+
+    /// The line under the access pills is whole: at the full and the smallest window, at Default and Large text, each
+    /// mode's line wraps inside the card (Auto's ran out at both edges, cut), and Continue stands still whichever pill
+    /// is on, so the card does not jump. Control: Auto's line is wider than the card, so it is two lines or more.
+    #[gpui::test]
+    fn the_access_line_is_whole_inside_the_card_and_continue_stands_still(cx: &mut gpui::TestAppContext) {
+        use nova_kit::typeface::TextSize;
+        let (api, vcx) = walk(cx, "first-run-access-line");
+        api.accounts_use_default("claude", "claude", DEFAULT_MODEL).unwrap();
+        redraw(vcx);
+        for _ in 0..4 {
+            click(vcx, "first-next:on");
+        }
+        assert!(vcx.debug_bounds("first-step:model").is_some(), "control: the access step is on screen");
+        let mut bad = Vec::new();
+        for (w, h) in [(1440., 900.), (720., 480.)] {
+            for size in [TextSize::Default, TextSize::Large] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+                vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
+                redraw(vcx);
+                let mut stands = Vec::new();
+                for (key, _, _, line) in MODES {
+                    if vcx.debug_bounds(leak(format!("first-mode-{key}:off"))).is_some() {
+                        click(vcx, leak(format!("first-mode-{key}:off")));
+                    }
+                    let at = format!("{w}x{h} {size:?} {key}");
+                    bad.extend(super::super::pilot_form::line_faults(vcx, "first", "first-card", line, &at));
+                    if key == "auto" {
+                        bad.extend(super::super::pilot_form::wraps(vcx, "first", &at));
+                    }
+                    stands.push((key, vcx.debug_bounds("first-next:on").expect("Continue").origin));
+                }
+                if stands.iter().any(|s| s.1 != stands[0].1) {
+                    bad.push(format!("{w}x{h} {size:?}: Continue moves with the pill: {stands:?}"));
+                }
+            }
+        }
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// One step per screen: the header names it, the panel holds its question, and its action is live only once it has

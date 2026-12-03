@@ -104,6 +104,10 @@ pub enum Class {
     Connector,
 }
 
+/// What Auto asks before, in one sentence: every class [`policy`] asks about in Auto, and an edit outside the run's
+/// folder. The app and the docs say it wherever Auto is described; `auto_asks_names_what_auto_asks_before` keeps it true.
+pub const AUTO_ASKS: &str = "Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen.";
+
 /// The harness tool an agent calls to ask for `browser` or `computer`, which stay out of its tool list until the person
 /// switches them on (Settings) or says yes to this ([`ApprovalHub::request_tools`]). It asks in every mode but an
 /// attended Skip, which grants it at once, and a yes is never a rule.
@@ -499,8 +503,9 @@ const SQL_CLIENTS: &[&str] = &[
 /// The most commands one delete check judges; a script that needs more (one built to be slow to read) stops.
 const BUDGET: u32 = 10_000;
 
-/// Whether a shell command does what the destructive floor covers anywhere in it: the set Ask and Auto ask about, and
-/// a run nobody is at stops for in every mode, Skip included — an attended [`Mode::Skip`] runs all of it at once. This
+/// Whether a shell command does what the destructive floor covers anywhere in it: the set Ask and Auto ask about, and a
+/// run another computer or person started asks about in every mode. A [`Mode::Skip`] run of the person's own runs all of
+/// it at once, attended or not (a routine, a run nobody is at): `request_why` answers it before [`policy`]. This
 /// is the one definition of that set ([`Class::Destructive`]). Judged on every command the shell would run
 /// ([`commands`]): each command of every list and pipeline, on any separator (`;`, `&&`, `||`, `|`, `&`, new lines, a
 /// continued line), in every command and process substitution, backquoted command, subshell, group, function body,
@@ -12339,5 +12344,265 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
                 assert_eq!(card(&hub, &mut asks, run, call, no).await, None, "{run}");
             }
         }
+    }
+}
+
+/// The mode a profile that never chose starts on (`router::AgentSettings::default`) loosens only the person's own runs:
+/// a run someone else asked for, a run nobody is at and a workspace's ceiling keep what they had.
+#[cfg(test)]
+mod never_chose_pins {
+    use super::*;
+
+    fn rm() -> Value {
+        json!({ "command": "rm -rf build" })
+    }
+
+    async fn asks(
+        hub: &Arc<ApprovalHub>,
+        rx: &mut mpsc::UnboundedReceiver<ApprovalRequest>,
+        run: &str,
+    ) -> bool {
+        let h = hub.clone();
+        let r = run.to_string();
+        let t = tokio::spawn(async move { h.request(&r, "Bash", rm()).await });
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await;
+        let asked = match asked {
+            Ok(Some(q)) => {
+                hub.respond(&q.id, Decision::Deny);
+                true
+            }
+            _ => false,
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), t).await;
+        asked
+    }
+
+    #[tokio::test]
+    async fn the_default_keeps_every_floor_for_runs_that_are_not_the_persons_own() {
+        let default = crate::router::AgentSettings::default().permission;
+        let (hub, mut rx) = ApprovalHub::new(default);
+        hub.set_run_peer("friend", default);
+        assert!(
+            asks(&hub, &mut rx, "friend").await,
+            "a friend's prompt still asks before a delete"
+        );
+        hub.set_run_device("desk", default, 1, Some("Desk PC"));
+        assert!(
+            asks(&hub, &mut rx, "desk").await,
+            "another computer's ask still asks before a delete"
+        );
+        // A run nobody is at is judged in the mode its starter gave it, never this one (`turn::automation_turn`: a plain
+        // agent's is Ask): what that asks waits for the owner, then is denied.
+        hub.set_run_held_with_mode("nobody", 50, Mode::Ask);
+        let held = hub.request("nobody", "Bash", rm()).await;
+        assert_eq!(
+            held,
+            Decision::Deny,
+            "a run nobody is at never deletes on its own"
+        );
+        let capped = crate::workspace_policy::WorkspacePolicy {
+            highest_mode: Mode::Ask,
+            ..Default::default()
+        };
+        hub.set_run_mode("team", default);
+        hub.set_run_workspace_policy("team", &capped);
+        assert_eq!(
+            hub.run_mode("team"),
+            Mode::Ask,
+            "a workspace ceiling still caps"
+        );
+        // Control: the person's own attended run in Full access runs it with no card (the held run's queued question
+        // is drained first).
+        while rx.try_recv().is_ok() {}
+        hub.set_run_mode("own", Mode::Skip);
+        assert!(
+            !asks(&hub, &mut rx, "own").await,
+            "control: the person's own Full access run is not asked"
+        );
+    }
+}
+
+#[cfg(test)]
+mod auto_asks {
+    use super::*;
+
+    /// Every class, each named once: a new one fails [`said`]'s match until it says what Auto does with it.
+    const ALL: [Class; 8] = [
+        Class::Read,
+        Class::Edit,
+        Class::SafeTerm,
+        Class::Term,
+        Class::Web,
+        Class::Destructive,
+        Class::Control,
+        Class::Connector,
+    ];
+
+    /// The words of [`AUTO_ASKS`] that name a class. An edit runs in Auto inside the run's folder and asks outside it.
+    fn said(c: Class) -> &'static [&'static str] {
+        match c {
+            Class::Read | Class::SafeTerm => &[],
+            Class::Edit => &["edits outside the folder"],
+            Class::Term => &["runs a command it does not know"],
+            Class::Web => &["goes online"],
+            Class::Destructive => &["deletes", "pushes", "publishes", "sends email"],
+            Class::Control => &["uses your screen"],
+            Class::Connector => &["calls a connector"],
+        }
+    }
+
+    #[test]
+    fn auto_asks_names_what_auto_asks_before() {
+        let mut named = 0;
+        for c in ALL {
+            let asks = policy(Mode::Auto, c) == Policy::Ask;
+            for w in said(c) {
+                assert!(AUTO_ASKS.contains(w), "{c:?}: {w}");
+                named += 1;
+            }
+            assert_eq!(
+                asks,
+                !said(c).is_empty() && c != Class::Edit,
+                "{c:?}: the sentence and the policy disagree"
+            );
+        }
+        // Nothing else: the sentence is its words joined, and it lists nothing Auto runs.
+        let words: Vec<&str> = ALL.iter().flat_map(|c| said(*c).iter().copied()).collect();
+        assert_eq!(words.len(), named);
+        let mut rest = AUTO_ASKS
+            .trim_start_matches("Auto asks before it ")
+            .trim_end_matches('.')
+            .to_string();
+        for w in &words {
+            rest = rest.replacen(w, "", 1);
+        }
+        assert_eq!(
+            rest.replace([',', ' '], "").replace("or", ""),
+            "",
+            "{AUTO_ASKS}"
+        );
+        // Calls as the classifier reads them, each with the words that name it.
+        let root = std::path::Path::new("/work/site");
+        for (tool, input, class, word) in [
+            (
+                "Bash",
+                json!({"command": "rm -rf build"}),
+                Class::Destructive,
+                "deletes",
+            ),
+            (
+                "Bash",
+                json!({"command": "git push origin main"}),
+                Class::Destructive,
+                "pushes",
+            ),
+            (
+                "Bash",
+                json!({"command": "npm publish"}),
+                Class::Destructive,
+                "publishes",
+            ),
+            (
+                "Bash",
+                json!({"command": "sendmail ana@example.com"}),
+                Class::Destructive,
+                "sends email",
+            ),
+            (
+                "Bash",
+                json!({"command": "curl https://example.com"}),
+                Class::Web,
+                "goes online",
+            ),
+            (
+                "Bash",
+                json!({"command": "frobnicate --all"}),
+                Class::Term,
+                "runs a command it does not know",
+            ),
+            (
+                COMPUTER_TOOL,
+                json!({"action": "screenshot"}),
+                Class::Control,
+                "uses your screen",
+            ),
+            (
+                crate::connectors::APPROVAL_TOOL,
+                json!({"connector": "c1"}),
+                Class::Connector,
+                "calls a connector",
+            ),
+        ] {
+            assert_eq!(classify_in(tool, &input, Some(root)), class, "{input}");
+            assert_eq!(policy(Mode::Auto, class), Policy::Ask, "{input}");
+            assert!(
+                said(class).contains(&word) && AUTO_ASKS.contains(word),
+                "{input}: {word}"
+            );
+        }
+        // Control: what Auto runs is not in it.
+        for (input, class) in [
+            (json!({"command": "ls"}), Class::SafeTerm),
+            (json!({"command": "cargo test"}), Class::SafeTerm),
+        ] {
+            assert_eq!(classify_in("Bash", &input, Some(root)), class, "{input}");
+            assert_eq!(policy(Mode::Auto, class), Policy::Allow);
+        }
+        assert!(!AUTO_ASKS.contains("read") && !AUTO_ASKS.contains("test"));
+    }
+
+    /// "edits outside the folder", for a real call: the hub's [`ApprovalHub::request`] judges an edit by
+    /// `edit_inside_root` (no policy row says it). In Auto an edit inside the run's folder runs with no card, and one
+    /// outside it shows a card.
+    #[tokio::test]
+    async fn auto_runs_an_edit_inside_the_folder_and_asks_for_one_outside() {
+        assert!(AUTO_ASKS.contains("edits outside the folder"));
+        let (hub, mut rx) = ApprovalHub::new(Mode::Auto);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        hub.set_run_mode("r", Mode::Auto);
+        hub.set_run_root("r", root.clone());
+        // Each call is answered within bounds: a card that shows is denied, so the call ends either way.
+        async fn call(
+            hub: &Arc<ApprovalHub>,
+            rx: &mut tokio::sync::mpsc::UnboundedReceiver<ApprovalRequest>,
+            p: std::path::PathBuf,
+        ) -> (bool, Decision) {
+            let input = json!({"file_path": p, "old_string": "a", "new_string": "b"});
+            let h = hub.clone();
+            let mut t = tokio::spawn(async move { h.request("r", "Edit", input).await });
+            let wait = std::time::Duration::from_secs(5);
+            let first = tokio::time::timeout(wait, async {
+                tokio::select! {
+                    done = &mut t => (false, Some(done.unwrap())),
+                    q = rx.recv() => {
+                        let q = q.expect("the hub's card stream");
+                        assert_eq!(q.tool, "Edit");
+                        hub.respond(&q.id, Decision::Deny);
+                        (true, None)
+                    }
+                }
+            });
+            let (card, done) = first.await.expect("the call neither ran nor showed a card");
+            let decided = match done {
+                Some(d) => d,
+                None => tokio::time::timeout(wait, t)
+                    .await
+                    .expect("the call ends")
+                    .unwrap(),
+            };
+            (card, decided)
+        }
+        let (card, decided) = call(&hub, &mut rx, root.join("a.rs")).await;
+        assert!(!card, "inside the folder: no card");
+        assert_eq!(decided, Decision::Allow, "inside the folder runs");
+        let (card, decided) = call(
+            &hub,
+            &mut rx,
+            dir.path().parent().unwrap().join("elsewhere.rs"),
+        )
+        .await;
+        assert!(card, "outside the folder: a card");
+        assert_eq!(decided, Decision::Deny, "the card's answer");
     }
 }

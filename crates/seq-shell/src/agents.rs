@@ -747,7 +747,8 @@ mod tests {
         );
         let v = serde_json::to_value(view(s, false)).unwrap();
         assert_eq!(v["saved"], false);
-        assert_eq!(v["permission"], "auto");
+        // Changed contract (one starting mode): settings never saved start on Full access, was Auto.
+        assert_eq!(v["permission"], "skip");
         assert_eq!(v["auto_mode"], "saves");
         assert_eq!(v["table"]["saves"]["basic"]["provider"], "codex");
         assert_eq!(v["effective"]["saves"]["basic"][0]["provider"], "codex");
@@ -1236,5 +1237,57 @@ mod registry_tests {
         .unwrap();
         assert_eq!(added.source, "unchecked");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The saved mode a profile that never chose starts on (`saved_mode` in `peers/commands.rs` hands it to the host's own
+    /// agents) reaches only the owner's own prompts: a friend's prompt on those agents, alone or in a chain with the
+    /// owner, runs at the mode the owner gave that friend (`ask` when none), whatever the saved mode is.
+    #[test]
+    fn the_saved_mode_never_reaches_a_friends_prompt_on_the_owners_agents() {
+        use seq_peer::id::Identity;
+        use seq_peer::roster::{invite_hash, MemberOp, Roster, FALLBACK_MODE};
+        let saved = router::AgentSettings::default().permission;
+        let owner = Identity::from_seed(&[1; 32]).key();
+        let friend = Identity::from_seed(&[2; 32]).key();
+        let mut r = Roster::new("c1", "Studio", "ana", "Ana Ruiz", owner, 1);
+        r.apply(
+            &owner,
+            &MemberOp::Invite {
+                code_hash: invite_hash("s"),
+                expires_at: 100,
+                auto_accept: false,
+            },
+            2,
+        )
+        .unwrap();
+        r.apply(
+            &friend,
+            &MemberOp::Join {
+                id: "bo".into(),
+                name: "Bo Chen".into(),
+                code: "s".into(),
+            },
+            3,
+        )
+        .unwrap();
+        let people = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let run = |p: &[&str]| seq_peer::prompt::chain_mode(&r, "ana", &people(p), false, saved);
+        assert_eq!(run(&["bo"]), FALLBACK_MODE, "a friend's prompt");
+        assert_eq!(
+            run(&["ana", "bo"]),
+            FALLBACK_MODE,
+            "a chain with the owner and a friend"
+        );
+        assert_eq!(
+            run(&["ana"]),
+            saved,
+            "control: the owner's own prompt runs at the saved mode"
+        );
+        // A routine of a plain agent, which nobody is at, keeps Ask whatever the saved mode is.
+        let routine = crate::turn::automation_turn(1, "tidy".into(), "claude".into(), None, None);
+        assert_eq!(
+            (routine.mode, routine.unattended),
+            (sequence_core::approval::Mode::Ask, true)
+        );
     }
 }

@@ -420,9 +420,10 @@ pub const PROVIDERS: [&str; 7] = [
 /// chooses, and the cells of the table they changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
-    /// Auto by default; Skip is the person's explicit choice. Ask is not offered in the app any more but stays valid (an
-    /// older file, or a stricter setting written by hand).
-    #[serde(default)]
+    /// Full access until the person saves another mode, the same mode Settings and new Pilots start on; a saved mode,
+    /// Auto included, is kept. Ask is not offered in the app any more but stays valid (an older file, or a stricter
+    /// setting written by hand).
+    #[serde(default = "starting_mode")]
     pub permission: Mode,
     #[serde(default)]
     pub auto_mode: AutoMode,
@@ -484,10 +485,14 @@ fn default_archive_idle() -> u32 {
     DEFAULT_ARCHIVE_IDLE_MINUTES
 }
 
+fn starting_mode() -> Mode {
+    AgentSettings::default().permission
+}
+
 impl Default for AgentSettings {
     fn default() -> Self {
         Self {
-            permission: Mode::Auto,
+            permission: Mode::Skip,
             auto_mode: AutoMode::Saves,
             table: BTreeMap::new(),
             archive_idle_minutes: DEFAULT_ARCHIVE_IDLE_MINUTES,
@@ -606,14 +611,48 @@ impl AgentSettings {
     }
 }
 
-/// The settings file in the app's data folder. A missing, unreadable or invalid file is the defaults (an invalid setting
-/// is reset, never a crash).
+/// The settings file in the app's data folder. No file is the defaults: the person never chose, so Full access. A file
+/// that is there but unreadable or invalid resets its settings, never a crash, and never widens access: it keeps the
+/// mode it saved when that still reads, else Ask. This is the one place "never chose" and "could not read" part.
 pub fn load(path: &Path) -> AgentSettings {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| crate::json_from_str::<AgentSettings>(&s).ok())
-        .filter(|s| s.validate().is_ok())
-        .unwrap_or_default()
+    if never_chose(path) {
+        return AgentSettings::default();
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return unreadable(None);
+    };
+    // Straight from the text, never through a map that keeps the last of a key given twice.
+    match serde_json::from_str::<AgentSettings>(&text) {
+        Ok(s) if s.validate().is_ok() => s,
+        _ => unreadable(Some(&text)),
+    }
+}
+
+/// Whether the person never chose: nothing at all is at `path` (not even a link that leads nowhere). The one place
+/// that says so; anything there that cannot be read is a choice nobody can read, and asks.
+fn never_chose(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The mode the person saved, as [`load`] reads it; none only when they never chose.
+pub fn saved_mode(path: &Path) -> Option<Mode> {
+    (!never_chose(path)).then(|| load(path).permission)
+}
+
+/// The defaults for a file that could not be read back, on the mode it saved when that field still reads, else Ask.
+fn unreadable(text: Option<&str>) -> AgentSettings {
+    // A derived struct refuses a field given twice: a file that says two modes has not readably said one.
+    #[derive(Deserialize)]
+    struct Saved {
+        permission: Mode,
+    }
+    let saved = text
+        .and_then(|t| serde_json::from_str::<Saved>(t).ok())
+        .map(|s| s.permission);
+    AgentSettings {
+        permission: saved.unwrap_or(Mode::Ask),
+        ..Default::default()
+    }
 }
 
 /// Write the settings next to the file and rename over it, so a crash never leaves half a file.
@@ -630,6 +669,41 @@ pub fn save(path: &Path, s: &AgentSettings) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// Changed contract (one starting mode): a profile with no agent settings file, or one that never saved a mode, starts
+    /// on Full access, the mode Settings and new Pilots start on; a mode a person saved earlier, Auto included, is kept.
+    #[test]
+    fn a_profile_that_never_chose_starts_on_full_access_and_a_saved_mode_is_kept() {
+        let _dir = tempfile::Builder::new()
+            .prefix("seq-router-start-")
+            .tempdir()
+            .unwrap();
+        let path = _dir.path().join("agent-settings.json");
+        assert_eq!(load(&path).permission, Mode::Skip, "no file");
+        assert_eq!(AgentSettings::default().permission, Mode::Skip);
+        std::fs::write(&path, r#"{"auto_mode":"saves"}"#).unwrap();
+        assert_eq!(
+            load(&path).permission,
+            Mode::Skip,
+            "a file that never saved a mode"
+        );
+        for (word, kept) in [
+            ("auto", Mode::Auto),
+            ("edits", Mode::Edits),
+            ("ask", Mode::Ask),
+            ("skip", Mode::Skip),
+        ] {
+            std::fs::write(&path, format!(r#"{{"permission":"{word}"}}"#)).unwrap();
+            assert_eq!(load(&path).permission, kept, "{word} is kept");
+            let s = load(&path);
+            save(&path, &s).unwrap();
+            assert_eq!(
+                load(&path).permission,
+                kept,
+                "{word} is kept through a save"
+            );
+        }
+    }
+
     use super::*;
     use serde_json::Value;
 
@@ -823,13 +897,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_to_auto_and_saves_usage_and_refuse_bad_cells() {
+    /// Changed contract (one starting mode): the settings start on Full access (was Auto), the mode Settings and new
+    /// Pilots start on; `a_profile_that_never_chose_starts_on_full_access_and_a_saved_mode_is_kept` has the rest.
+    fn settings_default_to_full_access_and_saves_usage_and_refuse_bad_cells() {
         let s = AgentSettings::default();
-        assert_eq!((s.permission, s.auto_mode), (Mode::Auto, AutoMode::Saves));
+        assert_eq!((s.permission, s.auto_mode), (Mode::Skip, AutoMode::Saves));
         // An empty file body still reads as the defaults (every field has one).
         assert_eq!(crate::json_from_str::<AgentSettings>("{}").unwrap(), s);
         let wire = serde_json::to_value(&s).unwrap();
-        assert_eq!(wire["permission"], "auto");
+        assert_eq!(wire["permission"], "skip");
         assert_eq!(wire["auto_mode"], "saves");
         for (provider, model, effort) in [
             ("nope", "opus", None),
@@ -915,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_round_trips_and_a_broken_file_is_the_defaults() {
+    fn the_file_round_trips_and_a_broken_file_never_widens_access() {
         let _dir = tempfile::Builder::new()
             .prefix(&format!("seq-router-{}-", line!()))
             .tempdir()
@@ -944,18 +1020,88 @@ mod tests {
         };
         save(&path, &off).unwrap();
         assert_eq!(load(&path).archive_idle_minutes, 0);
+        // Changed contract (one default, Full access): a file that is there but cannot be read back is not "never
+        // chose". Its settings reset, and its access is never wider than the mode it saved, or Ask when that is gone too.
         std::fs::write(&path, "{ not json").unwrap();
-        assert_eq!(load(&path), AgentSettings::default(), "broken file");
-        std::fs::write(
-            &path,
-            r#"{"permission":"skip","table":{"smart":{"design":{"provider":"x","model":"m"}}}}"#,
-        )
-        .unwrap();
+        let broken = load(&path);
+        assert_eq!(broken.permission, Mode::Ask, "a broken file asks");
         assert_eq!(
-            load(&path),
-            AgentSettings::default(),
-            "an invalid cell resets the setting"
+            broken,
+            AgentSettings {
+                permission: Mode::Ask,
+                ..Default::default()
+            },
+            "a broken file resets the rest"
         );
+        let bad_cell = r#""table":{"smart":{"design":{"provider":"x","model":"m"}}}"#;
+        for (saved, kept) in [
+            ("ask", Mode::Ask),
+            ("auto", Mode::Auto),
+            ("skip", Mode::Skip),
+        ] {
+            std::fs::write(&path, format!(r#"{{"permission":"{saved}",{bad_cell}}}"#)).unwrap();
+            let read = load(&path);
+            assert_eq!(
+                read.permission, kept,
+                "an invalid cell beside {saved} keeps it"
+            );
+            assert_eq!(
+                read.table,
+                AgentSettings::default().table,
+                "the invalid cell resets"
+            );
+        }
+        std::fs::write(&path, format!(r#"{{"permission":"wide",{bad_cell}}}"#)).unwrap();
+        assert_eq!(
+            load(&path).permission,
+            Mode::Ask,
+            "a saved mode that cannot be read asks"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            load(&path).permission,
+            Mode::Ask,
+            "a file that cannot be opened asks"
+        );
+        std::fs::remove_dir(&path).unwrap();
+        // A file that says two things has not readably said one, whatever the order.
+        for (first, then) in [("ask", "skip"), ("skip", "ask")] {
+            std::fs::write(
+                &path,
+                format!(r#"{{"permission":"{first}","permission":"{then}",{bad_cell}}}"#),
+            )
+            .unwrap();
+            assert_eq!(load(&path).permission, Mode::Ask, "{first} then {then}");
+            std::fs::write(
+                &path,
+                format!(r#"{{"permission":"{first}","permission":"{then}"}}"#),
+            )
+            .unwrap();
+            assert_eq!(
+                load(&path).permission,
+                Mode::Ask,
+                "{first} then {then}, valid"
+            );
+        }
+        // An entry that is there but cannot be read (a dangling symlink) is not "never chose".
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(dir.join("gone.json"), &path).unwrap();
+            assert_eq!(load(&path).permission, Mode::Ask, "a dangling symlink asks");
+            assert_eq!(saved_mode(&path), Some(Mode::Ask));
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(saved_mode(&path), None, "control: no entry, never chose");
+            std::fs::write(&path, r#"{"permission":"auto"}"#).unwrap();
+            assert_eq!(saved_mode(&path), Some(Mode::Auto), "control: a saved Auto");
+        }
+        // Controls: no file, and a valid file that saved Full access.
+        std::fs::write(&path, r#"{"permission":"skip"}"#).unwrap();
+        assert_eq!(load(&path).permission, Mode::Skip, "a valid skip");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load(&path), AgentSettings::default(), "no file");
+        assert_eq!(load(&path).permission, Mode::Skip, "no file is Full access");
         let mut bad = s.clone();
         bad.table
             .entry(AutoMode::Saves)
