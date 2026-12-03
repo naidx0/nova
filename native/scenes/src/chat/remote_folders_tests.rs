@@ -146,3 +146,16 @@ fn an_offline_computer_is_listed_and_cannot_be_picked(cx: &mut TestAppContext) {
     click(vcx, "new-computer-menu-computer-1");
     assert_eq!(view.read_with(vcx, |v, _| v.new_computer.clone().map(|c| c.0)), Some("studio".into()));
 }
+
+/// Scene 101rc: the first step, New's computer list: this computer, Studio, Home PC (offline, named but no pick) and
+/// the way to link another.
+#[gpui::test]
+fn the_computer_scene_lists_every_computer_first(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "101rc");
+    for sel in ["new-computer-menu-computer-0", "new-computer-menu-computer-1", "new-computer-menu-computer-2", "new-computer-menu-computer-link"] {
+        assert!(at(vcx, sel).is_some(), "{sel} is drawn");
+    }
+    assert!(!open_sheet(vcx), "no folders before a computer is picked");
+    click(vcx, "new-computer-menu-computer-2");
+    assert_eq!(new_view(vcx).read_with(vcx, |v, _| v.new_computer.clone()), None, "Home PC is offline: not picked");
+}
