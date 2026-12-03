@@ -72,9 +72,10 @@ fn boot(cx: &mut TestAppContext, tag: &str) -> Arc<Api> {
 fn northwind(api: &Api) -> String {
     let ws = api.workspaces_create("Northwind".into(), real::ME.into()).unwrap().id;
     let s = api.store.lock().unwrap();
+    let net = nova_data::sequence_core::members::Loopback::default();
     for (who, name, role) in [("priya", "Priya Shah", Role::Member), ("sam", "Sam Ito", Role::Viewer)] {
-        let link = s.workspace_invite_link(&ws, real::ME, role, 1).unwrap();
-        s.workspace_join(&link.code, who, name).unwrap();
+        let inv = s.workspace_invite(&net, &ws, real::ME, who, role).unwrap();
+        s.accept_invite(&net, &inv.code, who, name, &[]).unwrap();
     }
     ws
 }

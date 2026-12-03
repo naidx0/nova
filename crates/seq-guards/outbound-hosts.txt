@@ -49,7 +49,6 @@ registry.npmjs.org	crates/daemon/src/cli.rs,crates/seq-shell/src/cli_job.rs
 slack.com	native/scenes/src/pages/settings/tools.rs
 staging.example.com	native/scenes/src/chat/data.rs
 storage.googleapis.com	crates/seq-clis/src/antigravity.rs
-trysequence.app	crates/core/src/members.rs,crates/seq-shell/src/update.rs
 www.googleapis.com	crates/seq-accounts/src/oauth/google.rs,crates/seq-shell/src/antigravity_limits.rs
 www.notion.so	crates/seq-shell/src/connectors.rs
 www.w3.org	native/kit/src/marks/svg.rs,native/kit/src/overlays/glyphs.rs

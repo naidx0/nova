@@ -83,7 +83,7 @@ pub const NOT_SENT: &str = "Not sent.";
 pub fn said_line(said: &Said) -> (Option<&'static str>, String) {
     let rest = match said {
         Said::Sent(who) => return (None, format!("Sent to {who}. Their code is copied: they join with it.")),
-        Said::NotSent(_, NotSent::NoRelay) => "Nothing left this computer. In People, choose Show advanced, set a Relay URL and add their card, then invite again.".into(),
+        Said::NotSent(_, NotSent::NoRelay) => nova_data::sequence_core::members::NO_RELAY_SENTENCE.into(),
         Said::NotSent(who, NotSent::NotAContact) => format!("{who} is not a contact you can send to. In People, choose Show advanced and add their card, then invite again."),
         Said::NotSent(_, NotSent::Unreachable(_)) => "The relay could not be reached. Check the Relay URL in People under Show advanced, or try again later.".into(),
         Said::NotSent(_, NotSent::Refused(_)) => "The relay turned it down. Try again later.".into(),
@@ -273,11 +273,12 @@ mod tests {
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let mine = api.workspaces_create("Mine".into(), ME.into()).unwrap().id;
         let s = api.store.lock().unwrap();
-        let cy = s.workspace_invite_link(&mine, ME, Role::Viewer, 1).unwrap();
-        s.workspace_join(&cy.code, "cy", "Cy").unwrap();
+        let net = nova_data::sequence_core::members::Loopback::default();
+        let cy = s.workspace_invite(&net, &mine, ME, "cy", Role::Viewer).unwrap();
+        s.accept_invite(&net, &cy.code, "cy", "Cy", &[]).unwrap();
         let theirs = s.create_workspace("Theirs", "ana").unwrap().id;
-        let link = s.workspace_invite_link(&theirs, "ana", Role::Member, 1).unwrap();
-        s.workspace_join(&link.code, ME, "Me").unwrap();
+        let inv = s.workspace_invite(&net, &theirs, "ana", ME, Role::Member).unwrap();
+        s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
         (mine, theirs)
     }
 
@@ -482,13 +483,21 @@ mod tests {
         assert_eq!(not_sent(r#"{"code":"not_allowed","detail":"x"}"#), None);
     }
 
+    /// With no relay set the page says the core's one sentence, the one `seqd ... invite` prints too.
+    #[test]
+    fn the_no_relay_line_is_the_sentence_seqd_prints() {
+        let (_, rest) = said_line(&Said::NotSent("Bo".into(), NotSent::NoRelay));
+        assert_eq!(rest, nova_data::sequence_core::members::NO_RELAY_SENTENCE);
+    }
+
     /// Roles and the admin flag come from the store; Remove is never offered for oneself or an owner.
     #[test]
     fn the_view_reads_roles_and_remove_skips_me_and_owners() {
         let s = nova_data::sequence_core::Store::memory_db().unwrap();
         let ws = s.create_workspace("T", "ana").unwrap().id;
-        let link = s.workspace_invite_link(&ws, "ana", Role::Admin, 1).unwrap();
-        s.workspace_join(&link.code, ME, "Me").unwrap();
+        let net = nova_data::sequence_core::members::Loopback::default();
+        let inv = s.workspace_invite(&net, &ws, "ana", ME, Role::Admin).unwrap();
+        s.accept_invite(&net, &inv.code, ME, "Me", &[]).unwrap();
         let v = read(&s, &ws, ME).unwrap();
         assert!(v.can_admin);
         assert_eq!(v.my_role, "Admin");

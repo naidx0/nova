@@ -335,34 +335,14 @@ fn invite_on_members_opens_team_and_makes_no_link(cx: &mut TestAppContext) {
         nova_data::install(nova_data::testing::boot_temp("access-invite"), cx);
     });
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
-    let ws = api.workspaces_create("Alpha".into(), "me".into()).unwrap();
+    api.workspaces_create("Alpha".into(), "me".into()).unwrap();
     let (_view, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("access".into()), Chrome::Mac));
     cx.run_until_parked();
     click(cx, "invite");
     assert!(cx.read_from_clipboard().is_none(), "no link is copied");
-    assert!(api.workspace_links(ws.id.clone()).unwrap().is_empty(), "no link is made");
     let toasts = cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
     assert!(toasts.iter().all(|t| !t.contains("copied")), "{toasts:?}");
     assert!(cx.debug_bounds("team-invite-go").is_some(), "Team's Invite is the one there is");
-}
-
-/// A join link made before (by an older Members > Invite) admits nobody from another computer, so Members does not list
-/// it as Invited, and its filter has no Invited.
-#[gpui::test]
-fn links_made_before_are_not_shown_as_invited(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    cx.update(|cx| {
-        nova_kit::init(cx);
-        nova_data::install(nova_data::testing::boot_temp("access-links"), cx);
-    });
-    let api = cx.update(|cx| nova_data::api(cx).unwrap());
-    let ws = api.workspaces_create("Alpha".into(), "me".into()).unwrap();
-    api.store.lock().unwrap().workspace_invite_link(&ws.id, "me", nova_data::sequence_core::members::Role::Member, 1).unwrap();
-    let (_view, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("access".into()), Chrome::Mac));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("invite").is_some() && cx.debug_bounds("members-filter-seg0").is_some(), "Members drew");
-    assert!(cx.debug_bounds("invited-0").is_none(), "an old link is not a person waiting");
-    assert!(cx.debug_bounds("members-filter-seg2").is_none(), "the filter has no Invited");
 }
 
 /// T42 (creating one looks clean and feels like a macOS product): New workspace is one
