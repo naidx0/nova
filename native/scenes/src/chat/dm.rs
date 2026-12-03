@@ -1282,6 +1282,9 @@ mod tests {
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let mate = api.teammate_save(Draft { name: "Scout".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
         let dm = api.teammate_dm(mate.id.clone(), None).unwrap()["thread_id"].as_i64().expect("its DM thread");
+        // Changed contract: a profile that never chose runs on Full access, so the person here chose Auto to be asked.
+        let settings = cx.update(|cx| cx.global::<nova_data::Data>().paths.data.join("agent-settings.json"));
+        std::fs::write(&settings, r#"{"permission":"auto"}"#).unwrap();
         let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", mate.id)), cx));
         let draw = |vcx: &mut gpui::VisualTestContext| {
             vcx.run_until_parked();
@@ -1316,6 +1319,13 @@ mod tests {
         typed(vcx, &other, "ship it");
         draw(vcx);
         assert!(vcx.debug_bounds("access-strip").is_none(), "a Pilot on Full access never asks");
+        std::fs::remove_file(&settings).unwrap();
+        let plain = api.teammate_save(Draft { name: "Wren".into(), agent: "claude".into(), ..Draft::default() }, None, None).expect("a pilot");
+        api.teammate_dm(plain.id.clone(), None).unwrap();
+        let (third, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&format!("dm:{}", plain.id)), cx));
+        typed(vcx, &third, "tidy the notes");
+        draw(vcx);
+        assert!(vcx.debug_bounds("access-strip").is_none(), "a Pilot that never chose runs on Full access and never asks");
     }
 
     /// The Pilot's title menu renames it in place and opens its look and settings; a rename shows at
