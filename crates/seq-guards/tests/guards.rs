@@ -424,7 +424,12 @@ fn cut_test_items(src: &str) -> (String, bool) {
             }
             b';' => *depth == 0,
             b',' => *depth == 0 && *angle == 0,
-            b'<' if *depth == 0 => {
+            // A generic's `<` follows a name or `::`; a comparison or a shift (`1 < 2`, `1 << 2`) is no bracket.
+            b'<' if *depth == 0
+                && i > 0
+                && (b[i - 1] == b':' || b[i - 1] == b'_' || b[i - 1].is_ascii_alphanumeric())
+                && !matches!(b.get(i + 1), Some(b'<' | b'=')) =>
+            {
                 *angle += 1;
                 false
             }
@@ -624,23 +629,29 @@ fn the_cut_reads_past_fields_raw_strings_and_lifetimes() {
     assert!(removed_google_in(&inside).is_empty(), "{inside}");
 }
 
-/// The trees the `.unwrap()` ratchet reads. Under them a folder named here is skipped: build output, upstream code we
-/// only patch (`native/vendor`), integration tests and benches.
+/// The trees the `.unwrap()` ratchet reads. A folder named in `UNWRAP_SKIP` is skipped only beside a `Cargo.toml`,
+/// where cargo gives it its meaning: build output (`native/target`), integration tests (`crates/seq-shell/tests`,
+/// `native/{app,data,kit,scenes}/tests`), benches, and `native/vendor` (upstream code we only patch). A `tests` module
+/// folder inside `src` is read, and is test code only when its declarations say so.
+///
+/// Counted: the method call `.unwrap()` as rustfmt writes it. `Option::unwrap(x)` and spaced spellings are not; the
+/// tree has none.
 const UNWRAP_ROOTS: [&str; 2] = ["native", "crates/seq-shell"];
-const UNWRAP_SKIP: [&str; 5] = ["target", "vendor", "tests", "benches", "node_modules"];
+const UNWRAP_SKIP: [&str; 4] = ["target", "tests", "benches", "vendor"];
 const UNWRAP_BASELINE: &str = "crates/seq-guards/tests/unwrap_baseline.txt";
 
-/// Every `.rs` under the ratchet's roots, keyed by its repo-relative path with `/`.
+/// Every `.rs` under the ratchet's roots, keyed by its repo-relative path with `/`. A folder or file that cannot be
+/// read fails the guard.
 fn unwrap_sources() -> std::collections::BTreeMap<String, String> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
+        let rd = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+        let crate_root = dir.join("Cargo.toml").is_file();
+        for e in rd {
+            let e = e.unwrap_or_else(|err| panic!("read {}: {err}", dir.display()));
             let p = e.path();
-            let name = e.file_name();
             if p.is_dir() {
-                if !UNWRAP_SKIP.iter().any(|s| name == *s) {
+                let name = e.file_name();
+                if !(crate_root && UNWRAP_SKIP.iter().any(|s| name == *s)) {
                     walk(&p, out);
                 }
             } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
@@ -662,19 +673,134 @@ fn unwrap_sources() -> std::collections::BTreeMap<String, String> {
                 .map(|c| c.as_os_str().to_string_lossy())
                 .collect::<Vec<_>>()
                 .join("/");
-            (key, std::fs::read_to_string(&p).unwrap_or_default())
+            let text =
+                std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+            (key, text)
         })
         .collect()
 }
 
-/// `#[cfg(all(test, ...))]` is test-only too: spelled as `#[cfg(test)]` so the cut takes it.
-fn test_cfgs_as_one(src: &str) -> String {
-    let mut s = src.to_string();
-    while let Some(p) = s.find("#[cfg(all(test,") {
-        let end = s[p..].find(']').map_or(s.len(), |e| p + e + 1);
-        s.replace_range(p..end, "#[cfg(test)]");
+/// Whether a cfg predicate holds in the shipped app, where `test` and the `testing` feature are off and anything
+/// else may be on: `Some(false)` never, `Some(true)` always, `None` it depends.
+fn cfg_in_app(pred: &str) -> Option<bool> {
+    let p: String = pred.chars().filter(|c| !c.is_whitespace()).collect();
+    let args = |inner: &str| -> Vec<Option<bool>> {
+        let (mut out, mut depth, mut start) = (Vec::new(), 0, 0);
+        for (i, c) in inner.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(cfg_in_app(&inner[start..i]));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if !inner[start..].is_empty() {
+            out.push(cfg_in_app(&inner[start..]));
+        }
+        out
+    };
+    let call = |name: &str| {
+        p.strip_prefix(name)
+            .and_then(|r| r.strip_prefix('('))
+            .and_then(|r| r.strip_suffix(')'))
+            .map(|r| r.to_string())
+    };
+    if let Some(inner) = call("all") {
+        let a = args(&inner);
+        if a.contains(&Some(false)) {
+            Some(false)
+        } else if a.iter().all(|v| *v == Some(true)) {
+            Some(true)
+        } else {
+            None
+        }
+    } else if let Some(inner) = call("any") {
+        let a = args(&inner);
+        if a.contains(&Some(true)) {
+            Some(true)
+        } else if a.iter().all(|v| *v == Some(false)) {
+            Some(false)
+        } else {
+            None
+        }
+    } else if let Some(inner) = call("not") {
+        cfg_in_app(&inner).map(|v| !v)
+    } else if p == "test" || p == "feature=\"testing\"" {
+        Some(false)
+    } else {
+        None
     }
-    s
+}
+
+/// `src` with every `#[cfg(..)]` and `#![cfg(..)]` whose predicate never holds in the app spelled `#[cfg(test)]` and
+/// `#![cfg(test)]`, so the cut and the declaration reader see one form.
+fn test_cfgs_as_one(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(at) = rest.find("cfg(") {
+        let head = &rest[..at];
+        let inner = head.ends_with("#[") || head.ends_with("#![");
+        let body = &rest[at + 4..];
+        let mut depth = 1;
+        let close = body.char_indices().find_map(|(i, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(i)
+        });
+        match close {
+            Some(c)
+                if inner
+                    && body[c + 1..].starts_with(']')
+                    && cfg_in_app(&body[..c]) == Some(false) =>
+            {
+                out.push_str(head);
+                out.push_str("cfg(test)");
+                rest = &body[c + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..at + 4]);
+                rest = body;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `src` with its comments blanked (their line breaks kept), its char literals emptied, and every string that spans
+/// lines or holds a `#` or a brace emptied, so no attribute, declaration or brace is read out of text that is not code.
+fn code_only(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let n = literal_len(b, i);
+        if n == 0 {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        let tok = &b[i..i + n];
+        let ident = tok.iter().all(|&c| c == b'_' || c.is_ascii_alphanumeric());
+        if tok.starts_with(b"//") || tok.starts_with(b"/*") {
+            out.extend(tok.iter().filter(|&&c| c == b'\n'));
+            out.push(b' ');
+        } else if tok[0] == b'\'' {
+            out.extend_from_slice(b"''");
+        } else if !ident && tok.iter().any(|&c| matches!(c, b'\n' | b'#' | b'{' | b'}')) {
+            out.extend_from_slice(b"\"\"");
+        } else {
+            out.extend_from_slice(tok);
+        }
+        i += n;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `a/b/../c` as `a/c`.
@@ -692,8 +818,9 @@ fn joined(dir: &str, rel: &str) -> String {
     parts.join("/")
 }
 
-/// The outline modules `path` declares (`mod x;`), as the files they may live in, each with whether a test-only cfg
-/// gates it. A `#[path]` is read from the declaring file's folder.
+/// The outline modules `path` declares (`mod x;`, also inside an inline `mod m { .. }`), as the files they may live
+/// in, each with whether a cfg that never holds in the app gates it or an inline module around it. A `#[path]` is read
+/// from the declaring file's folder. Comments and strings are not read.
 fn mod_decls(path: &str, text: &str) -> Vec<(String, bool)> {
     let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = file.trim_end_matches(".rs");
@@ -702,36 +829,61 @@ fn mod_decls(path: &str, text: &str) -> Vec<(String, bool)> {
     } else {
         format!("{dir}/{stem}")
     };
-    let text = test_cfgs_as_one(text);
+    let code = code_only(&test_cfgs_as_one(text));
     let (mut gated, mut at) = (false, None::<String>);
+    // The inline modules open around the line: name, gated, and the brace depth outside it.
+    let mut inline: Vec<(String, bool, usize)> = Vec::new();
+    let mut depth = 0usize;
     let mut out = Vec::new();
-    for line in text.lines() {
+    for line in code.lines() {
         let mut l = line.trim();
         while l.starts_with("#[") {
             let end = l.find(']').map_or(l.len(), |e| e + 1);
             let attr = &l[..end];
             if attr == "#[cfg(test)]" {
                 gated = true;
-            } else if let Some(p) = attr.strip_prefix("#[path = \"") {
-                at = Some(p.trim_end_matches("\"]").to_string());
+            } else if attr.starts_with("#[path") {
+                at = attr.split('"').nth(1).map(str::to_string);
             }
             l = l[end..].trim_start();
         }
         if l.is_empty() {
             continue;
         }
-        let decl = ["pub(crate) mod ", "pub(super) mod ", "pub mod ", "mod "]
+        let named = ["pub(crate) mod ", "pub(super) mod ", "pub mod ", "mod "]
             .iter()
             .find_map(|v| l.strip_prefix(v))
-            .and_then(|r| r.strip_suffix(';'))
-            .filter(|n| n.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()));
-        if let Some(name) = decl {
-            match at.take() {
-                Some(p) => out.push((joined(dir, &p), gated)),
+            .map(|r| {
+                let n = r
+                    .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+                    .unwrap_or(r.len());
+                (&r[..n], r[n..].trim_start())
+            });
+        let outer = inline.iter().any(|m| m.1);
+        let here: String = inline.iter().map(|m| format!("/{}", m.0)).collect();
+        match named {
+            Some((name, ";")) if !name.is_empty() => match at.take() {
+                Some(p) => out.push((joined(&format!("{dir}{here}"), &p), gated || outer)),
                 None => {
-                    out.push((format!("{base}/{name}.rs"), gated));
-                    out.push((format!("{base}/{name}/mod.rs"), gated));
+                    out.push((format!("{base}{here}/{name}.rs"), gated || outer));
+                    out.push((format!("{base}{here}/{name}/mod.rs"), gated || outer));
                 }
+            },
+            Some((name, rest)) if !name.is_empty() && rest.starts_with('{') => {
+                inline.push((name.to_string(), gated || outer, depth));
+            }
+            _ => {}
+        }
+        for c in l.bytes() {
+            match c {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if inline.last().is_some_and(|m| m.2 == depth) {
+                        inline.pop();
+                    }
+                }
+                _ => {}
             }
         }
         (gated, at) = (false, None);
@@ -739,29 +891,35 @@ fn mod_decls(path: &str, text: &str) -> Vec<(String, bool)> {
     out
 }
 
-/// The files that only build for tests: a file that says `#![cfg(test)]`, a module a test-only cfg declares, and every
-/// module such a file declares in turn.
+/// The files that only build for tests: one whose own `#![cfg(..)]` never holds in the app, and one every
+/// declaration of which is gated by such a cfg or sits in a test-only file.
 fn test_only_files(
     src: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeSet<String> {
+    let mut decls: std::collections::BTreeMap<&str, Vec<(&str, bool)>> = Default::default();
+    for (path, text) in src {
+        for (child, gated) in mod_decls(path, text) {
+            if let Some((child, _)) = src.get_key_value(&child) {
+                decls.entry(child.as_str()).or_default().push((path, gated));
+            }
+        }
+    }
     let mut test: std::collections::BTreeSet<String> = src
         .iter()
-        .filter(|(_, t)| t.lines().any(|l| l.trim() == "#![cfg(test)]"))
+        .filter(|(_, t)| code_only(&test_cfgs_as_one(t)).contains("#![cfg(test)]"))
         .map(|(p, _)| p.clone())
         .collect();
     loop {
-        let mut grew = false;
-        for (path, text) in src {
-            let whole = test.contains(path);
-            for (child, gated) in mod_decls(path, text) {
-                if (gated || whole) && src.contains_key(&child) && test.insert(child) {
-                    grew = true;
-                }
-            }
-        }
-        if !grew {
+        let more: Vec<String> = decls
+            .iter()
+            .filter(|(child, _)| !test.contains(**child))
+            .filter(|(_, by)| by.iter().all(|(p, gated)| *gated || test.contains(*p)))
+            .map(|(child, _)| child.to_string())
+            .collect();
+        if more.is_empty() {
             return test;
         }
+        test.extend(more);
     }
 }
 
@@ -806,16 +964,23 @@ fn unwrap_counts(
     (counts, unread)
 }
 
-/// `count path` lines; `#` starts a comment.
+/// `count path` lines; `#` starts a comment. A path listed twice fails.
 fn unwrap_baseline(text: &str) -> std::collections::BTreeMap<String, usize> {
-    text.lines()
+    let mut out = std::collections::BTreeMap::new();
+    for l in text
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| {
-            let (n, p) = l.split_once(' ').expect("`count path`");
-            (p.trim().to_string(), n.parse().expect("a count"))
-        })
-        .collect()
+    {
+        let (n, p) = l.split_once(' ').expect("`count path`");
+        let n: usize = n.parse().expect("a count");
+        assert!(
+            out.insert(p.trim().to_string(), n).is_none(),
+            "{} is listed twice",
+            p.trim()
+        );
+    }
+    out
 }
 
 /// What differs between the tree's counts and the baseline, one sentence per file.
@@ -855,11 +1020,23 @@ fn unwrap_drift(
 #[test]
 fn unwraps_outside_tests_never_rise_in_the_app() {
     let src = unwrap_sources();
-    assert!(
-        src.keys()
-            .all(|p| !p.split('/').any(|s| UNWRAP_SKIP.contains(&s))),
-        "a skipped folder was read"
-    );
+    let skipped = |p: &str| {
+        let mut dir = Path::new(p).parent();
+        while let Some(d) = dir {
+            let named = d
+                .file_name()
+                .is_some_and(|n| UNWRAP_SKIP.iter().any(|s| n == *s));
+            if named
+                && d.parent()
+                    .is_some_and(|c| root().join(c).join("Cargo.toml").is_file())
+            {
+                return true;
+            }
+            dir = d.parent();
+        }
+        false
+    };
+    assert!(!src.keys().any(|p| skipped(p)), "a skipped folder was read");
     let (counts, unread) = unwrap_counts(&src);
     assert!(
         unread.is_empty(),
@@ -872,33 +1049,59 @@ fn unwraps_outside_tests_never_rise_in_the_app() {
     assert!(drift.is_empty(), "{}", drift.join("\n"));
 }
 
-/// The ratchet's controls on the real tree: one more `.unwrap()` in a product file is named with its new count; one
-/// inside a `#[cfg(test)]` item or in a test-only file is not counted.
+/// The ratchet's controls on the real tree: one more `.unwrap()` in a product file under each root, and in a product
+/// file that has none, is named with its new count; one inside a `#[cfg(test)]` item or in a file a test-only cfg
+/// declares is not counted. A `tests` module folder inside `src` is read.
 #[test]
 fn the_unwrap_ratchet_sees_a_planted_unwrap_and_not_one_in_test_code() {
     let src = unwrap_sources();
+    assert!(
+        src.keys()
+            .any(|p| p.contains("/src/") && p.split('/').any(|s| s == "tests")),
+        "no tests module folder inside src was read"
+    );
     let (counts, _) = unwrap_counts(&src);
     let test = test_only_files(&src);
-    let planted = "\nfn planted() -> u8 {\n    None::<u8>.unwrap()\n}\n";
-    let (target, n) = counts.iter().next().expect("a product file with an unwrap");
-    let mut more = src.clone();
-    more.get_mut(target).expect("the file").push_str(planted);
-    let drift = unwrap_drift(&unwrap_counts(&more).0, &counts);
-    assert_eq!(drift.len(), 1, "{drift:?}");
-    assert!(
-        drift[0].starts_with(&format!("{target} has {} ", n + 1)),
-        "{}",
-        drift[0]
+    let product: Vec<&String> = src.keys().filter(|p| !test.contains(*p)).collect();
+    let mut targets: Vec<&String> = UNWRAP_ROOTS
+        .iter()
+        .map(|r| {
+            *product
+                .iter()
+                .find(|p| p.starts_with(&format!("{r}/")))
+                .expect("a product file under each root")
+        })
+        .collect();
+    targets.push(
+        product
+            .iter()
+            .find(|p| !counts.contains_key(**p))
+            .expect("a product file with no unwrap"),
     );
+    targets.sort();
+    targets.dedup();
+    let planted = "\nfn planted() -> u8 {\n    None::<u8>.unwrap()\n}\n";
+    let mut more = src.clone();
+    for t in &targets {
+        more.get_mut(*t).expect("the file").push_str(planted);
+    }
+    let drift = unwrap_drift(&unwrap_counts(&more).0, &counts);
+    assert_eq!(drift.len(), targets.len(), "{drift:?}");
+    for (t, line) in targets.iter().zip(&drift) {
+        let n = counts.get(*t).copied().unwrap_or(0);
+        assert!(line.starts_with(&format!("{t} has {} ", n + 1)), "{line}");
+    }
 
     let mut gated = src.clone();
-    gated
-        .get_mut(target)
-        .expect("the file")
-        .push_str(&format!("\n#[cfg(test)]\nmod planted {{{planted}}}\n"));
+    for t in &targets {
+        gated
+            .get_mut(*t)
+            .expect("the file")
+            .push_str(&format!("\n#[cfg(test)]\nmod planted {{{planted}}}\n"));
+    }
     let file = test
         .iter()
-        .find(|p| !src[*p].contains("#![cfg(test)]"))
+        .find(|p| !src[*p].contains("#![cfg("))
         .expect("a file a test-only cfg declares");
     gated.get_mut(file).expect("the file").push_str(planted);
     assert!(unwrap_drift(&unwrap_counts(&gated).0, &counts).is_empty());
@@ -951,4 +1154,121 @@ fn the_unwrap_ratchet_reads_test_modules_paths_comments_and_strings() {
             "x/src/lib.rs has 1 `.unwrap()` outside tests, 0 allowed: return the error, or name why it cannot fail with `.expect(\"...\")`".to_string(),
         ]
     );
+}
+
+/// A small tree from `(path, text)` pairs.
+fn tree_of(files: &[(&str, String)]) -> std::collections::BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.clone()))
+        .collect()
+}
+
+/// Only real attributes and declarations decide what is test code: the same lines inside a comment or a string do
+/// not leave a file out, a comment between `#[cfg(test)]` and its `mod x;` does not drop the gate, and a module
+/// declared inside an inline test module is test code.
+#[test]
+fn the_unwrap_ratchet_reads_only_real_attributes_and_declarations() {
+    let u = "fn u() { Some(1).unwrap(); }\n";
+    let src = tree_of(&[
+        (
+            "y/src/lib.rs",
+            "mod a;\nmod b;\n/*\n#[cfg(test)] mod real;\n*/\nmod real;\n#[cfg(test)]\n/// Doc.\n// Note.\nmod gated;\nmod z;\n#[cfg(test)]\nmod inner {\n    fn f() { let _ = \"}\"; }\n    mod nested;\n}\nmod open {\n    mod shipped;\n}\n"
+                .to_string(),
+        ),
+        ("y/src/inner/nested.rs", u.to_string()),
+        ("y/src/open/shipped.rs", u.to_string()),
+        ("y/src/a.rs", format!("/*\n#![cfg(test)]\n*/\n{u}")),
+        ("y/src/b.rs", format!("const R: &str = r#\"\n#![cfg(test)]\n\"#;\n{u}")),
+        ("y/src/real.rs", u.to_string()),
+        ("y/src/gated.rs", u.to_string()),
+        ("y/src/z.rs", format!("#![cfg(test)]\n{u}")),
+    ]);
+    let (counts, unread) = unwrap_counts(&src);
+    assert!(unread.is_empty());
+    let got: Vec<&str> = counts.keys().map(String::as_str).collect();
+    assert_eq!(
+        got,
+        [
+            "y/src/a.rs",
+            "y/src/b.rs",
+            "y/src/open/shipped.rs",
+            "y/src/real.rs"
+        ]
+    );
+}
+
+/// A file is test code only when every declaration that reaches it is: one product `mod` keeps it counted.
+#[test]
+fn a_file_declared_for_tests_and_for_product_is_counted() {
+    let u = "fn u() { Some(1).unwrap(); }\n";
+    let gated = "#[cfg(test)]\n#[path = \"shared.rs\"]\nmod shared;\n".to_string();
+    let open = "#[path = \"shared.rs\"]\nmod shared;\n".to_string();
+    let tree = |b: String| {
+        tree_of(&[
+            ("y/src/lib.rs", "mod a;\nmod b;\n".to_string()),
+            ("y/src/a.rs", gated.clone()),
+            ("y/src/b.rs", b),
+            ("y/src/shared.rs", u.to_string()),
+        ])
+    };
+    assert_eq!(
+        unwrap_counts(&tree(open.clone())).0.get("y/src/shared.rs"),
+        Some(&1)
+    );
+    assert!(unwrap_counts(&tree(gated.clone())).0.is_empty());
+}
+
+/// Code behind a cfg that needs `test` or the `testing` feature never ships (`testing` is off in the release app:
+/// `the_release_app_turns_no_testing_feature_on`), whatever the order and spacing; any other cfg ships.
+#[test]
+fn test_support_behind_test_or_testing_is_not_counted() {
+    let item = |cfg: &str| {
+        format!("#[cfg({cfg})]\npub mod m {{\n    pub fn f() {{ Some(1).unwrap(); }}\n}}\n")
+    };
+    for cfg in [
+        "test",
+        "any(test, feature = \"testing\")",
+        "any(feature=\"testing\",test)",
+        "all(unix, test)",
+        "all( test , unix )",
+        "feature = \"testing\"",
+        "all(not(windows), any(test, feature = \"testing\"))",
+    ] {
+        let src = tree_of(&[("y/src/lib.rs", item(cfg))]);
+        assert!(unwrap_counts(&src).0.is_empty(), "{cfg}");
+    }
+    for cfg in [
+        "not(test)",
+        "feature = \"peers\"",
+        "any(unix, feature = \"peers\")",
+        "any(test, feature = \"catalog\")",
+        "not(all(test, unix))",
+    ] {
+        let src = tree_of(&[("y/src/lib.rs", item(cfg))]);
+        assert_eq!(unwrap_counts(&src).0.get("y/src/lib.rs"), Some(&1), "{cfg}");
+    }
+    let whole = tree_of(&[(
+        "y/src/lib.rs",
+        "#![cfg(any(test, feature = \"testing\"))]\nfn f() { Some(1).unwrap(); }\n".to_string(),
+    )]);
+    assert!(unwrap_counts(&whole).0.is_empty());
+}
+
+/// A `<` or `<<` that is not a generic inside a test item does not hide the product item after it.
+#[test]
+fn the_cut_ends_a_test_item_after_a_comparison_or_a_shift() {
+    for test_item in ["1 < 2", "1 << 2", "1 <= 2"] {
+        let src = format!("const X: [bool; 2] = [\n    #[cfg(test)]\n    {test_item},\n    maybe().unwrap(),\n];\n");
+        assert_eq!(unwraps_outside_tests(&src), Some(1), "{src}");
+    }
+    let generic = "struct S {\n    #[cfg(test)]\n    a: HashMap<u8, Vec<u8>>,\n    b: u8,\n}\nfn f() { g().unwrap(); }\n";
+    assert_eq!(unwraps_outside_tests(generic), Some(1));
+}
+
+/// A path listed twice in the baseline is a mistake, not the later number.
+#[test]
+#[should_panic(expected = "listed twice")]
+fn a_path_listed_twice_in_the_unwrap_baseline_fails() {
+    unwrap_baseline("1 a.rs\n2 a.rs\n");
 }

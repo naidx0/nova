@@ -23,19 +23,18 @@ fn native() -> PathBuf {
 
 /// `cargo tree` on the native workspace with `args`, leaving native/Cargo.lock as it found it.
 fn tree(args: &[&str]) -> String {
+    tree_with("normal,build,features", args)
+}
+
+/// [`tree`] following the `edges` given.
+fn tree_with(edges: &str, args: &[&str]) -> String {
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let lock = native().join("Cargo.lock");
     let before = std::fs::read(&lock).expect("read native/Cargo.lock");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
     cmd.current_dir(native())
-        .args([
-            "tree",
-            "--manifest-path",
-            "Cargo.toml",
-            "-e",
-            "normal,build,features",
-        ])
+        .args(["tree", "--manifest-path", "Cargo.toml", "-e", edges])
         .args(args);
     // No console window flashes on Windows (CREATE_NO_WINDOW; seq-guards takes no dependencies).
     #[cfg(windows)]
@@ -89,6 +88,35 @@ fn the_release_app_leaves_the_scene_catalog_out() {
         features_of(&shot, "nova-scenes").iter().any(|f| f == "catalog"),
         "RULE release-footprint: `--features shot` must enable nova-scenes/catalog (scene renders read \
          the registry). FIX: native/app/Cargo.toml `shot = [\"catalog\", ...]`.\n{shot}"
+    );
+}
+
+/// The `testing` features (seq-shell's test helpers, seq-vault's throwaway store) are for tests only: the release app
+/// turns none on, so code behind `cfg(any(test, feature = "testing"))` never ships and the unwrap ratchet
+/// (`guards.rs`) leaves it out. With dev-dependencies followed the same scan finds one, so it can fail.
+#[test]
+fn the_release_app_turns_no_testing_feature_on() {
+    let on = |t: &str| {
+        t.lines()
+            .filter(|l| l.contains(" feature \"testing\""))
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let release = tree(&["--target", "all", "-p", "sequence"]);
+    assert!(
+        on(&release).is_empty(),
+        "RULE release-footprint: the release app turns a `testing` feature on: {:?}. FIX: keep `testing` in \
+         dev-dependencies only.",
+        on(&release)
+    );
+    let dev = tree_with(
+        "normal,build,dev,features",
+        &["--target", "all", "-p", "sequence"],
+    );
+    assert!(
+        !on(&dev).is_empty(),
+        "the scan finds no `testing` even in dev-dependencies; the probe is broken"
     );
 }
 

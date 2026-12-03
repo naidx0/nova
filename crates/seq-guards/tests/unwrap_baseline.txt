@@ -35,7 +35,6 @@
 4 crates/seq-shell/src/peers/blob_store.rs
 21 crates/seq-shell/src/peers/commands.rs
 8 crates/seq-shell/src/peers/devices.rs
-8 crates/seq-shell/src/peers/github_link.rs
 7 crates/seq-shell/src/pr_watch.rs
 2 crates/seq-shell/src/provider_status.rs
 4 crates/seq-shell/src/providers.rs
