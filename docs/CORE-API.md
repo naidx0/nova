@@ -4184,6 +4184,38 @@ on its own thread on events only (`on_mem_ops`, the network, a peer command; 500
 a connected member is half open), keeps pinned keys and heads in the peer store under `sync`, and after taking notes
 emits `memory://changed` with `{ uids, synced }`: the changed notes' uids (at most 64) and how many operations were new.
 
+## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
+
+The computers of one device circle can see each other's threads, projects and folders. One computer asks another over
+the peer node's `env` channel (`seq_peer::env::CHANNEL`), sealed for one computer at a time; `IrohNode::restrict("env",
+circle members)` drops anyone else's frames on it, and the answering computer refuses a call from a key outside its
+circle (a friend, a teammate) with `forbidden` before any method runs. Frames are JSON inside the sealed envelope
+(`seq_peer::env::Frame`, tagged by `t`): `call { id, method, args }`, `reply { id, value }`, `refused { id, code,
+message }`, at most 512 KiB each (`too_large` when an answer does not fit). A reply counts only from the computer the
+question went to, for a question still waiting; a question with no answer in 15 s is given up.
+
+A call is a command name and a JSON argument object, as `chatapi::call` takes them; `envapi::call` answers it, and
+`envapi::COMMANDS` and this table are the same set (a core test reads this section). A refusal is `{ code, message }`:
+`invalid`, `not_found`, `refused` (outside the shared folders, or a secret), `unknown_command`, `forbidden`, `too_large`.
+
+| Command | Arguments | Answer |
+|---|---|---|
+| `env_describe` | none | `{ name, os, online: true }`: the computer's name as its devices list it and `std::env::consts::OS`. |
+| `threads_list` | `limit?` (at most 200) | `{ threads: [{ uid, title, agent, kind, status, project, updated_at, archived }] }`: the threads this computer owns, newest first; `uid` is the thread's portable id (`Store::sync_uid("thread", id)`), `project` its folder there. A copy of another computer's thread is not listed. |
+| `projects_list` | none | `{ projects: [{ name, path, remote }] }`: its project folders; `remote` is the git remote as `host/owner/repo`, `null` without one. |
+| `dir_list` | `path?` | `{ path, parent, entries: [{ name, path, dir }], more }`: the folder's entries, folders first, at most 500 (`more` when there are others). With no `path`, the roots: the home folder, then each project folder outside it (`path` and `parent` null). `parent` is null where the folder above is not shared. |
+| `file_read` | `path`, `offset?` | `{ path, offset, text, total, binary }`: at most 64 KiB of a regular file from byte `offset`, cut on a character boundary; `total` is the file's size; a file that is not text (a zero byte in its first 8 KiB) answers `binary: true` and no text. |
+
+**What is shared.** A path is answered only under the computer's roots (`envapi::Roots`): its home folder and every project
+folder, compared after links are followed. Never inside a folder Sequence keeps its own data in (`runfolder::own_folders`:
+the data folder, the app's store, a debug profile's store), and never a place people keep secrets
+(`approval::secret_path`: `.ssh`, cloud and registry logins, browser profiles, the agent CLIs' logins, a `.env` file). A
+listing leaves those entries out; naming one is `refused`. A relative path is `invalid`.
+
+**In the app.** `seq_shell::peers::env::spawn` runs the engine on its own thread once the peer node runs, on events only
+(the network, a question from this computer). `EnvHandle::call(key, command, args, wait)` asks the linked computer `key`
+and waits for its answer (`{ code: "offline" }` when none comes in time).
+
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 
 Settings > Account is the optional sign-in on top of the device-to-device model (`seq-id`, served by `seq-idd`;

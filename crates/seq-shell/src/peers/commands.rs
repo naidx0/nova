@@ -25,6 +25,8 @@ pub struct PeersApp {
     m: Mutex<Option<Machine>>,
     why: String,
     wake: Wake,
+    /// How this computer asks the person's other computers (`peers/env.rs`), once that runs.
+    env: std::sync::OnceLock<super::env::EnvHandle>,
 }
 
 pub type Peers = Arc<PeersApp>;
@@ -42,6 +44,7 @@ impl PeersApp {
             m: Mutex::new(None),
             why: why.into(),
             wake: Wake::new(),
+            env: Default::default(),
         }
     }
 
@@ -50,6 +53,7 @@ impl PeersApp {
             m: Mutex::new(Some(m)),
             why: String::new(),
             wake: Wake::new(),
+            env: Default::default(),
         }
     }
 
@@ -79,6 +83,15 @@ impl PeersApp {
 
     pub fn running(&self) -> bool {
         self.m.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// How this computer asks its person's other computers, once `peers::env::spawn` runs.
+    pub fn env(&self) -> Option<&super::env::EnvHandle> {
+        self.env.get()
+    }
+
+    pub(crate) fn set_env(&self, h: super::env::EnvHandle) {
+        let _ = self.env.set(h);
     }
 
     /// The app exits: the network closes (and the router's port mapping with it).

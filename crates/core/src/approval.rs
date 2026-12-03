@@ -1734,6 +1734,18 @@ fn names_secret(t: &[String], how: How) -> bool {
         })
 }
 
+/// Whether the path `p` (as the file system names it, no wildcards) is, or is inside, a place people keep secrets
+/// ([`SECRETS`], a `.env` file): what another of the person's computers may never list or read
+/// (`crate::envapi`).
+pub fn secret_path(p: &std::path::Path) -> bool {
+    let how = How {
+        files: true,
+        broad: false,
+        dots: false,
+    };
+    names_secret(&path_names(&p.to_string_lossy()).0, how)
+}
+
 /// This person's home folder as the process knows it (`HOME`, `USERPROFILE`), canonical.
 fn homes() -> &'static [std::path::PathBuf] {
     static HOMES: std::sync::OnceLock<Vec<std::path::PathBuf>> = std::sync::OnceLock::new();

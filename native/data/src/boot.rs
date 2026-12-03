@@ -167,6 +167,8 @@ pub(crate) fn wake_peers(api: &Api, data: &Path, start: &PeerStart, need: Need, 
         spawn_pump(live.clone(), p.clone());
         // The person's memory goes between their own computers while the node runs (MEMORY-SYNC S7), on events only.
         seq_shell::peers::sync::spawn(live.store.clone(), live.events.clone(), p.clone());
+        // The person's computers see each other's threads, projects and folders (peers/env.rs), on events only.
+        seq_shell::peers::env::spawn(live.store.clone(), p.clone(), Box::new(|s: &Store| sequence_core::envapi::Roots::here(s)));
         // The person's computers signed in to one GitHub account find each other and link (github_link.rs).
         seq_shell::peers::github_link::spawn(p.clone());
         // The company corpus: served to the circle, kept current from its sources (peers/corpus.rs).

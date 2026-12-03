@@ -1,5 +1,6 @@
-// Two computers check (d4): run on each of two machines, this proves a device code links them and the link's chat and
-// memory cross it both ways, with no direct path at all (the node binds no direct transport).
+// Two computers check (d4): run on each of two machines, this proves a device code links them, the link's chat and
+// memory cross it both ways, and each sees the other's threads and folders, with no direct path at all (the node binds
+// no direct transport).
 //
 //   maker:   node scripts/two-computers-check.mjs maker --node <two_computers test binary>
 //   joiner:  node scripts/two-computers-check.mjs joiner --node <two_computers test binary>
@@ -14,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const STEPS = ["link", "approve", "sync out", "sync back", "relay-only"];
+export const STEPS = ["link", "approve", "sync out", "sync back", "threads and folders", "relay-only"];
 
 const STEP_MS = 120_000;
 const POLL_MS = 400;
@@ -174,6 +175,14 @@ export async function check(role, node, { stepMs = STEP_MS, code } = {}) {
     out["sync back"] = "the other machine's text or note never arrived here";
     return out;
   }
+  // The other computer's threads and folders over the env channel: the thread it just made is in its list, and its
+  // shared folders list.
+  await node.must({ cmd: "make_thread", title: `two-computers thread on the ${mine}` });
+  out["threads and folders"] = (await wait(async () => {
+    const threads = (await node.ask({ cmd: "env", method: "threads_list" })).value?.threads ?? [];
+    const roots = (await node.ask({ cmd: "env", method: "dir_list" })).value?.entries ?? [];
+    return threads.some((t) => t.title === `two-computers thread on the ${theirs}`) && roots.length > 0;
+  })) || "the other computer's threads or folders never came over the env channel";
   out["relay-only"] = (await wait(async () => {
     const peers = (await node.ask({ cmd: "status" })).status?.peers ?? [];
     return peers.length > 0 && peers.every((p) => p.direct === false);
