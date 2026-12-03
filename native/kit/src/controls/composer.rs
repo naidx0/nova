@@ -1191,7 +1191,7 @@ impl Composer {
     }
 
     /// The mode's width in a tail of width `tail_w` (its gap before send included): what is left of its room after the
-    /// tail and the words' share, at most [`MODE_MAX_W`], and none under [`MODE_MIN_W`]. The mode gives way first, so
+    /// tail and the words' share, at most [`MODE_MAX_W`]; squeezed under [`MODE_MIN_W`], none. The mode gives way first, so
     /// the tail's own fit (its effort, its version) is never moved by it.
     fn mode_fit(&self, tail_w: f32, window: &Window) -> f32 {
         let Some(mode) = self.agent_mode.as_ref() else { return 0.0 };
@@ -1208,8 +1208,14 @@ impl Composer {
         } else {
             b - TEXT_X - TEXT_RIGHT - tail_w - TAIL_ROOM
         } - TAIL_GAP;
-        let w = want.min(room);
-        if w < MODE_MIN_W { 0.0 } else { w }
+        // A short mode that fits is drawn whole; a squeezed one keeps at least the minimum or goes.
+        if room >= want {
+            want
+        } else if room < MODE_MIN_W {
+            0.0
+        } else {
+            room
+        }
     }
 
     /// What the box shows between its words and send.
@@ -3364,6 +3370,19 @@ mod tests {
         assert!(cx.debug_bounds("cmp-model-mode").is_none(), "cleared, gone");
     }
 
+    /// A short mode ("Ask", "Code", narrower than the least a squeezed mode keeps) is drawn whole in a box with room;
+    /// only a squeezed mode gives way.
+    #[gpui::test]
+    fn a_short_mode_is_drawn_whole_where_there_is_room(cx: &mut gpui::TestAppContext) {
+        let (composer, cx) = model_box(cx);
+        for short in ["Ask", "Code"] {
+            composer.update(cx, |c, cx| c.set_agent_mode(Some(short.into()), cx));
+            settle_draw(cx);
+            assert!(cx.debug_bounds("cmp-model-mode").is_some(), "{short}: drawn");
+            assert_eq!(composer.read_with(cx, |c, _| c.shown_mode()), Some(short.to_string()));
+        }
+    }
+
     /// The smallest box with a long model and a long mode: the mode gives way (cut short with an ellipsis, then gone), so
     /// the tail never reaches send and nothing leaves the box, in one row and in two layers.
     #[gpui::test]
@@ -3389,6 +3408,10 @@ mod tests {
             assert!(tail.left() >= boxed.left() && send.right() <= boxed.right(), "{w} {tall}: inside the box: {boxed:?} {tail:?} {send:?}");
             if let Some(mode) = cx.debug_bounds("cmp-model-mode") {
                 assert!(mode.right() <= tail.right() && f32::from(mode.size.width) <= MODE_MAX_W + 0.5, "{w} {tall}: the mode is cut to its room: {mode:?}");
+            }
+            if (w, tall) == (360.0, false) {
+                assert!(cx.debug_bounds("cmp-model-mode").is_none(), "the narrowest one row: the mode is gone");
+                assert_eq!(composer.read_with(cx, |c, _| c.shown_mode()), None);
             }
         }
         // Wide, it shows (cut); the narrowest one row has no room for it.
