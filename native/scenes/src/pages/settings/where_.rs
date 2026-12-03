@@ -2674,7 +2674,6 @@ mod devices_tests {
             clock += 500;
             desk.pump(clock).unwrap();
             home.with(|m| m.pump(nova_data::now_ms())).unwrap();
-            cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://changed".into(), payload: json!({}) })));
             cx.run_until_parked();
         }
         assert_eq!(told(cx, &said), 0, "it left without a click");
@@ -2723,14 +2722,15 @@ mod devices_tests {
         let here = home.with(|m| Ok(m.key().to_hex())).unwrap();
         assert!(desk.unlink(&here, clock).unwrap());
         let ended = |api: &Api| api.devices_list().unwrap().ended_there.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        // Until the row is on screen: drawn on the `devices://changed` this computer's node sends, never one the test
+        // sends.
         for _ in 0..200 {
-            if !ended(&api).is_empty() {
+            if cx.debug_bounds("device-gone-0").is_some() {
                 break;
             }
             clock += 500;
             desk.pump(clock).unwrap();
             home.with(|m| m.pump(nova_data::now_ms())).unwrap();
-            cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://changed".into(), payload: json!({}) })));
             cx.run_until_parked();
         }
         assert_eq!(ended(&api), ["Desk PC"]);
