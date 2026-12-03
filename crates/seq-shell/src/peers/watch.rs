@@ -42,6 +42,8 @@ const RUNS_MAX: usize = 4;
 pub const ITEM_MAX: usize = seq_peer::env::FRAME_MAX - 64 * 1024;
 /// What a watcher shows in place of what did not fit an item (the device sync carries all of it).
 const CUT: &str = "[earlier output of this run is not shown live]";
+// A whole shell always fits one item.
+const _: () = assert!(sequence_core::envapi::SHELL_BYTES <= ITEM_MAX);
 
 fn json_len<T: Serialize>(v: &T) -> usize {
     serde_json::to_vec(v).map_or(usize::MAX, |b| b.len())

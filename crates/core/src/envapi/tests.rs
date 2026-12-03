@@ -609,3 +609,39 @@ fn the_shell_names_this_computers_threads_with_their_status_and_its_questions() 
         }]
     );
 }
+
+/// However many threads and questions there are and however long their text, a whole shell fits one item of a watch
+/// ([`SHELL_BYTES`]): titles, statuses, labels, tools and question ids are cut, and the questions are the first
+/// [`APPROVALS_MAX`]. Each character here takes six bytes as JSON, the most one can. Control: a short title goes whole.
+#[test]
+fn a_whole_shell_always_fits_one_item() {
+    let s = Store::memory_db().unwrap();
+    let long = "\u{1}".repeat(10_000);
+    for _ in 0..THREADS_MAX {
+        let t = s.create_thread(&long, "claude", None).unwrap();
+        s.sync_uid("thread", &t.to_string()).unwrap();
+    }
+    let short = s.create_thread("Fix the build", "claude", None).unwrap();
+    s.sync_uid("thread", &short.to_string()).unwrap();
+    let asked: Vec<(i64, ShellApproval)> = (0..4 * APPROVALS_MAX)
+        .map(|_| {
+            let a = ShellApproval {
+                id: long.clone(),
+                thread: String::new(),
+                label: long.clone(),
+                tool: long.clone(),
+            };
+            (short, a)
+        })
+        .collect();
+    let sh = shell(&s, &asked).unwrap();
+    let bytes = serde_json::to_vec(&sh).unwrap().len();
+    assert!(bytes <= SHELL_BYTES, "a whole shell is {bytes} bytes");
+    assert_eq!(
+        (sh.threads.len(), sh.approvals.len()),
+        (THREADS_MAX, APPROVALS_MAX)
+    );
+    let _ = (sh.threads.iter())
+        .find(|t| t.title == "Fix the build")
+        .expect("control: a short title goes whole");
+}

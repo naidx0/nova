@@ -32,6 +32,20 @@ pub const SCAN_MAX: usize = 4 * DIR_MAX;
 pub const READ_PAGE: usize = 64 * 1024;
 /// Threads one `threads_list` gives at most, and a computer's shell holds at most.
 pub const THREADS_MAX: usize = 200;
+/// Questions a computer's shell holds at most (there are few).
+pub const APPROVALS_MAX: usize = 32;
+/// Bytes a whole shell takes as JSON at most, so it always fits one item of a watch: what bounds it is the counts
+/// above and the characters below (each at most six bytes as JSON).
+pub const SHELL_BYTES: usize = 320 * 1024;
+/// Characters of a thread's title, and of a question's label, a shell gives at most.
+const SHELL_TEXT_MAX: usize = 120;
+/// Characters of a status, a question's id and its tool a shell gives at most.
+const SHELL_WORD_MAX: usize = 64;
+
+/// `s`, cut to its first `max` characters.
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
 /// Finished messages one `thread_messages` gives at most.
 pub const MESSAGES_PAGE: usize = 100;
 /// Bytes of message bodies one `thread_messages` gives at most (the first message always goes), so a page fits a frame.
@@ -345,7 +359,7 @@ pub fn thread_messages(
 }
 
 /// This computer's shell ([`EnvShell`]): its own threads that have a portable id, and the questions `waiting` (each
-/// with the thread it is asked in, by local id) whose thread has one.
+/// with the thread it is asked in, by local id) whose thread has one; bounded to [`SHELL_BYTES`].
 pub fn shell(store: &Store, waiting: &[(i64, ShellApproval)]) -> Result<EnvShell, ApiError> {
     let mut threads = vec![];
     for t in store.threads()? {
@@ -362,18 +376,23 @@ pub fn shell(store: &Store, waiting: &[(i64, ShellApproval)]) -> Result<EnvShell
         if let Some(uid) = store.thread_uid(t.id).map_err(ApiError::invalid)? {
             threads.push(ShellThread {
                 uid,
-                title: t.title,
-                status: t.status,
+                title: clip(&t.title, SHELL_TEXT_MAX),
+                status: clip(&t.status, SHELL_WORD_MAX),
                 updated_at: t.updated_at,
             });
         }
     }
     let mut approvals = vec![];
     for (thread, a) in waiting {
+        if approvals.len() >= APPROVALS_MAX {
+            break;
+        }
         if let Some(uid) = store.thread_uid(*thread).map_err(ApiError::invalid)? {
             approvals.push(ShellApproval {
+                id: clip(&a.id, SHELL_WORD_MAX),
                 thread: uid,
-                ..a.clone()
+                label: clip(&a.label, SHELL_TEXT_MAX),
+                tool: clip(&a.tool, SHELL_WORD_MAX),
             });
         }
     }
