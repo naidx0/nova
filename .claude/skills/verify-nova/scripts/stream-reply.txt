@@ -5,6 +5,8 @@ connect claude
 pilot Ada
 wait 1500
 theme light
+wait 300
+shot 00-dm-light
 type Write the release notes for this week
 send
 wait 2500
