@@ -1989,6 +1989,10 @@ fn op_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemOp> {
 }
 
 const OP_COLS: &str = "device,seq,hlc,uid,kind,parent,body,body_hash,prev_hash,hash";
+/// The devices of the log as `devices(d)`, one seek each down the primary key: a `GROUP BY device` reads every
+/// operation, and the sync asks on each exchange.
+const DEVICES: &str = "WITH RECURSIVE devices(d) AS (SELECT min(device) FROM mem_ops UNION ALL
+  SELECT (SELECT min(device) FROM mem_ops WHERE device>d) FROM devices WHERE d IS NOT NULL)";
 
 /// The computer that owns a thread this computer holds a copy of (`Store::thread_owner`): it runs the thread's turns
 /// in its own folder.
@@ -2185,7 +2189,9 @@ impl Store {
         thread_pending(&self.conn).map_err(db)?;
         let mut st = self
             .conn
-            .prepare("SELECT device, max(seq) FROM mem_ops WHERE device!=?1 GROUP BY device")
+            .prepare(&format!(
+                "{DEVICES} SELECT d, (SELECT max(seq) FROM mem_ops WHERE device=d) FROM devices WHERE d!=?1"
+            ))
             .map_err(db)?;
         let rows = st
             .query_map([LOCAL], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -2217,7 +2223,10 @@ impl Store {
     pub fn mem_heads(&self) -> Result<Vec<Head>, String> {
         let mut st = self
             .conn
-            .prepare("SELECT device, max(seq), hash FROM mem_ops WHERE device!=?1 GROUP BY device")
+            .prepare(&format!(
+                "{DEVICES} SELECT device, seq, hash FROM devices JOIN mem_ops ON device=d
+                 AND seq=(SELECT max(seq) FROM mem_ops WHERE device=d) WHERE d!=?1"
+            ))
             .map_err(db)?;
         let rows = st
             .query_map([LOCAL], |r| {
