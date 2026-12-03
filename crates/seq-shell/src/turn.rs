@@ -1051,21 +1051,7 @@ pub async fn start_turn_inner(
                 && !(seq_providers::compacts(&agent)
                     && prompt.trim() == seq_providers::COMPACT) =>
         {
-            // A thread from before the ledger: its last turn's agent holds it, under the account it runs on now.
-            let before = {
-                let s = app.store.lock().unwrap();
-                s.last_turn_identity(thread_id)
-                    .map(|(a, _)| a)
-                    .or_else(|| s.thread(thread_id).ok().flatten().map(|t| t.agent))
-            };
-            let account = |a: &str| lv.account_for(thread_id, a).account_id;
-            Some((
-                handoff::Seat {
-                    agent: agent.clone(),
-                    account: account(&agent),
-                },
-                before.map(|a| (account(&a), a)),
-            ))
+            Some(context_handoff::seat_of(lv, &app.store, thread_id, &agent))
         }
         _ => None,
     };
@@ -1106,19 +1092,9 @@ pub async fn start_turn_inner(
         // Another seat gets a `context_handoff` row before the person's message, once its text is known to fit beside
         // the message and the memory; when it cannot, the message is kept, the row says why and the send fails.
         let handing = match &seat {
-            Some((seat, before)) => {
+            Some(seat) => {
                 s.settle_orphan_context_handoffs(thread_id).map_err(e)?;
-                let account_of = |a: &str| {
-                    before
-                        .as_ref()
-                        .filter(|(_, b)| b == a)
-                        .map(|(acc, _)| acc.clone())
-                        .unwrap_or_default()
-                };
-                match s
-                    .handoff_next(thread_id, seat, &side, account_of)
-                    .map_err(e)?
-                {
+                match context_handoff::next(&s, thread_id, seat, &side).map_err(e)? {
                     handoff::Next::Same => None,
                     handoff::Next::ModelChanged { from, to } => {
                         s.record_model_change(thread_id, &from, &to).map_err(e)?;

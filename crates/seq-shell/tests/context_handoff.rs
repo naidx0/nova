@@ -764,3 +764,70 @@ async fn a_handoff_that_cannot_be_built_once_open_leaves_the_ledger_and_the_next
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What the composer says before a send is what the send then does, and asking writes nothing: no row, no ledger
+/// change, no handoff settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_preview_says_what_the_next_send_does_and_writes_nothing() {
+    use seq_shell::context_handoff::Preview;
+    let dir = scratch("seq-handoff-preview");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    let side = |agent: &str, model: &str| Side {
+        agent: agent.into(),
+        model: model.into(),
+        effort: None,
+    };
+    assert_eq!(
+        api.handoff_preview(t, "gemini", None, None).unwrap(),
+        Preview::Same,
+        "an empty thread hands nothing over"
+    );
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    let (rows_before, ledger_before) = (rows(&api, t).len(), ledger(&api, t));
+    assert_eq!(
+        api.handoff_preview(t, "claude", Some("opus"), None)
+            .unwrap(),
+        Preview::Same
+    );
+    assert_eq!(
+        api.handoff_preview(t, "claude", Some("sonnet"), None)
+            .unwrap(),
+        Preview::ModelChange {
+            from: side("claude", "opus"),
+            to: side("claude", "sonnet"),
+        }
+    );
+    assert_eq!(
+        api.handoff_preview(t, "gemini", None, None).unwrap(),
+        Preview::Handoff {
+            from: vec![side("claude", "opus")],
+            to: side("gemini", ""),
+        }
+    );
+    assert_eq!(rows(&api, t).len(), rows_before, "asking wrote no row");
+    assert_eq!(ledger(&api, t), ledger_before, "asking moved no seat");
+    send(&api, &dir, t, "gemini", None, "explain bravo settings?")
+        .await
+        .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(
+        (handed[0].from.clone(), handed[0].to.clone()),
+        (vec![side("claude", "opus")], side("gemini", ""))
+    );
+    assert_eq!(
+        api.handoff_preview(t, "gemini", None, None).unwrap(),
+        Preview::Same,
+        "the seat that took it holds it now"
+    );
+}

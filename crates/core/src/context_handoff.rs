@@ -496,15 +496,19 @@ impl Store {
             }
         };
         if holder.seat == *seat {
+            // A model nothing named (the default failover opened) is no model to change from.
             let effort_changed = ledger.holder.is_some() && holder.side.effort != side.effort;
-            return Ok(if holder.side.model != side.model || effort_changed {
-                Next::ModelChanged {
-                    from: holder.side,
-                    to: side.clone(),
-                }
-            } else {
-                Next::Same
-            });
+            let named = !holder.side.model.is_empty();
+            return Ok(
+                if named && (holder.side.model != side.model || effort_changed) {
+                    Next::ModelChanged {
+                        from: holder.side,
+                        to: side.clone(),
+                    }
+                } else {
+                    Next::Same
+                },
+            );
         }
         let mut from: Vec<Side> = holder
             .models
