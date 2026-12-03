@@ -1093,7 +1093,9 @@ async fn a_thread_from_new_stopped_while_its_agent_opens_settles_its_handoff() {
         )
     );
     let pid = std::fs::read_to_string(&opened).unwrap();
-    let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+    let mut kill = std::process::Command::new("kill");
+    sequence_core::process::hide_console(&mut kill);
+    let _ = kill.arg(pid.trim()).status();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
