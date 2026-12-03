@@ -371,7 +371,10 @@ impl gpui::Global for AllowFocus {}
 /// What an Allow row's rule lets through, as the hub answers it (1158 review): a command exactly, or with any arguments
 /// when its rule is the command's first words; an edit tool, every edit of it inside a chat's folder.
 fn grants(rule: &str) -> String {
+    const FILE_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit", "fileChange", "applyPatch", "edit", "Read", "NotebookRead", "LS", "Glob", "Grep"];
     match rule.split_once(':') {
+        // An exact rule for a file tool names the tool: a Write is not a Read.
+        Some((tool, paths)) if FILE_TOOLS.contains(&tool) => format!("Exactly this {tool}: {paths}"),
         Some((_, cmd)) if nova_data::sequence_core::rulescope::covers_any_arguments(rule) => format!("This command with any arguments: {cmd}"),
         Some((_, cmd)) => format!("This exact command: {cmd}"),
         None => format!("Every {rule} inside a chat's folder"),
@@ -845,6 +848,25 @@ mod allow_tests {
         }
         assert!(asked, "removed: the next such call asks again");
         assert_eq!(answered.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Decision::Deny);
+    }
+
+    /// Review of #128: an exact rule for a file tool says which tool it allows (a Write is not a Read), its paths in
+    /// the well; a command's rule keeps its own words.
+    #[gpui::test]
+    fn an_exact_file_rule_names_its_tool(cx: &mut TestAppContext) {
+        let (api, cx) = privacy_window(cx, "privacy-rules-tool");
+        for r in ["Write:/elsewhere/notes.md", "Glob://server/share/**", "Bash:rm -rf build"] {
+            api.hub.add_always(r.into());
+        }
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rule-grants:Exactly this Write: /elsewhere/notes.md").is_some(), "the Write says Write");
+        assert!(cx.debug_bounds("rule-grants:Exactly this Glob: //server/share/**").is_some(), "the Glob says Glob");
+        assert!(cx.debug_bounds("rule-command:/elsewhere/notes.md").is_some(), "its path in the well");
+        assert!(cx.debug_bounds("rule-grants:This exact command: rm -rf build").is_some(), "control: a command keeps its words");
     }
 
     /// Contract change (people can interpret things; minimal friction; drop empty-state filler): with
