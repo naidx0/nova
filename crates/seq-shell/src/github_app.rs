@@ -4,7 +4,8 @@
 //! it, or it expires, or Cancel); the session (a user token that expires, and the refresh token that renews it with the
 //! client id alone: the app has no client secret) is kept in the OS credential store and nowhere else: never a file, a
 //! setting or a log. `token` hands Nova's own gh runs for github.com a live token (`worktree::set_app_token_source`),
-//! refreshing it when it is about to expire; Sign out deletes the session.
+//! refreshing it when it is about to expire; Sign out deletes the session. A debug run (a test profile) never reaches
+//! github.com: the real calls go through [`Site`], which refuses them there.
 //!
 //! The client id is public and ships as the default; `SEQUENCE_GITHUB_APP_CLIENT_ID` overrides it.
 
@@ -144,6 +145,19 @@ fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
+/// How a call's reason starts when GitHub's answer never came (the network, or GitHub itself, not reached).
+const UNREACHED: &str = "Could not reach GitHub";
+/// An answer that was not GitHub's JSON (a captive portal, a proxy's page).
+const UNREADABLE: &str = "GitHub answered something Nova could not read.";
+/// A run that may not reach github.com ([`Site`]).
+const NEVER_HERE: &str = "A test profile never reaches GitHub.";
+
+/// Whether a sign-in that did not start for `why` may start later as it is: GitHub was not reached, or what came back
+/// was not its answer. Never for a run that may not reach GitHub, or an answer GitHub gave.
+pub fn may_start_later(why: &str) -> bool {
+    (why.starts_with(UNREACHED) || why == UNREADABLE) && !why.contains(NEVER_HERE)
+}
+
 fn post<T: for<'de> Deserialize<'de>>(
     fetch: &dyn Fetch,
     path: &str,
@@ -151,9 +165,8 @@ fn post<T: for<'de> Deserialize<'de>>(
 ) -> Result<T, String> {
     let body = fetch
         .post_form(&format!("https://{HOST}{path}"), &form(pairs))
-        .map_err(|e: Failed| format!("Could not reach GitHub: {e}"))?;
-    serde_json::from_str(&body)
-        .map_err(|_| "GitHub answered something Nova could not read.".to_string())
+        .map_err(|e: Failed| format!("{UNREACHED}: {e}"))?;
+    serde_json::from_str(&body).map_err(|_| UNREADABLE.to_string())
 }
 
 fn session_from(now: u64, r: &TokenResponse, access: String) -> Session {
@@ -238,7 +251,7 @@ pub fn poll_once(
     }
 }
 
-const EXPIRED: &str = "The sign-in code expired. Start again.";
+pub const EXPIRED: &str = "The sign-in code expired. Start again.";
 pub const CANCELLED: &str = "The sign-in was cancelled.";
 
 /// Polls until the person approves (the session is then saved), denies, the code expires, or `cancel` is set.
@@ -277,13 +290,60 @@ pub fn wait(
     }
 }
 
+/// github.com through the system curl: what the app and `seq-node` sign in and renew with. A debug run (a test profile,
+/// `seq_vault::backend` other than the OS store) never reaches the real site: each call is refused with a clear error
+/// before curl runs, so in a test world only a fake GitHub a test passes in answers.
+pub struct Site {
+    refused: Option<String>,
+}
+
+impl Site {
+    /// For this process's credential backend.
+    pub fn here() -> Site {
+        Site::on(&seq_vault::backend())
+    }
+
+    pub(crate) fn on(backend: &seq_vault::Backend) -> Site {
+        let debug = !matches!(backend, seq_vault::Backend::Os);
+        Site {
+            refused: debug.then(|| NEVER_HERE.to_string()),
+        }
+    }
+
+    /// Whether this run may reach the real github.com: one rule for the sign-in and the gist calls.
+    pub(crate) fn reaches_github(&self) -> bool {
+        self.refused.is_none()
+    }
+
+    fn gate(&self) -> Result<(), Failed> {
+        self.refused
+            .clone()
+            .map_or(Ok(()), |why| Err(Failed::Other(why)))
+    }
+}
+
+impl Fetch for Site {
+    fn get_url(&self, url: &str) -> Result<String, Failed> {
+        self.gate()?;
+        seq_accounts::oauth::CurlExchange.get_url(url)
+    }
+    fn post_form(&self, url: &str, form: &str) -> Result<String, Failed> {
+        self.gate()?;
+        seq_accounts::oauth::CurlExchange.post_form(url, form)
+    }
+    fn post_json(&self, url: &str, body: &str) -> Result<String, Failed> {
+        self.gate()?;
+        seq_accounts::oauth::CurlExchange.post_json(url, body)
+    }
+}
+
 /// Gives Nova's own gh runs for github.com this sign-in's token (`worktree::set_app_token_source`); the app calls it
 /// once at launch. Each gh run reads the OS credential store, so a sign-in or a sign-out applies to the next run.
 pub fn install() {
     sequence_core::worktree::set_app_token_source(Some(std::sync::Arc::new(|| {
         token(
             &*seq_vault::default_store(),
-            &seq_accounts::oauth::CurlExchange,
+            &Site::here(),
             &client_id(),
             now_ms(),
         )
@@ -297,11 +357,11 @@ pub mod here {
         super::signed_in(&*seq_vault::default_store())
     }
     pub fn start() -> Result<Prompt, String> {
-        super::start(&seq_accounts::oauth::CurlExchange, &client_id(), now_ms())
+        super::start(&Site::here(), &client_id(), now_ms())
     }
     pub fn wait(prompt: &Prompt, cancel: &AtomicBool) -> Result<(), String> {
         super::wait(
-            &seq_accounts::oauth::CurlExchange,
+            &Site::here(),
             &*seq_vault::default_store(),
             &client_id(),
             prompt,
@@ -379,6 +439,106 @@ mod tests {
     use super::*;
     use seq_vault::MemStore;
     use std::sync::Mutex;
+
+    /// A debug run (a test profile, or debug variables that name no usable one) never reaches github.com: every call
+    /// is refused with a clear error before curl runs, so in a test world only a fake GitHub answers. A normal run's
+    /// site lets calls through (control: nothing is sent here).
+    #[test]
+    fn a_test_world_never_reaches_github() {
+        use seq_vault::Backend;
+        let profile = Site::on(&Backend::Profile(std::env::temp_dir()));
+        assert!(profile.gate().is_err(), "a test profile is refused");
+        assert!(Site::on(&Backend::Refused("no profile".into()))
+            .gate()
+            .is_err());
+        assert!(
+            Site::on(&Backend::Os).gate().is_ok(),
+            "control: a normal run goes through"
+        );
+        let e = start(&profile, CLIENT_ID, 0).unwrap_err();
+        assert!(e.contains("A test profile never reaches GitHub."), "{e}");
+        // A kept session due for renewal, with its refresh token: the renewal is the call that reaches GitHub.
+        let due = || Session {
+            access: "ghu_test_old".into(),
+            access_expires_ms: Some(1_000),
+            refresh: Some("ghr_test_r".into()),
+            refresh_expires_ms: None,
+        };
+        let control = MemStore::default();
+        save(&control, &due()).unwrap();
+        let gh = Fake::new(&[r#"{"access_token":"ghu_test_new","expires_in":28800}"#]);
+        assert_eq!(
+            token(&control, &gh, CLIENT_ID, 10_000).as_deref(),
+            Some("ghu_test_new"),
+            "control: this session goes to GitHub to renew"
+        );
+        assert_eq!(gh.sent().len(), 1);
+        let store = MemStore::default();
+        save(&store, &due()).unwrap();
+        assert_eq!(token(&store, &profile, CLIENT_ID, 10_000), None, "refused");
+        assert!(signed_in(&store), "and kept: GitHub did not refuse it");
+    }
+
+    /// Every GitHub App sign-in and renewal outside this file passes a [`Site`] (or a test's fake), never the bare
+    /// curl: a call that passed `CurlExchange` would reach github.com from a test profile. The scan finds a planted one.
+    #[test]
+    fn every_github_sign_in_and_renewal_goes_through_the_site() {
+        let planted = "let gh = crate::github_app::token(\n    vault,\n    &oauth::CurlExchange,\n    &id,\n);";
+        assert_eq!(bare_calls("planted.rs", planted).len(), 1, "control: found");
+        let site = "crate::github_app::token(vault, &crate::github_app::Site::here(), &id, now)";
+        assert!(
+            bare_calls("site.rs", site).is_empty(),
+            "control: a Site passes"
+        );
+        let (mut found, mut files) = (Vec::new(), 0);
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("github_app.rs")
+                {
+                    files += 1;
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    found.extend(bare_calls(&p.display().to_string(), &src));
+                }
+            }
+        }
+        assert!(files > 20, "the scan read the crate ({files} files)");
+        assert!(
+            found.is_empty(),
+            "GitHub calls through the bare curl: {found:?}"
+        );
+    }
+
+    /// The GitHub App calls (`token`, `start`, `wait`) in `src` whose arguments name `CurlExchange`, as `file:offset`.
+    fn bare_calls(file: &str, src: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for call in ["app::token(", "app::start(", "app::wait("] {
+            for (at, _) in src.match_indices(call) {
+                let args = &src[at + call.len()..];
+                let mut depth = 1;
+                let end = (args.char_indices())
+                    .find(|&(_, c)| {
+                        depth += match c {
+                            '(' => 1,
+                            ')' => -1,
+                            _ => 0,
+                        };
+                        depth == 0
+                    })
+                    .map_or(args.len(), |(i, _)| i);
+                if args[..end].contains("CurlExchange") {
+                    out.push(format!("{file}:{at}"));
+                }
+            }
+        }
+        out
+    }
 
     /// A GitHub that answers each POST from a queue and records the forms it was sent.
     struct Fake {

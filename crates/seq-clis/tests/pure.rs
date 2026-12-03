@@ -459,6 +459,20 @@ fn brew_plans_upgrade_and_are_not_pinnable() {
     assert!(serde_json::from_value::<UpdatePlan>(j).unwrap().pinnable);
 }
 
+/// Every Claude session passes `--include-partial-messages` (seq-providers' claude driver), which Claude Code has had
+/// since 1.0.109; an older one refuses it and exits at once. Claude's minimum never falls below that, so no supported
+/// Claude needs a session started again without the flag.
+#[test]
+fn claudes_minimum_has_the_partial_messages_flag() {
+    use std::cmp::Ordering::Less;
+    const PARTIALS_SINCE: &str = "1.0.109";
+    assert_eq!(cmp_versions("1.0.108", PARTIALS_SINCE), Less, "the control");
+    assert_ne!(
+        cmp_versions(min_version("claude").unwrap(), PARTIALS_SINCE),
+        Less
+    );
+}
+
 /// cli-versions-1: one minimum table; the update command is each CLI's own; a CLI without a minimum is ok once it
 /// reports a version.
 #[test]

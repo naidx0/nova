@@ -298,6 +298,10 @@ struct ThreadBody {
 
 /// Threads changed here since their state was last logged (a trigger marks them; [`thread_pending`] logs them). A
 /// thread another computer's operations changed is unmarked in the same fold, so taking a change never echoes it back.
+/// A message written here binds the uid it is logged under as it is written (`sync_msg_uid`), so its live event can
+/// carry it. A streamed reply binds one, on its first row: a piece is a reply's first when the row before it in its
+/// thread is not a piece still waiting for the log. An imported thread's messages never travel and bind none. A deleted
+/// row takes its binding with it (a reply's fold moves it onto the kept row first).
 pub(crate) const THREADS_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
@@ -305,9 +309,17 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
-BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;";
+BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS messages_msg_uid AFTER INSERT ON messages
+WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
+  AND NOT (NEW.role='agent' AND NEW.kind='text' AND json_valid(NEW.body) AND json_extract(NEW.body,'$.type')='text'
+    AND COALESCE((SELECT role='agent' AND kind='text' AND uid IS NULL FROM messages
+                  WHERE thread_id=NEW.thread_id AND id<NEW.id ORDER BY id DESC LIMIT 1), 0))
+BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
+CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
+BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;";
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
@@ -435,16 +447,16 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
 fn newest_thread(
     c: &rusqlite::Connection,
     uid: &str,
-) -> rusqlite::Result<Option<(String, ThreadBody)>> {
+) -> rusqlite::Result<Option<(String, ThreadBody, String)>> {
     Ok(c
         .prepare_cached(
-            "SELECT body FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
+            "SELECT body, device FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
         )?
-        .query_row([uid], |r| r.get::<_, String>(0))
+        .query_row([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .optional()?
-        .map(|b| {
+        .map(|(b, by)| {
             let t = crate::json_from_str(&b).unwrap_or_default();
-            (b, t)
+            (b, t, by)
         }))
 }
 
@@ -528,7 +540,7 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         if uid.is_empty() || !uid.chars().all(|ch| ch.is_ascii_alphanumeric()) {
             continue;
         }
-        if newest_thread(c, &uid)?.map(|(_, t)| t).as_ref() != Some(&b) {
+        if newest_thread(c, &uid)?.map(|(_, t, _)| t).as_ref() != Some(&b) {
             append(
                 c,
                 &uid,
@@ -678,23 +690,36 @@ fn home(
 
 /// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state.
 fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
-    if newest_thread(c, uid)?.map(|(b, _)| b).as_deref() != Some(body) {
+    let Some(by) = newest_thread(c, uid)?
+        .filter(|(b, ..)| b == body)
+        .map(|(.., by)| by)
+    else {
         return Ok(());
-    }
+    };
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
     let seed = Seed {
         title: &b.title,
         agent: &b.agent,
         created_at: b.created_at,
     };
+    let fresh = mapped(c, uid)?.is_none();
     let id = home(c, uid, &seed, b.dm.as_deref())?;
     // Whose it is: another computer's (a copy here), or this one's own coming back; a body from an older build says
-    // nothing and changes nothing. A Pilot's DM is every computer's own.
+    // nothing and changes nothing. A Pilot's DM is every computer's own. The op that first brings the thread names its
+    // owner; after that only an op from the owner (a thread with no owner row is this computer's) names another.
+    let here = device(c)?;
+    let owner = c
+        .prepare_cached("SELECT device FROM sync_thread_owner WHERE id=?1")?
+        .query_row([id], |r| r.get::<_, String>(0))
+        .optional()?;
+    let from_owner = fresh || by == owner.unwrap_or_else(|| here.clone());
     match (&b.dm, &b.origin) {
-        (None, Some(o)) if *o != device(c)? => {
+        (None, Some(_)) if !from_owner => {}
+        (None, Some(o)) if *o != here => {
             c.execute(
                 "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project",
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project,
+                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
                 params![id, o, b.project],
             )?;
         }
@@ -743,10 +768,14 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
 /// Record one message's `msg` operation inside the caller's transaction: a uid on the row (minted once) and the op,
 /// so the log carries this device's chats to the person's other computers as an append-only union (S10).
 pub(crate) fn msg_logged(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<()> {
+    // The row takes the uid bound when it was written (its live event carried it); a streamed reply's, the one row it was
+    // folded into, or its first row when it was not folded. A row from before the binding gets a new one.
     c.execute(
-        "UPDATE messages SET uid=lower(hex(randomblob(16))) WHERE id=?1 AND (uid IS NULL OR uid='')",
+        "UPDATE messages SET uid=COALESCE((SELECT uid FROM sync_msg_uid WHERE msg_id=?1), lower(hex(randomblob(16))))
+         WHERE id=?1 AND (uid IS NULL OR uid='')",
         [id],
     )?;
+    c.execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [id])?;
     let (uid, tid, role, kind, body, at): (String, i64, String, String, String, i64) = c
         .query_row(
             "SELECT uid, thread_id, role, kind, body, created_at FROM messages WHERE id=?1",
@@ -802,6 +831,8 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='imported'")?
         .exists([])?
     {
+        // A reply another row ended goes as the one message its watcher saw.
+        crate::store::fold_ended_replies(c)?;
         "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL"
     } else {
         "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')"
@@ -831,7 +862,7 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<i64> {
     let dm = match &m.dm {
         Some(p) => Some(p.clone()),
-        None => newest_thread(c, &m.thread)?.and_then(|(_, t)| t.dm),
+        None => newest_thread(c, &m.thread)?.and_then(|(_, t, _)| t.dm),
     };
     let fresh = dm.is_none() && mapped(c, &m.thread)?.is_none();
     let seed = Seed {
@@ -1745,6 +1776,8 @@ pub struct ThreadOwner {
     pub device: String,
     /// The thread's project by its portable key ([`project_key`]), when it has one.
     pub project: Option<String>,
+    /// Its machine key (hex), as the device circle named `device` when the sync first saw it; kept after.
+    pub key: Option<String>,
 }
 
 impl Store {
@@ -1758,17 +1791,47 @@ impl Store {
     pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
         self.conn
             .query_row(
-                "SELECT device, project FROM sync_thread_owner WHERE id=?1",
+                "SELECT device, project, key FROM sync_thread_owner WHERE id=?1",
                 [id],
                 |r| {
                     Ok(ThreadOwner {
                         device: r.get(0)?,
                         project: r.get(1)?,
+                        key: r.get(2)?,
                     })
                 },
             )
             .optional()
             .map_err(db)
+    }
+
+    /// Give each copy whose owner has no key yet the key `key_of` names for its device (the device circle's); how many
+    /// copies took one.
+    pub fn key_thread_owners(
+        &self,
+        key_of: impl Fn(&str) -> Option<String>,
+    ) -> Result<usize, String> {
+        let devices: Vec<String> = self
+            .conn
+            .prepare("SELECT DISTINCT device FROM sync_thread_owner WHERE key IS NULL")
+            .map_err(db)?
+            .query_map([], |r| r.get(0))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)?;
+        let mut keyed = 0;
+        for device in devices {
+            if let Some(key) = key_of(&device) {
+                keyed += self
+                    .conn
+                    .execute(
+                        "UPDATE sync_thread_owner SET key=?2 WHERE device=?1 AND key IS NULL",
+                        params![device, key],
+                    )
+                    .map_err(db)?;
+            }
+        }
+        Ok(keyed)
     }
 
     /// The portable id of a local `workspace`, `chat`, `pilot` or `thread` (its id), or the key of a `project` folder.

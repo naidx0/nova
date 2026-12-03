@@ -2231,6 +2231,11 @@ A run of this machine's agent in a peer chat is stored with its prompt until it 
 | `devices_answer` (S6, 617; `Api` method) | `{ request, yes }` | `null`. Yes links the computer and adds it to the circle (founded here on the first link), whose entries then reach every member. A `remote` request is linked without a circle entry and ends after 30 days ("pair again"). |
 | `devices_confirm` (840; `Api` method) | `{ key, yes }` | `null`. This computer used that computer's device code and that computer said yes: nothing is linked until this person checks that all six groups of the pairing number match on both screens and says yes here. Yes links it and joins the link's chat; no sends it a signed unlink (now, or when it is next online), so the link it made on its yes ends there too. A hold not answered within a device code's life (10 minutes from that computer's yes) ends as a no; after that, or after a no, `devices_confirm` refuses; a yes once linked (a second window) changes nothing and returns `null`, a no once linked is refused (remove it instead). Holds are stored: on the next start each one held when the app stopped ends as a no (the unlink is sent). While a hold of a computer's device code is live, this computer's yes to any other computer's device code is refused (757), whatever the keys; a remote code's hold refuses nothing. The page hears a hold that ran out as `devices://changed` with `{ ended: name }`. A device code's yes that arrives on the join itself, before any wait, is refused (`someone_else`): an honest maker always waits for its person's yes, so that answer came from someone else holding the code. A redeem reply that holds a device carries `confirm: true`. |
 | `devices_remove` (S6, 617; `Api` method) | `{ key }` | `bool`, as `peer_device_unlink`. Event `devices://changed` (`{}`) follows any change to the list: a link, a removal, a circle entry from another member, a computer coming or going, a device code used or expired. |
+| `devices_joined` (`Api` method) | none | `[{ key, name }]`: the computers the person's GitHub account linked to this one (`github_link`, on either side of the link) that the person has not been told of yet, while they stay linked; `name` is as `devices_list` shows it. The app says each in a notice that waits to be read, with the start of its key's fingerprint under it (two computers of one name are two notices; one computer is one notice, found by its key, so a rename while it shows is not said again) and Remove (`devices_remove`); when the person reads it (a click on it, or a Remove that went in) it calls `devices_joined_seen`. A Remove that fails says why and leaves the notice up and unread. Kept in the peer store until then, so one not read when the app quits, or linked while no window was open, is said at the next launch. A computer linked by a typed device code is never listed. `devices://changed` follows a new entry, and the start of the node at launch (the window may have looked before the node was up). Without peer chats started: `[]`. |
+| Event `devices://account_start` (`nova-data` boot) | `{}` | A launch whose GitHub App session starts the node while `devices_account_start` is true says so: the app tells the person, in a notice that waits to be read, that this computer now links to their others on that account. The window also reads `devices_account_start` when it opens, so the notice is said even when the event came first or the launch had no window. |
+| `devices_account_start` (`Api` method) | none | `bool`: this computer's launch recorded a GitHub App session (a sign-in made on an older build, where signing in on Profile did not link) as the yes to the peer-chats notice, and the person has not read the notice that says so. Set in the same store write as that yes, only when it is the first yes here; a yes the person gave before never sets it. False without peer chats started. |
+| `devices_account_start_seen` (`Api` method) | none | `null`. The person read that notice (a click on it); it is not said again. Needs peer chats started. |
+| `devices_joined_seen` (`Api` method) | `{ key }` | `null`. The person was told that `key` joined; it is not listed again. Needs peer chats started. |
 | `remote_session_search` / `remote_session_read` / `remote_brain_query` (S10) | `{ device, query?, limit?, thread?, cursor? }` | `{ req, device }`: a remote read of a linked computer's own session index, a page of one of its sessions (`thread` its id, `cursor` 0 starts, the reply's `more` the next), or its own brain, sent on the link's chat. A computer not linked is the error `that computer is unlinked`; one whose link's chat is not live here is `the link's chat is not live here`. The want is bounded before it sends (query at most 1 KiB, ids 64 B, replies at most 32 rows of 4 KiB each); a want over its bound never leaves. The reply rows are bounded text plus provenance only: a session page is its conversation text (user and agent messages, oldest first), a brain read is that person's own notes; folders read as `~` or the project's name and secrets are redacted (`proof::redact`). Approvals, tool and run records, blobs, temporary chats (`local_only`) and `local_only` notes never leave that computer. |
 | `remote_read_reply` (S10) | `{ req }` | `{ reply }`: the `ReadReply` a sent read collected, taken once — null while it is still out, `reply.refused` (`no_grant` or `gone`) when that computer answered with a refusal. A reply to a `req` nothing sent is dropped. Event `peer://read_reply` (`{ chat, device, reply }`) lands as each arrives. |
 | `remote_access` / `remote_access_set` / `remote_read_once` (S10) | `{ device }` / `{ device, scope, allow }` / `{ req }` | `remote_access` gives `{ device, session_body, brain, held }`: for each scope `true` a signed allow, `false` a signed never, null never asked; `held` the reads parked on this computer's own card (`{ from, want, at }`). `remote_access_set` signs and stores the answer for that scope (`session_body` or `brain`; `allow` false is the never) and clears the matching held reads — allowed ones are answered now, denied ones refused to the asker. `remote_read_once` answers the held `req` this once and writes no grant. Grants are signed by this computer's key for that computer alone and are stored, so they hold across restarts; a later answer always wins (grant order is this computer's own counter, not its clock). Unlinking the computer deletes its grants and held reads, so pairing it again asks again, and a want from a computer out of the circle dies unanswered. Consent is checked again just before the store is read, so a revoke or unlink that lands after a want was routed wins; Allow once opens exactly that read, once. A held read nobody answers lapses after a day. A want with no grant parks on this computer's card (`devices://read_held`, `{ chat, to, want }`) until this person answers it; it is never answered on its own, and being linked alone never grants anything. |
@@ -4159,7 +4164,15 @@ The same chain carries the person's other state, each kind folded by its own rul
   append-only union. `thread` is the thread's uid; a thread first seen materializes with `title` and `agent`. `dm` is
   the Pilot whose DM the thread is: the message lands in that Pilot's DM on the receiving computer (its own DM there
   when it has one, else this thread becomes it), so both computers read one conversation. A reply still streaming joins
-  only once it is folded into one row; an imported thread's messages never travel.
+  only once it is folded into one row (`coalesce_reply`, before the event that ends it); one a row from outside its run
+  ended (a person's message written while it streamed) is folded before the log takes it, so the log carries each reply
+  as the one message its live events said. A fold works even when search has already indexed the reply's first rows:
+  it rewrites the entry that holds them (the one that starts at the newest text row at or before the reply's first),
+  and an error's entry in between stays as it was. An imported thread's messages never travel.
+  A message's uid is bound when it is written (`sync_msg_uid`; a streamed reply's at its first row, carried onto the
+  row it is folded into, and only within its own thread), so its live event carries it before the log takes it:
+  `Store::message_uid(id)` is the uid row `id` is or will be logged under, `Store::reply_uid_of(id)` the uid of the
+  streamed reply row `id` belongs to, `Store::reply_uid(thread)` the newest streamed reply's until it is logged.
 - `thread` (uid: the thread's): `{ title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent,
   dm }`, the thread as the person sees it; the newest op of a thread wins. `parent` is its parent's uid (a side thread
   keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
@@ -4168,9 +4181,13 @@ The same chain carries the person's other state, each kind folded by its own rul
   folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
   id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
   the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
-  thread keeps whose it is (`sync_thread_owner`; one first seen in a `msg` op is the writer's until its `thread` op
-  says, and one taken before thread state travelled is marked once): `Store::thread_owner(id)` gives
-  `{ device, project }`, `None` for a thread this computer owns. seq-shell's `run_route` reads it as
+  thread keeps whose it is (`sync_thread_owner`; one first seen in a `msg` op is the writer's, and one taken before
+  thread state travelled is marked once). The op that first brings a thread names its owner; after that only an op
+  from the owner names another (a copy's change relays the owner as it came, and an op from any other computer leaves
+  the owner and its key as they were; a thread this computer owns stays its own): `Store::thread_owner(id)` gives
+  `{ device, project, key }`, `None` for a thread this computer owns. `key` is the owner's machine key (hex) as the
+  device circle named `device` when the device sync first saw the copy (`Store::key_thread_owners`, after each round),
+  kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as
   `RunRoute::Elsewhere(name)`: the thread list names that computer (`thread_computers`, by the device circle's id) and a
   turn sent in the copy is refused, "This thread runs on <name>. Continue it there.", never started here with no
   folder.
@@ -4215,6 +4232,22 @@ never offered. In the app (`seq_shell::peers::sync::spawn`, started with the pee
 on its own thread on events only (`on_mem_ops`, the network, a peer command; 500 ms doubling to 60 s while a round with
 a connected member is half open), keeps pinned keys and heads in the peer store under `sync`, and after taking notes
 emits `memory://changed` with `{ uids, synced }`: the changed notes' uids (at most 64) and how many operations were new.
+
+### A run watched live (`seq_shell::live::Taps`)
+
+`Live.taps.watch(thread, tap)` hands `tap` every event of thread `thread`'s runs on this computer from then on, until
+the `Watch` it returns is dropped, as `Stamped { ev, uid? }`: in JSON the event's own fields with `uid` beside them, e.g.
+`{ "type": "text", "delta": "Reading ", "uid": "<32 hex>" }`. `uid` is the one the event's message travels under in the
+op log (`msg`), so a computer that watched the run knows each message when the log brings it: every piece of a streamed
+reply carries the reply's, a stored event its own row's. An event stored as no message (a session, usage, an artifact)
+and an imported thread's carry none. The events are stored before a watcher gets them, and the uid is read in the store
+lock that wrote them, once per batch of text, so no other write comes between; nothing is read when nobody watches.
+
+The one window for a watched run is the source's. Claude's reader holds text for 50 ms (`TEXT_EVERY` in
+`seq_providers::claude`); the peer stream (`seq_peer::stream::Streamer`, `window_ms` 50) holds only what comes faster
+than its window: an event that comes a window or more after its last batch goes at once, and a faster one waits until a
+window after that batch. So a watcher on a direct link is at most one window behind, Claude's text or a CLI's per-token
+deltas alike, never the two windows added.
 
 ## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
 

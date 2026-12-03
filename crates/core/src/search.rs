@@ -251,6 +251,57 @@ fn unwrapped(text: &str) -> String {
 }
 
 /// One message being joined from its rows.
+/// A reply whose rows `first..=last` of `thread` are being folded into row `last` after the indexer read up to row
+/// `indexed` (at or past `first`). When the indexer read all of it, the segment holding it already has its words as the
+/// folded row has them, and only moves onto the kept row when it started inside the reply (so the fold's delete leaves
+/// it). When it read part, the segment drops that part and takes the folded row whole when the indexer reaches it.
+///
+/// The segment holding them is the newest of the thread's that starts at a text row at or before `first`: the indexer
+/// adds a text row to the segment it has open, or starts one there. An error has a segment of its own that leaves the
+/// open one open (so the newest segment of all may be the error's, and the one holding the reply may hold words after
+/// it too); a reply another row ended may sit in a closed one.
+pub(crate) fn refold(
+    c: &rusqlite::Connection,
+    thread: i64,
+    (first, last): (i64, i64),
+    indexed: i64,
+) -> rusqlite::Result<()> {
+    let Some((doc, from)): Option<(i64, i64)> = c
+        .query_row(
+            "SELECT d.id, d.ref FROM search_docs d JOIN messages m ON m.id=d.ref AND m.kind='text'
+             WHERE d.src='message' AND d.thread_id=?1 AND d.ref<=?2 ORDER BY d.ref DESC LIMIT 1",
+            rusqlite::params![thread, first],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    c.execute(
+        "UPDATE search_docs SET ref=?2 WHERE id=?1 AND ref>=?3",
+        rusqlite::params![doc, last, first],
+    )?;
+    if indexed >= last {
+        return Ok(());
+    }
+    let mut text = String::new();
+    let before: Vec<String> = c
+        .prepare_cached(
+            "SELECT body FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3 AND kind='text' ORDER BY id",
+        )?
+        .query_map(rusqlite::params![thread, from, first], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for body in &before {
+        text.push_str(&crate::unread::text_of(body));
+    }
+    cap(&mut text);
+    c.execute(
+        "UPDATE search_docs SET body=?2 WHERE id=?1",
+        rusqlite::params![doc, unwrapped(&text)],
+    )?;
+    Ok(())
+}
+
 struct Seg {
     doc: Option<i64>,
     first: i64,
@@ -753,6 +804,148 @@ mod tests {
             )
             .unwrap();
         assert_eq!(dangling, 0, "a search segment points at a folded-away row");
+    }
+
+    /// A reply the indexer reached while it streamed is still stored as one row once it ends, and travels as one `msg`
+    /// operation, not one per streamed piece. Search finds it once and whole, whether the indexer had read part of it
+    /// or all of it.
+    #[test]
+    fn a_reply_indexed_while_it_streams_is_still_folded_into_one_row() {
+        let mut got = vec![];
+        for all_read in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Store::open(dir.path().join("sequence.db")).unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "Say something").unwrap();
+            s.add_run_text_events("r", t, &["quokka ".into(), "starts ".into()])
+                .unwrap();
+            s.index_messages().unwrap();
+            s.add_run_text_events("r", t, &["and ".into(), "zephyrine ".into(), "ends".into()])
+                .unwrap();
+            if all_read {
+                s.index_messages().unwrap();
+            }
+            let done = crate::AgentEvent::Done {
+                summary: String::new(),
+            };
+            s.record_run_event_id("r", t, "claude", "d0", &done)
+                .unwrap();
+            while s.index_messages().unwrap() {}
+            let rows: Vec<String> = s
+                .conn
+                .prepare(
+                    "SELECT body FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'",
+                )
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let device = s.mem_device().unwrap();
+            let ops = s
+                .mem_ops_since(&device, 0)
+                .unwrap()
+                .into_iter()
+                .filter(|o| {
+                    o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+                })
+                .count();
+            let docs: Vec<String> = s
+                .conn
+                .prepare("SELECT body FROM search_docs WHERE kind='message' AND thread_id=?1 AND role='agent'")
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            got.push((
+                all_read,
+                rows.len(),
+                ops,
+                docs,
+                find(&s, "quokka ").total,
+                find(&s, "zephyrine ").total,
+            ));
+        }
+        let whole = vec!["quokka starts and zephyrine ends".to_string()];
+        assert_eq!(
+            got,
+            [
+                (false, 1, 1, whole.clone(), 1, 1),
+                (true, 1, 1, whole, 1, 1)
+            ]
+        );
+    }
+
+    /// An error mid-turn gets a search entry of its own and leaves the agent's open one open, so the words after it join
+    /// the open entry. The fold of those words rewrites that entry, never the error's: searched after the reply's first
+    /// row, after its last, or not until it ended, the error's words are found once, the reply's once, in one row.
+    #[test]
+    fn a_reply_after_an_error_is_folded_into_the_entry_that_holds_it() {
+        let mut got = vec![];
+        for point in [Some(1), Some(2), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Store::open(dir.path().join("sequence.db")).unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "Say something").unwrap();
+            s.add_run_text_events("r", t, &["quokka starts ".into()])
+                .unwrap();
+            s.index_messages().unwrap();
+            let error = crate::AgentEvent::Error {
+                message: "the tool failed on a badger".into(),
+            };
+            s.record_run_event_id("r", t, "claude", "d0", &error)
+                .unwrap();
+            for (n, piece) in ["and zephyrine ", "ends"].into_iter().enumerate() {
+                s.add_run_text_events("r", t, &[piece.into()]).unwrap();
+                if point == Some(n + 1) {
+                    s.index_messages().unwrap();
+                }
+            }
+            let done = crate::AgentEvent::Done {
+                summary: String::new(),
+            };
+            s.record_run_event_id("r", t, "claude", "d0", &done)
+                .unwrap();
+            while s.index_messages().unwrap() {}
+            let after_error: i64 = s
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'
+                     AND id>(SELECT id FROM messages WHERE thread_id=?1 AND kind='error')",
+                    [t],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let mut docs: Vec<String> = s
+                .conn
+                .prepare("SELECT body FROM search_docs WHERE kind='message' AND thread_id=?1 AND role<>'user'")
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            docs.sort();
+            got.push((
+                point,
+                after_error,
+                docs,
+                find(&s, "badger").total,
+                find(&s, "zephyrine").total,
+            ));
+        }
+        let docs = vec![
+            "quokka starts and zephyrine ends".to_string(),
+            "the tool failed on a badger".to_string(),
+        ];
+        assert_eq!(
+            got,
+            [
+                (Some(1), 1, docs.clone(), 1, 1),
+                (Some(2), 1, docs.clone(), 1, 1),
+                (None, 1, docs, 1, 1)
+            ]
+        );
     }
 
     /// 1132: `messages.id` is reused once the newest rows are gone. A message added after deleting the newest thread

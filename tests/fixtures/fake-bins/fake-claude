@@ -173,7 +173,9 @@ def say(mid, pieces, ms=0, line=None):
     with FAKE_PARTIAL_THINK a thinking block first (thinking deltas, a system thinking_tokens line, its signature); the
     text block's deltas `ms` apart, with a rate_limit_event and a system status line among them; each block's whole
     assistant line (`line` for the text, else a plain one) before that block's stop; with FAKE_PARTIAL_TOOL_MS a tool
-    call whose input streams for that many ms with no gap, and its result after the message; message_delta, message_stop."""
+    call whose input streams for that many ms with no gap, and its result after the message; message_delta, message_stop.
+    With FAKE_PARTIAL_TOOL_UNTIL (a path) the input streams until that file exists, FAKE_PARTIAL_TOOL_MS at most, and a
+    call whose time ran out first runs `late` instead of `ls`."""
     _partial({"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant", "content": [], "model": MODEL}})
     whole = lambda c: _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [c]}, "parent_tool_use_id": None, "session_id": sid})
     delta = lambda ix, d: _partial({"type": "content_block_delta", "index": ix, "delta": d})
@@ -205,8 +207,10 @@ def say(mid, pieces, ms=0, line=None):
         piece = json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "index": ix, "delta": {"type": "input_json_delta", "partial_json": " "}},
                             "session_id": sid, "parent_tool_use_id": None}) + "\n"
         end = time.monotonic() + tool_ms / 1000
-        while time.monotonic() < end: sys.stdout.write(piece * 200); sys.stdout.flush()
-        whole({"type": "tool_use", "id": tu, "name": "Bash", "input": {"command": "ls"}})
+        until = os.environ.get("FAKE_PARTIAL_TOOL_UNTIL")
+        told = lambda: bool(until) and os.path.exists(until)
+        while time.monotonic() < end and not told(): sys.stdout.write(piece * 200); sys.stdout.flush()
+        whole({"type": "tool_use", "id": tu, "name": "Bash", "input": {"command": "late" if until and not told() else "ls"}})
         _partial({"type": "content_block_stop", "index": ix})
     _partial({"type": "message_delta", "delta": {"stop_reason": "tool_use" if tool_ms else "end_turn"}})
     _partial({"type": "message_stop"})
