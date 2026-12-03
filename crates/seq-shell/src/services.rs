@@ -9,6 +9,8 @@ use std::sync::Arc;
 /// Starts it all, once per process. `cli_updates` also starts the CLI update check, which reads PATH and asks the npm
 /// registry: tests leave it off (never a real CLI or the network).
 pub fn start(live: Arc<Live>, store_dir: &Path, cli_updates: bool) {
+    // A limit a connector's call meets is kept in the store from now on, whatever has been read.
+    crate::connectors::start(&live.store, &live.events);
     // Teammate routines run while the app is open (no OS scheduler task).
     crate::routines::start(live.clone());
     crate::routines::start_idle_archive(live.clone());

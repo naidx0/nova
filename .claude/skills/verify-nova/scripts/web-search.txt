@@ -6,7 +6,7 @@ open settings:tools
 wait tools-connectors
 click search-tools
 type web
-wait connector-web-search-note
+wait connector-web-search
 wait 300
 shot 01-web-search-light
 theme dark

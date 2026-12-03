@@ -28,7 +28,15 @@ fn a_github_sign_in_connects_the_github_row_with_no_token() {
         "no token of its own: {:?}",
         made.secrets
     );
-    let rows = catalog_from(&s.connectors().unwrap(), &v, &[], "", true).unwrap();
+    let rows = catalog_from(
+        &s.connectors().unwrap(),
+        &Limits::default(),
+        &v,
+        &[],
+        "",
+        true,
+    )
+    .unwrap();
     assert_eq!(
         (github(&rows).state, github(&rows).connector.as_deref()),
         (ToolState::Connected, Some(made.id.as_str()))
@@ -58,7 +66,15 @@ fn signed_out_the_row_waits_for_the_sign_in_and_connect_says_so() {
     let e = connect_with(&s, &v, GITHUB, None, PROVIDERS, false).unwrap_err();
     assert_eq!(e, GITHUB_SIGN_IN);
     connect_with(&s, &v, GITHUB, None, PROVIDERS, true).unwrap();
-    let rows = catalog_from(&s.connectors().unwrap(), &v, &[], "", false).unwrap();
+    let rows = catalog_from(
+        &s.connectors().unwrap(),
+        &Limits::default(),
+        &v,
+        &[],
+        "",
+        false,
+    )
+    .unwrap();
     assert_eq!(
         github(&rows).state,
         ToolState::NeedsSignIn,
