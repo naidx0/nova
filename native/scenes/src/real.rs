@@ -149,12 +149,20 @@ pub fn with_live_status(api: &Api, mut threads: Vec<Thread>) -> Vec<Thread> {
     threads
 }
 
+/// The store thread whose chat `route` shows: the thread itself, one opened under another, or the host of a pane.
+fn shown_thread(route: &Route) -> Option<i64> {
+    match route {
+        Route::Channel(k) | Route::Thread(_, k) => thread_id(k),
+        Route::Surface(host, _) => shown_thread(host),
+        _ => None,
+    }
+}
+
 /// What a window holds while it shows `route` (`peers/env.rs`): a live watch of the thread when it is a copy of one
 /// another of the person's computers runs and this computer's channel is up; `held` stays while it names that thread,
 /// and goes (the watch ends) for any other route.
 pub fn hold_remote(api: &Api, route: &Route, held: Option<(i64, nova_data::seq_shell::peers::env::ThreadWatch)>) -> Option<(i64, nova_data::seq_shell::peers::env::ThreadWatch)> {
-    let Route::Channel(k) = route else { return None };
-    let id = thread_id(k)?;
+    let id = shown_thread(route)?;
     if held.as_ref().is_some_and(|(h, _)| *h == id) {
         return held;
     }

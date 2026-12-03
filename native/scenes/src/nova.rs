@@ -1690,6 +1690,11 @@ mod tests {
         assert_eq!(held(vcx), (0, 0), "another page: the watch ends");
         go(route(copy), vcx);
         assert_eq!(held(vcx), (1, 1), "open again: watched again");
+        // A pane beside it (a coding thread's Files) and the thread opened under another keep showing it: one watch.
+        go(Route::Surface(Box::new(route(copy)), "files".into()), vcx);
+        assert_eq!(held(vcx), (1, 1), "a pane open beside the thread");
+        go(Route::Thread(crate::real::thread_key(own).into(), crate::real::thread_key(copy).into()), vcx);
+        assert_eq!(held(vcx), (1, 1), "the thread opened under another");
         go(route(own), vcx);
         assert_eq!(held(vcx), (0, 0), "a thread this computer runs is not watched");
         go(route(copy), vcx);
