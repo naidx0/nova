@@ -294,6 +294,12 @@ impl CurlExchange {
         }
         let cut = out.iter().rposition(|&b| b == b'\n');
         let no = cut.is_some_and(|i| matches!(&out[i + 1..], b"400" | b"401"));
+        // No redirect is followed (no `-L`), and none is read either: a 3xx's body is not the document asked for.
+        if cut.is_some_and(|i| out[i + 1..].starts_with(b"3")) {
+            return Err(Other(
+                "the server answered a redirect, which is not followed".into(),
+            ));
+        }
         out.truncate(cut.unwrap_or(0));
         if out.len() > MAX_ANSWER {
             return Err(over());

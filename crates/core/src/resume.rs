@@ -66,7 +66,7 @@ pub fn resume_decision(origin: ResumeOrigin, mode: Mode) -> ResumeDecision {
     }
 }
 
-fn key(thread_id: i64) -> String {
+pub(crate) fn key(thread_id: i64) -> String {
     format!("resume.{thread_id}")
 }
 

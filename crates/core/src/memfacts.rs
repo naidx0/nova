@@ -228,7 +228,7 @@ pub fn facts_prompt(known: &[MemEntry], lines: &[Line]) -> String {
     p
 }
 
-fn facts_key(thread: i64) -> String {
+pub(crate) fn facts_key(thread: i64) -> String {
     format!("memory.facts.{thread}")
 }
 

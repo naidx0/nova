@@ -162,8 +162,14 @@ struct Found {
 /// Reads connector `url`'s metadata from its 401's `resource_metadata` (else the well-known path) and its authorization
 /// server's. Refused in one line: an address that is not https, metadata for another server, an issuer that names
 /// another issuer, no S256 in `code_challenge_methods_supported`, or an authorize or token endpoint on another origin
-/// than the issuer's (the person sees the authorize page's host, never the token endpoint's).
-fn discover(fetch: &dyn Fetch, url: &str, resource_metadata: Option<&str>) -> Result<Found> {
+/// than the issuer's (the person sees the authorize page's host, never the token endpoint's). `pinned`, a vetted
+/// catalogue row's own issuer, refuses any other one before its metadata is read: the line names the host expected.
+fn discover(
+    fetch: &dyn Fetch,
+    url: &str,
+    resource_metadata: Option<&str>,
+    pinned: Option<&str>,
+) -> Result<Found> {
     let server = https(url, "connector")?;
     let known = |o: &str, p: &str, name: &str| format!("{o}/.well-known/{name}{p}");
     let prm = match resource_metadata {
@@ -182,6 +188,14 @@ fn discover(fetch: &dyn Fetch, url: &str, resource_metadata: Option<&str>) -> Re
         return Err(no("the resource metadata is for another server"));
     }
     let named = prm["authorization_servers"][0].as_str().unwrap_or_default();
+    if let Some(want) = pinned.filter(|p| !p.is_empty()) {
+        if named.trim_end_matches('/') != want.trim_end_matches('/') {
+            let host = want.trim_start_matches("https://").trim_end_matches('/');
+            return Err(no(format!(
+                "this connector signs in at {host}, and its server named another place"
+            )));
+        }
+    }
     let issuer = https(named, "authorization server")?;
     let names = ["oauth-authorization-server", "openid-configuration"];
     let asm = names.map(|n| known(&issuer.origin, &issuer.path, n));
@@ -263,7 +277,8 @@ fn register(fetch: &dyn Fetch, endpoint: &str, redirect: &str) -> Result<String>
 /// Starts the sign-in of connector `id` at `url` from its 401 (`resource_metadata` and `scope`), on metadata
 /// [`discover`] checked. The client is `client_id`, or, when it is `None`, one registered at the issuer's
 /// `registration_endpoint` after the listener is bound (the registration carries the redirect it will answer); a
-/// server that names none is refused before anything is opened.
+/// server that names none is refused before anything is opened. `issuer`, when given, is the only authorization server
+/// the connector may name ([`discover`]).
 pub fn start(
     fetch: &dyn Fetch,
     id: &str,
@@ -271,9 +286,10 @@ pub fn start(
     resource_metadata: Option<&str>,
     scope: Option<&str>,
     client_id: Option<&str>,
+    issuer: Option<&str>,
 ) -> Result<Pending> {
     seq_vault::connector_name(id, OAUTH_KEY).map_err(|_| no("not a connector id"))?;
-    let found = discover(fetch, url, resource_metadata)?;
+    let found = discover(fetch, url, resource_metadata, issuer)?;
     let (resource, authorize) = (found.resource, found.authorize);
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
@@ -498,13 +514,14 @@ impl Commit {
 /// gave it, or the token endpoint's refusal: an HTTP 400 or 401, or an `error` answer, RFC 6749 section 5.2). Refused
 /// here, the item kept: no refresh token kept, metadata it cannot trust (nothing posted), a token endpoint that cannot
 /// be reached or answers another error status ("could not reach <host>, try again"), and a 200 that is neither a
-/// token nor an error ([`Error::NotAToken`]).
+/// token nor an error ([`Error::NotAToken`]). `pinned` is as [`start`]'s `issuer`.
 pub fn refresh(
     fetch: &dyn Fetch,
     kept: Option<String>,
     id: &str,
     url: &str,
     resource_metadata: Option<&str>,
+    pinned: Option<&str>,
 ) -> Result<Commit> {
     let none =
         || Error::Invalid("no refresh token is kept; the connector needs a new sign-in".into());
@@ -521,7 +538,7 @@ pub fn refresh(
     else {
         return Ok(commit(Then::Delete("the kept refresh token is unreadable")));
     };
-    let found = discover(fetch, url, resource_metadata)?;
+    let found = discover(fetch, url, resource_metadata, pinned)?;
     if found.issuer != issuer {
         let why = "the connector now names another authorization server";
         return Ok(commit(Then::Delete(why)));

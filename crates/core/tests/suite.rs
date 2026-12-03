@@ -326,3 +326,6 @@ mod workspaces;
 
 #[path = "worktree.rs"]
 mod worktree_file;
+
+#[path = "web_search.rs"]
+mod web_search;

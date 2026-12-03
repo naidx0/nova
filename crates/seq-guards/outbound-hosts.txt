@@ -36,6 +36,7 @@ id.example.com	native/scenes/src/pages/settings/account.rs,native/scenes/src/reg
 kiro.dev	native/scenes/src/pages/settings/clis.rs
 linear.app	crates/seq-shell/src/connectors.rs
 mcp.example.com	native/scenes/src/pages/settings/mcp_add.rs
+mcp.firecrawl.dev	crates/core/src/connectors.rs,crates/seq-shell/src/connectors_web_search_tests.rs
 mcp.linear.app	crates/seq-shell/src/connectors.rs
 mcp.slack.com	crates/seq-shell/src/connectors.rs
 # myaccount.google.com and slack.com: browser links Disconnect opens to revoke a grant at the provider, not app traffic.
@@ -55,3 +56,4 @@ www.w3.org	native/kit/src/marks/svg.rs,native/kit/src/overlays/glyphs.rs
 releases.fx.sh	crates/seq-clis/src/lib.rs
 console.supermemory.ai	crates/seq-shell/src/connectors.rs
 mcp.supermemory.ai	crates/core/src/connectors.rs,crates/seq-shell/src/connectors.rs
+www.firecrawl.dev	crates/core/src/connectors.rs,crates/seq-shell/src/connectors.rs,crates/seq-shell/src/connectors_web_search_tests.rs,native/scenes/src/pages/settings/tools.rs
