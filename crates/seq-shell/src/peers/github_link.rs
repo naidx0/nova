@@ -673,12 +673,18 @@ impl Linker {
 /// The kept GitHub App session's live token, renewed when due ([`crate::github_app::token`] with the shipped client
 /// id), or `None` when signed out.
 pub fn app_token() -> Option<String> {
+    token_in(&*seq_vault::default_store())
+}
+
+/// [`app_token`] from the session kept in `store`.
+pub fn token_in(store: &dyn seq_vault::Store) -> Option<String> {
     use crate::github_app as app;
+    let now = app::now_ms();
     app::token(
-        &*seq_vault::default_store(),
+        store,
         &seq_accounts::oauth::CurlExchange,
         &app::client_id(),
-        app::now_ms(),
+        now,
     )
 }
 

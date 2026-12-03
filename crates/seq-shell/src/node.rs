@@ -24,12 +24,22 @@ pub struct Linking {
     asking: Option<String>,
     /// The computer whose code this one used (`--join`) and that said yes, waiting for this side's typed yes.
     confirming: Option<String>,
-    /// Joined with another computer's code: this one shows no code of its own.
-    pub joining: bool,
-    /// Signed in to the person's GitHub account (`--github`): it links by the account and shows no code of its own.
-    pub account: bool,
+    /// How this computer links.
+    pub by: By,
     /// "Linked." is on screen already (this side's typed yes), so `--until-linked` does not say it twice.
     said_linked: bool,
+}
+
+/// How a node links to the person's other computers.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// With a device code of its own, shown in the terminal.
+    #[default]
+    OwnCode,
+    /// With another computer's code (`--join`): it shows none of its own.
+    TheirCode,
+    /// By the person's GitHub account (`--github`): the account's list says the yeses; it shows no code and asks nothing.
+    Account,
 }
 
 /// The device code as text a terminal shows as a QR code (two characters per module, dark as full blocks).
@@ -84,7 +94,7 @@ pub fn link_step(
     }
     // Signed in to the account, the account's list says the yeses; an ask from anyone else came from a code read off
     // the list, so nothing is asked here.
-    if l.asking.is_none() && l.confirming.is_none() && !l.account {
+    if l.asking.is_none() && l.confirming.is_none() && l.by != By::Account {
         if let Some(c) = list.confirm.first() {
             let _ = writeln!(
                 out,
@@ -113,7 +123,7 @@ pub fn link_step(
     let on_relay = relays
         .as_array()
         .is_none_or(|l| l.is_empty() || l.iter().any(|r| r["state"] == "connected"));
-    let idle = l.asking.is_none() && l.confirming.is_none() && !l.joining && !l.account;
+    let idle = l.asking.is_none() && l.confirming.is_none() && l.by == By::OwnCode;
     if !linked && on_relay && idle && (l.code.is_none() || expired) {
         let c = m.device_code(now)?;
         let _ = writeln!(
@@ -233,7 +243,7 @@ pub fn host_mailbox(addr: &str) -> R<std::net::SocketAddr> {
 /// The pieces only the `seq-node` binary needs: its arguments and its loop.
 #[cfg(feature = "peers")]
 mod main_loop {
-    use super::{boot, github_sign_in, link_step, Linking};
+    use super::{boot, github_sign_in, link_step, By, Linking};
     use crate::peers::commands::{now_ms, redeem_invite, start_with, Peers};
     use crate::peers::machine::NetFactory;
     use crate::peers::RelaysSetting;
@@ -358,7 +368,7 @@ mod main_loop {
         let mut l = Linking::default();
         // A code made on the laptop (Devices, Link a server): this computer joins with it and shows none of its own.
         if let Some(code) = arg(args, "--join").filter(|_| !linked(&peers).unwrap_or(false)) {
-            l.joining = true;
+            l.by = By::TheirCode;
             let go = |join| {
                 crate::rt::block_on(redeem_invite(&peers, code.clone(), Some(join), None, None))
             };
@@ -381,7 +391,7 @@ mod main_loop {
             }
         }
         if github {
-            l.account = true;
+            l.by = By::Account;
             if on_os || !linked(&peers)? {
                 if !on_os {
                     println!(
@@ -397,15 +407,7 @@ mod main_loop {
                     &crate::github_app::now_ms,
                 )?;
             }
-            let token = move || {
-                use crate::github_app as app;
-                app::token(
-                    &*session,
-                    &seq_accounts::oauth::CurlExchange,
-                    &app::client_id(),
-                    app::now_ms(),
-                )
-            };
+            let token = move || crate::peers::github_link::token_in(&*session);
             crate::peers::github_link::spawn_with(peers.clone(), Box::new(token), false);
         }
         let until = args.iter().any(|a| a == "--until-linked");
@@ -537,7 +539,7 @@ mod tests {
         assert_eq!(r["reply"], "pending", "{r}");
         let (mut l, mut out) = (
             Linking {
-                joining: true,
+                by: By::TheirCode,
                 ..Linking::default()
             },
             Vec::<u8>::new(),
@@ -652,7 +654,7 @@ mod tests {
         let gh = FakeGitHub::new(&[("tok_node", "octo"), ("tok_laptop", "octo")]);
         let (mut on_node, mut on_laptop) = (Linker::default(), Linker::default());
         let mut l = Linking {
-            account: true,
+            by: By::Account,
             ..Linking::default()
         };
         let (mut out, mut now) = (Vec::<u8>::new(), T0);
