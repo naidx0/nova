@@ -489,8 +489,9 @@ fn keep_removals(m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
     let mut changed = false;
     let mut answered: Vec<RemovalLine> = m.db.get(ANSWERED).ok().flatten().unwrap_or_default();
     let yes: Vec<(String, i64)> = m.db.get(YES).ok().flatten().unwrap_or_default();
-    let live: Vec<(String, i64)> = (yes.iter().cloned())
+    let live: Vec<(String, i64)> = (yes.iter())
         .filter(|(_, at)| now - at < seq_peer::codes::DEVICE_TTL_MS)
+        .cloned()
         .collect();
     let same = |a: &RemovalLine, r: &RemovalLine| (&a.key, &a.by, a.at) == (&r.key, &r.by, r.at);
     let fresh: Vec<RemovalLine> = (board.removed.iter())
@@ -520,8 +521,9 @@ fn keep_removals(m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
     let circle = m.social.circle();
     let held: Vec<String> = m.removed_keys().iter().map(|k| k.to_hex()).collect();
     let was: Vec<Written> = m.db.get(REMOVALS).ok().flatten().unwrap_or_default();
-    let mut mine: Vec<Written> = (was.iter().cloned())
+    let mut mine: Vec<Written> = (was.iter())
         .filter(|(k, ..)| held.contains(k))
+        .cloned()
         .collect();
     for k in &held {
         if !mine.iter().any(|(x, ..)| x == k) {
@@ -612,6 +614,16 @@ pub(crate) fn note_joined(m: &mut Machine, key: KeyId) {
         keys.push(key);
         let _ = m.save(JOINED, &keys);
         m.emit("devices://changed", json!({}));
+    }
+}
+
+/// What this computer says once of another that joined the person's devices, in the app's notice and at a server's
+/// terminal: through the GitHub account only when this computer linked it by the account itself (`account`). One heard
+/// of in the circle may have come by a code typed on another computer.
+pub fn joined_words(name: &str, account: bool) -> String {
+    match account {
+        true => format!("{name} linked through your GitHub account"),
+        false => format!("{name} joined your devices"),
     }
 }
 

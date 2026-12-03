@@ -79,16 +79,13 @@ pub fn link_step(
     now: i64,
 ) -> R<()> {
     for j in crate::peers::github_link::joined(m) {
-        // Only a computer this one linked by the account says the account: one heard of in the circle may have come by
-        // a code typed on another computer, so it says the computer joined and the start of its key.
-        let line = match j.account {
-            true => format!(
-                "{} linked through your GitHub account. Key {}.",
-                j.name,
-                short_key(&j.key)
-            ),
-            false => format!("{} joined your devices. Key {}.", j.name, short_key(&j.key)),
-        };
+        // The app's words, with the start of the key: only a computer this one linked by the account says the account
+        // (one heard of in the circle may have come by a code typed on another computer).
+        let line = format!(
+            "{}. Key {}.",
+            crate::peers::github_link::joined_words(&j.name, j.account),
+            short_key(&j.key)
+        );
         // Told only once the line is written: one a closed or full terminal never took is said at the next step.
         if writeln!(out, "{line}").is_ok() {
             crate::peers::github_link::joined_seen(m, &j.key)?;

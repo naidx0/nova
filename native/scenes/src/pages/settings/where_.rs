@@ -648,10 +648,7 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
 /// when this computer linked it by the account itself (`account`). One heard of in the circle may have come by a code
 /// typed on another computer.
 pub(crate) fn joined_line(name: &str, account: bool) -> String {
-    match account {
-        true => format!("{name} linked through your GitHub account"),
-        false => format!("{name} joined your devices"),
-    }
+    nova_data::seq_shell::peers::github_link::joined_words(name, account)
 }
 
 /// What this computer says once when an older GitHub sign-in starts it linking at launch (`devices://account_start`).
