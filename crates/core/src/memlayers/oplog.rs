@@ -2444,6 +2444,27 @@ impl Store {
             .map_err(db)
     }
 
+    /// Count into `steps` every step SQLite runs on this connection (its progress handler), or stop counting with
+    /// `None`: what the statements cost, which no other job on the machine stretches the way it stretches the clock.
+    /// For the sync's cost tests; with the `sync` feature only. `&mut` is rusqlite's (0.41).
+    #[cfg(any(test, feature = "sync"))]
+    pub fn count_steps(
+        &mut self,
+        steps: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) -> Result<(), String> {
+        match steps {
+            Some(n) => self.conn.progress_handler(
+                1,
+                Some(move || {
+                    n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    false
+                }),
+            ),
+            None => self.conn.progress_handler(1, None::<fn() -> bool>),
+        }
+        .map_err(db)
+    }
+
     /// The tables again from the log ([`rebuild`]), in one transaction.
     pub fn mem_rebuild(&self) -> Result<(), String> {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)

@@ -286,59 +286,65 @@ fn two_devices_take_each_others_notes_and_end_with_the_same_export() {
     assert_eq!(d[0].eng.stats().ops_dup, 0);
 }
 
-/// The CPU time this thread has spent: the work a test does itself, which other jobs on the machine do not stretch the
-/// way they stretch wall time (issue 1252: four cargo jobs beside this test pushed its wall time past the budget).
-/// [`settle`] runs both devices on the calling thread (the wire is in memory, nothing is spawned), so this counts all
-/// of it. Elsewhere than unix, wall time.
-fn thread_cpu() -> std::time::Duration {
-    #[cfg(unix)]
-    {
-        let mut ts = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: a valid out pointer to a timespec on this stack.
-        let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-        assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
-        std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
-    }
-    #[cfg(not(unix))]
-    {
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        START.get_or_init(std::time::Instant::now).elapsed()
-    }
-}
-
-/// Notes written one at a time, each synced before the next, both ways: each take folds onto the receiver's tables
-/// (it was a full rebuild per take, about 13 s for these 400). The budget is the syncs' own CPU time ([`thread_cpu`]).
-#[test]
-fn two_hundred_notes_each_way_one_at_a_time_sync_in_under_a_second() {
+/// `n` notes written on each of two computers one at a time, each synced before the next: the steps SQLite ran on
+/// both computers for the syncs (the writes themselves not counted) and the bytes the syncs put on the wire.
+fn one_at_a_time(n: usize) -> (u64, usize) {
+    use std::sync::atomic::{AtomicU64, Ordering};
     let w = Wire::default();
     let mut d = devs(&w, 2, Config::default());
     w.link(d[0].key(), d[1].key());
     settle(&w, &mut d);
-    let mut took = std::time::Duration::ZERO;
-    let wall = std::time::Instant::now();
-    for i in 0..200 {
+    let (mut steps, mut bytes) = (0, 0);
+    for i in 0..n {
         for k in 0..2 {
             remember(&d[k].store, &format!("note {i} from {k}"), false);
             d[k].eng.nudge();
-            let t = thread_cpu();
+            let sent = w.w().sent.len();
+            let counted = Arc::new(AtomicU64::new(0));
+            for dev in d.iter_mut() {
+                dev.store.count_steps(Some(counted.clone())).unwrap();
+            }
             settle(&w, &mut d);
-            took += thread_cpu() - t;
+            for dev in d.iter_mut() {
+                dev.store.count_steps(None).unwrap();
+            }
+            steps += counted.load(Ordering::Relaxed);
+            bytes += w.w().sent[sent..]
+                .iter()
+                .map(|(_, _, f)| f.len())
+                .sum::<usize>();
         }
     }
-    println!(
-        "400 single-note syncs: {took:?} of CPU ({:?} wall with the writes)",
+    assert_eq!(d[0].texts().len(), 2 * n);
+    assert_eq!(d[0].export(), d[1].export());
+    assert_eq!(d[1].eng.stats().ops_applied, n as u64);
+    (steps, bytes)
+}
+
+/// Notes written one at a time, each synced before the next, both ways: each take folds onto the receiver's tables
+/// (it was a full rebuild per take, about 13 s for 400). The cost is counted, not timed, since a slow runner's CPU
+/// time reached a fixed budget with the fold working: 200 notes each way cost ten times what 20 do, in SQLite steps
+/// and in bytes on the wire. Anything a sync reads in full (a rebuild, a scan of the log) adds a square.
+#[test]
+fn two_hundred_notes_each_way_one_at_a_time_cost_ten_times_twenty() {
+    let wall = std::time::Instant::now();
+    let (steps20, bytes20) = one_at_a_time(20);
+    let (steps, bytes) = one_at_a_time(200);
+    println!("20 each way: {steps20} steps, {bytes20} bytes; 200: {steps} steps, {bytes} bytes");
+    assert!(
+        steps < 11 * steps20,
+        "{steps} steps for 200 against {steps20} for 20"
+    );
+    assert!(
+        bytes < 11 * bytes20,
+        "{bytes} bytes for 200 against {bytes20} for 20"
+    );
+    // A hang guard only, far above any runner: the cost is the counts above.
+    assert!(
+        wall.elapsed() < std::time::Duration::from_secs(60),
+        "{:?}",
         wall.elapsed()
     );
-    assert_eq!(d[0].texts().len(), 400);
-    assert_eq!(d[0].export(), d[1].export());
-    assert_eq!(d[1].eng.stats().ops_applied, 200);
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
-    // No wall ceiling beside the CPU budget: under a loaded gate the wall clock mostly measures other jobs
-    // preempting this thread (the 4.4 s wall that failed the old 3 s ceiling was under half a second on-CPU), and
-    // the regression this guards — a rebuild per take — burns CPU, which `took` bounds.
 }
 
 /// A chain taken in many small batches keeps only the heads a batch must end at (it kept one per batch, without end),
