@@ -536,16 +536,22 @@ fn a_run_on_one_computer_streams_to_the_others_window_through_what_boot_starts()
     let _open = super::peers::env(studio).expect("the studio's channel runs").watch_thread(copy);
     let live = booted[0].api.live.get().unwrap();
     booted[0].api.store.lock().unwrap().set_status(t, "running").unwrap();
+    let there = super::peers::env(&booted[0].api).expect("the laptop's channel runs");
+    while there.watched.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < end, "the laptop serves the studio's watch");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Told once: a first event lost on the way is not hidden by telling it again.
+    live.taps.tell(t, &sequence_core::AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
     let mut words = String::new();
     while !words.contains("Reading the form.") {
-        live.taps.tell(t, &sequence_core::AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
         while let Ok((topic, payload)) = booted[1].events.try_recv() {
             if topic == "thread://event" && payload["thread_id"] == copy {
                 words.push_str(payload["event"]["delta"].as_str().unwrap_or_default());
             }
         }
         assert!(std::time::Instant::now() < end, "the studio's window heard the laptop's run");
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     for b in &booted {
         b.api.live.get().unwrap().peers.get().unwrap().shutdown();
