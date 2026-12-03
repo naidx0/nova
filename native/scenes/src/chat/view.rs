@@ -5519,7 +5519,9 @@ mod tests {
         cx.simulate_mouse_move(always, None, gpui::Modifiers::none());
         cx.simulate_click(always, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(answered.recv_timeout(Duration::from_secs(5)).unwrap(), Decision::AllowAlways);
+        // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain allow, so no CLI
+        // keeps its own session grant that Remove in Settings cannot take back.
+        assert_eq!(answered.recv_timeout(Duration::from_secs(5)).unwrap(), Decision::Allow);
         assert_eq!(api.list_rules(), ["Bash:rm -rf build"], "kept for every Pilot");
         let (id, _answered, ix) = ask(&format!("t{t}-claude-2"), true, cx);
         assert_eq!(api.approval_terms(&id).unwrap().once, Some(ONCE_REMOTE));
