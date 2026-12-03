@@ -23,26 +23,25 @@ fn native() -> PathBuf {
 
 /// `cargo tree` on the native workspace with `args`, leaving native/Cargo.lock as it found it.
 fn tree(args: &[&str]) -> String {
+    tree_with(&native(), "normal,build,features", args)
+}
+
+/// [`tree`] on the workspace at `ws`, following the `edges` given.
+fn tree_with(ws: &Path, edges: &str, args: &[&str]) -> String {
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let lock = native().join("Cargo.lock");
-    let before = std::fs::read(&lock).expect("read native/Cargo.lock");
+    let lock = ws.join("Cargo.lock");
+    let before = std::fs::read(&lock).expect("read Cargo.lock");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.current_dir(native())
-        .args([
-            "tree",
-            "--manifest-path",
-            "Cargo.toml",
-            "-e",
-            "normal,build,features",
-        ])
+    cmd.current_dir(ws)
+        .args(["tree", "--manifest-path", "Cargo.toml", "-e", edges])
         .args(args);
     // No console window flashes on Windows (CREATE_NO_WINDOW; seq-guards takes no dependencies).
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     let out = cmd.output().expect("run cargo tree");
     if std::fs::read(&lock).ok().as_deref() != Some(&before[..]) {
-        std::fs::write(&lock, &before).expect("restore native/Cargo.lock");
+        std::fs::write(&lock, &before).expect("restore Cargo.lock");
     }
     assert!(
         out.status.success(),
@@ -90,6 +89,50 @@ fn the_release_app_leaves_the_scene_catalog_out() {
         "RULE release-footprint: `--features shot` must enable nova-scenes/catalog (scene renders read \
          the registry). FIX: native/app/Cargo.toml `shot = [\"catalog\", ...]`.\n{shot}"
     );
+}
+
+/// The `testing` features (seq-shell's test helpers, seq-vault's throwaway store) are for tests only: neither the
+/// release app nor `seq-node` (built from seq-shell with `peers` and `static-node`, .github/workflows/release.yml)
+/// turns one on, so code behind `cfg(any(test, feature = "testing"))` never ships and the unwrap ratchet
+/// (`guards.rs`) leaves it out. With dev-dependencies followed the same scan finds one, so it can fail.
+#[test]
+fn the_release_app_turns_no_testing_feature_on() {
+    let on = |t: &str| {
+        t.lines()
+            .filter(|l| l.contains(" feature \"testing\""))
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let root = native().join("..");
+    let shipped: [(&Path, &[&str]); 2] = [
+        (&native(), &["--target", "all", "-p", "sequence"]),
+        (
+            &root,
+            &[
+                "--target",
+                "all",
+                "-p",
+                "seq-shell",
+                "--features",
+                "peers,static-node",
+            ],
+        ),
+    ];
+    for (ws, args) in shipped {
+        let release = tree_with(ws, "normal,build,features", args);
+        assert!(
+            on(&release).is_empty(),
+            "RULE release-footprint: {args:?} turns a `testing` feature on: {:?}. FIX: keep `testing` in \
+             dev-dependencies only.",
+            on(&release)
+        );
+        let dev = tree_with(ws, "normal,build,dev,features", args);
+        assert!(
+            !on(&dev).is_empty(),
+            "{args:?}: the scan finds no `testing` even in dev-dependencies; the probe is broken"
+        );
+    }
 }
 
 #[test]
