@@ -1,10 +1,11 @@
 //! The side panel floats at rest and lifts into one card on hover or keyboard focus. At rest a coding thread's panel is
 //! what its run card holds, one plain row each on the page's ground at the thread's right, no card, no rail; a pointer
 //! over them or the keyboard in them lifts the same rows into the popover card, lights the row under the pointer and
-//! adds More last; moving away settles them. The rows and the thread never move while it lifts or settles. Context
-//! opens the run card, the header's panel toggle minimises the panel to a column of icons and the choice is kept, a
-//! window too narrow for the rows shows the same column, and a Pilot's chat and a sub-thread beside a chat get the same
-//! panel.
+//! adds More last; moving away settles them. The rows and the thread never move while it lifts or settles. The rows
+//! stand in groups with air between them, Usage last. Context opens the run card, the header's panel toggle minimises
+//! the panel to a column of icons (in the same groups) and the choice is kept, a window too narrow for the rows shows
+//! the same column, whose hover opens the panel's card over it, and a Pilot's chat and a sub-thread beside a chat get
+//! the same panel.
 #![cfg(test)]
 use gpui::{px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use nova_shell::{Chrome, Route};
@@ -198,8 +199,8 @@ fn the_panel_toggle_minimises_the_side_panel_to_its_column_and_the_choice_is_kep
 
 /// A Pilot's chat gets the same panel once a run said how full its context is, and never gives it room: at the
 /// reference window the column's gutter cannot hold the rows, so the column of icons stands over the gutter and the
-/// chat box stays where it stood. Hovering the column lifts its card, and its Context icon opens Details, where the
-/// context reads whole. Contract change (the gutter held one panel glyph that lifted the rows): the panel minimises to
+/// chat box stays where it stood. Hovering the column opens the panel's card over it, and its Context opens Details,
+/// where the context reads whole. Contract change (the gutter held one panel glyph that lifted the rows): the panel minimises to
 /// its column, never to one glyph standing for it.
 #[gpui::test]
 fn a_pilots_chat_keeps_its_context_in_the_column_and_it_opens_details(cx: &mut TestAppContext) {
@@ -225,23 +226,37 @@ fn a_pilots_chat_keeps_its_context_in_the_column_and_it_opens_details(cx: &mut T
     assert!(at(vcx, "side-rail-changes").is_none(), "a Pilot's chat is a conversation: no Changes");
     vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
     walk(vcx);
-    assert!(lifted(), "the pointer lifts the column's card");
+    assert!(lifted() && at(vcx, "side-list-context").is_some(), "the pointer opens the panel's card, Context in it");
     vcx.simulate_click(icon.center(), Modifiers::none());
     walk(vcx);
     assert!(at(vcx, "details-pane").is_some() && at(vcx, "details-context").is_some(), "Context opens Details on the context");
 }
 
 /// The sample coding thread's side panel minimised: one icon per section, top to bottom, as its rows stand: the
-/// computer it runs on, its project, its scripts, Changes, its pull request, Outputs, its dev server and the
-/// sub-threads running, its plan's usage, and Context.
-const ICONS: [&str; 10] = ["side-rail-environment", "side-rail-project", "side-rail-scripts", "side-rail-changes", "side-rail-pr", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-usage", "side-rail-context"];
+/// computer it runs on, its project, its scripts, Changes, its pull request, Outputs, its dev server, the sub-threads
+/// running, Context, and its plan's usage.
+const ICONS: [&str; 10] = ["side-rail-environment", "side-rail-project", "side-rail-scripts", "side-rail-changes", "side-rail-pr", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-context", "side-rail-usage"];
+
+/// The panel's groups, top to bottom, air between them: where it runs (the computer and its project), the scripts,
+/// the work (Changes and the pull request), what it made (Outputs, the files and the dev server), the run (the
+/// sub-threads and Context), then the plan's usage.
+const GROUPS: [&[&str]; 6] = [&["environment", "project"], &["script"], &["changes", "pr"], &["outputs", "file", "servers"], &["subthreads", "context"], &["usage"]];
+
+/// The group of a row's or an icon's key: "script-1" and the column's "scripts" are the scripts'.
+fn group(key: &str) -> usize {
+    let base = key.split('-').next().unwrap_or(key);
+    let base = if base == "scripts" { "script" } else { base };
+    GROUPS.iter().position(|g| g.contains(&base)).unwrap_or_else(|| panic!("{key} has a group"))
+}
 
 /// At rest a coding thread's floating panel keeps what its card holds, one line each in the rows' rhythm, top to
 /// bottom: the computer it runs on (its name and the device's glyph), its project (the folder's name), each script
 /// (dev, test), Changes with the lines added and removed, its pull request (its title and number), Outputs, its dev
 /// server where it listens and the sub-threads running as the card says it ("2 running") while something runs, one
 /// meter per plan window (a thin bar, its share and its pace mark), and Context (the same bar, its share and the mark
-/// where it compacts). Each is one row high, in the list.
+/// where it compacts). Each is one row high, in the list, the rows of a group flush and air between the groups.
+/// Contract change (the plan's windows stood before Context, every row flush): the person asked for the rows bunched
+/// in groups with air between, Context with the sub-threads and Usage at the end.
 #[gpui::test]
 fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext) {
     use super::side_list::Meter;
@@ -256,9 +271,8 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
         .iter()
         .map(|s| s.to_string())
         .chain(scripts.clone())
-        .chain(["changes", "pr", "outputs", "servers", "subthreads"].iter().map(|s| s.to_string()))
+        .chain(["changes", "pr", "outputs", "servers", "subthreads", "context"].iter().map(|s| s.to_string()))
         .chain(windows.clone())
-        .chain(["context".to_string()])
         .collect();
     assert_eq!(keys, want, "the card's items, in its order");
     let e = |k: &str| entries.iter().find(|e| e.key.as_ref() == k).cloned().unwrap_or_else(|| panic!("{k}"));
@@ -280,8 +294,11 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
     for (k, r) in want.iter().zip(&rows) {
         assert!(list.contains(&r.center()) && (f32::from(r.size.height) - super::side_list::ROW_H).abs() < 0.5, "{k}: one line, in the list: {r:?} in {list:?}");
     }
-    for pair in rows.windows(2) {
-        assert!(pair[0].bottom() <= pair[1].top() + px(0.5), "top to bottom: {:?} over {:?}", pair[0], pair[1]);
+    assert!(super::side_list::GROUP_GAP >= 8.0, "control: the groups stand clearly apart");
+    for (pair, keys) in rows.windows(2).zip(want.windows(2)) {
+        let gap = f32::from(pair[1].top() - pair[0].bottom());
+        let apart = if group(&keys[0]) == group(&keys[1]) { 0.0 } else { super::side_list::GROUP_GAP };
+        assert!((gap - apart).abs() < 0.5, "{} then {}: {gap} apart, {apart} wanted", keys[0], keys[1]);
     }
     let now = nova_data::now_ms();
     for (i, w) in run.windows.iter().enumerate() {
@@ -317,8 +334,9 @@ fn press(vcx: &mut VisualTestContext, sel: &str) {
     walk(vcx);
 }
 
-/// The column of icons stands, every icon in it, one above the next on one vertical line, at the window's right edge,
-/// no wider than its strip; no row stands beside it.
+/// The column of icons stands, every icon in it, one above the next on one vertical line, in the rows' groups (the air
+/// between two groups the rows' more than between two icons of one), at the window's right edge, no wider than its
+/// strip; no row stands beside it.
 fn column_stands(vcx: &mut VisualTestContext, icons: &[&str], what: &str) {
     let col = at(vcx, "side-rail").unwrap_or_else(|| panic!("{what}: the side panel is a column of icons"));
     let at_icons: Vec<Bounds<Pixels>> = icons.iter().map(|s| at(vcx, s).unwrap_or_else(|| panic!("{what}: the column has {s}"))).collect();
@@ -327,6 +345,13 @@ fn column_stands(vcx: &mut VisualTestContext, icons: &[&str], what: &str) {
     }
     for pair in at_icons.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top() + px(0.5) && (pair[0].center().x - pair[1].center().x).abs() < px(0.5), "{what}: one column, top to bottom: {:?} over {:?}", pair[0], pair[1]);
+    }
+    let key = |s: &str| s.trim_start_matches("side-rail-").to_string();
+    let gaps: Vec<(bool, f32)> = icons.windows(2).zip(at_icons.windows(2)).map(|(s, i)| (group(&key(s[0])) == group(&key(s[1])), f32::from(i[1].top() - i[0].bottom()))).collect();
+    let within = gaps.iter().find(|(same, _)| *same).map(|(_, g)| *g);
+    for ((same, gap), s) in gaps.iter().zip(icons.windows(2)) {
+        let want = within.unwrap_or(0.0) + if *same { 0.0 } else { super::side_list::GROUP_GAP };
+        assert!((gap - want).abs() < 0.5, "{what}: {} then {}: {gap} apart, {want} wanted", s[0], s[1]);
     }
     let window = vcx.update(|w, _| w.viewport_size());
     assert!(window.width - col.right() <= px(super::obs::RAIL_W) && col.size.width <= px(super::obs::RAIL_W), "{what}: slim, at the right edge: {col:?} in {window:?}");
@@ -588,7 +613,8 @@ fn at_rest_the_panel_floats_and_hover_brings_the_card(cx: &mut TestAppContext) {
     }
 }
 
-/// The keyboard reaches the column of icons: once an icon holds the focus the column's card stands, that icon lit.
+/// The keyboard reaches the column of icons: once an icon holds the focus the panel's card stands over the column, its
+/// section's row lit.
 #[gpui::test]
 fn keyboard_focus_in_the_column_brings_its_card(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-narrow");
@@ -602,8 +628,71 @@ fn keyboard_focus_in_the_column_brings_its_card(cx: &mut TestAppContext) {
         }
     }
     let sel = reached.expect("Tab reaches an icon of the column");
-    assert!(lifted() && super::side_list::ground().0 > 0.05, "focus in the column brings its card");
-    assert!(lit(sel.trim_start_matches("side-rail-")), "the focused icon is lit");
+    assert!(lifted() && super::side_list::ground().0 > 0.05 && at(vcx, "side-list").is_some(), "focus in the column brings the panel's card");
+    let row = match sel.trim_start_matches("side-rail-") {
+        "scripts" => "script-0",
+        "usage" => "usage-0",
+        k => k,
+    };
+    assert!(lit(row), "the focused section's row is lit: {sel}");
+}
+
+/// Hovering the column opens the panel's own card over it, as the rows' hover does: the rows in their groups, More
+/// last, the card's right edge at the column's. The icons stay bare under it (the column never lifts into a card of
+/// its own, with no More of its own), and nothing of the thread moves; away, the card goes and the column stands.
+/// Contract change (the column lifted into a slim card of its icons, More's plus last): the person asked for no outline
+/// round the icons, the hover opening the panel.
+#[gpui::test]
+fn hovering_the_column_opens_the_panels_card_and_the_icons_stay_bare(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-narrow");
+    let boxed_sel = format!("composer-{}-box", crate::pages::surfaces::SAMPLE_THREAD);
+    let (column, boxed) = (b(vcx, "side-rail"), b(vcx, &boxed_sel));
+    assert!(at(vcx, "side-list").is_none(), "control: at rest no card");
+    let icon = b(vcx, "side-rail-changes");
+    vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
+    walk(vcx);
+    let card = at(vcx, "side-list").expect("the hover opens the panel's card");
+    assert!(lifted(), "the card is lifted");
+    for k in ["environment", "changes", "context", "usage-0", "more"] {
+        let r = b(vcx, &format!("side-list-{k}"));
+        assert!(card.contains(&r.center()), "{k} is in the card: {r:?} in {card:?}");
+    }
+    assert!((card.right() - column.right()).abs() < px(0.5), "the card's right edge is the column's: {card:?} {column:?}");
+    assert!(at(vcx, "side-rail-more").is_none(), "the column never lifts into a card of its own");
+    assert_eq!((b(vcx, "side-rail"), b(vcx, &boxed_sel)), (column, boxed), "nothing moved: the icons and the chat box");
+    vcx.simulate_mouse_move(gpui::point(px(300.), px(400.)), None, Modifiers::none());
+    walk(vcx);
+    assert!(at(vcx, "side-list").is_none() && at(vcx, "side-rail").is_some(), "away, the card goes and the column stands");
+}
+
+/// The ink of the icon drawn in `sel`.
+fn ink_in(vcx: &mut VisualTestContext, sel: &str) -> gpui::Hsla {
+    let at_ = b(vcx, sel);
+    let (s, glyphs) = vcx.update(|w, _| (w.scale_factor(), w.painted_glyph_bounds()));
+    let c = gpui::point(f32::from(at_.center().x) * s, f32::from(at_.center().y) * s);
+    glyphs
+        .iter()
+        .find(|(g, _)| g.origin.x.0 <= c.x && c.x <= g.origin.x.0 + g.size.width.0 && g.origin.y.0 <= c.y && c.y <= g.origin.y.0 + g.size.height.0)
+        .map(|(_, ink)| *ink)
+        .unwrap_or_else(|| panic!("{sel}: an icon is painted"))
+}
+
+fn same_ink(a: gpui::Hsla, b: gpui::Hsla) -> bool {
+    (a.h - b.h).abs() < 0.01 && (a.s - b.s).abs() < 0.01 && (a.l - b.l).abs() < 0.01 && (a.a - b.a).abs() < 0.01
+}
+
+/// The column keeps the colour its rows carry: the pull request's icon in its state's ink, and the plan's usage icon in
+/// the meter's warning ink once a window runs low (its bar is not in the column; its warning is). Control: a quiet
+/// section's icon keeps the plain ink.
+#[gpui::test]
+fn the_column_keeps_the_colour_its_rows_carry(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side-full");
+    press(vcx, "hdr-side");
+    let t = vcx.update(|_, cx| nova_kit::ActiveTheme::theme(cx).clone());
+    let (usage, pr, changes) = (ink_in(vcx, "side-rail-usage"), ink_in(vcx, "side-rail-pr"), ink_in(vcx, "side-rail-changes"));
+    assert!(same_ink(usage, t.warn), "usage run out: the warning ink: {usage:?}");
+    assert!(same_ink(pr, t.ok), "the open pull request's ink: {pr:?}");
+    assert!(!same_ink(changes, t.warn) && !same_ink(changes, t.ok), "control: a quiet section keeps the plain ink: {changes:?}");
 }
 
 /// Interacting with the panel keeps its card: More's menu of panels, opened from it, holds the card while it is open,

@@ -42,8 +42,8 @@ impl Render for Holder {
 /// A coding sub-thread opened beside a Pilot's DM keeps its side panel as the column of icons at the panel's edge, so
 /// the thread's words have the panel's width; the card stood beside them and left the words a sliver. Contract change
 /// (one panel glyph stood for the side panel and lifted its rows): no state shows one lone glyph, so short of room the
-/// panel is its column, and a pointer over it lifts the column's card, More last. Control: the same thread as its own
-/// page stands its rows.
+/// panel is its column, and a pointer over it opens the panel's card over the column, More last (contract change: the
+/// column lifted into a slim card of its own). Control: the same thread as its own page stands its rows.
 #[gpui::test]
 fn a_coding_sub_thread_beside_a_chat_keeps_its_side_panel_as_its_column(cx: &mut TestAppContext) {
     init(cx);
@@ -72,7 +72,7 @@ fn a_coding_sub_thread_beside_a_chat_keeps_its_side_panel_as_its_column(cx: &mut
     assert!(!super::obs::minimized(), "the person's own choice for the panel is untouched");
     vcx.simulate_mouse_move(rail.center(), None, gpui::Modifiers::none());
     settle(vcx);
-    assert!(at(vcx, "side-rail-context").is_some() && at(vcx, "side-rail-more").is_some(), "the pointer lifts the column's card, More last");
+    assert!(at(vcx, "side-list-context").is_some() && at(vcx, "side-list-more").is_some() && at(vcx, "side-rail-more").is_none(), "the pointer opens the panel's card over the column, More last");
     // Control: as its own page the coding thread stands its rows (the side panel's scene).
     let s = crate::registry::find("ob-side").expect("the side panel's scene");
     let route = (s.route)();
