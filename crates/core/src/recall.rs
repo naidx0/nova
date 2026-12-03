@@ -1419,6 +1419,64 @@ mod tests {
         assert!(c.len() <= 8 && c.ends_with("..."), "{c}");
     }
 
+    /// Recall over 20,000 notes keeps its order: the pinned notes, then the match, then the recent ones. Its cost is
+    /// counted in SQLite's own steps, never in milliseconds, so a busy runner cannot fail it: ten times the notes cost at
+    /// most ten times the steps (nothing grows faster than the notes), and recall takes at most 40 steps a note. It
+    /// reads every note today (about 32 steps each): no index on `memory` serves the pinned or the recent list.
+    #[test]
+    fn recall_for_a_turn_stays_fast_and_keeps_the_same_order_with_twenty_thousand_notes() {
+        let recall = |notes: usize| {
+            let mut s = Store::memory_db().unwrap();
+            for i in 0..notes {
+                s.remember(
+                    "workspace",
+                    &format!("note{i}"),
+                    &format!("body number {i} about nothing"),
+                    "a",
+                )
+                .unwrap();
+            }
+            s.remember("workspace", "deploy", "deploy runs on vercel", "a")
+                .unwrap();
+            for k in ["note5", "note9", "note11"] {
+                assert!(s.pin_memory("workspace", k, true).unwrap());
+            }
+            let steps = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let counted = steps.clone();
+            s.conn.progress_handler(
+                1,
+                Some(move || {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    false
+                }),
+            );
+            let r = s.recall_candidates("how do we deploy", 12).unwrap();
+            s.conn.progress_handler(1, None::<fn() -> bool>);
+            (steps.load(std::sync::atomic::Ordering::Relaxed), r)
+        };
+        let (tenth, _) = recall(2_000);
+        let (steps, r) = recall(20_000);
+        assert!(steps <= 10 * tenth, "{steps} steps over 20,000 notes, {tenth} over 2,000: recall grows faster than the notes");
+        assert!(
+            steps <= 40 * 20_000,
+            "{steps} steps over 20,000 notes: more than 40 a note"
+        );
+        let why: Vec<&str> = r.iter().map(|(_, w)| *w).collect();
+        assert_eq!(&why[..3], ["pinned", "pinned", "pinned"]);
+        assert_eq!(
+            r[3].0.key, "deploy",
+            "the full-text match comes after the pinned notes"
+        );
+        // Changed contract (polish 1.6): the recent notes are the 5 newest, no longer as many as fill the limit (12). The
+        // newest of them is "deploy", already in as the match, so: 3 pinned, 1 match, 4 recent.
+        assert_eq!(r.len(), 8);
+        assert_eq!(&why[4..], ["recent"; 4]);
+        let mut ids: Vec<i64> = r.iter().map(|(m, _)| m.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), r.len(), "no note twice");
+    }
+
     #[test]
     fn the_hash_is_fixed() {
         assert_eq!(fnv(""), 0xcbf2_9ce4_8422_2325);
