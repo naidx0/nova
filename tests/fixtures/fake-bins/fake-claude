@@ -6,7 +6,9 @@ One-shot `claude -p [prompt] --output-format stream-json` (no --input-format): t
 all of stdin when there is none, then the process exits, as the real CLI does.
 Transcript: like the real CLI, every answered turn is logged under CLAUDE_CONFIG_DIR/projects/<slug of the cwd>/<session
 id>.jsonl as an assistant line with message.usage (input 10, output 5, cache creation 3, cache read 100, the --model it was
-started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home."""
+started with), the lines seq-usage counts. Only when CLAUDE_CONFIG_DIR is set, so no test writes into a real home.
+With --include-partial-messages every text block streams as `stream_event` deltas before its whole assistant line, as
+the real CLI does."""
 import json, os, re as _re, sys, time
 # Like the real CLI, it writes UTF-8 (its health check prints ✓ and …); Python's own default on a Windows pipe is the
 # locale's code page, where they cannot be written.
@@ -161,7 +163,29 @@ def stream_deltas(n):
     n = max(1, min(n, len(t)))
     cut = [len(t) * j // n for j in range(n + 1)]
     return [t[cut[j]:cut[j + 1]] for j in range(n)]
-def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def _raw(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+# --include-partial-messages: like the real CLI, every text block streams as `stream_event` deltas before its whole
+# `assistant` line (a sub agent's and an error line come whole).
+PARTIAL = "--include-partial-messages" in a
+def _partial(e): _raw({"type": "stream_event", "event": e, "session_id": sid, "parent_tool_use_id": None})
+def say(mid, pieces, ms=0, line=None):
+    """One text block as the real CLI streams it with partial messages: message_start, the block's deltas (`ms` apart),
+    its stop, the whole block as an assistant line (`line`, else a plain one), then message_stop."""
+    _partial({"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant", "content": [], "model": MODEL}})
+    _partial({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    for k, p in enumerate(pieces):
+        if k and ms: time.sleep(ms / 1000)
+        _partial({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": p}})
+    _partial({"type": "content_block_stop", "index": 0})
+    _raw(line or {"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": "".join(pieces)}]},
+                  "parent_tool_use_id": None, "session_id": sid})
+    _partial({"type": "message_delta", "delta": {"stop_reason": "end_turn"}})
+    _partial({"type": "message_stop"})
+def out(o):
+    c = (o.get("message") or {}).get("content") or [] if o.get("type") == "assistant" else []
+    if PARTIAL and len(c) == 1 and c[0].get("type") == "text" and not o.get("parent_tool_use_id") and not o.get("error"):
+        return say(o["message"].get("id", "msg"), _re.findall(r"\S+\s*|\s+", c[0]["text"]) or [""], line=o)
+    _raw(o)
 MODEL = a[a.index("--model") + 1] if "--model" in a else "fake-sonnet"
 def log_usage(n):
     """The CLI's own transcript line for one model call: what `seqd usage` and a brief report count."""
@@ -412,7 +436,9 @@ for line in turns:
         # "STREAM <deltas> <ms>": one long markdown answer as <deltas> small text events <ms> apart (default 300 at 10 ms).
         _a = _re.search(r"^STREAM(?: (\d+))?(?: (\d+))?\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M).groups()
         _ms = int(_a[1]) if _a[1] else 10
-        for _k, _d in enumerate(stream_deltas(min(int(_a[0]) if _a[0] else 300, 200000))):
+        _ds = stream_deltas(min(int(_a[0]) if _a[0] else 300, 200000))
+        if PARTIAL: say(f"msg_{n}d", _ds, _ms)
+        for _k, _d in enumerate(_ds if not PARTIAL else []):
             if _k and _ms: time.sleep(_ms / 1000)
             out({"type": "assistant", "message": {"id": f"msg_{n}d{_k}", "content": [{"type": "text", "text": _d}]}})
     elif "Continue on your own with the next step" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S):
@@ -481,9 +507,11 @@ for line in turns:
         # each) FAKE_REPLY_MS apart (default 40), the way a real answer arrives.
         _words = _re.findall(r"\S+\s*", open(os.environ["FAKE_REPLY_FILE"], encoding="utf-8").read())
         _ms = int(os.environ.get("FAKE_REPLY_MS", "40"))
-        for _k in range(0, len(_words), 2):
+        _pairs = ["".join(_words[_k:_k + 2]) for _k in range(0, len(_words), 2)]
+        if PARTIAL: say(f"msg_{n}r", _pairs, _ms)
+        for _k, _pair in enumerate(_pairs if not PARTIAL else []):
             if _k and _ms: time.sleep(_ms / 1000)
-            out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": "".join(_words[_k:_k + 2])}]}})
+            out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": _pair}]}})
     elif fake_shot.on():
         # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo. Its
         # steps are announced as the CLI's own tools (Read, Edit or Write, Bash) with their results; nothing is run.
