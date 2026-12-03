@@ -203,15 +203,15 @@ fn a_thread_from_new_says_the_handoff_before_the_send_and_draws_its_divider(cx: 
     changing_the_agent(cx, true);
 }
 
-/// A turn on Claude, the pick moved to Codex, a send. `chat`: the thread is a chat of the person and Claude, as New makes
-/// it, so the pick moves the chat's agent; else a thread from before chats, whose own agent switches.
-fn changing_the_agent(cx: &mut TestAppContext, chat: bool) -> (gpui::Entity<ThreadView>, &mut VisualTestContext, i64) {
+/// A thread on the person's data through the fakes, open in a window. `chat`: a chat of the person and Claude on Opus, as
+/// New makes it; else a thread from before chats. Its folder lives as long as the returned dir.
+fn opened<'a>(cx: &'a mut TestAppContext, chat: bool, tag: &str) -> (gpui::Entity<ThreadView>, &'a mut VisualTestContext, i64, nova_data::testing::TestDir) {
     use nova_data::sequence_core::group::{AgentOrigin, ChatMember};
     init(cx);
     cx.executor().allow_parking();
-    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(if chat { "chat-handoff-new" } else { "chat-handoff" }), cx));
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(tag), cx));
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
-    let dir = nova_data::testing::TestDir::new(format!("chat-handoff-{chat}"));
+    let dir = nova_data::testing::TestDir::new(tag);
     let folder = dir.path().join("project");
     std::fs::create_dir_all(&folder).unwrap();
     let id = api.create_thread("Signup form".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
@@ -223,27 +223,41 @@ fn changing_the_agent(cx: &mut TestAppContext, chat: bool) -> (gpui::Entity<Thre
         s.set_member_model(&room, "claude", &nova_data::sequence_core::groupchat::MemberModel { model: "opus".into(), effort: None }).unwrap();
     }
     let key = crate::real::thread_key(id);
-    let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
-    let send = |text: &str, cx: &mut VisualTestContext| {
-        let composer = view.read_with(cx, |v, _| v.composer.clone());
-        composer.update(cx, |c, cx| {
-            c.set_text(text, cx);
-            c.send(cx);
-        });
-    };
-    let idle = |cx: &mut VisualTestContext| {
-        for _ in 0..600 {
-            cx.run_until_parked();
-            if view.read_with(cx, |v, _| v.turn.is_idle() && v.switch_live.is_none()) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+    let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
+    (view, vcx, id, dir)
+}
+
+/// The person types `text` in the box and sends it.
+fn send(view: &gpui::Entity<ThreadView>, text: &str, cx: &mut VisualTestContext) {
+    let composer = view.read_with(cx, |v, _| v.composer.clone());
+    composer.update(cx, |c, cx| {
+        c.set_text(text, cx);
+        c.send(cx);
+    });
+}
+
+/// Until the turn has ended and its divider settled.
+fn idle(view: &gpui::Entity<ThreadView>, id: i64, cx: &mut VisualTestContext) {
+    for _ in 0..600 {
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| v.turn.is_idle() && v.switch_live.is_none()) {
+            return;
         }
-        let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
-        let rows: Vec<String> = api.store.lock().unwrap().messages(id, 0, 200).unwrap().into_iter().map(|m| format!("{}:{}:{}", m.role, m.kind, m.body.chars().take(80).collect::<String>())).collect();
-        let status = api.store.lock().unwrap().thread(id).unwrap().map(|t| t.status);
-        panic!("the turn did not end: {:?} status {status:?} rows {rows:#?}", view.read_with(cx, |v, _| (v.turn.is_idle(), v.switch_live)));
-    };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+    let rows: Vec<String> = api.store.lock().unwrap().messages(id, 0, 200).unwrap().into_iter().map(|m| format!("{}:{}:{}", m.role, m.kind, m.body.chars().take(80).collect::<String>())).collect();
+    let status = api.store.lock().unwrap().thread(id).unwrap().map(|t| t.status);
+    panic!("the turn did not end: {:?} status {status:?} rows {rows:#?}", view.read_with(cx, |v, _| (v.turn.is_idle(), v.switch_live)));
+}
+
+/// A turn on Claude, the pick moved to Codex, a send. `chat`: the thread is a chat of the person and Claude, as New makes
+/// it, so the pick moves the chat's agent; else a thread from before chats, whose own agent switches.
+fn changing_the_agent(cx: &mut TestAppContext, chat: bool) -> (gpui::Entity<ThreadView>, &mut VisualTestContext, i64) {
+    let (view, cx, id, _dir) = opened(cx, chat, if chat { "chat-handoff-new" } else { "chat-handoff" });
+    let key = crate::real::thread_key(id);
+    let send = |text: &str, cx: &mut VisualTestContext| send(&view, text, cx);
+    let idle = |cx: &mut VisualTestContext| idle(&view, id, cx);
     send("Fix the failing alpha test", cx);
     idle(cx);
     assert!(view.read_with(cx, |v, cx| v.switch_hint(cx)).is_none(), "the agent that holds the thread: nothing to say");
@@ -314,4 +328,26 @@ fn an_idle_thread_draws_its_divider_and_hint_without_a_read_per_frame(cx: &mut T
     }
     assert_eq!(super::switch::reads(), store, "six frames of the idle thread: no store read for the pick or its effort");
     assert_eq!(registry_reads(), registry, "six frames of the idle thread: no read of the model registry for the names");
+}
+
+/// A thread from New with a second person in it: a message that calls only that person runs no agent, so it draws no
+/// divider and leaves none pending; the box still says the handoff for the next send that calls the agent.
+#[gpui::test]
+fn a_message_that_calls_only_a_person_draws_no_divider(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::group::ChatMember;
+    let (view, cx, id, _dir) = opened(cx, true, "chat-handoff-person");
+    send(&view, "Fix the failing alpha test", cx);
+    idle(&view, id, cx);
+    let api = cx.update(|_, cx| nova_data::api(cx).unwrap());
+    api.store.lock().unwrap().add_chat_member(&nova_data::sequence_core::groupchat::chat_id_of(id), &ChatMember::person("bo", "Bo Chen")).unwrap();
+    view.update(cx, |v, cx| v.set_agent_model("claude", "GPT-6.1 Sol", Some(("codex".into(), "gpt-6.1-sol".into())), 0, cx));
+    assert!(view.read_with(cx, |v, cx| v.switch_hint(cx)).is_some(), "control: the next send to the agent hands off");
+    send(&view, "@Bo Chen can you check the copy?", cx);
+    for _ in 0..4 {
+        cx.run_until_parked();
+    }
+    assert!(dividers(&view, cx).is_empty(), "a message to a person hands nothing over: {:?}", dividers(&view, cx));
+    assert!(view.read_with(cx, |v, _| v.switch_live.is_none()), "no divider waits on a turn that never runs");
+    assert!(api.store.lock().unwrap().context_handoffs(id).unwrap().is_empty(), "nothing stored either");
+    assert_eq!(view.read_with(cx, |v, cx| v.switch_hint(cx)).as_deref(), Some("Context handoff to GPT-6.1 Sol when you send"));
 }

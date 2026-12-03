@@ -665,7 +665,9 @@ impl ThreadView {
         let mut b = Builder::new(dm, base);
         b.names = super::real::mention_names(&api);
         let before = self.model.items.len();
-        if here {
+        // A model answers: a send that calls nobody (a line to a person) runs no agent, so it hands nothing over.
+        let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
+        if calls {
             self.push_switch(&shown, cx);
         }
         b.person(&mut self.model.items, shown.trim(), nova_data::now_ms());
@@ -676,9 +678,8 @@ impl ThreadView {
         b.live = true;
         self.live = Some(b);
         self.sent_arrival(sent, cx.reduce_motion());
-        // A model answers: when the app's tools program is missing, the turn says so once (B6). The
-        // line is about this computer's app, so only a turn that runs here says it (a turn sent to Studio did).
-        let calls = here && group.as_ref().is_none_or(|g| !g.callees.is_empty());
+        // When the app's tools program is missing, the turn says so once (B6). The line is about this computer's
+        // app, so only a turn that runs here says it (a turn sent to Studio did).
         if let Some(line) = super::real::tools_missing_on(&api).filter(|l| calls && !self.model.items.contains(&Item::System(l.clone()))) {
             self.model.items.push(Item::System(line));
         }
