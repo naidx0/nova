@@ -405,15 +405,11 @@ pub fn members() -> Vec<Member> {
     ]
 }
 
-/// Members the Access filter (All / Admins / Invited) shows.
+/// Members the Access filter (All / Admins) shows.
 pub fn members_for(filter: usize) -> Vec<Member> {
     members()
         .into_iter()
-        .filter(|m| match filter {
-            1 => m.role == "Owner" || m.role == "Admin",
-            2 => false,
-            _ => true,
-        })
+        .filter(|m| filter != 1 || m.role == "Owner" || m.role == "Admin")
         .collect()
 }
 

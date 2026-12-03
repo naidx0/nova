@@ -324,10 +324,11 @@ fn workspace_projects_add_remove_and_add_back_drive_the_sidebar(cx: &mut TestApp
     assert!(titles(&api).contains(&"alpha-app".to_string()), "and its thread returns");
 }
 
-/// T43 (Invite did nothing): Invite makes a join link through the core and copies it; the link waits
-/// in Members as Invited, and once someone joins with it the core counts them in and the row goes.
+/// Members > Invite made a join link in this computer's store, copied it and said "Invite link copied", though no other
+/// computer knows that code. Now it makes no link and copies nothing: it opens the workspace's Team page, whose Invite
+/// says whether it was sent.
 #[gpui::test]
-fn invite_copies_a_core_link_that_waits_as_invited_until_used(cx: &mut TestAppContext) {
+fn invite_on_members_opens_team_and_makes_no_link(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         nova_kit::init(cx);
@@ -337,43 +338,31 @@ fn invite_copies_a_core_link_that_waits_as_invited_until_used(cx: &mut TestAppCo
     let ws = api.workspaces_create("Alpha".into(), "me".into()).unwrap();
     let (_view, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("access".into()), Chrome::Mac));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("invited-0").is_none());
     click(cx, "invite");
-    let link = cx.read_from_clipboard().and_then(|c| c.text()).expect("Invite copies a link");
-    assert!(cx.debug_bounds("invited-0").is_some(), "the invitee waits in Members as Invited");
-    let open = api.workspace_links(ws.id.clone()).unwrap();
-    assert_eq!(open.len(), 1);
-    assert_eq!(open[0]["url"].as_str(), Some(link.as_str()), "the copied link is the core's");
-    let code = link.rsplit('#').next().unwrap().to_string();
-    api.workspace_join(code, "pat".into(), "Pat".into()).expect("the link admits someone");
-    assert!(api.workspace_teammates(ws.id.clone(), "me".into()).unwrap().iter().any(|m| m.member_id == "pat"));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("invited-0").is_none(), "an accepted invite is no longer pending");
+    assert!(cx.read_from_clipboard().is_none(), "no link is copied");
+    assert!(api.workspace_links(ws.id.clone()).unwrap().is_empty(), "no link is made");
+    let toasts = cx.update(|_, cx| overlays::layer(cx).read(cx).toast_texts());
+    assert!(toasts.iter().all(|t| !t.contains("copied")), "{toasts:?}");
+    assert!(cx.debug_bounds("team-invite-go").is_some(), "Team's Invite is the one there is");
 }
 
-/// Cancel on a waiting link closes it in the core: the row leaves Members and the code admits nobody.
+/// A join link made before (by an older Members > Invite) admits nobody from another computer, so Members does not list
+/// it as Invited, and its filter has no Invited.
 #[gpui::test]
-fn cancel_closes_a_waiting_invite_link_for_good(cx: &mut TestAppContext) {
+fn links_made_before_are_not_shown_as_invited(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         nova_kit::init(cx);
-        nova_data::install(nova_data::testing::boot_temp("access-cancel"), cx);
+        nova_data::install(nova_data::testing::boot_temp("access-links"), cx);
     });
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
     let ws = api.workspaces_create("Alpha".into(), "me".into()).unwrap();
+    api.store.lock().unwrap().workspace_invite_link(&ws.id, "me", nova_data::sequence_core::members::Role::Member, 1).unwrap();
     let (_view, cx) = cx.add_window_view(|_, _| Nova::new(Route::SettingsPage("access".into()), Chrome::Mac));
     cx.run_until_parked();
-    click(cx, "invite");
-    let link = cx.read_from_clipboard().and_then(|c| c.text()).expect("Invite copies a link");
-    assert!(cx.debug_bounds("cancel-invite-0").is_some(), "a waiting link has Cancel");
-    click(cx, "cancel-invite-0");
-    assert!(cx.debug_bounds("invited-0").is_none(), "the row leaves Members");
-    let links = api.workspace_links(ws.id.clone()).unwrap();
-    assert_eq!(links[0]["state"], "revoked", "the core closed it: {links:?}");
-    let code = link.rsplit('#').next().unwrap().to_string();
-    assert!(api.workspace_join(code, "pat".into(), "Pat".into()).is_err(), "the cancelled code admits nobody");
-    assert!(!api.workspace_teammates(ws.id, "me".into()).unwrap().iter().any(|m| m.member_id == "pat"));
+    assert!(cx.debug_bounds("invite").is_some() && cx.debug_bounds("members-filter-seg0").is_some(), "Members drew");
+    assert!(cx.debug_bounds("invited-0").is_none(), "an old link is not a person waiting");
+    assert!(cx.debug_bounds("members-filter-seg2").is_none(), "the filter has no Invited");
 }
 
 /// T42 (creating one looks clean and feels like a macOS product): New workspace is one
