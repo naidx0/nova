@@ -2640,10 +2640,18 @@ impl Store {
             false => self.delete_kv(&placed_run_key(thread)),
         }
     }
-    /// Whether `thread`'s current run is one another of the person's computers placed in a folder here
-    /// ([`Store::set_placed_run`]).
+    /// Whether `thread`'s current run is one another of the person's computers placed in a folder here, or a thread's
+    /// above it is: a side thread such a run started works where it does ([`Store::set_placed_run`]). The key is
+    /// [`placed_run_key`]'s, spelled in SQL.
     pub fn placed_run(&self, thread: i64) -> Result<bool> {
-        Ok(self.kv(&placed_run_key(thread))?.is_some())
+        self.conn
+            .prepare_cached(
+                "WITH RECURSIVE up(id, hops) AS (SELECT ?1, 0 UNION ALL
+                   SELECT t.parent_id, up.hops + 1 FROM threads t JOIN up ON t.id = up.id
+                   WHERE t.parent_id IS NOT NULL AND up.hops < 64)
+                 SELECT 1 FROM up JOIN app_kv k ON k.key = 'placed_run:' || up.id",
+            )?
+            .exists([thread])
     }
     /// Delete a thread for good (the sidebar's Delete), or take back one that was just made and never used (its agent
     /// could not start). Its messages go with it, and its draft (route `t<id>`) and placed mark ([`placed_run_key`]):
@@ -6462,6 +6470,25 @@ mod tests {
             s.kv(&placed_run_key(reply)).unwrap(),
             None,
             "nothing left behind"
+        );
+    }
+
+    /// A side thread a placed run started, at any depth, runs as a placed one too; a thread beside them does not.
+    #[test]
+    fn a_placed_runs_side_threads_are_placed_runs_too() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("placed", "claude", None).unwrap();
+        let side = s.create_thread("side", "claude", Some(lead)).unwrap();
+        let deeper = s.create_thread("deeper", "codex", Some(side)).unwrap();
+        let other = s.create_thread("mine", "claude", None).unwrap();
+        assert!(!s.placed_run(deeper).unwrap());
+        s.set_placed_run(lead, true).unwrap();
+        assert!(s.placed_run(side).unwrap() && s.placed_run(deeper).unwrap());
+        assert!(!s.placed_run(other).unwrap());
+        s.set_placed_run(lead, false).unwrap();
+        assert!(
+            !s.placed_run(deeper).unwrap(),
+            "the lead's own run is not placed now"
         );
     }
 

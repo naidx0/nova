@@ -1167,21 +1167,21 @@ impl Machine {
         Some((parts.next()?.into(), parts.next()?.into()))
     }
 
-    /// The store threads the chat `chat` opened here for the threads it asks from.
-    pub fn asked_threads(&self, chat: &str) -> Vec<i64> {
+    /// The store threads the chat `chat` opened here for the threads it asks from, each with its key.
+    pub fn asked_threads(&self, chat: &str) -> Vec<(String, i64)> {
         let all: BTreeMap<String, i64> = self.db.get("threads").ok().flatten().unwrap_or_default();
         (all.into_iter())
             .filter(|(k, _)| asked_by(k, chat))
-            .map(|(_, t)| t)
             .collect()
     }
 
-    /// Forget the threads the chat `chat` opened here for threads it asks from that are `gone` (deleted here): each
-    /// gives its place back, and its asking thread gets a new thread if it asks again.
-    pub fn forget_asked_threads(&mut self, chat: &str, gone: &BTreeSet<i64>) -> R<()> {
+    /// Forget the threads the chat `chat` opened here for threads it asks from that are `gone` (deleted here), by key and
+    /// thread together, so a thread made meanwhile with a gone one's id stays: each gives its place back, and its asking
+    /// thread gets a new thread if it asks again.
+    pub fn forget_asked_threads(&mut self, chat: &str, gone: &BTreeSet<(String, i64)>) -> R<()> {
         let mut all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
         let before = all.len();
-        all.retain(|k, t| !(asked_by(k, chat) && gone.contains(t)));
+        all.retain(|k, t| !(asked_by(k, chat) && gone.contains(&(k.clone(), *t))));
         match all.len() == before {
             true => Ok(()),
             false => self.save("threads", &all),
@@ -1197,10 +1197,12 @@ impl Machine {
 
     pub fn set_thread_for(&mut self, chat: &str, agent: &str, thread: i64) -> R<()> {
         self.set_thread_asked(chat, agent, None, thread, &BTreeSet::new())
+            .map(|_| ())
     }
 
     /// [`Machine::set_thread_for`] for the thread `asked` from ([`Machine::thread_asked`]); a new one only while
-    /// [`Machine::asked_thread_room`] says so, checked again here so two asks at the limit cannot both get one.
+    /// [`Machine::asked_thread_room`] says so, checked again here so two asks at the limit cannot both get one. A thread
+    /// already kept for it stays: that one is returned, and `thread` is not kept.
     pub fn set_thread_asked(
         &mut self,
         chat: &str,
@@ -1208,16 +1210,20 @@ impl Machine {
         asked: Option<&str>,
         thread: i64,
         shut: &BTreeSet<i64>,
-    ) -> R<()> {
+    ) -> R<i64> {
         let mut all: BTreeMap<String, i64> = self.db.get("threads")?.unwrap_or_default();
         let key = thread_key(chat, agent, asked);
-        if asked.is_some() && !all.contains_key(&key) {
+        if let Some(kept) = all.get(&key) {
+            return Ok(*kept);
+        }
+        if asked.is_some() {
             if let Some(why) = asked_full(&all, chat, shut) {
                 return Err(why);
             }
         }
         all.insert(key, thread);
-        self.save("threads", &all)
+        self.save("threads", &all)?;
+        Ok(thread)
     }
 
     /// Invitations into chats waiting for this person's answer.

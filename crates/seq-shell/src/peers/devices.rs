@@ -4697,8 +4697,11 @@ mod tests {
             m.asked_thread_room("dev-a", &BTreeSet::from([2])).is_ok(),
             "one archived"
         );
-        m.forget_asked_threads("dev-a", &BTreeSet::from([1]))
-            .unwrap();
+        m.forget_asked_threads(
+            "dev-a",
+            &BTreeSet::from([("dev-a/claude/u0".to_string(), 1)]),
+        )
+        .unwrap();
         assert_eq!(
             m.thread_asked("dev-a", "claude", Some("u0")),
             None,
@@ -4706,6 +4709,35 @@ mod tests {
         );
         assert!(m.asked_thread_room("dev-a", &none).is_ok(), "one forgotten");
         assert_eq!(m.thread_asked("dev-a", "claude", None), Some(1000));
+    }
+
+    /// A link's kept threads are never lost to two asks at once. One is forgotten by its key and id together: a thread
+    /// made meanwhile for another asking thread, given the id of one deleted here, stays. And an asking thread that has
+    /// a thread here keeps it: a second ask that made another at the same time is given the kept one.
+    #[test]
+    fn a_links_kept_thread_is_never_lost_to_two_asks_at_once() {
+        use std::collections::BTreeSet;
+        let net = MemNetwork::new();
+        let mut m = machine(&net, "Home");
+        let none = BTreeSet::new();
+        m.set_thread_asked("dev-a", "claude", Some("u-old"), 5, &none)
+            .unwrap();
+        let gone: BTreeSet<(String, i64)> = m.asked_threads("dev-a").into_iter().collect();
+        m.set_thread_asked("dev-a", "claude", Some("u-new"), 5, &none)
+            .unwrap();
+        m.forget_asked_threads("dev-a", &gone).unwrap();
+        assert_eq!(m.thread_asked("dev-a", "claude", Some("u-old")), None);
+        assert_eq!(
+            m.thread_asked("dev-a", "claude", Some("u-new")),
+            Some(5),
+            "the thread made meanwhile stays"
+        );
+        assert_eq!(
+            m.set_thread_asked("dev-a", "claude", Some("u-new"), 6, &none),
+            Ok(5),
+            "the kept thread wins"
+        );
+        assert_eq!(m.thread_asked("dev-a", "claude", Some("u-new")), Some(5));
     }
 
     /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and

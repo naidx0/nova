@@ -21,6 +21,8 @@ struct Host {
     site: PathBuf,
     work: PathBuf,
     elsewhere: PathBuf,
+    /// The test's own folder, as the processes find it.
+    root: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -38,19 +40,34 @@ fn host(env: &[(&str, &str)]) -> Host {
         real(dir.path().join("elsewhere")),
     );
     let spawns = dir.path().join("spawns.log");
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/fake-bins/fake-claude");
-    let cli = dir.path().join("claude");
-    let mut body = format!(
-        "#!/bin/sh\nexport FAKE_SPAWN_LOG='{}'\nexport FAKE_ENV_NAMES=PWD\n",
-        spawns.display()
-    );
-    for (k, v) in env {
-        body.push_str(&format!("export {k}='{v}'\n"));
-    }
-    body.push_str(&format!("exec python3 '{}' \"$@\"\n", script.display()));
-    std::fs::write(&cli, body).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Each agent CLI: its fake, logging every process it starts with its working folder, with `env` for Claude.
+    let fake = |name: &str, env: &[(&str, &str)]| {
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins")
+            .join(format!("fake-{name}"));
+        let cli = dir.path().join(name);
+        let mut body = format!(
+            "#!/bin/sh\nexport FAKE_SPAWN_LOG='{}'\nexport FAKE_ENV_NAMES=PWD\n",
+            spawns.display()
+        );
+        for (k, v) in env {
+            body.push_str(&format!("export {k}='{v}'\n"));
+        }
+        body.push_str(&format!("exec python3 '{}' \"$@\"\n", script.display()));
+        std::fs::write(&cli, body).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cli
+    };
+    let (cli, codex) = (fake("claude", env), fake("codex", &[]));
+    // `seqd`: its harness server answers every tool call with nothing (a run's prompt names a word the fake agent
+    // answers with a harness call), and its other commands do nothing.
+    let seqd = dir.path().join("seqd");
+    std::fs::write(
+        &seqd,
+        "#!/usr/bin/env python3\nimport json, sys\nif sys.argv[1:2] != ['mcp']: sys.exit(0)\nfor line in sys.stdin:\n    m = json.loads(line)\n    if 'id' in m:\n        r = {'tools': []} if m['method'] == 'tools/list' else {'content': [{'type': 'text', 'text': '{}'}]}\n        print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&seqd, std::fs::Permissions::from_mode(0o755)).unwrap();
     let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
     store
         .lock()
@@ -65,16 +82,23 @@ fn host(env: &[(&str, &str)]) -> Host {
         hub,
         runs.clone(),
         d.join("approvals.sock"),
-        d.join("seqd-not-built"),
+        seqd,
         Arc::new(crate::NoEvents),
         d.join("data"),
         d.join("home"),
         Box::new(move || {
-            vec![sequence_core::detect::DetectedCli {
-                kind: "claude".into(),
-                name: "claude".into(),
-                path: cli.clone(),
-            }]
+            vec![
+                sequence_core::detect::DetectedCli {
+                    kind: "claude".into(),
+                    name: "claude".into(),
+                    path: cli.clone(),
+                },
+                sequence_core::detect::DetectedCli {
+                    kind: "codex".into(),
+                    name: "codex".into(),
+                    path: codex.clone(),
+                },
+            ]
         }),
     );
     let api = Arc::new(Api {
@@ -109,6 +133,7 @@ fn host(env: &[(&str, &str)]) -> Host {
         site,
         work,
         elsewhere,
+        root: real(dir.path().to_path_buf()),
         _dir: dir,
     }
 }
@@ -192,7 +217,8 @@ impl Host {
         });
     }
 
-    /// The working folder of each agent process started so far, as the process found it then (its shell's `PWD`).
+    /// The working folder of each agent process a run started so far, as the process found it then (its shell's `PWD`).
+    /// The namer's cheap call and a probe of an agent's plan start outside this test's folder, and are not counted.
     fn spawned_in(&self) -> Vec<PathBuf> {
         let log = std::fs::read_to_string(&self.spawns).unwrap_or_default();
         (log.lines())
@@ -200,12 +226,16 @@ impl Host {
                 let v: Value = serde_json::from_str(l).unwrap();
                 PathBuf::from(v["env"]["PWD"].as_str().unwrap())
             })
+            .filter(|p| p.starts_with(&self.root))
             .collect()
     }
 
-    /// `req` starts while every agent slot is taken; `meanwhile` runs once its turn waits for one, then the slots free.
+    /// `req` starts while every agent slot is taken (a warm agent's too); `meanwhile` runs once its turn waits for one,
+    /// then the slots free.
     fn start_while_slots_are_full(&self, req: RunRequest, meanwhile: impl FnOnce()) {
         let pool = sequence_core::agent_slots::global();
+        self.live.close_sessions();
+        until("no agent holds a slot", || pool.running() == 0);
         let held: Vec<_> = std::iter::from_fn(|| pool.try_acquire(0)).collect();
         self.start(req);
         until("the run waits for a slot", || pool.has_waiters());
@@ -223,6 +253,32 @@ impl Host {
         std::fs::remove_file(&self.site).unwrap();
         std::fs::create_dir_all(&self.site).unwrap();
     }
+
+    /// The person stops sharing the project that holds `site` (its folder stays as it is).
+    fn unshare(&self) {
+        assert!(self.api.store.lock().unwrap().remove_project("p1").unwrap());
+    }
+
+    fn reshare(&self) {
+        let proj = self.site.parent().unwrap().to_string_lossy().into_owned();
+        (self
+            .api
+            .store
+            .lock()
+            .unwrap()
+            .add_project("p1", "proj", &proj))
+        .unwrap();
+    }
+
+    fn placed(&self, t: i64) -> bool {
+        self.api.store.lock().unwrap().placed_run(t).unwrap()
+    }
+}
+
+/// [`ask`] in the chat of a thread this computer shares (`n<id>`), whose runs take turns in their folder.
+fn in_chat(chat: &str, mut r: RunRequest) -> RunRequest {
+    (r.chat_id, r.prompt.chat_id) = (chat.into(), chat.into());
+    r
 }
 
 /// The placed folder is swapped for a link out of what this computer shares while the run waits for an agent slot: the
@@ -305,12 +361,8 @@ fn a_placed_run_that_fails_early_leaves_nothing_behind() {
 fn a_refused_placed_run_settles_its_thread_and_the_next_run_starts() {
     let h = host(&[]);
     let chat = "n424242";
-    let in_chat = |mut r: RunRequest| {
-        (r.chat_id, r.prompt.chat_id) = (chat.into(), chat.into());
-        r
-    };
     let held = crate::rt::block_on(folder_turn(&h.site));
-    h.start(in_chat(ask("r1", &h.site, true)));
+    h.start(in_chat(chat, ask("r1", &h.site, true)));
     let t = h.thread_in(chat);
     h.swap_site();
     drop(held);
@@ -325,8 +377,164 @@ fn a_refused_placed_run_settles_its_thread_and_the_next_run_starts() {
     assert_eq!(status, "failed", "the refused run settles its thread");
     assert_eq!(h.spawned_in(), Vec::<PathBuf>::new(), "nothing started");
     h.unswap_site();
-    h.start(in_chat(ask("r2", &h.site, true)));
+    h.start(in_chat(chat, ask("r2", &h.site, true)));
     until("the next run starts", || h.spawned_in().len() == 1);
     h.settled(t);
     assert_eq!(h.spawned_in(), vec![h.site.clone()]);
+}
+
+/// A side thread a placed run's thread starts works in its lead's folder and is vetted as its lead is, as its agent is
+/// about to start: with that folder swapped for a link out of what this computer shares, it starts nothing.
+#[test]
+fn a_side_thread_of_a_placed_run_is_vetted_as_its_lead() {
+    let h = host(&[]);
+    h.start(ask("r1", &h.site, true));
+    let t = h.thread();
+    until("the run started", || h.spawned_in().len() == 1);
+    h.settled(t);
+    h.swap_site();
+    let (side, _) = (h.live)
+        .spawn_side(crate::live::SideSpawn {
+            parent: t,
+            agent: "claude".into(),
+            run: Default::default(),
+            prompt: "check the page".into(),
+            title: None,
+            depth: 1,
+            judge: crate::live::Judge::Mode(Mode::Skip),
+            teammate: None,
+            capped: false,
+        })
+        .unwrap();
+    h.settled(side);
+    assert_eq!(
+        h.spawned_in(),
+        vec![h.site.clone()],
+        "the side thread started nothing"
+    );
+}
+
+/// A placed run takes the thread's warm agent only in a folder this computer still shares: the person stopped sharing
+/// its project after the run was taken, so the warm agent never takes the run, it is closed, and the thread settles as
+/// failed. (Before that, a second placed run there takes the warm agent: nothing new starts.)
+#[test]
+fn a_warm_agent_never_takes_a_placed_run_whose_folder_is_no_longer_shared() {
+    let h = host(&[]);
+    let chat = "n424243";
+    h.start(in_chat(chat, ask("r1", &h.site, true)));
+    let t = h.thread_in(chat);
+    until("the first run started", || h.spawned_in().len() == 1);
+    h.settled(t);
+    h.start(in_chat(chat, ask("r2", &h.site, true)));
+    until("the second run ran", || {
+        let s = h.api.store.lock().unwrap();
+        (s.messages(t, 0, 100).unwrap().iter()).any(|m| m.role == "user" && m.body.contains("(r2)"))
+    });
+    h.settled(t);
+    assert_eq!(
+        h.spawned_in().len(),
+        1,
+        "the warm agent took the second run"
+    );
+    // The third run is taken (it waits for its folder's turn, past its mark), then the project stops being shared.
+    let held = crate::rt::block_on(folder_turn(&h.site));
+    (h.api.store.lock().unwrap().set_placed_run(t, false)).unwrap();
+    h.start(in_chat(chat, ask("r3", &h.site, true)));
+    until("the third run was taken", || h.placed(t));
+    h.unshare();
+    drop(held);
+    until("the third run was refused", || h.status(t) == "failed");
+    h.reshare();
+    h.start(in_chat(chat, ask("r4", &h.site, true)));
+    until("the next run starts its own agent", || {
+        h.spawned_in().len() == 2
+    });
+    h.settled(t);
+}
+
+/// The person's own turn in a thread a placed run made is the person's: it runs in the thread's folder whether or not
+/// this computer still shares it, and the thread's runs are no longer placed ones.
+#[test]
+fn the_persons_own_turn_in_a_placed_thread_is_not_vetted() {
+    let h = host(&[]);
+    h.start(ask("r1", &h.site, true));
+    let t = h.thread();
+    until("the run started", || h.spawned_in().len() == 1);
+    h.settled(t);
+    h.unshare();
+    let ran = crate::rt::block_on(h.api.run_agent(
+        t,
+        "and the footer?".into(),
+        "claude".into(),
+        Mode::Skip,
+        None,
+        None,
+        Some(h.site.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+        Arc::new(|_| true),
+    ));
+    assert_eq!(ran, Ok(()));
+    h.settled(t);
+    assert_ne!(h.status(t), "failed");
+    assert!(!h.placed(t), "no longer a placed run");
+}
+
+/// A placed run whose agent a usage limit ends mid-turn goes on with the next agent in the failover order only in a
+/// folder this computer still shares: with its folder swapped during the turn, the agent that would take over never
+/// starts (its open is refused as it is about to start).
+#[test]
+fn a_placed_runs_failover_take_over_is_vetted() {
+    let h = host(&[("FAKE_LIMIT", "1")]);
+    let home = h.live.home.join(".codex");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("auth.json"), "{}").unwrap();
+    std::fs::write(home.join(".signed-in"), "").unwrap();
+    (h.api.accounts_use_default("codex", "Work", "default")).unwrap();
+    let site = h.site.to_string_lossy().into_owned();
+    h.api.project_failover_set(true, Some(site)).unwrap();
+    (h.api
+        .agent_failover_set("claude".into(), vec!["codex".into()]))
+    .unwrap();
+    let mut req = ask("r1", &h.site, true);
+    req.prompt.text = "STREAM 100 20".into();
+    h.start(req);
+    let t = h.thread();
+    until("the run started", || h.spawned_in().len() == 1);
+    h.swap_site();
+    h.settled(t);
+    assert_eq!(
+        h.spawned_in(),
+        vec![h.site.clone()],
+        "the agent taking over started nothing"
+    );
+}
+
+/// A writing side thread of a placed run works in its own worktree, this computer's copy in its own data, which is never
+/// shared: it is vetted by the folder its worktree was made from, so it starts while that folder is shared and not once
+/// it is swapped out; anywhere else is vetted as it is.
+#[test]
+fn a_placed_runs_writing_side_thread_is_vetted_by_the_folder_its_worktree_came_from() {
+    let h = host(&[]);
+    let store = &h.api.store;
+    let side = {
+        let s = store.lock().unwrap();
+        let lead = s.create_thread("placed", "claude", None).unwrap();
+        s.set_placed_run(lead, true).unwrap();
+        s.create_thread("side", "claude", Some(lead)).unwrap()
+    };
+    let copy = h.root.join("data").join("worktrees").join("side");
+    std::fs::create_dir_all(&copy).unwrap();
+    let (at, from) = (copy.to_string_lossy(), h.site.to_string_lossy());
+    (store.lock().unwrap())
+        .set_thread_worktree(side, Some((&at, &from)))
+        .unwrap();
+    assert_eq!(vet_placed_open(store, side, &copy), Ok(()));
+    assert!(vet_placed_open(store, side, &h.elsewhere).is_err());
+    h.swap_site();
+    assert!(
+        vet_placed_open(store, side, &copy).is_err(),
+        "its folder swapped out"
+    );
 }

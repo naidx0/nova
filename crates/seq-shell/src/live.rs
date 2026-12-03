@@ -2804,6 +2804,19 @@ impl Live {
             config_id: s.config_id,
         });
         if let Some(key) = &key {
+            // A placed run takes the thread's warm agent only in a folder this computer still shares, as it is now
+            // (`peers::commands::vet_placed_open`); refused, that agent closes.
+            if let Err(error) =
+                crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)
+            {
+                let taken = self.sessions.take(key, std::time::Instant::now());
+                self.close_warm(taken.close.into_iter().chain(taken.hit).collect())
+                    .await;
+                if let Some(guard) = open_guard {
+                    guard.finish().await;
+                }
+                return Err(error);
+            }
             if let Some(warm) = self.take_warm(key, run_id, resume.clone()).await {
                 if let Some(guard) = open_guard {
                     guard.disarm();

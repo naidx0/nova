@@ -4245,13 +4245,17 @@ computers the env channel answers: a remote link's ask runs as one with none. Th
 (the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
 one thread `chat/agent`), so each keeps its own conversation and session. One link has at most 256 such threads open
 here at once (`MAX_ASKED_THREADS`, as many as the asks held at once): one archived here gives its place back, and one
-deleted here is forgotten too, so its asking thread gets a new thread if it asks again. A run for a new asking thread
-past that fails with the reason, which says to archive or delete one; nothing is made for it. A `folder` is vetted as a work folder is (an
+deleted here is forgotten too (by its key and thread together), so its asking thread gets a new thread if it asks
+again. A run for a new asking thread past that fails with the reason, which says to archive or delete one; nothing is
+made for it. Two asks at once from one new asking thread run in one thread: the one kept first. A `folder` is vetted as a work folder is (an
 existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one
-this section shares (`envapi::Roots`), when the run is taken and again on every start of an agent process for its
-thread, once its agent slot is held (the resume after a usage limit and a failover take-over too; a warm session that
-is reused starts none). Whether a thread's current run is placed is kept in the store (`placed_run:<thread id>`) and
-outlasts a restart. The link's own work folder counts as no placement. A refusal fails that run with
+this section shares (`envapi::Roots`), when the run is taken and again each time an agent is about to work for its
+thread: every start of an agent process, once its agent slot is held (the resume after a usage limit and a failover
+take-over too), and a warm agent about to take a turn (refused, it closes). A side thread the run starts is vetted the
+same way, a writing one in its own worktree by the folder that worktree was made from. Whether a thread's current run
+is placed is kept in the store (`placed_run:<thread id>`, `Store::set_placed_run`): it outlasts a restart, goes with
+its thread when the thread is deleted, and the person's own turn in that thread ends it (the timed resume after a
+usage limit keeps it). The link's own work folder counts as no placement. A refusal fails that run with
 its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
 (the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
 sends no folder: it runs in the link's work folder.
