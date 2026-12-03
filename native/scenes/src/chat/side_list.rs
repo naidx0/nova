@@ -1,19 +1,21 @@
 //! The side panel at a thread's right: what the run card holds, one line each, floating on the page's ground with no
-//! border, no card and no line between it and the chat. A coding thread's: the computer it runs on, its project, its
-//! scripts, Changes (the lines added and removed), its pull request, Outputs, its dev server and the sub-threads running
-//! while something runs, one meter per plan window and Context; then the files the run made. A row is its name in
-//! second text and a small glyph at its end; a meter row ends in the usage meter's thin bar and its share instead, a
-//! plan window's bar marked where its clock stands and Context's where the thread's CLI compacts by itself, the count on
-//! the bar's hover alone. A pointer over the panel, the keyboard in it or a menu it opened brings in one floating card
-//! (corners 12, the popover's hairline and the raised fill, no shadow, as the run card), lights the row under
-//! the pointer and adds a quiet "More" row last, which opens what the panel can add. Moving away settles it back.
-//! Nothing moves while it lifts or settles: the rows keep their places and the card's padding is there at rest too, so
-//! the thread beside it never shifts. The lift fades on the menu's tokens and lands at once under reduced motion.
+//! border, no card and no line between it and the chat. A coding thread's, in groups with air between them: where it
+//! runs (the computer and its project), its scripts, its work (Changes, the lines added and removed, and its pull
+//! request), what it made (Outputs, the files and its dev server), the run (the sub-threads running while something
+//! runs, and Context), then one meter per plan window. A row is its name in second text and a small glyph at its end;
+//! a meter row ends in the usage meter's thin bar and its share instead, a plan window's bar marked where its clock
+//! stands and Context's where the thread's CLI compacts by itself, the count on the bar's hover alone. A pointer over
+//! the panel, the keyboard in it or a menu it opened brings in one floating card (corners 12, the popover's hairline
+//! and the raised fill, no shadow, as the run card), lights the row under the pointer and adds a quiet "More" row last,
+//! which opens what the panel can add. Moving away settles it back. Nothing moves while it lifts or settles: the rows
+//! keep their places and the card's padding is there at rest too, so the thread beside it never shifts. The lift
+//! fades on the menu's tokens and lands at once under reduced motion.
 //!
 //! One treatment for every thread that has a side panel: a coding thread on its page, a coding sub-thread opened beside
 //! a chat, and a Pilot's chat. Minimised by the header's toggle, or short of room beside the thread (a narrow window, a
-//! panel beside a chat), the panel is a slim column of one icon per section at the edge, floating and lifting the same
-//! way; an icon names its section on hover and does what its row does. The panel is never gone.
+//! panel beside a chat), the panel is a slim column of one bare icon per section at the edge, in the rows' groups, an
+//! icon in its row's colour (a pull request's state, a meter's warmth); the pointer over it or the keyboard in it opens
+//! the same card over it, and an icon's press does what its row does. The panel is never gone.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, ElementId, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
@@ -37,6 +39,9 @@ pub const PAD: f32 = nova_kit::overlays::menu::PAD;
 /// A row: the kit's menu row (BRAND: rows 32 with corners 6, labels 14).
 pub const ROW_H: f32 = nova_kit::controls::menu::ROW_H;
 const ROW_R: f32 = nova_kit::controls::menu::ROW_RADIUS;
+/// The air between two groups of rows (or of icons in the column): a group's rows stand flush, so the groups read
+/// apart.
+pub const GROUP_GAP: f32 = nova_kit::units::sp_6;
 const ROW_X: f32 = nova_kit::controls::menu::GLYPH_X;
 pub const GLYPH: f32 = 16.;
 /// A meter's bar at a row's end: the line's mini meter under the chat box.
@@ -92,8 +97,8 @@ impl Meter {
 
 /// One row: its handle, its words, the glyph at its end and that glyph's own ink (a PDF's red, a pull request's
 /// state), a figure before the glyph (the lines changed, the number, the sub-threads running) or a meter in their
-/// place, its whole words on hover, and its section's icon in the column (`None`: its section's icon is an earlier
-/// row's, as a second script's or a plan's second window's).
+/// place, its whole words on hover, its section's icon in the column (`None`: its section's icon is an earlier row's,
+/// as a second script's or a plan's second window's), and its group (air stands between two groups).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub key: SharedString,
@@ -104,15 +109,24 @@ pub struct Entry {
     pub meter: Option<Meter>,
     pub tip: Option<SharedString>,
     pub column: Option<SharedString>,
+    pub group: u8,
     pub act: Act,
 }
 
 impl Entry {
-    fn new(key: &str, words: impl Into<SharedString>, glyph: &'static str, act: Act) -> Self {
+    fn new(key: &str, words: impl Into<SharedString>, glyph: &'static str, group: u8, act: Act) -> Self {
         let key: SharedString = key.to_string().into();
-        Self { column: Some(key.clone()), key, words: words.into(), glyph, tint: None, figure: None, meter: None, tip: None, act }
+        Self { column: Some(key.clone()), key, words: words.into(), glyph, tint: None, figure: None, meter: None, tip: None, group, act }
     }
 }
+
+/// The groups, top to bottom: where it runs, its scripts, its work, what it made, the run, the plan's usage.
+const WHERE: u8 = 0;
+const SCRIPTS: u8 = 1;
+const WORK: u8 = 2;
+const MADE: u8 = 3;
+const RUN: u8 = 4;
+const USAGE: u8 = 5;
 
 /// The files the run made, newest first, each once, at most [`FILES`].
 pub fn made(items: &[Item]) -> Vec<super::data::DocChip> {
@@ -129,79 +143,86 @@ pub fn made(items: &[Item]) -> Vec<super::data::DocChip> {
     out
 }
 
-/// The rows of a thread's list. A coding thread's are its run card's items in the card's order: the computer, the
-/// project, each script, Changes, the pull request, Outputs, the dev server and the sub-threads running while something
-/// runs, one meter per plan window, and Context. A Pilot's chat has Context once a run said how full it is. Then the
-/// files the run made.
+/// The rows of a thread's list, in groups. A coding thread's are its run card's items: where it runs (the computer and
+/// the project), each script, its work (Changes and the pull request), what it made (Outputs, the files it made and
+/// the dev server), the run (the sub-threads running while something runs, and Context), then one meter per plan
+/// window. A Pilot's chat has Context once a run said how full it is, then the files its runs made.
 pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
     let coding = super::obs::coding_room(v);
     let mut out = Vec::new();
-    let fill = if coding {
+    let files = |out: &mut Vec<Entry>| {
+        for (i, c) in made(&v.model.items).into_iter().enumerate() {
+            let mut e = Entry::new(&format!("file-{i}"), c.name.clone(), c.glyph, MADE, Act::File(c.open.clone()));
+            e.tint = (c.kind.as_ref() == "PDF").then(|| cx.theme().bad);
+            // A coding thread's Outputs stands for its files in the column; a Pilot's chat has no Outputs.
+            if coding {
+                e.column = None;
+            }
+            out.push(e);
+        }
+    };
+    if !coding {
+        if let Some(f) = v.fill(cx) {
+            let mut e = Entry::new("context", "Context", "gauge", RUN, Act::Context);
+            e.meter = Some(Meter::Context(f));
+            out.push(e);
+        }
+        files(&mut out);
+        return out;
+    }
+    {
         let r = super::obs::run(v, cx);
         let t = cx.theme();
-        let mut e = Entry::new("environment", r.computer.clone(), r.machine, Act::Card);
+        let mut e = Entry::new("environment", r.computer.clone(), r.machine, WHERE, Act::Card);
         e.tip = Some(r.computer.clone());
         out.push(e);
         if let Some(repo) = r.repo.as_ref() {
-            let mut e = Entry::new("project", repo.name.clone(), "folder", Act::Card);
+            let mut e = Entry::new("project", repo.name.clone(), "folder", WHERE, Act::Card);
             e.tip = Some(repo.path.clone());
             out.push(e);
         }
         for (i, s) in r.scripts.iter().enumerate() {
-            let mut e = Entry::new(&format!("script-{i}"), s.name.clone(), "play", Act::Card);
+            let mut e = Entry::new(&format!("script-{i}"), s.name.clone(), "play", SCRIPTS, Act::Card);
             e.tip = Some(format!("Run {}", s.command).into());
             e.column = (i == 0).then(|| "scripts".into());
             out.push(e);
         }
-        let mut e = Entry::new("changes", "Changes", "diff", Act::Changes);
+        let mut e = Entry::new("changes", "Changes", "diff", WORK, Act::Changes);
         if let Some(repo) = r.repo.as_ref() {
             e.figure = repo.diff.map(|(added, removed)| format!("+{added} \u{2212}{removed}").into());
             e.tip = repo.branch.clone();
         }
         out.push(e);
         if let Some(p) = r.prs.iter().find(|p| p.state == PrState::Open).or(r.prs.first()) {
-            let mut e = Entry::new("pr", p.title.clone(), p.state.glyph(), Act::Card);
+            let mut e = Entry::new("pr", p.title.clone(), p.state.glyph(), WORK, Act::Card);
             e.tint = Some(p.state.ink(t));
             e.figure = p.number.map(|n| format!("#{n}").into());
             e.tip = Some(format!("{}{SEP}{}", p.title, p.state.word()).into());
             out.push(e);
         }
-        out.push(Entry::new("outputs", "Outputs", "layers", Act::Outputs));
+        out.push(Entry::new("outputs", "Outputs", "layers", MADE, Act::Outputs));
+        files(&mut out);
         if let Some(s) = r.servers.first() {
-            let mut e = Entry::new("servers", s.at.clone(), "globe", Act::Url(format!("http://{}", s.at).into()));
+            let mut e = Entry::new("servers", s.at.clone(), "globe", MADE, Act::Url(format!("http://{}", s.at).into()));
             e.figure = (r.servers.len() > 1).then(|| format!("+{}", r.servers.len() - 1).into());
             e.tip = Some(format!("{}{SEP}{}", s.at, s.what).into());
             out.push(e);
         }
         let n = super::obs::running(&r);
         if n > 0 {
-            let mut e = Entry::new("subthreads", "Sub-threads", "agent", Act::Card);
+            let mut e = Entry::new("subthreads", "Sub-threads", "agent", RUN, Act::Card);
             e.figure = Some(format!("{n} running").into());
             out.push(e);
         }
+        let mut e = Entry::new("context", "Context", "gauge", RUN, Act::Context);
+        e.meter = r.context.map(Meter::Context);
+        out.push(e);
         for (i, w) in r.windows.iter().enumerate() {
-            let mut e = Entry::new(&format!("usage-{i}"), super::details::window_words(&w.label).replace(SEP, " "), "bar-chart", Act::Card);
+            let mut e = Entry::new(&format!("usage-{i}"), super::details::window_words(&w.label).replace(SEP, " "), "bar-chart", USAGE, Act::Card);
             e.meter = Some(Meter::Usage(w.clone()));
             e.column = (i == 0).then(|| "usage".into());
             out.push(e);
         }
-        r.context
-    } else {
-        v.fill(cx)
-    };
-    if coding || fill.is_some() {
-        let mut e = Entry::new("context", "Context", "gauge", Act::Context);
-        e.meter = fill.map(Meter::Context);
-        out.push(e);
-    }
-    for (i, c) in made(&v.model.items).into_iter().enumerate() {
-        let mut e = Entry::new(&format!("file-{i}"), c.name.clone(), c.glyph, Act::File(c.open.clone()));
-        e.tint = (c.kind.as_ref() == "PDF").then(|| cx.theme().bad);
-        // A coding thread's Outputs stands for its files in the column; a Pilot's chat has no Outputs.
-        if coding {
-            e.column = None;
-        }
-        out.push(e);
     }
     out
 }
@@ -211,20 +232,28 @@ pub fn tokens(f: Fill) -> String {
     format!("{} tokens", f.totals())
 }
 
-/// What the icon of section `e` says on hover: its words and figure; Usage every window's share. Context says its
-/// share alone: the count waits for its bar.
-fn icon_tip(e: &Entry, rows: &[Entry]) -> SharedString {
-    match &e.meter {
-        Some(Meter::Usage(_)) => {
-            let windows: Vec<String> = rows.iter().filter_map(|r| r.meter.as_ref().filter(|m| matches!(m, Meter::Usage(_))).map(|m| format!("{} {}", r.words, m.share()))).collect();
-            format!("Usage{SEP}{}", windows.join(SEP)).into()
-        }
-        Some(m) => format!("{} {}", e.words, m.share()).into(),
-        None => match &e.figure {
-            Some(n) => format!("{} {n}", e.words).into(),
-            None => e.words.clone(),
-        },
+/// A meter's bar ink: neutral (the third text), warming as it runs low or nears its compaction.
+fn meter_ink(m: &Meter, now: i64, t: &Theme) -> Hsla {
+    match m {
+        Meter::Context(f) => f.ink(t),
+        Meter::Usage(w) => super::obs::bar_ink(w, now, t),
     }
+}
+
+/// The ink of section `e`'s icon in the column: its row's own (a pull request's state, a PDF's red); a meter's warmth
+/// once it warms (Usage its first window to warm), its bar not being in the column; else the plain second text.
+fn icon_ink(e: &Entry, rows: &[Entry], t: &Theme) -> Hsla {
+    if let Some(tint) = e.tint {
+        return tint;
+    }
+    let now = nova_data::now_ms();
+    let warm = |m: &Meter| Some(meter_ink(m, now, t)).filter(|ink| *ink != t.text3);
+    match &e.meter {
+        Some(Meter::Usage(_)) => rows.iter().filter_map(|r| r.meter.as_ref().filter(|m| matches!(m, Meter::Usage(_)))).find_map(warm),
+        Some(m) => warm(m),
+        None => None,
+    }
+    .unwrap_or(t.text2)
 }
 
 /// What a press on `act` does in thread `view`.
@@ -287,6 +316,13 @@ thread_local! {
     static HELD_TIP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The last card's ground as drawn ([`ground`]).
     static GROUND: std::cell::Cell<(f32, f32, bool)> = const { std::cell::Cell::new((0.0, 0.0, false)) };
+    /// The inks the last column drew its icons in ([`inks`]).
+    static INKS: std::cell::RefCell<Vec<(SharedString, Hsla)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The ink the last column drew each icon in, by its section's key.
+pub fn inks() -> Vec<(SharedString, Hsla)> {
+    INKS.with(|i| i.borrow().clone())
 }
 
 /// A scene: the list lifted, the row (or the icon) keyed `key` lit; `None` at rest.
@@ -336,9 +372,10 @@ fn marker(sel: String) -> gpui::Div {
 fn meter(sel: &str, m: &Meter, ink: Hsla, cx: &App) -> gpui::Div {
     let t = cx.theme();
     let now = nova_data::now_ms();
-    let (share, fill, tick, tip) = match m {
-        Meter::Context(f) => (f.bar(), f.ink(t), f.tick(), tokens(*f)),
-        Meter::Usage(w) => ((w.used_pct / 100.) as f32, super::obs::bar_ink(w, now, t), super::obs::pace(w, now).map(|p| p.elapsed), super::obs::window_tip(w, now)),
+    let fill = meter_ink(m, now, t);
+    let (share, tick, tip) = match m {
+        Meter::Context(f) => (f.bar(), f.tick(), tokens(*f)),
+        Meter::Usage(w) => ((w.used_pct / 100.) as f32, super::obs::pace(w, now).map(|p| p.elapsed), super::obs::window_tip(w, now)),
     };
     let held = HELD_TIP.with(std::cell::Cell::get) && matches!(m, Meter::Context(_));
     let figure = format!("{sel}-figure");
@@ -414,23 +451,20 @@ fn row(e: &Entry, lift: f32, lit: bool, view: &Entity<ThreadView>, focused: &std
     ring.on(d, ROW_R, nova_kit::units::hair(1.5), &t).into_any_element()
 }
 
-/// One icon in the column, keyed `key`: its section's glyph, `tip` on hover, and a press does what its row does; lit
-/// under the pointer or the keyboard while the column is lifted.
+/// One icon in the column, keyed `key`, in `ink`: its section's glyph, bare (no outline, no fill: the pointer over the
+/// column opens the panel's card over it), and a press does what its row does. A tab stop: focused, it names its
+/// section in `focus` for the card to light.
 #[allow(clippy::too_many_arguments)]
-fn rail_icon(e: &Entry, key: &SharedString, tip: SharedString, lift: f32, lit: bool, view: &Entity<ThreadView>, focused: &std::rc::Rc<std::cell::Cell<bool>>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn rail_icon(e: &Entry, key: &SharedString, ink: Hsla, view: &Entity<ThreadView>, focused: &std::rc::Rc<std::cell::Cell<bool>>, focus: &std::cell::RefCell<Option<SharedString>>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let id: SharedString = format!("side-rail-{key}").into();
     let eid = ElementId::Name(id.clone());
     let ring = KeyRing::new(&eid, None, window, cx);
     if ring.shown() {
         focused.set(true);
+        *focus.borrow_mut() = Some(key.clone());
     }
-    let hs = nova_kit::controls::hover_state(ElementId::Name(format!("{id}-hover").into()), window, cx);
-    let h = nova_kit::controls::highlight_mix(ElementId::Name(format!("{id}-lit").into()), lit || ring.shown(), hover_mix(&hs, window, cx), window, cx) * lift;
-    if h > 0.5 {
-        DRAWN.with(|d| d.borrow_mut().1.push(key.clone()));
-    }
-    let ink = e.tint.unwrap_or_else(|| mix(t.text2, t.text1, h));
+    INKS.with(|i| i.borrow_mut().push((key.clone(), ink)));
     let (act, host, key_act, key_host) = (e.act.clone(), view.clone(), e.act.clone(), view.clone());
     let sel = id.to_string();
     let d = div()
@@ -441,11 +475,7 @@ fn rail_icon(e: &Entry, key: &SharedString, tip: SharedString, lift: f32, lit: b
         .flex()
         .items_center()
         .justify_center()
-        .rounded(u(ROW_R))
-        .bg(mix(gpui::transparent_black(), t.hover_raised, h))
         .cursor_pointer()
-        .kit_tooltip(tip)
-        .on_hover(nova_kit::controls::row_fade_listener(hs))
         .on_click(move |_, w, cx| run(&act, &host, w, cx))
         .on_key_down(move |ev, w, cx| {
             if is_activation(ev) {
@@ -457,10 +487,10 @@ fn rail_icon(e: &Entry, key: &SharedString, tip: SharedString, lift: f32, lit: b
     ring.on(d, ROW_R, nova_kit::units::hair(1.5), &t).into_any_element()
 }
 
-/// The quiet More the lifted card ends on: a row with its word in the list, the plus alone in the column.
-fn more_row(lift: f32, column: bool, view: &Entity<ThreadView>, focused: &std::rc::Rc<std::cell::Cell<bool>>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The quiet More the lifted card ends on: its word and a plus, a row like the others.
+fn more_row(lift: f32, view: &Entity<ThreadView>, focused: &std::rc::Rc<std::cell::Cell<bool>>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
-    let sel = if column { "side-rail-more" } else { "side-list-more" };
+    let sel = "side-list-more";
     let ring = KeyRing::new(&ElementId::Name(sel.into()), None, window, cx);
     if ring.shown() {
         focused.set(true);
@@ -492,11 +522,7 @@ fn more_row(lift: f32, column: bool, view: &Entity<ThreadView>, focused: &std::r
         })
         .child(slot.probe());
     let plus = div().flex_none().size(u(GLYPH)).flex().items_center().justify_center().child(icon("plus", GLYPH, t.text3));
-    let d = if column {
-        d.flex_none().size(u(ICON_BOX)).justify_center().kit_tooltip("More").child(plus)
-    } else {
-        d.h(u(ROW_H)).px(u(ROW_X)).gap(u(sp_4)).child(div().flex_1().child(label("More", Role::BODY, t.text3))).child(plus)
-    };
+    let d = d.h(u(ROW_H)).px(u(ROW_X)).gap(u(sp_4)).child(div().flex_1().child(label("More", Role::BODY, t.text3))).child(plus);
     ring.on(d, ROW_R, nova_kit::units::hair(1.5), &t).into_any_element()
 }
 
@@ -518,8 +544,60 @@ fn over(id: &str, window: &mut Window, cx: &mut App) -> Entity<bool> {
     window.use_keyed_state(ElementId::Name(format!("{id}-over").into()), cx, |_, _| false)
 }
 
+/// A hover listener that keeps `s`, the pointer over a part of the panel, notifying on a change.
+fn keep_over(s: Entity<bool>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    move |h: &bool, _: &mut Window, cx: &mut App| {
+        let h = *h;
+        s.update(cx, |o, cx| {
+            if *o != h {
+                *o = h;
+                cx.notify();
+            }
+        });
+    }
+}
+
+/// The panel's card at lift `k`: the rows in their groups, air between two groups, the row of the scene's `staged` key
+/// or of the column's focused `section` lit, More last once lifted. As tall as its rows, scrolling once it meets the
+/// floor's inset.
+#[allow(clippy::too_many_arguments)]
+fn card(id: &str, rows: &[Entry], k: f32, staged: Option<&str>, section: Option<&SharedString>, over_card: Entity<bool>, view: &Entity<ThreadView>, focused: &std::rc::Rc<std::cell::Cell<bool>>, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
+    let t = cx.theme().clone();
+    let mut col = div().flex().flex_col();
+    let mut last = None;
+    for e in rows {
+        let lit = staged == Some(e.key.as_ref()) || (section.is_some() && e.column.as_ref() == section);
+        let apart = last.is_some_and(|g| g != e.group);
+        last = Some(e.group);
+        col = col.child(div().when(apart, |d| d.pt(u(GROUP_GAP))).child(row(e, k, lit, view, focused, window, cx)));
+    }
+    if k > 0.001 {
+        col = col.child(more_row(k, view, focused, window, cx));
+    }
+    surface(div().id(ElementId::Name(format!("{id}-card").into())), k, &t)
+        .debug_selector(|| "side-list".into())
+        .relative()
+        .when(k > 0.001, |d| d.child(marker("overlay-layer".into())))
+        .w(u(LIST_W))
+        .p(u(PAD))
+        .flex_shrink(1.)
+        .min_h_0()
+        .max_h_full()
+        .overflow_y_scroll()
+        .occlude()
+        .on_hover(keep_over(over_card))
+        .child(col)
+}
+
+/// Where the card stands: at the top under the bar, `right` in from its edge, never past the floor's inset.
+fn holder(card: gpui::Stateful<gpui::Div>, right: f32) -> gpui::Div {
+    let inset = super::obs::CARD_INSET;
+    div().absolute().top(u(inset)).bottom(u(inset)).right(u(right)).w(u(LIST_W)).flex().flex_col().child(card)
+}
+
 /// The panel for thread `v`: its rows at the thread's right where `full`, else its column of icons on a strip at the
-/// edge, the strip its own where `reserve` (the chat would run under it) or over the gutter. `None` when it has no row.
+/// edge, the strip its own where `reserve` (the chat would run under it) or over the gutter, and the pointer over the
+/// column or the keyboard in it opens the panel's card over it. `None` when it has no row.
 pub fn list(v: &ThreadView, view: &Entity<ThreadView>, full: bool, reserve: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let rows = entries(v, cx);
     if rows.is_empty() {
@@ -527,7 +605,8 @@ pub fn list(v: &ThreadView, view: &Entity<ThreadView>, full: bool, reserve: bool
     }
     let t = cx.theme().clone();
     let id = format!("side-list-{}", view.entity_id());
-    let over_state = over(&id, window, cx);
+    // The pointer over the rows (or the column's icons), and over the card the column opened.
+    let (over_state, over_card) = (over(&id, window, cx), over(&format!("{id}-card"), window, cx));
     let staged = held();
     let focused = std::rc::Rc::new(std::cell::Cell::new(false));
     // Rows are drawn first so their keyboard focus is known; the lift is read from the last frame's focus.
@@ -537,21 +616,37 @@ pub fn list(v: &ThreadView, view: &Entity<ThreadView>, full: bool, reserve: bool
     if !menu {
         MENU_FROM.with(|m| m.set(false));
     }
-    let on = *over_state.read(cx) || *was_focused.read(cx) || staged.is_some() || menu;
+    // The run card over the chat is the panel's detail: while it stands, the panel lifts no card under it.
+    let on = (*over_state.read(cx) || *over_card.read(cx) || *was_focused.read(cx) || staged.is_some() || menu) && !super::obs::peeking(v);
     // A scene's held lift is drawn whole, never mid-fade.
     let k = if staged.is_some() { 1.0 } else { lift(&id, on, window, cx) };
     DRAWN.with(|d| *d.borrow_mut() = (k, Vec::new()));
-    let mut col = div().flex().flex_col().when(!full, |d| d.items_center().gap(u(ICON_GAP)));
-    for e in &rows {
-        if full {
-            col = col.child(row(e, k, staged == Some(e.key.as_ref()), view, &focused, window, cx));
-        } else if let Some(key) = e.column.as_ref() {
-            col = col.child(rail_icon(e, key, icon_tip(e, &rows), k, staged == Some(key.as_ref()), view, &focused, window, cx));
+    INKS.with(|i| i.borrow_mut().clear());
+    let el = if full {
+        let rows_card = card(&id, &rows, k, staged, None, over_state, view, &focused, window, cx);
+        holder(rows_card, super::obs::CARD_INSET).into_any_element()
+    } else {
+        // The column at the edge, centred on its strip, its icons bare and in the rows' groups.
+        let focus = std::cell::RefCell::new(None);
+        let mut col = div().flex().flex_col().items_center();
+        let mut last = None;
+        for e in &rows {
+            if let Some(key) = e.column.as_ref() {
+                let gap = last.map_or(0., |g| if g == e.group { ICON_GAP } else { ICON_GAP + GROUP_GAP });
+                last = Some(e.group);
+                let ink = icon_ink(e, &rows, &t);
+                col = col.child(div().pt(u(gap)).child(rail_icon(e, key, ink, view, &focused, &focus, window, cx)));
+            }
         }
-    }
-    if k > 0.001 {
-        col = col.child(more_row(k, !full, view, &focused, window, cx));
-    }
+        let icons = surface(div().id(ElementId::Name(format!("{id}-rail").into())), 0.0, &t).debug_selector(|| "side-rail".into()).p(u(RAIL_PAD)).child(col);
+        let rail_w = super::obs::RAIL_W;
+        let edge = (rail_w - ICON_BOX - 2. * RAIL_PAD) / 2.;
+        let panel = div().absolute().top(u(super::obs::CARD_INSET)).right(u(edge)).id(ElementId::Name(id.clone().into())).occlude().on_hover(keep_over(over_state)).child(icons);
+        let strip = div().w(u(rail_w)).h_full().map(|d| if reserve { d.flex_none().relative() } else { d.absolute().top_0().right_0() }).child(panel);
+        let section = focus.borrow().clone();
+        let lifted = (k > 0.001).then(|| holder(card(&id, &rows, k, staged, section.as_ref(), over_card, view, &focused, window, cx), edge));
+        strip.children(lifted).into_any_element()
+    };
     if focused.get() != *was_focused.read(cx) {
         let f = focused.get();
         was_focused.update(cx, |w, cx| {
@@ -559,32 +654,5 @@ pub fn list(v: &ThreadView, view: &Entity<ThreadView>, full: bool, reserve: bool
             cx.notify();
         });
     }
-    let sel = if full { "side-list" } else { "side-rail" };
-    let card = surface(div().id(ElementId::Name(format!("{id}-card").into())), k, &t)
-        .debug_selector(move || sel.into())
-        .relative()
-        .when(k > 0.001, |d| d.child(marker("overlay-layer".into())))
-        .map(|d| if full { d.w(u(LIST_W)).p(u(PAD)) } else { d.p(u(RAIL_PAD)) })
-        .child(col);
-    let hover = {
-        let s = over_state.clone();
-        move |h: &bool, _: &mut Window, cx: &mut App| {
-            let h = *h;
-            s.update(cx, |o, cx| {
-                if *o != h {
-                    *o = h;
-                    cx.notify();
-                }
-            });
-        }
-    };
-    let inset = super::obs::CARD_INSET;
-    let panel = div().absolute().top(u(inset)).id(ElementId::Name(id.into())).occlude().on_hover(hover).child(card);
-    if full {
-        return Some(panel.right(u(inset)).into_any_element());
-    }
-    // The column at the edge, centred on its strip.
-    let rail_w = super::obs::RAIL_W;
-    let strip = div().w(u(rail_w)).h_full().map(|d| if reserve { d.flex_none().relative() } else { d.absolute().top_0().right_0() });
-    Some(strip.child(panel.right(u((rail_w - ICON_BOX - 2. * RAIL_PAD) / 2.))).into_any_element())
+    Some(el)
 }

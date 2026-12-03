@@ -405,7 +405,7 @@ pub fn peek(key: Option<SharedString>) {
     PEEK.with(|p| *p.borrow_mut() = key);
 }
 
-fn peeking(v: &ThreadView) -> bool {
+pub(super) fn peeking(v: &ThreadView) -> bool {
     PEEK.with(|p| p.borrow().as_ref() == Some(&v.model.key))
 }
 
