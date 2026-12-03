@@ -48,13 +48,15 @@ fn dividers(view: &gpui::Entity<ThreadView>, vcx: &mut VisualTestContext) -> Vec
     view.read_with(vcx, |v, _| v.model.items.iter().enumerate().filter_map(|(ix, i)| match i { Item::Switch(s) => Some((ix, s.clone())), _ => None }).collect())
 }
 
-/// The open popover of the divider at `ix` hangs off its line, never over it, as wide as it, and what it draws fits the
-/// popover (nothing cut).
+/// The open popover of the divider at `ix` hangs off its line, never over it, and under the thread's header, never over
+/// it; as wide as the line, and what it draws fits the popover (nothing cut).
 fn off_the_line(vcx: &mut VisualTestContext, ix: usize, line: Bounds<Pixels>) {
     let pop = at(vcx, format!("switch-handed-{ix}")).expect("what was handed, drawn");
     let placed = vcx.update(|_, cx| nova_kit::overlays::placed(cx)).expect("the popover is placed").0;
     let (top, bottom) = (px(placed.y), px(placed.bottom()));
     assert!(bottom <= line.top() + px(0.5) || top >= line.bottom() - px(0.5), "it hangs off the line, never over it: {placed:?} {line:?}");
+    let rows = at(vcx, "thread-rows".into()).expect("the thread's body, under its header");
+    assert!(top >= rows.top() - px(0.5), "under the header, never over it: {placed:?} {rows:?}");
     assert!(pop.top() >= top - px(0.5) && pop.bottom() <= bottom + px(0.5), "its content fits it: {pop:?} {placed:?}");
     assert!((pop.size.width - line.size.width).abs() < px(1.), "as wide as the divider: {pop:?} {line:?}");
 }

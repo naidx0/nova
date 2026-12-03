@@ -299,10 +299,11 @@ fn handed(ix: usize, said: &SharedString, code: &super::items::Code, view: &Enti
     let mut card = div().debug_selector(move || format!("switch-handed-{ix}")).p(u(sp_4)).flex().flex_col().gap(u(sp_3));
     if let Some(r) = line.rect(cx) {
         // As wide as the divider, and no taller than the room on the roomier side of it: the handed text scrolls in
-        // what is left, so the popover never covers its own line.
+        // what is left, so the popover never covers its own line. The room above ends at the thread's header.
         let (_, high) = overlays::layer_size(cx);
         let (gap, margin) = (HANDED_AT.gap, HANDED_AT.margin);
-        card = card.w(u(r.w)).max_h(u((r.y - gap - margin).max(high - r.bottom() - gap - margin)));
+        let top = view.read(cx).switch_area.clone().rect(cx).map_or(0., |a| a.y);
+        card = card.w(u(r.w)).max_h(u((r.y - top - gap - margin).max(high - r.bottom() - gap - margin)));
     }
     card.child(label(said.clone(), Role::META, t.text2).whitespace_normal().flex_none())
         .children(super::items::code_card_of(ix, 0, Some("Handed text"), code, view, window, cx))

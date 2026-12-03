@@ -405,6 +405,8 @@ pub struct ThreadView {
     pub(crate) switch_anchors: std::cell::RefCell<std::collections::HashMap<usize, nova_kit::overlays::AnchorSlot>>,
     /// A scene's opened handoff (201go): its popover opens at the next draw.
     pub(crate) switch_pop: Option<usize>,
+    /// Where the thread's rows draw, under its header: a handoff's popover keeps inside it.
+    pub(crate) switch_area: nova_kit::overlays::AnchorSlot,
     /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
     /// box is empty.
     access_ask: Option<bool>,
@@ -980,6 +982,7 @@ impl ThreadView {
             switch_live: None,
             switch_anchors: Default::default(),
             switch_pop: None,
+            switch_area: Default::default(),
             access_ask: None,
             flow: None,
             run_clock: None,
@@ -4155,6 +4158,7 @@ impl Render for ThreadView {
                             nova_kit::selectable::own(quote_owner(me), cx);
                         }
                     })
+                    .child(self.switch_area.probe())
                     .child(self.wheel(cx))
                     .child(list_el)
                     // A coding thread's queued messages: ghosts under the live work (T3 Code).
