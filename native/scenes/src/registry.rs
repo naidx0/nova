@@ -619,7 +619,7 @@ pub const SCENES: &[Scene] = &[
         name: "chat-agent-mode-min-window",
         route: || {
             crate::chat::stage(crate::chat::Moment::AgentMode102am);
-            crate::pages::surfaces::scene_route("changes")
+            Route::NewThread
         },
         width: WINDOW_MIN_W,
         height: OB_MIN_H,
@@ -631,7 +631,7 @@ pub const SCENES: &[Scene] = &[
         name: "chat-agent-commands",
         route: || {
             crate::chat::stage(crate::chat::Moment::AgentSlash102ac);
-            crate::pages::surfaces::scene_route("changes")
+            Route::Channel("site-launch".into())
         },
         width: WINDOW_W,
         height: WINDOW_H,
