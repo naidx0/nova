@@ -85,10 +85,18 @@ pub struct FileVoice {
 /// A head shape this build draws, by its exact name: the store reads an unknown one as a square, a file refuses it.
 fn strict_head<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Head, D::Error> {
     let word = String::deserialize(d)?;
-    [Head::Square, Head::Rounded, Head::Circle, Head::Hexagon, Head::Octagon, Head::Diamond, Head::Triangle]
-        .into_iter()
-        .find(|h| serde_json::to_value(h).is_ok_and(|v| v == word.as_str()))
-        .ok_or_else(|| serde::de::Error::custom("unknown head"))
+    [
+        Head::Square,
+        Head::Rounded,
+        Head::Circle,
+        Head::Hexagon,
+        Head::Octagon,
+        Head::Diamond,
+        Head::Triangle,
+    ]
+    .into_iter()
+    .find(|h| serde_json::to_value(h).is_ok_and(|v| v == word.as_str()))
+    .ok_or_else(|| serde::de::Error::custom("unknown head"))
 }
 
 /// What a routine does and when. `paused` is always true: a file that says otherwise is refused.
@@ -156,47 +164,118 @@ pub const FIELDS: [(&str, Carry, &str); 43] = [
     ("job", Carry::In, ""),
     ("color", Carry::In, ""),
     ("head", Carry::In, ""),
-    ("agent", Carry::In, "by name; the profile's default when this computer cannot run it"),
-    ("model", Carry::In, "by name; the agent's default when this computer cannot run it"),
+    (
+        "agent",
+        Carry::In,
+        "by name; the profile's default when this computer cannot run it",
+    ),
+    (
+        "model",
+        Carry::In,
+        "by name; the agent's default when this computer cannot run it",
+    ),
     ("effort", Carry::In, "by name, with the model"),
     ("routing", Carry::In, ""),
-    ("routine", Carry::In, "always paused in the file and where it lands"),
+    (
+        "routine",
+        Carry::In,
+        "always paused in the file and where it lands",
+    ),
     ("routine.prompt", Carry::In, ""),
     ("routine.every_minutes", Carry::In, ""),
-    ("routine.on", Carry::In, "app_start or thread_done, nothing else"),
+    (
+        "routine.on",
+        Carry::In,
+        "app_start or thread_done, nothing else",
+    ),
     ("routine.at", Carry::In, ""),
     ("routine.at.time", Carry::In, ""),
     ("routine.at.weekdays", Carry::In, ""),
-    ("routine.at.since", Carry::Out, "when it was set on this computer"),
+    (
+        "routine.at.since",
+        Carry::Out,
+        "when it was set on this computer",
+    ),
     ("routine.enabled", Carry::Out, "written as paused"),
     ("routine.project", Carry::Out, "a folder on this computer"),
-    ("routine.since", Carry::Out, "when it was set on this computer"),
-    ("routines", Carry::Out, "older routines that watch sources by path or address"),
+    (
+        "routine.since",
+        Carry::Out,
+        "when it was set on this computer",
+    ),
+    (
+        "routines",
+        Carry::Out,
+        "older routines that watch sources by path or address",
+    ),
     ("device", Carry::Out, "a computer"),
-    ("approval", Carry::Out, "access: the importing profile's own choice applies"),
-    ("tools", Carry::In, "by name; a connector's tool only when the importing profile has that connector"),
+    (
+        "approval",
+        Carry::Out,
+        "access: the importing profile's own choice applies",
+    ),
+    (
+        "tools",
+        Carry::In,
+        "by name; a connector's tool only when the importing profile has that connector",
+    ),
     ("created_at", Carry::Out, "set where it lands"),
-    ("mark", Carry::Out, "its drawn look, picked again where it lands"),
-    ("permission", Carry::Out, "access: the importing profile's own choice applies"),
-    ("ask_before", Carry::Out, "access: the importing profile's own choice applies"),
+    (
+        "mark",
+        Carry::Out,
+        "its drawn look, picked again where it lands",
+    ),
+    (
+        "permission",
+        Carry::Out,
+        "access: the importing profile's own choice applies",
+    ),
+    (
+        "ask_before",
+        Carry::Out,
+        "access: the importing profile's own choice applies",
+    ),
     ("sandbox", Carry::Out, "a sandbox on this computer"),
-    ("spend_cap_month_usd", Carry::Out, "money is set by the person who pays"),
-    ("skills", Carry::In, "by name; a skill the importing profile does not have is left out"),
-    ("paused", Carry::Out, "a Pilot arrives ready; its routine arrives paused"),
+    (
+        "spend_cap_month_usd",
+        Carry::Out,
+        "money is set by the person who pays",
+    ),
+    (
+        "skills",
+        Carry::In,
+        "by name; a skill the importing profile does not have is left out",
+    ),
+    (
+        "paused",
+        Carry::Out,
+        "a Pilot arrives ready; its routine arrives paused",
+    ),
     ("voice", Carry::In, ""),
     ("voice.reply_words", Carry::In, ""),
     ("voice.cite", Carry::In, ""),
     ("voice.asks", Carry::In, ""),
     ("voice.tone", Carry::In, ""),
-    ("instructions", Carry::In, "shown in full before the import is confirmed"),
+    (
+        "instructions",
+        Carry::In,
+        "shown in full before the import is confirmed",
+    ),
     ("done_when", Carry::In, ""),
     ("rules", Carry::In, ""),
     ("memory", Carry::Out, "what it may remember"),
-    ("review", Carry::Out, "names another Pilot by its id on this computer"),
+    (
+        "review",
+        Carry::Out,
+        "names another Pilot by its id on this computer",
+    ),
 ];
 
 /// Fields a newer build wrote, which this build keeps on the Pilot but cannot place.
-const NEWER_FIELDS: (&str, &str) = ("(fields a newer build wrote)", "this build cannot say what they do");
+const NEWER_FIELDS: (&str, &str) = (
+    "(fields a newer build wrote)",
+    "this build cannot say what they do",
+);
 
 /// The table docs/TEAM-FILE.md holds between its markers.
 pub fn fields_doc() -> String {
@@ -222,9 +301,11 @@ pub mod say {
     pub const TOO_BIG: &str = "This file is larger than a team file can be (1 MiB).";
     pub const NOT_A_TEAM: &str = "This is not a team file Nova can read.";
     pub const TOO_DEEP: &str = "This file is nested deeper than a team file can be.";
-    pub const SWITCHED_ON: &str = "A routine in this file is switched on, and a team file's routines must be paused.";
+    pub const SWITCHED_ON: &str =
+        "A routine in this file is switched on, and a team file's routines must be paused.";
     pub const SAME_NAME: &str = "Two Pilots in this file have the same name.";
-    pub const CHANGED: &str = "Your Pilots or channels changed while this was open, so open the file again.";
+    pub const CHANGED: &str =
+        "Your Pilots or channels changed while this was open, so open the file again.";
     pub const NOTHING: &str = "This profile has no Pilots to export.";
 
     pub fn newer(v: u32) -> String {
@@ -323,7 +404,16 @@ fn depth(text: &str) -> usize {
 
 /// Keys a stranger's file may use to make a Pilot run something or reach somewhere: refused with their own sentence.
 const RUNNABLE: [&str; 10] = [
-    "command", "args", "url", "server", "mcp", "mcp_servers", "env", "endpoint", "script", "exec",
+    "command",
+    "args",
+    "url",
+    "server",
+    "mcp",
+    "mcp_servers",
+    "env",
+    "endpoint",
+    "script",
+    "exec",
 ];
 
 /// Read a team file's text, or the one sentence that says why not. Nothing is written.
@@ -396,8 +486,16 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
         channels,
     } = f;
     let mut v = vec![text("the team's name", name, 80, false)];
-    v.extend(pilots.iter().map(|p| text("a Pilot's name", &p.name, NAME_MAX, false)));
-    v.extend(channels.iter().map(|c| text("a channel's name", &c.name, 80, false)));
+    v.extend(
+        pilots
+            .iter()
+            .map(|p| text("a Pilot's name", &p.name, NAME_MAX, false)),
+    );
+    v.extend(
+        channels
+            .iter()
+            .map(|c| text("a channel's name", &c.name, 80, false)),
+    );
     for p in pilots {
         let FilePilot {
             name,
@@ -420,10 +518,22 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
         let of = |what: &str| format!("{name}'s {what}");
         v.push(text(of("role"), role, 48, false));
         v.push(text(of("job"), job, 600, true));
-        v.extend(instructions.as_deref().map(|s| text(of("instructions"), s, 600, true)));
-        v.extend(done_when.as_deref().map(|s| text(format!("what done means for {name}"), s, 280, true)));
+        v.extend(
+            instructions
+                .as_deref()
+                .map(|s| text(of("instructions"), s, 600, true)),
+        );
+        v.extend(
+            done_when
+                .as_deref()
+                .map(|s| text(format!("what done means for {name}"), s, 280, true)),
+        );
         v.extend(rules.iter().map(|s| text(of("rules"), s, 200, false)));
-        v.extend(routing.as_deref().map(|s| text(of("routing"), s, 280, false)));
+        v.extend(
+            routing
+                .as_deref()
+                .map(|s| text(of("routing"), s, 280, false)),
+        );
         if let Some(FileVoice {
             reply_words: _,
             cite: _,
@@ -439,7 +549,12 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
         v.extend(effort.as_deref().map(|s| text(of("effort"), s, 16, false)));
         v.push(text(of("colour"), color, 7, false));
         v.extend(skills.iter().map(|s| text(of("skills"), s, 64, false)));
-        v.extend(tools.iter().flatten().map(|s| text(of("tools"), s, 128, false)));
+        v.extend(
+            tools
+                .iter()
+                .flatten()
+                .map(|s| text(of("tools"), s, 128, false)),
+        );
         if let Some(FileRoutine {
             prompt,
             every_minutes: _,
@@ -456,7 +571,11 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
     }
     for c in channels {
         let label = format!("the {} channel's Pilots", c.name);
-        v.extend(c.pilots.iter().map(|p| text(label.clone(), p, NAME_MAX, false)));
+        v.extend(
+            c.pilots
+                .iter()
+                .map(|p| text(label.clone(), p, NAME_MAX, false)),
+        );
     }
     v
 }
@@ -466,11 +585,16 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
 /// emoji, where it builds one picture.
 fn hidden(s: &str, lines: bool) -> bool {
     let cs: Vec<char> = s.chars().collect();
-    let emoji = |c: Option<&char>| c.is_some_and(|c| *c as u32 >= 0x1F000 || ('\u{2600}'..='\u{27BF}').contains(c) || *c == '\u{FE0F}');
+    let emoji = |c: Option<&char>| {
+        c.is_some_and(|c| {
+            *c as u32 >= 0x1F000 || ('\u{2600}'..='\u{27BF}').contains(c) || *c == '\u{FE0F}'
+        })
+    };
     cs.iter().enumerate().any(|(i, c)| match c {
         '\n' | '\t' => !lines,
         '\u{200D}' => !(i > 0 && emoji(cs.get(i - 1)) && emoji(cs.get(i + 1))),
-        '\u{061C}' | '\u{00AD}' | '\u{180E}' | '\u{200B}' | '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{FEFF}' => true,
+        '\u{061C}' | '\u{00AD}' | '\u{180E}' | '\u{200B}' | '\u{200C}' | '\u{200E}'
+        | '\u{200F}' | '\u{FEFF}' => true,
         '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' => true,
         c => c.is_control(),
     })
@@ -492,11 +616,19 @@ fn holds_home(s: &str, home: Option<&Path>) -> bool {
         flat.match_indices(root).any(|(at, _)| {
             let start = match at {
                 0 => true,
-                2.. if b[at - 1] == b':' && b[at - 2].is_ascii_alphabetic() => at == 2 || !b[at - 3].is_ascii_alphanumeric(),
-                _ => matches!(b[at - 1], b' ' | b'\n' | b'\t' | b'"' | b'\'' | b'`' | b'(' | b'[' | b'=' | b','),
+                2.. if b[at - 1] == b':' && b[at - 2].is_ascii_alphabetic() => {
+                    at == 2 || !b[at - 3].is_ascii_alphanumeric()
+                }
+                _ => matches!(
+                    b[at - 1],
+                    b' ' | b'\n' | b'\t' | b'"' | b'\'' | b'`' | b'(' | b'[' | b'=' | b','
+                ),
             };
             let rest = &flat[at + root.len()..];
-            let user = rest.split(['/', ' ', '\n', '\t', '"', '\'', '`', ')']).next().unwrap_or_default();
+            let user = rest
+                .split(['/', ' ', '\n', '\t', '"', '\'', '`', ')'])
+                .next()
+                .unwrap_or_default();
             start && !user.is_empty()
         })
     })
@@ -649,7 +781,11 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
     } = r;
     let on = match on.as_deref() {
         None => None,
-        Some(w) => Some([Wake::AppStart, Wake::ThreadDone].into_iter().find(|k| k.word() == w)?),
+        Some(w) => Some(
+            [Wake::AppStart, Wake::ThreadDone]
+                .into_iter()
+                .find(|k| k.word() == w)?,
+        ),
     };
     Some(FileRoutine {
         prompt: prompt.clone(),
@@ -677,13 +813,22 @@ fn free_pilot_name(name: &str, taken: &BTreeSet<String>) -> String {
         return name.to_string();
     }
     let (first, rest) = name.split_once(' ').map_or((name, ""), |(f, r)| (f, r));
-    let rest = if rest.is_empty() { String::new() } else { format!(" {rest}") };
+    let rest = if rest.is_empty() {
+        String::new()
+    } else {
+        format!(" {rest}")
+    };
     (2..)
         .map(|n| {
             let tail = format!("-{n}");
-            let room = NAME_MAX.saturating_sub(tail.len() + rest.chars().count()).max(1);
+            let room = NAME_MAX
+                .saturating_sub(tail.len() + rest.chars().count())
+                .max(1);
             let first: String = first.chars().take(room).collect();
-            let full: String = format!("{first}{tail}{rest}").chars().take(NAME_MAX).collect();
+            let full: String = format!("{first}{tail}{rest}")
+                .chars()
+                .take(NAME_MAX)
+                .collect();
             full
         })
         .find(|n| !taken.contains(&handle_of(n)))
@@ -730,7 +875,11 @@ impl Plan {
     }
 
     fn names(&self) -> (Vec<(&str, &str)>, &[(String, Vec<String>)]) {
-        let p = self.pilots.iter().map(|t| (t.id.as_str(), t.name.as_str())).collect();
+        let p = self
+            .pilots
+            .iter()
+            .map(|t| (t.id.as_str(), t.name.as_str()))
+            .collect();
         (p, &self.channels)
     }
 }
@@ -791,7 +940,9 @@ impl Store {
         }
         let mut channels = vec![];
         for (id, title) in self.team_channels().map_err(|e| e.to_string())? {
-            let members = self.chat_members(&chat_id_of(id)).map_err(|e| e.to_string())?;
+            let members = self
+                .chat_members(&chat_id_of(id))
+                .map_err(|e| e.to_string())?;
             let mut in_it: Vec<String> = members
                 .iter()
                 .filter_map(|m| member_teammate(&m.id))
@@ -861,12 +1012,23 @@ impl Store {
         for p in &file.pilots {
             let name = free_pilot_name(&p.name, &taken);
             let runs = reg.provider(&p.agent).is_some()
-                && crate::providers::delegate_args_in_registry(reg, &p.agent, p.model.as_deref(), p.effort.as_deref(), true).is_ok();
+                && crate::providers::delegate_args_in_registry(
+                    reg,
+                    &p.agent,
+                    p.model.as_deref(),
+                    p.effort.as_deref(),
+                    true,
+                )
+                .is_ok();
             let (agent, model, effort) = if runs {
                 (p.agent.clone(), p.model.clone(), p.effort.clone())
             } else {
                 plan.defaulted.push(name.clone());
-                let agent = def.agent.clone().filter(|a| reg.provider(a).is_some()).unwrap_or_else(|| "claude".into());
+                let agent = def
+                    .agent
+                    .clone()
+                    .filter(|a| reg.provider(a).is_some())
+                    .unwrap_or_else(|| "claude".into());
                 (agent, def.model.clone(), None)
             };
             let d = Draft {
@@ -880,15 +1042,29 @@ impl Store {
                 routing: p.routing.clone(),
                 tools: None,
             };
-            let mut t = crate::teammates::validate(&d, None, &placed).map_err(|e| say::refused(&p.name, &e))?;
+            let mut t = crate::teammates::validate(&d, None, &placed)
+                .map_err(|e| say::refused(&p.name, &e))?;
             t.job = p.job.clone();
             if let Some(tools) = &p.tools {
-                let kept: Vec<String> = tools.iter().filter(|x| has_tool(x, &servers)).cloned().collect();
+                let kept: Vec<String> = tools
+                    .iter()
+                    .filter(|x| has_tool(x, &servers))
+                    .cloned()
+                    .collect();
                 plan.dropped += tools.len() - kept.len();
                 // An emptied list stays a list: no tool, never "no limit".
-                t.tools = Some(if kept.is_empty() { vec![crate::approval::NO_TOOL.to_string()] } else { kept });
+                t.tools = Some(if kept.is_empty() {
+                    vec![crate::approval::NO_TOOL.to_string()]
+                } else {
+                    kept
+                });
             }
-            let skills: Vec<String> = p.skills.iter().filter(|s| skills_here.contains(*s)).cloned().collect();
+            let skills: Vec<String> = p
+                .skills
+                .iter()
+                .filter(|s| skills_here.contains(*s))
+                .cloned()
+                .collect();
             plan.dropped += p.skills.len() - skills.len();
             t.pilot = crate::pilots::Pilot {
                 skills,
@@ -918,7 +1094,10 @@ impl Store {
                     }),
                     since: None,
                 };
-                t.routine = Some(crate::teammates::check_routine_at(None, &routine, now()).map_err(|e| say::refused(&p.name, &e))?);
+                t.routine = Some(
+                    crate::teammates::check_routine_at(None, &routine, now())
+                        .map_err(|e| say::refused(&p.name, &e))?,
+                );
             }
             taken.insert(t.id.clone());
             taken.insert(handle_of(&t.name));
@@ -935,7 +1114,11 @@ impl Store {
         for c in &file.channels {
             let name = free_channel_name(&c.name, &titles);
             titles.insert(name.clone());
-            let ids = c.pilots.iter().filter_map(|p| new_name.get(p.as_str()).cloned()).collect();
+            let ids = c
+                .pilots
+                .iter()
+                .filter_map(|p| new_name.get(p.as_str()).cloned())
+                .collect();
             plan.channels.push((name, ids));
         }
         Ok(plan)
@@ -944,7 +1127,12 @@ impl Store {
     /// Import a plan the person confirmed, in one transaction: all of it or none of it. The plan is made again inside
     /// the transaction; if this profile changed since it was shown, nothing is written. Nothing already here is
     /// replaced. Imported Pilots carry no access of their own, so the profile's choice applies to them.
-    pub fn team_import(&self, plan: &Plan, home: Option<&Path>, person: &str) -> Result<Imported, String> {
+    pub fn team_import(
+        &self,
+        plan: &Plan,
+        home: Option<&Path>,
+        person: &str,
+    ) -> Result<Imported, String> {
         self.team_import_with(plan, home, person, &mut |_| Ok(()))
     }
 
@@ -980,11 +1168,15 @@ impl Store {
                 .first()
                 .and_then(|id| now_plan.pilots.iter().find(|t| &t.id == id))
                 .map_or("claude", |t| t.agent.as_str());
-            let id = self.create_thread_as(title, agent, None, "project", None).map_err(err)?;
+            let id = self
+                .create_thread_as(title, agent, None, "project", None)
+                .map_err(err)?;
             let chat = self.ensure_thread_chat(id).map_err(|e| e.to_string())?;
-            self.add_chat_member(&chat, &crate::group::ChatMember::person("me", person)).map_err(err)?;
+            self.add_chat_member(&chat, &crate::group::ChatMember::person("me", person))
+                .map_err(err)?;
             for m in members {
-                self.add_thread_teammate(id, m, "me").map_err(|e| e.to_string())?;
+                self.add_thread_teammate(id, m, "me")
+                    .map_err(|e| e.to_string())?;
             }
             out.channels.push(id);
         }
