@@ -37,9 +37,13 @@ pub struct Switch {
     names: Names,
 }
 
-/// Both sides' names once read, shared by the divider's copies (the list draws a copy each frame).
+/// Both sides' names as last read, with the models cache's save count then, shared by the divider's copies (the list
+/// draws a copy each frame).
 #[derive(Clone, Debug, Default)]
-struct Names(Arc<std::sync::OnceLock<(SharedString, SharedString)>>);
+struct Names(Arc<std::sync::Mutex<Option<(u64, Pair)>>>);
+
+/// The two sides' names, from then to now.
+type Pair = (SharedString, SharedString);
 
 impl PartialEq for Names {
     fn eq(&self, _: &Self) -> bool {
@@ -53,9 +57,18 @@ impl Switch {
     }
 
     /// Both sides' names, read the first time the divider is drawn, not when it is built: stored rows are built off the
-    /// window's thread, where the models an agent reported are not known.
+    /// window's thread, where the models an agent reported are not known. Read again once an agent reports its models.
     pub fn names(&self) -> (SharedString, SharedString) {
-        self.names.0.get_or_init(|| (name(&self.from, &self.to), name(&self.to, &self.from))).clone()
+        let saves = seq_providers::models::saves();
+        let mut kept = self.names.0.lock().unwrap_or_else(|e| e.into_inner());
+        match &*kept {
+            Some((at, names)) if *at == saves => names.clone(),
+            _ => {
+                let names = (name(&self.from, &self.to), name(&self.to, &self.from));
+                *kept = Some((saves, names.clone()));
+                names
+            }
+        }
     }
 }
 

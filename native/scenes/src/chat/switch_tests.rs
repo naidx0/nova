@@ -554,3 +554,20 @@ fn send_again_with_a_file(cx: &mut TestAppContext, chat: bool) {
     let reopened = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
     check(&reopened.items, "reopened");
 }
+
+/// A divider drawn before its agent reported its models reads the raw model id; once the agent reports them, the divider
+/// names the model, with no read of the thread again.
+#[gpui::test]
+fn a_divider_names_a_model_its_agent_reports_after_the_first_draw(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::context_handoff::Side;
+    let (_view, _cx, _id, _dir) = opened(cx, true, "chat-handoff-names-later");
+    let side = |agent: &str, model: &str| Side { agent: agent.into(), model: model.into(), effort: None };
+    let s = Switch::new(side("claude", "opus"), side("codex", "gpt-test-9"), None);
+    assert_eq!(s.names().1.as_ref(), "gpt-test-9", "control: a model nothing reported reads as its id");
+    let copy = s.clone();
+    let model = serde_json::json!({ "id": "gpt-test-9", "name": "gpt-test-9", "label": "GPT Test 9", "desc": "", "context": 200000, "efforts": [], "recommended": null });
+    let mut cache = seq_providers::models::Cache::default();
+    cache.providers.insert("codex".into(), seq_providers::models::CacheEntry { at_ms: 0, version: None, models: vec![serde_json::from_value(model).unwrap()] });
+    cache.save(&seq_providers::models::cache_path(&nova_data::seq_shell::live::data_dir())).unwrap();
+    assert_eq!(copy.names().1.as_ref(), "GPT Test 9", "the reported name, on the drawn copy too");
+}

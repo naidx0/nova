@@ -1140,7 +1140,6 @@ impl Cache {
     /// Encode first, then write a temp file beside the cache and rename it over it: a failed encode never touches the
     /// file, and a reader sees the old cache or the new one, never an empty or half-written file (ticket 1163).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let body = crate::json_to_vec_pretty(self).map_err(std::io::Error::other)?;
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
@@ -1186,6 +1185,13 @@ pub fn merged(base: &Registry, cache: &Cache, versions: &BTreeMap<String, String
         providers,
     }
     .with_exact_labels()
+}
+
+static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many times this process saved a models cache: a name read from the models stays right until it moves.
+pub fn saves() -> u64 {
+    SAVES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Where the cache lives under an app data directory.
