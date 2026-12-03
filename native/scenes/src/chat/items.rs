@@ -854,8 +854,8 @@ pub fn gap(prev: &Item, next: &Item) -> f32 {
             },
         ) if text.is_empty() => 0.0,
         (_, Seen { .. }) => 6.0,
-        (Day(_), _) => 14.0,
-        (_, Day(_)) => 30.0,
+        (Day(_) | Switch(_), _) => 14.0,
+        (_, Day(_) | Switch(_)) => 30.0,
         (_, ModelPick(_)) => 16.0,
         // BRAND.md 6 and 16: one bubble per thought, 8 apart within a speaker's run; 12 from the working line to the
         // answer under it; 24 between turns.
@@ -1291,6 +1291,10 @@ pub fn render(
             .items_center()
             .child(label(text.clone(), Role::META, t0.text3))
             .into_any_element(),
+        Item::Switch(s) => {
+            let again = super::switch::last_turn(&view.read(cx).model.items, ui.ix);
+            super::switch::row(ui.ix, s, again, view, window, cx)
+        }
         Item::Status(rows) => status_card(rows, ui.dm, cx),
         Item::Denied { what, why, link } => denied_card(what, why, link, ui.dm, cx),
         Item::Connect { connector, name } => connect_card(connector, name, ui.dm, cx),
@@ -2807,7 +2811,7 @@ pub fn code_cap(body_h: f32) -> f32 {
 
 /// A code block in the chat as a card: its language and the controls on a header row, the code under it; folded, one
 /// line with the code's first line; closed, nothing.
-fn code_card(
+pub(crate) fn code_card(
     ix: usize,
     n: usize,
     lang: Option<&str>,

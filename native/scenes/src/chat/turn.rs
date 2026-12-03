@@ -680,6 +680,9 @@ impl ThreadView {
         let mut b = Builder::new(dm, base);
         b.names = super::real::mention_names(&api);
         let before = self.model.items.len();
+        if here && group.is_none() {
+            self.push_switch(&shown, cx);
+        }
         b.person(&mut self.model.items, shown.trim(), nova_data::now_ms());
         let sent = self.model.items.len() - 1;
         if let (Some(Item::Message { quote: at, .. }), Some(q)) = (self.model.items.last_mut(), quote) {
@@ -1485,6 +1488,7 @@ impl ThreadView {
             self.new_count += self.model.items[before.min(self.model.items.len())..].iter().filter(|i| Arrival::of(i) == Arrival::Agent).count();
         }
         cx.notify();
+        self.settle_switch(false, cx);
     }
 
     /// T10 (a reply stopped at "Hi! You're in the Personal workspace, in the Shipper c"): the run settled
@@ -1565,6 +1569,7 @@ impl ThreadView {
                 if !busy && !std::mem::replace(&mut settled, true) {
                     cx.update(|cx| announce("pilots://status", id, cx));
                 }
+                this.update(cx, |v, cx| v.settle_switch(!busy, cx)).ok();
                 if !busy {
                     idle += 1;
                     if !resume_noted {

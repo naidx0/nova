@@ -85,6 +85,8 @@ mod run_thinking_tests;
 pub mod share;
 pub mod shots;
 pub mod stash;
+pub mod switch;
+mod switch_tests;
 mod share_tests;
 pub mod sessions;
 pub mod side_list;
@@ -240,6 +242,15 @@ pub enum Moment {
     LiveWork201lw,
     RunDone201ld,
     RunOpen201lo,
+    /// 201h: the coding thread after a model change, then a handoff to another agent: one quiet divider row each.
+    Handoff201h,
+    /// 201ho: 201h with the handoff's divider pressed open on the handed text.
+    HandoffOpen201ho,
+    /// 201hf: a handoff that failed, its sentence and Send again; the picker still on that agent, so the composer says
+    /// the next send hands the thread over.
+    HandoffFailed201hf,
+    /// 201hp: the send that hands the thread over, live: its divider pending while the new agent opens.
+    HandoffLive201hp,
     /// j4d: the channel at work with its Details open: Workspace, Working and Usage.
     DetailsJ4d,
     /// 106g: the stack's specimen: 106c's question under a goal tray, the tray flush on the card (not a product state:
@@ -570,6 +581,7 @@ fn moment_key(m: Moment) -> &'static str {
         GroupPilots => "dm:group-pilots",
         Turns102tt => "launch-email",
         Ask201k | Lines201m | Details201d | Warn201w | Done201f | LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo | Picker10 | Picker10Menu | Picker10Pilot | Picker10Access => crate::pages::surfaces::SAMPLE_THREAD,
+        Handoff201h | HandoffOpen201ho | HandoffFailed201hf | HandoffLive201hp => crate::pages::surfaces::SAMPLE_THREAD,
         Picker10Edge => "new",
         _ => "site-launch",
     }
@@ -819,6 +831,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
             Ask201k => v.model.items.iter().cloned().chain(data::items_coding_ask()).collect(),
             Lines201m | Details201d | Warn201w | Picker10 | Picker10Menu | Picker10Edge | Picker10Pilot | Picker10Access => v.model.items.clone(),
             Done201f | LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo => v.model.items.iter().take(2).cloned().collect(),
+            Handoff201h | HandoffOpen201ho | HandoffFailed201hf | HandoffLive201hp => switch::scene_items(m, v.model.items.iter().take(2).cloned().collect()),
             QuestionAnswered106d | Questions106m => data::items_questions(m == Questions106m),
             Report104r | Output104o => data::items_report(),
             Working104a => data::items_working(),
@@ -999,6 +1012,9 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
         v.set_items(items);
         if matches!(m, LiveRun201lv | LiveWork201lw | RunDone201ld | RunOpen201lo) {
             live_run(m, v, cx);
+        }
+        if matches!(m, Handoff201h | HandoffOpen201ho | HandoffFailed201hf | HandoffLive201hp) {
+            switch::stage(m, v);
         }
         if matches!(m, RoomReports104g | RoomLive104w) {
             for (id, ms) in ROOM_RUNS {

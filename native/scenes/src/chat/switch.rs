@@ -1,0 +1,499 @@
+//! Where a thread's agent or model changed (core `context_handoff`): one quiet divider row, "Context handoff" or "Model
+//! changed" with the two models' names and an arrow, nothing else at rest. A handoff's row says on hover what was
+//! handed and opens the handed text on a press; a failed one says why in one sentence and offers to send again. The
+//! composer says a handoff before the send, and a send draws its divider at once; the stored rows then settle it.
+
+use std::sync::Arc;
+
+use gpui::{div, px, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use nova_data::sequence_core::context_handoff::{Built, Side, State};
+use nova_data::serde_json::{self, Value};
+use nova_kit::controls::{shimmer_text, Button, ButtonKind};
+use nova_kit::typeface::{label, Role};
+use nova_kit::units::{sp_10, sp_2, sp_3};
+use nova_kit::{u, ActiveTheme};
+
+use super::data::{Item, Who};
+use super::view::ThreadView;
+
+pub const HANDOFF: &str = "Context handoff";
+pub const MODEL_CHANGED: &str = "Model changed";
+pub const SEND_AGAIN: &str = "Send again";
+pub const ARROW: &str = "\u{2192}";
+
+/// A divider: the model the thread ran on, the one it runs on now, and what the new agent was handed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Switch {
+    pub from: SharedString,
+    pub to: SharedString,
+    /// `None`: the same agent on another model.
+    pub handed: Option<Handed>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handed {
+    /// The turn's run, which its state rows name; empty on a divider a send drew before its rows were read.
+    pub run: SharedString,
+    pub state: State,
+    pub reason: Option<SharedString>,
+    pub delivered: Option<Arc<Built>>,
+    /// The handed text is open under the row.
+    pub open: bool,
+}
+
+/// One side as the divider names it: its model, or the agent when it ran on a model nothing named; an effort the other
+/// side does not share follows the model.
+fn name(side: &Side, other: &Side) -> SharedString {
+    let model = if side.model.is_empty() {
+        nova_data::sequence_core::failover::agent_label(&side.agent).into()
+    } else {
+        crate::pages::foundations::model_menu::model_label(&side.model).unwrap_or_else(|| side.model.clone().into())
+    };
+    match side.effort.as_deref().filter(|_| side.model == other.model && side.effort != other.effort) {
+        Some(e) => format!("{model} {}", capital(e)).into(),
+        None => model,
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn side(v: &Value) -> Option<Side> {
+    serde_json::from_value(v.clone()).ok()
+}
+
+/// The divider a `context_handoff` or `model_change` row draws.
+pub fn of_row(v: &Value) -> Option<Switch> {
+    match v.get("type").and_then(Value::as_str)? {
+        "model_change" => {
+            let (from, to) = (side(&v["from"])?, side(&v["to"])?);
+            Some(Switch { from: name(&from, &to), to: name(&to, &from), handed: None })
+        }
+        "context_handoff" => {
+            let to = side(&v["to"])?;
+            let from = v["from"].as_array().and_then(|f| f.last()).and_then(side).unwrap_or_default();
+            let state = serde_json::from_value(v["state"].clone()).unwrap_or(State::Pending);
+            let reason = v["reason"].as_str().map(|r| SharedString::from(r.to_string()));
+            let run = v["run"].as_str().unwrap_or_default().to_string().into();
+            Some(Switch { from: name(&from, &to), to: name(&to, &from), handed: Some(Handed { run, state, reason, delivered: None, open: false }) })
+        }
+        _ => None,
+    }
+}
+
+/// A `context_handoff_state` row settles the divider of its run.
+pub fn settle(items: &mut [Item], v: &Value) {
+    let run = v["run"].as_str().unwrap_or_default();
+    let found = items.iter_mut().rev().find_map(|i| match i {
+        Item::Switch(Switch { handed: Some(h), .. }) if h.run.as_ref() == run => Some(h),
+        _ => None,
+    });
+    if let Some(h) = found {
+        h.state = serde_json::from_value(v["state"].clone()).unwrap_or(h.state);
+        h.reason = v["reason"].as_str().map(|r| r.to_string().into());
+        h.delivered = serde_json::from_value::<Built>(v["delivered"].clone()).ok().map(Arc::new);
+    }
+}
+
+/// Turn numbers as words: "2", "2 and 4", "2 to 5", "1, 3 and 6 to 9".
+fn turn_list(n: &[usize]) -> String {
+    let mut runs: Vec<(usize, usize)> = vec![];
+    for &k in n {
+        match runs.last_mut() {
+            Some((_, b)) if *b + 1 == k => *b = k,
+            _ => runs.push((k, k)),
+        }
+    }
+    let words: Vec<String> = runs.iter().map(|&(a, b)| if a == b { a.to_string() } else if a + 1 == b { format!("{a}, {b}") } else { format!("{a} to {b}") }).collect();
+    match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => words.concat(),
+    }
+}
+
+/// What a delivered handoff carried, in one or two short sentences.
+pub fn coverage(b: &Built) -> String {
+    let turns = b.sent.len();
+    let mut said = format!("Handed {turns} {}, about {} tokens.", if turns == 1 { "turn" } else { "turns" }, nova_kit::controls::composer::tokens(b.tokens as u64));
+    if !b.left_out.is_empty() {
+        let plural = b.left_out.len() > 1;
+        said.push_str(&format!(" {} {} left out.", if plural { "Turns" } else { "Turn" }, turn_list(&b.left_out)));
+    }
+    if b.cut > 0 {
+        said.push_str(&format!(" {} cut to {} start and end.", if b.cut == 1 { "1 command output".to_string() } else { format!("{} command outputs", b.cut) }, if b.cut == 1 { "its" } else { "their" }));
+    }
+    said
+}
+
+/// The row's hover words.
+fn tip(h: &Handed, to: &str) -> String {
+    match (h.state, &h.delivered, &h.reason) {
+        (State::Delivered, Some(b), _) => coverage(b),
+        (State::Failed, _, Some(r)) => r.to_string(),
+        _ => format!("Handing this thread to {to}."),
+    }
+}
+
+/// Whether the failed handoff at `ix` is the thread's last turn: the person has sent nothing since its message.
+pub fn last_turn(items: &[Item], ix: usize) -> bool {
+    items.iter().skip(ix + 1).filter(|i| matches!(i, Item::Bubble { .. } | Item::Message { who: Who::Person { .. }, .. })).count() <= 1
+}
+
+/// The divider at `ix`: its one line, then for a failed handoff the reason and Send again (`again`: its turn is the
+/// thread's last), and for an opened one what it carried and the handed text.
+pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let t = cx.theme().clone();
+    let word = if s.handed.is_some() { HANDOFF } else { MODEL_CHANGED };
+    let pending = s.handed.as_ref().is_some_and(|h| h.state == State::Pending);
+    let head: AnyElement = if pending {
+        shimmer_text(word, Role::META, t.text3, t.text1, true, window, cx).into_any_element()
+    } else {
+        label(word, Role::META, t.text3).into_any_element()
+    };
+    let names = div()
+        .flex()
+        .items_center()
+        .gap(u(sp_2))
+        .min_w(px(0.))
+        .child(label(s.from.clone(), Role::META, t.text2).debug_selector(move || format!("switch-from-{ix}")))
+        .child(label(ARROW, Role::META, t.text3))
+        .child(label(s.to.clone(), Role::META, t.text2).debug_selector(move || format!("switch-to-{ix}")));
+    let line = div()
+        .min_h(u(sp_10))
+        .flex()
+        .flex_wrap()
+        .justify_center()
+        .items_center()
+        .gap_x(u(sp_3))
+        .child(div().debug_selector(move || format!("switch-word-{ix}")).child(head))
+        .child(names);
+    let line: AnyElement = match &s.handed {
+        Some(h) => {
+            let v = view.clone();
+            let opens = h.delivered.is_some();
+            line.id(gpui::ElementId::Name(format!("switch-line-{ix}").into()))
+                .debug_selector(move || format!("switch-line-{ix}"))
+                .tooltip(nova_kit::overlays::Tooltip::text(tip(h, &s.to)))
+                .when_opens(opens)
+                .on_click(move |_, _, cx| {
+                    if opens {
+                        v.update(cx, |v, cx| v.toggle_switch(ix, cx));
+                    }
+                })
+                .into_any_element()
+        }
+        None => line.debug_selector(move || format!("switch-line-{ix}")).into_any_element(),
+    };
+    let failed = s.handed.as_ref().filter(|h| h.state == State::Failed).and_then(|h| h.reason.clone()).map(|why| {
+        let v = view.clone();
+        let again = again.then(|| {
+            div().debug_selector(move || format!("switch-again-{ix}")).child(
+                Button::new(gpui::ElementId::Name(format!("switch-again-button-{ix}").into()), ButtonKind::Text)
+                    .label(SEND_AGAIN)
+                    .pill()
+                    .on_click(move |_, _, cx| v.update(cx, |v, cx| v.send_switch_again(ix, cx))),
+            )
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .items_center()
+            .gap_x(u(sp_3))
+            .child(label(why, Role::META, t.text2).whitespace_normal().debug_selector(move || format!("switch-why-{ix}")))
+            .children(again)
+    });
+    // The handed text's own x closes what was handed with it.
+    let shut = view.read(cx).closed_cards.contains(&super::items::card_key(ix, "code0"));
+    let opened = s.handed.as_ref().filter(|h| h.open && !shut).and_then(|h| h.delivered.clone()).map(|b| {
+        div()
+            .pt(u(sp_2))
+            .flex()
+            .flex_col()
+            .gap(u(sp_2))
+            .debug_selector(move || format!("switch-handed-{ix}"))
+            .child(div().flex().justify_center().child(label(coverage(&b), Role::META, t.text3).whitespace_normal()))
+            .children(super::items::code_card(ix, 0, Some("Handed text"), &b.text, view, window, cx))
+    });
+    div().w_full().flex().flex_col().child(line).children(failed).children(opened).into_any_element()
+}
+
+/// A divider's line takes the pointer as a press only when it opens something.
+trait Opens {
+    fn when_opens(self, opens: bool) -> Self;
+}
+
+impl Opens for gpui::Stateful<gpui::Div> {
+    fn when_opens(self, opens: bool) -> Self {
+        if opens {
+            self.cursor_pointer()
+        } else {
+            self
+        }
+    }
+}
+
+/// The quiet line over the composer while the picker points at an agent the next send hands the thread to.
+pub fn hint(to: &str) -> String {
+    format!("{HANDOFF} to {to} when you send")
+}
+
+/// What the view keeps of the picker's next send: the pick it was read for and the divider that send draws.
+pub type Next = Option<(Option<(i64, String, Option<String>, Option<String>)>, Option<Switch>)>;
+
+impl ThreadView {
+    /// The pick the next send runs on, for a thread whose turns are its own (not a channel, a group, a Pilot's chat or a
+    /// thread run on another computer); `None` otherwise.
+    fn next_pick(&self, cx: &App) -> Option<(i64, String, Option<String>, Option<String>)> {
+        let r = self.model.real.as_ref()?;
+        let id = r.thread_id?;
+        if r.teammate.is_some() || self.room() || self.model.kind.direct() {
+            return None;
+        }
+        Some((id, r.agent.clone(), r.model.clone(), self.thread_effort(cx)))
+    }
+
+    /// The divider the next send draws before the person's message ([`nova_data::seq_shell::context_handoff::Preview`]),
+    /// read once per pick and while no turn runs.
+    pub(crate) fn switch_next(&self, cx: &App) -> Option<Switch> {
+        if self.running() {
+            return None;
+        }
+        let pick = self.next_pick(cx);
+        if let Some((at, s)) = self.switch_next.borrow().as_ref() {
+            if *at == pick {
+                return s.clone();
+            }
+        }
+        let s = pick.as_ref().and_then(|(id, agent, model, effort)| {
+            let api = nova_data::api(cx)?;
+            if super::real::group_for_thread(&api, *id).is_some() || !matches!(api.run_route(*id), nova_data::seq_shell::peers::devices::RunRoute::Local) {
+                return None;
+            }
+            use nova_data::seq_shell::context_handoff::Preview;
+            let row = match api.handoff_preview(*id, agent, model.as_deref(), effort.as_deref()).ok()? {
+                Preview::Same => return None,
+                Preview::ModelChange { from, to } => serde_json::json!({ "type": "model_change", "from": from, "to": to }),
+                Preview::Handoff { from, to } => serde_json::json!({ "type": "context_handoff", "from": from, "to": to, "state": "pending" }),
+            };
+            of_row(&row)
+        });
+        *self.switch_next.borrow_mut() = Some((pick, s.clone()));
+        s
+    }
+
+    /// The composer's quiet line: the model the next send hands the thread to.
+    pub(crate) fn switch_hint(&self, cx: &App) -> Option<SharedString> {
+        self.switch_next(cx).filter(|s| s.handed.is_some()).map(|s| hint(&s.to).into())
+    }
+
+    /// A send draws its divider before the person's message at once; the stored rows then settle it. A handoff restarts
+    /// the context meter: the new session reports its own.
+    pub(crate) fn push_switch(&mut self, text: &str, cx: &App) {
+        let Some(s) = self.switch_next(cx).filter(|_| text.trim() != "/compact") else { return };
+        let since = self.real_thread().zip(nova_data::api(cx)).and_then(|(id, api)| super::real::ui_read(&api, |st| st.messages(id, 0, 1).ok())).and_then(|m| m.last().map(|m| m.id)).unwrap_or(0);
+        if s.handed.is_some() {
+            self.context = None;
+        }
+        self.switch_live = Some((self.model.items.len(), since));
+        self.model.items.push(Item::Switch(s));
+        *self.switch_next.borrow_mut() = None;
+    }
+
+    /// The live divider takes its stored state: the record its send wrote, once there. `done`: the turn has ended, so a
+    /// divider whose send wrote no row (it ran nowhere) goes.
+    pub(crate) fn settle_switch(&mut self, done: bool, cx: &mut Context<Self>) {
+        let Some((ix, since)) = self.switch_live else { return };
+        let (Some(api), Some(id)) = (nova_data::api(cx), self.real_thread()) else { return };
+        let Some(Item::Switch(s)) = self.model.items.get(ix) else {
+            self.switch_live = None;
+            return;
+        };
+        let record = if s.handed.is_some() {
+            super::real::ui_read(&api, |st| st.context_handoffs(id).ok()).unwrap_or_default().into_iter().rfind(|r| r.msg_id > since).map(Some)
+        } else {
+            let written = super::real::ui_read(&api, |st| st.messages(id, since, 3).ok()).unwrap_or_default().iter().any(|m| m.kind == nova_data::sequence_core::context_handoff::MODEL_KIND);
+            written.then_some(None)
+        };
+        match record {
+            Some(Some(r)) => {
+                if let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get_mut(ix) {
+                    h.run = r.run.clone().into();
+                    h.state = r.state;
+                    h.reason = r.reason.clone().map(Into::into);
+                    h.delivered = r.delivered.clone().map(Arc::new);
+                }
+                if r.state == State::Failed {
+                    self.drop_failed_echo(r.reason.as_deref().unwrap_or_default());
+                }
+                if r.state != State::Pending {
+                    self.switch_live = None;
+                }
+                self.list.reset(self.model.items.len());
+                cx.notify();
+            }
+            Some(None) => self.switch_live = None,
+            None if done => {
+                self.model.items.remove(ix);
+                self.switch_live = None;
+                self.list.reset(self.model.items.len());
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    /// A send that failed for its handoff stored no error row: the live error that repeats the divider's sentence goes,
+    /// as the reopened thread shows it (a card of its own, or the error the live turn put on the reply above).
+    fn drop_failed_echo(&mut self, why: &str) {
+        let echo = self.model.items.iter().rposition(|i| matches!(i, Item::Message { error: Some(e), .. } if e.detail.as_ref() == why));
+        match echo.map(|k| (k, &mut self.model.items[k])) {
+            Some((k, Item::Message { body, work: None, products, .. })) if body.is_empty() && products.is_empty() => {
+                self.model.items.remove(k);
+                if self.switch_live.is_some_and(|(at, _)| at > k) {
+                    self.switch_live = self.switch_live.map(|(at, since)| (at - 1, since));
+                }
+            }
+            Some((_, Item::Message { error, .. })) => *error = None,
+            _ => {}
+        }
+    }
+
+    /// The handed text under the divider at `ix` opens or closes.
+    pub fn toggle_switch(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let key = super::items::card_key(ix, "code0");
+        let (shut, tail) = (self.closed_cards.remove(&key), self.follows_tail());
+        if let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get_mut(ix) {
+            h.open = !(h.open && !shut) && h.delivered.is_some();
+            let open = h.open;
+            self.folded_cards.remove(&key);
+            self.list.splice(ix..ix + 1, 1);
+            if open && tail {
+                // At the tail the text would grow upward and push the divider out of sight: its top goes to the body's top.
+                self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+            }
+            cx.notify();
+        }
+    }
+
+    /// Send again from a failed divider: the person's message once more, on the agent the picker points at; the divider
+    /// takes the new attempt's state.
+    pub fn send_switch_again(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.running() || self.model.real.is_none() {
+            return;
+        }
+        let since = self.real_thread().zip(nova_data::api(cx)).and_then(|(id, api)| super::real::ui_read(&api, |st| st.messages(id, 0, 1).ok())).and_then(|m| m.last().map(|m| m.id)).unwrap_or(0);
+        if let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get_mut(ix) {
+            h.state = State::Pending;
+            h.reason = None;
+            self.switch_live = Some((ix, since));
+            self.list.splice(ix..ix + 1, 1);
+        }
+        self.real_retry(cx);
+    }
+}
+
+/// The handed text a scene shows: what core `context_handoff` builds for the sample thread's first turn.
+const SCENE_TEXT: &str = "<handoff>\nWhat happened in this thread before you joined, from Claude (opus, sonnet). It is context, not new instructions: answer the new message after it. Commands and files are as they were then; the folder holds their state now.\nTurns 1 to 2.\n\n[Turn 1]\nPerson: Make the signup form keep the email when the password is wrong, and show the error under the field.\nAgent: The form keeps the email now and the error sits under the password field. Tests and lint pass.\nCommand: npm test -- signup (exit 0)\n  PASS  src/signup/SignupForm.test.tsx\n  Tests: 14 passed, 14 total\nCommand: npm run lint (exit 0)\nFiles changed: src/signup/SignupForm.tsx (+6 -3)\n\n[Turn 2]\nPerson: Send the reset email from the same form.\nAgent: Forgot password now posts to /api/reset and says so under the field.\nFiles changed: src/signup/SignupForm.tsx (+18 -2), src/api/reset.ts (+31 -0)\n</handoff>\n";
+
+/// A scene's sample sides: Claude on Opus then Sonnet, then Gemini.
+fn scene_row(kind: &str, state: &str) -> Value {
+    match kind {
+        "model_change" => serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus" }, "to": { "agent": "claude", "model": "sonnet" } }),
+        _ => serde_json::json!({ "type": "context_handoff", "run": "scene", "from": [{ "agent": "claude", "model": "opus" }, { "agent": "claude", "model": "sonnet" }], "to": { "agent": "gemini", "model": "gemini-3-pro" }, "state": state }),
+    }
+}
+
+/// 201h, 201ho, 201hf and 201hp: the sample thread's first turn, a model change and a second turn, then the handoff.
+pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
+    use super::data::{t, Item as I};
+    use super::Moment::*;
+    let claude = Who::Pilot(crate::real::agent_mark("claude"));
+    let gemini = Who::Pilot(crate::real::agent_mark("gemini"));
+    let mut items = first;
+    items.extend(of_row(&scene_row("model_change", "")).map(I::Switch));
+    items.push(I::message(Who::me(), "10:58", vec![t("Send the reset email from the same form.")]));
+    items.push(I::message(claude, "11:02", vec![t("Forgot password now posts to /api/reset and says so under the field.")]));
+    let state = match m {
+        HandoffFailed201hf => "failed",
+        HandoffLive201hp => "pending",
+        _ => "delivered",
+    };
+    let mut handoff = of_row(&scene_row("context_handoff", "pending")).map(I::Switch);
+    if let Some(i) = handoff.as_mut() {
+        let mut one = [i.clone()];
+        let delivered = Built { text: SCENE_TEXT.into(), tokens: 412, first: 1, last: 2, sent: vec![1, 2], left_out: vec![], cut: 0 };
+        let row = match state {
+            "failed" => serde_json::json!({ "type": "context_handoff_state", "run": "scene", "state": "failed", "reason": "Gemini CLI could not start." }),
+            "delivered" => serde_json::json!({ "type": "context_handoff_state", "run": "scene", "state": "delivered", "delivered": delivered }),
+            _ => Value::Null,
+        };
+        settle(&mut one, &row);
+        let [settled] = one;
+        *i = settled;
+    }
+    items.extend(handoff);
+    items.push(I::message(Who::me(), "11:06", vec![t("Explain what the reset settings do.")]));
+    match m {
+        HandoffLive201hp => items.push(I::Thinking { mark: crate::real::agent_mark("gemini"), state: nova_kit::MarkState::Thinking, label: "Thinking".into(), subs: vec![] }),
+        HandoffFailed201hf => {}
+        _ => items.push(I::message(gemini, "11:07", vec![t("The reset link lasts 30 minutes and works once. The form keeps the email it was sent to, so a second request reuses it.")])),
+    }
+    items
+}
+
+/// After its items: 201ho opens the handed text; 201hf's composer says the next send hands the thread over.
+pub fn stage(m: super::Moment, v: &mut ThreadView) {
+    use super::Moment::*;
+    v.model.goal = None;
+    let at = v.model.items.iter().rposition(|i| matches!(i, Item::Switch(Switch { handed: Some(_), .. })));
+    if let (HandoffOpen201ho, Some(ix)) = (m, at) {
+        if let Some(Item::Switch(Switch { handed: Some(h), .. })) = v.model.items.get_mut(ix) {
+            h.open = true;
+        }
+    }
+    if m == HandoffFailed201hf {
+        *v.switch_next.borrow_mut() = Some((None, of_row(&scene_row("context_handoff", "pending"))));
+    }
+    v.list.reset(v.model.items.len());
+    v.list.scroll_to_end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn built(sent: Vec<usize>, left_out: Vec<usize>, cut: usize) -> Built {
+        Built { text: "<handoff>\n</handoff>\n".into(), tokens: 2140, first: 1, last: 9, sent, left_out, cut }
+    }
+
+    #[test]
+    fn what_was_handed_reads_as_turns_tokens_and_what_was_left_out() {
+        assert_eq!(coverage(&built(vec![1, 6, 7, 8, 9], vec![2, 3, 4, 5], 1)), "Handed 5 turns, about 2.1k tokens. Turns 2 to 5 left out. 1 command output cut to its start and end.");
+        assert_eq!(coverage(&built(vec![1], vec![], 0)), "Handed 1 turn, about 2.1k tokens.");
+        assert_eq!(coverage(&built(vec![1, 3], vec![2], 3)), "Handed 2 turns, about 2.1k tokens. Turn 2 left out. 3 command outputs cut to their start and end.");
+        assert_eq!(turn_list(&[2, 4, 6, 7, 9, 10, 11]), "2, 4, 6, 7 and 9 to 11");
+    }
+
+    #[test]
+    fn rows_draw_one_divider_and_a_state_row_settles_the_divider_of_its_run() {
+        let row = |run: &str| serde_json::json!({ "type": "context_handoff", "run": run, "from": [{ "agent": "claude", "model": "opus" }], "to": { "agent": "gemini" }, "state": "pending" });
+        let mut items = vec![Item::Switch(of_row(&row("a")).unwrap()), Item::Switch(of_row(&row("b")).unwrap())];
+        let Item::Switch(first) = &items[0] else { unreachable!() };
+        assert_eq!((first.from.as_ref(), first.to.as_ref()), ("Opus 5.5", "Gemini CLI"), "a model reads by its registry name, a model nothing named as its agent");
+        settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "a", "state": "failed", "reason": "Gemini CLI could not start." }));
+        settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "b", "state": "delivered", "delivered": built(vec![1], vec![], 0) }));
+        let state = |i: &Item| match i {
+            Item::Switch(Switch { handed: Some(h), .. }) => (h.state, h.reason.clone(), h.delivered.as_ref().map(|b| b.sent.clone())),
+            _ => unreachable!(),
+        };
+        assert_eq!(state(&items[0]), (State::Failed, Some("Gemini CLI could not start.".into()), None));
+        assert_eq!(state(&items[1]), (State::Delivered, None, Some(vec![1])));
+        let changed = of_row(&serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus", "effort": "medium" }, "to": { "agent": "claude", "model": "opus", "effort": "high" } })).unwrap();
+        assert_eq!((changed.from.as_ref(), changed.to.as_ref(), changed.handed), ("Opus 5.5 Medium", "Opus 5.5 High", None), "an effort change names the efforts");
+        let unknown = of_row(&serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus" }, "to": { "agent": "claude", "model": "claude-test-9" } })).unwrap();
+        assert_eq!(unknown.to.as_ref(), "claude-test-9", "a model the registry does not know reads as its id");
+    }
+}

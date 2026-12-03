@@ -395,6 +395,10 @@ pub struct ThreadView {
     /// The line the core sent when this thread's turn failed over to another agent, shown over the chat box
     /// while that turn runs, until the person puts it away.
     pub failover_note: Option<SharedString>,
+    /// The picker's next send as last read ([`super::switch`]): the pick and the divider that send draws.
+    pub(crate) switch_next: std::cell::RefCell<super::switch::Next>,
+    /// A divider a send drew that its stored rows have not settled yet: its row and the thread's newest message then.
+    pub(crate) switch_live: Option<(usize, i64)>,
     /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
     /// box is empty.
     access_ask: Option<bool>,
@@ -965,6 +969,8 @@ impl ThreadView {
             reacting: None,
             replying: None,
             failover_note: None,
+            switch_next: Default::default(),
+            switch_live: None,
             access_ask: None,
             paced: None,
             run_clock: None,
@@ -3291,7 +3297,8 @@ impl ThreadView {
             super::STRIP_H
         } else {
             0.0
-        } + if approval_open { HINT_H } else { 0.0 };
+        } + if approval_open { HINT_H } else { 0.0 }
+            + if self.switch_hint(cx).is_some() { HINT_H } else { 0.0 };
         let c = self.composer.read(cx);
         // The reply's quote over the composer takes its row too.
         let dock = docked
@@ -3884,6 +3891,15 @@ impl Render for ThreadView {
                                         .too_long()
                                         .map(|n| super::too_long_strip(n, cx)),
                                 )
+                                .children(self.switch_hint(cx).map(|h| {
+                                    div()
+                                        .debug_selector(|| "switch-hint".into())
+                                        .h(u(HINT_H))
+                                        .px(u(HINT_INSET))
+                                        .flex()
+                                        .items_center()
+                                        .child(nova_kit::label(h, nova_kit::Role::SECONDARY, t.text3))
+                                }))
                                 .children(approval_open.then(|| {
                                     div()
                                         .debug_selector(|| "decline-hint".into())
