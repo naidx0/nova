@@ -1889,6 +1889,8 @@ mod devices_tests {
         let net = net.clone();
         let f: NetFactory = Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
         let mut m = Machine::with_db(PeerDb::memory().unwrap(), &MemVault::default(), "Ana", f, now).unwrap();
+        // A laptop wherever the test runs: a Linux runner with no display would make every machine a server.
+        m.pin_form("laptop");
         m.acknowledge(now).unwrap();
         m.set_device_name(name);
         m.choose_device_folder(std::env::temp_dir(), now).unwrap();

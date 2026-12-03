@@ -1983,6 +1983,13 @@ impl Machine {
         self.social.see(key, now)
     }
 
+    /// What this computer tells the others it is, in place of [`this_form`]: a test's machine is what its test says,
+    /// never what the computer running the test happens to be (a Linux runner with no display is a `server`).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn pin_form(&mut self, form: &str) {
+        self.social.set_form(Some(form));
+    }
+
     /// A server, once the person saw a computer: the turns it kept for that computer start and its reads under a grant
     /// go on. A computer the person holds by its own tier stays held.
     pub(crate) fn release_seen(&mut self, now: i64) {
