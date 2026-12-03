@@ -482,7 +482,7 @@ fn check_sandbox_and_cap(sandbox: &Option<String>, cap: Option<f64>) -> Result<(
     Ok(())
 }
 
-fn check(c: &Pilot) -> Result<(), ApiError> {
+pub(crate) fn check(c: &Pilot) -> Result<(), ApiError> {
     if let Some(m) = &c.mark {
         if !MARK_FAMILIES.contains(&m.family.as_str()) {
             return Err(ApiError::invalid(format!(
