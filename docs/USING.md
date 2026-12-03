@@ -113,6 +113,10 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 made, both computers show six groups of characters. Check that they match. **Link a server** links a machine over SSH.
 A linked computer can run Pilots and work, and its row shows whether it is connected.
 
+Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
+Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not
+link again on its own: sign in to GitHub again on it, then say yes on one of your other computers.
+
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices.png#gh-light-mode-only)
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices-dark.png#gh-dark-mode-only)
 
@@ -131,8 +135,9 @@ When you **Add people** to a chat, you choose what their prompts may do on your 
 ## GitHub sign-in
 
 **Settings > Profile > GitHub > Sign in** signs you in with GitHub's device flow. Choose **Copy code and open GitHub**
-and enter the code on GitHub. The token is kept only in your OS credential store. With it, friends can find you by
-your GitHub name, and you can use your GitHub name and picture.
+and enter the code on GitHub. The token is kept only in your OS credential store. With it, your computers signed in to
+the same account link to each other, friends can find you by your GitHub name, and you can use your GitHub name and
+picture.
 
 **Settings > Source control** shows git and the GitHub CLI (`gh`) on this computer. **Sign in** there runs
 `gh auth login`, which Pilots use for pull requests. It also sets the branch prefix for worktrees.

@@ -19,3 +19,14 @@ Only the latest release gets fixes. Nova updates itself, so keep **Check automat
 - New Pilots start at full autonomy (Full access) and act without asking. A Pilot on Ask first asks before anything
   but a read, a team workspace's admin policy caps every Pilot in it, and when Nova can't ask you, the answer is no.
 - Downloads and updates are checked against their published SHA-256 before they're installed.
+
+## Linking your computers by your GitHub account
+
+Your computers signed in to the same GitHub account link to each other with nothing typed. Every other computer says
+that one joined, with **Remove**. A computer you removed does not link by the account again on its own: the person at
+it asks again by signing in to GitHub there, and that ask waits for a yes on another of your computers.
+
+What it costs: whoever can sign in to the GitHub account, or holds its sign-in on any computer, can add a computer that
+reads memory and runs agents on the others, with no click, until it is removed and the app's access is revoked on
+GitHub. Hostile code holding the sign-in can list a new key; nothing short of a yes tells it from a new laptop. The
+defence is the line with Remove on every computer.
