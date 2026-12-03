@@ -711,6 +711,7 @@ impl Machine {
             m.social.set_blob_store(store.clone());
         }
         m.load(now)?;
+        m.finish_removal(now);
         let used = m.consent.is_some()
             || !m.social.friends().is_empty()
             || !m.hosted.is_empty()
