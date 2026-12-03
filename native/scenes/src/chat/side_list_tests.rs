@@ -237,16 +237,42 @@ fn a_pilots_chat_keeps_its_context_in_the_column_and_it_opens_details(cx: &mut T
 /// running, Context, and its plan's usage.
 const ICONS: [&str; 10] = ["side-rail-environment", "side-rail-project", "side-rail-scripts", "side-rail-changes", "side-rail-pr", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-context", "side-rail-usage"];
 
-/// The panel's groups, top to bottom, air between them: where it runs (the computer, its project and its setup
-/// scripts), what the run did (Changes, the pull request, Outputs, the files, the dev server and the sub-threads), then
-/// its meters (Context, and the plan's usage last).
-const GROUPS: [&[&str]; 3] = [&["environment", "project", "script"], &["changes", "pr", "outputs", "file", "servers", "subthreads"], &["context", "usage"]];
+/// The panel's groups, top to bottom, each a tier and a part of it: where it runs (the computer and its project, then
+/// its setup scripts), what the run did (Changes and the pull request, then Outputs, the files and the dev server, then
+/// each sub-thread at work), then its meters (Context, and the plan's usage last).
+const GROUPS: [(&str, (u8, u8)); 11] = [
+    ("environment", (0, 0)),
+    ("project", (0, 0)),
+    ("script", (0, 1)),
+    ("changes", (1, 0)),
+    ("pr", (1, 0)),
+    ("outputs", (1, 1)),
+    ("file", (1, 1)),
+    ("servers", (1, 1)),
+    ("subthread", (1, 2)),
+    ("context", (2, 0)),
+    ("usage", (2, 0)),
+];
 
-/// The group of a row's or an icon's key: "script-1" and the column's "scripts" are the scripts'.
-fn group(key: &str) -> usize {
+/// The group of a row's or an icon's key: "script-1" and the column's "scripts" are the scripts', "subthread-0" and
+/// the column's "subthreads" the sub-threads'.
+fn group(key: &str) -> (u8, u8) {
     let base = key.split('-').next().unwrap_or(key);
-    let base = if base == "scripts" { "script" } else { base };
-    GROUPS.iter().position(|g| g.contains(&base)).unwrap_or_else(|| panic!("{key} has a group"))
+    let base = base.strip_suffix('s').filter(|b| *b == "script" || *b == "subthread").unwrap_or(base);
+    GROUPS.iter().find(|(k, _)| *k == base).map(|(_, g)| *g).unwrap_or_else(|| panic!("{key} has a group"))
+}
+
+/// How many rows stand together between the gaps the panel draws for these keys.
+fn blocks(keys: &[&str]) -> Vec<usize> {
+    let groups: Vec<(u8, u8)> = keys.iter().map(|k| group(k)).collect();
+    let mut out: Vec<usize> = Vec::new();
+    for air in super::side_list::apart(&groups) {
+        match out.last_mut() {
+            Some(n) if !air => *n += 1,
+            _ => out.push(1),
+        }
+    }
+    out
 }
 
 /// At rest a coding thread's floating panel keeps what its card holds, one line each in the rows' rhythm, top to
@@ -266,12 +292,16 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
     let keys: Vec<String> = entries.iter().map(|e| e.key.to_string()).collect();
     let scripts: Vec<String> = (0..run.scripts.len()).map(|i| format!("script-{i}")).collect();
     let windows: Vec<String> = (0..run.windows.len()).map(|i| format!("usage-{i}")).collect();
+    let at_work: Vec<&super::obs::Child> = run.children.iter().filter(|c| matches!(c.status, Some(nova_shell::SessionStatus::Working | nova_shell::SessionStatus::NeedsYou))).collect();
+    let live: Vec<String> = (0..at_work.len()).map(|i| format!("subthread-{i}")).collect();
     assert!(scripts.len() == 2 && !windows.is_empty() && !run.prs.is_empty(), "control: the sample has two scripts, a pull request and plan windows");
     let want: Vec<String> = ["environment", "project"]
         .iter()
         .map(|s| s.to_string())
         .chain(scripts.clone())
-        .chain(["changes", "pr", "outputs", "servers", "subthreads", "context"].iter().map(|s| s.to_string()))
+        .chain(["changes", "pr", "outputs", "servers"].iter().map(|s| s.to_string()))
+        .chain(live.clone())
+        .chain(["context".to_string()])
         .chain(windows.clone())
         .collect();
     assert_eq!(keys, want, "the card's items, in its order");
@@ -287,16 +317,27 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
     let pr = &run.prs[0];
     assert_eq!((e("pr").words, e("pr").figure.clone()), (pr.title.clone(), pr.number.map(|n| format!("#{n}").into())), "its pull request: its title and number");
     assert_eq!(e("servers").words, run.servers[0].at, "its dev server where it listens");
-    assert_eq!(e("subthreads").figure.as_deref(), Some(format!("{} running", super::obs::running(&run)).as_str()), "the sub-threads running, as the card says it");
+    assert!(live.len() == 2 && run.children.len() == 3, "control: the sample has two sub-threads at work and one done");
+    for (i, c) in at_work.iter().enumerate() {
+        let row = e(&format!("subthread-{i}"));
+        assert_eq!((row.words, row.glyph), (c.title.clone(), "corner-down-right"), "each sub-thread at work by its title, on the arrow a sub-thread hangs off");
+    }
     assert!(matches!(e("context").meter, Some(Meter::Context(_))), "Context is a meter");
     let list = b(vcx, "side-list");
     let rows: Vec<Bounds<Pixels>> = want.iter().map(|k| b(vcx, &format!("side-list-{k}"))).collect();
     for (k, r) in want.iter().zip(&rows) {
         assert!(list.contains(&r.center()) && (f32::from(r.size.height) - super::side_list::ROW_H).abs() < 0.5, "{k}: one line, in the list: {r:?} in {list:?}");
     }
-    for (pair, keys) in rows.windows(2).zip(want.windows(2)) {
+    for e in &entries {
+        assert_eq!(e.group, group(&e.key), "{}: its group", e.key);
+    }
+    let keys: Vec<&str> = want.iter().map(|s| s.as_str()).collect();
+    assert_eq!(blocks(&keys), [2, 2, 2, 2, 2, 3], "everything running: two by two, the meters three");
+    let groups: Vec<(u8, u8)> = keys.iter().map(|k| group(k)).collect();
+    let airs = super::side_list::apart(&groups);
+    for ((pair, keys), air) in rows.windows(2).zip(want.windows(2)).zip(airs.into_iter().skip(1)) {
         let gap = f32::from(pair[1].top() - pair[0].bottom());
-        let apart = if group(&keys[0]) == group(&keys[1]) { 0.0 } else { super::side_list::GROUP_GAP };
+        let apart = if air { super::side_list::GROUP_GAP } else { 0.0 };
         assert!((gap - apart).abs() < 0.5, "{} then {}: {gap} apart, {apart} wanted", keys[0], keys[1]);
         assert!(apart == 0.0 || gap >= 8.0, "{} then {}: two groups stand clearly apart: {gap}", keys[0], keys[1]);
     }
@@ -313,23 +354,19 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
     assert!(at(vcx, "side-list-context-tick").is_some(), "Context's mark where it compacts");
 }
 
-/// The usual panel (a thread on this computer in its folder, no script, no pull request, nothing running: the computer,
-/// the folder, Changes, Outputs, Context and the plan's two windows) stands in even groups, no row alone between two
-/// gaps. With the groups the rows are drawn in (the test above), that is what it shows. Contract change (six groups
-/// left Changes, Outputs and Context each alone, so the usual panel looked spaced out): three, where it runs, what the
-/// run did, and its meters with Usage last.
+/// Air stands between two tiers always, and between two parts of one tier only when the rows before it and the part
+/// after it both hold two or more, so no row stands alone between two gaps. The usual panel (the computer, the folder,
+/// Changes, Outputs, Context and the plan's two windows) stands two, two and three; with everything running each part
+/// stands apart, two by two. Contract change (three groups packed localhost and the sub-threads in with Changes, and
+/// six left Changes, Outputs and Context each alone): the parts stand apart whenever neither side would be alone.
 #[test]
-fn the_usual_panel_has_no_row_standing_alone() {
-    let usual = ["environment", "project", "changes", "outputs", "context", "usage-0", "usage-1"];
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for k in usual {
-        match runs.last_mut() {
-            Some((g, n)) if *g == group(k) => *n += 1,
-            _ => runs.push((group(k), 1)),
-        }
-    }
-    assert!(runs.len() > 1, "control: the usual panel still stands in groups: {runs:?}");
-    assert!(runs.iter().all(|(_, n)| *n >= 2), "no row alone between two gaps: {runs:?}");
+fn air_stands_between_the_groups_and_never_leaves_a_row_alone() {
+    assert_eq!(blocks(&["environment", "project", "changes", "outputs", "context", "usage-0", "usage-1"]), [2, 2, 3], "the usual panel");
+    let all = ["environment", "project", "script-0", "script-1", "changes", "pr", "outputs", "servers", "subthread-0", "subthread-1", "context", "usage-0", "usage-1"];
+    assert_eq!(blocks(&all), [2, 2, 2, 2, 2, 3], "everything running: each part apart");
+    let idle = ["environment", "project", "script-0", "script-1", "changes", "pr", "outputs", "context", "usage-0", "usage-1"];
+    assert_eq!(blocks(&idle), [2, 2, 3, 3], "nothing running: Outputs alone stands with Changes and the pull request");
+    assert_eq!(blocks(&["environment", "script-0", "script-1", "changes", "outputs", "servers", "subthread-0", "context", "usage-0"]), [3, 4, 2], "a part of one row joins the rows before it, and a part after one row joins it");
 }
 
 /// Nothing running (no server, no sub-thread at work): the panel has no Servers or Sub-threads row, and its column no
@@ -337,7 +374,7 @@ fn the_usual_panel_has_no_row_standing_alone() {
 #[gpui::test]
 fn with_nothing_running_the_panel_has_no_servers_or_sub_threads(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-side-idle");
-    for sel in ["side-list-servers", "side-list-subthreads"] {
+    for sel in ["side-list-servers", "side-list-subthread-0"] {
         assert!(at(vcx, sel).is_none(), "nothing running: no {sel}");
     }
     for sel in ["side-list-environment", "side-list-project", "side-list-changes", "side-list-context"] {
@@ -365,11 +402,12 @@ fn column_stands(vcx: &mut VisualTestContext, icons: &[&str], what: &str) {
     for pair in at_icons.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top() + px(0.5) && (pair[0].center().x - pair[1].center().x).abs() < px(0.5), "{what}: one column, top to bottom: {:?} over {:?}", pair[0], pair[1]);
     }
-    let key = |s: &str| s.trim_start_matches("side-rail-").to_string();
-    let gaps: Vec<(bool, f32)> = icons.windows(2).zip(at_icons.windows(2)).map(|(s, i)| (group(&key(s[0])) == group(&key(s[1])), f32::from(i[1].top() - i[0].bottom()))).collect();
-    let within = gaps.iter().find(|(same, _)| *same).map(|(_, g)| *g);
-    for ((same, gap), s) in gaps.iter().zip(icons.windows(2)) {
-        let want = within.unwrap_or(0.0) + if *same { 0.0 } else { super::side_list::GROUP_GAP };
+    let groups: Vec<(u8, u8)> = icons.iter().map(|s| group(s.trim_start_matches("side-rail-"))).collect();
+    let airs: Vec<bool> = super::side_list::apart(&groups).into_iter().skip(1).collect();
+    let gaps: Vec<f32> = at_icons.windows(2).map(|i| f32::from(i[1].top() - i[0].bottom())).collect();
+    let within = gaps.iter().zip(&airs).find(|(_, air)| !**air).map(|(g, _)| *g);
+    for ((gap, air), s) in gaps.iter().zip(&airs).zip(icons.windows(2)) {
+        let want = within.unwrap_or(0.0) + if *air { super::side_list::GROUP_GAP } else { 0.0 };
         assert!((gap - want).abs() < 0.5, "{what}: {} then {}: {gap} apart, {want} wanted", s[0], s[1]);
     }
     let window = vcx.update(|w, _| w.viewport_size());
@@ -394,6 +432,33 @@ fn minimised_the_side_panel_is_a_column_of_icons_one_per_section(cx: &mut TestAp
     for sel in ROWS {
         assert!(at(vcx, sel).is_some(), "expanded again: {sel} stands");
     }
+}
+
+/// In the column a meter is a small ring filled as far as its row's bar: Context's to the thread's share, Usage's to
+/// its most used window, so the panel folded to icons still says how full it runs.
+#[gpui::test]
+fn in_the_column_the_meters_are_rings_filled_as_far_as_their_bars(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    let view = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let run = view.read_with(vcx, super::obs::run);
+    let context = run.context.expect("control: the sample's context").bar();
+    let most = run.windows.iter().map(|w| (w.used_pct / 100.) as f32).fold(0., f32::max);
+    assert!(most > 0. && context > 0., "control: both meters are part full");
+    press(vcx, "hdr-side");
+    for (key, share) in [("context", context), ("usage", most)] {
+        assert!(at(vcx, &format!("side-rail-{key}-ring")).is_some(), "{key}: a ring in the column");
+        let drawn = super::side_list::rings().into_iter().find(|(k, _)| k.as_ref() == key).map(|(_, s)| s);
+        assert!(drawn.is_some_and(|s| (s - share).abs() < 0.001), "{key}: filled to {share}, drew {drawn:?}");
+    }
+}
+
+/// A sub-thread's row opens it. The sample's sub-threads have no thread of their own, so the press opens the run card,
+/// where they read whole.
+#[gpui::test]
+fn a_sub_threads_row_opens_it_or_the_card(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    press(vcx, "side-list-subthread-0");
+    assert!(at(vcx, "obs-card").is_some(), "the run card, with the sub-threads");
 }
 
 /// A window too narrow for the rows shows the same column of icons, never one lone panel glyph.
