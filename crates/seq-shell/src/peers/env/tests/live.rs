@@ -853,3 +853,37 @@ async fn a_turn_streaming_here_reads_the_store_only_when_what_it_shows_may_move(
     drop(tx);
     run.await.unwrap().unwrap();
 }
+
+/// Two runs going in one thread (two Pilots answering) when the link comes back: the window ends what it showed once
+/// and shows both runs so far again, not only the last one. Control: both showed before the link dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_runs_going_in_one_thread_both_show_again_when_the_link_comes_back() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let both = |s: &str| s.contains("Ada says ") && s.contains("Bo says ");
+    (live.keep_member_event(t, "run-ada", "mate:ada", &text("Ada says "))).unwrap();
+    (live.keep_member_event(t, "run-bo", "mate:bo", &text("Bo says "))).unwrap();
+    until("control: both runs show", || both(&lw.text(lc))).await;
+
+    net.cut(laptop.key, studio.key);
+    until("the live turns end on screen", || lw.ended(lc)).await;
+    let heard = lw.of(lc).len();
+    assert!(net.mend(laptop.key, studio.key));
+    until("back, the window shows both runs so far again", || {
+        lw.of(lc).len() > heard && both(&lw.text(lc))
+    })
+    .await;
+}

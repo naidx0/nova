@@ -677,11 +677,8 @@ impl Viewing {
                 };
                 let _ = ep.ack(t, id, idle);
             }
-            for (run, so_far) in going {
-                ended(side, o.copy);
-                for ev in so_far.iter().filter(|e| !ends_run(e)) {
-                    emit(side, o.copy, ev);
-                }
+            o.reshow(side);
+            for (run, _) in going {
                 if let Some(mut c) = o.view.cursor(&run) {
                     c.resend = true;
                     let _ = ep.ack(t, id, c);
