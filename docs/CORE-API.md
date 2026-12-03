@@ -2860,7 +2860,7 @@ CLI (JSON out; refusals print `{"error":{code,detail}}` and exit 1):
 
 ```
 seqd members init <project> --by ME [--name N]          make ME the owner (idempotent)
-seqd members invite <project> <invitee> --by ME [--role R]
+seqd members invite <project> <invitee> --by ME [--role R] --relay host:port --box B   no --relay: not_sent (no_relay)
 seqd members accept <code> --as ME [--name N] [--share id,id]   --share: ME's own teammates
 seqd members list <project> | invites <project> | agents <project>
 seqd members remove <project> <member> --by ME
@@ -2991,7 +2991,10 @@ App commands: `workspaces_list`, `workspaces_create`, `workspaces_rename`, `work
 app's invite is Team's relay-only `members_invite`). `workspace_teammates` takes required string arguments
 `workspace` and `person`; the person must belong to the workspace. It returns `Member[]` (project, member_id, name, role,
 invited_by, joined_at) excluding the caller, or a coded error if access is denied. Linked projects and referenced workspaces
-do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`.
+do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`. Like `seqd members
+invite`, `seqd workspaces invite` needs `--relay host:port --box B`; without it the invite would stay on this computer,
+so it is refused as `{"error":{"code":"not_sent","detail":{"reason":"no_relay"},"message":..}}` (exit 1), the message
+being `members::NO_RELAY_SENTENCE`, the sentence the app's Team page shows.
 
 `workspace_metrics` takes required arguments `workspace`, `person` and `window_secs`; the person must belong to the
 workspace (the same visibility rule as `Store::workspace_overview`). Pure read: it returns

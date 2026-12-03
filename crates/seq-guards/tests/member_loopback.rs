@@ -36,22 +36,12 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/daemon/src/cli.rs",
         "use sequence_core::members::{Loopback, Role};",
-        "seqd members and seqd workspaces, without --relay: a known gap, its own change",
-    ),
-    (
-        "crates/daemon/src/cli.rs",
-        "use sequence_core::members::{Loopback, Role};",
-        "the same, second command",
+        "seqd members: the import for its accept",
     ),
     (
         "crates/daemon/src/cli.rs",
         "None => Box::new(Loopback::default()),",
-        "seqd members invite without --relay: a known gap, its own change",
-    ),
-    (
-        "crates/daemon/src/cli.rs",
-        "None => Box::new(Loopback::default()),",
-        "seqd workspaces invite without --relay: a known gap, its own change",
+        "seqd members accept without --relay: an accept, never an invite (invites refuse: invite_not_sent)",
     ),
     (
         "crates/seq-accounts/src/oauth.rs",

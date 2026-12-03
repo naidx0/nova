@@ -180,6 +180,10 @@ impl std::fmt::Display for NotSent {
     }
 }
 
+/// What the app and `seqd` say when an invite did not leave this computer because no relay is set.
+pub const NO_RELAY_SENTENCE: &str =
+    "Nothing left this computer. In People, choose Show advanced, set a Relay URL and add their card, then invite again.";
+
 /// How long an invite stays open.
 pub const INVITE_TTL_MS: i64 = 7 * 24 * 3600 * 1000;
 

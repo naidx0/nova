@@ -1310,8 +1310,17 @@ fn refuse(e: impl serde::Serialize) -> ! {
     std::process::exit(1);
 }
 
+/// An invite asked for without `--relay` would stay on this computer and reach nobody: refused as the app refuses it,
+/// `not_sent` (reason `no_relay`) with the app's sentence, and exit 1.
+fn invite_not_sent() -> ! {
+    use sequence_core::members::{MemberError, NotSent, NO_RELAY_SENTENCE};
+    let mut e = serde_json::to_value(MemberError::NotSent(NotSent::NoRelay)).unwrap_or_default();
+    e["message"] = NO_RELAY_SENTENCE.into();
+    refuse(e)
+}
+
 /// `seqd members <init|invite|accept|list|invites|remove|agents> ...` (docs/CORE-API.md "D2 project members").
-/// The network part goes through the loopback transport for now (TODO(D2-net) in sequence_core::members).
+/// An invite goes only through a member relay (`--relay`); an accept with none is recorded on this computer.
 pub fn members(args: &[String]) {
     use sequence_core::members::{Loopback, Role};
     let w = words(args);
@@ -1322,7 +1331,7 @@ pub fn members(args: &[String]) {
     };
     let s = open_store(args);
     // `--relay host:port --box <my box>`: deliver through a member relay (`seqd member-relay`) to the boxes on the
-    // contacts list; without them, the loopback (one machine).
+    // contacts list; without them an accept stays on this machine (the loopback) and an invite is refused.
     let net: Box<dyn sequence_core::members::MemberTransport> = match relay_of(&s, args) {
         Some(r) => Box::new(r),
         None => Box::new(Loopback::default()),
@@ -1339,6 +1348,9 @@ pub fn members(args: &[String]) {
             }
         }
         Some("invite") => {
+            if opt(args, "--relay").is_none() {
+                invite_not_sent();
+            }
             let role = Role::parse(&opt(args, "--role").unwrap_or_else(|| "member".into()))
                 .unwrap_or_else(|e| refuse(e));
             match s.invite(
@@ -1482,7 +1494,7 @@ pub fn contacts(args: &[String]) {
 /// unlink <id> <kind> <target>|invite <id> <invitee> [--role R]|members <id>> --by <me>`: workspaces hold many projects
 /// and repos (many-to-many) and reference each other. Invites accept with `seqd members accept`.
 pub fn workspaces(args: &[String]) {
-    use sequence_core::members::{Loopback, Role};
+    use sequence_core::members::Role;
     use sequence_core::workspaces::LinkKind;
     let w = words(args);
     let s = open_store(args);
@@ -1510,18 +1522,9 @@ pub fn workspaces(args: &[String]) {
         Some("invite") => {
             let role = Role::parse(&opt(args, "--role").unwrap_or_else(|| "member".into()))
                 .unwrap_or_else(|e| refuse(e));
-            let net: Box<dyn sequence_core::members::MemberTransport> = match relay_of(&s, args) {
-                Some(r) => Box::new(r),
-                None => Box::new(Loopback::default()),
-            };
-            s.workspace_invite(
-                net.as_ref(),
-                &arg(2, "workspace"),
-                &by(),
-                &arg(3, "invitee"),
-                role,
-            )
-            .map(|v| json!(v))
+            let net = relay_of(&s, args).unwrap_or_else(|| invite_not_sent());
+            s.workspace_invite(&net, &arg(2, "workspace"), &by(), &arg(3, "invitee"), role)
+                .map(|v| json!(v))
         }
         Some("members") => s.workspace_members(&arg(2, "workspace")).map(|v| json!(v)),
         _ => fail("usage: seqd workspaces <list|create|rename|link|unlink|invite|members> ..."),

@@ -83,7 +83,7 @@ pub const NOT_SENT: &str = "Not sent.";
 pub fn said_line(said: &Said) -> (Option<&'static str>, String) {
     let rest = match said {
         Said::Sent(who) => return (None, format!("Sent to {who}. Their code is copied: they join with it.")),
-        Said::NotSent(_, NotSent::NoRelay) => "Nothing left this computer. In People, choose Show advanced, set a Relay URL and add their card, then invite again.".into(),
+        Said::NotSent(_, NotSent::NoRelay) => nova_data::sequence_core::members::NO_RELAY_SENTENCE.into(),
         Said::NotSent(who, NotSent::NotAContact) => format!("{who} is not a contact you can send to. In People, choose Show advanced and add their card, then invite again."),
         Said::NotSent(_, NotSent::Unreachable(_)) => "The relay could not be reached. Check the Relay URL in People under Show advanced, or try again later.".into(),
         Said::NotSent(_, NotSent::Refused(_)) => "The relay turned it down. Try again later.".into(),
@@ -481,6 +481,13 @@ mod tests {
         assert_eq!(not_sent(r#"{"code":"not_sent","detail":{"reason":"refused","detail":503}}"#), Some(NotSent::Refused(503)));
         assert_eq!(not_sent(r#"{"code":"not_sent","detail":{"reason":"no_relay"}}"#), Some(NotSent::NoRelay));
         assert_eq!(not_sent(r#"{"code":"not_allowed","detail":"x"}"#), None);
+    }
+
+    /// With no relay set the page says the core's one sentence, the one `seqd ... invite` prints too.
+    #[test]
+    fn the_no_relay_line_is_the_sentence_seqd_prints() {
+        let (_, rest) = said_line(&Said::NotSent("Bo".into(), NotSent::NoRelay));
+        assert_eq!(rest, nova_data::sequence_core::members::NO_RELAY_SENTENCE);
     }
 
     /// Roles and the admin flag come from the store; Remove is never offered for oneself or an owner.
