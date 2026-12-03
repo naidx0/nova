@@ -4,6 +4,13 @@
 //! seq-node --work <folder> [--name <this computer's name>] [--relays public|off|<url>,...] --accept-notice
 //! ```
 //! Run it once in a terminal to link (it shows a device code and asks for your yes), then keep it running as a service.
+// A shipped build never has seq-vault's test switch, which keeps secrets in a throwaway store (CONTRIBUTING.md).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !seq_vault::TEST_SWITCH,
+    "a release build linked seq-vault's test switch (`testing`, a dev-dependency feature)"
+);
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Err(e) = seq_shell::node::run(&args, |_| {}) {

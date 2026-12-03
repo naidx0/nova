@@ -66,13 +66,23 @@ scripts/verify.test.mjs` for one script. Native code under `native/` is formatte
 
 Read the exit code. A check is green only at exit 0.
 
-A local test run never touches your own keychain or credential store. Every test process that starts the app's engine
-keeps its secrets in a throwaway test-only store in the test's own folder (`SEQUENCE_DEBUG_PROFILE`, set for it). Only
-`SEQUENCE_TEST_OS_KEYRING=1` keeps the real store, and only CI's `rust-macos` job sets it, for the tests it runs against
-the runner's keyring on purpose. On macOS, `node scripts/keychain-probe.mjs -- cargo nextest run ...` runs any test
-command with the Keychain's entry points intercepted (answered in place, never reached) and fails, naming the test, on
-any call; `node scripts/keychain-probe.mjs --self-test` proves it catches one. A test's child started through `/bin/sh`
-is not covered: macOS drops the probe there.
+A local test run never touches your own keychain or credential store. Every crate that links `seq-vault` switches on
+its `testing` feature in its dev-dependencies (`crates/seq-guards/tests/vault_isolation.rs` checks it), and in such a
+build any store that would be the OS credential store is a throwaway test-only store instead: one private folder per
+test process (`seq-vault-test-store-...` in the temp folder, owner-only, removed when the process exits). Nothing is set
+in the environment, so a `SEQUENCE_DEBUG_PROFILE` you set yourself still wins. Only `SEQUENCE_TEST_OS_KEYRING=1` keeps
+the real store, and only CI's `rust-macos` job sets it, for the tests it runs against the runner's keyring on purpose.
+On macOS, `node scripts/keychain-probe.mjs -- cargo nextest run ...` runs any test command with the Keychain's entry
+points intercepted (answered in place, never reached) and fails, naming the test, on any call;
+`node scripts/keychain-probe.mjs --self-test` proves it catches one. A test's child started through `/bin/sh` is not
+covered: macOS drops the probe there.
+
+The switch never ships. A release build of the app, seqd or seq-node refuses to compile with it (a const assertion on
+`seq_vault::TEST_SWITCH`), so `cargo test --release` of a package that builds one of those binaries fails by design;
+`release.yml` and `scripts/release-local.sh` also run `node scripts/test-switch-check.mjs` on every packed binary. A
+debug binary a test build leaves behind (`native/target/debug/sequence` after `cargo nextest run`) has the switch on: run
+from there, it keeps its secrets in the throwaway store, not your keychain. Build it plainly
+(`cargo build -p sequence`) to run the app against your own keychain.
 
 ## Commits and pull requests
 

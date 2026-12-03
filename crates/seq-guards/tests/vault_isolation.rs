@@ -512,3 +512,146 @@ fn controls_every_rule_finds_a_planted_violation() {
     )
     .is_empty());
 }
+
+/// The member manifests of both workspaces: (package name, repo-relative path, text).
+fn manifests() -> Vec<(String, String, String)> {
+    let r = root();
+    let mut out = vec![];
+    for dir in ["crates", "native"] {
+        let Ok(rd) = std::fs::read_dir(r.join(dir)) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path().join("Cargo.toml");
+            let Ok(text) = std::fs::read_to_string(&p) else {
+                continue;
+            };
+            if let Some(name) = package_name(&text) {
+                let rel = format!("{dir}/{}/Cargo.toml", e.file_name().to_string_lossy());
+                out.push((name, rel, text));
+            }
+        }
+    }
+    out
+}
+
+fn package_name(manifest: &str) -> Option<String> {
+    let pkg = manifest.split("[package]").nth(1)?;
+    let line = pkg.lines().find(|l| l.trim_start().starts_with("name"))?;
+    Some(line.split('"').nth(1)?.to_string())
+}
+
+/// The dependency names in `manifest`'s sections whose header ends with `section` (`dependencies` takes
+/// `[dependencies]` and `[target.'cfg(..)'.dependencies]`, never dev or build ones): (name, its line).
+fn deps<'a>(manifest: &'a str, section: &str) -> Vec<(String, &'a str)> {
+    let mut on = false;
+    let mut out = vec![];
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            let head = t.trim_matches(|c| c == '[' || c == ']');
+            on = head == section || head.ends_with(&format!(".{section}"));
+            continue;
+        }
+        if on && !t.starts_with('#') {
+            let name: String = t
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                out.push((name, line));
+            }
+        }
+    }
+    out
+}
+
+/// Rule 5: the packages that link seq-vault, directly or through another member, derived from the manifests.
+fn vault_linkers(manifests: &[(String, String, String)]) -> Vec<String> {
+    let mut linked = std::collections::BTreeSet::from(["seq-vault".to_string()]);
+    loop {
+        let before = linked.len();
+        for (name, _, text) in manifests {
+            if deps(text, "dependencies")
+                .iter()
+                .any(|(d, _)| linked.contains(d))
+            {
+                linked.insert(name.clone());
+            }
+        }
+        if linked.len() == before {
+            break;
+        }
+    }
+    linked.remove("seq-vault");
+    linked.into_iter().collect()
+}
+
+/// Rule 5: a manifest whose dev-dependencies switch seq-vault's `testing` on.
+fn switches_testing_on(manifest: &str) -> bool {
+    deps(manifest, "dev-dependencies")
+        .iter()
+        .any(|(d, line)| d == "seq-vault" && line.contains("\"testing\""))
+}
+
+/// Every package that links seq-vault turns its test switch on for its own tests, so no test binary of either workspace
+/// keeps a secret in the OS credential store (src/test_switch.rs in seq-vault).
+#[test]
+fn every_crate_that_links_the_vault_tests_on_the_throwaway_store() {
+    let m = manifests();
+    let linkers = vault_linkers(&m);
+    for known in [
+        "seq-accounts",
+        "seq-shell",
+        "sequence-daemon",
+        "nova-data",
+        "sequence",
+    ] {
+        assert!(
+            linkers.iter().any(|l| l == known),
+            "{known} not found among {linkers:?}: is the scan reading the right manifests?"
+        );
+    }
+    let missing: Vec<&String> = m
+        .iter()
+        .filter(|(name, _, text)| linkers.contains(name) && !switches_testing_on(text))
+        .map(|(_, rel, _)| rel)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these link seq-vault but their tests could reach the OS credential store; add to [dev-dependencies]: seq-vault = {{ path = \"..\", features = [\"testing\"] }}: {missing:?}"
+    );
+}
+
+/// Rule 5's controls: a member that links seq-vault through another one is found, a dev-only or build-only use is not a
+/// link, and only a dev-dependency with `testing` counts as switched on.
+#[test]
+fn controls_rule_5_derives_the_linkers_and_wants_the_switch() {
+    let m = |name: &str, text: &str| {
+        (
+            name.to_string(),
+            format!("{name}/Cargo.toml"),
+            text.to_string(),
+        )
+    };
+    let set = [
+        m("a", "[package]\nname = \"a\"\n[dependencies]\nseq-vault = { path = \"x\" }\n"),
+        m("b", "[package]\nname = \"b\"\n[target.'cfg(unix)'.dependencies]\na.workspace = true\n"),
+        m("c", "[package]\nname = \"c\"\n[dev-dependencies]\nb = { path = \"b\" }\n[build-dependencies]\na = \"1\"\n"),
+        m("d", "[package]\nname = \"d\"\n[dependencies]\n# seq-vault = { path = \"x\" }\nserde = \"1\"\n"),
+    ];
+    assert_eq!(vault_linkers(&set), ["a", "b"]);
+    assert!(switches_testing_on(
+        "[dev-dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n"
+    ));
+    assert!(!switches_testing_on(
+        "[dev-dependencies]\nseq-vault = { path = \"x\" }\n"
+    ));
+    assert!(!switches_testing_on(
+        "[dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n"
+    ));
+    assert_eq!(
+        package_name("[package]\nname = \"nova-data\"\nversion = \"1\"\n").as_deref(),
+        Some("nova-data")
+    );
+}

@@ -23,7 +23,7 @@
 //! which inherit it) the secrets live in the profile's test-only file store ([`ProfileStore`]); a debug run that names
 //! no usable profile fails closed; only a normal run uses the OS store ([`backend_for`]). The OS store is private to
 //! this crate, and `crates/seq-guards/tests/vault_isolation.rs` fails if any code reaches an OS credential API around
-//! the switch.
+//! the switch. A test build (the `testing` feature) never reaches it either (`src/test_switch.rs`).
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fmt;
@@ -32,6 +32,11 @@ use std::sync::Mutex;
 
 mod profile;
 pub use profile::ProfileStore;
+#[cfg(any(test, feature = "testing"))]
+pub mod test_switch;
+
+/// Whether this build has the test switch ([`test_switch`]): only a test build. A shipped binary asserts it is off.
+pub const TEST_SWITCH: bool = cfg!(any(test, feature = "testing"));
 
 /// The name every item is kept under (the macOS service, the Secret Service attribute, the Windows target's prefix).
 pub const SERVICE: &str = "Sequence peer key";
@@ -189,10 +194,17 @@ pub fn backend_for(profile: Option<&OsStr>, port: Option<&OsStr>) -> Backend {
 
 /// This process's backend, from its environment (read on every call: the app's debug hook sets the profile first).
 pub fn backend() -> Backend {
-    backend_for(
+    let b = backend_for(
         std::env::var_os(DEBUG_PROFILE_VAR).as_deref(),
         std::env::var_os(DEBUG_PORT_VAR).as_deref(),
-    )
+    );
+    #[cfg(any(test, feature = "testing"))]
+    let b = test_switch::choose(
+        b,
+        std::env::var_os(test_switch::OS_KEYRING_VAR).as_deref(),
+        test_switch::profile,
+    );
+    b
 }
 
 /// The isolation switch. `os` is the OS store in [`default_store`] (its only construction); a test puts a recording

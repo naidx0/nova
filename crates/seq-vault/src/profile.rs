@@ -68,7 +68,14 @@ impl ProfileStore {
         b.create(&self.dir)?;
         let readme = self.dir.join(README);
         if !readme.exists() {
-            std::fs::write(readme, README_TEXT)?;
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.mode(0o600);
+            }
+            o.open(readme)?.write_all(README_TEXT.as_bytes())?;
         }
         Ok(())
     }
