@@ -37,9 +37,13 @@ pub struct Switch {
     names: Names,
 }
 
-/// Both sides' names once read, shared by the divider's copies (the list draws a copy each frame).
+/// Both sides' names as last read, with the models cache's save count then, shared by the divider's copies (the list
+/// draws a copy each frame).
 #[derive(Clone, Debug, Default)]
-struct Names(Arc<std::sync::OnceLock<(SharedString, SharedString)>>);
+struct Names(Arc<std::sync::Mutex<Option<(u64, Pair)>>>);
+
+/// The two sides' names, from then to now.
+type Pair = (SharedString, SharedString);
 
 impl PartialEq for Names {
     fn eq(&self, _: &Self) -> bool {
@@ -53,9 +57,18 @@ impl Switch {
     }
 
     /// Both sides' names, read the first time the divider is drawn, not when it is built: stored rows are built off the
-    /// window's thread, where the models an agent reported are not known.
+    /// window's thread, where the models an agent reported are not known. Read again once an agent reports its models.
     pub fn names(&self) -> (SharedString, SharedString) {
-        self.names.0.get_or_init(|| (name(&self.from, &self.to), name(&self.to, &self.from))).clone()
+        let saves = seq_providers::models::saves();
+        let mut kept = self.names.0.lock().unwrap_or_else(|e| e.into_inner());
+        match &*kept {
+            Some((at, names)) if *at == saves => names.clone(),
+            _ => {
+                let names = (name(&self.from, &self.to), name(&self.to, &self.from));
+                *kept = Some((saves, names.clone()));
+                names
+            }
+        }
     }
 }
 
@@ -497,7 +510,7 @@ impl ThreadView {
 
     /// Send again from a failed divider: the person's message once more, as a new send on what the picker points at now.
     /// That send draws its own divider and message in place of the failed pair, and a stored row hides the pair on reopen
-    /// too; a send that cannot start leaves the pair as it was.
+    /// too; a send that cannot start leaves the pair as it was and stores nothing.
     pub fn send_switch_again(&mut self, ix: usize, cx: &mut Context<Self>) {
         let (Some(api), Some(id)) = (nova_data::api(cx), self.real_thread()) else { return };
         let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get(ix) else { return };
@@ -510,18 +523,24 @@ impl ThreadView {
             let at = s.context_handoffs(id).ok()?.into_iter().rfind(|r| r.run == run)?.msg_id;
             s.messages(id, at, 20).ok()?.into_iter().find(|m| m.role == "user" && m.kind == "text").map(|m| m.body)
         });
-        let Some(text) = text else { return };
+        let Some(stored) = text else { return };
+        // The stored message keeps the lines its send added for the agent: the words and the files go out as the first
+        // send sent them.
+        let (text, files) = super::refs::attached(&stored);
+        // Stored before the send, so what the send hands over already leaves out the failed copy of the message.
+        if !self.cannot_answer(&api, &text, cx) {
+            if let Err(e) = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.context_handoff_again(id, &run).map_err(|e| e.to_string())) {
+                crate::pages::home::backend::fail(e, cx);
+            }
+        }
         let draft = self.composer.read(cx).text(cx);
         let taken = take_attempt(&mut self.model.items, ix);
         let left = self.model.items.len();
-        self.real_send(text, vec![], cx);
+        self.real_send(text, files, cx);
         if self.model.items.len() > left {
             // Kept items went out of the list: the turn's end reads the whole thread again, not only its new rows.
             if let Some(r) = self.model.real.as_mut() {
                 r.drawn = None;
-            }
-            if let Err(e) = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.context_handoff_again(id, &run).map_err(|e| e.to_string())) {
-                crate::pages::home::backend::fail(e, cx);
             }
         } else {
             // Refused before it posted anything (it said why): the failed pair goes back, and the box keeps the draft.

@@ -121,10 +121,10 @@ fn a_pilots_own_chat_and_a_coding_thread_keep_their_worked_for_rows(cx: &mut Tes
 
 /// The coding thread's panel: a Context row in "This computer", the meter's style with its
 /// percent at the right, read from the run's own usage event. The fake coder's result says 24,000 of a 200,000 window:
-/// the open thread's row reads 12% as the run ends, and the thread opened again reads the same. Control: a coding thread
-/// with no run has the panel and no Context row.
+/// the open thread's row reads 12% as the run ends, and the thread opened again reads the same. A coding thread with no
+/// run reads its model's window with nothing used.
 #[gpui::test]
-fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: &mut TestAppContext) {
+fn a_coding_threads_usage_event_fills_its_context_row_and_none_reads_the_models_window(cx: &mut TestAppContext) {
     let api = boot("ct-context", cx);
     let dir = test_dir("ct-context");
     let (own, coding) = lead_and_coding(&api, &dir.path().join("demo"), "Fix the README typo");
@@ -168,7 +168,11 @@ fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: 
     draw(ncx);
     assert!(at(ncx, "obs-card".into()).is_some(), "control: the idle thread's panel is drawn");
     assert_eq!(none.read_with(ncx, |v, _| v.context), None, "no usage, no context");
-    assert!(at(ncx, "obs-context".into()).is_none(), "no usage shows no Context row");
+    // Contract change: before its first turn the thread already knows its model's window, so its Context reads that
+    // window with nothing used. It drew no Context block at all until a run reported, a card missing for the first turn.
+    let window = nova_data::Api::list_models().provider("claude").and_then(|p| p.models.first()).map(|m| m.context).expect("control: Claude's default model has a window");
+    assert!(at(ncx, "obs-context".into()).is_some(), "the Context block before the first turn");
+    assert_eq!(none.read_with(ncx, |v, cx| v.fill(cx).map(|f| (f.used, f.window))), Some((0, window)), "the model's window, nothing used");
 }
 
 /// The rows the fake coder's real run (run.sh, CODER WRITE then REPLY) stored for its coding thread: the ask, the model,

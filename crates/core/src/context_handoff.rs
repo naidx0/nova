@@ -641,13 +641,32 @@ impl Store {
     /// their place in the thread. A turn that was the CLI's own compaction is not one.
     pub fn handoff_turns(&self, thread_id: i64, after: i64, before: i64) -> Result<Vec<Turn>> {
         let starts = self.turn_starts(thread_id, 0)?;
+        let resent = self.resent_messages(thread_id)?;
+        // A folder stored empty or blank is none, as everywhere else; the root holds every path and so names none.
+        let folder = self
+            .thread(thread_id)?
+            .and_then(|t| t.project)
+            .map(|p| {
+                p.trim()
+                    .replace('\\', "/")
+                    .trim_end_matches('/')
+                    .to_string()
+            })
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("{p}/"));
         let mut out = vec![];
+        let mut n = 0;
         for (i, start) in starts.iter().enumerate() {
+            // A message sent again is handed once, as the send that carried it: the thread no longer shows the copy.
+            if resent.contains(&start.id) {
+                continue;
+            }
+            n += 1;
             if start.id <= after || start.id >= before {
                 continue;
             }
             let end = starts.get(i + 1).map_or(before, |s| s.id.min(before));
-            let t = self.handoff_turn(thread_id, i + 1, start.id, end)?;
+            let t = self.handoff_turn(thread_id, n, start.id, end, folder.as_deref())?;
             if t.ask.trim() != COMPACT {
                 out.push(t);
             }
@@ -655,7 +674,16 @@ impl Store {
         Ok(out)
     }
 
-    fn handoff_turn(&self, thread_id: i64, n: usize, start: i64, end: i64) -> Result<Turn> {
+    /// Turn `n`, from the person's message `start` to `end`; a file it changed inside `folder` (with its closing slash)
+    /// reads relative to it.
+    fn handoff_turn(
+        &self,
+        thread_id: i64,
+        n: usize,
+        start: i64,
+        end: i64,
+        folder: Option<&str>,
+    ) -> Result<Turn> {
         let msgs: Vec<Message> = self
             .conn
             .prepare_cached(
@@ -753,6 +781,10 @@ impl Store {
                 }),
                 StepKind::Edit if status != StepStatus::Failed => {
                     let path = target.replace('\\', "/");
+                    let path = match folder.and_then(|f| path.strip_prefix(f)) {
+                        Some(inside) => inside.to_string(),
+                        None => path,
+                    };
                     let (a, r) = (added.unwrap_or(0), removed.unwrap_or(0));
                     match t.files.iter_mut().find(|f| f.path == path) {
                         Some(f) => {
@@ -923,6 +955,50 @@ impl Store {
         )
     }
 
+    /// The person's messages a Send again stood in for: for each failed handoff a `context_handoff_again` row names, the
+    /// person's message right after its row. The new send stored that message again.
+    pub fn resent_messages(&self, thread_id: i64) -> Result<Vec<i64>> {
+        let again: Vec<(i64, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT id,body FROM messages WHERE thread_id=?1 AND kind=?2 ORDER BY id",
+            )?
+            .query_map(params![thread_id, AGAIN_KIND], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?
+            .filter_map(|row| {
+                let (id, body) = row.ok()?;
+                match crate::json_from_str::<Row>(&body) {
+                    Ok(Row::ContextHandoffAgain { run }) => Some((id, run)),
+                    _ => None,
+                }
+            })
+            .collect();
+        if again.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut copy = self.conn.prepare_cached(
+            "SELECT MIN(id) FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' AND id>?2 AND id<?3",
+        )?;
+        let mut out = vec![];
+        for r in self.context_handoffs(thread_id)? {
+            if r.state != State::Failed {
+                continue;
+            }
+            // The copy lies between the failed row and the again row that names its run, never after that.
+            let Some((at, _)) = again
+                .iter()
+                .find(|(id, run)| *run == r.run && *id > r.msg_id)
+            else {
+                continue;
+            };
+            let found: Option<i64> =
+                copy.query_row(params![thread_id, r.msg_id, at], |row| row.get(0))?;
+            out.extend(found);
+        }
+        Ok(out)
+    }
+
     /// The `model_change` row a send on the same seat with another model or effort writes before the person's message.
     pub fn record_model_change(&self, thread_id: i64, from: &Side, to: &Side) -> Result<i64> {
         let row = Row::ModelChange {
@@ -990,6 +1066,112 @@ mod tests {
                 .unwrap(),
             Next::Same
         );
+    }
+
+    /// A file the turn changed inside the thread's folder reads relative to it, as the rest of the handed text does; a
+    /// file outside it, or in a folder that only starts with the same letters, keeps its full path.
+    #[test]
+    fn a_changed_file_in_the_threads_folder_reads_relative_to_it() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("t", "claude", None, "chat", Some("/work/app"))
+            .unwrap();
+        s.add_message(t, "user", "text", "fix it").unwrap();
+        for target in [
+            "/work/app/src/a.rs",
+            "src/b.rs",
+            "/work/apple/c.rs",
+            "/etc/hosts",
+        ] {
+            let step = format!(
+                "{{\"type\":\"step\",\"kind\":\"edit\",\"label\":\"Edited\",\"target\":\"{target}\",\"added\":1,\"removed\":0}}"
+            );
+            s.add_message(t, "agent", "step", &step).unwrap();
+        }
+        let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+        let files: Vec<&str> = turns[0].files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            files,
+            ["src/a.rs", "src/b.rs", "/work/apple/c.rs", "/etc/hosts"]
+        );
+        // A folder stored empty, blank or as the root is no folder: every path keeps its own form.
+        for folder in ["", "  ", "/"] {
+            let t = s
+                .create_thread_as("t", "claude", None, "chat", Some(folder))
+                .unwrap();
+            s.add_message(t, "user", "text", "fix it").unwrap();
+            let step = "{\"type\":\"step\",\"kind\":\"edit\",\"label\":\"Edited\",\"target\":\"/etc/hosts\",\"added\":1,\"removed\":0}";
+            s.add_message(t, "agent", "step", step).unwrap();
+            let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+            assert_eq!(turns[0].files[0].path, "/etc/hosts", "folder {folder:?}");
+        }
+    }
+
+    /// A reply still stored as its streamed pieces (agent text rows, each a text event) hands over as one reply of one
+    /// turn, and a resent copy before it changes nothing about that.
+    #[test]
+    fn a_reply_in_pieces_hands_over_as_one_turn() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        failed(&s, t, "r1", Some("ask"));
+        s.context_handoff_again(t, "r1").unwrap();
+        s.add_message(t, "user", "text", "ask").unwrap();
+        for piece in ["The form ", "keeps the email ", "now."] {
+            let body = format!("{{\"type\":\"text\",\"delta\":\"{piece}\"}}");
+            s.add_message(t, "agent", "text", &body).unwrap();
+        }
+        let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert_eq!(
+            (turns[0].ask.as_str(), turns[0].reply.as_str()),
+            ("ask", "The form keeps the email now.")
+        );
+    }
+
+    /// A failed handoff of run `run` in `t`: its record, and the person's message it came with when `copy` is given.
+    fn failed(s: &Store, t: i64, run: &str, copy: Option<&str>) -> Option<i64> {
+        let plan = Plan {
+            from: vec![],
+            to: Side::default(),
+            since: 0,
+        };
+        s.record_context_handoff(t, &plan, run, Some("could not start"))
+            .unwrap();
+        copy.map(|c| s.add_message(t, "user", "text", c).unwrap())
+    }
+
+    /// An again row is about the copy before it: one with no failed copy before it never hides a later message.
+    #[test]
+    fn an_again_row_hides_only_the_copy_before_it() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        failed(&s, t, "r1", None);
+        s.context_handoff_again(t, "r1").unwrap();
+        s.add_message(t, "user", "text", "the new send").unwrap();
+        assert!(s.resent_messages(t).unwrap().is_empty());
+        let copy = failed(&s, t, "r2", Some("ask")).unwrap();
+        s.context_handoff_again(t, "r2").unwrap();
+        s.add_message(t, "user", "text", "ask").unwrap();
+        assert_eq!(s.resent_messages(t).unwrap(), [copy]);
+    }
+
+    /// A chat's conversation leaves the resent copy out and still holds as many lines as it asks for.
+    #[test]
+    fn the_transcript_drops_a_resent_copy_and_keeps_its_length() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.add_message(t, "user", "text", "first").unwrap();
+        failed(&s, t, "r1", Some("ask"));
+        s.context_handoff_again(t, "r1").unwrap();
+        s.add_message(t, "user", "text", "ask").unwrap();
+        s.add_message(t, "agent", "text", "answer").unwrap();
+        let said: Vec<String> = s
+            .transcript(t, 3)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.body)
+            .collect();
+        assert_eq!(said, ["first", "ask", "answer"]);
     }
 
     #[test]

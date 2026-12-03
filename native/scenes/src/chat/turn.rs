@@ -616,7 +616,7 @@ impl ThreadView {
         // 1031: a thread of people only needs no program; a line that names someone may call an agent in, so it asks.
         // New with no provider added has no agent, and a program that happens to be on this computer never
         // stands in for one.
-        if self.no_provider_added() || crate::pages::settings::clis::any_ready(cx) == Some(false) && !(self.people_only(&api) && !has_mention(&text)) {
+        if self.cannot_answer(&api, &text, cx) {
             self.composer.update(cx, |c, cx| c.set_text(&text, cx));
             // 1248: the text is back, so its draft is kept again now, not after the pause (a crash here loses nothing).
             self.write_draft(cx);
@@ -712,6 +712,11 @@ impl ThreadView {
             Some(g) => self.run_or_hold(api, id, g, prompt, shown, cx),
             None => self.run_turn(api, id, prompt, None, cx),
         }
+    }
+
+    /// A send of `text` that nothing on this computer can answer: it is refused before it posts anything.
+    pub(crate) fn cannot_answer(&self, api: &Api, text: &str, cx: &mut App) -> bool {
+        self.no_provider_added() || crate::pages::settings::clis::any_ready(cx) == Some(false) && !(self.people_only(api) && !has_mention(text))
     }
 
     /// The open thread is a group chat with no agent in it: only people read what is posted, no model answers.
