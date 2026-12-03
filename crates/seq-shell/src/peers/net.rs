@@ -270,6 +270,8 @@ struct World {
     conns: HashSet<(KeyId, KeyId)>,
     /// Tests: pairs cut ([`MemNetwork::cut`]): neither dials the other until [`MemNetwork::mend`].
     cut: HashSet<(KeyId, KeyId)>,
+    /// Tests: frames still to be lost on the way, by sender, receiver and channel ([`MemNetwork::lose`]).
+    lose: HashMap<(KeyId, KeyId, String), usize>,
     /// A code's rendezvous key to the machine that opened it.
     codes: HashMap<KeyId, KeyId>,
     wake: Wake,
@@ -398,6 +400,17 @@ impl MemNetwork {
         w.dial(a, b)
     }
 
+    /// Tests: the next `n` frames `from` sends to `to` on channel `name` are lost on the way (each send goes).
+    pub fn lose(&self, from: KeyId, to: KeyId, name: &str, n: usize) {
+        self.lock().lose.insert((from, to, name.into()), n);
+    }
+
+    /// Tests: frames [`MemNetwork::lose`] has still to lose.
+    pub fn losing(&self, from: KeyId, to: KeyId, name: &str) -> usize {
+        let w = self.lock();
+        w.lose.get(&(from, to, name.into())).copied().unwrap_or(0)
+    }
+
     /// Whether a machine with this key is on the network now (tests: nothing is announced before it is used).
     pub fn knows(&self, key: &KeyId) -> bool {
         self.lock().nodes.get(key).is_some_and(|n| n.online)
@@ -513,6 +526,12 @@ impl Transport for MemChannel {
             }
             if !may(&w, k, self.key) {
                 // Dropped on arrival, as iroh drops it.
+                res = Ok(());
+                continue;
+            }
+            let lost = (w.lose.get_mut(&(self.key, k, self.name.clone()))).filter(|n| **n > 0);
+            if let Some(n) = lost {
+                *n -= 1;
                 res = Ok(());
                 continue;
             }

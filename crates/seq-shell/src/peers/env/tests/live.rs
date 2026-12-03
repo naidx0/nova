@@ -544,7 +544,10 @@ fn restart(p: &Pc) {
 
 /// The studio restarts while its thread is open here and idle (back, it serves none of the watches it served, and the
 /// link drops and comes back): the laptop finds out its watch is gone and watches again, so the studio's next turn
-/// streams here. Controls: the studio served the laptop's watch before the restart, and none after it.
+/// streams here. Controls: the studio served the laptop's watch before the restart, and none after it. This is the case
+/// where the laptop's cursor after the link came back reaches the studio (the studio agreed a new session first, for
+/// its own watch of the laptop's shell) and is answered with the watch's end; the case where that cursor is lost is
+/// `a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_computer_that_restarts_while_its_thread_is_open_here_and_idle_is_watched_again() {
     let net = MemNetwork::new();
@@ -1374,4 +1377,58 @@ async fn a_thread_streaming_here_reads_off_when_its_computer_goes_while_its_shel
     .await;
     assert!(!lw.ended(lc), "what the run showed stays");
     assert_eq!(lw.text(lc), "Ada says ");
+}
+
+/// The studio restarts while the laptop watches its shell and holds its thread open, idle; the link drops and comes
+/// back, and the laptop's first frames after it (its cursors, one per watch) are lost on the way, as a frame sent on a
+/// session the studio no longer has is: with no other link event, each watch has no sign of life in a few seconds, so
+/// the laptop lets it go and watches again. The studio serves the thread's watch again and the laptop reads the status
+/// it says now. Controls: the frames were lost; the studio served no watch after its restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    studio.store.lock().unwrap().set_status(t, "done").unwrap();
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1 && here.live_status(lc).as_deref() == Some("done")
+    })
+    .await;
+
+    let reads = there.reads.load(SeqCst);
+    restart(&studio);
+    until("control: the studio restarted and serves no watch", || {
+        there.watched.load(SeqCst) == 0 && there.reads.load(SeqCst) > reads
+    })
+    .await;
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "failed")
+        .unwrap();
+    net.lose(laptop.key, studio.key, seq_peer::env::CHANNEL, 2);
+    net.cut(laptop.key, studio.key);
+    assert!(net.mend(laptop.key, studio.key));
+    until(
+        "control: the laptop's first frames after the link came back are lost",
+        || net.losing(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0,
+    )
+    .await;
+    until("the laptop watches the studio's thread again", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    until("and reads the status the studio says now", || {
+        here.live_status(lc).as_deref() == Some("failed")
+    })
+    .await;
+    drop(live);
 }

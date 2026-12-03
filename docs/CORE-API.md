@@ -4406,10 +4406,14 @@ shown again, is told an end first (the window reads the thread again, even befor
 then the run so far. `EnvHandle::live_uids(copy)` names the messages of the runs shown live: the window leaves their
 stored rows out when it reads the thread, so a row the device sync already brought shows once, and the channel tells
 the window an end only after these moved. `EnvHandle::live_status(copy)` is the status its computer says now, and `off`
-(`peers::env::OFF`) when the thread was busy and the link to that computer dropped: what the window showed of the run
-stays, one line under it says that computer is off, and the sidebar shows Off. `threads://live {}` says such a status
-moved; the sidebar repaints and the window looks for Off. A watch back after a dropped link goes on from its cursor and
-shows what was missed once.
+(`peers::env::OFF`) when the link to that computer dropped while the thread was busy or a run of it showed live here
+(whatever that computer's shell last said of it): what the window showed of the run stays, one line under it says
+that computer is off, and the sidebar shows Off. `threads://live {}` says such a status moved; the sidebar repaints and
+the window looks for Off. A watch back after a dropped link goes on from its cursor and shows what was missed once.
+Back, each watch sends its cursor (a thread's also a cursor of no run, which the computer watched answers with an empty
+item `{}`) and must show a sign of life within `PROBE_MS` (3 s: an item, or its `end`), else it is let go and started
+again; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch that
+starts again replaces what the one before held.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 
