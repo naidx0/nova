@@ -2705,7 +2705,8 @@ Advanced, not Try again. Its calls' steps read as a person says them in every dr
 "Searched the web for" the query, "Read the page" or "Read the document" and the address), with the tool glyph, and a
 receipt counts them as reads. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
 kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
-the sentence and opens Tools.
+the sentence and opens Tools. A Codex MCP call that fails (its status, an `error`, or a result with `isError` true)
+takes that first line from `error.message`, `error` or the result's text.
 
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:
