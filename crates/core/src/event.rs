@@ -1236,6 +1236,35 @@ pub fn mcp_tool_label(server: &str, tool: &str) -> String {
     }
 }
 
+/// The first line of a failed tool's output that says something, without Claude's `<tool_use_error>` wrapper and past
+/// a bare "Exit code 1" when a reason follows; "failed" when there is none.
+pub fn first_error_line(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches("<tool_use_error>")
+                .trim_end_matches("</tool_use_error>")
+                .trim()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    let bare_exit = |l: &&str| {
+        l.strip_prefix("Exit code ")
+            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '-'))
+    };
+    let line = lines
+        .iter()
+        .find(|l| !bare_exit(l))
+        .or(lines.first())
+        .copied();
+    match line {
+        Some(l) if l.chars().count() <= 160 => l.to_string(),
+        Some(l) => format!("{}...", l.chars().take(160).collect::<String>()),
+        None => "failed".into(),
+    }
+}
+
 /// A `browser_*` harness call as a sentence: "Opened" plus the address, "Clicked on the page", "Pressed" plus the key.
 fn browser_phrase(tool: &str, args: &Value) -> (String, String) {
     let g = |k: &str| {
