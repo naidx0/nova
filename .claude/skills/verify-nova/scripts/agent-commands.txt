@@ -8,6 +8,7 @@ wait 1500
 theme light
 click nav-slot-0
 wait composer-new-model-name
+key escape
 click composer-new-model
 wait model-menu
 click model-menu-tab-Antigravity
@@ -19,14 +20,18 @@ type look at the signup form
 send
 wait 9000
 shot 01-after-turn-light
-type /
-wait 500
+# "/re" narrows the list so the agent's own group shows under Nova's matches.
+type /re
+wait 1000
 shot 02-slash-light
 theme dark
-wait 400
+wait 600
 shot 03-slash-dark
 key backspace
-wait 400
+key backspace
+key backspace
+key escape
+wait 1000
 shot 04-chip-dark
 theme light
 wait 400
@@ -34,14 +39,15 @@ shot 05-chip-light
 # The control: a Claude thread lists Nova's commands alone and its chip has no mode.
 click nav-slot-0
 wait composer-new-model-name
+key escape
 click composer-new-model
 wait model-menu
 click model-menu-tab-Claude Code
 wait 400
 key escape
 click composer-new-box
-type /
-wait 500
+type /re
+wait 1000
 shot 06-claude-slash-light
 theme dark
 wait 400
