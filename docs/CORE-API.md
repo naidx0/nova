@@ -4415,8 +4415,12 @@ with `end { id }`: two frames, as each end numbers its own watches, so the end o
 of one served under the same id. A watch from a key outside the circle is refused `forbidden` like a call, and its acks
 and unwatches are dropped; an ack for a watch this end no longer serves (it restarted) is answered `end`, so the watcher
 watches again instead of waiting, and a push for a watch the watcher does not hold is answered `unwatch`, so the
-computer watched stops feeding nobody. A `push` goes only to a watch this end serves now; replies, pushes and ends count
-only from a member of the circle, and a question to a computer that left fails at once. The watches
+computer watched stops feeding nobody. An item counts only once its watch is answered (before that, the computer asked
+may still feed an older watch under the same id), and a `watch` under an id served already replaces that watch, refused
+or not. An `unwatch` that cannot go (the link is down) goes when a link to that computer comes back; a network that
+starts again stops the watches of the old one the same way. A question or watch asked waits on its answer or its time
+out (`TIMEOUT`, 15 s), nothing looked at in between. A `push` goes only to a watch this end serves now; replies, pushes
+and ends count only from a member of the circle, and a question to a computer that left fails at once. The watches
 (`seq_shell::peers::watch`):
 
 | Watch | Arguments | Start | Items |
@@ -4435,7 +4439,8 @@ each other's shell. A window holds `EnvHandle::watch_thread(copy)` (a `ThreadWat
 copy of a thread another computer runs, and lets it go when the route leaves that thread or the window closes
 (`EnvHandle::watching()` counts the holds; the holds on one copy share one watch). The run's events reach the window as
 `thread://event { thread_id: copy, event }`, as a run here does; the run's end is held until the device sync brings the
-run's messages (at most `HOLD_MS`, 10 s), so the thread read again at the end shows them. A thread opened mid-turn, or
+run's messages (at most `HOLD_MS`, 10 s; the channel looks again when the sync brings rows, `EnvHandle::synced`), so the
+thread read again at the end shows them. A thread opened mid-turn, or
 shown again, is told an end first (the window reads the thread again, even before anything of the run showed there),
 then the run so far. `EnvHandle::live_uids(copy)` names the messages of the runs shown live: the window leaves their
 stored rows out when it reads the thread, so a row the device sync already brought shows once, and the channel tells
@@ -4444,10 +4449,14 @@ the window an end only after these moved. `EnvHandle::live_status(copy)` is the 
 (whatever that computer's shell last said of it): what the window showed of the run stays, one line under it says
 that computer is off, and the sidebar shows Off. `threads://live {}` says such a status moved; the sidebar repaints and
 the window looks for Off. A watch back after a dropped link goes on from its cursor and shows what was missed once.
-Back, each watch sends its cursor (a thread's also a cursor of no run, which the computer watched answers with an empty
-item `{}`) and must show a sign of life within `PROBE_MS` (3 s: an item, or its `end`), else it is let go and started
-again; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch that
-starts again replaces what the one before held.
+While a watcher's link is down, the computer watched sends it nothing and does not look at its feeds; back, it sends the
+shell whole again and pushes `{}` once on each thread watch, so a watch the watcher let go meanwhile is answered with
+its `unwatch`. Back, each watch held sends its cursor (a thread's also a cursor of no run, which the computer watched
+answers with an empty item `{}`); a watch still asked sends nothing (the computer watched could read the cursor before
+it has started the watch, and end it). Each watch held or asked then must show a sign of life within `PROBE_MS` (3 s:
+an item, its answer, or its `end`), else it is let go and started again, as the first frames on a link that comes back
+may be lost; the shell's statuses count as what that computer says only once its watch is heard from. A shell watch
+that starts again replaces what the one before held.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 
