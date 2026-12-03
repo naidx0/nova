@@ -509,7 +509,8 @@ impl ThreadFeed {
         }
     }
 
-    /// When to look again: a resend, or the window's end while batches wait.
+    /// When to look again: a resend, or the window's end while batches wait; never before a push that did not go is
+    /// tried again.
     pub fn next_deadline(&self, runs: &Runs) -> Option<i64> {
         let open = self
             .sent_at
@@ -532,6 +533,7 @@ impl ThreadFeed {
             .into_iter()
             .flatten()
             .min()
+            .map(|d| d.max(self.retry_at))
     }
 }
 

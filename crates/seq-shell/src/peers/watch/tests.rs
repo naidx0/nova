@@ -464,3 +464,29 @@ fn a_push_that_does_not_go_is_sent_again() {
         "the same item goes again"
     );
 }
+
+/// A resend that does not go is tried again after the resend time, and the feed's next deadline says so: no earlier
+/// than the retry, so the channel does not wake every millisecond until then. Control: the resend was due and tried.
+#[test]
+fn a_resend_that_does_not_go_is_not_looked_at_again_before_its_retry() {
+    let mut runs = Runs::default();
+    let mut feed = ThreadFeed::new(7, &runs, DIRECT_MS, 0);
+    tell(&mut runs, &stamped(text("Reading "), "m1"), 0);
+    runs.tick(DIRECT_MS);
+    assert!(!feed.due(&runs, DIRECT_MS).is_empty(), "the batch goes");
+    let resend = feed
+        .next_deadline(&runs)
+        .expect("an unacked batch goes again");
+    let mut tried = 0;
+    feed.due_with(&runs, resend, |_| {
+        tried += 1;
+        false
+    });
+    assert_eq!(tried, 1, "control: the resend was tried");
+    let next = feed.next_deadline(&runs).unwrap();
+    assert!(
+        next >= resend + RESEND_MS,
+        "looked at again at {next}, before the retry at {}",
+        resend + RESEND_MS
+    );
+}
