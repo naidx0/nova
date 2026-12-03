@@ -1122,3 +1122,34 @@ fn an_updated_fact_is_one_recent_row_in_its_newest_words(cx: &mut TestAppContext
     assert!(drawn(&mut vcx, format!("memory-recent-{now}")), "the newest words are the row");
     assert!(first == now || !drawn(&mut vcx, format!("memory-recent-{first}")), "the older words are no row");
 }
+
+/// A fact synced from another of the person's computers names that computer's line (`fact:<message id>:<Pilot>`), which
+/// is no line of the chat here: its From opens the chat as before, at its end with its lines showing, and sets no
+/// landing that would open it empty or at the wrong line.
+#[gpui::test]
+fn a_facts_line_from_another_computer_opens_its_chat_at_the_end(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::memlayers::{Layer, MemOpts, Origin, Place, Who};
+    let api = boot(cx, "memory-page-fact-synced");
+    let (t, _, _) = learned(&api, None, "We decided the pantry list syncs.", "project | Pantry list | The pantry list syncs. | 1");
+    let uid = {
+        let s = api.store.lock().unwrap();
+        for n in 0..80 {
+            s.add_message_by(t, "user", "text", &format!("Later line {n}."), Some("me")).unwrap();
+        }
+        let opts = MemOpts {
+            kind: "project".into(),
+            source: "fact:999999:Rook".into(),
+            topic: "Planner launch".into(),
+            origin: Origin { kind: "chat".into(), reference: t.to_string(), label: "# Meal kit".into() },
+            ..Default::default()
+        };
+        s.mem_remember(&Who::Person("me".into()), &Place::default(), Layer::Person, "The planner ships in March.", &opts).unwrap().uid
+    };
+    let mut vcx = overview(cx);
+    click(&mut vcx, format!("memory-recent-{uid}").leak());
+    draw(&mut vcx);
+    click(&mut vcx, "memory-item-source");
+    draw(&mut vcx);
+    let shown = (0..200).filter(|i| drawn(&mut vcx, format!("msg-text-{i}"))).count();
+    assert!(shown > 0, "the chat opens with its lines showing");
+}

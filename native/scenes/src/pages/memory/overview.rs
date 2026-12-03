@@ -452,6 +452,7 @@ fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
                     .role(Role::BODY)
                     .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
                     .sub(super::byline(n, team, cx))
+                    .sub_meta()
                     .right(meta(n.when.clone(), cx))
                     .on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
             ),

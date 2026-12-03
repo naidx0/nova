@@ -885,10 +885,10 @@ fn item(uid: &str, cx: &mut App) -> Option<AnyElement> {
         let turn = n.from_turn;
         let link = Button::quiet_text("memory-item-source", place).on_click(move |_, w, cx| {
             overlays::close(w, cx);
-            if let Some(from) = turn {
-                cx.set_global(crate::chat::view::Landing { thread: id, from });
-            }
             if let Some(api) = nova_data::api(cx) {
+                if let Some(from) = turn.filter(|from| real::is_line_of(&api, id, *from)) {
+                    cx.set_global(crate::chat::view::Landing { thread: id, from });
+                }
                 super::home::ui::go(crate::real::route_of(&api, id), w, cx);
             }
         });
@@ -1159,6 +1159,30 @@ mod tests {
         // Contract change (one control per row): the switches say what a Pilot may do, so its row
         // has no words for it; one quiet line says what Auto means.
         assert_eq!(AUTO_LINE, "Every Pilot reads and adds until you turn it off.");
+    }
+
+    /// A note's second line is the same quiet line wherever it is drawn: the Overview's Recent rows draw it at the role
+    /// the Notes part's rows do.
+    #[gpui::test]
+    fn recent_and_notes_draw_a_notes_line_alike(cx: &mut gpui::TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let roles = |cx: &mut gpui::TestAppContext, part: usize, row: &str| {
+            cx.update(|cx| show_part(part, cx));
+            let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::sidebar::memory(), nova_shell::Chrome::Mac));
+            vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(1600.)));
+            vcx.run_until_parked();
+            crate::pages::settings::ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+            let prefix = format!("{row}sample-0-detail");
+            crate::pages::settings::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().filter(|(sel, _, _)| *sel == prefix).map(|(_, _, r)| *r).collect::<Vec<_>>())
+        };
+        let recent = roles(cx, 0, "memory-recent-");
+        let notes = roles(cx, 1, "memory-row-");
+        assert!(!recent.is_empty() && !notes.is_empty(), "both parts draw the sample's first note: {recent:?} {notes:?}");
+        assert_eq!(recent, notes, "the same role for the same line");
     }
 
     /// Who reads your notes, in the access sheet: each Pilot's row leads with its mark and a reader that is not a Pilot with the agent

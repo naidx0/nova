@@ -1739,6 +1739,18 @@ pub struct NoteRow {
     pub from_turn: Option<i64>,
 }
 
+/// Whether message `id` is a line of chat `thread` in this store. A fact synced from another of the person's computers
+/// names a line of that computer's store, which is none here.
+pub fn is_line_of(api: &Api, thread: i64, id: i64) -> bool {
+    let store = api.ui_store();
+    let Ok(s) = store.lock() else {
+        return false;
+    };
+    // `messages` reads the newest rows when it starts after 0, so the store's very first line is read from the start.
+    let first = if id > 1 { s.messages(thread, id - 1, 1) } else { s.messages(thread, 0, i64::MAX) };
+    first.ok().and_then(|m| m.into_iter().next()).is_some_and(|m| m.id == id)
+}
+
 /// A fact's type in the page's words: who the person is, how they want the work done, the work, where things are.
 pub fn fact_word(kind: &str) -> Option<&'static str> {
     use core::memfacts::FactKind;
