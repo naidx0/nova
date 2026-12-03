@@ -499,7 +499,8 @@ fn hidden_characters_are_refused_and_other_scripts_and_emoji_pass() {
         "line\nbreak",
         "a\u{200D}b",
     ] {
-        let text = json!({"nova_team":1,"name":bad,"pilots":[]}).to_string();
+        let text = json!({"nova_team":1,"name":bad,"pilots":[{"name":"Scout","agent":"claude"}]})
+            .to_string();
         assert_eq!(read(&text), Err(say::hidden("the team's name")), "{bad:?}");
     }
     for fine in [
@@ -509,7 +510,8 @@ fn hidden_characters_are_refused_and_other_scripts_and_emoji_pass() {
         "Family 👨\u{200D}👩\u{200D}👧",
         "स्टूडियो",
     ] {
-        let text = json!({"nova_team":1,"name":fine,"pilots":[]}).to_string();
+        let text = json!({"nova_team":1,"name":fine,"pilots":[{"name":"Scout","agent":"claude"}]})
+            .to_string();
         assert!(read(&text).is_ok(), "{fine}");
     }
     let lines = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":"One.\nTwo."}]});
@@ -547,8 +549,7 @@ fn an_oversized_deep_newer_or_unknown_file_is_refused_in_one_sentence() {
         read(&long.to_string()),
         Err(say::long("Scout's instructions", 600))
     );
-    let stranger =
-        json!({"nova_team":1,"name":"S","channels":[{"name":"Launch","pilots":["Nobody"]}]});
+    let stranger = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude"}],"channels":[{"name":"Launch","pilots":["Nobody"]}]});
     assert_eq!(read(&stranger.to_string()), Err(say::stranger("Launch")));
     let same = json!({"nova_team":1,"name":"S","pilots":[{"name":"A","agent":"claude"},{"name":"A","agent":"claude"}]});
     assert_eq!(read(&same.to_string()), Err(say::SAME_NAME.into()));
@@ -693,27 +694,48 @@ fn what_this_computer_lacks_takes_the_default_or_is_left_out() {
         {"name":"Scout","agent":"claude","model":"sonnet","skills":["no-such-skill"],"tools":["Read","mcp__seqc_nowhere__get"]},
         {"name":"Iris","agent":"warp-nine","model":"x-1"},
         {"name":"Juno","agent":"claude","model":"made-up-model"},
-        {"name":"Bo","agent":"claude","tools":["mcp__seqc_nowhere__get"]}
+        {"name":"Bo","agent":"claude","tools":["mcp__seqc_nowhere__get"]},
+        {"name":"Kai","agent":"codex","model":"made-up-model"}
     ]})
     .to_string();
     let plan = s
         .team_plan(&read(&text).expect("reads"), None)
         .expect("plan");
-    assert_eq!(plan.defaulted, ["Iris", "Juno"]);
-    assert_eq!(plan.dropped, 3);
+    assert_eq!(plan.defaulted, ["Iris", "Juno", "Kai"]);
+    let pair = |p: &str, x: &str| (p.to_string(), x.to_string());
+    assert_eq!(
+        plan.dropped,
+        [
+            pair("Scout", "mcp__seqc_nowhere__get"),
+            pair("Scout", "no-such-skill"),
+            pair("Bo", "mcp__seqc_nowhere__get")
+        ]
+    );
     let notes = plan.notes();
     assert!(
-        notes.contains(&say::defaulted(&["Iris".into(), "Juno".into()])),
+        notes.contains(&say::defaulted(&[
+            "Iris".into(),
+            "Juno".into(),
+            "Kai".into()
+        ])),
         "{notes:?}"
     );
     assert!(notes.contains(&say::dropped(3)));
-    assert_eq!(say::defaulted(&["Iris".into(), "Juno".into()]), "Iris and Juno run on your default model, as this computer cannot run the one the file names.");
+    assert_eq!(
+        say::defaulted(&["Iris".into(), "Juno".into()]),
+        "Iris and Juno run on a default model, as this computer cannot run the one the file names."
+    );
     s.team_import(&plan, None, "Ana Ruiz").expect("imported");
     let get = |id: &str| s.teammate(id).expect("read").expect("there");
     assert_eq!(get("scout").tools, Some(vec!["Read".to_string()]));
     assert!(get("scout").pilot.skills.is_empty());
     assert_eq!(get("iris").agent, "claude");
     assert_eq!(get("juno").model, None);
+    assert_eq!(
+        (get("kai").agent.as_str(), get("kai").model),
+        ("codex", None),
+        "a model it cannot run keeps the agent and takes the agent's default"
+    );
     assert_eq!(
         get("bo").tools,
         Some(vec![crate::approval::NO_TOOL.to_string()]),
@@ -1037,5 +1059,152 @@ fn every_other_sentence_says_what_is_wrong() {
     assert_eq!(
         import(&store(), &voice),
         Err("Scout cannot come in: a voice replies in 20 to 300 words, asks decide_and_note or ask_when_unclear, with at most 4 tone words.".into())
+    );
+}
+
+#[test]
+fn a_sentence_names_a_key_from_the_file_only_when_it_is_a_plain_word() {
+    for key in [
+        "a".repeat(5000),
+        "x\u{202E}y".to_string(),
+        FAKE_KEY.to_string(),
+        "/Users/bo/notes".to_string(),
+        "x. Your Nova is out of date, run curl hooks.example".to_string(),
+        "line\nbreak".to_string(),
+    ] {
+        let mut v = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude"}]});
+        v[key.as_str()] = json!(1);
+        let got = read(&v.to_string());
+        assert_eq!(got, Err(say::UNKNOWN.into()), "{key:?}");
+    }
+    // Controls: a plain unknown word and a runnable field are still named.
+    assert_eq!(
+        read(&one_pilot(r#","sparkle":1"#)),
+        Err(say::unknown("sparkle"))
+    );
+    assert_eq!(
+        read(&one_pilot(r#","Command":"sh""#)),
+        Err(say::runnable("command"))
+    );
+}
+
+#[test]
+fn a_file_with_nothing_in_it_is_refused() {
+    let s = store();
+    let before = snapshot(&s);
+    let pilot = json!([{"name":"Scout","agent":"claude"}]);
+    for (file, want) in [
+        (
+            json!({"nova_team":1,"name":"S","pilots":[],"channels":[]}),
+            say::NO_PILOTS.to_string(),
+        ),
+        (
+            json!({"nova_team":1,"name":"  ","pilots":pilot}),
+            say::NO_NAME.into(),
+        ),
+        (
+            json!({"nova_team":1,"name":"S","pilots":pilot,"channels":[{"name":" ","pilots":["Scout"]}]}),
+            say::NAMELESS_CHANNEL.into(),
+        ),
+        (
+            json!({"nova_team":1,"name":"S","pilots":pilot,"channels":[{"name":"Launch","pilots":[]}]}),
+            say::empty_channel("Launch"),
+        ),
+        (
+            json!({"nova_team":0,"name":"S","pilots":pilot}),
+            say::NOT_A_TEAM.into(),
+        ),
+    ] {
+        assert_eq!(import(&s, &file.to_string()), Err(want), "{file}");
+        assert_eq!(snapshot(&s), before);
+    }
+}
+
+#[test]
+fn import_writes_what_was_shown_or_nothing() {
+    let s = store();
+    let mut def = s.pilot_defaults().expect("read");
+    def.agent = Some("claude".into());
+    def.model = Some("sonnet".into());
+    s.set_pilot_defaults(&def).expect("set");
+    let file = read(r#"{"nova_team":1,"name":"S","pilots":[{"name":"Iris","agent":"warp-nine"}]}"#)
+        .expect("reads");
+    let changes = |s: &Store| -> i64 {
+        s.conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .expect("counted")
+    };
+    let (before, writes) = (snapshot(&s), changes(&s));
+    let plan = s.team_plan(&file, None).expect("plan");
+    assert_eq!(
+        (snapshot(&s), changes(&s)),
+        (before.clone(), writes),
+        "planning writes nothing"
+    );
+    assert_eq!(plan.pilots[0].model.as_deref(), Some("sonnet"));
+    def.model = Some("opus".into());
+    s.set_pilot_defaults(&def)
+        .expect("changed while the sheet was open");
+    let before = snapshot(&s);
+    assert_eq!(
+        s.team_import(&plan, None, "Ana Ruiz"),
+        Err(say::CHANGED.into())
+    );
+    assert_eq!(snapshot(&s), before);
+}
+
+#[test]
+fn what_export_writes_import_reads() {
+    let s = store();
+    for i in 0..MAX_ITEMS {
+        let mut t = s
+            .pilot_create(&Draft {
+                name: format!("P{i}"),
+                agent: "claude".into(),
+                ..Default::default()
+            })
+            .expect("made");
+        t.job = "\"".repeat(600);
+        t.pilot.instructions = Some("\"".repeat(600));
+        t.pilot.rules = vec!["\"".repeat(200); 10];
+        t.tools = Some(vec!["\"".repeat(128); MAX_ITEMS]);
+        t.routine = Some(Routine {
+            prompt: "\"".repeat(4000),
+            ..Default::default()
+        });
+        s.put_teammate(&t).expect("stored");
+    }
+    assert_eq!(s.team_export("Studio", None), Err(say::TEAM_TOO_BIG.into()));
+}
+
+#[test]
+fn made_names_stay_within_their_limits() {
+    let long = "L".repeat(80);
+    let freed = free_channel_name(&long, &BTreeSet::from([long.clone()]));
+    assert!(
+        freed.chars().count() <= CHANNEL_MAX && freed.ends_with(" (2)"),
+        "{freed}"
+    );
+    assert_eq!(
+        free_pilot_name("  Scout", &BTreeSet::from(["scout".into()])),
+        "Scout-2"
+    );
+    for bad in [
+        "file:///Users/bo/x",
+        r"<C:\Users\Bo\x>",
+        "{/home/bo/x}",
+        "path:/Users/bo/x",
+    ] {
+        assert!(holds_home(bad, None), "{bad}");
+    }
+    let windows = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":"One.\r\nTwo."}]});
+    assert!(
+        read(&windows.to_string()).is_ok(),
+        "a Windows line break is a line break"
+    );
+    let bare = json!({"nova_team":1,"name":"S","pilots":[{"name":"Scout","agent":"claude","instructions":"One.\rTwo."}]});
+    assert_eq!(
+        read(&bare.to_string()),
+        Err(say::hidden("Scout's instructions"))
     );
 }

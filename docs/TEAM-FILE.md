@@ -98,14 +98,17 @@ wrong and nothing written, when it:
   server (`command`, `url`, `server`, `mcp` and the like) has its own sentence;
 - has something shaped like a key (the detector the run log uses, `proof::scan_secrets`), a home folder
   (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`), or an invisible or direction-changing character in any text;
-- has a routine that is not paused, two Pilots of one name, or a channel naming a Pilot the file does not have.
+- has no name, no Pilot, a channel with no name or no Pilot, a routine that is not paused, two Pilots of one name,
+  or a channel naming a Pilot the file does not have.
 
-Export runs the same checks, and also refuses the exporting profile's own home folder.
+Export runs the same checks, also refuses the exporting profile's own home folder, and never writes a file larger
+than import reads.
 
 ## What import does
 
 - Nothing already there is replaced. A Pilot whose `@` name is taken comes in as `Scout-2`; a channel as `Launch (2)`.
 - Imported Pilots carry no access of their own: the importing profile's choice applies to them.
-- An agent or model this computer cannot run is swapped for the profile's default, and the sheet names those Pilots. A
-  connector's tool with no such connector here, or a skill not found here, is left out and counted.
+- An agent this computer cannot run is swapped for the profile's default agent, with its default model when that is the
+  same agent; a model it cannot run, for its own agent's default model. The sheet names those Pilots. A connector's
+  tool with no such connector here, or a skill not found here, is left out and listed.
 - It is one transaction: all of it or none of it, also when the app stops halfway.

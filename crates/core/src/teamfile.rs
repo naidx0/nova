@@ -307,6 +307,11 @@ pub mod say {
     pub const CHANGED: &str =
         "Your Pilots or channels changed while this was open, so open the file again.";
     pub const NOTHING: &str = "This profile has no Pilots to export.";
+    pub const UNKNOWN: &str = "This team file has a field Nova does not know.";
+    pub const NO_PILOTS: &str = "This team file has no Pilots.";
+    pub const NO_NAME: &str = "This team file has no name.";
+    pub const NAMELESS_CHANNEL: &str = "A channel in this file has no name.";
+    pub const TEAM_TOO_BIG: &str = "This team is larger than a team file can be (1 MiB).";
 
     pub fn newer(v: u32) -> String {
         format!("This team file is format {v} and this Nova reads up to format {VERSION}, so update Nova to import it.")
@@ -341,6 +346,9 @@ pub mod say {
     pub fn count(label: &str, max: usize) -> String {
         format!("Keep {label} to {max}.")
     }
+    pub fn empty_channel(channel: &str) -> String {
+        format!("The {channel} channel in this file has no Pilots.")
+    }
     pub fn stranger(channel: &str) -> String {
         format!("The {channel} channel names a Pilot this file does not have.")
     }
@@ -349,7 +357,7 @@ pub mod say {
     }
     pub fn defaulted(names: &[String]) -> String {
         format!(
-            "{} {} on your default model, as this computer cannot run the one the file names.",
+            "{} {} on a default model, as this computer cannot run the one the file names.",
             join(names),
             if names.len() == 1 { "runs" } else { "run" }
         )
@@ -433,7 +441,8 @@ pub fn read(text: &str) -> Result<TeamFile, String> {
     match probe.nova_team {
         None => return Err(say::NOT_A_TEAM.into()),
         Some(v) if v > VERSION => return Err(say::newer(v)),
-        Some(_) => {}
+        Some(VERSION) => {}
+        Some(_) => return Err(say::NOT_A_TEAM.into()),
     }
     let file: TeamFile = serde_json::from_str(text).map_err(|e| parse_error(&e))?;
     check(&file, None)?;
@@ -442,18 +451,26 @@ pub fn read(text: &str) -> Result<TeamFile, String> {
 
 fn parse_error(e: &serde_json::Error) -> String {
     let m = e.to_string();
-    let quoted = || m.split('`').nth(1).unwrap_or_default().to_string();
+    let quoted = m.split('`').nth(1).unwrap_or_default();
+    // A key comes from the file: it is named only when it is a plain short word with no key shape in it.
+    let plain = (!quoted.is_empty()
+        && quoted.len() <= 32
+        && quoted
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && crate::proof::scan_secrets(quoted).count == 0)
+        .then_some(quoted);
     if m.starts_with("unknown field") {
-        let f = quoted();
-        if RUNNABLE.contains(&f.to_lowercase().as_str()) {
-            say::runnable(&f)
-        } else {
-            say::unknown(&f)
+        let lower = quoted.to_lowercase();
+        match (RUNNABLE.iter().find(|r| **r == lower), plain) {
+            (Some(r), _) => say::runnable(r),
+            (None, Some(f)) => say::unknown(f),
+            (None, None) => say::UNKNOWN.into(),
         }
-    } else if m.starts_with("duplicate field") {
-        say::twice(&quoted())
-    } else if m.starts_with("missing field") {
-        say::missing(&quoted())
+    } else if let (true, Some(f)) = (m.starts_with("duplicate field"), plain) {
+        say::twice(f)
+    } else if let (true, Some(f)) = (m.starts_with("missing field"), plain) {
+        say::missing(f)
     } else {
         say::NOT_A_TEAM.into()
     }
@@ -494,7 +511,7 @@ fn texts(f: &TeamFile) -> Vec<Text<'_>> {
     v.extend(
         channels
             .iter()
-            .map(|c| text("a channel's name", &c.name, 80, false)),
+            .map(|c| text("a channel's name", &c.name, CHANNEL_MAX, false)),
     );
     for p in pilots {
         let FilePilot {
@@ -592,6 +609,7 @@ fn hidden(s: &str, lines: bool) -> bool {
     };
     cs.iter().enumerate().any(|(i, c)| match c {
         '\n' | '\t' => !lines,
+        '\r' => !(lines && cs.get(i + 1) == Some(&'\n')),
         '\u{200D}' => !(i > 0 && emoji(cs.get(i - 1)) && emoji(cs.get(i + 1))),
         '\u{061C}' | '\u{00AD}' | '\u{180E}' | '\u{200B}' | '\u{200C}' | '\u{200E}'
         | '\u{200F}' | '\u{FEFF}' => true,
@@ -616,12 +634,21 @@ fn holds_home(s: &str, home: Option<&Path>) -> bool {
         flat.match_indices(root).any(|(at, _)| {
             let start = match at {
                 0 => true,
-                2.. if b[at - 1] == b':' && b[at - 2].is_ascii_alphabetic() => {
-                    at == 2 || !b[at - 3].is_ascii_alphanumeric()
-                }
                 _ => matches!(
                     b[at - 1],
-                    b' ' | b'\n' | b'\t' | b'"' | b'\'' | b'`' | b'(' | b'[' | b'=' | b','
+                    b' ' | b'\n'
+                        | b'\t'
+                        | b'"'
+                        | b'\''
+                        | b'`'
+                        | b'('
+                        | b'['
+                        | b'='
+                        | b','
+                        | b'<'
+                        | b'{'
+                        | b':'
+                        | b'/'
                 ),
             };
             let rest = &flat[at + root.len()..];
@@ -682,6 +709,18 @@ fn check(f: &TeamFile, home: Option<&Path>) -> Result<(), String> {
                 return Err(say::count(&of("routine's days"), 7));
             }
         }
+    }
+    if f.name.trim().is_empty() {
+        return Err(say::NO_NAME.into());
+    }
+    if f.pilots.is_empty() {
+        return Err(say::NO_PILOTS.into());
+    }
+    if f.channels.iter().any(|c| c.name.trim().is_empty()) {
+        return Err(say::NAMELESS_CHANNEL.into());
+    }
+    if let Some(c) = f.channels.iter().find(|c| c.pilots.is_empty()) {
+        return Err(say::empty_channel(&c.name));
     }
     let names: BTreeSet<&str> = f.pilots.iter().map(|p| p.name.as_str()).collect();
     if names.len() != f.pilots.len() {
@@ -809,6 +848,8 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
 /// A Pilot's name made free: its first word (its "@" handle and id) takes `-2`, `-3`.. until no taken handle has it,
 /// cut so the whole name fits [`NAME_MAX`].
 fn free_pilot_name(name: &str, taken: &BTreeSet<String>) -> String {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = name.as_str();
     if !taken.contains(&handle_of(name)) {
         return name.to_string();
     }
@@ -835,13 +876,20 @@ fn free_pilot_name(name: &str, taken: &BTreeSet<String>) -> String {
         .expect("the counter always reaches a free handle")
 }
 
-/// A channel's name made free: `Name (2)`, `Name (3)`..
+/// The longest a channel's name may be in a file.
+const CHANNEL_MAX: usize = 80;
+
+/// A channel's name made free: `Name (2)`, `Name (3)`.., cut so it stays within [`CHANNEL_MAX`].
 fn free_channel_name(name: &str, taken: &BTreeSet<String>) -> String {
     if !taken.contains(name) {
         return name.to_string();
     }
     (2..)
-        .map(|n| format!("{name} ({n})"))
+        .map(|n| {
+            let tail = format!(" ({n})");
+            let base: String = name.chars().take(CHANNEL_MAX - tail.len()).collect();
+            format!("{}{tail}", base.trim_end())
+        })
         .find(|n| !taken.contains(n))
         .expect("the counter always reaches a free name")
 }
@@ -855,15 +903,16 @@ pub struct Plan {
     pub channels: Vec<(String, Vec<String>)>,
     /// The names (as they will be) of Pilots that run on the default agent or model.
     pub defaulted: Vec<String>,
-    pub dropped: usize,
+    /// Each tool or skill left out, with the name (as it will be) of the Pilot it was for.
+    pub dropped: Vec<(String, String)>,
 }
 
 impl Plan {
     /// The sentences the sheet shows under the items, in order.
     pub fn notes(&self) -> Vec<String> {
         let mut v = vec![say::LEFT_OUT.to_string()];
-        if self.dropped > 0 {
-            v.push(say::dropped(self.dropped));
+        if !self.dropped.is_empty() {
+            v.push(say::dropped(self.dropped.len()));
         }
         if self.file.pilots.iter().any(|p| p.routine.is_some()) {
             v.push(say::PAUSED.into());
@@ -874,18 +923,21 @@ impl Plan {
         v
     }
 
-    fn names(&self) -> Names<'_> {
-        let p = self
-            .pilots
-            .iter()
-            .map(|t| (t.id.as_str(), t.name.as_str()))
-            .collect();
-        (p, &self.channels)
+    /// The plan without the times it was made at, to tell whether what would be written changed.
+    fn shown(&self) -> Plan {
+        let mut p = self.clone();
+        for t in &mut p.pilots {
+            t.created_at = 0;
+            if let Some(r) = &mut t.routine {
+                r.since = None;
+                if let Some(a) = &mut r.at {
+                    a.since = None;
+                }
+            }
+        }
+        p
     }
 }
-
-/// A plan's Pilots (id and name) and channels (name and members), to tell whether the profile changed under it.
-type Names<'a> = (Vec<(&'a str, &'a str)>, &'a [(String, Vec<String>)]);
 
 /// What an import made: the new Pilots' ids and the new channels' thread ids.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -977,12 +1029,15 @@ impl Store {
         check(&file, home)?;
         let mut text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
         text.push('\n');
+        if text.len() > MAX_BYTES {
+            return Err(say::TEAM_TOO_BIG.into());
+        }
         Ok(text)
     }
 
     /// What importing `file` would do here, writing nothing: names made free against this profile's Pilots and channels,
-    /// each Pilot checked as New Pilot checks one, an agent or model this computer cannot run swapped for the profile's
-    /// default, tools and skills it does not have left out, and routines paused. `home` finds the person's skills.
+    /// each Pilot checked as New Pilot checks one, an agent this computer cannot run swapped for the profile's default
+    /// and a model it cannot run for its agent's default, tools and skills it does not have left out, and routines paused. `home` finds the person's skills.
     pub fn team_plan(&self, file: &TeamFile, home: Option<&Path>) -> Result<Plan, String> {
         check(file, None)?;
         let others = self.teammates().map_err(|e| e.to_string())?;
@@ -1008,13 +1063,14 @@ impl Store {
             pilots: vec![],
             channels: vec![],
             defaulted: vec![],
-            dropped: 0,
+            dropped: vec![],
         };
         let mut new_name: HashMap<&str, String> = HashMap::new();
         let mut placed: Vec<Teammate> = others.clone();
         for p in &file.pilots {
             let name = free_pilot_name(&p.name, &taken);
-            let runs = reg.provider(&p.agent).is_some()
+            let agent_runs = reg.provider(&p.agent).is_some();
+            let runs = agent_runs
                 && crate::providers::delegate_args_in_registry(
                     reg,
                     &p.agent,
@@ -1025,6 +1081,9 @@ impl Store {
                 .is_ok();
             let (agent, model, effort) = if runs {
                 (p.agent.clone(), p.model.clone(), p.effort.clone())
+            } else if agent_runs {
+                plan.defaulted.push(name.clone());
+                (p.agent.clone(), None, None)
             } else {
                 plan.defaulted.push(name.clone());
                 let agent = def
@@ -1032,7 +1091,11 @@ impl Store {
                     .clone()
                     .filter(|a| reg.provider(a).is_some())
                     .unwrap_or_else(|| "claude".into());
-                (agent, def.model.clone(), None)
+                let model = def
+                    .model
+                    .clone()
+                    .filter(|_| def.agent.as_deref() == Some(agent.as_str()));
+                (agent, model, None)
             };
             let d = Draft {
                 name: name.clone(),
@@ -1054,7 +1117,12 @@ impl Store {
                     .filter(|x| has_tool(x, &servers))
                     .cloned()
                     .collect();
-                plan.dropped += tools.len() - kept.len();
+                plan.dropped.extend(
+                    tools
+                        .iter()
+                        .filter(|x| !has_tool(x, &servers))
+                        .map(|x| (name.clone(), x.clone())),
+                );
                 // An emptied list stays a list: no tool, never "no limit".
                 t.tools = Some(if kept.is_empty() {
                     vec![crate::approval::NO_TOOL.to_string()]
@@ -1068,7 +1136,12 @@ impl Store {
                 .filter(|s| skills_here.contains(*s))
                 .cloned()
                 .collect();
-            plan.dropped += p.skills.len() - skills.len();
+            plan.dropped.extend(
+                p.skills
+                    .iter()
+                    .filter(|s| !skills_here.contains(*s))
+                    .map(|s| (name.clone(), s.clone())),
+            );
             t.pilot = crate::pilots::Pilot {
                 skills,
                 voice: p.voice.clone().map(|v| Voice {
@@ -1150,7 +1223,7 @@ impl Store {
         let err = |e: rusqlite::Error| e.to_string();
         let tx = self.conn.unchecked_transaction().map_err(err)?;
         let now_plan = self.team_plan(&plan.file, home)?;
-        if now_plan.names() != plan.names() {
+        if now_plan.shown() != plan.shown() {
             return Err(say::CHANGED.into());
         }
         let mut step = 0;
