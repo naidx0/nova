@@ -1160,14 +1160,22 @@ async fn acp_tool_call_updates_change_step_status() {
 /// before any prompt. Control: an answer without modes sends no mode at all.
 #[tokio::test]
 async fn a_new_session_reports_its_mode_by_name_at_start() {
-    for (modes, want) in [(true, Some(("code", Some("Code")))), (false, None)] {
+    // A new session, and one loaded again (`session/load` answers with its modes too); no modes listed, no mode.
+    for (modes, loaded, want) in [
+        (true, false, Some(("code", Some("Code")))),
+        (true, true, Some(("code", Some("Code")))),
+        (false, false, None),
+    ] {
         let d = tempdir::Dir::new("acp-modes");
-        let env: &[(&str, &str)] = if modes {
-            &[("FAKE_ACP_MODES", "1")]
-        } else {
-            &[]
+        let env: &[(&str, &str)] = match (modes, loaded) {
+            (true, true) => &[("FAKE_ACP_MODES", "1"), ("FAKE_ACP_LOAD", "1")],
+            (true, false) => &[("FAKE_ACP_MODES", "1")],
+            _ => &[],
         };
-        let spec = SessionSpec::new(bin("fake-acp"), acp_account(&d, env));
+        let mut spec = SessionSpec::new(bin("fake-acp"), acp_account(&d, env));
+        if loaded {
+            spec.resume = Some("acp-old".into());
+        }
         let mut s = acp::AcpSession::start(spec).await.unwrap();
         s.prompt("hi").await.unwrap();
         let evs = until(&mut s, is_done).await;
