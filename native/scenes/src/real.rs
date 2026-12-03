@@ -778,8 +778,9 @@ pub fn moves_sidebar(topic: &str) -> bool {
             | "chats://invites"
             // Threads, messages or their state came from another of the person's computers.
             | "threads://synced"
-    ) || topic == nova_data::seq_shell::peers::env::LIVE_EVENT
-        || nova_data::peers::moves(topic)
+            // What another of the person's computers says its threads are doing moved (`peers::env::LIVE_EVENT`).
+            | "threads://live"
+    ) || nova_data::peers::moves(topic)
 }
 
 /// [`moves_sidebar`], plus a run's approval asked or answered (`thread://event`): a row's "needs you" comes and goes (1235).
