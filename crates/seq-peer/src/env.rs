@@ -616,6 +616,8 @@ mod tests {
         assert_eq!(a.take(id), Some(Answer::TimedOut));
     }
 
+    // A watcher in these tests pumps with the computer it watches as its circle (`&[kb]`): what a watch brings back
+    // counts only from a member of the watcher's own circle, as what it serves goes only to one.
     fn cursor(upto: u64) -> StreamCursor {
         StreamCursor {
             run: "shell".into(),
@@ -653,7 +655,7 @@ mod tests {
         for n in 1..=2 {
             b.push(&mut tb, ka, id, json!({ "seq": n })).unwrap();
         }
-        a.pump(&mut ta, &none, &[]);
+        a.pump(&mut ta, &none, &[kb]);
         assert_eq!(a.take(id), Some(Answer::Value(json!({ "seq": 0 }))));
         let pushed: Vec<Note> = (a.notes().into_iter())
             .filter(|n| matches!(n, Note::Pushed { .. }))
@@ -696,7 +698,7 @@ mod tests {
             },
         )
         .unwrap();
-        a.pump(&mut ta, &none, &[]);
+        a.pump(&mut ta, &none, &[kb]);
         assert!(
             !a.notes().iter().any(|n| matches!(n, Note::Pushed { .. })),
             "a push for a watch this computer stopped is dropped"
@@ -715,7 +717,7 @@ mod tests {
         b.pump(&mut tb, &none, &[ka]);
         b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
         b.end(&mut tb, ka, id);
-        a.pump(&mut ta, &none, &[]);
+        a.pump(&mut ta, &none, &[kb]);
         assert!(a.notes().contains(&Note::Ended { id }));
         assert_eq!(a.watched(id), None);
         // The studio restarts and no longer serves a watch the laptop holds: the laptop's cursor is answered with its
@@ -723,11 +725,11 @@ mod tests {
         let id = a.watch(&mut ta, kb, "shell_watch", json!({})).unwrap();
         b.pump(&mut tb, &none, &[ka]);
         b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
-        a.pump(&mut ta, &none, &[]);
+        a.pump(&mut ta, &none, &[kb]);
         let mut b = Endpoint::new();
         a.ack(&mut ta, id, cursor(1)).unwrap();
         b.pump(&mut tb, &none, &[ka]);
-        a.pump(&mut ta, &none, &[]);
+        a.pump(&mut ta, &none, &[kb]);
         assert!(a.notes().contains(&Note::Ended { id }));
         assert_eq!(a.watched(id), None);
         // A key outside the circle sending a cursor is told nothing.
@@ -769,7 +771,7 @@ mod tests {
             "the app never hears a stranger's watch"
         );
         assert_eq!(b.stats().forbidden, 1);
-        f.pump(&mut tf, &none, &[]);
+        f.pump(&mut tf, &none, &[kb]);
         assert_eq!(
             f.take(id),
             Some(Answer::Refused(Refusal::new("forbidden", NOT_YOURS)))
@@ -789,7 +791,7 @@ mod tests {
         ] {
             send(&mut tf, ka, &frame).unwrap();
         }
-        a.pump(&mut ta, &none, &[]);
+        a.pump(&mut ta, &none, &[kb]);
         assert!(!a.notes().iter().any(|n| matches!(n, Note::Pushed { .. })));
         // A cursor and an unwatch for a watch the studio does not serve.
         send(
