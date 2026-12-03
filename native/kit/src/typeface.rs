@@ -337,6 +337,7 @@ pub fn head_ink(t: &crate::Theme) -> Hsla {
 /// comfortable.
 pub fn label(s: impl Into<SharedString>, role: Role, color: Hsla) -> Div {
     let s: SharedString = s.into();
+    #[cfg(debug_assertions)]
     WORDS.with(|w| {
         if let Some(v) = w.borrow_mut().as_mut() {
             v.push(s.clone());
@@ -346,11 +347,13 @@ pub fn label(s: impl Into<SharedString>, role: Role, color: Hsla) -> Div {
 }
 
 thread_local! {
-    /// The words [`label`] drew while [`words_in`] listens; `None` the rest of the time.
+    /// The words [`label`] drew while [`words_in`] listens; `None` the rest of the time. Debug builds only (tests read
+    /// it); a release build records nothing.
     static WORDS: std::cell::RefCell<Option<Vec<SharedString>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Every word [`label`] drew while `f` ran, so a screen's test can say what a frame shows and what it holds back.
+/// Recorded in debug builds only: a release build returns none.
 pub fn words_in<R>(f: impl FnOnce() -> R) -> (R, Vec<SharedString>) {
     let outer = WORDS.with(|w| w.borrow_mut().replace(Vec::new()));
     let out = f();

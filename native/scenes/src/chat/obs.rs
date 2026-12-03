@@ -15,6 +15,7 @@
 //! Only a coding thread draws either: a Pilot chat and a channel stay as they are.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window};
@@ -170,11 +171,11 @@ pub struct Stage {
     pub scrolled: bool,
 }
 
-/// A stored thread's plan windows and server as last read: the thread, when, its windows and its servers.
-type Live = (i64, i64, Vec<LimitWindow>, Vec<Server>);
+/// A stored thread's plan windows and server as last read: when, its windows and its servers.
+type Live = (i64, Vec<LimitWindow>, Vec<Server>);
 
-/// Where a stored thread's CLI compacts as last read: the thread, its agent, the window, when, and the point.
-type Compacts = (i64, String, u64, i64, Option<u64>);
+/// Where a stored thread's CLI compacts as last read: its agent, the window, when, and the point.
+type Compacts = (String, u64, i64, Option<u64>);
 
 /// How full a thread's context is, against the room it has before its CLI compacts by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,8 +202,11 @@ impl Fill {
         format!("{} of {}", nova_kit::controls::composer::tokens(self.used), nova_kit::controls::composer::tokens(self.window))
     }
 
-    /// The bar covers the whole window: how much of it is filled.
+    /// The bar covers the whole window: how much of it is filled; none of it with no window to measure.
     pub fn bar(self) -> f32 {
+        if self.window == 0 {
+            return 0.;
+        }
         ContextUse { used: self.used, window: self.window }.share()
     }
 
@@ -268,11 +272,23 @@ pub fn folder_name(path: &str) -> &str {
     trimmed.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path)
 }
 
-/// The place of the thread `v` shows.
+/// The place of the thread `v` shows. A stored thread's computer is read when it first draws, then at most once a
+/// minute or after a computer or a Pilot moved ([`moved`]), never per frame.
 pub fn place_of(v: &ThreadView, cx: &App) -> Place {
     let computer: SharedString = v.place_name(cx).unwrap_or_else(|| super::run_on::here().into());
     let icon = match (nova_data::api(cx), v.model.real.as_ref().and_then(|r| r.thread_id)) {
-        (Some(api), Some(id)) => crate::computers::of_thread(&api, id),
+        (Some(api), Some(id)) => {
+            let now = nova_data::now_ms();
+            match PLACES.with(|p| p.borrow().get(&id).filter(|(at, _)| now - at < 60_000).map(|(_, icon)| *icon)) {
+                Some(icon) => icon,
+                None => {
+                    read();
+                    let icon = crate::computers::of_thread(&api, id);
+                    PLACES.with(|p| p.borrow_mut().insert(id, (now, icon)));
+                    icon
+                }
+            }
+        }
         _ => super::strip::COMPUTER_ICON,
     };
     Place::new(icon, computer, v.strip_folder(cx).map(|(_, path)| path.to_string()).as_deref())
@@ -282,14 +298,15 @@ pub fn place_of(v: &ThreadView, cx: &App) -> Place {
 /// minute (files, not per frame). No run engine: the CLI's default.
 pub fn compact_at(id: i64, agent: &str, window: u64, cx: &App) -> Option<u64> {
     let now = nova_data::now_ms();
-    if let Some(at) = COMPACTS.with(|c| c.borrow().as_ref().filter(|(t, a, w, read, _)| *t == id && a == agent && *w == window && now - read < 60_000).map(|c| c.4)) {
+    if let Some(at) = COMPACTS.with(|c| c.borrow().get(&id).filter(|(a, w, read, _)| a == agent && *w == window && now - read < 60_000).map(|c| c.3)) {
         return at;
     }
+    read();
     let at = match nova_data::api(cx).and_then(|api| api.live.get().cloned()) {
         Some(live) => live.compact_at(id, agent, window),
         None => seq_providers::compact_at(agent, window, &|_| None),
     };
-    COMPACTS.with(|c| *c.borrow_mut() = Some((id, agent.to_string(), window, now, at)));
+    COMPACTS.with(|c| c.borrow_mut().insert(id, (agent.to_string(), window, now, at)));
     at
 }
 
@@ -307,16 +324,44 @@ thread_local! {
     static FOLDED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     static OPENED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     static WHOLE: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
-    /// A stored thread's plan windows and server, read at most once a minute (`usage.db` and the store, not per frame).
-    static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
-    /// Where a stored thread's CLI compacts, read at most once a minute.
-    static COMPACTS: RefCell<Option<Compacts>> = const { RefCell::new(None) };
+    /// Each stored thread's plan windows and server, read at most once a minute (`usage.db` and the store, not per
+    /// frame), kept by thread so two threads drawn side by side never take turns over one.
+    static LIVE: RefCell<HashMap<i64, Live>> = RefCell::default();
+    /// Where each stored thread's CLI compacts, read at most once a minute.
+    static COMPACTS: RefCell<HashMap<i64, Compacts>> = RefCell::default();
+    /// Each stored thread's computer icon and when it was read ([`place_of`]).
+    static PLACES: RefCell<HashMap<i64, (i64, &'static str)>> = RefCell::default();
     /// Where the card is scrolled: one card shows at a time.
     static SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
     /// The thread or channel the window's page shows, set as it draws.
     static PAGE: RefCell<Option<SharedString>> = const { RefCell::new(None) };
     /// A Settings scene's stage: read by Appearance alone, so it never reaches a thread drawn after it.
     static SETTINGS_STAGED: Cell<Option<Stage>> = const { Cell::new(None) };
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static READS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How often a thread's place, plan windows, server or compaction point were read from the store and its files.
+/// Debug builds only: a release build counts nothing.
+pub fn reads() -> usize {
+    #[cfg(debug_assertions)]
+    return READS.with(Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
+fn read() {
+    #[cfg(debug_assertions)]
+    READS.with(|r| r.set(r.get() + 1));
+}
+
+/// A computer or a Pilot moved (`devices://changed`, `teammates://changed`): every thread's computer is read again when
+/// it next draws.
+pub fn moved() {
+    PLACES.with(|p| p.borrow_mut().clear());
 }
 
 /// A scene's stage; `None` puts every choice back on the person's saved settings.
@@ -725,9 +770,10 @@ fn live(v: &ThreadView, cx: &App) -> (Vec<LimitWindow>, Vec<Server>) {
         let windows = super::details::plan_windows(&crate::pages::home::limits::sample(now), "acc_claude_work", Some(&model));
         return (windows, Vec::new());
     };
-    if let Some((w, s)) = LIVE.with(|l| l.borrow().as_ref().filter(|(t, at, ..)| *t == id && now - at < 60_000).map(|(_, _, w, s)| (w.clone(), s.clone()))) {
+    if let Some((w, s)) = LIVE.with(|l| l.borrow().get(&id).filter(|(at, ..)| now - at < 60_000).map(|(_, w, s)| (w.clone(), s.clone()))) {
         return (w, s);
     }
+    read();
     let windows = v.plan_windows(cx);
     let servers = nova_data::api(cx)
         .and_then(|api| api.thread_app_url(id))
@@ -736,7 +782,7 @@ fn live(v: &ThreadView, cx: &App) -> (Vec<LimitWindow>, Vec<Server>) {
             vec![Server { at: at.into(), what: "App".into() }]
         })
         .unwrap_or_default();
-    LIVE.with(|l| *l.borrow_mut() = Some((id, now, windows.clone(), servers.clone())));
+    LIVE.with(|l| l.borrow_mut().insert(id, (now, windows.clone(), servers.clone())));
     (windows, servers)
 }
 

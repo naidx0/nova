@@ -1392,7 +1392,7 @@ pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
 pub fn side_toggle(view: &Entity<ThreadView>, cx: &App) -> Option<AnyElement> {
     use nova_kit::overlays::KitTooltip;
     let v = view.read(cx);
-    if !obs::has_side(v) || side_list::entries(v, cx).is_empty() {
+    if !obs::has_side(v) || !side_list::has_rows(v, cx) {
         return None;
     }
     let words = if obs::collapsed(v) { "Expand side panel" } else { "Minimise side panel" };
@@ -1773,6 +1773,7 @@ fn forget(key: &str, cx: &mut App) {
 /// longer here, a thread view of a DM whose Pilot is back). Returns the dropped keys.
 pub fn pilots_moved(cx: &mut App) -> Vec<String> {
     add::invalidate_pilot_marks();
+    obs::moved();
     cx.set_global(DmOf::default());
     let Some(api) = nova_data::api(cx) else {
         return vec![];
