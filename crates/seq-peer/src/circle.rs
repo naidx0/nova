@@ -19,8 +19,10 @@
 //! An `Add` says how the computer came in (`via`): a code the person typed and compared, or the person's account (the
 //! account's list said so, nobody typed anything), and whether its adder has no screen (`headless`). A computer with
 //! no screen never adds one by the account: such an add does not open. A computer the account added waits to be seen
-//! until a seen member or the paper key signs a `Seen` of it; one a code added, and the founder, are seen from the
-//! start. A `Seen` is a leaf: no other entry names it, so a computer on an older build that cannot read one never
+//! until a seen member or the paper key signs a `Seen` of it; the founder, and one a seen member or the paper key
+//! added by a code, are seen from the start, and one a waiting computer added by a code waits with it. Each is judged
+//! by what its signer was when it signed, so a code's add outlives its signer; a `Seen` holds while its signer stands. A
+//! `Seen` is a leaf: no other entry names it, so a computer on an older build that cannot read one never
 //! waits on it.
 use crate::id::{sha256_hex, Identity, KeyId};
 use crate::recovery::RecoveryKey;
@@ -160,8 +162,8 @@ pub struct Circle {
     /// computers enrolled one each without seeing the other (both stand until the next replacement). A key that is
     /// also a computer is kept and marked (`Paper::computer`): its enrolment grants adds whatever its membership.
     papers: Vec<Paper>,
-    /// The members the person has seen: the founder, those a code added, and those an account added that a seen
-    /// member or the paper key said `Seen` of.
+    /// The members the person has seen: the founder, those a seen member or the paper key added by a code, and those
+    /// the account added that a seen member or the paper key said `Seen` of.
     seen: HashSet<KeyId>,
 }
 
@@ -279,8 +281,8 @@ impl Circle {
         self.members.contains_key(key)
     }
 
-    /// A member the person has seen: the founder, one a code added, or one the account added that a seen member or
-    /// the paper key said `Seen` of. Never true for a key that is not a member.
+    /// A member the person has seen: the founder, one a seen member or the paper key added by a code, or one the account
+    /// added that a seen member or the paper key said `Seen` of. Never true for a key that is not a member.
     pub fn is_seen(&self, key: &KeyId) -> bool {
         self.seen.contains(key)
     }
@@ -881,42 +883,56 @@ impl Circle {
                 _ => None,
             })
             .collect();
-        // Seen: a member whose add that counts came by a code (or that founded the circle), and one the account added
-        // that a counted `Seen` names, signed by a seen member or a paper key that stands, the `Seen` having seen an
-        // add of it that counts. Grown until nothing changes, so the order the entries came in does not matter.
-        let standing: HashSet<KeyId> = self.papers.iter().map(|p| p.key).collect();
-        let by_code = |a: usize| {
-            !matches!(
-                es[a].1.op,
-                CircleOp::Add {
-                    via: Via::Account,
-                    ..
-                }
-            )
-        };
-        let mut seen: HashSet<KeyId> = (by_key.keys())
-            .filter(|k| members.contains_key(*k) && ones(alive(k, counted, rv)).any(by_code))
-            .copied()
-            .collect();
-        let says: Vec<(KeyId, KeyId, u128)> = ones(counted)
-            .filter_map(|i| match &es[i].1.op {
-                CircleOp::Seen { key } => Some((es[i].0, *key, anc[i])),
-                _ => None,
-            })
-            .collect();
+        // Seen, judged by what each entry's signer was when it signed: the founding vouches; so does a code's add or a
+        // `Seen` that the paper key signed, or that a computer signed while the person had seen it: an add of it that
+        // vouches in the entry's history, or a `Seen` of it that vouches, saw an add of it the entry rests on, and does
+        // not hold the entry in its own history (a `Seen` is a leaf, in no entry's history, and hangs on the heads, so
+        // what came before it is in its history), with no removal in the entry's history taking that add out. An
+        // account's add never vouches. Grown until nothing changes, so the order the entries came in does not matter.
+        let mut says: HashMap<KeyId, u128> = HashMap::new();
+        for i in ones(counted) {
+            if let CircleOp::Seen { key } = &es[i].1.op {
+                *says.entry(*key).or_default() |= bit(i);
+            }
+        }
+        let said = |k: &KeyId| says.get(k).copied().unwrap_or_default();
+        let mut vouch = 0u128;
         loop {
-            let grew = says.iter().filter(|(by, key, saw)| {
-                let ok = seen.contains(by) || standing.contains(by);
-                ok && members.contains_key(key)
-                    && !seen.contains(key)
-                    && alive(key, counted, rv) & saw != 0
-            });
-            let grew: Vec<KeyId> = grew.map(|(_, k, _)| *k).collect();
-            if grew.is_empty() {
+            let mut grew = vouch;
+            for i in ones(counted & !vouch) {
+                let by = &es[i].0;
+                let (adds, rms, enrols) = of(by);
+                let stands = |x: usize| ones(rms & rv & anc[i]).all(|r| anc[r] & bit(x) == 0);
+                let seen_then = || {
+                    ones(adds & anc[i] & vouch).any(stands)
+                        || ones(said(by) & vouch).any(|y| {
+                            anc[y] & bit(i) == 0
+                                && ones(adds & anc[y] & anc[i] & counted).any(stands)
+                        })
+                };
+                let paper = enrols & anc[i] != 0;
+                let ok = match &es[i].1.op {
+                    CircleOp::Found { .. } => true,
+                    CircleOp::Add { via, .. } => paper || (*via == Via::Pair && seen_then()),
+                    CircleOp::Seen { .. } => paper || seen_then(),
+                    _ => false,
+                };
+                if ok {
+                    grew |= bit(i);
+                }
+            }
+            if grew == vouch {
                 break;
             }
-            seen.extend(grew);
+            vouch = grew;
         }
+        let seen: HashSet<KeyId> = (members.keys())
+            .filter(|k| {
+                let live = alive(k, counted, rv);
+                live & vouch != 0 || ones(said(k) & vouch).any(|y| live & anc[y] != 0)
+            })
+            .copied()
+            .collect();
         self.seen = seen;
         self.marks = marks;
         self.binds = named;
@@ -4674,26 +4690,66 @@ mod tests {
         v
     }
 
-    /// A computer's word that another is seen stands while the computer does: removed, what it said goes with it. A
-    /// seen is for the add it saw: the computer removed and added by the account again waits again.
+    /// A seen is for the add it saw and stands while its signer does. A `Seen` is a leaf that no removal can name, so
+    /// the signer removed, what it said goes with it and the computer waits again; what it added by a code while seen
+    /// stays seen. The computer removed and added by the account again waits again.
     #[test]
-    fn a_seen_holds_only_while_its_signer_and_the_add_it_saw_stand() {
-        let (home, laptop, desk) = (id(1), id(2), id(3));
+    fn a_seen_holds_while_its_signer_stands_and_a_code_add_outlives_it() {
+        let (home, laptop, desk, tablet) = (id(1), id(2), id(3), id(4));
         let mut c = Circle::found(&home, "Home", 1);
         c.add(&home, laptop.key(), "Laptop", 2).unwrap();
         by_account(&mut c, &home, &desk, "Desk PC", 3);
         assert_eq!(c.see(&laptop, &desk.key(), 4), Ok(true));
-        assert!(c.remove(&home, &laptop.key(), vec![], 5).unwrap());
-        assert!(c.is_member(&desk.key()) && !c.is_seen(&desk.key()));
+        assert_eq!(c.add(&laptop, tablet.key(), "Tablet", 5), Ok(true));
+        assert!(c.remove(&home, &laptop.key(), vec![], 6).unwrap());
+        assert_eq!(seen_of(&c), sorted(&[home.key(), tablet.key()]));
+        assert!(c.is_member(&desk.key()), "the desk waits again");
         same_every_order(&c);
-        assert_eq!(c.see(&home, &desk.key(), 6), Ok(true));
-        assert!(c.remove(&home, &desk.key(), vec![], 7).unwrap());
-        by_account(&mut c, &home, &desk, "Desk PC", 8);
+        assert_eq!(c.see(&home, &desk.key(), 7), Ok(true));
+        assert!(c.remove(&home, &desk.key(), vec![], 8).unwrap());
+        by_account(&mut c, &home, &desk, "Desk PC", 9);
         assert!(
             !c.is_seen(&desk.key()),
             "the earlier seen saw the earlier add"
         );
-        assert_eq!(c.see(&home, &desk.key(), 9), Ok(true));
+        assert_eq!(c.see(&home, &desk.key(), 10), Ok(true));
+        same_every_order(&c);
+    }
+
+    /// A computer that waits to be seen passes its wait on: one it adds by a code waits too, and says nothing that
+    /// counts, so it cannot vouch for the computer that added it. Seeing the first later does not see the second: each
+    /// is seen on its own.
+    #[test]
+    fn a_code_add_by_a_computer_that_waits_waits_too() {
+        let (home, desk, tablet) = (id(1), id(2), id(3));
+        let mut c = Circle::found(&home, "Home", 1);
+        by_account(&mut c, &home, &desk, "Desk PC", 2);
+        assert_eq!(c.add(&desk, tablet.key(), "Tablet", 3), Ok(true));
+        assert!(c.is_member(&tablet.key()));
+        assert_eq!(
+            seen_of(&c),
+            vec![home.key()],
+            "the tablet waits with the desk"
+        );
+        // On the tablet's own add, so it rests on its signer's add as every entry must.
+        let on = c.adds[&tablet.key()].clone();
+        let vouch = forge(&tablet, on, CircleOp::Seen { key: desk.key() }, 4);
+        assert!(c.merge(&[vouch]).unwrap());
+        assert!(
+            !c.is_seen(&desk.key()),
+            "a computer that waits vouches for nobody"
+        );
+        same_every_order(&c);
+        assert_eq!(c.see(&home, &desk.key(), 5), Ok(true));
+        assert_eq!(seen_of(&c), sorted(&[home.key(), desk.key()]));
+        assert_eq!(c.see(&home, &tablet.key(), 6), Ok(true));
+        assert_eq!(seen_of(&c), sorted(&[home.key(), desk.key(), tablet.key()]));
+        // Seen now, the desk vouches: a computer it adds by a code is seen, and its word sees the account's add.
+        let (phone, mini) = (id(4), id(5));
+        assert_eq!(c.add(&desk, phone.key(), "Phone", 7), Ok(true));
+        by_account(&mut c, &home, &mini, "Mini", 8);
+        assert_eq!(c.see(&desk, &mini.key(), 9), Ok(true));
+        assert!(c.is_seen(&phone.key()) && c.is_seen(&mini.key()));
         same_every_order(&c);
     }
 
