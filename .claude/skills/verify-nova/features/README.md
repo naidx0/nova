@@ -49,6 +49,9 @@ state, commands and proof. Each feature has a script in `../scripts/` that runs 
   Script: `scripts/pilots.txt`. Runs end to end on Windows.
 - [Requests and Needs you](./requests.md) covers what waits for the person: a Pilot's ask on Home and in the
   sidebar inbox, and memory writes that wait in Requests. Script: `scripts/requests.txt`. Runs end to end on Windows.
+- [Always allow](./always-allow.md) covers an approval card's Always allow for one Pilot or every Pilot, the rule
+  holding across a restart, and removing it in Settings > Security. Script: `scripts/always-allow.txt`. Runs end to
+  end on macOS.
 - [Tools and connectors](./tools.md) covers Settings > Tools, its Connectors and adding an MCP server.
   Script: `scripts/tools.txt`. Runs end to end on Windows.
   Gmail into memory (add the fake Gmail server, Import, Memory's Requests) is in the same file. Script:
