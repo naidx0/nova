@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use seq_shell::instance::Instance;
-use seq_shell::peers::commands::{peer_acknowledge, spawn_pump, Peers, PeersApp};
+use seq_shell::peers::commands::{peer_acknowledge, peer_acknowledge_by_account, spawn_pump, Peers, PeersApp};
 use seq_shell::{Api, Event};
 use sequence_core::approval::ApprovalHub;
 use sequence_core::detect::DetectedCli;
@@ -135,6 +135,18 @@ pub(crate) enum Need {
     Page,
     /// The person accepts the notice now: started, and the consent recorded.
     Accept,
+    /// A GitHub sign-in at launch is the yes: started, and the consent recorded, with the notice that says so the first
+    /// time ([`seq_shell::peers::machine::Machine::acknowledge_by_account`]).
+    GitHub,
+}
+
+/// Records the yes `need` carries on the started node `p`.
+fn record_yes(p: &Peers, need: Need) -> Result<(), String> {
+    match need {
+        Need::Accept => peer_acknowledge(p).map(drop),
+        Need::GitHub => peer_acknowledge_by_account(p).map(drop),
+        Need::Boot | Need::Page => Ok(()),
+    }
 }
 
 /// This computer's peer node, started once on the first `need` that calls for it (see [`Need`]), with the device sync
@@ -143,14 +155,12 @@ pub(crate) enum Need {
 pub(crate) fn wake_peers(api: &Api, data: &Path, start: &PeerStart, need: Need, account: bool) -> Result<Option<Peers>, String> {
     let Some(live) = api.live.get() else { return Ok(None) };
     if let Some(p) = live.peers.get() {
-        if need == Need::Accept {
-            peer_acknowledge(p)?;
-        }
+        record_yes(p, need)?;
         return Ok(Some(p.clone()));
     }
     let dir = data.join("peers");
     let go = match need {
-        Need::Accept => true,
+        Need::Accept | Need::GitHub => true,
         _ => {
             let on = seq_shell::peers::store::on_record(&dir.join("peers.db")).unwrap_or_default();
             starts(&on, need, account)
@@ -160,9 +170,7 @@ pub(crate) fn wake_peers(api: &Api, data: &Path, start: &PeerStart, need: Need, 
         return Ok(None);
     }
     let p: Peers = Arc::new(start(&dir));
-    if need == Need::Accept {
-        peer_acknowledge(&p)?;
-    }
+    record_yes(&p, need)?;
     if live.peers.set(p.clone()).is_ok() {
         spawn_pump(live.clone(), p.clone());
         // The person's memory goes between their own computers while the node runs (MEMORY-SYNC S7), on events only.
@@ -183,7 +191,7 @@ pub(crate) fn wake_peers(api: &Api, data: &Path, start: &PeerStart, need: Need, 
 /// Whether the record warrants starting the node for this `need`: `account` is whether the machine holds a session.
 pub(crate) fn starts(on: &seq_shell::peers::store::OnRecord, need: Need, account: bool) -> bool {
     match need {
-        Need::Accept => true,
+        Need::Accept | Need::GitHub => true,
         Need::Page => on.consent,
         Need::Boot => on.consent && (on.devices || account),
     }
@@ -203,19 +211,21 @@ pub fn boot(paths: Paths, detect: Option<Box<dyn Fn() -> Vec<DetectedCli> + Send
 
 /// A computer signed in to GitHub starts its node at boot, so the person's other computers on that GitHub account link
 /// to it (github_link) with no page opened. The sign-in is the yes to the notice wherever it was made, so one made on
-/// a build whose Profile sign-in did not link is recorded as the yes now, and that launch says so once
-/// (`devices://account_start`). The credential store is read off the launch thread; the handle says whether the node
-/// runs.
+/// a build whose Profile sign-in did not link is recorded as the yes now, with a notice that says so kept until the
+/// person reads it; every launch says it while it is unread (`devices://account_start`), and the window reads it when
+/// it opens, so a launch with no window, or a window that opens after the event, does not lose it. The credential store
+/// is read off the launch thread; the handle says whether the node runs.
 pub(crate) fn wake_if_github(booted: &Booted, signed_in: impl FnOnce() -> bool + Send + 'static) -> std::thread::JoinHandle<bool> {
     let (api, data, start) = (booted.api.clone(), booted.paths.data.clone(), booted.peer_start.clone());
     std::thread::spawn(move || {
         if !signed_in() {
             return false;
         }
-        let before = seq_shell::peers::store::on_record(&data.join("peers").join("peers.db")).unwrap_or_default();
-        let woke = matches!(wake_peers(&api, &data, &start, Need::Accept, true), Ok(Some(_)));
-        if let (true, false, Some(live)) = (woke, before.consent, api.live.get()) {
-            live.events.emit("devices://account_start", serde_json::json!({}));
+        let woke = matches!(wake_peers(&api, &data, &start, Need::GitHub, true), Ok(Some(_)));
+        if let (true, Some(live)) = (woke, api.live.get()) {
+            if api.devices_account_start() {
+                live.events.emit("devices://account_start", serde_json::json!({}));
+            }
         }
         woke
     })

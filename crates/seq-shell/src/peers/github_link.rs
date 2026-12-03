@@ -413,6 +413,15 @@ fn removed(m: &Machine, key: &KeyId) -> bool {
 /// Where a computer keeps the computers its account linked that its person has not been told of yet.
 const JOINED: &str = "account_joined";
 
+/// Where a computer keeps that its launch started it linking by the person's GitHub account and the person has not
+/// read the notice that says so ([`Machine::acknowledge_by_account`]).
+pub(crate) const ACCOUNT_START: &str = "account_start";
+
+/// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
+pub fn account_start_unread(m: &Machine) -> bool {
+    m.db.get::<bool>(ACCOUNT_START).ok().flatten().unwrap_or(false)
+}
+
 /// A computer the person's GitHub account linked to this one, not yet told: the app says so once, with Remove.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Joined {
@@ -475,6 +484,18 @@ impl crate::Api {
     /// The person was told that the computer `key` joined.
     pub fn devices_joined_seen(&self, key: String) -> R<()> {
         self.peers()?.with(|m| joined_seen(m, &key))
+    }
+
+    /// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
+    pub fn devices_account_start(&self) -> bool {
+        (self.peers())
+            .and_then(|p| p.with_quiet(|m| Ok(account_start_unread(m))))
+            .unwrap_or(false)
+    }
+
+    /// The person read the notice that this computer now links by the account.
+    pub fn devices_account_start_seen(&self) -> R<()> {
+        self.peers()?.with(|m| m.save(ACCOUNT_START, &false))
     }
 }
 

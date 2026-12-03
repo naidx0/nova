@@ -651,10 +651,23 @@ pub(crate) fn joined_line(name: &str) -> String {
 /// What this computer says once when an older GitHub sign-in starts it linking at launch (`devices://account_start`).
 pub(crate) const ACCOUNT_START: &str = "This computer now links to your others on your GitHub account, since it is signed in to GitHub.";
 
-/// Says once that an older GitHub sign-in started this computer linking at launch.
+/// Says that an older GitHub sign-in started this computer linking at launch, in a notice that waits to be read. The
+/// record stays until the person reads it, so a launch with no window, or a notice not read when the app quits, is said
+/// at the next launch; one on screen is not said twice. The app calls it when the window opens and on
+/// `devices://account_start`.
 pub(crate) fn tell_account_start(cx: &mut App) {
-    overlays::toast(Toast::info(ACCOUNT_START).ttl(None), cx);
+    let Some(api) = nova_data::api(cx) else { return };
+    if !api.devices_account_start() || overlays::layer(cx).read(cx).shows_about(ACCOUNT_START_ABOUT) {
+        return;
+    }
+    let read = move |_: &mut Window, _: &mut App| {
+        let _ = api.devices_account_start_seen();
+    };
+    overlays::toast(Toast::info(ACCOUNT_START).about(ACCOUNT_START_ABOUT).until_read(read), cx);
 }
+
+/// What the launch notice is about, for finding it on screen.
+const ACCOUNT_START_ABOUT: &str = "devices://account_start";
 
 /// The start of a computer's key under its notice, so two computers of one name are told apart.
 fn joined_detail(key: &str) -> String {

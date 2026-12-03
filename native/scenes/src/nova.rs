@@ -1013,6 +1013,7 @@ impl Nova {
                 self.collapsed = folds(&self.model);
                 let bus = nova_data::bus(cx)?;
                 pages::settings::tell_joined(cx);
+                pages::settings::tell_account_start(cx);
                 pages::settings::state::note_sidebar_follower(cx);
                 Some(cx.subscribe(&bus, |this: &mut Nova, _, ev: &nova_data::AppEvent, cx| {
                     if ev.topic == "thread://open" {

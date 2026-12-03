@@ -349,6 +349,45 @@ fn an_older_sign_in_that_starts_linking_at_launch_says_so_once() {
     assert_eq!(launch("gh-start-next", true), 0, "the next one does not");
 }
 
+/// The launch that records a GitHub sign-in's yes keeps the notice that says so in the same write, and says it
+/// (`devices://account_start`) at every launch until the person reads it: a launch with no window, or one quit first,
+/// does not lose it. A launch is its own process, so the next one here opens a copy of the store the last one wrote.
+#[test]
+fn the_launch_notice_of_an_older_sign_in_is_kept_until_read() {
+    let vault = Arc::new(MemVault::default());
+    let launch = |root: &testing::TestDir, read: bool| {
+        let start = super::testing::mem_peers(&MemNetwork::new(), vault.clone(), Arc::default());
+        let booted = boot_with(Paths::under(root), no_clis(), start, false).unwrap();
+        while booted.events.try_recv().is_ok() {}
+        assert!(super::boot::wake_if_github(&booted, || true).join().unwrap());
+        let said = std::iter::from_fn(|| booted.events.try_recv().ok()).filter(|(t, _)| t == "devices://account_start").count();
+        let kept = booted.api.devices_account_start();
+        if read {
+            booted.api.devices_account_start_seen().unwrap();
+        }
+        booted.api.live.get().unwrap().peers.get().unwrap().shutdown();
+        (said, kept)
+    };
+    let next = |from: &testing::TestDir, tag: &str| {
+        let to = fresh(tag);
+        let (src, dst) = (Paths::under(from).data.join("peers"), Paths::under(&to).data.join("peers"));
+        std::fs::create_dir_all(&dst).unwrap();
+        for e in std::fs::read_dir(&src).unwrap() {
+            let e = e.unwrap();
+            if e.file_name().to_string_lossy().starts_with("peers.db") {
+                std::fs::copy(e.path(), dst.join(e.file_name())).unwrap();
+            }
+        }
+        to
+    };
+    let first = fresh("gh-notice-first");
+    assert_eq!(launch(&first, false), (1, true), "the launch that starts it linking says so, and keeps it");
+    let second = next(&first, "gh-notice-unread");
+    assert_eq!(launch(&second, true), (1, true), "not read: the next launch says it again");
+    let third = next(&second, "gh-notice-read");
+    assert_eq!(launch(&third, false), (0, false), "read: never again");
+}
+
 /// A signed-in machine that accepted the notice but never paired starts its node at boot too: an approval on another
 /// computer may have left a circle waiting on the registry, and only a running node can take it. Consent still gates
 /// the start, and the boot record's answers without a session are unchanged.
