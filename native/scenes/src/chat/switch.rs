@@ -1,16 +1,18 @@
 //! Where a thread's agent or model changed (core `context_handoff`): one quiet divider row, "Context handoff" or "Model
 //! changed" with the two models' names and an arrow, nothing else at rest. A handoff's row says on hover what was
-//! handed and opens the handed text on a press; a failed one says why in one sentence and offers to send again. The
+//! handed and on a press opens it with the handed text in a popover; a failed one says why in one sentence and offers to
+//! send again. The
 //! composer says a handoff before the send, and a send draws its divider at once; the stored rows then settle it.
 
 use std::sync::Arc;
 
 use gpui::{div, px, AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window};
+use nova_kit::overlays::{self, Align, AnchorSlot, Overlay, Placement, Rect, Side as Edge};
 use nova_data::sequence_core::context_handoff::{Built, Side, State};
 use nova_data::serde_json::{self, Value};
 use nova_kit::controls::{shimmer_text, Button, ButtonKind};
 use nova_kit::typeface::{label, Role};
-use nova_kit::units::{sp_10, sp_2, sp_3};
+use nova_kit::units::{sp_10, sp_2, sp_3, sp_4};
 use nova_kit::{u, ActiveTheme};
 
 use super::data::{Item, Who};
@@ -20,6 +22,10 @@ pub const HANDOFF: &str = "Context handoff";
 pub const MODEL_CHANGED: &str = "Model changed";
 pub const SEND_AGAIN: &str = "Send again";
 pub const ARROW: &str = "\u{2192}";
+/// The popover of what a delivered handoff handed.
+pub const HANDED: &str = "switch-handed";
+/// It hangs under its divider, or over it when the window has no room below.
+const HANDED_AT: Placement = Placement::new(Edge::Bottom, Align::Center).gap(sp_2);
 
 /// A divider: the model the thread ran on, the one it runs on now, and what the new agent was handed.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,8 +43,6 @@ pub struct Handed {
     pub state: State,
     pub reason: Option<SharedString>,
     pub delivered: Option<Arc<Built>>,
-    /// The handed text is open under the row.
-    pub open: bool,
 }
 
 /// One side as the divider names it: its model, or the agent when it ran on a model nothing named; an effort the other
@@ -77,7 +81,7 @@ pub fn of_row(v: &Value) -> Option<Switch> {
             let state = serde_json::from_value(v["state"].clone()).unwrap_or(State::Pending);
             let reason = v["reason"].as_str().map(|r| SharedString::from(r.to_string()));
             let run = v["run"].as_str().unwrap_or_default().to_string().into();
-            Some(Switch { from: name(&from, &to), to: name(&to, &from), handed: Some(Handed { run, state, reason, delivered: None, open: false }) })
+            Some(Switch { from: name(&from, &to), to: name(&to, &from), handed: Some(Handed { run, state, reason, delivered: None }) })
         }
         _ => None,
     }
@@ -142,7 +146,7 @@ pub fn last_turn(items: &[Item], ix: usize) -> bool {
 }
 
 /// The divider at `ix`: its one line, then for a failed handoff the reason and Send again (`again`: its turn is the
-/// thread's last), and for an opened one what it carried and the handed text.
+/// thread's last).
 pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
     let word = if s.handed.is_some() { HANDOFF } else { MODEL_CHANGED };
@@ -173,13 +177,18 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
         Some(h) => {
             let v = view.clone();
             let opens = h.delivered.is_some();
+            let slot = view.read(cx).switch_anchor(ix);
             line.id(gpui::ElementId::Name(format!("switch-line-{ix}").into()))
                 .debug_selector(move || format!("switch-line-{ix}"))
-                .tooltip(nova_kit::overlays::Tooltip::text(tip(h, &s.to)))
+                .relative()
+                .child(slot.probe())
+                .tooltip(overlays::Tooltip::text(tip(h, &s.to)))
                 .when_opens(opens)
-                .on_click(move |_, _, cx| {
-                    if opens {
-                        v.update(cx, |v, cx| v.toggle_switch(ix, cx));
+                .on_click(move |_, window, cx| {
+                    if overlays::is_open(HANDED, cx) {
+                        overlays::close(window, cx);
+                    } else if opens {
+                        open_handed(v.clone(), ix, slot.clone(), window, cx);
                     }
                 })
                 .into_any_element()
@@ -205,19 +214,46 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
             .child(label(why, Role::META, t.text2).whitespace_normal().debug_selector(move || format!("switch-why-{ix}")))
             .children(again)
     });
-    // The handed text's own x closes what was handed with it.
-    let shut = view.read(cx).closed_cards.contains(&super::items::card_key(ix, "code0"));
-    let opened = s.handed.as_ref().filter(|h| h.open && !shut).and_then(|h| h.delivered.clone()).map(|b| {
-        div()
-            .pt(u(sp_2))
-            .flex()
-            .flex_col()
-            .gap(u(sp_2))
-            .debug_selector(move || format!("switch-handed-{ix}"))
-            .child(div().flex().justify_center().child(label(coverage(&b), Role::META, t.text3).whitespace_normal()))
-            .children(super::items::code_card(ix, 0, Some("Handed text"), &b.text, view, window, cx))
+    div().w_full().flex().flex_col().child(line).children(failed).into_any_element()
+}
+
+/// Opens what the delivered handoff at `ix` handed, hung from its divider (`slot`): what it covered, then the handed
+/// text read-only. The thread under it does not move. A press anywhere else, Escape or the text's own x closes it.
+pub fn open_handed(view: Entity<ThreadView>, ix: usize, slot: AnchorSlot, window: &mut Window, cx: &mut App) {
+    let at = slot.rect(cx).unwrap_or(Rect::new(0., 0., 0., 0.));
+    let (draw, closed, line) = (view.clone(), view, slot.clone());
+    let o = Overlay::popover(HANDED, at, HANDED_AT, move |w, cx| handed(ix, &draw, &line, w, cx)).follow(slot).on_close(move |_, cx| {
+        closed.update(cx, |v, cx| v.handed_closed(ix, cx));
     });
-    div().w_full().flex().flex_col().child(line).children(failed).children(opened).into_any_element()
+    overlays::open(o, window, cx);
+}
+
+/// The popover's content: as wide as the divider, what the handoff covered over the handed text's card.
+fn handed(ix: usize, view: &Entity<ThreadView>, line: &AnchorSlot, window: &mut Window, cx: &mut App) -> AnyElement {
+    let t = cx.theme().clone();
+    let (built, shut) = {
+        let v = view.read(cx);
+        let built = match v.model.items.get(ix) {
+            Some(Item::Switch(Switch { handed: Some(h), .. })) => h.delivered.clone(),
+            _ => None,
+        };
+        (built, v.closed_cards.contains(&super::items::card_key(ix, "code0")))
+    };
+    let Some(b) = built.filter(|_| !shut) else {
+        window.defer(cx, overlays::close);
+        return div().into_any_element();
+    };
+    let mut card = div().debug_selector(move || format!("switch-handed-{ix}")).p(u(sp_4)).flex().flex_col().gap(u(sp_3));
+    if let Some(r) = line.rect(cx) {
+        // As wide as the divider, and no taller than the room on the roomier side of it: the handed text scrolls in
+        // what is left, so the popover never covers its own line.
+        let (_, high) = overlays::layer_size(cx);
+        let (gap, margin) = (HANDED_AT.gap, HANDED_AT.margin);
+        card = card.w(u(r.w)).max_h(u((r.y - gap - margin).max(high - r.bottom() - gap - margin)));
+    }
+    card.child(label(coverage(&b), Role::META, t.text2).whitespace_normal().flex_none())
+        .children(super::items::code_card(ix, 0, Some("Handed text"), &b.text, view, window, cx))
+        .into_any_element()
 }
 
 /// A divider's line takes the pointer as a press only when it opens something.
@@ -361,21 +397,17 @@ impl ThreadView {
         }
     }
 
-    /// The handed text under the divider at `ix` opens or closes.
-    pub fn toggle_switch(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// Where the divider at `ix` draws its line, for the popover it opens.
+    pub(crate) fn switch_anchor(&self, ix: usize) -> AnchorSlot {
+        self.switch_anchors.borrow_mut().entry(ix).or_default().clone()
+    }
+
+    /// The popover of the divider at `ix` closed: its handed text opens unfolded next time.
+    fn handed_closed(&mut self, ix: usize, cx: &mut Context<Self>) {
         let key = super::items::card_key(ix, "code0");
-        let (shut, tail) = (self.closed_cards.remove(&key), self.follows_tail());
-        if let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get_mut(ix) {
-            h.open = !(h.open && !shut) && h.delivered.is_some();
-            let open = h.open;
-            self.folded_cards.remove(&key);
-            self.list.splice(ix..ix + 1, 1);
-            if open && tail {
-                // At the tail the text would grow upward and push the divider out of sight: its top goes to the body's top.
-                self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
-            }
-            cx.notify();
-        }
+        self.folded_cards.remove(&key);
+        self.closed_cards.remove(&key);
+        cx.notify();
     }
 
     /// Send again from a failed divider: the person's message once more, on the agent the picker points at; the divider
@@ -444,15 +476,13 @@ pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
     items
 }
 
-/// After its items: 201go opens the handed text; 201gf's composer says the next send hands the thread over.
+/// After its items: 201go opens what was handed in its popover; 201gf's composer says the next send hands the thread over.
 pub fn stage(m: super::Moment, v: &mut ThreadView) {
     use super::Moment::*;
     v.model.goal = None;
     let at = v.model.items.iter().rposition(|i| matches!(i, Item::Switch(Switch { handed: Some(_), .. })));
-    if let (HandoffOpen201go, Some(ix)) = (m, at) {
-        if let Some(Item::Switch(Switch { handed: Some(h), .. })) = v.model.items.get_mut(ix) {
-            h.open = true;
-        }
+    if m == HandoffOpen201go {
+        v.switch_pop = at;
     }
     if m == HandoffFailed201gf {
         *v.switch_next.borrow_mut() = Some((None, of_row(&scene_row("context_handoff", "pending"))));

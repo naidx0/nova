@@ -2895,8 +2895,12 @@ pub(crate) fn code_card(
                 .bg(t.border_strong)
                 .debug_selector(move || format!("code-bar-{ix}-{n}"))
         });
+        // Held shorter than its cap (a popover's room), the code scrolls in what is left.
         div()
             .relative()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .id(gpui::ElementId::Name(
@@ -2925,6 +2929,7 @@ pub(crate) fn code_card(
             .debug_selector(move || sel.clone())
             .w_full()
             .min_w(px(0.))
+            .min_h(px(0.))
             .rounded(u(6.))
             .bg(t.fill)
             .flex()

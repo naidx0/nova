@@ -1,5 +1,5 @@
 //! Changing the agent mid-thread (core `context_handoff`): one quiet divider row per change, "Context handoff" or "Model
-//! changed" with the two models' names and an arrow, nothing else at rest; a press opens what was handed, read-only; a
+//! changed" with the two models' names and an arrow, nothing else at rest; a press opens what was handed in a popover; a
 //! failed handoff says why and offers Send again; the composer says a handoff before the send, and the send draws its
 //! divider at once, which the stored rows then settle.
 #![cfg(test)]
@@ -48,6 +48,17 @@ fn dividers(view: &gpui::Entity<ThreadView>, vcx: &mut VisualTestContext) -> Vec
     view.read_with(vcx, |v, _| v.model.items.iter().enumerate().filter_map(|(ix, i)| match i { Item::Switch(s) => Some((ix, s.clone())), _ => None }).collect())
 }
 
+/// The open popover of the divider at `ix` hangs off its line, never over it, as wide as it, and what it draws fits the
+/// popover (nothing cut).
+fn off_the_line(vcx: &mut VisualTestContext, ix: usize, line: Bounds<Pixels>) {
+    let pop = at(vcx, format!("switch-handed-{ix}")).expect("what was handed, drawn");
+    let placed = vcx.update(|_, cx| nova_kit::overlays::placed(cx)).expect("the popover is placed").0;
+    let (top, bottom) = (px(placed.y), px(placed.bottom()));
+    assert!(bottom <= line.top() + px(0.5) || top >= line.bottom() - px(0.5), "it hangs off the line, never over it: {placed:?} {line:?}");
+    assert!(pop.top() >= top - px(0.5) && pop.bottom() <= bottom + px(0.5), "its content fits it: {pop:?} {placed:?}");
+    assert!((pop.size.width - line.size.width).abs() < px(1.), "as wide as the divider: {pop:?} {line:?}");
+}
+
 fn handed(s: &Switch) -> &Handed {
     s.handed.as_ref().expect("a handoff's divider")
 }
@@ -83,45 +94,51 @@ fn a_model_change_and_a_handoff_are_one_quiet_divider_row_each(cx: &mut TestAppC
 }
 
 /// 201g then a press: the handoff's divider opens what was handed (turns, tokens, what was left out) and the handed text
-/// read-only. At the tail the opened text keeps its x in the body and the x closes it; up the thread a second press on
-/// the divider closes it.
+/// read-only, in a popover hung from the line; the thread under it does not move. A second press on the line, Escape or
+/// the text's own x closes it.
 #[gpui::test]
 fn a_press_on_the_handoff_opens_what_was_handed_and_the_handed_text(cx: &mut TestAppContext) {
     let (view, vcx) = scene(cx, "201g");
     let ix = dividers(&view, vcx)[1].0;
-    let rows = at(vcx, "thread-rows".into()).expect("the body");
     let line = at(vcx, format!("switch-line-{ix}")).expect("the divider");
+    let open = |vcx: &mut VisualTestContext| vcx.update(|_, cx| nova_kit::overlays::is_open(super::switch::HANDED, cx));
     vcx.simulate_click(line.center(), Modifiers::none());
     settle(vcx);
-    assert!(handed(&dividers(&view, vcx)[1].1).open);
-    let open = at(vcx, format!("switch-handed-{ix}")).expect("what was handed opens under the divider");
-    let line = at(vcx, format!("switch-line-{ix}")).expect("the divider, where the opened row put it");
-    assert!(open.top() >= line.bottom() - px(0.5), "under the line: {open:?} {line:?}");
+    assert!(open(vcx), "a press opens what was handed");
+    assert_eq!(at(vcx, format!("switch-line-{ix}")), Some(line), "the thread under it does not move");
+    off_the_line(vcx, ix, line);
     assert!(at(vcx, format!("code-card-{ix}-0")).is_some(), "the handed text, in a read-only card");
+
+    vcx.simulate_click(line.center(), Modifiers::none());
+    settle(vcx);
+    assert!(!open(vcx), "a second press on the line closes it");
+
+    vcx.simulate_click(line.center(), Modifiers::none());
+    settle(vcx);
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(!open(vcx), "Escape closes it");
+
+    vcx.simulate_click(line.center(), Modifiers::none());
+    settle(vcx);
     let x = at(vcx, format!("card-close-{ix}:code0")).expect("the handed text's x");
-    assert!(x.top() >= rows.top(), "the x is in the body, in reach: {x:?} {rows:?}");
     vcx.simulate_click(x.center(), Modifiers::none());
     settle(vcx);
-    assert!(at(vcx, format!("switch-handed-{ix}")).is_none(), "the x closes what was handed with the text");
-    let line = at(vcx, format!("switch-line-{ix}")).expect("the divider");
-    assert!(line.top() >= rows.top(), "closed, the divider is back in the body: {line:?}");
+    assert!(!open(vcx), "the text's x closes what was handed with it");
     vcx.simulate_click(line.center(), Modifiers::none());
     settle(vcx);
-    assert!(at(vcx, format!("switch-handed-{ix}")).is_some(), "a press after the x opens it again");
-
-    view.update(vcx, |v, _| v.list.scroll_to(gpui::ListOffset { item_ix: ix - 1, offset_in_item: px(0.) }));
-    settle(vcx);
-    let line = at(vcx, format!("switch-line-{ix}")).expect("the divider, up the thread");
-    vcx.simulate_click(line.center(), Modifiers::none());
-    settle(vcx);
-    assert!(at(vcx, format!("switch-handed-{ix}")).is_none(), "a second press closes it");
+    assert!(at(vcx, format!("code-card-{ix}-0")).is_some(), "opened again, the handed text is back");
 }
 
+/// 201go: the handoff's popover open, hung from the divider, which stays in view.
 #[gpui::test]
 fn scene_201go_is_the_handoff_opened(cx: &mut TestAppContext) {
     let (view, vcx) = scene(cx, "201go");
     let ix = dividers(&view, vcx)[1].0;
-    assert!(at(vcx, format!("switch-handed-{ix}")).is_some());
+    let line = at(vcx, format!("switch-line-{ix}")).expect("the divider");
+    let rows = at(vcx, "thread-rows".into()).expect("the body");
+    assert!(line.top() >= rows.top() && line.bottom() <= rows.bottom(), "the divider stays in view: {line:?} {rows:?}");
+    off_the_line(vcx, ix, line);
     assert!(at(vcx, format!("code-card-{ix}-0")).is_some());
 }
 

@@ -399,6 +399,10 @@ pub struct ThreadView {
     pub(crate) switch_next: std::cell::RefCell<super::switch::Next>,
     /// A divider a send drew that its stored rows have not settled yet: its row and the thread's newest message then.
     pub(crate) switch_live: Option<(usize, i64)>,
+    /// Where each handoff divider drew its line, for the popover a press opens.
+    pub(crate) switch_anchors: std::cell::RefCell<std::collections::HashMap<usize, nova_kit::overlays::AnchorSlot>>,
+    /// A scene's opened handoff (201go): its popover opens at the next draw.
+    pub(crate) switch_pop: Option<usize>,
     /// Whether the chat box asks for access ([`super::access_strip`]): read once when typing starts, `None` while the
     /// box is empty.
     access_ask: Option<bool>,
@@ -971,6 +975,8 @@ impl ThreadView {
             failover_note: None,
             switch_next: Default::default(),
             switch_live: None,
+            switch_anchors: Default::default(),
+            switch_pop: None,
             access_ask: None,
             paced: None,
             run_clock: None,
@@ -4302,6 +4308,9 @@ impl Render for ThreadView {
             self.settings_staged = true;
             self.settings_open = true;
             super::dm::open_overlay(cx.entity(), window, cx);
+        }
+        if let Some(ix) = self.switch_pop.take() {
+            super::switch::open_handed(cx.entity(), ix, self.switch_anchor(ix), window, cx);
         }
         if std::mem::take(&mut self.forced.plus_menu) {
             let size = window.viewport_size();
