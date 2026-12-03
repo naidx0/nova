@@ -31,6 +31,13 @@ impl ApiError {
             message: message.into(),
         }
     }
+    /// What the asker may not have: a path outside the roots another of the person's computers allows, or a secret.
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self {
+            code: "refused",
+            message: message.into(),
+        }
+    }
 }
 
 impl From<rusqlite::Error> for ApiError {

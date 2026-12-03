@@ -38,9 +38,10 @@ pub fn refused_in(folder: &Path, data: &Path, protected: &[PathBuf]) -> bool {
         .any(|p| p.starts_with(&folder) || folder.starts_with(&p))
 }
 
-/// [`refused_in`] on this process's folders: the data folder (`SEQUENCE_DATA`, else `~/.sequence`), the app's store in
-/// the OS app-data folder, and a debug profile's store (`SEQUENCE_DEBUG_PROFILE`). No home folder is an error.
-pub fn check(folder: &Path) -> Result<(), String> {
+/// This process's own folders: the data folder (`SEQUENCE_DATA`, else `~/.sequence`), and every folder Sequence keeps
+/// its data in, the data folder first, then the app's store in the OS app-data folder and a debug profile's store
+/// (`SEQUENCE_DEBUG_PROFILE`). No home folder is an error.
+pub fn own_folders() -> Result<(PathBuf, Vec<PathBuf>), String> {
     let env = |k: &str| {
         std::env::var_os(k)
             .filter(|v| !v.is_empty())
@@ -58,6 +59,12 @@ pub fn check(folder: &Path) -> Result<(), String> {
     let mut protected = vec![data.clone()];
     protected.extend(app_data.map(|d| d.join(STORE_ID)));
     protected.extend(env("SEQUENCE_DEBUG_PROFILE").map(|p| p.join("app")));
+    Ok((data, protected))
+}
+
+/// [`refused_in`] on this process's folders ([`own_folders`]).
+pub fn check(folder: &Path) -> Result<(), String> {
+    let (data, protected) = own_folders()?;
     if refused_in(folder, &data, &protected) {
         Err(REFUSED.into())
     } else {

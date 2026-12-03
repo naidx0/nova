@@ -16,7 +16,7 @@ const quiet = async (f) => {
 };
 
 /** Two ends of a link, wired together in memory: `say` lands in the other's log, `remember` in both stores. */
-function fakePair({ direct = false, deliver = true, slow } = {}) {
+function fakePair({ direct = false, deliver = true, slow, env = true } = {}) {
   const s = { joined: false, approved: false, linked: false };
   const heard = { maker: [], joiner: [] };
   const closed = { maker: false, joiner: false };
@@ -27,6 +27,7 @@ function fakePair({ direct = false, deliver = true, slow } = {}) {
     } else heard[other].push(text);
   };
   const mems = { maker: [], joiner: [] };
+  const threads = { maker: [], joiner: [] };
   const mk = (me, other) => ({
     async ask(v) {
       const ok = (x) => ({ ok: true, ...x });
@@ -64,6 +65,14 @@ function fakePair({ direct = false, deliver = true, slow } = {}) {
           return ok({ uid: "u1" });
         case "has_text":
           return ok({ has: mems[me].some((t) => t.includes(v.text)) });
+        case "make_thread":
+          threads[me].push({ title: v.title, status: "idle" });
+          return ok({ thread: threads[me].length });
+        case "env":
+          if (!env) return { ok: false, error: "That computer did not answer." };
+          if (v.method === "threads_list") return ok({ value: { threads: threads[other] } });
+          if (v.method === "dir_list") return ok({ value: { path: null, entries: [{ name: "home", dir: true }] } });
+          return { ok: false, error: `No command ${v.method}.` };
         default:
           return { ok: false, error: `not a command: ${v.cmd}` };
       }
@@ -91,8 +100,8 @@ const run = (nodes, opts = {}) =>
     check("joiner", nodes.joiner, { ...opts, code: "CHECK-CODE" }).then(end(nodes.joiner)),
   ]);
 
-test("the step list is the five the run reports, in order", () => {
-  assert.deepEqual(STEPS, ["link", "approve", "sync out", "sync back", "relay-only"]);
+test("the step list is the six the run reports, in order", () => {
+  assert.deepEqual(STEPS, ["link", "approve", "sync out", "sync back", "threads and folders", "relay-only"]);
 });
 
 test("two linked ends pass every step", async () => {
@@ -117,6 +126,15 @@ test("negative control: a step that cannot complete fails the run and names itse
     assert.equal(r["sync back"] === true, false);
     const code = await quiet(() => report(r));
     assert.equal(code, 1);
+  }
+});
+
+test("an end that cannot see the other's threads and folders fails that step", async () => {
+  const [m, j] = await run(fakePair({ env: false }), { stepMs: 2000 });
+  for (const r of [m, j]) {
+    assert.equal(r["threads and folders"], "the other computer's threads or folders never came over the env channel");
+    assert.equal(r["sync back"], true, "the steps before it still pass");
+    assert.equal(await quiet(() => report(r)), 1);
   }
 });
 

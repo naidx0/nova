@@ -1,0 +1,239 @@
+use super::*;
+use crate::peers::commands::{now_ms, PeersApp};
+use crate::peers::machine::{Machine, NetFactory};
+use crate::peers::net::{MemNetwork, Net};
+use crate::peers::testing::MemVault;
+use seq_peer::circle::Circle;
+use seq_peer::social::Friend;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// One throwaway computer: a peer store and a chat store in a temp folder, a key in memory (never the OS store), and a
+/// home of its own with a project in it, a secret folder, and a folder outside the home that is shared with nobody.
+struct Pc {
+    peers: Peers,
+    store: Arc<Mutex<Store>>,
+    key: KeyId,
+    home: PathBuf,
+    app: PathBuf,
+    elsewhere: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn mem(net: &MemNetwork) -> NetFactory {
+    let net = net.clone();
+    Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>))
+}
+
+fn pc(name: &str, net: &MemNetwork) -> Pc {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Machine::open(
+        &dir.path().join("peers"),
+        &MemVault::default(),
+        name,
+        mem(net),
+        now_ms(),
+    )
+    .unwrap();
+    m.set_device_name(name);
+    let key = m.key();
+    let home = dir.path().join("home");
+    let app = home.join("code").join("app");
+    let elsewhere = dir.path().join("elsewhere");
+    for d in [&app, &elsewhere, &home.join(".ssh")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(app.join("README.md"), "# App\n").unwrap();
+    std::fs::write(home.join(".ssh").join("id_ed25519"), "planted").unwrap();
+    Pc {
+        peers: Arc::new(PeersApp::on(m)),
+        store: Arc::new(Mutex::new(
+            Store::open(dir.path().join("sequence.db")).unwrap(),
+        )),
+        key,
+        home,
+        app,
+        elsewhere,
+        _dir: dir,
+    }
+}
+
+/// The computer's shared folders as the app reads them: its home, its projects from the store.
+fn roots_of(home: &Path) -> RootsOf {
+    let home = home.to_path_buf();
+    Box::new(move |s: &Store| {
+        let projects: Vec<PathBuf> = (s.projects().unwrap().into_iter())
+            .map(|p| PathBuf::from(p.path))
+            .collect();
+        Roots::new(Some(&home), &projects, &[])
+    })
+}
+
+fn start(p: &Pc) -> EnvHandle {
+    spawn(p.store.clone(), p.peers.clone(), roots_of(&p.home)).expect("the node runs")
+}
+
+/// The first computer founds the circle and admits the others; each starts its network with the circle known.
+fn circle(pcs: &[&Pc]) {
+    let id = |p: &Pc| p.peers.with_quiet(|m| Ok(m.identity().clone())).unwrap();
+    let first = id(pcs[0]);
+    let mut c = Circle::found(&first, "Laptop", 1);
+    for p in &pcs[1..] {
+        c.add(&first, p.key, "Studio", 2).unwrap();
+    }
+    for p in pcs {
+        p.peers
+            .with_quiet(|m| {
+                assert!(m.social.set_circle(c.entries()));
+                m.go_online()?;
+                m.sync_links();
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+fn befriend(p: &Pc, other: &Pc, name: &str) {
+    p.peers
+        .with_quiet(|m| {
+            m.social.add_friend(Friend {
+                key: other.key,
+                person_id: name.to_lowercase(),
+                name: name.into(),
+                since: 1,
+                addr: None,
+            });
+            m.go_online()?;
+            m.sync_links();
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// The laptop sees the studio's threads with their status and its projects, browses a project folder there and reads a
+/// file in it; a folder the studio does not share is refused, and so is a secret.
+#[test]
+fn your_computers_list_each_others_threads_and_projects_and_browse_a_folder() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    {
+        let st = studio.store.lock().unwrap();
+        let t = st.create_thread("Fix the build", "claude", None).unwrap();
+        st.set_status(t, "running").unwrap();
+        assert!(st.add_project("app", "app", &s(&studio.app)).unwrap());
+    }
+    let here = start(&laptop);
+    let there = start(&studio);
+    let ask = |method: &str, args: Value| here.call(studio.key, method, args, WAIT);
+
+    let me = ask("env_describe", json!({})).unwrap();
+    assert_eq!(
+        (me["name"].as_str(), me["online"].as_bool()),
+        (Some("Studio"), Some(true))
+    );
+    let threads = ask("threads_list", json!({})).unwrap();
+    let fix = (threads["threads"].as_array().unwrap().iter())
+        .find(|t| t["title"] == "Fix the build")
+        .unwrap_or_else(|| panic!("the studio's thread is listed: {threads}"));
+    assert_eq!(fix["status"], "running");
+    let projects = ask("projects_list", json!({})).unwrap();
+    assert_eq!(projects["projects"][0]["path"], s(&studio.app).as_str());
+
+    let top = ask("dir_list", json!({})).unwrap();
+    let listed: Vec<&str> = (top["entries"].as_array().unwrap().iter())
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        listed,
+        ["home"],
+        "the studio's home; its project is inside it"
+    );
+    let home = ask("dir_list", json!({ "path": s(&studio.home) })).unwrap();
+    let entries = home["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "no .ssh: {home}");
+    assert_eq!(
+        (entries[0]["name"].as_str(), entries[0]["dir"].as_bool()),
+        (Some("code"), Some(true))
+    );
+    let app = ask("dir_list", json!({ "path": s(&studio.app) })).unwrap();
+    assert_eq!(app["entries"][0]["name"], "README.md");
+    let readme = ask(
+        "file_read",
+        json!({ "path": s(&studio.app.join("README.md")) }),
+    )
+    .unwrap();
+    assert_eq!(readme["text"], "# App\n");
+
+    for path in [studio.elsewhere.clone(), studio.home.join(".ssh")] {
+        let no = ask("dir_list", json!({ "path": s(&path) })).unwrap_err();
+        assert_eq!(no.code, "refused", "{}: {no:?}", path.display());
+    }
+    assert_eq!(
+        there.served.load(SeqCst),
+        9,
+        "the studio answered every call"
+    );
+    // The laptop's own folders were never asked for.
+    assert_eq!(here.served.load(SeqCst), 0);
+}
+
+/// A friend's key is refused before any method runs: the studio's node keeps the channel to its circle, and when a
+/// frame gets past that, the channel's own gate refuses it. The circle computer is still answered.
+#[test]
+fn a_friend_is_refused_before_any_method_runs() {
+    let net = MemNetwork::new();
+    let (laptop, studio, friend) = (pc("Laptop", &net), pc("Studio", &net), pc("Ana", &net));
+    circle(&[&laptop, &studio]);
+    befriend(&studio, &friend, "Ana");
+    befriend(&friend, &studio, "Rae");
+    let asks = start(&friend);
+    let there = start(&studio);
+    let _here = start(&laptop);
+    // A friend whose node does not keep the channel to a circle (as an honest one does) still reaches nothing.
+    friend
+        .peers
+        .with_quiet(|m| {
+            m.net.restrict(seq_peer::env::CHANNEL, vec![studio.key]);
+            Ok(())
+        })
+        .unwrap();
+    let no = asks
+        .call(
+            studio.key,
+            "threads_list",
+            json!({}),
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+    assert_eq!(no.code, "offline", "the studio's node dropped it: {no:?}");
+    // With the studio's node letting the friend's frames through, the channel's own gate refuses them.
+    studio
+        .peers
+        .with_quiet(|m| {
+            m.net
+                .restrict(seq_peer::env::CHANNEL, vec![laptop.key, friend.key]);
+            Ok(())
+        })
+        .unwrap();
+    let no = asks
+        .call(studio.key, "threads_list", json!({}), WAIT)
+        .unwrap_err();
+    assert_eq!(
+        (no.code.as_str(), no.message.as_str()),
+        ("forbidden", seq_peer::env::NOT_YOURS)
+    );
+    assert_eq!(there.served.load(SeqCst), 0, "no method ran for the friend");
+    // Control: the laptop, in the circle, is answered.
+    let yes = _here
+        .call(studio.key, "env_describe", json!({}), WAIT)
+        .unwrap();
+    assert_eq!(yes["name"], "Studio");
+    assert_eq!(there.served.load(SeqCst), 1);
+}
