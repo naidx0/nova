@@ -8592,6 +8592,40 @@ mod tests {
         assert!(t.m[0].social.is_device(&t.m[1].key()) && t.m[1].social.is_device(&t.m[0].key()));
     }
 
+    /// A computer added on another one is said once on each computer that hears of it in the circle, as having joined:
+    /// not through the account, since it may have come by a code typed there. The computer that added it by a typed
+    /// code, and the one that joined, say nothing.
+    #[test]
+    fn a_computer_added_on_another_is_said_once_as_joined_on_every_other_one() {
+        use super::super::github_link::{joined, joined_seen};
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        t.pair(0, 1);
+        t.run(20);
+        assert!(
+            joined(&t.m[0]).is_empty() && joined(&t.m[1]).is_empty(),
+            "control: the two a typed code linked say nothing"
+        );
+        t.pair(1, 2);
+        let phone = t.m[2].key().to_hex();
+        t.until("home hears of the phone in the circle", |t| {
+            names(&t.m[0]).contains(&"Phone".to_string())
+        });
+        t.run(20);
+        let said = joined(&t.m[0]);
+        assert_eq!(said.len(), 1, "home says the phone joined: {said:?}");
+        assert_eq!(
+            (said[0].name.as_str(), said[0].key.as_str(), said[0].account),
+            ("Phone", phone.as_str(), false),
+            "joined, not through the account"
+        );
+        assert!(joined(&t.m[1]).is_empty(), "the laptop added it: nothing");
+        assert!(joined(&t.m[2]).is_empty(), "the phone joined: nothing");
+        joined_seen(&mut t.m[0], &phone).unwrap();
+        t.run(20);
+        assert!(joined(&t.m[0]).is_empty(), "said once");
+    }
+
     /// 757: the laptop is linked by the home computer but has not heard its circle yet (the circle frame comes on its
     /// own, after the yes). Its yes to the phone would found a second circle that never merges with the home's, so the
     /// home would never list the phone: the yes is refused with the reason, the phone keeps waiting, no circle is made.

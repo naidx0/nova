@@ -575,6 +575,11 @@ pub enum SocialEvent {
     },
     /// The device circle changed: keep its entries.
     Circle,
+    /// Another member added `key` to the circle this computer was already in (heard in the circle, not linked here):
+    /// the person is told once on each of their computers.
+    Joined {
+        key: KeyId,
+    },
     /// `key` removed this computer from the circle, under the name this one knew it by: the link has ended there.
     EndedThere {
         key: KeyId,
@@ -1999,6 +2004,11 @@ impl Social {
                     return;
                 }
                 let before = self.device_keys();
+                // The members of the circle this computer is in with others: a merge that adds one is a computer that
+                // joined (adopting a circle is this computer joining, and says nothing).
+                let had: Option<Vec<KeyId>> = (self.circle.as_ref())
+                    .filter(|c| c.members().count() > 1)
+                    .map(|c| c.members().map(|m| m.key).collect());
                 let (me, left) = (self.key(), &self.left);
                 let adopt = |e: &[Signed]| match Circle::from_entries(e) {
                     // 1020: a circle this computer left by starting again is another circle for good.
@@ -2019,7 +2029,21 @@ impl Social {
                         .map(|()| true),
                 };
                 match changed {
-                    Ok(true) => self.circle_changed(before),
+                    Ok(true) => {
+                        let joined: Vec<KeyId> = (had.zip(self.circle.as_ref()).into_iter())
+                            .flat_map(|(had, c)| {
+                                c.members()
+                                    .map(|m| m.key)
+                                    .filter(|k| !had.contains(k))
+                                    .collect::<Vec<_>>()
+                            })
+                            .filter(|k| *k != me && !self.devices.iter().any(|d| d.key == *k))
+                            .collect();
+                        self.circle_changed(before);
+                        for key in joined {
+                            self.events.push(SocialEvent::Joined { key });
+                        }
+                    }
                     Ok(false) => {}
                     Err(_) => self.events.push(drop("circle does not verify")),
                 }

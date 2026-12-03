@@ -421,7 +421,8 @@ fn direct(m: &Machine, key: &str) -> bool {
     KeyId::from_hex(key).is_some_and(|k| m.social.devices().iter().any(|d| d.key == k))
 }
 
-/// Where a computer keeps the computers its account linked that its person has not been told of yet.
+/// Where a computer keeps the computers that joined its person's devices (linked here by the account, or heard of in
+/// the circle as added on another computer) that its person has not been told of yet.
 const JOINED: &str = "account_joined";
 
 /// Where a computer keeps that its launch started it linking by the person's GitHub account and the person has not
@@ -436,11 +437,14 @@ pub fn account_start_unread(m: &Machine) -> bool {
         .unwrap_or(false)
 }
 
-/// A computer the person's GitHub account linked to this one, not yet told: the app says so once, with Remove.
+/// A computer that joined the person's devices, not yet told: the app says so once, with Remove.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Joined {
     pub key: String,
     pub name: String,
+    /// This computer linked it through the person's GitHub account itself. One heard of in the circle may have come
+    /// by a code typed on another computer, so only these say the account.
+    pub account: bool,
 }
 
 fn untold(m: &Machine) -> Vec<KeyId> {
@@ -458,8 +462,9 @@ fn prune_joined(m: &mut Machine) {
     }
 }
 
-/// The account linked `key` here: kept until the person is told.
-fn note_joined(m: &mut Machine, key: KeyId) {
+/// `key` joined: the account linked it here, or another computer added it to the circle. Kept until the person is
+/// told.
+pub(crate) fn note_joined(m: &mut Machine, key: KeyId) {
     let mut keys = untold(m);
     if !keys.contains(&key) {
         keys.push(key);
@@ -468,7 +473,7 @@ fn note_joined(m: &mut Machine, key: KeyId) {
     }
 }
 
-/// The computers the account linked here that the person has not been told of, while they stay linked.
+/// The computers that joined that the person has not been told of, while they stay linked.
 pub fn joined(m: &Machine) -> Vec<Joined> {
     let rows = m.device_list().devices;
     (untold(m).iter())
@@ -476,6 +481,7 @@ pub fn joined(m: &Machine) -> Vec<Joined> {
         .map(|d| Joined {
             key: d.key.clone(),
             name: d.name.clone(),
+            account: d.account,
         })
         .collect()
 }
@@ -488,7 +494,7 @@ pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
 }
 
 impl crate::Api {
-    /// The computers the person's GitHub account linked to this one that the person has not been told of yet.
+    /// The computers that joined the person's devices that the person has not been told of yet.
     pub fn devices_joined(&self) -> Vec<Joined> {
         (self.peers())
             .and_then(|p| p.with_quiet(|m| Ok(joined(m))))

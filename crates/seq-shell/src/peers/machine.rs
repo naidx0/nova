@@ -3110,6 +3110,7 @@ impl Machine {
                     }
                     self.emit("devices://changed", json!({}));
                 }
+                SocialEvent::Joined { key } => super::github_link::note_joined(self, key),
                 SocialEvent::EndedThere { key, name } => {
                     if let Err(e) = self.on_ended_there(key, name) {
                         self.note_error(e);

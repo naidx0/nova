@@ -59,6 +59,14 @@ pub fn qr_text(rows: &[Vec<bool>]) -> String {
     s
 }
 
+/// The first two groups of a computer's fingerprint (`key` in hex), as the app shows them under its name.
+fn short_key(key: &str) -> String {
+    let fingerprint = (seq_peer::id::KeyId::from_hex(key))
+        .map(|k| k.fingerprint())
+        .unwrap_or_default();
+    fingerprint.split(' ').take(2).collect::<Vec<_>>().join(" ")
+}
+
 /// One pass of linking: a device code while no computer is linked (a new one when it runs out, none after `--join` or
 /// `--github`), a question for each computer that asks to link or whose code this one used and that said yes, and the
 /// typed answer to it (`yes` links once the pairing numbers match; anything else says no). Each computer the account
@@ -71,8 +79,14 @@ pub fn link_step(
     now: i64,
 ) -> R<()> {
     for j in crate::peers::github_link::joined(m) {
+        // Only a computer this one linked by the account says the account: one heard of in the circle may have come by
+        // a code typed on another computer, so it says the computer joined and the start of its key.
+        let line = match j.account {
+            true => format!("Linked {} through your GitHub account.", j.name),
+            false => format!("{} joined your devices. Key {}.", j.name, short_key(&j.key)),
+        };
         // Told only once the line is written: one a closed or full terminal never took is said at the next step.
-        if writeln!(out, "Linked {} through your GitHub account.", j.name).is_ok() {
+        if writeln!(out, "{line}").is_ok() {
             crate::peers::github_link::joined_seen(m, &j.key)?;
             l.said_linked = true;
         }
@@ -1356,6 +1370,85 @@ mod tests {
             "linked again: {}",
             screen.text()
         );
+    }
+
+    /// A computer another one added by a typed code is said once on a server that hears of it in the circle, in one line
+    /// with its name and the start of its key: the server cannot know how it was added, so it never says the account.
+    /// The computer the server linked by a typed code itself is not said.
+    #[test]
+    fn a_server_says_in_one_line_a_computer_another_one_added() {
+        fn pump(m: &mut [Machine], now: &mut i64) {
+            *now += 20;
+            for x in m.iter_mut() {
+                x.pump(*now).unwrap();
+            }
+        }
+        /// `maker` shows a code, `joiner` (after it) uses it, and both people say yes.
+        fn pair(m: &mut [Machine], maker: usize, joiner: usize, now: &mut i64) {
+            let code = m[maker].device_code(*now).unwrap().code;
+            let t = *now;
+            let (lo, hi) = m.split_at_mut(joiner);
+            let r = (hi[0].redeem_blocking(&code, true, t, || lo[maker].pump(t).unwrap())).unwrap();
+            assert_eq!(r["reply"], "pending", "{r}");
+            let (mk, jk) = (m[maker].key().to_hex(), m[joiner].key().to_hex());
+            for _ in 0..3000 {
+                pump(m, now);
+                let ask = m[maker]
+                    .device_list()
+                    .waiting
+                    .first()
+                    .map(|w| w.request.clone());
+                if let Some(id) = ask {
+                    m[maker].approve_join(&id, true, *now).unwrap();
+                }
+                if m[joiner]
+                    .device_list()
+                    .confirm
+                    .iter()
+                    .any(|c| c.request == mk)
+                {
+                    m[joiner].confirm_pairing(&mk, true, *now).unwrap();
+                }
+                if m[maker].is_linked(&jk) && m[joiner].is_linked(&mk) {
+                    return;
+                }
+            }
+            panic!("never linked");
+        }
+        let net = MemNetwork::default();
+        let mut m: Vec<Machine> = ["build-box", "Rae's laptop", "Phone"]
+            .iter()
+            .map(|name| {
+                let mut x = machine(&net, "Rae");
+                x.set_device_name(name);
+                x
+            })
+            .collect();
+        let mut now = T0;
+        pair(&mut m, 0, 1, &mut now);
+        let (mut l, mut out) = (Linking::default(), Vec::<u8>::new());
+        link_step(&mut m[0], &mut l, None, &mut out, now).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            "",
+            "control: the laptop it linked is not said"
+        );
+        pair(&mut m, 1, 2, &mut now);
+        for _ in 0..3000 {
+            if m[0].device_list().devices.iter().any(|d| d.name == "Phone") {
+                break;
+            }
+            pump(&mut m, &mut now);
+        }
+        let fingerprint = m[2].key().fingerprint();
+        let start: Vec<&str> = fingerprint.split(' ').take(2).collect();
+        link_step(&mut m[0], &mut l, None, &mut out, now).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            format!("Phone joined your devices. Key {}.\n", start.join(" "))
+        );
+        link_step(&mut m[0], &mut l, None, &mut out, now).unwrap();
+        assert_eq!(out.iter().filter(|b| **b == b'\n').count(), 1, "said once");
     }
 
     /// A line the terminal never took (a closed or full pipe) did not tell the person: the computer stays to be said
