@@ -8,7 +8,11 @@
 //! - Each pair of machines agrees a fresh session with an ephemeral X25519 exchange, authenticated by their machine
 //!   keys: each side signs both ephemeral keys and the other side's identity with its ed25519 machine key (a signed
 //!   Diffie-Hellman). The machine key only ever signs. Traffic recorded today stays sealed if a machine key leaks
-//!   later (forward secrecy), and a replayed handshake gives an attacker nothing: the answer carries a new key.
+//!   later (forward secrecy), and a replayed handshake gives an attacker nothing: it makes no new session, and the
+//!   answer sent again is the one that already went over the wire.
+//! - A handshake with no answer yet is sent again as it was, never replaced: the other machine may have answered it
+//!   and sealed frames under that session already, and the answer, read late, still opens them. That machine answers
+//!   the same handshake again with the same answer while its session stands, and anew once a reset ended it.
 //! - Frames are sealed with XChaCha20-Poly1305 under one key per direction (HKDF-SHA256 over the exchange), with a
 //!   random 24-byte nonce and the header (sender, recipient, session, counter) as associated data.
 //! - Replay protection by sequence: each frame carries a counter and the receiver keeps a window of the last 1024,
@@ -220,6 +224,8 @@ struct Link {
     queue: VecDeque<Vec<u8>>,
     queued: usize,
     seen: VecDeque<[u8; 16]>,
+    /// The handshake the current session answered (its nonce), that session's id and the answer as sent.
+    answered: Option<([u8; 16], [u8; 8], Vec<u8>)>,
     used: u64,
 }
 
@@ -281,6 +287,15 @@ impl<T: Transport> Sealed<T> {
         self.start.elapsed().as_millis() as i64
     }
 
+    /// Tests: `d` passes on this machine's clock with nothing read or sent meanwhile.
+    #[cfg(test)]
+    fn later(&mut self, d: Duration) {
+        self.start = self.start.checked_sub(d).expect("a clock that far back");
+        for s in self.links.values_mut().filter_map(|l| l.started.as_mut()) {
+            s.at = s.at.checked_sub(d).expect("a clock that far back");
+        }
+    }
+
     fn link(&mut self, k: KeyId) -> &mut Link {
         self.clock += 1;
         if !self.links.contains_key(&k) && self.links.len() >= MAX_LINKS {
@@ -302,6 +317,20 @@ impl<T: Transport> Sealed<T> {
 
     fn drop_frame(&mut self) {
         self.stats.dropped += 1;
+    }
+
+    /// Send the handshake that waits for an answer from `to` again as it was, or start one.
+    fn handshake(&mut self, to: KeyId) -> Result<(), TransportError> {
+        let waiting =
+            (self.links.get(&to).and_then(|l| l.started.as_ref())).map(|s| s.init.clone());
+        let Some(init) = waiting else {
+            return self.send_init(to);
+        };
+        self.inner.send(&Route::Peer(to), init)?;
+        if let Some(s) = self.link(to).started.as_mut() {
+            s.at = Instant::now();
+        }
+        Ok(())
     }
 
     /// Start a handshake with `to`.
@@ -396,7 +425,7 @@ impl<T: Transport> Sealed<T> {
                 .as_ref()
                 .is_none_or(|s| s.at.elapsed() >= INIT_RETRY)
             {
-                let _ = self.send_init(k);
+                let _ = self.handshake(k);
             }
         }
     }
@@ -431,6 +460,15 @@ impl<T: Transport> Sealed<T> {
         }
         let link = self.link(from);
         if link.seen.contains(&nonce) {
+            // Its answer was lost, or this is a replay: the same answer again while its session stands, nothing new.
+            let again = (link.answered.as_ref())
+                .filter(|(n, sid, _)| {
+                    *n == nonce && link.cur.as_ref().is_some_and(|s| s.sid == *sid)
+                })
+                .map(|(.., reply)| reply.clone());
+            if let Some(reply) = again {
+                let _ = self.inner.send(&Route::Peer(from), reply);
+            }
             return;
         }
         // Both sides started at once: the lower key leads, the other answers it. Its handshake goes again as it was,
@@ -455,13 +493,15 @@ impl<T: Transport> Sealed<T> {
         reply.extend_from_slice(&ei);
         reply.extend_from_slice(&er);
         reply.extend_from_slice(&sig);
-        // The initiator starts again if this answer is lost.
-        let _ = self.inner.send(&Route::Peer(from), encode(&reply));
+        // The initiator sends its handshake again if this answer is lost.
+        let reply = encode(&reply);
+        let _ = self.inner.send(&Route::Peer(from), reply.clone());
         let link = self.link(from);
         if link.seen.len() >= SEEN_INITS {
             link.seen.pop_front();
         }
         link.seen.push_back(nonce);
+        link.answered = Some((nonce, session.sid, reply));
         link.prev = link.cur.take();
         link.cur = Some(session);
         link.started = None;
@@ -562,7 +602,11 @@ impl<T: Transport> Sealed<T> {
             return;
         };
         if l.cur.as_ref().is_some_and(|s| s.sid == sid) {
-            // The next frame for this machine starts a new session.
+            // The next frame for this machine starts a new session. The other machine lacks this one: the handshake
+            // it answered, sent again, is answered anew.
+            if let Some((nonce, ..)) = l.answered.take_if(|(_, s, _)| *s == sid) {
+                l.seen.retain(|n| *n != nonce);
+            }
             l.cur = l.prev.take();
         } else if l.prev.as_ref().is_some_and(|s| s.sid == sid) {
             l.prev = None;
@@ -606,7 +650,7 @@ impl<T: Transport> Transport for Sealed<T> {
                 .is_none_or(|s| s.at.elapsed() >= INIT_RETRY);
         if start {
             // Offline or full: the frame is not taken, the caller sees why.
-            self.send_init(k)?;
+            self.handshake(k)?;
         }
         let l = self.link(k);
         l.queued += bytes.len();
@@ -631,7 +675,7 @@ impl<T: Transport> Transport for Sealed<T> {
                             .get(k)
                             .is_some_and(|l| l.cur.is_none() && !l.queue.is_empty());
                         if waiting {
-                            let _ = self.send_init(*k);
+                            let _ = self.handshake(*k);
                         }
                     }
                     return Some(Received::Link(ev));
@@ -910,6 +954,102 @@ mod tests {
         });
         take(&mut b);
         assert!(b.has_session(&a.local()));
+    }
+
+    /// The machine that started a handshake is not read for a while (its app was busy, or nobody pumped it), so the
+    /// retry timer runs out before it reads the answer already waiting for it. The other machine took that session
+    /// on answering and sealed a frame under it at once: the frame opens, and nothing is lost either way.
+    #[test]
+    fn an_answer_read_after_the_retry_timer_still_opens_what_was_sealed_under_it() {
+        let (mut a, mut b) = (machine(1), machine(2));
+        a.send(&Route::Peer(b.local()), b"profile".to_vec())
+            .unwrap();
+        carry(&mut a, &mut b, Some);
+        assert!(
+            take(&mut b).is_empty() && b.has_session(&a.local()),
+            "b answered and took the session"
+        );
+        b.send(&Route::Peer(a.local()), b"invitation".to_vec())
+            .unwrap();
+        assert_eq!(
+            carry(&mut b, &mut a, Some).len(),
+            2,
+            "the answer, then the invitation sealed under it"
+        );
+        a.later(INIT_RETRY * 4);
+        assert_eq!(
+            take(&mut a),
+            vec![b"invitation".to_vec()],
+            "the invitation opens"
+        );
+        let (at_a, at_b) = settle(&mut a, &mut b);
+        assert_eq!((at_a, at_b), (vec![], vec![b"profile".to_vec()]));
+        assert_eq!(
+            a.links[&b.local()].cur.as_ref().unwrap().sid,
+            b.links[&a.local()].cur.as_ref().unwrap().sid
+        );
+        assert_eq!(
+            a.stats().dropped + b.stats().dropped,
+            1,
+            "only the answer sent again, which a no longer waits for"
+        );
+    }
+
+    /// The answer to a handshake is lost on the way. The retry is the same handshake, and the other machine, which took
+    /// its session already, answers it the same again: both end on that one session, and no new one is made.
+    #[test]
+    fn a_lost_answer_is_sent_again_for_the_same_handshake() {
+        let (mut a, mut b) = (machine(1), machine(2));
+        a.send(&Route::Peer(b.local()), b"hello b".to_vec())
+            .unwrap();
+        carry(&mut a, &mut b, Some);
+        take(&mut b);
+        let sid = b.links[&a.local()].cur.as_ref().unwrap().sid;
+        assert_eq!(
+            carry(&mut b, &mut a, |_| None).len(),
+            1,
+            "the answer is lost"
+        );
+        take(&mut a);
+        a.later(INIT_RETRY);
+        let (_, at_b) = settle(&mut a, &mut b);
+        assert_eq!(at_b, vec![b"hello b".to_vec()]);
+        assert_eq!(
+            a.links[&b.local()].cur.as_ref().unwrap().sid,
+            sid,
+            "a took the session b answered with"
+        );
+        assert_eq!(
+            b.links[&a.local()].cur.as_ref().unwrap().sid,
+            sid,
+            "b made no new one"
+        );
+        assert_eq!(a.stats().handshakes, 1, "one handshake, sent twice");
+    }
+
+    /// The answer is lost but a frame sealed under its session arrives: the starter cannot open it and says so with a
+    /// signed reset, which ends that session on the other machine. The same handshake, sent again, then gets a new
+    /// answer, and the starter's frame goes through.
+    #[test]
+    fn a_handshake_whose_session_was_reset_is_answered_anew() {
+        let (mut a, mut b) = (machine(1), machine(2));
+        a.send(&Route::Peer(b.local()), b"hello b".to_vec())
+            .unwrap();
+        carry(&mut a, &mut b, Some);
+        take(&mut b);
+        b.send(&Route::Peer(a.local()), b"lost".to_vec()).unwrap();
+        let mut first = true;
+        carry(&mut b, &mut a, |f| {
+            (!std::mem::take(&mut first)).then_some(f)
+        });
+        assert!(take(&mut a).is_empty(), "a has no session for it");
+        carry(&mut a, &mut b, Some);
+        take(&mut b);
+        assert!(!b.has_session(&a.local()), "the reset ended b's session");
+        a.later(INIT_RETRY);
+        let (_, at_b) = settle(&mut a, &mut b);
+        assert_eq!(at_b, vec![b"hello b".to_vec()]);
+        assert!(a.has_session(&b.local()) && b.has_session(&a.local()));
     }
 
     #[test]
