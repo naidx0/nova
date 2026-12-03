@@ -409,11 +409,7 @@ pub fn members() -> Vec<Member> {
 pub fn members_for(filter: usize) -> Vec<Member> {
     members()
         .into_iter()
-        .filter(|m| match filter {
-            1 => m.role == "Owner" || m.role == "Admin",
-            2 => false,
-            _ => true,
-        })
+        .filter(|m| filter != 1 || m.role == "Owner" || m.role == "Admin")
         .collect()
 }
 
