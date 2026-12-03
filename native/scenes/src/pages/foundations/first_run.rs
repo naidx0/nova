@@ -1379,6 +1379,8 @@ mod tests {
     /// row said "Turn on remote debugging in Chrome" and never showed where. Now, while their Chrome's switch is off,
     /// the row shows the address itself as text they can select, with Copy, which puts it on the clipboard and says
     /// Copied; it stays while the attach waits. A Chrome that already listens needs no address (control).
+    // The kit records painted runs in debug builds only.
+    #[cfg(debug_assertions)]
     #[gpui::test]
     fn the_chrome_row_shows_its_address_with_copy(cx: &mut gpui::TestAppContext) {
         use crate::pages::settings::browser::{self, Attaching};

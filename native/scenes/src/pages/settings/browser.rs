@@ -604,6 +604,8 @@ mod tests {
     /// Nova 0.2.1: the remote debugging page's address was never shown and could not be copied. Settings >
     /// Browser shares the first run's attach, so its row shows the address too while their Chrome is chosen with its
     /// switch off: selectable, with Copy, which puts it on the clipboard and says Copied. Attached: no address (control).
+    // The kit records painted runs in debug builds only.
+    #[cfg(debug_assertions)]
     #[gpui::test]
     fn the_browser_row_shows_the_switch_address_with_copy(cx: &mut gpui::TestAppContext) {
         cx.update(nova_kit::theme::init);
