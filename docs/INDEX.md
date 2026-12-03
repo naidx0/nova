@@ -10,6 +10,7 @@ and the doc gets fixed.
 | [README.md](../README.md) | What Nova is, install, build from source |
 | [INSTALL.md](INSTALL.md) | Install, update, start over and uninstall |
 | [USING.md](USING.md) | How to use Nova, screen by screen |
+| [TEAM-FILE.md](TEAM-FILE.md) | What a team file holds, what it never holds, and what import refuses |
 | [release-notes/](release-notes/) | What each release changed |
 
 ## Contributing
