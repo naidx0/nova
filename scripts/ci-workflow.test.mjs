@@ -216,6 +216,11 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.match(run("rust"), /-E "not \(\$MACOS_TESTS\)"/, "Linux leaves out exactly the macOS ones");
   assert.match(runner("rust-macos"), /macos/);
   assert.match(run("rust-macos"), /cargo nextest run --locked -p seq-shell --no-fail-fast -E "\$MACOS_TESTS"/, "macOS runs exactly them");
+  // There they run against the real OS keyring on purpose, asked for by name; every other test run keeps its secrets in a
+  // throwaway store (seq-shell's OS_KEYRING_TEST_VAR), so a local run never reaches the person's keychain.
+  const macTests = job("rust-macos").steps.find((s) => /-E "\$MACOS_TESTS"/.test(s.run ?? ""));
+  assert.equal(macTests?.env?.SEQUENCE_TEST_OS_KEYRING, "1", "the macOS tests ask for the real keyring");
+  assert.ok(!JSON.stringify(job("rust")).includes("SEQUENCE_TEST_OS_KEYRING"), "Linux keeps the throwaway store");
   for (const [j, re] of [["linux", /ubuntu/], ["macos", /macos/], ["windows", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));
