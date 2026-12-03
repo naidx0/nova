@@ -30,4 +30,6 @@ tokio = { workspace = true, features = ["signal"] }
 
 # harness_tools uses seq_providers::test_support: a daemon-only build (clippy -p sequence-daemon) needs the feature itself.
 [dev-dependencies]
+# Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
+seq-vault = { path = "../seq-vault", features = ["testing"] }
 seq-providers = { path = "../seq-providers", features = ["test-support"] }

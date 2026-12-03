@@ -62,6 +62,10 @@ embed-resource = "3.0"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 # tests/idle_watcher.rs: the file watcher's own loop thread, found by name and read by cycle time.
+[dev-dependencies]
+# Tests keep their secrets in a throwaway store, never the OS credential store (seq-vault `testing`).
+seq-vault = { path = "../../crates/seq-vault", features = ["testing"] }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 nova-surfaces = { workspace = true, features = ["webview"] }
 objc2 = "0.6"

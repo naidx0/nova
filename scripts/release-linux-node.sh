@@ -34,6 +34,8 @@ for cpu in $cpus; do
       if [ $cpu = x86_64 ]; then rustup target add $triple >/dev/null; cargo install -q --locked cargo-zigbuild; fi
       $build -q --locked --release --target $triple -p seq-shell --features peers,static-node --bin seq-node
       cp /target/$triple/release/seq-node /out/seq-node-$triple/"
+  # A shipped binary never has seq-vault's test switch (scripts/test-switch-check.mjs).
+  node scripts/test-switch-check.mjs "$work/seq-node-$triple/seq-node"
   tar --no-xattrs --no-mac-metadata -czf "$OUT/seq-node-$triple.tar.gz" -C "$work" "seq-node-$triple"
   (cd "$OUT" && shasum -a 256 "seq-node-$triple.tar.gz" > "seq-node-$triple.tar.gz.sha256")
   rm -rf "$work"

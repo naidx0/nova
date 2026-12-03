@@ -194,6 +194,7 @@ function main(argv) {
   const dir = mkdtempSync(join(tmpdir(), "nova-keychain-probe-"));
   try {
     const { runner } = build(dir);
+    const kept = log !== null;
     log ??= join(dir, "probe.log");
     rmSync(log, { force: true });
     const host = /host: (\S+)/.exec(spawnSync("rustc", ["-vV"], { encoding: "utf8", windowsHide: true }).stdout ?? "")?.[1];
@@ -201,7 +202,8 @@ function main(argv) {
     const r = spawnSync(cmd[0], cmd.slice(1), { stdio: "inherit", windowsHide: true, env: plainEnv(process.env, { KCPROBE_LOG: log, [runnerVar(host)]: runner }) });
     const parsed = parseLog(existsSync(log) ? readFileSync(log, "utf8") : "");
     const bad = verdict(parsed);
-    console.log(`keychain-probe: ${parsed.loaded} processes probed, ${parsed.calls.length} Keychain call(s); log ${log}`);
+    const where = kept ? `log ${log}` : "pass --log FILE to keep the log";
+    console.log(`keychain-probe: ${parsed.loaded} processes probed, ${parsed.calls.length} Keychain call(s); ${where}`);
     for (const b of bad) console.log(`keychain-probe: ${b}`);
     if (bad.length) return 1;
     return r.status ?? 1;

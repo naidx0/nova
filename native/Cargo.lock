@@ -5382,6 +5382,7 @@ dependencies = [
  "seq-providers",
  "seq-shell",
  "seq-usage",
+ "seq-vault",
  "sequence-core",
  "serde",
  "serde_json",
@@ -5418,6 +5419,7 @@ dependencies = [
  "rusqlite",
  "seq-providers",
  "seq-shell",
+ "seq-vault",
  "serde",
  "serde_json",
 ]
