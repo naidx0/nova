@@ -34,9 +34,10 @@
 //! so the direct addresses its other computers remember still reach it after a restart. The port tells a relay nothing
 //! the key does not, but whoever watches this computer's traffic on two networks can tell by the port (one of 10,000)
 //! that it is probably the same computer. Back from sleep (the wall clock ran ahead of the monotonic one, or a tick came
-//! late) or on a new network (its own direct addresses changed), it redials every machine it wants at once and tells
-//! iroh the network moved, instead of waiting out the backoff: it sends sooner what it would have sent later, nothing
-//! new.
+//! late), it tells iroh the network moved and then redials every machine it wants at once, instead of waiting out the
+//! backoff; at most once in ten seconds, since a loop starved of time reads like a wake on each late tick. On a new
+//! network (its own direct addresses changed) it redials at once too. It sends sooner what it would have sent later,
+//! nothing new.
 //!
 //! Codes get their own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
 //! holding the code and answers only through the app's [`crate::codes::CodeBook`].
@@ -1411,6 +1412,50 @@ impl Clocks {
     }
 }
 
+/// How often a wake may start every backoff over: a loop starved of time (a busy runtime, a stopped debugger) reads as
+/// a wake on each late tick, and each would redial every kept machine and make iroh look at its paths again.
+const WAKE_EVERY: Duration = Duration::from_secs(10);
+
+/// The endpoint loop's tick. One that comes late fires once and the next a whole tick after it, never a burst of the
+/// missed ones.
+fn ticker() -> tokio::time::Interval {
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick
+}
+
+/// The loop's last reading of the clocks and its last wake, kept between ticks.
+struct Waking {
+    clocks: Clocks,
+    last: Option<Clocks>,
+}
+
+impl Waking {
+    fn new(now: Clocks) -> Waking {
+        Waking {
+            clocks: now,
+            last: None,
+        }
+    }
+
+    /// Whether the tick read at `read` counts as a wake: the machine slept since the last tick ([`Clocks::woke`]), and
+    /// [`WAKE_EVERY`] passed since the last wake by either clock (a sleep stops the monotonic one; the wall clock lets
+    /// a real sleep through).
+    fn tick(&mut self, read: Clocks) -> bool {
+        let woke = self.clocks.woke(&read);
+        self.clocks = read;
+        let spaced = self.last.is_none_or(|l| {
+            let mono = read.mono.saturating_duration_since(l.mono);
+            let wall = read.wall.duration_since(l.wall).unwrap_or_default();
+            mono.max(wall) >= WAKE_EVERY
+        });
+        if woke && spaced {
+            self.last = Some(read);
+        }
+        woke && spaced
+    }
+}
+
 /// The kept machines to dial on this tick: those not connected whose backoff has run out. `fresh` (the machine woke,
 /// or its own addresses changed) starts every backoff over first, so each is dialed now.
 fn due_dials(shared: &Shared, now: Instant, fresh: bool) -> Vec<KeyId> {
@@ -1520,8 +1565,8 @@ async fn run(
     shared.broadcast(LinkEvent::Up);
     let mut codes: HashMap<KeyId, (Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
     // Redial and address changes are checked once a second: 4 wakeups a second at idle bought nothing (audit 2026-11-18).
-    let mut tick = tokio::time::interval(TICK);
-    let mut clocks = Clocks::now();
+    let mut tick = ticker();
+    let mut waking = Waking::new(Clocks::now());
     let (mut home_w, mut report_w) = (ep.home_relay_status(), ep.net_report());
     let (listed, mut unread) = (shared.opts.relays.list(), true);
     loop {
@@ -1629,11 +1674,10 @@ async fn run(
                 // Back from sleep, or on another network: the computers this one keeps are dialed now, not after
                 // their backoff, and iroh looks at its paths again.
                 let read = Clocks::now();
-                let woke = clocks.woke(&read);
-                clocks = read;
+                let woke = waking.tick(read);
                 if woke {
-                    let ep = ep.clone();
-                    tokio::spawn(async move { ep.network_change().await });
+                    // Before the redials, so they go out on the paths iroh finds now (it only posts to its actor).
+                    ep.network_change().await;
                 }
                 for k in due_dials(&shared, read.mono, woke || moved) {
                     if shared.dialable(&k) {
@@ -1889,6 +1933,52 @@ mod tests {
             d.backoff, node.shared.opts.redial_min,
             "its backoff starts over"
         );
+    }
+
+    /// A fake clock: the loop starved of time for a minute (a busy runtime, a stopped debugger), each tick seven
+    /// seconds late. Every late tick reads like a wake, but only one in each ten seconds starts the backoffs over and
+    /// makes iroh look at its paths again. A real sleep right after a wake still counts: the wall clock went on.
+    #[test]
+    fn a_starved_loop_wakes_at_most_once_in_ten_seconds() {
+        let t0 = Clocks::now();
+        let at = |mono: u64, wall: u64| Clocks {
+            mono: t0.mono + Duration::from_secs(mono),
+            wall: t0.wall + Duration::from_secs(wall),
+        };
+        let ticks: Vec<u64> = (1..=60 / 7).map(|i| i * 7).collect();
+        let mut prev = t0;
+        let late = (ticks.iter())
+            .filter(|&&s| {
+                let read = at(s, s);
+                (prev.woke(&read), prev = read).0
+            })
+            .count();
+        assert_eq!(
+            late,
+            ticks.len(),
+            "control: every starved tick reads like a wake"
+        );
+        let mut w = Waking::new(t0);
+        let resets = ticks.iter().filter(|&&s| w.tick(at(s, s))).count();
+        assert!(resets >= 1, "the first late tick is a wake");
+        assert!(resets <= 60 / 10 + 1, "{resets} resets in a minute");
+        let last = *ticks.last().unwrap();
+        assert!(
+            w.tick(at(last + 1, last + 3600)),
+            "slept an hour right after: a wake"
+        );
+    }
+
+    /// A tick that comes late fires once, and the next one a whole tick after it: never a burst of the missed ones,
+    /// each of which would read the clocks again.
+    #[test]
+    fn a_late_tick_is_not_followed_by_a_burst() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let behavior = rt.block_on(async { ticker().missed_tick_behavior() });
+        assert_eq!(behavior, tokio::time::MissedTickBehavior::Delay);
     }
 
     #[test]
