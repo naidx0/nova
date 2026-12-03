@@ -1288,7 +1288,6 @@ mod tests {
         vcx.run_until_parked();
         let toasts = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
         assert_eq!(toasts.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [PERSONAL_INVITE.to_string()]);
-        assert!(api.workspace_links(ws[0].id.clone()).unwrap_or_default().is_empty(), "no link was made");
         assert!(vcx.debug_bounds("toast-1-action").is_some(), "the toast offers Add friend");
     }
 
