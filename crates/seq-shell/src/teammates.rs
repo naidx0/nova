@@ -438,6 +438,15 @@ impl Api {
             // Its memory goes with it: a later teammate of the same name starts with none.
             if gone {
                 s.mate_forget_all(&id).map_err(e)?;
+                // So do its own "Always allow" rules: a later Pilot of the same name gets the same id.
+                let own =
+                    |r: &String| sequence_core::approval::rule_parts(r).0 == Some(id.as_str());
+                for r in s.rules().map_err(e)?.iter().filter(|r| own(r)) {
+                    s.remove_rule(r).map_err(e)?;
+                }
+                for r in self.hub.always_rules().iter().filter(|r| own(r)) {
+                    self.hub.remove_always(r);
+                }
             }
             gone
         };
