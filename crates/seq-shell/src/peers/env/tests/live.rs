@@ -887,3 +887,35 @@ async fn two_runs_going_in_one_thread_both_show_again_when_the_link_comes_back()
     })
     .await;
 }
+
+/// The laptop reads the studio's shell, which names a thread of the studio's, before the device sync brings its copy:
+/// once the copy is here and the sync says so, it reads the status the studio says. Control: the laptop read the shell
+/// before the copy came.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_that_comes_after_its_computers_shell_named_it_reads_that_computers_status() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "running")
+        .unwrap();
+    let _there = start(&studio);
+    let here = start(&laptop);
+    until("control: the laptop read the studio's shell", || {
+        here.reads.load(SeqCst) > 0
+    })
+    .await;
+    quiet(&here).await;
+
+    sync(&studio, &laptop);
+    let lc = copy_of(&laptop, &uid);
+    here.synced();
+    until("the copy reads the studio's status", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+}

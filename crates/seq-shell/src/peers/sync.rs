@@ -165,6 +165,12 @@ impl Syncer {
                 Ok(())
             })?;
         }
+        // A copy of a thread the channel heard of before the sync brought it reads that computer's status now.
+        if pumped.applied > 0 {
+            if let Some(env) = self.peers.env() {
+                env.synced();
+            }
+        }
         // The Devices page's line for each computer: the machine keeps it, the page reads it again on this event.
         let status = eng.peers();
         if status != self.status {

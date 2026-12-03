@@ -150,6 +150,8 @@ pub struct EnvHandle {
     pub dropped: Arc<AtomicU64>,
     /// Times the watching side read the store: what the window reads of the threads watched, a held end's messages.
     pub reads: Arc<AtomicU64>,
+    /// The device sync brought rows since the last pass ([`EnvHandle::synced`]).
+    synced: Arc<AtomicBool>,
     side: Arc<OnceLock<Side>>,
     opens: Opens,
     /// Holds windows have open now ([`EnvHandle::watch_thread`]).
@@ -209,6 +211,13 @@ impl EnvHandle {
             open: self.open.clone(),
             wake: self.wake.clone(),
         }
+    }
+
+    /// The device sync brought rows from another computer: a copy the shells named before it was here may read their
+    /// status now.
+    pub fn synced(&self) {
+        self.synced.store(true, SeqCst);
+        self.wake.notify();
     }
 
     /// The holds windows have open now: one per thread from another computer shown in a window.
@@ -288,6 +297,7 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         watches: Arc::default(),
         dropped: Arc::default(),
         reads: Arc::default(),
+        synced: Arc::default(),
         side: Arc::default(),
         opens: Arc::default(),
         open: Arc::default(),
@@ -397,6 +407,8 @@ struct Viewing {
     direct: HashMap<KeyId, bool>,
     /// A shell moved (an item, its link, its watch): the status the window reads is read again from the store.
     restatus: bool,
+    /// A thread the shells name had no copy here when the status was last read: the device sync may bring it.
+    unnamed: bool,
 }
 
 fn emit(side: Option<&Side>, copy: i64, ev: &AgentEvent) {
@@ -541,13 +553,15 @@ impl Hosting {
 }
 
 impl Viewing {
-    /// The status the window reads now of each thread the shells name.
-    fn status(&self, store: &Mutex<Store>) -> HashMap<i64, String> {
+    /// The status the window reads now of each thread the shells name (and whether one of them has no copy here).
+    fn status(&mut self, store: &Mutex<Store>) -> HashMap<i64, String> {
         let s = store.lock().unwrap_or_else(|e| e.into_inner());
         let mut status = HashMap::new();
+        self.unnamed = false;
         for sh in self.shells.values() {
             for t in sh.view.threads() {
                 let Some(copy) = s.thread_with_uid(&t.uid).ok().flatten() else {
+                    self.unnamed = true;
                     continue;
                 };
                 let busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
@@ -882,6 +896,10 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 o.missing.retain(|u| !h.uids.contains(u));
                 changed = true;
             }
+        }
+        // Rows the device sync brought may hold a copy the shells named before it was here.
+        if h.synced.swap(false, SeqCst) && view.unnamed {
+            view.restatus = true;
         }
         if changed || view.restatus {
             // The status is read from the store only when a shell moved; a run's items move only the uids.
