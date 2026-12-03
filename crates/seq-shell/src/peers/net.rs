@@ -274,6 +274,11 @@ struct World {
     cut: HashSet<(KeyId, KeyId)>,
     /// Tests: frames still to be lost on the way, by sender, receiver and channel ([`MemNetwork::lose`]).
     lose: HashMap<(KeyId, KeyId, String), usize>,
+    /// Tests: frames still to be answered `Offline` with the link up, by sender, receiver and channel
+    /// ([`MemNetwork::refuse`]).
+    refuse: HashMap<(KeyId, KeyId, String), usize>,
+    /// Tests: a frame for a machine cut off is taken and lost, not refused ([`MemNetwork::takes_cut`]).
+    takes_cut: bool,
     /// A code's rendezvous key to the machine that opened it.
     codes: HashMap<KeyId, KeyId>,
     /// Tests: relays on, with this machine's hint once it reached one (0: not yet). `None`: relays off.
@@ -415,6 +420,24 @@ impl MemNetwork {
         self.lock().lose.insert((from, to, name.into()), n);
     }
 
+    /// Tests: the next `n` frames `from` sends to `to` on channel `name` are answered `Offline` with the link still up
+    /// and no link event after it, as iroh answers a frame on a connection that just closed while another one lives.
+    pub fn refuse(&self, from: KeyId, to: KeyId, name: &str, n: usize) {
+        self.lock().refuse.insert((from, to, name.into()), n);
+    }
+
+    /// Tests: frames [`MemNetwork::refuse`] has still to refuse.
+    pub fn refusing(&self, from: KeyId, to: KeyId, name: &str) -> usize {
+        let w = self.lock();
+        w.refuse.get(&(from, to, name.into())).copied().unwrap_or(0)
+    }
+
+    /// Tests: a frame for a machine cut off is taken and lost, as iroh takes a frame for a machine whose address it
+    /// knows and dials it (the dial fails later), instead of answering `Offline` at once.
+    pub fn takes_cut(&self, on: bool) {
+        self.lock().takes_cut = on;
+    }
+
     /// Tests: frames [`MemNetwork::lose`] has still to lose.
     pub fn losing(&self, from: KeyId, to: KeyId, name: &str) -> usize {
         let w = self.lock();
@@ -532,6 +555,14 @@ impl Transport for MemChannel {
                 continue;
             }
             if !w.connected(self.key, k) && !w.dial(self.key, k) {
+                if w.takes_cut && w.cut.contains(&pair(self.key, k)) {
+                    res = Ok(());
+                }
+                continue;
+            }
+            let refused = (w.refuse.get_mut(&(self.key, k, self.name.clone()))).filter(|n| **n > 0);
+            if let Some(n) = refused {
+                *n -= 1;
                 continue;
             }
             if !may(&w, k, self.key) {

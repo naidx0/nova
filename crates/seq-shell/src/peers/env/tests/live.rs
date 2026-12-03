@@ -2112,6 +2112,106 @@ async fn a_watch_asked_as_its_link_comes_back_and_lost_is_asked_again_soon() {
     );
 }
 
+/// The studio's pushes on the laptop's watches are answered `Offline` with the link still up and no link event after
+/// them (the shipped transport, a frame on a connection that just closed while another one lives): they are tried
+/// again, so the window shows the run's words within a few seconds. Control: the studio's pushes were refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_push_answered_offline_with_its_link_up_is_tried_again() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("control: the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    quiet(&there).await;
+    quiet(&here).await;
+
+    let chan = seq_peer::env::CHANNEL;
+    net.refuse(studio.key, laptop.key, chan, 2);
+    let (tx, rx) = mpsc::channel(32);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading ")).await.unwrap();
+    until("control: the studio's pushes were answered Offline", || {
+        net.refusing(studio.key, laptop.key, chan) == 0
+    })
+    .await;
+    let refused = Instant::now();
+    until("the window shows the run's words", || {
+        lw.text(lc) == "Reading "
+    })
+    .await;
+    let took = refused.elapsed().as_millis();
+    assert!(took < 3_000, "the words came {took} ms after the refusal");
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+}
+
+/// The first handshake each way on the env channel is lost and neither computer has anything else to send: the
+/// laptop's question waits on the studio, heard nothing from since its link came up, so the channel looks again and the
+/// handshake goes again; the question is answered in about a second, not at its time out. Control: both handshakes
+/// were lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_whose_first_handshake_was_lost_is_answered_in_about_a_second() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let chan = seq_peer::env::CHANNEL;
+    net.lose(laptop.key, studio.key, chan, 1);
+    net.lose(studio.key, laptop.key, chan, 1);
+    let _there = start(&studio);
+    let here = start(&laptop);
+    until("control: both first handshakes are lost", || {
+        net.losing(laptop.key, studio.key, chan) + net.losing(studio.key, laptop.key, chan) == 0
+    })
+    .await;
+    let asked = Instant::now();
+    let answer = here.call(studio.key, "env_describe", json!({}), WAIT);
+    let took = asked.elapsed().as_millis();
+    assert!(answer.is_ok(), "the question is answered: {answer:?}");
+    assert!(took < 3_000, "the answer came {took} ms after the question");
+}
+
+/// As [`a_question_whose_first_handshake_was_lost_is_answered_in_about_a_second`], for a watch being started: a window
+/// opens on the studio's thread, and the studio serves its watch in about a second. Control: both handshakes were lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_whose_first_handshake_was_lost_is_served_in_about_a_second() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (_, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let chan = seq_peer::env::CHANNEL;
+    net.lose(laptop.key, studio.key, chan, 1);
+    net.lose(studio.key, laptop.key, chan, 1);
+    let there = start(&studio);
+    let here = start(&laptop);
+    until("control: both first handshakes are lost", || {
+        net.losing(laptop.key, studio.key, chan) + net.losing(studio.key, laptop.key, chan) == 0
+    })
+    .await;
+    let asked = Instant::now();
+    let _held = here.watch_thread(copy_of(&laptop, &uid));
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let took = asked.elapsed().as_millis();
+    assert!(
+        took < 3_000,
+        "the watch was served {took} ms after it was asked"
+    );
+}
+
 // Generated sequences: what holds whenever nothing is happening.
 
 /// A fixed random source (splitmix64): one seed, one sequence.
@@ -2156,8 +2256,10 @@ struct World {
 }
 
 impl World {
-    fn new() -> World {
+    /// `iroh`: a frame for a computer cut off is taken and lost, as the shipped transport takes it and dials.
+    fn new(iroh: bool) -> World {
         let net = MemNetwork::new();
+        net.takes_cut(iroh);
         let pcs = vec![pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net)];
         circle(&[&pcs[0], &pcs[1], &pcs[2]]);
         let made = RUNS_ON.map(|(at, _)| thread_on(&pcs[at]));
@@ -2427,23 +2529,37 @@ impl World {
     }
 
     /// Each computer's channel makes at most one pass in a second, once nothing is happening: no event for a while, and
-    /// no watch waiting on a sign of life since its link came back.
+    /// no watch waiting on a sign of life since its link came back. A second with more than one pass is counted again
+    /// and the fewer kept: a timer that comes round every few seconds (the shell sent every 10 s and its ack) may land
+    /// two passes in one second, a channel that spins fills both.
     async fn idle(&self) -> Result<(), String> {
         let probed = self.moved + Duration::from_millis(PROBE_MS as u64 + 200);
         // wait: a watch whose link came back is let go PROBE_MS after if nothing of it was heard, and asked again.
         tokio::time::sleep(probed.saturating_duration_since(Instant::now())).await;
         self.settle().await;
-        let before = self.passes();
-        // wait: what is counted is what the channels do while nothing happens, so a real second has to pass.
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let after = self.passes();
-        match self.members().iter().find(|&&i| after[i] - before[i] > 1) {
+        let mut seconds = vec![self.passes()];
+        while seconds.len() < 3 {
+            // wait: what is counted is what the channels do while nothing happens, so a real second has to pass.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            seconds.push(self.passes());
+            let [a, b] = [&seconds[seconds.len() - 2], &seconds[seconds.len() - 1]];
+            if self.members().iter().all(|&i| b[i] - a[i] <= 1) {
+                break;
+            }
+        }
+        let fewest = |i: usize| {
+            (seconds.windows(2))
+                .map(|s| s[1][i] - s[0][i])
+                .min()
+                .unwrap_or(0)
+        };
+        match self.members().iter().find(|&&i| fewest(i) > 1) {
             Some(&i) => {
                 let l = self.envs[i].ledger.lock().unwrap().clone();
                 Err(format!(
-                    "the {}'s channel made {} passes in a second; its last:\n    {}",
+                    "the {}'s channel made {} passes in each of two seconds; its last:\n    {}",
                     NAMES[i],
-                    after[i] - before[i],
+                    fewest(i),
                     Vec::from(l.passes).join("\n    ")
                 ))
             }
@@ -2470,13 +2586,18 @@ impl std::fmt::Debug for Ledger {
 
 /// One generated sequence: its events with short gaps, then what must hold with the links as they are, then with every
 /// link back. The sequence, if a check fails.
-async fn sequence(seed: u64) -> Result<(), String> {
+async fn sequence(seed: u64, iroh: bool) -> Result<(), String> {
     let mut rng = Rng(seed);
-    let mut w = World::new();
+    let mut w = World::new(iroh);
     let mut said = vec![];
+    let net = if iroh {
+        ", a frame to a computer cut off taken and lost"
+    } else {
+        ""
+    };
     let fail = |said: &[String], why: String| {
         Err(format!(
-            "seed {seed}: {why}\n  after: {}",
+            "seed {seed}{net}: {why}\n  after: {}",
             said.join("\n         ")
         ))
     };
@@ -2523,16 +2644,22 @@ const SEEDS: [u64; 32] = [
 /// Whatever happened before, whenever nothing is happening: the computer watched serves exactly the watches its
 /// watcher holds (once every link is back), no channel makes more than one pass in a second (with the links as the
 /// sequence left them, and with every link back), and a window shows runs of its own thread only. Over generated
-/// sequences, one per seed, all at once (well under a minute in all). A failure prints its seed and its sequence.
+/// sequences, one per seed on each network: one that refuses a frame for a computer cut off, as the in-memory network
+/// does, and one that takes it and loses it, as the shipped transport does. At most 24 run at once (under a minute in
+/// all). A failure prints its seed and its sequence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_shows_another_thread(
 ) {
     let began = Instant::now();
+    let at_once = Arc::new(tokio::sync::Semaphore::new(24));
     let runs: Vec<_> = (SEEDS.iter())
-        .map(|&s| {
+        .flat_map(|&s| [(s, false), (s, true)])
+        .map(|(s, iroh)| {
+            let at_once = at_once.clone();
             tokio::spawn(async move {
-                let r = sequence(s).await;
-                eprintln!("seed {s}: {} ms", began.elapsed().as_millis());
+                let _turn = at_once.acquire_owned().await;
+                let r = sequence(s, iroh).await;
+                eprintln!("seed {s} (iroh {iroh}): {} ms", began.elapsed().as_millis());
                 r
             })
         })
@@ -2545,7 +2672,7 @@ async fn whatever_happened_nothing_is_served_unheld_nothing_spins_and_no_window_
     }
     eprintln!(
         "generated: {} sequences in {} ms",
-        SEEDS.len(),
+        2 * SEEDS.len(),
         began.elapsed().as_millis()
     );
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
