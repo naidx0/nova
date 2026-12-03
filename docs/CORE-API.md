@@ -2057,14 +2057,18 @@ ACP session updates (`seq_providers::acp::Mapper::events`) beyond text, thoughts
   first line that says why. A `terminal` block names a terminal the client made with `terminal/create`; Nova does not
   offer terminals, so such a step has no output of its own.
 - `available_commands_update` is `{ "type": "commands", "commands": [{ "name": string, "description": string, "hint"?:
-  string }] }`, the agent's own slash commands, replaced whole on every update. Not stored.
-- `current_mode_update` is `{ "type": "mode", "mode": string }`, the mode's id as the agent names it; a
-  `config_option_update` whose `mode` option changed says the same. One whose model option changed is a `session` event
-  with the session's id and the model's name, as at start. Neither is stored.
+  string }] }`, the agent's own slash commands, replaced whole on every update. Not stored in the thread; the app keeps
+  the last list (see "The agent's own commands in the composer").
+- `current_mode_update` is `{ "type": "mode", "mode": string, "name"?: string }`, the mode's id as the agent names it
+  and, when the session listed its modes, the name it listed it by; a `config_option_update` whose `mode` option changed
+  says the same, named by the option's name. One whose model option changed is a `session` event with the session's id
+  and the model's name, as at start. A session whose `session/new` or `session/load` answer lists `modes` sends its
+  current mode as a `mode` event right after its `session` event. Neither is stored in the thread; the app keeps the
+  last of each (see "The agent's own commands in the composer").
 
 ```jsonc
 {"type":"commands","commands":[{"name":"review","description":"Review the branch"},{"name":"search","description":"Search the web","hint":"query to search for"}]}
-{"type":"mode","mode":"architect"}
+{"type":"mode","mode":"architect","name":"Architect"}
 ```
 
 ACP agents (Gemini, OpenCode) announce the harness tools by title (`computer (seq MCP Server)`, `seq_computer`) or with only the
@@ -2690,10 +2694,16 @@ the server lists, and a row stored with more counts its listed ones) and called;
 `isError` ("<tool> is not one of the Web search connector's tools in Nova, so it was not called.") and never sent, with
 no Denied card. An HTTP 402 or 429, or an `isError` result that is the service's own refusal (`structuredContent.error.code`
 `insufficient_credits` or `rate_limited`, or the text `Tool '<name>' execution failed: Insufficient credits` or `... Rate
-limit exceeded`), is answered `isError` in Nova's words (`connectors::limit_words`), with `_meta.connector` the row's id
-and none of the server's text; nothing is retried. The row, and the agent's `agent_tools` server, read `broken` with
-those words until a call goes through, a new key or sign-in lands, or the limit lapses (a rate limit after a minute,
-credits when the month turns, UTC); listing tools (Try again) clears nothing, and a change sends `connectors://changed`.
+limit exceeded`), is answered `isError` in Nova's words (`connectors::limit_words`; out of credits is one sentence naming
+the day they come back, the first of the next month, UTC: "Firecrawl's free credits are used up until January 1."), with
+`_meta.connector` the row's id and none of the server's text; nothing is retried. The row, and the agent's `agent_tools`
+server, read `broken` with those words until a call goes through (a reply that is not an error result; an error result of
+another kind neither sets nor clears it), a new key or sign-in lands, or the limit lapses (a rate limit after a minute,
+credits when the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again)
+clears nothing, and a change sends `connectors://changed`. Out of credits, the Tools row offers Sign in and a key under
+Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
+kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
+the sentence and opens Tools.
 
 **What one agent gets** (`connectors::agent_servers`; the app command `agent_tools`, agent id, which a provider's page
 draws under Tools). One `AgentServer` per server in that agent's run config, Nova's own first:
@@ -2989,7 +2999,8 @@ and need a workspace admin; importing a project needs membership of it. Invites 
 member of the workspace, which grants access to its linked projects and repos (`people::access`, `repo_access`) but not to
 referenced workspaces or unlinked projects; a project invite (`members::invite`) grants only that project.
 App commands: `workspaces_list`, `workspaces_create`, `workspaces_rename`, `workspace_link_project`, `workspace_link_repo`,
-`workspace_unlink`, `workspace_invite`. `workspace_teammates` takes required string arguments
+`workspace_unlink` (no app command invites to a workspace: one sent through the one-machine loopback reached nobody, so the
+app's invite is Team's relay-only `members_invite`). `workspace_teammates` takes required string arguments
 `workspace` and `person`; the person must belong to the workspace. It returns `Member[]` (project, member_id, name, role,
 invited_by, joined_at) excluding the caller, or a coded error if access is denied. Linked projects and referenced workspaces
 do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`.
@@ -3544,6 +3555,33 @@ it runs any side thread (`thread://spawned`); it is one of the current turn's re
 | `turn_aside` | `{ thread_id, prompt }` | `Aside`; an empty question is `invalid`, an unknown thread `not_found` |
 | `slash_commands` | `{}` | `[{ name, args, summary }]`, the registry in menu order |
 | `slash_parse` | `{ text }` | the `Slash`, or `null` when the text is not a registered command; a registered one with a bad argument is `invalid` |
+
+### The agent's own commands in the composer (`sequence_core::agent_commands`)
+
+An ACP agent's `commands` and `mode` events (see "ACP fidelity") are kept for the composer, in the key-value table
+under `agentmenu.`. Every value is cleaned before it is kept and again when it is read: a command keeps only a plain name
+(letters, digits, `-`, `_`, `:`; at most 64), its description and hint are one line without control or direction
+characters, at most 160 characters; at most 200 commands; a mode at most 64 characters. A value that does not read is no
+list.
+
+- `agentmenu.commands.<agent>.<folder>`: the last list the agent reported in that folder (`<folder>` resolved, then as
+  `store::project_key` spells a project; empty: no folder), `[{ name, description, hint? }]`. It stays until that agent
+  reports in that folder again.
+- `agentmenu.thread.<id>.commands`: `{ agent, commands }`, the thread's own list once its agent reported there.
+- `agentmenu.thread.<id>.mode`: `{ agent, mode, name }`, the mode the agent last said in the thread.
+
+A thread's two keys go with the thread (`Store::discard_thread`). A thread reads its own list when its agent reported
+there, else the folder's (New: its picked folder); a thread value kept for another agent is not read. The composer lists
+the commands after Nova's own (a name Nova lists is left out), and says the mode after the model until the box moves to
+another agent or computer.
+
+Only the person's own message in a thread with one agent on this computer goes to the agent bare when it starts with
+`/<name>` of a listed command (one `/`, then the name): not a room, a DM (a Pilot's turns are the Pilot's), a peer's, a
+paired computer's or another session's prompt, nor an unattended run. Such a turn sends the message as written
+(`Session::prompt_as_written`): no notes, brief or handoff packed around it, and over ACP none of the notice or the
+where-you-are block in front, even as a session's first prompt. What it skipped stays owed: the next ordinary message
+carries the handoff, the notice and the block, and the persona's resend count does not move. `/compact` counts no
+persona either. Not kept per computer: a thread on, or a New for, a linked computer lists none.
 
 ### Retry, timed resume and model switch (`sequence_core::turnqueue`; 113 error, 114 rate limit)
 

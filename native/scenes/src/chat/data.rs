@@ -228,6 +228,10 @@ pub struct Call {
     pub said: Option<SharedString>,
     /// How many more calls in the same words this row stands for (a file read again): its row says how many ran.
     pub again: u32,
+    /// The call failed because Web search's free credits for the month ran out: the sentence that says until when
+    /// ([`limit_words`](nova_data::sequence_core::connectors::limit_words)), which its row draws before the action that
+    /// opens Tools.
+    pub out_of_credits: Option<SharedString>,
 }
 
 /// What a step drove. Steps in a row that drove the same thing fold into one "Used the computer, 3 steps" row.
@@ -3229,6 +3233,12 @@ impl ChatSource for Fixtures {
         .chain(super::tools::chat_commands())
         .collect()
     }
+}
+
+/// The commands the sample's ACP agent reports (scene 102ac).
+pub fn sample_agent_commands() -> Vec<nova_data::sequence_core::AgentCommand> {
+    let c = |name: &str, description: &str, hint: Option<&str>| nova_data::sequence_core::AgentCommand { name: name.into(), description: description.into(), hint: hint.map(String::from) };
+    vec![c("review", "Review the branch", None), c("search", "Search the web", Some("query to search for")), c("memory", "Show what it remembers", None), c("restore", "Go back to a checkpoint", Some("checkpoint id"))]
 }
 
 /// Shared mention catalogue (avoids scanning skills/commands when only `@` mentions are needed).

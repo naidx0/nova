@@ -221,6 +221,9 @@ pub enum AgentEvent {
     /// option of category `mode`).
     Mode {
         mode: String,
+        /// The mode's name as the agent lists it ("Architect"), when it lists one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Text {
         delta: String,
@@ -1069,6 +1072,163 @@ pub fn mcp_call_phrase(server: &str, tool: &str, args: &Value) -> (String, Strin
     (label, g("title"))
 }
 
+/// Past tense for the first word of an MCP tool name: `get_design_context` reads "Got design context".
+pub const MCP_VERBS: &[(&str, &str)] = &[
+    ("add", "Added"),
+    ("analyze", "Analyzed"),
+    ("append", "Appended"),
+    ("apply", "Applied"),
+    ("archive", "Archived"),
+    ("ask", "Asked"),
+    ("assign", "Assigned"),
+    ("attach", "Attached"),
+    ("batch", "Batched"),
+    ("call", "Called"),
+    ("cancel", "Cancelled"),
+    ("check", "Checked"),
+    ("clear", "Cleared"),
+    ("click", "Clicked"),
+    ("clone", "Cloned"),
+    ("close", "Closed"),
+    ("comment", "Commented on"),
+    ("compare", "Compared"),
+    ("convert", "Converted"),
+    ("copy", "Copied"),
+    ("create", "Created"),
+    ("delete", "Deleted"),
+    ("describe", "Described"),
+    ("download", "Downloaded"),
+    ("edit", "Edited"),
+    ("execute", "Ran"),
+    ("export", "Exported"),
+    ("extract", "Extracted"),
+    ("fetch", "Fetched"),
+    ("fill", "Filled"),
+    ("find", "Found"),
+    ("generate", "Generated"),
+    ("get", "Got"),
+    ("import", "Imported"),
+    ("insert", "Inserted"),
+    ("inspect", "Inspected"),
+    ("install", "Installed"),
+    ("invoke", "Called"),
+    ("list", "Listed"),
+    ("load", "Loaded"),
+    ("lookup", "Looked up"),
+    ("mark", "Marked"),
+    ("merge", "Merged"),
+    ("move", "Moved"),
+    ("navigate", "Opened"),
+    ("open", "Opened"),
+    ("pin", "Pinned"),
+    ("post", "Posted"),
+    ("publish", "Published"),
+    ("query", "Queried"),
+    ("react", "Reacted to"),
+    ("read", "Read"),
+    ("remove", "Removed"),
+    ("rename", "Renamed"),
+    ("render", "Rendered"),
+    ("replace", "Replaced"),
+    ("reply", "Replied to"),
+    ("request", "Requested"),
+    ("resolve", "Resolved"),
+    ("run", "Ran"),
+    ("save", "Saved"),
+    ("schedule", "Scheduled"),
+    ("search", "Searched"),
+    ("send", "Sent"),
+    ("set", "Set"),
+    ("share", "Shared"),
+    ("show", "Showed"),
+    ("start", "Started"),
+    ("stop", "Stopped"),
+    ("submit", "Submitted"),
+    ("suggest", "Suggested"),
+    ("switch", "Switched"),
+    ("sync", "Synced"),
+    ("take", "Took"),
+    ("trash", "Trashed"),
+    ("type", "Typed"),
+    ("unpin", "Unpinned"),
+    ("update", "Updated"),
+    ("upload", "Uploaded"),
+    ("use", "Used"),
+    ("validate", "Validated"),
+    ("verify", "Verified"),
+    ("view", "Viewed"),
+    ("write", "Wrote"),
+];
+
+/// Words of a tool or server name: split at `_`, `-` and lower-to-upper case changes, lower-cased.
+pub fn name_words(s: &str) -> Vec<String> {
+    let mut words: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in s.chars() {
+        if c == '_' || c == '-' || c == ' ' {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !cur.is_empty() {
+            words.push(std::mem::take(&mut cur));
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        cur.extend(c.to_lowercase());
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
+/// A server name a person reads: `claude_ai_Figma` is "Figma", `plugin_design_google_calendar` is "Google Calendar".
+/// A server registered under an id (a UUID) has no name worth showing, so it is empty.
+pub fn mcp_server_name(raw: &str) -> String {
+    let s = raw.strip_prefix("claude_ai_").unwrap_or(raw);
+    let s = match s.strip_prefix("plugin_") {
+        Some(rest) => rest.split_once('_').map_or(rest, |(_, server)| server),
+        None => s,
+    };
+    let hex = s.chars().filter(char::is_ascii_hexdigit).count();
+    if hex >= 16 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return String::new();
+    }
+    s.split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// An MCP tool call's words as Claude Code's steps read: the tool's verb in the past tense, the rest of its name, and the
+/// server by its name ("Got design context in Figma", "Used firecrawl search in Seqc Web Search").
+pub fn mcp_tool_label(server: &str, tool: &str) -> String {
+    let words = name_words(tool);
+    let phrase = match words.split_first() {
+        Some((verb, rest)) => match MCP_VERBS.iter().find(|(w, _)| w == verb) {
+            Some((_, past)) if rest.is_empty() => past.to_string(),
+            Some((_, past)) => format!("{past} {}", rest.join(" ")),
+            None => format!("Used {}", words.join(" ")),
+        },
+        None => "Used a tool".to_string(),
+    };
+    let server = mcp_server_name(server);
+    if server.is_empty() {
+        phrase
+    } else {
+        format!("{phrase} in {server}")
+    }
+}
+
 /// A `browser_*` harness call as a sentence: "Opened" plus the address, "Clicked on the page", "Pressed" plus the key.
 fn browser_phrase(tool: &str, args: &Value) -> (String, String) {
     let g = |k: &str| {
@@ -1421,10 +1581,32 @@ mod tests {
         assert_eq!(
             ev,
             AgentEvent::Mode {
-                mode: "architect".into()
+                mode: "architect".into(),
+                name: None,
             }
         );
         assert_eq!(crate::json_to_string(&ev).unwrap(), mode);
+    }
+    /// A mode the agent listed by name carries it, and a mode line without one (every line before) reads as before.
+    #[test]
+    fn a_mode_without_a_name_reads_as_before() {
+        let named = r#"{"type":"mode","mode":"architect","name":"Architect"}"#;
+        let ev = AgentEvent::parse_line(named);
+        assert_eq!(
+            ev,
+            AgentEvent::Mode {
+                mode: "architect".into(),
+                name: Some("Architect".into()),
+            }
+        );
+        assert_eq!(crate::json_to_string(&ev).unwrap(), named);
+        assert_eq!(
+            AgentEvent::parse_line(r#"{"type":"mode","mode":"ask"}"#),
+            AgentEvent::Mode {
+                mode: "ask".into(),
+                name: None,
+            }
+        );
     }
     #[test]
     fn memory_tool_calls_show_their_key_or_query() {

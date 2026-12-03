@@ -6,6 +6,7 @@ use seq_vault::MemStore;
 use sequence_core::Store;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
+use std::time::UNIX_EPOCH;
 
 const ID: &str = cx::WEB_SEARCH;
 /// The connector the row installs as (its name "Web search" made an id).
@@ -126,8 +127,10 @@ fn token(v: &MemStore) -> Option<String> {
     seq_vault::connector_load_from(v, CONNECTOR, cx::OAUTH_KEY).unwrap()
 }
 
+/// Contract change: the entry also carried a cost note said under the row before connecting; the row now says what it
+/// does in its one line and nothing else (`web_search_row` in the scenes checks no second line is drawn).
 #[test]
-fn the_catalogue_offers_web_search_opt_in_naming_firecrawl_and_its_cost() {
+fn the_catalogue_offers_web_search_opt_in_naming_firecrawl() {
     let k = CATALOG
         .iter()
         .find(|k| k.id == ID)
@@ -141,11 +144,6 @@ fn the_catalogue_offers_web_search_opt_in_naming_firecrawl_and_its_cost() {
         (cx::WEB_SEARCH_URL, cx::WEB_SEARCH_KEY_URL)
     );
     assert!(k.does.contains("Firecrawl"), "{}", k.does);
-    assert!(
-        k.note.contains("more than 2"),
-        "the cost is said before connecting: {}",
-        k.note
-    );
     let (s, v) = (Store::memory_db().unwrap(), MemStore::default());
     assert_eq!(
         row(&s, &v).state,
@@ -527,7 +525,7 @@ async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_
         (
             1,
             "firecrawl_search",
-            "Firecrawl's free credits for this month are used up.",
+            "Firecrawl's free credits are used up until ",
         ),
         (
             2,
@@ -537,7 +535,7 @@ async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_
         (
             3,
             "firecrawl_parse",
-            "Firecrawl's free credits for this month are used up.",
+            "Firecrawl's free credits are used up until ",
         ),
     ] {
         let got = http_call(
@@ -576,8 +574,8 @@ async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_
     let r = row(&lock(&store), &v);
     assert_eq!(r.state, ToolState::Broken);
     assert_eq!(
-        r.why.as_deref(),
-        Some("Firecrawl's free credits for this month are used up.")
+        r.why,
+        Some(cx::limit_words(cx::Limit::Credits, SystemTime::now()))
     );
 }
 
@@ -861,7 +859,7 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     let (store, v, c) = at_loopback(&url);
     let headers = || header_secrets(&*v, &c);
     let none = |_| async { None };
-    let words = cx::limit_words(cx::Limit::Credits);
+    let words = cx::limit_words(cx::Limit::Credits, SystemTime::now());
     let search = |i| call(i, "firecrawl_search");
     let got = http_call(
         &c,
@@ -874,12 +872,12 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     )
     .await
     .unwrap();
-    assert!(text(&got[0]).starts_with(words), "{}", text(&got[0]));
+    assert!(text(&got[0]).starts_with(&words), "{}", text(&got[0]));
     let broken = |why: &str| {
         let r = row(&lock(&store), &v);
         assert_eq!((r.state, r.why.as_deref()), (ToolState::Broken, Some(why)));
     };
-    broken(words);
+    broken(&words);
 
     let app = app_on(store.clone());
     let listed = count_in(
@@ -891,7 +889,7 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     .await
     .unwrap();
     assert_eq!(listed.unwrap().len(), 3, "the listing answered");
-    broken(words);
+    broken(&words);
     let all = lock(&store).connectors().unwrap();
     let ours = agent_servers(&all, &In(&v), &[], PROVIDERS[0]).unwrap();
     let ours = ours
@@ -900,7 +898,7 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
         .unwrap();
     assert_eq!(
         (ours.answer, ours.error.as_deref()),
-        (Answer::Broken, Some(words)),
+        (Answer::Broken, Some(words.as_str())),
         "Agents > Tools agrees"
     );
 
@@ -933,7 +931,7 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     )
     .await
     .unwrap();
-    broken(words);
+    broken(&words);
     connect(
         &lock(&store),
         &In(&v),
@@ -943,6 +941,75 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     )
     .unwrap();
     assert_eq!(row(&lock(&store), &v).why, None, "a new key clears it");
+}
+
+/// Search runs out of credits; scrape fails for a reason of its own (a page the service could not read), once in each
+/// shape the service gives a failed call; parse goes through.
+fn credits_on_search_and_a_failed_scrape(tool: &str) -> (u16, Value) {
+    match tool {
+        "firecrawl_scrape" => (
+            200,
+            json!({"jsonrpc": "2.0", "result": {"isError": true,
+                "content": [{"type": "text", "text": "Tool 'firecrawl_scrape' execution failed: Failed to scrape URL. Status code: 500."}],
+                "structuredContent": {"success": false, "error": {"code": "SCRAPE_FAILED", "status": 500}}}}),
+        ),
+        _ => credits_on_search(tool),
+    }
+}
+
+/// An error result that is not a limit says nothing about credits: it neither marks the row out of credits nor clears
+/// it. Only a call that went through does.
+#[tokio::test]
+async fn a_failed_call_that_is_not_a_limit_neither_sets_nor_clears_out_of_credits() {
+    let (url, _) = firecrawl_mcp(credits_on_search_and_a_failed_scrape).await;
+    let (store, v, c) = at_loopback(&url);
+    let headers = || header_secrets(&*v, &c);
+    let none = |_| async { None };
+    let words = cx::limit_words(cx::Limit::Credits, SystemTime::now());
+    let state = || {
+        let r = row(&lock(&store), &v);
+        (r.state, r.why)
+    };
+    let send = |i, tool| {
+        http_call(
+            &c,
+            "s5",
+            call(i, tool),
+            |_| async { true },
+            |_| async {},
+            headers,
+            none,
+        )
+    };
+
+    let got = send(1, "firecrawl_scrape").await.unwrap();
+    assert!(
+        text(&got[0]).contains("Failed to scrape"),
+        "{}",
+        text(&got[0])
+    );
+    assert_eq!(
+        state(),
+        (ToolState::Connected, None),
+        "a failed scrape does not set it"
+    );
+
+    send(2, "firecrawl_search").await.unwrap();
+    assert_eq!(state(), (ToolState::Broken, Some(words.to_string())));
+
+    send(3, "firecrawl_scrape").await.unwrap();
+    assert_eq!(
+        state(),
+        (ToolState::Broken, Some(words.to_string())),
+        "a failed scrape did not go through, so it does not clear it"
+    );
+
+    send(4, "firecrawl_parse").await.unwrap();
+    assert_eq!(
+        state(),
+        (ToolState::Connected, None),
+        "a call that went through clears it"
+    );
 }
 
 /// Item 3: the month's credits come back when the month (UTC) turns; a rate limit lapses after a minute.
@@ -963,6 +1030,62 @@ fn a_credits_limit_lapses_when_the_month_turns_and_a_rate_limit_after_a_minute()
     assert!(!holds(cx::Limit::Rate, at(dec1), at(dec1 + 60)));
 }
 
+/// The row out of credits at a fixed clock: met mid December, it reads the one sentence naming January 1 all month,
+/// still at December 31 23:59 UTC, and is no longer out of credits at January 1 00:00 UTC.
+#[test]
+fn the_row_says_until_january_1_and_lets_go_at_january_1_utc() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let jan1 = 1_798_761_600; // 2027-01-01 00:00:00 UTC
+    let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
+    let id = "c-web_search-clock";
+    lock(&SPENT).insert(id.into(), (cx::Limit::Credits, at(mid_december)));
+    let words = "Firecrawl's free credits are used up until January 1.";
+    assert_eq!(
+        spent_why_at(id, at(mid_december + 3600)).as_deref(),
+        Some(words),
+        "mid December"
+    );
+    assert_eq!(
+        spent_why_at(id, at(jan1 - 60)).as_deref(),
+        Some(words),
+        "December 31 23:59 UTC"
+    );
+    assert_eq!(spent_why_at(id, at(jan1)), None, "January 1 00:00 UTC");
+    lock(&SPENT).remove(id);
+}
+
+/// A rate limit met while the month's credits are used up never hides them: a minute on, the row still says until when.
+#[test]
+fn a_rate_limit_never_replaces_credits_that_still_hold() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let mid_december = 1_797_335_999; // 2026-12-15 11:59:59 UTC
+    let mut c = row_at("https://mcp.firecrawl.dev/v2/mcp");
+    c.id = "c-web_search-rate-over-credits".into();
+    spent(&c, cx::Limit::Credits, at(mid_december));
+    spent(&c, cx::Limit::Rate, at(mid_december + 5));
+    let words = cx::limit_words(cx::Limit::Credits, at(mid_december));
+    assert_eq!(
+        spent_why_at(&c.id, at(mid_december + 66)),
+        Some(words),
+        "61 s after the rate limit"
+    );
+    // Control: a rate limit with no credits behind it lapses after its minute.
+    let mut d = c.clone();
+    d.id = "c-web_search-rate-alone".into();
+    spent(&d, cx::Limit::Rate, at(mid_december + 5));
+    assert!(
+        spent_why_at(&d.id, at(mid_december + 6)).is_some(),
+        "the minute holds"
+    );
+    assert_eq!(
+        spent_why_at(&d.id, at(mid_december + 66)),
+        None,
+        "and lapses"
+    );
+    lock(&SPENT).remove(&c.id);
+    lock(&SPENT).remove(&d.id);
+}
+
 struct Heard(Mutex<Vec<String>>);
 impl crate::Events for Heard {
     fn emit(&self, topic: &str, _: Value) {
@@ -977,8 +1100,8 @@ fn a_limit_met_or_lifted_tells_the_page() {
     let events: Arc<dyn crate::Events> = heard.clone();
     *lock(&TELL) = Some(Arc::downgrade(&events));
     let c = row_at("https://mcp.firecrawl.dev/v2/mcp");
-    spent(&c, cx::Limit::Credits);
-    spent(&c, cx::Limit::Credits);
+    spent(&c, cx::Limit::Credits, SystemTime::now());
+    spent(&c, cx::Limit::Credits, SystemTime::now());
     forget_spent(&c.id);
     forget_spent(&c.id);
     assert_eq!(
@@ -1067,7 +1190,7 @@ async fn a_limit_answered_under_the_calls_id_as_a_string_is_still_read() {
     .await
     .unwrap();
     assert!(
-        text(&got[0]).starts_with(cx::limit_words(cx::Limit::Rate)),
+        text(&got[0]).starts_with(&cx::limit_words(cx::Limit::Rate, SystemTime::now())),
         "{}",
         got[0]
     );

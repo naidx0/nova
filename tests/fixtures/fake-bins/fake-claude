@@ -790,6 +790,12 @@ for line in turns:
         tu = f"tu_tool_{n}_{k}"
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": tu, "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": "ok"}]}})
+    # "TOOLFAIL <name> <json input> <words>" lines: like "TOOL", but the tool_result is an error that says <words> (a
+    # connector's call Nova answered with a refusal, as the CLI reports it).
+    for k, (name, raw, said) in enumerate(_re.findall(r"^TOOLFAIL (\S+) (\{.*?\}) (.+?)\r?$", new, _re.M)):
+        tu = f"tu_toolfail_{n}_{k}"
+        out({"type": "assistant", "message": {"id": f"msg_{n}f{k}", "content": [{"type": "tool_use", "id": tu, "name": name, "input": json.loads(raw)}]}})
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tu, "content": said, "is_error": True}]}})
     # "SKILL <name>" lines (ui-wave2 slice 6): the agent loads a skill the way the CLI does, with its Skill tool (input
     # {"skill": name}; "SKILLCMD <name>" sends the older {"command": name} shape), then the tool's result. Nothing is read.
     for k, (shape, name) in enumerate(_re.findall(r"^SKILL(CMD)? (\S+)\r?$", new, _re.M)):

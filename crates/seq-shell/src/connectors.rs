@@ -11,7 +11,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The agents Settings shows a switch and a total for, when the UI does not name them.
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
@@ -198,8 +198,6 @@ pub struct Known {
     pub sign_in: &'static str,
     /// What it lets Pilots do, as Tools says it under the name (brand rule 18: a name and one plain line).
     pub does: &'static str,
-    /// What the person should know before connecting it (a cost), said under the row until it is connected.
-    pub note: &'static str,
     /// A memory source (`sequence_core::memsource`): its search tool and its save tool. Every turn's recall asks it
     /// once it is connected.
     pub memory: Option<(&'static str, &'static str)>,
@@ -228,7 +226,6 @@ const fn known(
         prefix: "Bearer ",
         sign_in,
         does,
-        note: "",
         memory: None,
     }
 }
@@ -256,11 +253,10 @@ const fn at(k: Known, url: &'static str) -> Known {
     Known { url, ..k }
 }
 
-const fn keyed(k: Known, key_url: &'static str, issuer: &'static str, note: &'static str) -> Known {
+const fn keyed(k: Known, key_url: &'static str, issuer: &'static str) -> Known {
     Known {
         key_url,
         issuer,
-        note,
         ..k
     }
 }
@@ -351,7 +347,6 @@ pub const CATALOG: &[Known] = &[
         ),
         cx::WEB_SEARCH_KEY_URL,
         cx::WEB_SEARCH_ISSUER,
-        "A search can cost more than 2 of its free credits.",
     ),
     npx(
         known(
@@ -1384,9 +1379,11 @@ where
     let got = match (got, &call) {
         (Err(why), Some(id)) if cx::allowlist(c).is_some() => match status_limit(&why) {
             Some(l) => {
-                spent(c, l);
+                // One clock for the call: the limit it records and the day its answer names.
+                let at = SystemTime::now();
+                spent(c, l, at);
                 return Ok(vec![
-                    crate::json_from_str(&cx::limited(c, id, l)).map_err(e)?
+                    crate::json_from_str(&cx::limited(c, id, l, at)).map_err(e)?
                 ]);
             }
             None => return Err(why),
@@ -1400,11 +1397,15 @@ where
             match call.as_ref().filter(|id| cx::same_id(&v["id"], id)) {
                 Some(id) => match cx::limit_in(c, &v) {
                     Some(l) => {
-                        spent(c, l);
-                        crate::json_from_str(&cx::limited(c, id, l)).unwrap_or(v)
+                        let at = SystemTime::now();
+                        spent(c, l, at);
+                        crate::json_from_str(&cx::limited(c, id, l, at)).unwrap_or(v)
                     }
-                    // A call the service answered went through: whatever held it is gone.
-                    None if v.get("result").is_some() => {
+                    // A call the service answered went through: whatever held it is gone. An error result of
+                    // another kind did not go through and says nothing about credits.
+                    None if v.get("result").is_some()
+                        && v["result"]["isError"] != serde_json::Value::Bool(true) =>
+                    {
                         forget_spent(&c.id);
                         v
                     }
@@ -1567,8 +1568,19 @@ fn tell() {
     }
 }
 
-fn spent(c: &Connector, l: cx::Limit) {
-    let was = lock(&SPENT).insert(c.id.clone(), (l, SystemTime::now()));
+/// Records limit `l`, met at `at`. A rate limit never replaces the month's credits while they still hold: the minute
+/// would lapse first and the row would forget the credits.
+fn spent(c: &Connector, l: cx::Limit, at: SystemTime) {
+    let mut held = lock(&SPENT);
+    if l == cx::Limit::Rate
+        && held
+            .get(&c.id)
+            .is_some_and(|&(w, when)| w == cx::Limit::Credits && holds(w, when, at))
+    {
+        return;
+    }
+    let was = held.insert(c.id.clone(), (l, at));
+    drop(held);
     if was.map(|(w, _)| w) != Some(l) {
         tell();
     }
@@ -1583,27 +1595,21 @@ fn forget_spent(id: &str) {
 /// Whether limit `l`, met at `at`, still holds at `now`: a rate limit for [`RATE_FOR`], the month's credits until the
 /// month (UTC) turns.
 fn holds(l: cx::Limit, at: SystemTime, now: SystemTime) -> bool {
-    let month = |t: SystemTime| {
-        let days = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / 86_400;
-        // Howard Hinnant's civil-from-days: the year and month of a day count since 1970-01-01.
-        let z = days as i64 + 719_468;
-        let doe = z.rem_euclid(146_097);
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        (z.div_euclid(146_097) * 400 + yoe + i64::from(m <= 2), m)
-    };
     match l {
         cx::Limit::Rate => now.duration_since(at).unwrap_or_default() < RATE_FOR,
-        cx::Limit::Credits => month(at) == month(now),
+        cx::Limit::Credits => cx::utc_month(at) == cx::utc_month(now),
     }
 }
 
 /// Why connector `id` cannot search now, in Nova's words, while a limit holds.
 fn spent_why(id: &str) -> Option<String> {
+    spent_why_at(id, SystemTime::now())
+}
+
+/// [`spent_why`] at `now`.
+fn spent_why_at(id: &str, now: SystemTime) -> Option<String> {
     let (l, at) = *lock(&SPENT).get(id)?;
-    holds(l, at, SystemTime::now()).then(|| cx::limit_words(l).to_string())
+    holds(l, at, now).then(|| cx::limit_words(l, at))
 }
 
 /// Called under the store lock: the one lock order is the store's, then BRIDGES.

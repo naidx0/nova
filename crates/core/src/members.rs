@@ -223,7 +223,7 @@ impl MemberTransport for Loopback {
     }
 }
 
-fn id_ok(s: &str) -> R<&str> {
+pub(crate) fn id_ok(s: &str) -> R<&str> {
     let t = s.trim();
     if t.is_empty() || t.len() > 200 || t.chars().any(char::is_control) {
         return Err(MemberError::BadId(s.into()));
@@ -492,7 +492,7 @@ impl Store {
         Ok((member, shared))
     }
 
-    fn put_shared(&self, project: &str, owner: &str, a: &Teammate, at: i64) -> R<()> {
+    pub(crate) fn put_shared(&self, project: &str, owner: &str, a: &Teammate, at: i64) -> R<()> {
         let json = crate::json_to_string(a).map_err(|e| MemberError::Store(e.to_string()))?;
         self.conn.execute(
             "INSERT INTO shared_agents(project,owner,teammate_id,profile,shared_at) VALUES(?1,?2,?3,?4,?5)

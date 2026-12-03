@@ -110,8 +110,6 @@ pub struct Ui {
     pub ws_look: Option<SharedString>,
     /// The sample's picked looks by folder, as (folder, glyph, colour, plain) (the person's are the store's).
     pub ws_looks: Vec<(SharedString, Option<&'static str>, &'static str, bool)>,
-    /// The invite links Invite made on the sample (the person's are the store's).
-    pub invites: Vec<SharedString>,
 }
 
 /// New pilot, one choice per step (dropdowns first, one thing at a time): its name, its look, then
@@ -428,7 +426,6 @@ impl Ui {
             ws_projects: vec![(crate::fixtures::SAMPLE_SITE_FOLDER.into(), false), (crate::fixtures::SAMPLE_APP_FOLDER.into(), false)],
             ws_look: None,
             ws_looks: Vec::new(),
-            invites: vec![format!("{}sample-1", nova_data::sequence_core::members::JOIN_URL).into()],
             mark_slug: None,
         }
     }

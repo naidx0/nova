@@ -665,10 +665,10 @@ pub enum Limit {
 
 /// The answer to call `id` that `limit` stopped, in Nova's own words (never the server's, which is outside content),
 /// naming the row by `c`'s id. The run goes on; nothing is tried again.
-pub fn limited(c: &Connector, id: &Value, limit: Limit) -> String {
+pub fn limited(c: &Connector, id: &Value, limit: Limit, at: std::time::SystemTime) -> String {
     let text = format!(
         "{} So this search did not run. {} in Settings > Tools has the row.",
-        limit_words(limit),
+        limit_words(limit, at),
         c.name
     );
     json!({"jsonrpc": "2.0", "id": id, "result": {"isError": true, "content": [{"type": "text", "text": text}],
@@ -676,12 +676,73 @@ pub fn limited(c: &Connector, id: &Value, limit: Limit) -> String {
     .to_string()
 }
 
-/// What `limit` means for the person, as the row and a stopped call say it.
-pub fn limit_words(limit: Limit) -> &'static str {
+/// What `limit`, met at `at`, means for the person, as the row, a stopped call's step and the agent's answer say it:
+/// out of credits names the day they come back, the first of the month after `at` (UTC), when the row stops holding it.
+pub fn limit_words(limit: Limit, at: std::time::SystemTime) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
     match limit {
-        Limit::Credits => "Firecrawl's free credits for this month are used up.",
-        Limit::Rate => "Firecrawl is taking no more searches for a minute.",
+        Limit::Credits => {
+            let (_, m) = utc_month(at);
+            format!("{CREDITS_USED_UP} until {} 1.", MONTHS[(m % 12) as usize])
+        }
+        Limit::Rate => "Firecrawl is taking no more searches for a minute.".into(),
     }
+}
+
+const CREDITS_USED_UP: &str = "Firecrawl's free credits are used up";
+
+/// Whether `words` (a row's why, a failed step's first line) are out of credits as [`limit_words`] says it.
+pub fn credits_used_up(words: &str) -> bool {
+    credits_sentence(words).is_some()
+}
+
+/// Whether a step, by its kind and label, is a call of the Web search connector: the words each driver gives one of
+/// its allow-listed tools on its server, Claude Code's ([`crate::event::mcp_tool_label`]) or Codex and ACP's
+/// ([`crate::event::mcp_call_phrase`]). A step's title changes with those functions, and this answer with it.
+pub fn web_search_step(kind: crate::StepKind, label: &str) -> bool {
+    let server = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
+    kind == crate::StepKind::Tool
+        && WEB_SEARCH_TOOLS.iter().any(|(tool, _)| {
+            label == crate::event::mcp_tool_label(&server, tool)
+                || label == crate::event::mcp_call_phrase(&server, tool, &serde_json::Value::Null).0
+        })
+}
+
+/// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.
+pub fn credits_sentence(words: &str) -> Option<&str> {
+    let rest = words.strip_prefix(CREDITS_USED_UP)?;
+    let end = CREDITS_USED_UP.len() + rest.find('.')? + 1;
+    Some(&words[..end])
+}
+
+/// The year and month (1 to 12) of `t` in UTC.
+pub fn utc_month(t: std::time::SystemTime) -> (i64, i64) {
+    let days = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        / 86_400;
+    // Howard Hinnant's civil-from-days: the year and month of a day count since 1970-01-01.
+    let z = days as i64 + 719_468;
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (z.div_euclid(146_097) * 400 + yoe + i64::from(m <= 2), m)
 }
 
 /// `v` with a tools/list result showing only the tools on `allow` (a row's [`allowlist`]); no list keeps every tool.

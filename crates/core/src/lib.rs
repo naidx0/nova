@@ -2,6 +2,7 @@
 //! Pure Rust, no Tauri dependency. Used by the daemon and the desktop shell.
 pub mod accounts;
 pub mod activity;
+pub mod agent_commands;
 pub mod agent_slots;
 pub mod applink;
 pub mod approval;
