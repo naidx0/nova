@@ -694,6 +694,58 @@ mod tests {
         );
     }
 
+    /// A line the terminal never took (a closed or full pipe) did not tell the person: the computer stays to be said
+    /// at the next step, and is marked told only once its line was written.
+    #[cfg(feature = "peers")]
+    #[test]
+    fn a_server_marks_a_computer_told_only_once_its_line_is_written() {
+        use crate::peers::github_link::{fake::FakeGitHub, fetch, joined, store, Linker};
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let net = MemNetwork::default();
+        let (mut node, mut laptop) = (machine(&net, "Rae"), machine(&net, "Rae"));
+        laptop.set_device_name("Rae's laptop");
+        let gh = FakeGitHub::new(&[("tok_node", "octo"), ("tok_laptop", "octo")]);
+        let (mut on_node, mut on_laptop) = (Linker::default(), Linker::default());
+        let mut now = T0;
+        for _ in 0..2000 {
+            if !joined(&node).is_empty() {
+                break;
+            }
+            now += 500;
+            for (m, li, tok) in [
+                (&mut node, &mut on_node, "tok_node"),
+                (&mut laptop, &mut on_laptop, "tok_laptop"),
+            ] {
+                let mut r = fetch(&gh, tok).unwrap();
+                if li.step(m, &mut r.board, now).unwrap() {
+                    store(&gh, tok, &mut r).unwrap();
+                }
+                m.pump(now).unwrap();
+            }
+        }
+        assert_eq!(joined(&node).len(), 1, "the account linked the laptop");
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        link_step(&mut node, &mut l, None, &mut Closed, now).unwrap();
+        assert_eq!(joined(&node).len(), 1, "a line not written is still to say");
+        assert!(!l.said_linked);
+        let mut out = Vec::<u8>::new();
+        link_step(&mut node, &mut l, None, &mut out, now).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert_eq!(shown, "Linked Rae's laptop through your GitHub account.\n");
+        assert!(joined(&node).is_empty() && l.said_linked, "written: told");
+    }
+
     /// The account and a typed code are two ways to link; asked for both, the node says so before it starts anything.
     #[cfg(feature = "peers")]
     #[test]
