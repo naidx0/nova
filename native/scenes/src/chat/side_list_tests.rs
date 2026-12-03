@@ -1246,7 +1246,7 @@ fn a_stored_sub_threads_row_keeps_its_key_and_opens_its_thread(cx: &mut TestAppC
 /// A meter says how full only when it can: at 0 and at 100 it reads its share and fills its bar to it, but a Context
 /// with no window, or a plan window whose share is not a number or below zero, reads no figure and fills nothing, and
 /// never wins the column's Usage ring over a real share. Before, they read "NaN%" and "-0%", Context's bar divided by a
-/// window of 0, and a NaN won the ring.
+/// window of 0, and a NaN won the ring. A plan window past its limit keeps saying so: "150%" over a full bar.
 #[gpui::test]
 fn a_meter_that_cannot_say_how_full_reads_nothing_and_fills_nothing(cx: &mut TestAppContext) {
     use super::obs::Fill;
@@ -1266,6 +1266,7 @@ fn a_meter_that_cannot_say_how_full_reads_nothing_and_fills_nothing(cx: &mut Tes
         (context(5_000, 0), None, "Context with no window"),
         (usage(0.), Some("0%"), "a window unused"),
         (usage(100.), Some("100%"), "a window used up"),
+        (usage(150.), Some("150%"), "a window past its limit keeps its figure"),
         (usage(f64::NAN), None, "a window whose share is not a number"),
         (usage(-0.2), None, "a window below zero"),
     ] {
@@ -1276,8 +1277,226 @@ fn a_meter_that_cannot_say_how_full_reads_nothing_and_fills_nothing(cx: &mut Tes
     }
     let row = |key: &str, column: Option<&str>, meter: Meter| Entry { key: key.to_string().into(), words: key.to_string().into(), glyph: "bar-chart", tint: None, figure: None, meter: Some(meter), tip: None, column: column.map(|c| c.to_string().into()), group: (2, 0), act: Act::Card };
     let rows = [row("usage-0", Some("usage"), usage(f64::NAN)), row("usage-1", None, usage(80.)), row("context", Some("context"), context(5_000, 0))];
+    let past = [row("usage-0", Some("usage"), usage(150.))];
     let t = vcx.update(|_, cx| nova_kit::ActiveTheme::theme(cx).clone());
     let ring = |e: &Entry| super::side_list::meter_ring(e, &rows, &t).map(|(share, _)| share);
     assert_eq!(ring(&rows[0]), Some(0.8), "the Usage ring is the real 80%, not the NaN");
     assert_eq!(ring(&rows[2]), Some(0.), "Context with no window: an empty ring");
+    assert_eq!(super::side_list::meter_ring(&past[0], &past, &t).map(|(share, _)| share), Some(1.), "a window past its limit: a full ring");
+}
+
+/// More's menu hangs from the More it was opened from. Two panels lifted at once (a thread and a coding sub-thread
+/// beside it) each draw their More, and each press opens the menu under its own, right edges together. One anchor for
+/// every panel kept the More drawn last, so the other panel's More opened its menu at the wrong place.
+#[gpui::test]
+fn each_panels_more_hangs_the_menu_from_itself(cx: &mut TestAppContext) {
+    let vcx = scene(cx, "ob-side");
+    let main = vcx.update(|_, cx| super::thread(crate::pages::surfaces::SAMPLE_THREAD, cx));
+    let child = vcx.update(|_, cx| sample_view("side-sub", cx));
+    main.update(vcx, |v, cx| {
+        let host = cx.entity();
+        let p = v.model.items.iter().position(|i| matches!(i, Item::Message { .. } | Item::PilotLine { .. })).unwrap_or(0);
+        v.reply_panel = Some(super::thread_panel::Panel::new(p, child.clone(), &host, cx));
+        cx.notify();
+    });
+    super::side_list::hold(Some("changes"));
+    walk(vcx);
+    let mores: Vec<Bounds<Pixels>> = vcx.debug_selectors().into_iter().filter(|(n, _)| n == "side-list-more").map(|(_, b)| b).collect();
+    assert_eq!(mores.len(), 2, "control: both panels, lifted, draw their More: {mores:?}");
+    for (i, more) in mores.into_iter().enumerate() {
+        vcx.simulate_click(more.center(), Modifiers::none());
+        walk(vcx);
+        assert!(vcx.update(|_, cx| nova_kit::overlays::is_open(crate::pages::surfaces::panels::MENU, cx)), "More {i} opens the menu of panels");
+        let (menu, _) = vcx.update(|_, cx| nova_kit::overlays::placed(cx)).expect("the menu is placed");
+        let at = vcx.update(|_, cx| nova_kit::overlays::to_layer(more, cx));
+        assert!((menu.right() - at.right()).abs() < 1., "More {i}'s menu hangs from it, right edges together: menu {menu:?}, More {at:?}");
+        vcx.update(nova_kit::overlays::close);
+        walk(vcx);
+    }
+}
+
+/// Stored threads under `titles`, each with a message, in a throwaway world tagged `tag` (kept while the folder lives).
+fn stored(cx: &mut TestAppContext, tag: &str, titles: &[&str]) -> (Vec<i64>, nova_data::testing::TestDir) {
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(tag), cx));
+    cx.executor().allow_parking();
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let dir = nova_data::testing::TestDir::new(tag);
+    let folder = dir.path().join("demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ids = titles
+        .iter()
+        .map(|title| {
+            let s = api.store.lock().unwrap();
+            let id = s.create_thread_as(title, "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
+            s.add_message(id, "user", "text", "Make the header stay put.").unwrap();
+            id
+        })
+        .collect();
+    (ids, dir)
+}
+
+/// The view of stored thread `id`, drawn in no window.
+fn stored_view(id: i64, cx: &mut gpui::App) -> Entity<ThreadView> {
+    cx.new(|cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx))
+}
+
+/// A computer's new icon, picked in Settings, reaches its threads' panels at once, as it reaches the sidebar and the
+/// header. The panel kept each thread's computer icon for a minute and heard only that a computer or a Pilot moved.
+#[gpui::test]
+fn a_computers_new_icon_reaches_its_threads_panel_at_once(cx: &mut TestAppContext) {
+    let (ids, _dir) = stored(cx, "side-icon", &["Fix the header"]);
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::NewThread, Chrome::Mac));
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| stored_view(ids[0], cx));
+    let before = view.read_with(vcx, |v, cx| super::obs::place_of(v, cx).icon);
+    let other = if before == "server" { "tablet" } else { "server" };
+    crate::computers::choose(&api, crate::computers::THIS, Some(other));
+    vcx.run_until_parked();
+    assert_eq!(crate::computers::of_thread(&api, ids[0]), other, "control: the thread's computer now wears {other}");
+    assert_eq!(view.read_with(vcx, |v, cx| super::obs::place_of(v, cx).icon), other, "the panel wears it at once, not a minute later");
+}
+
+/// Moving a thread to another computer reads its computer again at once. The panel's row took the new name at once but
+/// kept the old computer's icon for up to a minute.
+#[gpui::test]
+fn moving_a_thread_to_another_computer_reads_its_icon_again(cx: &mut TestAppContext) {
+    let (ids, _dir) = stored(cx, "side-move", &["Fix the header"]);
+    let view = cx.update(|cx| stored_view(ids[0], cx));
+    view.update(cx, |v, _| v.run_on = Some(("k-pc".into(), "Desk PC".into())));
+    let _ = view.read_with(cx, |v, cx| super::obs::place_of(v, cx));
+    let first = super::obs::reads();
+    let _ = view.read_with(cx, |v, cx| super::obs::place_of(v, cx));
+    assert_eq!(super::obs::reads(), first, "control: an unchanged thread's computer is kept");
+    view.update(cx, |v, cx| v.set_run_on(None, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.run_on.clone()), None, "control: the thread now runs here");
+    let _ = view.read_with(cx, |v, cx| super::obs::place_of(v, cx));
+    assert_eq!(super::obs::reads(), first + 1, "the move reads the thread's computer again");
+}
+
+/// Meters drawn one under the next, each its own bar.
+struct Meters(Vec<super::side_list::Meter>);
+
+impl gpui::Render for Meters {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        let ink = nova_kit::ActiveTheme::theme(&**cx).text2;
+        let meters: Vec<_> = self.0.iter().enumerate().map(|(i, m)| super::side_list::meter(&format!("meter-{i}"), m, ink, cx)).collect();
+        div().size_full().flex().flex_col().gap(px(48.)).p(px(48.)).children(meters)
+    }
+}
+
+/// A meter's bar says nothing on hover while it cannot say how full it is: a plan window whose share is not a number or
+/// below zero, and Context with no window, have no tooltip. They read "NaN% used", "-0% used" and "5k of 0 tokens". A
+/// real share keeps its tip.
+#[gpui::test]
+fn a_meter_that_cannot_say_has_no_tip(cx: &mut TestAppContext) {
+    use super::obs::Fill;
+    use super::side_list::Meter;
+    init(cx);
+    let base = cx.update(|cx| {
+        let v = sample_view("side-meters", cx);
+        super::obs::run(v.read(cx), cx).windows.first().cloned().expect("control: a plan window")
+    });
+    let usage = |pct: f64| {
+        let mut w = base.clone();
+        w.used_pct = pct;
+        Meter::Usage(w)
+    };
+    let meters = vec![usage(40.), usage(f64::NAN), usage(-0.2), Meter::Context(Fill { used: 5_000, window: 0, compact_at: None }), Meter::Context(Fill { used: 24_000, window: 200_000, compact_at: None })];
+    let (_m, vcx) = cx.add_window_view(move |_, _| Meters(meters));
+    vcx.simulate_resize(size(px(600.), px(600.)));
+    settle(vcx);
+    let tips = |vcx: &mut VisualTestContext| vcx.debug_selectors().into_iter().map(|(n, _)| n).filter(|n| n.starts_with("tooltip-")).collect::<Vec<_>>();
+    for (i, says) in [(0, true), (1, false), (2, false), (3, false), (4, true)] {
+        hover_long(vcx, &format!("meter-{i}-bar"));
+        let shown = tips(vcx);
+        assert_eq!(!shown.is_empty(), says, "meter {i}: a tip only where it can say: {shown:?}");
+        vcx.simulate_mouse_move(gpui::point(px(2.), px(2.)), None, Modifiers::none());
+        walk(vcx);
+    }
+}
+
+/// The panel keeps records for a few threads however many the person opens: each thread's place, plan windows and
+/// compaction point are kept for the threads drawn last, the one read longest ago let go. They grew by one for every
+/// thread ever drawn.
+#[gpui::test]
+fn the_panel_keeps_records_for_a_few_threads_only(cx: &mut TestAppContext) {
+    use nova_kit::controls::composer::ContextUse;
+    let titles: Vec<String> = (0..super::obs::KEPT + 8).map(|i| format!("Thread {i}")).collect();
+    let (ids, _dir) = stored(cx, "side-kept", &titles.iter().map(String::as_str).collect::<Vec<_>>());
+    cx.update(|cx| {
+        for (n, id) in ids.iter().enumerate() {
+            let view = stored_view(*id, cx);
+            view.update(cx, |v, _| v.context = Some(ContextUse { used: 24_000, window: 200_000 }));
+            let _ = super::obs::real(view.read(cx), cx);
+            if n == 3 {
+                assert_eq!(super::obs::kept(), [4, 4, 4], "control: one place, one set of windows, one compaction point per thread drawn");
+            }
+        }
+        let kept = super::obs::kept();
+        assert!(kept.iter().all(|k| *k <= super::obs::KEPT), "{} threads drawn, at most {} kept: {kept:?}", ids.len(), super::obs::KEPT);
+    });
+}
+
+/// An unchanged side panel reads its settings once: where it stands and whether it is minimised (a coding thread's and
+/// a Pilot's chat's) were asked of the settings file, a lock and a string each, several times a frame, until the person
+/// first changed one.
+#[gpui::test]
+fn an_unchanged_side_panel_reads_its_settings_once(cx: &mut TestAppContext) {
+    init(cx);
+    let (_page, vcx) = page_of(cx, |cx| {
+        let pilot = sample_view("side-pilot", cx);
+        pilot.update(cx, |v, _| v.coding = false);
+        (sample_view("side-a", cx), Some(pilot))
+    });
+    vcx.simulate_resize(size(px(2. * HALF), px(900.)));
+    settle(vcx);
+    let first = super::obs::reads();
+    assert!(first > 0, "control: the first frame read them");
+    for _ in 0..6 {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+    }
+    assert_eq!(super::obs::reads(), first, "six frames of the unchanged panels: no read after the first");
+}
+
+/// The header's toggle asks a Pilot's chat whether its panel has rows without building them. It built the list of the
+/// files its runs made, every frame, to see whether it was empty.
+#[gpui::test]
+fn the_toggle_asks_whether_there_are_rows_without_building_them(cx: &mut TestAppContext) {
+    init(cx);
+    cx.update(|cx| {
+        let view = sample_view("side-pilot", cx);
+        view.update(cx, |v, _| {
+            v.coding = false;
+            v.context = None;
+            if let Some(Item::Message { products, .. }) = v.model.items.iter_mut().rev().find(|i| matches!(i, Item::Message { .. })) {
+                products.push(chip("Launch plan", "Doc", "file/docs/launch-plan.md"));
+            }
+        });
+        let v = view.read(cx);
+        assert!(v.fill(cx).is_none() && !super::side_list::made(&v.model.items).is_empty(), "control: no context, and files its runs made");
+        let built = super::side_list::built();
+        assert!(super::side_list::has_rows(v, cx), "the panel has rows");
+        assert_eq!(super::side_list::built(), built, "asked without building the list");
+    });
+}
+
+/// The panel's recorders (each panel as drawn, the list of made files built, the reads) are the tests' alone: no build
+/// of the app, debug or release, keeps them.
+#[test]
+fn the_panels_recorders_are_the_tests_alone() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chat");
+    for (file, statics) in [("side_list.rs", &["static NOW", "static DRAWN", "static BUILT"][..]), ("obs.rs", &["static READS"][..])] {
+        let src = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert!(!src.contains("cfg(debug_assertions)"), "{file}: nothing is kept for a debug build");
+        for s in statics {
+            let at = src.find(s).unwrap_or_else(|| panic!("control: {file} holds {s}"));
+            let block = src[..at].rfind("thread_local!").expect("in a thread_local block");
+            assert!(src[..block].trim_end().ends_with("#[cfg(test)]"), "{file}: {s} is kept under cfg(test)");
+        }
+    }
 }

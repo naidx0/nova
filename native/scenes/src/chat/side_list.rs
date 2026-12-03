@@ -172,6 +172,8 @@ pub fn apart(groups: &[(u8, u8)]) -> Vec<bool> {
 
 /// The files the run made, newest first, each once, at most [`FILES`].
 pub fn made(items: &[Item]) -> Vec<super::data::DocChip> {
+    #[cfg(test)]
+    BUILT.with(|b| b.set(b.get() + 1));
     let mut out: Vec<super::data::DocChip> = Vec::new();
     for i in items.iter().rev() {
         if let Item::Message { products, .. } = i {
@@ -399,6 +401,18 @@ thread_local! {
     static NOW: std::cell::RefCell<Drawn> = std::cell::RefCell::default();
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often the list of the files the run made was built ([`made`]).
+    static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often the list of the files the run made was built.
+#[cfg(test)]
+pub fn built() -> usize {
+    BUILT.with(std::cell::Cell::get)
+}
+
 /// How a panel was last drawn, for its tests: its lift (0 at rest, 1 lifted), the rows (or icons) lit with More as
 /// "more", each surface's ground by its name ("card", "rail": its border's alpha, its fill's alpha, whether its shadow
 /// stood), and the column's icon inks and meter rings by section key. Debug builds only: a release build records
@@ -501,7 +515,7 @@ fn marker(sel: String) -> gpui::Div {
 
 /// A meter at the end of row `sel`: the usage meter's thin bar, marked where its clock stands (a plan window) or where
 /// its CLI compacts (Context), its detail on the bar's hover; then its share.
-fn meter(sel: &str, m: &Meter, ink: Hsla, cx: &App) -> gpui::Div {
+pub(super) fn meter(sel: &str, m: &Meter, ink: Hsla, cx: &App) -> gpui::Div {
     let t = cx.theme();
     let now = nova_data::now_ms();
     let fill = meter_ink(m, now, t);

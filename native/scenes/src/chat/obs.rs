@@ -344,8 +344,8 @@ thread_local! {
     static READS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// How often a thread's place, plan windows, server or compaction point were read from the store and its files.
-/// Debug builds only: a release build counts nothing.
+/// How often a thread's place, plan windows, server or compaction point were read from the store and its files, or the
+/// panel's placement and minimised choices from the settings file. Debug builds only: a release build counts nothing.
 pub fn reads() -> usize {
     #[cfg(debug_assertions)]
     return READS.with(Cell::get);
@@ -356,6 +356,16 @@ pub fn reads() -> usize {
 fn read() {
     #[cfg(debug_assertions)]
     READS.with(|r| r.set(r.get() + 1));
+}
+
+/// How many threads' records [`place_of`], the plan windows and [`compact_at`] keep, at most: a few more than are ever
+/// drawn at once.
+pub const KEPT: usize = 16;
+
+/// How many threads' places, plan windows and compaction points are kept.
+#[cfg(test)]
+pub fn kept() -> [usize; 3] {
+    [PLACES.with(|p| p.borrow().len()), LIVE.with(|l| l.borrow().len()), COMPACTS.with(|c| c.borrow().len())]
 }
 
 /// A computer or a Pilot moved (`devices://changed`, `teammates://changed`): every thread's computer is read again when
@@ -402,7 +412,10 @@ pub fn settings_staged() -> Option<Stage> {
 
 /// Where the person keeps the run details.
 pub fn placement() -> Placement {
-    PLACEMENT.with(Cell::get).unwrap_or_else(|| Placement::parse(settings::get(PLACEMENT_KEY).as_deref()))
+    PLACEMENT.with(Cell::get).unwrap_or_else(|| {
+        read();
+        Placement::parse(settings::get(PLACEMENT_KEY).as_deref())
+    })
 }
 
 /// Settings' choice: drawn at once, saved for the next launch.
@@ -414,7 +427,10 @@ pub fn set_placement(p: Placement) {
 
 /// Whether the person minimised a coding thread's side panel to its column.
 pub fn minimized() -> bool {
-    MINIMIZED.with(Cell::get).unwrap_or_else(|| settings::flag(MINIMIZED_KEY, false))
+    MINIMIZED.with(Cell::get).unwrap_or_else(|| {
+        read();
+        settings::flag(MINIMIZED_KEY, false)
+    })
 }
 
 pub fn set_minimized(on: bool) {
@@ -428,7 +444,10 @@ pub fn collapsed(v: &ThreadView) -> bool {
     if coding(v) {
         minimized()
     } else {
-        PILOT_HIDDEN.with(Cell::get).unwrap_or_else(|| settings::flag(PILOT_HIDDEN_KEY, false))
+        PILOT_HIDDEN.with(Cell::get).unwrap_or_else(|| {
+            read();
+            settings::flag(PILOT_HIDDEN_KEY, false)
+        })
     }
 }
 
