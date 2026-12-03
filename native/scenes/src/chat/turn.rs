@@ -125,12 +125,21 @@ fn arrived(mut batch: Vec<Msg>) -> Vec<Msg> {
 /// been shown yet at once (T10).
 pub(crate) struct Flow {
     rx: async_channel::Receiver<Msg>,
+    /// What a wake has taken from `rx` and not shown yet, in order. It lives here, not in the wake, so a run that
+    /// settles while a wake waits a frame still shows it (T10).
+    taken: std::cell::RefCell<Vec<Msg>>,
 }
 
 impl Flow {
-    /// Every event waiting, without waiting for more.
+    pub(crate) fn new(rx: async_channel::Receiver<Msg>) -> Self {
+        Self { rx, taken: Default::default() }
+    }
+
+    /// Every event waiting, without waiting for more: what a wake had taken first, then the stream.
     fn waiting(&self) -> Vec<Msg> {
-        std::iter::from_fn(|| self.rx.try_recv().ok()).collect()
+        let mut all = std::mem::take(&mut *self.taken.borrow_mut());
+        all.extend(std::iter::from_fn(|| self.rx.try_recv().ok()));
+        all
     }
 
     /// The live turn's wakes until its end: each `show`s every event that has arrived ([`arrived`]); `show` says whether
@@ -139,15 +148,13 @@ impl Flow {
     /// into the next wake. No wait before the first event, and anything other than text (a step, an approval, the end)
     /// cuts the wait short.
     async fn wakes<F: std::future::Future<Output = ()>>(&self, frame: impl Fn() -> F, mut show: impl FnMut(Vec<Msg>) -> bool) {
-        let mut next = Vec::new();
         loop {
-            if next.is_empty() {
+            if self.taken.borrow().is_empty() {
                 let Ok(msg) = self.rx.recv().await else { return };
-                next.push(msg);
+                self.taken.borrow_mut().push(msg);
             }
             // What else has arrived behind it shows in the same wake.
-            next.extend(self.waiting());
-            let shown = arrived(std::mem::take(&mut next));
+            let shown = arrived(self.waiting());
             let end = shown.last().is_some_and(msg_ends);
             let text_only = shown.iter().all(msg_is_text);
             if !show(shown) || end {
@@ -165,7 +172,7 @@ impl Flow {
                     match got {
                         Some(Ok(msg)) => {
                             let more = msg_is_text(&msg);
-                            next.push(msg);
+                            self.taken.borrow_mut().push(msg);
                             if !more {
                                 break;
                             }
@@ -1225,8 +1232,6 @@ impl ThreadView {
         self.adopt_folder(cx);
         let teammate = if self.model.kind.direct() || r.thread_id.is_none() { r.teammate.clone() } else { None };
         let open = std::sync::Arc::downgrade(&self.attached);
-        let flow = Rc::new(Flow { rx });
-        self.flow = Some(flow.clone());
         seq_shell::rt::spawn(async move {
             if let Err(e) = api.run_agent(id, prompt, agent.clone(), mode, model.clone(), effort.clone(), project.clone(), None, None, teammate.clone(), emit).await {
                 let _ = tx.try_send(Msg::Failed(e));
@@ -1237,7 +1242,16 @@ impl ThreadView {
             let _ = api.queue_send_unattended(id, agent, mode, model, effort, project, teammate, move || open.strong_count() > 0).await;
         });
         cx.defer(move |cx| announce("thread://spawned", id, cx));
-        let task = cx.spawn(async move |this, cx| {
+        let task = self.follow_flow(rx, id, cx);
+        let _ = self.turn_move(TurnGo::Start { task, thinking }, cx);
+    }
+
+    /// Shows thread `id`'s live turn as its events arrive ([`Flow::wakes`]) and ends the turn after its end. The view
+    /// keeps the stream too, so a run that settles first still shows what had arrived (T10).
+    pub(crate) fn follow_flow(&mut self, rx: async_channel::Receiver<Msg>, id: i64, cx: &mut Context<Self>) -> gpui::Task<()> {
+        let flow = Rc::new(Flow::new(rx));
+        self.flow = Some(flow.clone());
+        cx.spawn(async move |this, cx| {
             let exec = cx.background_executor().clone();
             let mut first = true;
             flow.wakes(|| exec.timer(nova_kit::motion::FRAME), |shown| {
@@ -1250,8 +1264,7 @@ impl ThreadView {
             })
             .await;
             this.update(cx, |v, cx| v.end_turn(cx)).ok();
-        });
-        let _ = self.turn_move(TurnGo::Start { task, thinking }, cx);
+        })
     }
 
     /// One event of the demo's scripted turn (527), drawn exactly as a live event is.
@@ -1461,7 +1474,7 @@ impl ThreadView {
         for v in held {
             let _ = tx.try_send(Msg::Ev(v));
         }
-        self.flow = Some(Rc::new(Flow { rx }));
+        self.flow = Some(Rc::new(Flow::new(rx)));
     }
 
     /// The "From your brain" card at `ix` folds or unfolds (T51: folded by default).
@@ -4096,37 +4109,51 @@ mod tests {
         assert!(cx.debug_bounds("composer-failover").is_none(), "the next turn takes it down");
     }
 
-    /// Claude had said half a sentence when its limit moved the turn to Codex. In the live chat Codex's
-    /// words start a line of their own, never glued on ("...the configSure, I'll..."), whether or not the run sent a
-    /// paragraph break before them.
+    /// Claude had said half a sentence when its limit moved the turn to Codex. In the live chat Codex's words start a
+    /// paragraph of their own (a line of their own in a Pilot's chat), never glued on ("...the configSure, I'll...") and
+    /// never after blank lines, whether or not the run sent a break before them. The batch goes through [`arrived`], as a
+    /// wake's does, so a break and the words after it come merged.
     #[gpui::test]
     fn the_next_agents_words_after_a_failover_start_their_own_line_live(cx: &mut TestAppContext) {
         init(cx);
         let text = |d: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": d }));
-        for gap in [false, true] {
-            let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("dm:Scout"), cx));
-            view.update(cx, |v, cx| {
-                let mut b = super::super::real::Builder::new(true, Mark::Scout);
-                b.live = true;
-                v.live = Some(b);
-                let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
-                v.turn_move(TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
-            });
-            let mut batch = vec![
-                text("I'll start by checking the config"),
-                Msg::Ev(serde_json::json!({ "type": "failover", "from": "claude", "to": "codex", "note": "Claude hit its limit. Continuing on Codex." })),
-                Msg::Ev(serde_json::json!({ "type": "provider_switch", "from": "claude", "to": "codex", "reason": "limit" })),
-            ];
-            if gap {
-                batch.push(text("\n\n"));
+        let (mut got, mut want) = (vec![], vec![]);
+        for (key, said) in [
+            ("dm:Scout", vec!["I'll start by checking the config", "Sure, I'll look at it."]),
+            ("site-launch", vec!["I'll start by checking the config\n\nSure, I'll look at it."]),
+        ] {
+            for gap in [false, true] {
+                want.push((key, gap, said.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+                let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(key), cx));
+                let before = view.read_with(cx, |v, _| v.model.items.len());
+                view.update(cx, |v, cx| {
+                    let mut b = super::super::real::Builder::new(v.model.kind.direct(), Mark::Scout);
+                    b.live = true;
+                    v.live = Some(b);
+                    let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+                    v.turn_move(TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
+                });
+                let mut batch = vec![
+                    text("I'll start by checking the config"),
+                    Msg::Ev(serde_json::json!({ "type": "failover", "from": "claude", "to": "codex", "note": "Claude hit its limit. Continuing on Codex." })),
+                    Msg::Ev(serde_json::json!({ "type": "provider_switch", "from": "claude", "to": "codex", "reason": "limit" })),
+                ];
+                if gap {
+                    batch.push(text("\n\n"));
+                }
+                batch.push(text("Sure, I'll look at it."));
+                view.update(cx, |v, cx| v.on_turn_batch(arrived(batch), cx));
+                let said: Vec<String> = view.read_with(cx, |v, _| {
+                    v.model.items.iter().skip(before).filter_map(|i| match i {
+                        Item::PilotLine { text, question: None, .. } => Some(text.to_string()),
+                        Item::Message { who: Who::Pilot(_), body, .. } => Some(body.iter().map(|s| match s { super::super::data::Span::Text(t) => t.to_string(), _ => String::new() }).collect()),
+                        _ => None,
+                    }).collect()
+                });
+                got.push((key, gap, said));
             }
-            batch.push(text("Sure, I'll look at it."));
-            view.update(cx, |v, cx| v.on_turn_batch(batch, cx));
-            let said: Vec<String> = view.read_with(cx, |v, _| {
-                v.model.items.iter().filter_map(|i| match i { Item::PilotLine { text, question: None, .. } => Some(text.to_string()), _ => None }).collect()
-            });
-            assert_eq!(said, ["I'll start by checking the config", "Sure, I'll look at it."], "gap={gap}");
         }
+        assert_eq!(got, want);
     }
 
     /// Review of the service fallback shots (Nov 29): "The banner outlives the work... A spinner never stays up after
@@ -4439,7 +4466,7 @@ mod tests {
     fn one_token_text_events_wake_the_window_at_most_once_a_frame(cx: &mut TestAppContext) {
         let text = |s: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": s }));
         let (tx, rx) = async_channel::unbounded::<Msg>();
-        let flow = Rc::new(Flow { rx });
+        let flow = Rc::new(Flow::new(rx));
         let wakes: Rc<std::cell::RefCell<Vec<Vec<Msg>>>> = Rc::default();
         let exec = cx.executor();
         let (f, w) = (flow.clone(), wakes.clone());
@@ -4465,6 +4492,38 @@ mod tests {
         assert!(wakes.len() <= 10, "500 one-token events over 50 ms showed in {} wakes", wakes.len());
         let said: String = wakes.iter().flatten().filter_map(|m| match m { Msg::Ev(v) => v["delta"].as_str().map(String::from), _ => None }).collect();
         assert_eq!(said, (0..500).map(|k| format!("w{k} ")).collect::<String>(), "in order and whole");
+    }
+
+    /// T10 with the frame wait: text the live turn's wake took from the stream while it waited a frame is still the
+    /// view's to show, so a run that settles inside that frame shows it. Through the turn's own wake task.
+    #[gpui::test]
+    fn a_run_that_settles_inside_a_frame_wait_shows_the_text_the_wait_took(cx: &mut TestAppContext) {
+        init(cx);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("dm:Scout"), cx));
+        let text = |d: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": d }));
+        let (tx, rx) = async_channel::unbounded::<Msg>();
+        view.update(cx, |v, cx| {
+            let mut b = super::super::real::Builder::new(true, Mark::Scout);
+            b.live = true;
+            v.live = Some(b);
+            let task = v.follow_flow(rx, 0, cx);
+            let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+            v.turn_move(TurnGo::Start { task, thinking }, cx).unwrap();
+        });
+        tx.try_send(text("Hi! You're in the Personal workspace, in the Shipper c")).unwrap();
+        cx.run_until_parked();
+        // The first wake showed it and now waits a frame; what comes next is taken into that wait.
+        tx.try_send(text("hat Harbor set up.")).unwrap();
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            assert!(v.turn.is_running(), "control: the run has not ended");
+            v.settle_stream(cx);
+            v.end_turn(cx);
+        });
+        let said: String = view.read_with(cx, |v, _| {
+            v.model.items.iter().filter_map(|i| match i { Item::PilotLine { text, question: None, .. } => Some(text.to_string()), _ => None }).collect()
+        });
+        assert!(said.ends_with("in the Shipper chat Harbor set up."), "{said:?}");
     }
 
     #[test]

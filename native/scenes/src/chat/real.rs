@@ -888,6 +888,8 @@ impl Builder {
                 _ => {}
             }
         }
+        // Fresh words start a paragraph (or a line) of their own, so the breaks that led them (a takeover's) go.
+        let delta = delta.trim_start_matches(['\n', '\r']);
         if delta.trim().is_empty() {
             return;
         }
