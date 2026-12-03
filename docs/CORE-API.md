@@ -4388,12 +4388,17 @@ In the app, boot attaches the run engine to the channel (`EnvHandle::attach(Side
 the person's other computers watch, and the window's events take what this computer watches. Every computer watches
 each other's shell. A window holds `EnvHandle::watch_thread(copy)` (a `ThreadWatch`, dropped to stop) while it shows a
 copy of a thread another computer runs, and lets it go when the route leaves that thread or the window closes
-(`EnvHandle::watching()` counts the holds). The run's events reach the window as `thread://event { thread_id: copy,
-event }`, as a run here does; the run's end is held until the device sync brings the run's messages (at most `HOLD_MS`,
-10 s), so the thread read again at the end shows them. `EnvHandle::live_status(copy)` is the status its computer says
-now, and `off` (`peers::env::OFF`) when the thread was busy and the link to that computer dropped: the window is told
-the run ended and reads the stored thread, and the sidebar shows Off. `threads://live {}` says such a status moved; the
-sidebar repaints. A watch back after a dropped link goes on from its cursor and shows what was missed once.
+(`EnvHandle::watching()` counts the holds; the holds on one copy share one watch). The run's events reach the window as
+`thread://event { thread_id: copy, event }`, as a run here does; the run's end is held until the device sync brings the
+run's messages (at most `HOLD_MS`, 10 s), so the thread read again at the end shows them. A thread opened mid-turn, or
+shown again, is told an end first (the window reads the thread again, even before anything of the run showed there),
+then the run so far. `EnvHandle::live_uids(copy)` names the messages of the runs shown live: the window leaves their
+stored rows out when it reads the thread, so a row the device sync already brought shows once, and the channel tells
+the window an end only after these moved. `EnvHandle::live_status(copy)` is the status its computer says now, and `off`
+(`peers::env::OFF`) when the thread was busy and the link to that computer dropped: what the window showed of the run
+stays, one line under it says that computer is off, and the sidebar shows Off. `threads://live {}` says such a status
+moved; the sidebar repaints and the window looks for Off. A watch back after a dropped link goes on from its cursor and
+shows what was missed once.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

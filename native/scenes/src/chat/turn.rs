@@ -1992,8 +1992,10 @@ impl ThreadView {
     /// and the stored thread once it ends. Events that show nothing start nothing.
     fn follow(&mut self, v: &Value, cx: &mut Context<Self>) {
         let shows = |k: &str| v[k].as_str().is_some_and(|x| !x.trim().is_empty());
+        // A thread another of the person's computers runs: its channel's end makes the window read the thread again
+        // even before anything showed, so the rows of a run it shows next wait for that run's end (`peers/env.rs`).
         match v["type"].as_str() {
-            Some("done" | "exit") if self.following => {
+            Some("done" | "exit") if self.following || Self::api(cx).zip(self.real_thread()).is_some_and(|(api, id)| super::real::ui_read(&api, |s| s.thread_owner(id).ok().flatten().is_some())) => {
                 self.following = false;
                 self.live = None;
                 self.reload_items(cx);
@@ -3364,9 +3366,9 @@ mod tests {
         }
     }
 
-    /// Laptop's thread `t` running, its copy on Studio open in a window there and held live, Laptop serving the
-    /// watch: Laptop's booted app, Studio's api and the window.
-    fn a_thread_from_the_laptop<'a>(tag: &str, cx: &'a mut TestAppContext) -> (nova_data::Booted, Arc<Api>, i64, i64, gpui::Entity<ThreadView>, &'a mut VisualTestContext) {
+    /// Laptop's thread `t` running and its copy on Studio, Studio's app installed: Laptop's booted app, Studio's api, `t`
+    /// and the copy.
+    fn a_thread_from_the_laptop(tag: &str, cx: &mut TestAppContext) -> (nova_data::Booted, Arc<Api>, i64, i64) {
         init(cx);
         let pair = nova_data::testing::two_computers(tag).expect("two computers boot");
         let t = pair.laptop.api.create_thread("Fix the form".into(), "claude".into(), None, None, None).unwrap();
@@ -3376,8 +3378,7 @@ mod tests {
         let nova_data::testing::Pair { laptop, studio, .. } = pair;
         let api = studio.api.clone();
         cx.update(|cx| nova_data::install(studio, cx));
-        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(copy)), cx));
-        (laptop, api, t, copy, view, vcx)
+        (laptop, api, t, copy)
     }
 
     /// A thread another of the person's computers runs, its run streaming into the window here when that computer goes
@@ -3386,7 +3387,8 @@ mod tests {
     #[gpui::test]
     fn a_thread_whose_computer_goes_off_mid_run_keeps_its_words_and_says_so(cx: &mut TestAppContext) {
         use std::sync::atomic::Ordering::SeqCst;
-        let (laptop, api, t, copy, view, vcx) = a_thread_from_the_laptop("chat-off-line", cx);
+        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-off-line", cx);
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(copy)), cx));
         let env = nova_data::peers::env(&api).expect("the studio's channel runs");
         let _held = env.watch_thread(copy);
         let there = nova_data::peers::env(&laptop.api).expect("the laptop's channel runs");
@@ -3405,6 +3407,57 @@ mod tests {
             assert!(!v.model.items.iter().any(|i| matches!(i, Item::Thinking { .. })), "nothing says it is still at work: {:?}", v.model.items);
         });
         api.live.get().unwrap().peers.get().unwrap().shutdown();
+    }
+
+    /// A thread another of the person's computers runs, opened here mid-turn when the device sync has already brought
+    /// the words and a step of its run, then shown again from the run so far (another hold, as when the link comes
+    /// back): each shows once each time. The run shows live, so its stored rows wait for the run's end. Control: before
+    /// the watch, the stored rows show. The step has no tool-call id, so nothing else can join it to its stored row.
+    #[gpui::test]
+    fn a_run_from_another_computer_shows_what_the_sync_brought_once(cx: &mut TestAppContext) {
+        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-live-once", cx);
+        let live = laptop.api.live.get().unwrap();
+        live.keep_member_event(t, "run-1", "claude", &AgentEvent::Text { delta: "Reading the form.".into() }).unwrap();
+        let step: AgentEvent = serde_json::from_value(serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": "form.tsx", "status": "done" })).unwrap();
+        live.keep_member_event(t, "run-1", "claude", &step).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let synced = |kind: &str| api.store.lock().unwrap().messages(copy, 0, 100).unwrap().iter().any(|m| m.kind == kind);
+        while !(synced("step") && synced("text")) {
+            assert!(std::time::Instant::now() < end, "timed out: the device sync brings the words and the step");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(copy)), cx));
+        // The words before a step fold into the work as a line of it.
+        let lines = |v: &ThreadView| {
+            (v.model.items.iter())
+                .flat_map(|i| match i {
+                    Item::Activity { steps, .. } => steps.clone(),
+                    Item::Message { work: Some(w), .. } => w.steps.clone(),
+                    _ => vec![],
+                })
+                .map(|s| format!("{} {}\n", s.text, s.meta.unwrap_or_default()))
+                .collect::<String>()
+        };
+        let steps = |v: &ThreadView| lines(v).matches("form.tsx").count();
+        let words = |v: &ThreadView| (v.model.items.iter().map(text_of).collect::<String>() + &lines(v)).matches("Reading the form.").count();
+        let once = |v: &ThreadView| (steps(v), words(v));
+        vcx.run_until_parked();
+        assert_eq!(view.read_with(vcx, |v, _| once(v)), (1, 1), "control: the stored rows show: {:?}", view.read_with(vcx, |v, _| v.model.items.clone()));
+
+        let env = nova_data::peers::env(&api).expect("the studio's channel runs");
+        let _held = env.watch_thread(copy);
+        until_view(&view, vcx, "the run so far shows live", |v| v.following);
+        vcx.run_until_parked();
+        view.read_with(vcx, |v, _| assert_eq!(once(v), (1, 1), "opened mid-turn: each once: {:?}", v.model.items));
+
+        // Shown again from the run so far: the window reads the thread again, then the run.
+        view.update(vcx, |v, _| v.model.items.push(Item::System("before".into())));
+        let _again = env.watch_thread(copy);
+        until_view(&view, vcx, "the run shows again", |v| v.following && !v.model.items.iter().any(|i| matches!(i, Item::System(s) if s.as_ref() == "before")));
+        vcx.run_until_parked();
+        view.read_with(vcx, |v, _| assert_eq!(once(v), (1, 1), "shown again: each once: {:?}", v.model.items));
+        api.live.get().unwrap().peers.get().unwrap().shutdown();
+        nova_data::testing::Pair::stop(&laptop);
     }
 
     /// A thread with the person and Claude Code, a plain agent with no model picked in it yet.

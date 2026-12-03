@@ -1603,7 +1603,7 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
             .filter_map(|(msg, a)| members.iter().find(|m| m.id == a && m.kind == MemberKind::Person && m.id != "me").map(|m| (msg, m.clone())))
             .collect()
     };
-    let (messages, cursor) = match after {
+    let (mut messages, cursor) = match after {
         Some(d) => (ui_read(api, |s| s.messages(id, d.last_id, PAGE).ok())?, d.older),
         // A history that cannot be read says so instead of leaving the page blank (T90).
         None => from.map_or_else(|| thread_page(api, id, None, page), |f| rows_from(api, id, f)).unwrap_or_else(|e| {
@@ -1611,6 +1611,13 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
             (Vec::new(), None)
         }),
     };
+    // A run of another of the person's computers shown live here: the rows the device sync already brought of it wait
+    // for its end, so nothing shows twice (`peers/env.rs`).
+    let live = nova_data::peers::env(api).map(|e| e.live_uids(id)).unwrap_or_default();
+    if !live.is_empty() {
+        let shown: std::collections::HashSet<i64> = ui_read(api, |s| messages.iter().filter(|m| s.message_uid(m.id).ok().flatten().is_some_and(|u| live.contains(&u))).map(|m| m.id).collect());
+        messages.retain(|m| !shown.contains(&m.id));
+    }
     if after.is_none() && cursor.is_some() {
         items.push(Item::System(OLDER.into()));
     }

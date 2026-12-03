@@ -127,6 +127,24 @@ fn copy_of(p: &Pc, uid: &str) -> i64 {
     (p.store.lock().unwrap().thread_with_uid(uid).unwrap()).expect("the copy is here")
 }
 
+/// A window that reads its thread again from the store on each end it is told, as the app's does: what the channel
+/// says then of the runs it shows live, the stored rows it leaves out ([`EnvHandle::live_uids`]).
+#[derive(Default)]
+struct Rereads {
+    env: std::sync::OnceLock<EnvHandle>,
+    left_out: Mutex<Vec<BTreeSet<String>>>,
+}
+
+impl crate::Events for Rereads {
+    fn emit(&self, topic: &str, payload: Value) {
+        let end = matches!(payload["event"]["type"].as_str(), Some("done" | "exit"));
+        if let (true, true, Some(env)) = (topic == "thread://event", end, self.env.get()) {
+            let copy = payload["thread_id"].as_i64().unwrap_or_default();
+            self.left_out.lock().unwrap().push(env.live_uids(copy));
+        }
+    }
+}
+
 fn text(d: &str) -> AgentEvent {
     AgentEvent::Text { delta: d.into() }
 }
@@ -938,4 +956,66 @@ async fn a_copy_that_comes_after_its_computers_shell_named_it_reads_that_compute
         here.live_status(lc).as_deref() == Some("running")
     })
     .await;
+}
+
+/// A window reads the thread again on each end the channel tells it, while the channel's own thread goes on: opened
+/// mid-turn, the stored rows it leaves out then are already those of the run it is about to show live, and once that
+/// run's end is told, no longer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_end_told_to_the_window_comes_after_what_it_leaves_out_moved() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    // The studio's channel passed with its engine attached: its every-thread tap hears the run.
+    let passes = there.passes.load(SeqCst);
+    until("the studio's channel passes", || {
+        there.passes.load(SeqCst) > passes + 1
+    })
+    .await;
+    (live.keep_member_event(t, "run-1", "mate:ada", &text("Reading the form."))).unwrap();
+    // A step after the words: they are no longer the reply being written, so the device sync carries them.
+    let step = json!({ "type": "step", "kind": "read", "label": "Read", "target": "form.tsx", "status": "done" });
+    let step: AgentEvent = serde_json::from_value(step).unwrap();
+    (live.keep_member_event(t, "run-1", "mate:ada", &step)).unwrap();
+    let row = {
+        let s = studio.store.lock().unwrap();
+        let said = (s.messages(t, 0, 100).unwrap().into_iter())
+            .find(|m| m.body.contains("Reading the form."));
+        s.message_uid(said.expect("the words are kept").id)
+            .unwrap()
+            .expect("with their uid")
+    };
+    sync(&studio, &laptop);
+    let here = start(&laptop);
+    let w = Arc::new(Rereads::default());
+    here.attach(Side {
+        taps: Arc::default(),
+        events: w.clone(),
+        waiting: Box::new(Vec::new),
+    });
+    let _ = w.env.set(here.clone());
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("opened mid-turn, the window reads the thread again", || {
+        w.left_out.lock().unwrap().len() == 1
+    })
+    .await;
+    assert!(
+        w.left_out.lock().unwrap()[0].contains(&row),
+        "the run about to show live is left out of what it reads"
+    );
+
+    live.member_run_ended(t, "run-1");
+    sync(&studio, &laptop);
+    until("the run's end is told", || {
+        w.left_out.lock().unwrap().len() == 2
+    })
+    .await;
+    assert!(
+        !w.left_out.lock().unwrap()[1].contains(&row),
+        "a run whose end is told is read from the store"
+    );
 }
