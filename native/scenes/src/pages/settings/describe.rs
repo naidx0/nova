@@ -837,6 +837,39 @@ mod tests {
         assert!(on(&mut vcx, &chosen), "and where New Pilot starts");
     }
 
+    /// New Pilot's line under the access pills is whole: at the full and the smallest window, at Default and Large
+    /// text, each mode's line wraps inside the card (Auto's ran past the card's right edge, cut).
+    #[gpui::test]
+    fn new_pilots_access_line_is_whole_inside_the_card(cx: &mut TestAppContext) {
+        use nova_kit::typeface::TextSize;
+        let mut vcx = open(Some(true), "pilots/new", cx);
+        let mut bad = Vec::new();
+        for (w, h) in [(1404., 864.), (720., 480.)] {
+            for size in [TextSize::Default, TextSize::Large] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+                vcx.update(|w, cx| {
+                    nova_kit::theme::set_text_size(size, cx);
+                    w.draw(cx).clear(cx);
+                });
+                vcx.run_until_parked();
+                // As a person would: the access line scrolled into view on a short window.
+                let card = vcx.debug_bounds("describe-page-card").expect("the card").center();
+                vcx.simulate_event(gpui::ScrollWheelEvent { position: card, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))), ..Default::default() });
+                vcx.update(|w, cx| w.draw(cx).clear(cx));
+                vcx.run_until_parked();
+                for (key, _, _, line) in first_run::MODES {
+                    let off: &'static str = Box::leak(format!("describe-mode-{key}:off").into_boxed_str());
+                    if vcx.debug_bounds(off).is_some() {
+                        click(&mut vcx, off);
+                    }
+                    bad.extend(pilot_form::line_faults(&mut vcx, "describe", "describe-page-card", line, &format!("{w}x{h} {size:?} {key}")));
+                }
+            }
+        }
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// Create Pilot makes it as the form shows it on the sample: the look, colour and access picked, the name typed; the
     /// Direct row joins, its DM opens, and the flow is fresh again. Before it nothing was made.
     #[gpui::test]

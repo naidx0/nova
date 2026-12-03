@@ -238,7 +238,16 @@ pub fn access_pills(p: &'static str, modes: &[AccessMode], mode: Option<&str>, p
                 .justify_center()
         })
         .collect();
-    let what = modes.iter().find(|m| Some(m.0) == mode).map(|m| label(m.3, Role::SECONDARY, t.text3).debug_selector(move || format!("{p}-mode-line")));
+    // The line wraps, never cut; its box holds the longest line unseen so the card keeps one height whichever pill is on.
+    let line = |s: &'static str, ink| label(s, Role::SECONDARY, ink).w_full().whitespace_normal().when(centred, |l| l.text_center());
+    let what = modes.iter().find(|m| Some(m.0) == mode).map(|m| {
+        let longest = modes.iter().map(|m| m.3).max_by_key(|s| s.len()).unwrap_or(m.3);
+        div()
+            .w_full()
+            .relative()
+            .child(line(longest, t.text3.opacity(0.)).debug_selector(move || format!("{p}-mode-room")))
+            .child(div().absolute().top_0().left_0().w_full().child(line(m.3, t.text3).debug_selector(move || format!("{p}-mode-line"))))
+    });
     div().w_full().flex().flex_col().when(centred, |d| d.items_center()).gap(u(sp_3)).child(div().w_full().flex().gap(u(CHOICE_GAP)).children(pills)).children(what)
 }
 
@@ -302,6 +311,33 @@ pub fn model_select(p: &'static str, agent: Option<(String, String)>, model: Opt
             model_menu::open_with(anchor, nova_kit::overlays::Placement::MENU, &current, on_pick, hooks, None, w, cx);
         });
     ring.on(select, radius::GROUP, hair(1.), &t).into_any_element()
+}
+
+/// What is wrong with the line under `p`'s access pills, as drawn now (`at` names the case): it must stand inside
+/// `within`'s box and be as many lines tall as its words need there, never cut at an edge.
+#[cfg(test)]
+pub fn line_faults(vcx: &mut gpui::VisualTestContext, p: &str, within: &str, text: &str, at: &str) -> Vec<String> {
+    let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let (Some(line), Some(outer)) = (vcx.debug_bounds(sel(format!("{p}-mode-line"))), vcx.debug_bounds(sel(within.to_string()))) else {
+        return vec![format!("{at}: the line or {within} is not drawn")];
+    };
+    let mut bad = Vec::new();
+    let slack = gpui::px(0.5);
+    match vcx.debug_bounds(sel(format!("{p}-mode-room"))) {
+        Some(room) if line.size.height <= room.size.height + slack => {}
+        room => bad.push(format!("{at}: the line {line:?} is taller than the room kept for the longest {room:?}")),
+    }
+    if line.left() < outer.left() - slack || line.right() > outer.right() + slack || line.top() < outer.top() - slack || line.bottom() > outer.bottom() + slack {
+        bad.push(format!("{at}: the line {line:?} runs out of {within} {outer:?}"));
+    }
+    let z = nova_kit::units::zoom();
+    let words = vcx.update(|w, _| nova_kit::typeface::text_width(text, Role::SECONDARY, w));
+    let (room, tall) = (f32::from(line.size.width) / z, f32::from(line.size.height) / z);
+    let lines = (words / room).ceil().max(1.);
+    if tall < lines * nova_kit::typeface::line_px(Role::SECONDARY) - 0.5 {
+        bad.push(format!("{at}: {words} px of words in {room} px is {lines} lines, but the line is {tall} tall: it is cut"));
+    }
+    bad
 }
 
 #[cfg(test)]

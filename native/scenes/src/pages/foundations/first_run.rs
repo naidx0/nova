@@ -1042,6 +1042,43 @@ mod tests {
         vcx.run_until_parked();
     }
 
+    /// The line under the access pills is whole: at the full and the smallest window, at Default and Large text, each
+    /// mode's line wraps inside the card (Auto's ran out at both edges, cut), and Continue stands still whichever pill
+    /// is on, so the card does not jump. Control: Auto's line is wider than the card, so it is two lines or more.
+    #[gpui::test]
+    fn the_access_line_is_whole_inside_the_card_and_continue_stands_still(cx: &mut gpui::TestAppContext) {
+        use nova_kit::typeface::TextSize;
+        let (api, vcx) = walk(cx, "first-run-access-line");
+        api.accounts_use_default("claude", "claude", DEFAULT_MODEL).unwrap();
+        redraw(vcx);
+        for _ in 0..4 {
+            click(vcx, "first-next:on");
+        }
+        assert!(vcx.debug_bounds("first-step:model").is_some(), "control: the access step is on screen");
+        let mut bad = Vec::new();
+        for (w, h) in [(1440., 900.), (720., 480.)] {
+            for size in [TextSize::Default, TextSize::Large] {
+                vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+                vcx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
+                redraw(vcx);
+                let mut stands = Vec::new();
+                for (key, _, _, line) in MODES {
+                    if vcx.debug_bounds(leak(format!("first-mode-{key}:off"))).is_some() {
+                        click(vcx, leak(format!("first-mode-{key}:off")));
+                    }
+                    let at = format!("{w}x{h} {size:?} {key}");
+                    bad.extend(super::super::pilot_form::line_faults(vcx, "first", "first-card", line, &at));
+                    stands.push((key, vcx.debug_bounds("first-next:on").expect("Continue").origin));
+                }
+                if stands.iter().any(|s| s.1 != stands[0].1) {
+                    bad.push(format!("{w}x{h} {size:?}: Continue moves with the pill: {stands:?}"));
+                }
+            }
+        }
+        vcx.update(|_, cx| nova_kit::theme::set_text_size(TextSize::Default, cx));
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// One step per screen: the header names it, the panel holds its question, and its action is live only once it has
     /// an answer. Walked by clicks from the first step to the last; the Pilot is hired as chosen (its look and colour,
     /// the access picked for its model, on the provider signed in) and its chat opens; the run is not shown again.
