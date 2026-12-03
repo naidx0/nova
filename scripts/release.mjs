@@ -96,7 +96,7 @@ export function verifies(bytes, sigText, keys) {
 
 /** The keys the app is built with: `RELEASE_KEYS` in crates/seq-shell/src/update.rs. */
 export function releaseKeys(source) {
-  const m = source.match(/pub const RELEASE_KEYS: &\[&str\] = &\[([^\]]*)\];/);
+  const m = source.match(/pub const RELEASE_KEYS: &\[&str\] =\s*&\[([^\]]*)\];/);
   if (!m) throw new Error("crates/seq-shell/src/update.rs has no RELEASE_KEYS");
   return [...m[1].matchAll(/"([0-9a-fA-F]{64})"/g)].map((k) => k[1].toLowerCase());
 }

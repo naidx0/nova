@@ -165,6 +165,7 @@ test("release.mjs reads the keys the app is built with from update.rs", () => {
   const b = "CD".repeat(32);
   assert.deepEqual(releaseKeys(`pub const RELEASE_KEYS: &[&str] = &[\n    "${a}",\n    // rotated in\n    "${b}",\n];`), [a, b.toLowerCase()]);
   assert.deepEqual(releaseKeys("pub const RELEASE_KEYS: &[&str] = &[];"), []);
+  assert.deepEqual(releaseKeys(`pub const RELEASE_KEYS: &[&str] =\n    &["${a}"];`), [a], "as rustfmt lays out one long key");
   assert.throws(() => releaseKeys("pub const KEYS: &[&str] = &[];"), /has no RELEASE_KEYS/);
   for (const k of releaseKeys(readFileSync(path.join(ROOT, "crates", "seq-shell", "src", "update.rs"), "utf8"))) assert.match(k, /^[0-9a-f]{64}$/);
 });
