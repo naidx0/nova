@@ -1829,6 +1829,65 @@ async fn a_thread_open_here_whose_computer_left_the_circle_waits_on_nothing() {
     );
 }
 
+/// The laptop and the studio are linked, in no circle yet; the laptop admits the studio into a circle it founds. The
+/// circle comes over the network after the studio's channel made its pass, and the pump's pass that takes it wakes the
+/// channel, which watches the laptop's shell at once. Controls: the circle was not taken before that pass; the channel
+/// watched nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_circle_that_comes_over_the_network_wakes_the_channel() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    let link = |key, name: &str| seq_peer::social::DeviceLink {
+        key,
+        name: name.into(),
+        since: 1,
+        host: false,
+        kind: Default::default(),
+        expires_at: None,
+    };
+    for (p, other, name) in [(&laptop, &studio, "Studio"), (&studio, &laptop, "Laptop")] {
+        p.peers
+            .with_quiet(|m| {
+                assert!(m.social.link_device(link(other.key, name)));
+                m.go_online()?;
+                m.sync_links();
+                Ok(())
+            })
+            .unwrap();
+    }
+    let there = start(&studio);
+    let pump = |p: &Pc| p.peers.with_quiet(|m| m.pump(now_ms())).unwrap();
+    until("the two know each other", || {
+        pump(&laptop);
+        pump(&studio);
+        let known = |p: &Pc, o: &Pc| {
+            p.peers
+                .with_quiet(|m| Ok(m.social.profile_of(&o.key).is_some()))
+        };
+        known(&laptop, &studio) == Ok(true) && known(&studio, &laptop) == Ok(true)
+    })
+    .await;
+    let admit = link(studio.key, "Studio");
+    laptop
+        .peers
+        .with_quiet(|m| {
+            assert!(m.social.admit_device(admit, "Laptop", 2));
+            m.pump(now_ms())
+        })
+        .unwrap();
+    quiet(&there).await;
+    let circle_here = || studio.peers.with_quiet(|m| Ok(m.circle_keys())).unwrap();
+    assert!(circle_here().is_empty(), "control: no circle taken yet");
+    assert_eq!(there.watches.load(SeqCst), 0, "control: nothing watched");
+
+    studio.peers.with_pump(|m| m.pump(now_ms())).unwrap();
+    assert_eq!(circle_here(), [laptop.key], "the circle came");
+    until("the studio's channel watches the laptop's shell", || {
+        there.watches.load(SeqCst) == 1
+    })
+    .await;
+}
+
 /// The laptop's network starts again and the studio, running a thread, is not reached on the new one (no link event
 /// says it went): the thread reads off, not running. Control: it read running before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
