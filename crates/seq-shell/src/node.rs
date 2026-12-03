@@ -124,21 +124,23 @@ pub fn link_step(
         }
     }
     let seen = m.social.is_seen(&m.key());
-    for (k, name) in waiting {
-        if l.told.get(&k) == Some(&seen) {
+    for (k, name) in &waiting {
+        if l.told.get(k) == Some(&seen) {
             continue;
         }
-        let how = if seen {
-            format!(", or type: seen {name}")
-        } else {
-            String::new()
+        // `seen` takes its short key, which no other computer shares (or its name, while no other has it).
+        let how = match seen {
+            false => ".".to_string(),
+            true => format!(", or type: seen {}", k.short()),
         };
         let said = writeln!(
             out,
-            "{name} linked through your GitHub account. It runs nothing here until you confirm it on another computer{how}."
+            "{name} ({}) linked through your GitHub account. It runs nothing here until you confirm it on another \
+             computer{how}",
+            k.short()
         );
         if said.is_ok() {
-            l.told.insert(k, seen);
+            l.told.insert(*k, seen);
         }
     }
     let list = m.device_list();
@@ -225,11 +227,23 @@ fn waiting_here(m: &Machine) -> Vec<(seq_peer::id::KeyId, String)> {
         .collect()
 }
 
-/// `seen <name>`: the person says the computer that waits by that name is theirs. What happened, to print.
-fn see_here(m: &mut Machine, name: &str, now: i64) -> String {
-    let found = (waiting_here(m).into_iter()).find(|(_, n)| n.trim().eq_ignore_ascii_case(name));
-    let Some((k, name)) = found else {
-        return "No computer waits by that name.".into();
+/// `seen <name>` or `seen <short key>`: the person says the computer that waits by that name or key is theirs. A name
+/// two computers that wait share is refused. What happened, to print.
+fn see_here(m: &mut Machine, said: &str, now: i64) -> String {
+    let waiting = waiting_here(m);
+    let by_key = (waiting.iter()).find(|(k, _)| k.short().eq_ignore_ascii_case(said));
+    let named: Vec<_> = (waiting.iter())
+        .filter(|(_, n)| n.trim().eq_ignore_ascii_case(said))
+        .collect();
+    let (k, name) = match (by_key, named.as_slice()) {
+        (Some(one), _) => one.clone(),
+        (None, [one]) => (*one).clone(),
+        (None, []) => return "No computer waits by that name.".into(),
+        (None, [_, ..]) => {
+            return format!(
+                "Two computers that wait are called {said}: type seen and the key shown with the one you mean."
+            )
+        }
     };
     if !m.social.is_seen(&m.key()) {
         return "Confirm this computer on another of yours first.".into();
@@ -1317,15 +1331,19 @@ mod tests {
             out.text()
         );
         a.tok[2] = Some("tok_late");
-        let waits = "Bo's laptop linked through your GitHub account. It runs nothing here until you confirm it on another computer.";
+        let short = a.m[2].key().short();
+        let waits = format!(
+            "Bo's laptop ({short}) linked through your GitHub account. It runs nothing here until you confirm it on \
+             another computer."
+        );
         for _ in 0..4000 {
-            if out.text().contains(waits) {
+            if out.text().contains(&waits) {
                 break;
             }
             a.round();
             step(&mut a, &mut l, &mut w, None);
         }
-        assert!(out.text().contains(waits), "{}", out.text());
+        assert!(out.text().contains(&waits), "{}", out.text());
         let lk = a.m[2].key();
         step(&mut a, &mut l, &mut w, Some("seen Bo's laptop"));
         assert!(
@@ -1338,15 +1356,17 @@ mod tests {
         // The person reads the server's notice on the home PC: the server is seen, and says the command again.
         let node = a.m[0].key().to_hex();
         crate::peers::github_link::joined_seen(&mut a.m[1], &node).unwrap();
-        let how = "It runs nothing here until you confirm it on another computer, or type: seen Bo's laptop";
+        let how = format!(
+            "It runs nothing here until you confirm it on another computer, or type: seen {short}\n"
+        );
         for _ in 0..200 {
-            if out.text().contains(how) {
+            if out.text().contains(&how) {
                 break;
             }
             a.round();
             step(&mut a, &mut l, &mut w, None);
         }
-        assert!(out.text().contains(how), "{}", out.text());
+        assert!(out.text().contains(&how), "{}", out.text());
         step(&mut a, &mut l, &mut w, Some("seen bo's laptop"));
         assert!(
             out.text()
@@ -1481,6 +1501,96 @@ mod tests {
             step(&mut a, &mut l, &mut w, None);
         }
         assert!(a.m[0].is_linked(&desk), "linked again: {}", out.text());
+    }
+
+    /// Two computers that wait share a name: the server shows each with its short key, refuses `seen` by the name
+    /// they share, and takes the key; once one is in, the name is the other's alone.
+    #[test]
+    fn a_server_tells_two_waiting_computers_of_one_name_apart_by_their_keys() {
+        let net = MemNetwork::default();
+        let mut a = Account::new(
+            &net,
+            &[
+                ("Build Box", Some("tok_node")),
+                ("Home PC", Some("tok_home")),
+                ("Bo's laptop", None),
+                ("Bo's laptop", None),
+            ],
+        );
+        a.m[0].set_headless(true);
+        let tok = a.tok[0].take();
+        a.round();
+        a.tok[0] = tok;
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        let out = Screen::default();
+        let mut w = out.clone();
+        let step = |a: &mut Account, l: &mut Linking, w: &mut Screen, typed: Option<&str>| {
+            link_step(&mut a.m[0], l, typed.map(String::from), w, a.now).unwrap();
+        };
+        let node = a.m[0].key();
+        for _ in 0..4000 {
+            if a.m[1].is_linked(&node.to_hex()) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        crate::peers::github_link::joined_seen(&mut a.m[1], &node.to_hex()).unwrap();
+        (a.tok[2], a.tok[3]) = (Some("tok_late"), Some("tok_late"));
+        let (one, two) = (a.m[2].key(), a.m[3].key());
+        let line = |k: &seq_peer::id::KeyId| {
+            format!(
+                "Bo's laptop ({}) linked through your GitHub account. It runs nothing here until you confirm it on \
+                 another computer, or type: seen {}\n",
+                k.short(),
+                k.short()
+            )
+        };
+        for _ in 0..4000 {
+            if out.text().contains(&line(&one)) && out.text().contains(&line(&two)) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            out.text().contains(&line(&one)) && out.text().contains(&line(&two)),
+            "{}",
+            out.text()
+        );
+        step(&mut a, &mut l, &mut w, Some("seen Bo's laptop"));
+        assert!(
+            out.text().ends_with(
+                "Two computers that wait are called Bo's laptop: type seen and the key shown with the one you mean.\n"
+            ),
+            "{}",
+            out.text()
+        );
+        assert!(
+            a.m[0].held_back(&one) && a.m[0].held_back(&two),
+            "neither let in"
+        );
+        step(
+            &mut a,
+            &mut l,
+            &mut w,
+            Some(&format!("seen {}", one.short())),
+        );
+        assert!(
+            out.text()
+                .ends_with("Bo's laptop can use this computer now.\n"),
+            "{}",
+            out.text()
+        );
+        assert!(
+            !a.m[0].held_back(&one) && a.m[0].held_back(&two),
+            "the one by its key"
+        );
+        step(&mut a, &mut l, &mut w, Some("seen bo's laptop"));
+        assert!(!a.m[0].held_back(&two), "the name is the other's alone now");
     }
 
     /// A line the terminal never took (a closed or full pipe) did not tell the person: the computer stays to be said
