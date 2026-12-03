@@ -225,6 +225,8 @@ pub struct DeviceState {
     /// A server signed in to an account that lists no computer with a screen (`github_link`): nobody can admit it, so
     /// it shows a code of its own.
     pub(crate) account_alone: bool,
+    /// A server that has been linked (stored): see [`Machine::linked_once`].
+    linked_once: bool,
 }
 
 /// A remote read parked for this person's answer: the asking computer, its want, and when it was held. Held wants
@@ -1576,6 +1578,7 @@ impl Machine {
         self.dev.accounts = self.db.get("device_accounts")?.unwrap_or_default();
         self.dev.removed = self.db.get("devices_removed")?.unwrap_or_default();
         self.dev.ended = self.db.get("device_ended")?.unwrap_or_default();
+        self.dev.linked_once = self.db.get("device_linked_once")?.unwrap_or_default();
         let stored: Vec<StoredParting> = self.db.get("parting")?.unwrap_or_default();
         let mut parting: Vec<(KeyId, i64, bool)> = (stored.into_iter())
             .map(|p| match p {
@@ -1813,6 +1816,8 @@ impl Machine {
         let keys = self.social.device_keys();
         self.dev.ended.retain(|(k, _)| !keys.contains(k));
         let ended = self.dev.ended.clone();
+        self.dev.linked_once |= self.social.is_headless() && !keys.is_empty();
+        let linked_once = self.dev.linked_once;
         let addrs = self.linked_addrs();
         let parting = self.dev.parting.clone();
         let asks = self.dev.device_asks.clone();
@@ -1848,6 +1853,7 @@ impl Machine {
                 t.put("device_asks", &asks)?;
                 t.put("devices_removed", &removed)?;
                 t.put("device_ended", &ended)?;
+                t.put("device_linked_once", &linked_once)?;
                 // The circle is written: no removal is left half done.
                 t.put(UNLINKING, &None::<KeyId>)
             })
@@ -1953,6 +1959,19 @@ impl Machine {
     /// A server alone on the person's account: nobody can admit it, so it links by a code of its own.
     pub fn account_alone(&self) -> bool {
         self.dev.account_alone
+    }
+
+    /// A server that has been linked (by the account or by a code). It joins by the account once, at the sign-in the
+    /// person made at its terminal: once removed, or its circle emptied, it links by the account again only after the
+    /// person types `link` there ([`Machine::link_by_account_again`]), and by its own code meanwhile.
+    pub fn linked_once(&self) -> bool {
+        self.dev.linked_once
+    }
+
+    /// The person at this server's terminal lets the account link it once more.
+    pub fn link_by_account_again(&mut self) -> R<()> {
+        self.dev.linked_once = false;
+        self.save_devices()
     }
 
     /// This computer has no screen (`seq-node`): it adds nobody by the account, and a computer the account added that

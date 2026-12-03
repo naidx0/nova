@@ -6,7 +6,9 @@
 //! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. It has no
 //! screen: by the account it joins the circle a computer with a screen admits it to and admits nobody itself (alone on
 //! the account, it shows a code), and a computer the account added gets nothing here (no run, no read, no answer, no
-//! memory sync: `Machine::held_back`) until the person sees it on another computer or types `seen <name>` here. `seqd` stays free of
+//! memory sync: `Machine::held_back`) until the person sees it on another computer or types `seen <name>` here. It joins
+//! by the account once: removed, or its circle emptied, it says who removed it and links by the account again only
+//! after the person types `link` here, or by the code it then shows (`Machine::linked_once`). `seqd` stays free of
 //! network code (`crates/seq-guards`); this binary is where a server's network lives.
 use crate::peers::commands::{spawn_pump, Peers};
 use crate::peers::machine::Machine;
@@ -33,6 +35,8 @@ pub struct Linking {
     said_linked: bool,
     /// The computers that wait for the person said so far, and whether `seen` was offered (this server was seen).
     told: std::collections::HashMap<seq_peer::id::KeyId, bool>,
+    /// That this server lost its links is on screen, until it links again.
+    said_unlinked: bool,
 }
 
 /// How a node links to the person's other computers.
@@ -76,6 +80,38 @@ pub fn link_step(
     {
         let _ = writeln!(out, "{}", see_here(m, name.trim(), now));
         return Ok(());
+    }
+    let linked = m.device_list().devices.iter().any(|d| !d.this);
+    if answer.as_deref().map(str::trim) == Some("link") {
+        let said = match (linked, l.by) {
+            (true, _) => "This computer is linked already.",
+            (false, By::Account) => {
+                m.link_by_account_again()?;
+                "Your GitHub account links this computer once more, when a computer with a screen on it admits it."
+            }
+            (false, _) => {
+                "This computer links by a code: start it with --github to link by your account."
+            }
+        };
+        let _ = writeln!(out, "{said}");
+        return Ok(());
+    }
+    if linked {
+        l.said_unlinked = false;
+    } else if m.linked_once() && !l.said_unlinked {
+        let list = m.device_list();
+        let who = (list.ended_there.last())
+            .map(|e| format!("{} removed this computer.", e.name))
+            .unwrap_or_else(|| "This computer is no longer linked.".into());
+        let how = match l.by {
+            By::Account => {
+                "It does not link by your GitHub account again on its own: type link here to let it, or use the code \
+                 below."
+            }
+            By::OwnCode => "To link it again, use the code below.",
+            By::TheirCode => "To link it again, start it with a new code from your laptop (--join).",
+        };
+        l.said_unlinked = writeln!(out, "{who} {how}").is_ok();
     }
     let waiting = waiting_here(m);
     for j in crate::peers::github_link::joined(m) {
@@ -127,12 +163,12 @@ pub fn link_step(
         l.said_linked = yes;
         return Ok(());
     }
-    // Signed in to the account, the account's list says the yeses; an ask from anyone else came from a code read off
-    // the list, so nothing is asked here. A server leaves no code on the list: an ask there came from the code it
-    // showed, and waits for the typed yes.
+    // Signed in to the account, the account's list says the yeses: for a listed computer's code this one used, and
+    // for an ask, which came from a code read off the list, so nothing is asked here. A server leaves no code on the
+    // list: an ask there came from the code it showed, and waits for the typed yes.
     let typed = l.by != By::Account || m.social.is_headless();
     if l.asking.is_none() && l.confirming.is_none() && typed {
-        if let Some(c) = list.confirm.first() {
+        if let Some(c) = list.confirm.first().filter(|_| l.by != By::Account) {
             let _ = writeln!(
                 out,
                 "{} said yes to linking this computer. Pairing number {}. If the other screen shows the same \
@@ -153,14 +189,15 @@ pub fn link_step(
             return Ok(());
         }
     }
-    let linked = list.devices.iter().any(|d| !d.this);
     let expired = l.code.as_ref().is_some_and(|(_, at)| *at <= now);
     // A code names the relay its maker listens on: none is shown until one of this computer's relays is connected.
     let relays = m.peers_status()["relay_list"].clone();
     let on_relay = relays
         .as_array()
         .is_none_or(|l| l.is_empty() || l.iter().any(|r| r["state"] == "connected"));
-    let own = l.by == By::OwnCode || (l.by == By::Account && m.account_alone());
+    // By the account a server shows its own code while it is alone there, or once it was linked and lost its links.
+    let own =
+        l.by == By::OwnCode || (l.by == By::Account && (m.account_alone() || m.linked_once()));
     let idle = l.asking.is_none() && l.confirming.is_none() && own;
     if !linked && on_relay && idle && (l.code.is_none() || expired) {
         let c = m.device_code(now)?;
@@ -1324,6 +1361,126 @@ mod tests {
             "{}",
             out.text()
         );
+    }
+
+    /// A server joins by the account once, and says which computer admitted it. Removed, it does not link by the
+    /// account again on its own: a computer the account lists leaves it a code and it does not take it. It says who
+    /// removed it, what to type, and shows a code of its own. Once the person types `link` at its terminal, the
+    /// account links it again.
+    #[test]
+    fn a_removed_server_links_by_the_account_again_only_when_the_person_says_so_here() {
+        use crate::peers::github_link::{fetch, store, Invite};
+        let net = MemNetwork::default();
+        let mut a = Account::new(
+            &net,
+            &[
+                ("Build Box", Some("tok_node")),
+                ("Home PC", Some("tok_home")),
+                ("Desk PC", None),
+            ],
+        );
+        a.m[0].set_headless(true);
+        // The home PC signed in before: its line is on the account when the server first reads it.
+        let tok = a.tok[0].take();
+        a.round();
+        a.tok[0] = tok;
+        let mut l = Linking {
+            by: By::Account,
+            ..Linking::default()
+        };
+        let out = Screen::default();
+        let mut w = out.clone();
+        let step = |a: &mut Account, l: &mut Linking, w: &mut Screen, typed: Option<&str>| {
+            link_step(&mut a.m[0], l, typed.map(String::from), w, a.now).unwrap();
+        };
+        let joined = "Linked Home PC through your GitHub account.";
+        for _ in 0..4000 {
+            if out.text().contains(joined) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(out.text().contains(joined), "{}", out.text());
+        assert!(
+            !out.text().contains("enter:"),
+            "a screen admitted it: {}",
+            out.text()
+        );
+        let node = a.m[0].key().to_hex();
+        assert!(a.m[1].unlink(&node, a.now).unwrap());
+        // The home PC stops reading the account; the desk signs in and leaves the server a code.
+        a.tok[1] = None;
+        a.tok[2] = Some("tok_late");
+        a.round();
+        let desk = a.m[2].key().to_hex();
+        let code = a.m[2].device_code(a.now).unwrap();
+        let mut r = fetch(&a.gh, "tok_late").unwrap();
+        r.board.invites.push(Invite {
+            from: desk.clone(),
+            to: node.clone(),
+            code: code.code,
+            expires_at: code.expires_at,
+        });
+        store(&a.gh, "tok_late", &mut r).unwrap();
+        for _ in 0..600 {
+            if a.m[0].is_linked(&desk) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            !a.m[0].is_linked(&desk) && !a.m[0].is_linked(&a.m[1].key().to_hex()),
+            "removed, it stays unlinked: {}",
+            out.text()
+        );
+        // It quits and starts again on the same store and key: what it keeps says it was linked once.
+        {
+            use seq_peer::id::KeyVault as _;
+            let vault = MemVault::default();
+            (vault.store(seq_peer::id::MACHINE_KEY_LABEL, &a.m[0].id.secret_seed())).unwrap();
+            let db = std::mem::replace(&mut a.m[0].db, PeerDb::memory().unwrap());
+            let net = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(net.join(id.key())) as Box<dyn Net>));
+            a.m[0] = Machine::with_db(db, &vault, "Rae", f, a.now).unwrap();
+            a.m[0].set_headless(true);
+        }
+        a.l[0] = crate::peers::github_link::Linker::default();
+        for _ in 0..200 {
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(
+            !a.m[0].is_linked(&desk),
+            "after a restart too: {}",
+            out.text()
+        );
+        let said = "Home PC removed this computer. It does not link by your GitHub account again on its own: type \
+                    link here to let it, or use the code below.";
+        assert_eq!(out.text().matches(said).count(), 1, "{}", out.text());
+        assert!(
+            out.text().contains("enter:"),
+            "its own code: {}",
+            out.text()
+        );
+        step(&mut a, &mut l, &mut w, Some("link"));
+        assert!(
+            out.text().ends_with(
+                "Your GitHub account links this computer once more, when a computer with a screen on it admits it.\n"
+            ),
+            "{}",
+            out.text()
+        );
+        for _ in 0..4000 {
+            if a.m[0].is_linked(&desk) {
+                break;
+            }
+            a.round();
+            step(&mut a, &mut l, &mut w, None);
+        }
+        assert!(a.m[0].is_linked(&desk), "linked again: {}", out.text());
     }
 
     /// A line the terminal never took (a closed or full pipe) did not tell the person: the computer stays to be said

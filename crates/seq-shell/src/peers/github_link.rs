@@ -581,8 +581,9 @@ impl Linker {
         let relay = m.net.relay().filter(|r| relay_ok(r));
         let headless = m.social.is_headless();
         // A server links only while it is new, or directly to a computer a screen already admitted to its circle: by
-        // the account it admits nobody (the screen side hosts, and says the yes that admits).
-        let fresh = m.social.device_keys().is_empty();
+        // the account it admits nobody (the screen side hosts, and says the yes that admits). New is once: a server
+        // that was linked and lost every link waits for the person at its terminal (`Machine::linked_once`).
+        let fresh = m.social.device_keys().is_empty() && !m.linked_once();
         let member = |m: &Machine, k: &KeyId| (m.social.circle()).is_some_and(|c| c.is_member(k));
         let direct = |m: &Machine, k: &KeyId| m.social.devices().iter().any(|d| d.key == *k);
         let may_join = |m: &Machine, k: &KeyId| !direct(m, k) && (fresh || member(m, k));
