@@ -1387,19 +1387,19 @@ pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
     details_button(move |_, cx| v.update(cx, |v, cx| v.toggle_details(cx)))
 }
 
-/// The header's panel toggle: hides the thread's side panel ([`side_list`]) or shows it again, the choice kept for
-/// its kind; none where the thread has no side panel or nothing to list.
+/// The header's panel toggle: minimises the thread's side panel ([`side_list`]) to its column of icons or expands it
+/// again, the choice kept for its kind; none where the thread has no side panel or nothing to list.
 pub fn side_toggle(view: &Entity<ThreadView>, cx: &App) -> Option<AnyElement> {
     use nova_kit::overlays::KitTooltip;
     let v = view.read(cx);
     if !obs::has_side(v) || side_list::entries(v, cx).is_empty() {
         return None;
     }
-    let words = if obs::hidden(v) { "Show side panel" } else { "Hide side panel" };
+    let words = if obs::collapsed(v) { "Expand side panel" } else { "Minimise side panel" };
     let host = view.clone();
     let press = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         host.update(cx, |v, cx| {
-            obs::toggle_hidden(v);
+            obs::toggle_collapsed(v);
             cx.notify();
         })
     };

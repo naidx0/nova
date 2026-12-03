@@ -1284,10 +1284,48 @@ pub const SCENES: &[Scene] = &[
     ob_scene!("ob-card-many", "run-card-forty-prs-five-repos", Many, Side, false, true, None, WINDOW_W, WINDOW_H),
     ob_scene!("ob-card-many-end", "run-card-scrolled-to-usage", Many, Side, false, true, None, WINDOW_W, WINDOW_H, scrolled: true),
     ob_scene!("ob-card-idle", "run-card-nothing-running", Idle, Side, false, true, None, WINDOW_W, WINDOW_H),
-    // The side panel hidden by the header's toggle: nothing at the thread's right.
-    ob_scene!("ob-rail", "side-panel-hidden", Plain, Side, true, false, None, WINDOW_W, WINDOW_H),
-    // The side panel at rest: the thread's Context, Changes and Outputs as plain rows at its right.
+    // The side panel minimised by the header's toggle: its column of icons at the thread's right.
+    ob_scene!("ob-rail", "side-panel-minimised", Plain, Side, true, false, None, WINDOW_W, WINDOW_H),
+    // The column lifted into its card under the pointer, Changes lit and More last.
+    Scene {
+        id: "ob-rail-hover",
+        name: "side-panel-minimised-hovered",
+        route: || {
+            use crate::chat::obs;
+            crate::chat::stage(crate::chat::Moment::Thread102);
+            let r = crate::pages::surfaces::scene_route("changes");
+            obs::stage(Some(obs::Stage { minimized: true, ..obs::Stage::default() }));
+            crate::chat::side_list::hold(Some("changes"));
+            r
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    // The side panel at rest: what the run card holds, one plain row each at the thread's right, everything running.
     ob_scene!("ob-side", "side-panel-at-rest", Plain, Side, false, false, None, WINDOW_W, WINDOW_H),
+    // At rest with nothing running: no server, no sub-thread at work.
+    ob_scene!("ob-side-idle", "side-panel-nothing-running", Idle, Side, false, false, None, WINDOW_W, WINDOW_H),
+    // At rest with every name long and every meter full: nothing overlaps or runs past the panel.
+    ob_scene!("ob-side-full", "side-panel-long-names-full-meters", Full, Side, false, false, None, WINDOW_W, WINDOW_H),
+    // Context's bar under the pointer: the card lifted on Context, its count shown.
+    Scene {
+        id: "ob-side-tokens",
+        name: "side-panel-context-count",
+        route: || {
+            use crate::chat::obs;
+            crate::chat::stage(crate::chat::Moment::Thread102);
+            let r = crate::pages::surfaces::scene_route("changes");
+            obs::stage(Some(obs::Stage::default()));
+            crate::chat::side_list::hold_tokens();
+            r
+        },
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // The same rows lifted into their card under the pointer, Changes lit and More last.
     Scene {
         id: "ob-side-hover",
@@ -1297,7 +1335,7 @@ pub const SCENES: &[Scene] = &[
             crate::chat::stage(crate::chat::Moment::Thread102);
             let r = crate::pages::surfaces::scene_route("changes");
             obs::stage(Some(obs::Stage::default()));
-            crate::chat::side_list::hold(Some(1));
+            crate::chat::side_list::hold(Some("changes"));
             r
         },
         width: WINDOW_W,
