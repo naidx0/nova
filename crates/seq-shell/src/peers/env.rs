@@ -381,15 +381,26 @@ impl Opened {
     /// A window that opened it now reads the thread as stored: the runs going show again from what came so far, and so
     /// do runs that ended whose end waits for their messages (their stored rows are left out till then).
     fn reshow(&mut self) {
+        let runs = self.live(None);
+        if !runs.is_empty() {
+            self.show_again(runs);
+        }
+    }
+
+    /// The runs shown live, but `but`, each as it came so far: those going, and those whose end is held.
+    fn live(&self, but: Option<&str>) -> Vec<(String, Vec<AgentEvent>)> {
         let mut runs = self.view.going();
         for h in &self.held {
             if !runs.iter().any(|(r, _)| *r == h.run) {
                 runs.extend(self.view.so_far(&h.run).map(|e| (h.run.clone(), e)));
             }
         }
-        if runs.is_empty() {
-            return;
-        }
+        runs.retain(|(r, _)| but != Some(r.as_str()));
+        runs
+    }
+
+    /// The window reads the thread again (an end), then `runs` show from what came so far.
+    fn show_again(&mut self, runs: Vec<(String, Vec<AgentEvent>)>) {
         self.out.push(ended());
         for (_, so_far) in runs {
             (self.out).extend(so_far.into_iter().filter(|e| !ends_run(e)));
@@ -1215,8 +1226,11 @@ fn note(
             match shown {
                 Shown::Events(e) => tell(o, &run, e, at),
                 Shown::Reset(e) => {
+                    // The run so far replaces what showed of it: the window reads the thread again, the other runs
+                    // shown live show again, then this one.
                     o.held.retain(|h| h.run != run);
-                    o.out.push(ended());
+                    let others = o.live(Some(&run));
+                    o.show_again(others);
                     tell(o, &run, e, at);
                 }
                 Shown::Nothing => {}

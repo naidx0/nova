@@ -490,3 +490,41 @@ fn a_resend_that_does_not_go_is_not_looked_at_again_before_its_retry() {
         resend + RESEND_MS
     );
 }
+
+/// A watcher holds at most four runs of a thread: a fifth that comes lets go of one that ended, never of one still
+/// going, wherever it sits. Control: the run that ended is the one let go.
+#[test]
+fn a_run_past_what_a_watcher_holds_lets_go_of_one_that_ended() {
+    let mut runs = Runs::default();
+    let mut feed = ThreadFeed::new(7, &runs, DIRECT_MS, 0);
+    let (mut view, mut shown) = (ThreadView::default(), vec![]);
+    let of = |run: &str, ev: AgentEvent| Stamped {
+        ev,
+        uid: Some(format!("{run}-m")),
+        run: Some(run.into()),
+        thread: 7,
+    };
+    let mut at = 0;
+    for (run, ends) in [
+        ("a", false),
+        ("b", true),
+        ("c", false),
+        ("d", false),
+        ("e", false),
+    ] {
+        at += DIRECT_MS;
+        tell(&mut runs, &of(run, text(run)), at);
+        if ends {
+            tell(&mut runs, &of(run, end_of_run()), at);
+        }
+        at += DIRECT_MS;
+        runs.tick(at);
+        show(&mut view, &mut shown, feed.due(&runs, at));
+    }
+    let going: Vec<String> = view.going().into_iter().map(|(r, _)| r).collect();
+    assert_eq!(going, ["a", "c", "d", "e"], "every run going is held");
+    assert!(
+        view.cursor("b").is_none(),
+        "control: the run that ended is let go"
+    );
+}

@@ -645,7 +645,9 @@ impl ThreadView {
             Some(i) => i,
             None => {
                 if self.runs.len() >= RUNS_MAX {
-                    self.runs.remove(0);
+                    // A run that ended goes first: one going is let go only when every run held is going.
+                    let old = (self.runs.iter()).position(|(r, _)| r.finished());
+                    self.runs.remove(old.unwrap_or(0));
                 }
                 self.runs
                     .push((StreamReceiver::new(run, agent), BTreeSet::new()));

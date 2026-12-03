@@ -1518,3 +1518,36 @@ async fn a_run_going_when_this_computers_network_restarts_ends_on_screen_here() 
     assert!(net.mend(laptop.key, studio.key));
     until("what the window showed of the run ends", || lw.ended(lc)).await;
 }
+
+/// Two runs going in one thread (two Pilots answering) when the laptop opens it: each comes as its run so far, and the
+/// second does not take the first off the screen. Control: the studio serves the watch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_opened_with_two_runs_going_shows_both() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let passes = there.passes.load(SeqCst);
+    until("the studio's channel passes with its engine", || {
+        there.passes.load(SeqCst) > passes + 1
+    })
+    .await;
+    (live.keep_member_event(t, "run-ada", "mate:ada", &text("Ada says "))).unwrap();
+    (live.keep_member_event(t, "run-bo", "mate:bo", &text("Bo says "))).unwrap();
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("control: the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    until("both runs show", || {
+        let s = lw.text(lc);
+        s.contains("Ada says ") && s.contains("Bo says ")
+    })
+    .await;
+}
