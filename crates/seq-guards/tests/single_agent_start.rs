@@ -552,3 +552,102 @@ fn a_spawn_planted_in_daemon_product_code_fails() {
         "a spawn in a test module is not product code"
     );
 }
+
+/// Lane 29: a run start pins its thread's workspace through one function, `pin_workspace`, which sets the admins'
+/// policy and the workspace's own access together, so no start keeps one and drops the other.
+const WS_PINS: &[&str] = &["set_run_workspace_policy(", "set_run_workspace_access("];
+const WS_DOOR: (&str, &str) = ("crates/core/src/workspace_rules.rs", "pin_workspace");
+const WS_DOOR_CALL: &str = "pin_workspace(";
+
+/// Each product-code call of a [`WS_PINS`] setter outside [`WS_DOOR`], as `file:function:call`.
+fn pin_misses(file: &str, source: &str) -> Vec<String> {
+    let code = product_code(source);
+    let fns = function_bodies(&code);
+    let mut out = vec![];
+    for call in WS_PINS {
+        for (at, _) in code.match_indices(call) {
+            if code[..at].ends_with("fn ") {
+                continue;
+            }
+            let name = function_at(&fns, at).map_or("", |f| f.name.as_str());
+            if (file, name) != WS_DOOR {
+                out.push(format!("{file}:{name}:{call}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_run_start_pins_its_workspace_through_one_function() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = vec![];
+    for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
+        rust_files(&entry.path().join("src"), &mut files);
+    }
+    rust_files(&root.join("native"), &mut files);
+    let (mut misses, mut callers) = (vec![], vec![]);
+    for f in &files {
+        let rel = f
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let source = std::fs::read_to_string(f).unwrap();
+        misses.extend(pin_misses(&rel, &source));
+        let code = product_code(&source);
+        let fns = function_bodies(&code);
+        for (at, _) in code.match_indices(WS_DOOR_CALL) {
+            if !code[..at].ends_with("fn ") {
+                let name = function_at(&fns, at).map_or("", |f| f.name.as_str());
+                callers.push(format!("{rel}:{name}"));
+            }
+        }
+    }
+    assert_eq!(
+        misses,
+        Vec::<String>::new(),
+        "a run start pins a workspace's policy or access itself: call sequence_core::workspace_rules::pin_workspace"
+    );
+    // The scan reached every run start this lane wired (derived from the source, so a new start is counted too).
+    for start in [
+        "crates/seq-shell/src/turn.rs:start_turn_inner",
+        "crates/seq-shell/src/team.rs:run",
+        "crates/seq-shell/src/live.rs:spawn_side_at",
+        "crates/seq-shell/src/live.rs:fork_thread",
+        "crates/seq-shell/src/live.rs:worktree_ship",
+    ] {
+        assert!(
+            callers.iter().any(|c| c == start),
+            "{start} is not pinned: {callers:?}"
+        );
+    }
+}
+
+/// The planted controls: a setter called outside the door is found, in product code only; the door's own calls and a
+/// definition are not.
+#[test]
+fn the_pin_scan_finds_a_planted_setter_outside_the_door() {
+    let planted = r#"
+fn start() {
+    hub.set_run_mode(&run, mode);
+    hub.set_run_workspace_policy(&run, p); // set_run_workspace_access( in a comment
+}
+pub fn set_run_workspace_access(&self, run: &str) {}
+#[cfg(test)]
+mod tests {
+    fn t() { hub.set_run_workspace_access("r", &a); }
+}
+"#;
+    assert_eq!(
+        pin_misses("crates/seq-shell/src/live.rs", planted),
+        ["crates/seq-shell/src/live.rs:start:set_run_workspace_policy(".to_string()]
+    );
+    let door = "pub fn pin_workspace() {\n    hub.set_run_workspace_policy(r, p);\n    hub.set_run_workspace_access(r, a);\n}\n";
+    assert_eq!(pin_misses(WS_DOOR.0, door), Vec::<String>::new());
+    assert_eq!(
+        pin_misses("crates/core/src/other.rs", door).len(),
+        2,
+        "the door's name in another file is no door"
+    );
+}
