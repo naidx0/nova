@@ -11,7 +11,7 @@
 //! followed.
 use crate::chatapi::ApiError;
 use crate::store::Store;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -154,7 +154,7 @@ pub struct EnvThread {
 }
 
 /// One project folder of this computer.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvProject {
     pub name: String,
     pub path: String,
@@ -163,7 +163,7 @@ pub struct EnvProject {
 }
 
 /// One entry of a folder.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvEntry {
     pub name: String,
     pub path: String,
@@ -171,7 +171,7 @@ pub struct EnvEntry {
 }
 
 /// A folder's listing: its entries, folders first; the roots when no path was named (`path` null).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvDir {
     pub path: Option<String>,
     /// The folder above, while it is still one another computer may browse; else browsing goes back to the roots.
