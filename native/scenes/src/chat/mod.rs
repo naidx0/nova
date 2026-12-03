@@ -8880,9 +8880,9 @@ name: old
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
         draw(cx);
         assert!(cx.debug_bounds("details-context").is_some(), "Details shows its Context block");
-        // Contract change: the block reads the share of the room, the totals under it, one bar, and Compact context on
-        // its own line under the bar. It sat quiet at the end of the count's row.
-        assert!(cx.debug_bounds("details-context-totals").is_some(), "the count");
+        // Contract change: the block reads the bar and the share of the room on one line, and Compact context on its
+        // own line under it. It read the share, the totals under it, then the bar; the count lives on the bar's hover.
+        assert!(cx.debug_bounds("details-context-totals").is_none() && cx.debug_bounds("details-context-figure").is_some(), "the share, no count");
         let compact = cx.debug_bounds("details-compact").expect("Compact context is its action");
         let row = cx.debug_bounds("details-context").expect("the Context block");
         assert!(row.contains(&compact.center()), "Compact is in the Context block: {compact:?} in {row:?}");

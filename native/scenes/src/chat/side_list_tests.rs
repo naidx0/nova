@@ -1,9 +1,10 @@
-//! The side panel rests as plain rows and lifts into one card on hover or keyboard focus. At rest a coding thread's
-//! Context, Changes and Outputs are rows on the page's ground at the thread's right, no card, no rail; a pointer over
-//! them or the keyboard in them lifts the same rows into the popover card, lights the row under the pointer and adds
-//! More last; moving away settles them. The rows and the thread never move while it lifts or settles. Context opens the
-//! run card, the header's panel toggle hides the panel and the choice is kept, and a Pilot's chat and a sub-thread
-//! beside a chat get the same list.
+//! The side panel floats at rest and lifts into one card on hover or keyboard focus. At rest a coding thread's panel is
+//! what its run card holds, one plain row each on the page's ground at the thread's right, no card, no rail; a pointer
+//! over them or the keyboard in them lifts the same rows into the popover card, lights the row under the pointer and
+//! adds More last; moving away settles them. The rows and the thread never move while it lifts or settles. Context
+//! opens the run card, the header's panel toggle minimises the panel to a column of icons and the choice is kept, a
+//! window too narrow for the rows shows the same column, and a Pilot's chat and a sub-thread beside a chat get the same
+//! panel.
 #![cfg(test)]
 use gpui::{px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use nova_shell::{Chrome, Route};
@@ -81,9 +82,10 @@ fn places(vcx: &mut VisualTestContext) -> Vec<(String, Bounds<Pixels>)> {
     }).collect()
 }
 
-/// At rest a coding thread's side panel is plain rows at its right, under the top bar: Context, Changes and Outputs,
-/// each its name and a glyph at its end. No card stands (no run card, no rail), the rows are not lifted, and there is
-/// no More row; the chat box stands clear of them.
+/// At rest a coding thread's side panel is plain rows at its right, under the top bar, among them Changes, Outputs and
+/// Context, each its name and a glyph or a meter at its end. No card stands (no run card, no rail), the rows are not
+/// lifted, and there is no More row; the chat box stands clear of them. Contract change (Context stood first, over
+/// Changes and Outputs): the rows follow the run card's order, so Context, the card's last section, is the last row.
 #[gpui::test]
 fn a_coding_threads_side_panel_rests_as_plain_rows(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-side");
@@ -93,7 +95,7 @@ fn a_coding_threads_side_panel_rests_as_plain_rows(cx: &mut TestAppContext) {
         assert!(list.contains(&row.center()), "{sel} is one of the list's rows: {row:?} in {list:?}");
     }
     let (context, changes, outputs) = (b(vcx, ROWS[0]), b(vcx, ROWS[1]), b(vcx, ROWS[2]));
-    assert!(context.bottom() <= changes.top() + px(0.5) && changes.bottom() <= outputs.top() + px(0.5), "Context, Changes, Outputs in that order: {context:?} {changes:?} {outputs:?}");
+    assert!(changes.bottom() <= outputs.top() + px(0.5) && outputs.bottom() <= context.top() + px(0.5), "Changes, Outputs, then Context: {changes:?} {outputs:?} {context:?}");
     for sel in ["obs-card", "obs-rail", "side-list-more"] {
         assert!(at(vcx, sel).is_none(), "at rest no {sel}");
     }
@@ -174,17 +176,19 @@ fn context_opens_the_run_card_from_its_row(cx: &mut TestAppContext) {
     assert!(at(vcx, "side-list-context").is_some(), "the rows are back");
 }
 
-/// The header's panel toggle hides the side panel entirely, with no rail or room kept, and the choice is kept for
-/// coding threads; a second press brings the rows back.
+/// The header's panel toggle minimises the side panel to its column of icons, and the choice is kept for coding
+/// threads; a second press brings the rows back. Contract change (the toggle hid the panel entirely, with no rail or
+/// room kept): no state hides the panel, so minimised it is the column.
 #[gpui::test]
-fn the_panel_toggle_hides_the_side_panel_and_the_choice_is_kept(cx: &mut TestAppContext) {
+fn the_panel_toggle_minimises_the_side_panel_to_its_column_and_the_choice_is_kept(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-side");
     let toggle = b(vcx, "hdr-side");
     vcx.simulate_click(toggle.center(), Modifiers::none());
     walk(vcx);
     for sel in ["side-list", "side-list-open", "obs-rail", "obs-card"] {
-        assert!(at(vcx, sel).is_none(), "hidden: no {sel}");
+        assert!(at(vcx, sel).is_none(), "minimised: no {sel}");
     }
+    assert!(at(vcx, "side-rail").is_some(), "minimised: the column of icons stands");
     assert!(super::obs::minimized(), "the choice is kept");
     let toggle = b(vcx, "hdr-side");
     vcx.simulate_click(toggle.center(), Modifiers::none());
@@ -192,11 +196,13 @@ fn the_panel_toggle_hides_the_side_panel_and_the_choice_is_kept(cx: &mut TestApp
     assert!(at(vcx, "side-list-context").is_some() && !super::obs::minimized(), "shown again, and that is kept too");
 }
 
-/// A Pilot's chat gets the same list once a run said how full its context is, and never gives it room: at the
-/// reference window the column's gutter holds the panel glyph, not the rows, so the glyph stands and the chat box stays
-/// where it stood. The glyph lifts the rows, and Context opens Details, where the context reads whole.
+/// A Pilot's chat gets the same panel once a run said how full its context is, and never gives it room: at the
+/// reference window the column's gutter cannot hold the rows, so the column of icons stands over the gutter and the
+/// chat box stays where it stood. Hovering the column lifts its card, and its Context icon opens Details, where the
+/// context reads whole. Contract change (the gutter held one panel glyph that lifted the rows): the panel minimises to
+/// its column, never to one glyph standing for it.
 #[gpui::test]
-fn a_pilots_chat_keeps_its_context_behind_the_glyph_and_it_opens_details(cx: &mut TestAppContext) {
+fn a_pilots_chat_keeps_its_context_in_the_column_and_it_opens_details(cx: &mut TestAppContext) {
     init(cx);
     super::stage(super::Moment::Thread102);
     let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::Dm("Scout".into()), Chrome::Mac));
@@ -208,19 +214,19 @@ fn a_pilots_chat_keeps_its_context_behind_the_glyph_and_it_opens_details(cx: &mu
         cx.notify();
     });
     settle(vcx);
-    assert!(at(vcx, "side-list-open").is_none(), "control: nothing said about context yet, no panel");
+    assert!(at(vcx, "side-rail").is_none() && at(vcx, "side-list").is_none(), "control: nothing said about context yet, no panel");
     let boxed = b(vcx, "composer-dm:Scout-box");
     view.update(vcx, |v, cx| v.demo_event(serde_json::json!({ "type": "usage", "input_tokens": 10, "output_tokens": 5, "context_tokens": 124_000, "context_window": 200_000 }), cx));
     settle(vcx);
     assert!(at(vcx, "details-pane").is_none(), "control: Details is shut");
     assert_eq!(b(vcx, "composer-dm:Scout-box"), boxed, "the chat box stays where it stood");
-    let glyph = at(vcx, "side-list-open").expect("the Pilot's chat keeps its panel behind the glyph");
-    assert!(at(vcx, "side-list-context").is_none(), "no rows at rest where the gutter cannot hold them");
-    vcx.simulate_mouse_move(glyph.center(), None, Modifiers::none());
+    let icon = at(vcx, "side-rail-context").expect("the Pilot's chat keeps its Context in the column");
+    assert!(at(vcx, "side-list-context").is_none() && at(vcx, "side-list-open").is_none(), "no rows and no lone glyph where the gutter cannot hold the rows");
+    assert!(at(vcx, "side-rail-changes").is_none(), "a Pilot's chat is a conversation: no Changes");
+    vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
     walk(vcx);
-    let row = at(vcx, "side-list-context").expect("the glyph lifts the Context row");
-    assert!(at(vcx, "side-list-changes").is_none(), "a Pilot's chat is a conversation: no Changes");
-    vcx.simulate_click(row.center(), Modifiers::none());
+    assert!(lifted(), "the pointer lifts the column's card");
+    vcx.simulate_click(icon.center(), Modifiers::none());
     walk(vcx);
     assert!(at(vcx, "details-pane").is_some() && at(vcx, "details-context").is_some(), "Context opens Details on the context");
 }

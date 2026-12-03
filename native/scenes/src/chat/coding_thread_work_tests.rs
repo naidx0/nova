@@ -153,11 +153,13 @@ fn a_coding_threads_usage_event_fills_its_context_row_and_none_shows_no_row(cx: 
     draw(acx);
     assert!(at(acx, "obs-card".into()).is_some(), "control: the panel is drawn");
     let row = at(acx, "obs-context".into()).expect("the Context block in the panel");
-    // Contract change: the block reads the share of the room first, the totals under it, one bar, and Compact context
-    // on its own line under the bar. The bar, the count and Compact stood on one row.
-    let end = at(acx, "obs-context-totals".into()).expect("its count");
+    // Contract change: the block reads the bar and the share of the room on one line, as a plan window does, and
+    // Compact context on its own line under it. It read the share, the totals under it, then the bar; the count now
+    // lives on the bar's hover.
+    assert!(at(acx, "obs-context-totals".into()).is_none(), "no totals drawn");
+    let end = at(acx, "obs-context-figure".into()).expect("its share");
     let compact = at(acx, "obs-compact".into()).expect("Compact context");
-    assert!(row.contains(&end.center()) && compact.top() >= end.bottom() && compact.right() <= row.right(), "the count, then Compact under it, inside the block: {end:?} {compact:?} in {row:?}");
+    assert!(row.contains(&end.center()) && compact.top() >= end.bottom() && compact.right() <= row.right(), "the share, then Compact under it, inside the block: {end:?} {compact:?} in {row:?}");
 
     let (none, ncx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&thread_key(idle)), cx));
     draw(ncx);
