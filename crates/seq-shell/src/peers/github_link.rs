@@ -1149,6 +1149,41 @@ mod tests {
         assert!(!rows[0].account, "this computer's own row");
     }
 
+    /// A computer the account links is one of the person's own computers like any other: a member of the device circle
+    /// on both sides, on the same row a typed device code gives (a computer, not a served client). The New picker and
+    /// every list of the person's computers read that circle and those rows.
+    #[test]
+    fn a_computer_the_account_links_is_a_full_member_of_the_circle() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        let member = |w: &World, a: usize, b: usize| {
+            (w.m[a].social.circle()).is_some_and(|c| c.is_member(&w.m[b].key()))
+        };
+        for _ in 0..2000 {
+            if member(&w, 0, 1) && member(&w, 1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        for (a, b) in [(0, 1), (1, 0)] {
+            assert!(member(&w, a, b), "{b} is in {a}'s circle");
+            let key = w.m[b].key().to_hex();
+            let rows = w.m[a].device_list().devices;
+            let row = rows.iter().find(|d| d.key == key).expect("listed");
+            assert!(
+                !row.this && !row.remote && row.account,
+                "a computer of the person's: {row:?}"
+            );
+        }
+    }
+
     /// When the account links two computers, each one says so once: the other is listed as joined until its person
     /// has been told, a later round does not list it again, and a removed one is not listed. Nothing is listed before
     /// a link.
