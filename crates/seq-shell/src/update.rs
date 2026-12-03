@@ -12,9 +12,10 @@
 //!
 //! `download` saves this platform's archive (`Nova-<triple>.zip`) under `<data dir>/updates/<version>/`, refuses one
 //! whose size or sha256 differs from the manifest, and unpacks it beside it. `stage` writes `<data dir>/updates/
-//! pending.txt` ([`STAGED`], then the unpacked folder); one an older build wrote, without verifying, is dropped. On the next start, before anything else, `apply_pending` puts it in
-//! place of the running install: the whole `Nova.app` on a Mac (wherever it lives), `sequence.exe` and `seqd.exe` on
-//! Windows. What it replaced is kept as `<name>.old` until the new app starts, which removes it.
+//! pending.txt` ([`STAGED`], the version, the key that verified it, the unpacked folder). On the next start, before
+//! anything else, `apply_pending` puts it in place of the running install, only when the starting build lists that key
+//! and the version is above its own (anything else is dropped): the whole `Nova.app` on a Mac (wherever it lives),
+//! `sequence.exe` and `seqd.exe` on Windows. What it replaced is kept as `<name>.old` until the new app starts, which removes it.
 //!
 //! A `file://` URL is read from disk; anything else goes through the system `curl` (as `seq_clis::CurlHttp` does: no TLS
 //! in our binary).
@@ -256,28 +257,31 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-/// Whether `sig` (a [`SIGNATURE`] file: 128 hex characters) is one of `keys` signing [`SIGNED_PREFIX`] and `manifest`.
-/// No key, no pass.
-pub fn verify_manifest(manifest: &[u8], sig: &[u8], keys: &[&str]) -> bool {
-    let Some(sig) = std::str::from_utf8(sig)
+/// Which of `keys` signed [`SIGNED_PREFIX`] and `manifest` as `sig` (a [`SIGNATURE`] file: 128 hex characters).
+fn signer<'k>(manifest: &[u8], sig: &[u8], keys: &[&'k str]) -> Option<&'k str> {
+    let sig = std::str::from_utf8(sig)
         .ok()
-        .and_then(|s| unhex::<64>(s.trim()))
-    else {
-        return false;
-    };
+        .and_then(|s| unhex::<64>(s.trim()))?;
     let sig = Signature::from_bytes(&sig);
     let signed = [SIGNED_PREFIX, manifest].concat();
     keys.iter()
-        .filter_map(|k| release_key(k))
-        .any(|k| k.verify_strict(&signed, &sig).is_ok())
+        .copied()
+        .find(|k| release_key(k).is_some_and(|k| k.verify_strict(&signed, &sig).is_ok()))
 }
 
+/// Whether `sig` is one of `keys` signing `manifest`. No key, no pass.
+pub fn verify_manifest(manifest: &[u8], sig: &[u8], keys: &[&str]) -> bool {
+    signer(manifest, sig, keys).is_some()
+}
+
+/// A release and the listed key that verified its manifest.
+type Signed = (Release, String);
+
 /// A manifest's release once its signature verified; any failure is an error.
-fn verified(manifest: &[u8], sig: &[u8], platform: &str, keys: &[&str]) -> R<Option<Release>> {
-    if !verify_manifest(manifest, sig, keys) {
-        return Err("its signature is not a release key's".into());
-    }
-    parse_manifest(std::str::from_utf8(manifest).map_err(crate::e)?, platform)
+fn verified(manifest: &[u8], sig: &[u8], platform: &str, keys: &[&str]) -> R<Option<Signed>> {
+    let key = signer(manifest, sig, keys).ok_or("its signature is not a release key's")?;
+    let r = parse_manifest(std::str::from_utf8(manifest).map_err(crate::e)?, platform)?;
+    Ok(r.map(|r| (r, key.to_string())))
 }
 
 /// One published release of a GitHub releases list that carries [`MANIFEST`]: its tag and its own assets' URLs.
@@ -309,25 +313,23 @@ fn listed(list_body: &[u8]) -> R<Vec<Listed>> {
         .collect())
 }
 
-/// A release tagged with a whole version (`v0.2.1`) below `first`, the first signed version. Any other tag is not.
+/// A release tagged with a whole version (`v0.2.1`: three numbers, no leading zero) below `first`, the first signed
+/// version. Any other tag is not.
 fn history(tag: &str, first: &str) -> bool {
     let v = tag.strip_prefix('v').unwrap_or(tag);
     let parts: Vec<&str> = v.split('.').collect();
     let whole = parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        && parts.iter().all(|p| {
+            p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u64>().is_ok()
+                && (p.len() == 1 || !p.starts_with('0'))
+        });
     whole && cmp_versions(v, first) == std::cmp::Ordering::Less
 }
 
 /// The feed's verified releases for `platform`, newest first, and whether any other release failed to verify. An
 /// unreadable feed is an error.
-fn read_feed(
-    feed_url: &str,
-    platform: &str,
-    keys: &[&str],
-    first: &str,
-) -> R<(Vec<Release>, bool)> {
+fn read_feed(feed_url: &str, platform: &str, keys: &[&str], first: &str) -> R<(Vec<Signed>, bool)> {
     let body = get_bytes(feed_url)?;
     let mut out = Vec::new();
     let mut refused = false;
@@ -359,13 +361,16 @@ fn read_feed(
             }
         }
     }
-    out.sort_by(|a, b| cmp_versions(&b.version, &a.version));
-    out.dedup_by(|a, b| cmp_versions(&a.version, &b.version) == std::cmp::Ordering::Equal);
+    out.sort_by(|(a, _), (b, _)| cmp_versions(&b.version, &a.version));
+    out.dedup_by(|(a, _), (b, _)| {
+        cmp_versions(&a.version, &b.version) == std::cmp::Ordering::Equal
+    });
     Ok((out, refused))
 }
 
-/// Each feed's releases its last check verified in this process: [`download`] takes no other.
-static VERIFIED: Mutex<BTreeMap<String, Vec<Release>>> = Mutex::new(BTreeMap::new());
+type Verified = BTreeMap<String, Vec<Signed>>;
+/// Each feed's releases its last check verified in this process, with their keys: [`download`] takes no other.
+static VERIFIED: Mutex<Verified> = Mutex::new(BTreeMap::new());
 /// What [`download`] unpacked in this process: [`stage`] takes only a folder whose release is still verified.
 static UNPACKED: Mutex<Vec<(Release, PathBuf)>> = Mutex::new(Vec::new());
 
@@ -373,16 +378,25 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn signed_by(verified: &Verified, r: &Release) -> Option<String> {
+    verified
+        .values()
+        .flatten()
+        .find(|(v, _)| v == r)
+        .map(|(_, k)| k.clone())
+}
+
 fn is_verified(r: &Release) -> bool {
-    held(&VERIFIED).values().any(|v| v.contains(r))
+    signed_by(&held(&VERIFIED), r).is_some()
 }
 
 /// The feed's releases that `keys` verify and the newest above `current`; [`REFUSED`] alone when any other release
 /// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did.
 pub fn check_with(feed_url: &str, current: &str, keys: &[&str], first: &str) -> R<Checked> {
-    let (releases, refused) = read_feed(feed_url, platform(), keys, first)?;
-    let releases = if refused { Vec::new() } else { releases };
-    held(&VERIFIED).insert(feed_url.to_string(), releases.clone());
+    let (signed, refused) = read_feed(feed_url, platform(), keys, first)?;
+    let signed = if refused { Vec::new() } else { signed };
+    let releases: Vec<Release> = signed.iter().map(|(r, _)| r.clone()).collect();
+    held(&VERIFIED).insert(feed_url.to_string(), signed);
     let newer = releases
         .iter()
         .find(|r| cmp_versions(&r.version, current) == std::cmp::Ordering::Greater)
@@ -598,25 +612,31 @@ pub fn pending_file(data_dir: &Path) -> PathBuf {
 }
 
 /// Marks an unpacked release to replace the app on its next start: only a folder [`download`] returned whose release
-/// is still verified.
+/// is still verified. The check and the write hold [`VERIFIED`], so a refusal comes wholly before or after them.
 pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
-    let ok = held(&UNPACKED)
+    let verified = held(&VERIFIED);
+    let found = held(&UNPACKED)
         .iter()
-        .any(|(r, p)| p == unpacked && is_verified(r));
-    if !ok {
+        .filter(|(_, p)| p == unpacked)
+        .find_map(|(r, _)| Some((r.version.clone(), signed_by(&verified, r)?)));
+    let Some((version, key)) = found else {
         return Err(MISSING.into());
-    }
-    mark_pending(data_dir, unpacked)
+    };
+    #[cfg(test)]
+    tests::between();
+    mark_pending(data_dir, unpacked, &version, &key)
 }
 
 /// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
 pub const STAGED: &str = "nova-staged-verified-v1";
 
-fn mark_pending(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
+/// `pending.txt`: [`STAGED`], the release's version, the listed key that verified it, the folder.
+fn mark_pending(data_dir: &Path, unpacked: &Path, version: &str, key: &str) -> R<PathBuf> {
     payload(unpacked).map_err(|_| MISSING.to_string())?;
     let f = pending_file(data_dir);
     std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
-    std::fs::write(&f, format!("{STAGED}\n{}\n", unpacked.display())).map_err(crate::e)?;
+    let text = format!("{STAGED}\n{version}\n{key}\n{}\n", unpacked.display());
+    std::fs::write(&f, text).map_err(crate::e)?;
     Ok(f)
 }
 
@@ -712,8 +732,14 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
 /// Runs first on every start: removes the `.old` copies a previous update left (the new app has started), then puts a
 /// release a verifying build staged in place of the install `exe` runs from. On a Mac that is the whole bundle around `exe`; elsewhere
 /// the app's binary (whatever its name) and the `seqd` beside it. Running files are renamed (both systems allow it),
-/// never deleted.
-pub fn apply_pending(data_dir: &Path, exe: &Path) -> R<Applied> {
+/// never deleted. `current` is the starting app's version.
+pub fn apply_pending(data_dir: &Path, exe: &Path, current: &str) -> R<Applied> {
+    apply_with(data_dir, exe, current, RELEASE_KEYS)
+}
+
+/// [`apply_pending`] taking only what this build would: a release one of `keys` verified, above `current`. Any other
+/// staged update is dropped and the running app stays.
+fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Applied> {
     let dir = exe.parent().unwrap_or(Path::new("."));
     let bundle = bundle_of(exe);
     match &bundle {
@@ -728,9 +754,12 @@ pub fn apply_pending(data_dir: &Path, exe: &Path) -> R<Applied> {
         return Ok(Applied::Nothing);
     };
     let mut lines = text.lines();
-    let verified = lines.next() == Some(STAGED);
-    let staged = PathBuf::from(lines.next().unwrap_or_default().trim());
-    let Some(found) = verified.then(|| payload(&staged).ok()).flatten() else {
+    let mut next = || lines.next().unwrap_or_default().trim();
+    let (marker, version, key, staged) = (next(), next(), next(), PathBuf::from(next()));
+    let accepted = marker == STAGED
+        && keys.contains(&key)
+        && cmp_versions(version, current) == std::cmp::Ordering::Greater;
+    let Some(found) = accepted.then(|| payload(&staged).ok()).flatten() else {
         let _ = std::fs::remove_file(&f);
         return Ok(Applied::Nothing);
     };
@@ -861,6 +890,17 @@ mod tests {
     }
     fn newer(feed: &str, current: &str) -> R<Option<Release>> {
         check(feed, current).map(|c| c.newer)
+    }
+    /// A start of a build listing only the test-only key, running 0.2.0.
+    fn apply(data: &Path, exe: &Path) -> R<Applied> {
+        apply_with(data, exe, "0.2.0", &[&key_hex(&test_key())])
+    }
+    thread_local!(static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) });
+    /// What a test runs inside [`stage`], between its check and its write.
+    pub(super) fn between() {
+        if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
+            f()
+        }
     }
 
     fn tmp(tag: &str) -> PathBuf {
@@ -1196,15 +1236,12 @@ mod tests {
         let exe = installed.join("Contents/MacOS/sequence");
         assert_eq!(bundle_of(&exe), Some(installed.clone()));
         assert_eq!(
-            apply_pending(&data, &exe).unwrap(),
+            apply(&data, &exe).unwrap(),
             Applied::Nothing,
             "nothing staged yet"
         );
         let pending = stage(&data, &unpacked).unwrap();
-        assert_eq!(
-            apply_pending(&data, &exe).unwrap(),
-            Applied::Replaced(exe.clone())
-        );
+        assert_eq!(apply(&data, &exe).unwrap(), Applied::Replaced(exe.clone()));
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "app new");
         assert_eq!(
             std::fs::read_to_string(installed.join("Contents/MacOS/seqd")).unwrap(),
@@ -1217,7 +1254,7 @@ mod tests {
         );
         assert!(!pending.exists() && !updates_dir(&data).join("9.0.0").exists());
 
-        assert_eq!(apply_pending(&data, &exe).unwrap(), Applied::Nothing);
+        assert_eq!(apply(&data, &exe).unwrap(), Applied::Nothing);
         assert!(
             !old_of(&installed).exists(),
             "the new app's start removes the old one"
@@ -1238,11 +1275,8 @@ mod tests {
         let exe = install.join(exe_name("sequence"));
         std::fs::write(&exe, "app old").unwrap();
         std::fs::write(install.join(exe_name("seqd")), "seqd old").unwrap();
-        mark_pending(&data, &new).unwrap();
-        assert_eq!(
-            apply_pending(&data, &exe).unwrap(),
-            Applied::Replaced(exe.clone())
-        );
+        mark_pending(&data, &new, "9.0.0", &key_hex(&test_key())).unwrap();
+        assert_eq!(apply(&data, &exe).unwrap(), Applied::Replaced(exe.clone()));
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "app new");
         assert_eq!(
             std::fs::read_to_string(install.join(exe_name("seqd"))).unwrap(),
@@ -1253,7 +1287,7 @@ mod tests {
             std::fs::read_to_string(old_of(&install.join(exe_name("seqd")))).unwrap(),
             "seqd old"
         );
-        assert_eq!(apply_pending(&data, &exe).unwrap(), Applied::Nothing);
+        assert_eq!(apply(&data, &exe).unwrap(), Applied::Nothing);
         assert!(
             !old_of(&exe).exists() && !old_of(&install.join(exe_name("seqd"))).exists(),
             "the start after removes both .old"
@@ -1586,13 +1620,13 @@ mod tests {
         );
         let auto = auto_check(true, &feed, "0.2.0", &data).unwrap().unwrap();
         assert_eq!(
-            auto.refused,
-            Some(REFUSED),
-            "the automatic check, as the app runs it"
+            (auto.refused, pending_file(&data).exists()),
+            (Some(REFUSED), false),
+            "the automatic check, as the app runs it, withdraws the file"
         );
         let exe = d.join("install").join(exe_name("sequence"));
         assert_eq!(
-            apply_pending(&data, &exe),
+            apply(&data, &exe),
             Ok(Applied::Nothing),
             "the next start keeps it"
         );
@@ -1616,22 +1650,98 @@ mod tests {
         let exe = install.join(exe_name("sequence"));
         std::fs::create_dir_all(updates_dir(&data)).unwrap();
         put(&pending_file(&data), format!("{}\n", new.display()));
-        let kept = (
-            apply_pending(&data, &exe),
-            pending_file(&data).exists(),
-            read(&exe),
-        );
+        let kept = (apply(&data, &exe), pending_file(&data).exists(), read(&exe));
         assert_eq!(
             kept,
             (Ok(Applied::Nothing), false, b"app old".to_vec()),
             "the old one-line form"
         );
-        mark_pending(&data, &new).unwrap();
+        mark_pending(&data, &new, "9.0.0", &key_hex(&test_key())).unwrap();
         assert_eq!(
-            apply_pending(&data, &exe),
+            apply(&data, &exe),
             Ok(Applied::Replaced(exe.clone())),
             "what this build stages"
         );
+    }
+
+    #[test]
+    fn a_start_applies_only_what_the_starting_build_would_accept() {
+        let (good, _, _) = signed_feed("start", "9.0.0");
+        let (d, (k1, k2)) = (
+            good.parent().unwrap(),
+            (key_hex(&test_key()), key_hex(&other_key())),
+        );
+        let (data, root) = (d.join("data"), build(&d.join("install"), "old"));
+        let exe = if cfg!(target_os = "macos") {
+            root.join(APP_BUNDLE).join("Contents/MacOS/sequence")
+        } else {
+            root.join(exe_name("sequence"))
+        };
+        let r = newer(&url(&good), "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        let start = |running: &str, keys: &[&str]| {
+            stage(&data, &p).unwrap();
+            let got = apply_with(&data, &exe, running, keys);
+            (got, pending_file(&data).exists(), read(&exe))
+        };
+        let kept = (Ok(Applied::Nothing), false, b"app old".to_vec());
+        assert_eq!(
+            start("0.2.0", &[&k2]),
+            kept,
+            "staged under [K1], started listing only [K2]"
+        );
+        assert_eq!(start("9.0.0", &[&k1]), kept, "a version at the running one");
+        assert_eq!(start("9.0.1", &[&k1]), kept, "a version below it");
+        let applied = (
+            Ok(Applied::Replaced(exe.clone())),
+            false,
+            b"app start".to_vec(),
+        );
+        assert_eq!(start("0.2.0", &[&k1]), applied, "the build that staged it");
+    }
+
+    #[test]
+    fn a_refusal_and_a_stage_come_one_wholly_after_the_other() {
+        let (good, a, s) = signed_feed("race", "9.0.0");
+        let d = good.parent().unwrap().to_path_buf();
+        let g = ("v9.0.0", vec![(MANIFEST, good.clone())]);
+        let (feed, data) = (list(&d, std::slice::from_ref(&g)), d.join("data"));
+        let r = newer(&feed, "0.2.0").unwrap().unwrap();
+        let p = download(&r, &data, &mut |_, _| {}).unwrap();
+        list(
+            &d,
+            &[
+                ("v9.1.0", vec![(MANIFEST, unsigned(&d, "9.1.0", &a, &s))]),
+                g,
+            ],
+        );
+        // A refusal lands while the stage is between its check and its write.
+        let (slot, f, dd) = (
+            std::sync::Arc::new(Mutex::new(None)),
+            feed.clone(),
+            data.clone(),
+        );
+        let out = slot.clone();
+        BETWEEN.with(|b| {
+            *b.borrow_mut() = Some(Box::new(move || {
+                let t = std::thread::spawn(move || check_all(&f, "0.2.0", &dd));
+                let until = std::time::Instant::now() + Duration::from_secs(1);
+                while !t.is_finished() && std::time::Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                *held(&out) = Some(t);
+            }))
+        });
+        assert!(stage(&data, &p).is_ok(), "its check came first");
+        let refusal = held(&slot).take().unwrap().join().unwrap();
+        assert_eq!(refusal.unwrap().refused, Some(REFUSED));
+        assert!(
+            !pending_file(&data).exists(),
+            "the refusal withdrew what the stage wrote"
+        );
+        // The refusal first: the stage after it is refused.
+        assert_eq!(stage(&data, &p), Err(MISSING.into()));
+        assert!(!pending_file(&data).exists());
     }
 
     #[test]
@@ -1649,6 +1759,9 @@ mod tests {
             "v0.2",
             "V0.2.2",
             "",
+            "v0.2.99999999999999999999",
+            "v18446744073709551616.0.0",
+            "v00.02.02",
         ] {
             assert!(
                 refused(&list(d, &[g.clone(), (tag, vec![(MANIFEST, bad.clone())])])),
@@ -1722,7 +1835,19 @@ mod tests {
         assert_eq!(
             ask(&url, "0.3.0", &was, "0.2.3"),
             (true, None),
-            "an install that skipped step 1"
+            "both out, as after a leak: an install that has neither is refused and offered nothing"
+        );
+        // After: the new key signs what follows, and the dropped key signs nothing 0.5.0 takes.
+        let url = publish("0.6.0", &other_key());
+        assert_eq!(
+            ask(&url, "0.5.0", &after, "0.5.0"),
+            (false, Some("0.6.0".into()))
+        );
+        let url = publish("0.6.1", &test_key());
+        assert_eq!(
+            ask(&url, "0.5.0", &after, "0.5.0"),
+            (true, None),
+            "signed by the dropped key"
         );
     }
 
@@ -2050,13 +2175,15 @@ mod tests {
                 releases: all,
                 refused: None,
             };
-            let seen = act(&f, Ok(old), &data, &stray, (&fetch, &mark_pending), false);
+            let mark = |d: &Path, p: &Path| mark_pending(d, p, "9.9.9", "");
+            let seen = act(&f, Ok(old), &data, &stray, (&fetch, &mark), false);
             unverified += found(&f, &seen, "without verifying") as u32;
-            let Ok((releases, failed)) =
+            let Ok((signed, failed)) =
                 read_feed(&f.url, platform(), &[keys[0].as_str()], FIRST_SIGNED)
             else {
                 continue;
             };
+            let releases: Vec<Release> = signed.into_iter().map(|(r, _)| r).collect();
             let newer = releases.iter().find(above).cloned();
             // The refusal ignored.
             let ignored = Checked {
