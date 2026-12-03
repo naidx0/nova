@@ -20,6 +20,8 @@ pub struct RuleScope {
 /// Whether the saved rule `rule` (`<tool>:<command>`) answers its command with any further arguments. A rule with no
 /// command (an edit tool's name, `connector:<id>`, `browser:<host>`) is not a command rule: false.
 pub fn covers_any_arguments(rule: &str) -> bool {
+    // A rule kept for one Pilot covers what its key covers.
+    let rule = crate::approval::rule_parts(rule).1;
     let Some((tool, cmd)) = rule.split_once(':') else {
         return false;
     };
@@ -100,6 +102,27 @@ mod tests {
         )));
         assert!(!covers_any_arguments("Bash:"));
         assert!(!scope_of("Write", &json!({ "file_path": "src/main.rs" })).any_args);
+    }
+
+    /// Review of #128: a rule kept for one Pilot (`@<id>/<key>`) covers what its key covers.
+    #[test]
+    fn a_pilots_rule_covers_what_its_key_covers() {
+        for key in ["Bash:git fetch", "PowerShell:begin x", "Write"] {
+            let mine = crate::approval::pilot_rule("ada", key);
+            assert_eq!(
+                covers_any_arguments(&mine),
+                covers_any_arguments(key),
+                "{mine}"
+            );
+        }
+        assert!(
+            covers_any_arguments(&crate::approval::pilot_rule("ada", "Bash:git fetch")),
+            "control: it covers any arguments"
+        );
+        assert!(
+            !covers_any_arguments("PowerShell:begin x"),
+            "control: PowerShell's `begin` keeps the exact command"
+        );
     }
 
     #[test]
