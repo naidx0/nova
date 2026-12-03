@@ -6664,9 +6664,11 @@ mod tests {
             std::slice::from_ref(&bee),
             "b's reply travels under its own uid"
         );
+        // Changed contract (one reply rule): a's pieces from before uids were bound are in no reply (no bound row starts
+        // one), so they are left as they were written and travel that way; neither takes b's uid.
         let mine = reply(a);
-        assert_eq!(mine.len(), 1);
-        assert_ne!(mine[0], bee, "a's reply never took b's");
+        assert_eq!(mine.len(), 2);
+        assert!(!mine.contains(&bee), "a's pieces never took b's");
     }
 
     /// A person's message written while a run's reply streams ends that reply there. The pieces before it are folded
@@ -6854,7 +6856,8 @@ mod tests {
             .is_none());
     }
 
-    /// 1057: a thread stored the old way (one row per delta) is not rewritten and still reads back the same text.
+    /// 1057: a thread stored the old way (one row per delta, by a build that bound no uid as it wrote) is not rewritten
+    /// and still reads back the same text.
     #[test]
     fn a_reply_stored_one_row_per_delta_still_reads_the_same() {
         let s = Store::memory_db().unwrap();
@@ -6866,6 +6869,14 @@ mod tests {
             let body = crate::json_to_string(&AgentEvent::Text { delta }).unwrap();
             s.add_message(t, "agent", "text", &body).unwrap();
         }
+        // Changed contract (one reply rule): rows this build writes start a reply at their first row, and the sweep folds
+        // a reply once another row ends it. Rows written the old way bound no uid; that is what makes them old.
+        s.conn
+            .execute(
+                "DELETE FROM sync_msg_uid WHERE msg_id IN (SELECT id FROM messages WHERE thread_id=?1)",
+                [t],
+            )
+            .unwrap();
         s.add_message(t, "agent", "done", "{}").unwrap();
         assert_eq!(reply_rows(&s, t), (200, whole));
     }

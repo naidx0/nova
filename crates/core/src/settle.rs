@@ -659,13 +659,15 @@ mod tests {
         let snapshot = store.run_proof_snapshot("run-a", thread).unwrap();
         let (claims, run_output, documents, missing) =
             run_evidence_from_snapshot(&snapshot, RunStatus::Finished);
-        assert_eq!(snapshot.messages.len(), 4);
+        // Changed contract (one reply rule): run-a's three text pieces, which its widget ended, are folded into one
+        // message when the widget's write sweeps them, as the log carries them. The snapshot holds it and the widget.
+        assert_eq!(snapshot.messages.len(), 2);
         assert!(claims.is_empty(), "run prose is not inferred to be a claim");
         assert_eq!(
             run_output.as_ref().unwrap().text,
             "Done password=[redacted]"
         );
-        assert_eq!(run_output.as_ref().unwrap().evidence_ids.len(), 3);
+        assert_eq!(run_output.as_ref().unwrap().evidence_ids.len(), 1);
         assert_eq!(documents.len(), 1);
         assert!(documents[0].verdict.contains("Unverified"));
         assert!(documents[0].verdict.contains("version 1"));
