@@ -664,6 +664,10 @@ pub fn chat_line(t: &Thread, reply: Option<&str>) -> Option<String> {
     if busy(t) {
         return Some(nova_shell::SessionStatus::Working.word().to_string());
     }
+    // Its computer went while it worked (`peers::env::OFF`): said over whatever was said in it, as Working is.
+    if t.status == nova_data::seq_shell::peers::env::OFF {
+        return Some(nova_shell::SessionStatus::Off.word().to_string());
+    }
     // The row parts its line at SEP (a coding line's branch and count), so a sentence reads whole, never
     // "I'll read...  search the repo...".
     reply.and_then(preview).map(|l| one_part(&l)).or_else(|| nova_shell::SessionStatus::from_thread(&t.status, false).map(|s| s.word().to_string()))
@@ -888,6 +892,23 @@ mod tests {
     fn threads_from_the_other_computer_repaint_the_sidebar() {
         assert_eq!(nova_data::sequence_core::changes::Change::Threads.event(), "threads://synced");
         assert!(moves_sidebar("threads://synced"));
+    }
+
+    /// A thread whose computer went while it worked reads Off in its row, whatever was said in it.
+    #[test]
+    fn a_thread_whose_computer_went_mid_run_reads_off_in_its_row() {
+        let api = nova_data::testing::boot_temp("sidebar-off").api;
+        let t = api.create_thread("Fix the form".into(), "claude".into(), None, None, None).unwrap();
+        let other = api.create_thread("Other".into(), "claude".into(), None, None, None).unwrap();
+        for id in [t, other] {
+            api.store.lock().unwrap().add_message(id, "user", "text", "fix the form").unwrap();
+        }
+        // What `with_live_status` gives a thread whose computer's link dropped while it worked.
+        api.store.lock().unwrap().set_status(t, nova_data::seq_shell::peers::env::OFF).unwrap();
+        let m = sidebar(&api);
+        let line = |id: i64| m.sections.iter().flat_map(|s| &s.channels).find(|c| c.key.as_ref() == thread_key(id)).and_then(|c| m.thread_line(c)).expect("listed");
+        assert_eq!(line(t).as_ref(), "Off", "a line in it, and still Off");
+        assert_eq!(line(other).as_ref(), "fix the form", "control: a thread at rest shows what was said");
     }
 
     /// A thread running on another of the person's computers: its row moves as that computer says its status moved, and
