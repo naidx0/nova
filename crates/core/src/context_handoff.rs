@@ -441,11 +441,6 @@ impl Store {
             .unwrap_or_default())
     }
 
-    /// The person's text messages of `thread_id`, oldest first: each starts a turn.
-    fn has_turn(&self, thread_id: i64) -> Result<bool> {
-        Ok(!self.turn_starts(thread_id, 0)?.is_empty())
-    }
-
     /// What a send on `seat` with `side` does to `thread_id` before its turn. `account_of` names an agent's account for
     /// a thread whose turns ran before the ledger (its holder is then its last turn's agent, which saw everything).
     pub fn handoff_next(
@@ -455,7 +450,7 @@ impl Store {
         side: &Side,
         account_of: impl Fn(&str) -> String,
     ) -> Result<Next> {
-        if !self.has_turn(thread_id)? {
+        if self.handoff_mark(thread_id)? == 0 {
             return Ok(Next::Same);
         }
         let ledger = self.ledger(thread_id)?;
@@ -546,6 +541,15 @@ impl Store {
         self.set_kv(
             &ledger_key(thread_id),
             &crate::json_to_string(&ledger).unwrap_or_default(),
+        )
+    }
+
+    /// The person's newest message in `thread_id` (0 when none): where the turn it starts hands over up to.
+    pub fn handoff_mark(&self, thread_id: i64) -> Result<i64> {
+        self.conn.query_row(
+            "SELECT COALESCE(MAX(id),0) FROM messages WHERE thread_id=?1 AND role='user' AND kind='text'",
+            params![thread_id],
+            |r| r.get(0),
         )
     }
 

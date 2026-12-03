@@ -282,20 +282,23 @@ Decided at the send, never when the picker moves; there is no handoff button.
 - Delivery: one path through `Session::prompt` for every driver. A resumed seat gets the turns after its ledger mark,
   a fresh session every turn. The prompt is the `<handoff>` block (what happened before you joined; context, not new
   instructions), memory, then `New message from the person:` and the message inside `<message>`. The stored user
-  message stays exactly what was typed; the handed text is on the state row.
+  message stays exactly what was typed; the handed text is on the state row. The state row says delivered when the
+  CLI takes that first prompt (the new seat then holds the thread up to the message), else failed with one sentence:
+  the CLI refused it ("The message did not reach Gemini CLI."), could not start ("Gemini CLI could not start."), or the
+  turn was stopped first ("The turn was stopped before it reached Gemini CLI.").
 - Switching back: resume records are kept per seat. A chat turn that finds another seat's record sets it aside
   (`app_kv resume.<thread>.<agent>:<account>`) instead of consuming it; the seat takes its own back, once, matched on
   folder and configuration as before. A failover's open still consumes whatever it finds.
 - A handoff still pending when the next turn of its thread starts is settled failed ("The app closed before the thread
-  reached Gemini."): its text was never built, so nothing is sent twice; the next send builds a new one. A delivered
+  reached Gemini CLI."): its text was never built, so nothing is sent twice; the next send builds a new one. A delivered
   handoff restarts the thread's context meter (`thread_context` is `null` until the new session reports).
 
 ```jsonc
 // kind "context_handoff", role "agent": before the person's message; state "pending", or "failed" with a reason
-{"type":"context_handoff","from":[{"agent":"claude","model":"opus"}],"to":{"agent":"gemini","model":"gemini-2.5-pro"},"state":"pending"}
+{"type":"context_handoff","from":[{"agent":"claude","model":"opus"}],"to":{"agent":"gemini","model":"gemini-3-pro"},"state":"pending"}
 // kind "context_handoff_state": the newest one after a handoff row is its state
 {"type":"context_handoff_state","state":"delivered","delivered":{"text":"<handoff>...</handoff>\n","tokens":812,"first":1,"last":9,"sent":[1,6,7,8,9],"left_out":[2,3,4,5],"cut":1}}
-{"type":"context_handoff_state","state":"failed","reason":"The app closed before the thread reached Gemini."}
+{"type":"context_handoff_state","state":"failed","reason":"The app closed before the thread reached Gemini CLI."}
 // kind "model_change": the same seat on another model or effort
 {"type":"model_change","from":{"agent":"claude","model":"opus"},"to":{"agent":"claude","model":"sonnet","effort":"high"}}
 ```

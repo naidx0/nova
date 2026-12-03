@@ -2,9 +2,13 @@
 //! prompts): its folder, role and recorded message, the session it runs on, failover, the settle at its end, and the
 //! automation runs and worktree calls built on it. Moved from the Tauri shell's lib.rs unchanged but for the shell
 //! bits: events go to the Api's `Events`, the provider-switch notice to `Events::provider_switched`.
-use crate::{control, dm, e, live, project_key, routines, savelog, settlement, teammates, Api, R};
+use crate::{
+    context_handoff, control, dm, e, live, project_key, routines, savelog, settlement, teammates,
+    Api, R,
+};
 use seq_clis::detect;
 use sequence_core::approval::Mode;
+use sequence_core::context_handoff as handoff;
 use sequence_core::failover::agent_label;
 use sequence_core::{AgentEvent, AgentRun, AgentSpec, Store};
 use std::path::PathBuf;
@@ -1034,7 +1038,43 @@ pub async fn start_turn_inner(
         )
         .await
     };
-    let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal) = {
+    // Context handoff: a chat turn of the thread's own agent decides at send whether the seat (agent and account) that
+    // holds the thread's context can take it. The CLI's own compaction goes in bare and moves nothing.
+    let seat = match app.live.get() {
+        Some(lv)
+            if !peer
+                && mate.is_none()
+                && dm_mate.is_none()
+                && brief.is_none()
+                && seq_providers::chat_runnable(&agent)
+                && found.iter().any(|d| d.kind == agent)
+                && !(seq_providers::compacts(&agent)
+                    && prompt.trim() == seq_providers::COMPACT) =>
+        {
+            // A thread from before the ledger: its last turn's agent holds it, under the account it runs on now.
+            let before = {
+                let s = app.store.lock().unwrap();
+                s.last_turn_identity(thread_id)
+                    .map(|(a, _)| a)
+                    .or_else(|| s.thread(thread_id).ok().flatten().map(|t| t.agent))
+            };
+            let account = |a: &str| lv.account_for(thread_id, a).account_id;
+            Some((
+                handoff::Seat {
+                    agent: agent.clone(),
+                    account: account(&agent),
+                },
+                before.map(|a| (account(&a), a)),
+            ))
+        }
+        _ => None,
+    };
+    let side = handoff::Side {
+        agent: agent.clone(),
+        model: model.clone().unwrap_or_default(),
+        effort: effort.clone(),
+    };
+    let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
         // Pinned notes first, then the ones the prompt's words rank, then the 5 newest, held to 4 KB; the turn
         // remembers what it was given so the workbench can show it.
@@ -1061,6 +1101,61 @@ pub async fn start_turn_inner(
         let since = s.recall_cursor(thread_id).map_err(e)?;
         // Text only, for the failover handoff: edit patches, plans and approvals are for the workbench.
         let hist = s.text_messages(thread_id, 4000).map_err(e)?;
+        // The thread's active goal goes in front of the request every turn (a peer's prompt, like its notes, gets none).
+        let goal = if peer { None } else { s.goal_note(thread_id) };
+        // Another seat gets a `context_handoff` row before the person's message, once its text is known to fit beside
+        // the message and the memory; when it cannot, the message is kept, the row says why and the send fails.
+        let handing = match &seat {
+            Some((seat, before)) => {
+                s.settle_orphan_context_handoffs(thread_id).map_err(e)?;
+                let account_of = |a: &str| {
+                    before
+                        .as_ref()
+                        .filter(|(_, b)| b == a)
+                        .map(|(acc, _)| acc.clone())
+                        .unwrap_or_default()
+                };
+                match s
+                    .handoff_next(thread_id, seat, &side, account_of)
+                    .map_err(e)?
+                {
+                    handoff::Next::Same => None,
+                    handoff::Next::ModelChanged { from, to } => {
+                        s.record_model_change(thread_id, &from, &to).map_err(e)?;
+                        None
+                    }
+                    handoff::Next::Handoff(plan) => {
+                        let message = handoff::with_message(&format!(
+                            "{}{prompt}",
+                            goal.as_deref().unwrap_or_default()
+                        ));
+                        let needs = sequence_core::context::estimate_tokens(&recall.block(None).0)
+                            + sequence_core::context::estimate_tokens(&message);
+                        let budget =
+                            handoff::budget(handoff::window_for(&agent, model.as_deref()), needs);
+                        let turns = s
+                            .handoff_turns(thread_id, plan.since, i64::MAX)
+                            .map_err(e)?;
+                        if handoff::build(&turns, &plan.from, plan.since > 0, budget).is_none() {
+                            let why = context_handoff::too_small(&agent);
+                            s.record_context_handoff(thread_id, &plan, Some(&why))
+                                .map_err(e)?;
+                            record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who)
+                                .map_err(e)?;
+                            drop(s);
+                            if let Some(end) = on_end {
+                                end(Some(seq_providers::failover::Outcome::Failed(why.clone())));
+                            }
+                            return Err(why);
+                        }
+                        s.record_context_handoff(thread_id, &plan, None)
+                            .map_err(e)?;
+                        Some((plan, budget))
+                    }
+                }
+            }
+            None => None,
+        };
         let cont = s.prepare_continue(thread_id, &agent, model.as_deref().unwrap_or(""));
         let continue_log = s.runlog_root().map(|r| {
             r.join(format!("{thread_id}.jsonl"))
@@ -1080,6 +1175,11 @@ pub async fn start_turn_inner(
                 None => record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who).map_err(e)?,
             },
         }
+        // The seat's session holds the thread up to this message once it has it: now, or when a handed prompt lands.
+        let mark = s.handoff_mark(thread_id).map_err(e)?;
+        if let (Some((seat, _)), None) = (&seat, &handing) {
+            s.handoff_begin(thread_id, seat, &side, mark).map_err(e)?;
+        }
         // What governs this turn goes in its log, after its prompt: the receipt carries the hash (slice 8).
         if let (Some(root), Some(p)) = (s.runlog_root(), app.hub.effective_policy(&run_id)) {
             let rec = sequence_core::runlog::policy_record(&agent, &p);
@@ -1097,8 +1197,6 @@ pub async fn start_turn_inner(
         {
             crate::memsources::save_soon(app.store.clone());
         }
-        // The thread's active goal goes in front of the request every turn (a peer's prompt, like its notes, gets none).
-        let goal = if peer { None } else { s.goal_note(thread_id) };
         (
             recall,
             history,
@@ -1109,6 +1207,8 @@ pub async fn start_turn_inner(
             cont,
             continue_log,
             goal,
+            handing,
+            mark,
         )
     };
     let request = format!("{}{prompt}", goal.as_deref().unwrap_or_default());
@@ -1175,6 +1275,9 @@ pub async fn start_turn_inner(
             {
                 Ok(opened) => opened,
                 Err(error) if error == live::OPEN_STOPPED => {
+                    if handing.is_some() {
+                        context_handoff::unsent(&app.store, thread_id, &agent, true);
+                    }
                     let day = format!(
                         "d{}",
                         std::time::SystemTime::now()
@@ -1212,6 +1315,9 @@ pub async fn start_turn_inner(
                 }
                 Err(error) => {
                     app.runs.finish(&run_id);
+                    if handing.is_some() {
+                        context_handoff::unsent(&app.store, thread_id, &agent, false);
+                    }
                     let (failure, notice) = finalize_open_failure(
                         app.store.clone(),
                         thread_id,
@@ -1314,7 +1420,35 @@ pub async fn start_turn_inner(
             // The CLI's own compaction goes in bare, so the CLI reads it as its command: nothing packed around it, and
             // the notes it has not read wait for the next turn.
             let compact = seq_providers::compacts(&agent) && user.trim() == seq_providers::COMPACT;
-            let (body, cursor) = if resumed {
+            // A handed turn: the turns this session has not seen (all of them for a fresh one), then the memory it has not
+            // read, then the person's message, marked.
+            let handed = handing.as_ref().and_then(|(plan, budget)| {
+                let after = if resumed { plan.since } else { 0 };
+                let turns = app
+                    .store
+                    .lock()
+                    .unwrap()
+                    .handoff_turns(thread_id, after, mark)
+                    .ok()?;
+                handoff::build(&turns, &plan.from, after > 0, *budget)
+            });
+            let (body, cursor) = if let Some(built) = &handed {
+                let (memory, cursor) = recall.block(since.as_ref().filter(|_| resumed));
+                let open = if resumed {
+                    None
+                } else {
+                    sequence_core::team::open_note(&app.store.lock().unwrap(), thread_id)
+                };
+                let message = format!(
+                    "{}{}",
+                    open.unwrap_or_default(),
+                    handoff::with_message(&request)
+                );
+                (
+                    sequence_core::context::pack_turn(&built.text, &memory, &message),
+                    cursor,
+                )
+            } else if resumed {
                 let (memory, cursor) = recall.block(since.as_ref());
                 (
                     sequence_core::context::pack_turn("", &memory, &request),
@@ -1348,6 +1482,19 @@ pub async fn start_turn_inner(
                 );
             }
             let failover = failover_on.then(|| lv.failover(thread_id, mem, hist, user));
+            let session = match (seat, handed) {
+                (Some((seat, _)), Some(built)) => Box::new(context_handoff::Handing {
+                    inner: session,
+                    store: app.store.clone(),
+                    thread_id,
+                    seat,
+                    side,
+                    mark,
+                    built: Some(built),
+                })
+                    as Box<dyn seq_providers::Session>,
+                _ => session,
+            };
             let agent2 = agent.clone();
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
@@ -1360,6 +1507,9 @@ pub async fn start_turn_inner(
                         session, keep, &agent2, thread_id, run_id, prompt, failover, tx, krx,
                     )
                     .await;
+                if handing.is_some() {
+                    context_handoff::unsent(&lv2.store, thread_id, &agent2, true);
+                }
                 // Every event the run sent is stored before the thread's status is settled (the pump ends when the run's
                 // channel closes), so a late `Exit { code: 0 }` cannot turn a failed run back into a done one.
                 let pump_result = pumped.await.unwrap_or_else(|e| Err(e.to_string()));
