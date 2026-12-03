@@ -196,7 +196,7 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
         return coding_rows(v, &super::obs::run(v, cx), cx);
     }
     let mut out = Vec::new();
-    if let Some(f) = v.fill(cx) {
+    if let Some(f) = v.fill(cx).filter(|_| v.context.is_some()) {
         let mut e = Entry::new("context", "Context", "gauge", METERS, Act::Context);
         e.meter = Some(Meter::Context(f));
         out.push(e);
@@ -207,8 +207,8 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
 
 /// Whether thread `v` has a row to list, asked without building them (the header's toggle asks every frame): a coding
 /// thread always does; a Pilot's chat once a run said how full it is or made a file.
-pub fn has_rows(v: &ThreadView, cx: &App) -> bool {
-    super::obs::coding_room(v) || v.fill(cx).is_some() || v.model.items.iter().any(|i| matches!(i, Item::Message { products, .. } if !products.is_empty()))
+pub fn has_rows(v: &ThreadView) -> bool {
+    super::obs::coding_room(v) || v.context.is_some() || v.model.items.iter().any(|i| matches!(i, Item::Message { products, .. } if !products.is_empty()))
 }
 
 /// The rows of the files the run made, each its own icon in the column where `column` (a Pilot's chat, which has no
