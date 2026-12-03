@@ -240,17 +240,15 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     assert.ok(!JSON.stringify(job(name)).includes("SEQUENCE_TEST_OS_KEYRING"), `${name} keeps the throwaway store`);
   }
   assert.ok(!JSON.stringify(doc.env ?? {}).includes("SEQUENCE_TEST_OS_KEYRING"), "no workflow-wide ask for the real keyring");
-  // The required Windows job builds the app and type-checks every test without linking a test binary: the link was most of
-  // its build, and its tests could not fail it. On main it also builds the test binaries, so the target it saves is the one
-  // windows-tests builds on.
-  assert.match(runner("windows"), /windows/);
+  // The required Windows job builds the app and the tests once, as the other native jobs do, and runs no test: its tests
+  // could not fail it, and waiting for them held `checks`. windows-tests builds on the target it saves and runs them.
   assert.ok(!job("windows").strategy, "the required Windows job is one job");
   const winBuild = job("windows").steps.find((s) => s.id === "build");
-  assert.match(winBuild.run, /cargo build --locked --manifest-path native\/Cargo\.toml -p sequence\n\s*test -f native\/target\/debug\/sequence\.exe/, "windows: the app is built");
-  assert.match(winBuild.run, /cargo check --locked --manifest-path native\/Cargo\.toml --workspace --tests/, "windows: every test type-checks");
-  assert.match(winBuild.run, /if \[ "\$GITHUB_REF" = refs\/heads\/main \]; then cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace --no-run; fi/, "windows: main's saved target holds the test binaries");
-  assert.ok(!job("windows").steps.some((s) => /cargo nextest run/.test(s.run ?? "") && !/--no-run/.test(s.run)), "windows: runs no test");
-  for (const [j, re] of [["linux", /ubuntu/], ["macos", /macos/], ["windows-tests", /windows/]]) {
+  assert.deepEqual(winBuild.run.trim().split("\n"), ["cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "test -f native/target/debug/sequence.exe", "node scripts/ci-mtimes.mjs stamp native/target"], "windows: one build, the app checked, the stamp");
+  for (const st of job("windows").steps) for (const line of (st.run ?? "").split("\n")) {
+    assert.ok(!(/cargo nextest run/.test(line) && !/--no-run/.test(line)) && !/cargo test/.test(line), `windows: "${st.name}" runs no test: ${line}`);
+  }
+  for (const [j, re] of [["linux", /ubuntu/], ["macos", /macos/], ["windows", /windows/], ["windows-tests", /windows/]]) {
     assert.match(runner(j), re);
     const at = (r) => job(j).steps.findIndex((s) => r.test(s.run ?? ""));
     // One build for the app and the tests: a separate `cargo build` built gpui with another feature set, and the test step
@@ -258,6 +256,8 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     const build = at(/cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace --no-run/);
     assert.ok(build >= 0, `${j}: builds the app and the test binaries in one invocation`);
     assert.match(job(j).steps[build].run, /test -[xf] native\/target\/debug\/sequence/, `${j}: the app binary is built`);
+    assert.ok(!job(j).steps.some((s) => /cargo (build|check)\b/.test(s.run ?? "")), `${j}: no second build with another feature set`);
+    if (j === "windows") continue;
     const tests = job(j).steps.findIndex((s) => /cargo nextest run --locked --manifest-path native\/Cargo\.toml --workspace/.test(s.run ?? "") && !/--no-run/.test(s.run));
     assert.ok(build < tests, `${j}: the tests run on that build`);
     assert.ok(tests >= 0, `${j}: the native tests, a process each (the motion tests read one clock)`);
@@ -313,7 +313,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   }
   // No step of a pull request's run saves any cache: the registry caches rust-cache keeps are main's to save too.
   for (const [j, st] of Object.entries(doc.jobs).flatMap(([j, d]) => d.steps.map((st) => [j, st]))) {
-    if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only`);
+    if (/Swatinem\/rust-cache@/.test(st.uses ?? "")) assert.equal(st.with["save-if"], j === "windows-tests" ? false : "${{ github.ref == 'refs/heads/main' }}", `${j}: rust-cache saves on main only, and windows-tests never`);
     if (/actions\/cache@/.test(st.uses ?? "")) assert.fail(`${j}: actions/cache saves on every ref; use cache/restore and a main-only cache/save`);
     if (/actions\/cache\/save@/.test(st.uses ?? "")) assert.match(st.if, /github\.ref == 'refs\/heads\/main'/, `${j}: only main saves`);
   }
@@ -384,7 +384,7 @@ test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its j
   for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
     const text = doc(f);
     assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
-    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo check --locked --manifest-path native/Cargo.toml --workspace --tests", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings", "native/tools/bundle_macos_test.py"]) {
+    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run", "cargo nextest run --locked --manifest-path native/Cargo.toml --workspace", "cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings", "native/tools/bundle_macos_test.py"]) {
       assert.ok(ci.includes(cmd), `ci.yml runs ${cmd}`);
       assert.ok(text.includes(cmd), `${f} gives the local command ${cmd}`);
     }

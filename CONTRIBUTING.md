@@ -49,8 +49,8 @@ is (windows-tests aside), and each runs the command beside it:
 | rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter and `SEQUENCE_TEST_OS_KEYRING=1` |
 | linux | Linux | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` with no display, leaving out the tests the workflow's `LINUX_SKIP` names, each with its reason, and `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on Linux alone) |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
-| windows | Windows | `cargo build --locked --manifest-path native/Cargo.toml -p sequence` (the app), then `cargo check --locked --manifest-path native/Cargo.toml --workspace --tests` (every test type-checks, none is linked) |
-| windows-tests | Windows, in two parts | the native build and tests; `checks` does not wait for these, since 23 tests are still red on the runner and cannot fail the job, but their reds show on the pull request |
+| windows | Windows | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests; runs none) |
+| windows-tests | Windows, in two parts | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` on the windows job's target; `checks` does not wait for these, since 23 tests are still red on the runner and cannot fail the job, but their reds show on the pull request |
 | secrets | Linux | gitleaks with `.gitleaks.toml` |
 
 The native jobs are the long ones. A pull request that changes nothing the native app builds or reads skips them:
