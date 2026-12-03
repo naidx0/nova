@@ -82,8 +82,9 @@ Read the exit code. A check is green only at exit 0.
   (the why you proved), Change, Scope (what it touches and what it leaves alone), Before and after (screenshots for UI,
   light and dark; numbers for speed; the steps for behaviour) and Verification (the test that failed first, the
   commands and their exit codes, what you did not verify). Problem and Cause may be left out of a feat, docs, ci, test,
-  refactor or chore. No attribution footer. The `pr` workflow (`scripts/pr-shape.mjs`) checks the title and sections
-  and runs again when you edit them.
+  refactor or chore. No attribution footer, and no real person's, machine's or workspace's name: write the problem any
+  person using Nova hits. The `pr` workflow (`scripts/pr-shape.mjs`) checks the title, the sections and the names
+  (by `no_person`'s rules) and runs again when you edit them.
 - Keep the branch current with `main` and resolve conflicts on your side. A maintainer merges once `checks` is green
   and the review is done.
 

@@ -32,7 +32,7 @@ fn step(glyph: &'static str, text: &str, running: bool) -> Step {
 }
 
 fn work(steps: Vec<Step>) -> Item {
-    Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "4s".into(), steps, closing: None, collapsed: true }
+    Item::Activity { mark: Mark::Lead, verb: "worked".into(), duration: "4s".into(), steps, closing: None, collapsed: true, turn: None }
 }
 
 /// Reasoning as an agent streams it: three paragraphs, each wider than the column.

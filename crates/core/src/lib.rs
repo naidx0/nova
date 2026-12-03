@@ -53,6 +53,7 @@ pub mod memapi;
 pub mod memberrelay;
 pub mod members;
 pub mod memembed;
+pub mod memfacts;
 pub mod memlayers;
 pub mod memreader;
 pub mod memsource;

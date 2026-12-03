@@ -450,6 +450,11 @@ impl Theme {
     }
 }
 
+/// Whether a theme switch is still fading (the colours are a mix of two themes).
+pub fn fading(cx: &App) -> bool {
+    cx.has_global::<Crossfade>()
+}
+
 /// The mode the app is in, or is fading to.
 pub fn target_mode(cx: &App) -> Mode {
     cx.try_global::<Crossfade>()

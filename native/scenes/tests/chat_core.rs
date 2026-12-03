@@ -70,7 +70,7 @@ fn a_long_pilot_line_wraps_inside_its_bubble(cx: &mut TestAppContext) {
 fn reply(text: &str, worked: bool) -> Item {
     let mut m = Item::message(data::Who::Pilot(Mark::Lead), "", vec![data::Span::Text(text.to_string().into())]);
     if let Item::Message { work, .. } = &mut m {
-        *work = worked.then(|| data::Work { duration: "4s".into(), steps: vec![], collapsed: true });
+        *work = worked.then(|| data::Work { duration: "4s".into(), steps: vec![], collapsed: true, turn: None });
     }
     m
 }

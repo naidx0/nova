@@ -299,6 +299,7 @@ fn lines_split_by_their_own_start_rows_join() {
         steps: vec![super::data::Step { glyph: "message", text: "Started a subagent".into(), meta: None, running: false, failed: false, opens: Some(t), call: None }],
         closing: None,
         collapsed: false,
+        turn: None,
     };
     let line = |p: u16, t: i64| Item::Relay { by: Mark::Pilot(0), out: true, pilots: vec![(Mark::Pilot(p), Some(t))] };
     let mut items = vec![line(2, 2), started(2), line(1, 3), started(3)];

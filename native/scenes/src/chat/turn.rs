@@ -1481,7 +1481,8 @@ impl ThreadView {
             self.list.scroll_to_end();
         } else {
             self.new_below = true;
-            self.new_count += self.model.items[before..].iter().filter(|i| Arrival::of(i) == Arrival::Agent).count();
+            // A reply said after a question can have gone into the turn's work, leaving fewer rows than before.
+            self.new_count += self.model.items[before.min(self.model.items.len())..].iter().filter(|i| Arrival::of(i) == Arrival::Agent).count();
         }
         cx.notify();
     }
@@ -1702,9 +1703,7 @@ impl ThreadView {
             let answer = answer.trim().to_string();
             if author.is_some() && !answer.is_empty() {
                 if let Ok(s) = api.store.lock() {
-                    if let Ok(msg) = s.add_message_by(id, "assistant", "aside", &answer, author.as_deref()) {
-                        s.note_said(id, msg, mark.name(), &answer);
-                    }
+                    let _ = s.add_message_by(id, "assistant", "aside", &answer, author.as_deref());
                 }
             }
             this.update(cx, |v, cx| {

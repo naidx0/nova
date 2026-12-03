@@ -1169,6 +1169,7 @@ pub fn render(
             steps,
             closing,
             collapsed,
+            ..
         } => activity(
             *m,
             verb,
@@ -1569,19 +1570,32 @@ fn thread_folder(api: &nova_data::Api, id: i64) -> Option<std::path::PathBuf> {
 }
 
 /// Chip `key` (`file/<name>`) at the file the thread's runs meant, when its folder does not hold that name: a file of
-/// that name a run read or wrote, or that name beside one. `None` keeps the key as it is.
+/// that name a run read or wrote, or that name beside one, else one a thread of its project or a side thread it started
+/// wrote (the newest write). `None` keeps the key as it is.
 fn run_file(key: &str, view: &Entity<ThreadView>, cx: &App) -> Option<String> {
     let rel = key.strip_prefix("file/")?;
     let id = view.read(cx).model.real.as_ref().and_then(|r| r.thread_id)?;
     let api = nova_data::api(cx)?;
     let folder = thread_folder(&api, id);
-    let touched = {
+    let (touched, shared) = {
         let s = api.store.lock().ok()?;
         let mut t = super::products::touched_paths(&s.messages(id, 0, 5000).ok()?);
         t.extend(s.artifacts(id).ok().unwrap_or_default().into_iter().map(|a| a.path).filter(|p| !p.is_empty()));
-        t
+        // The work around it: the threads of its project and the side threads it started, never a thread elsewhere.
+        let project = s.thread(id).ok().flatten().and_then(|t| t.project).filter(|p| !p.is_empty());
+        let mut shared: Vec<(i64, String)> = s
+            .threads()
+            .ok()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.id != id && (t.parent_id == Some(id) || (project.is_some() && t.project == project)))
+            .filter_map(|t| s.messages(t.id, 0, 5000).ok())
+            .flat_map(|rows| super::products::written_paths(&rows))
+            .collect();
+        nova_data::sequence_core::sort::by_key(&mut shared, |(at, _)| *at);
+        (t, shared.into_iter().map(|(_, p)| p).collect::<Vec<_>>())
     };
-    let found = super::products::resolve(rel, folder.as_deref(), &touched)?;
+    let found = super::products::resolve(rel, folder.as_deref(), &touched, &shared)?;
     Some(format!("file/{}", nova_data::seq_clis::strip_verbatim(&found).to_string_lossy().replace('\\', "/")))
 }
 
@@ -3800,14 +3814,16 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
         let piece = all[p].clone();
         p += 1;
         let (head, r) = match piece {
-            // Steps one by one: a call repeated in the same words right after itself is one row with its count.
+            // Steps one by one: a call made again in the same words is one row with its count, where it first stood.
+            // Each call is a step of its own (kept by its id), so a file read, another read and the first read again
+            // draw as two rows, as they did when the second read was folded into the first's row.
             Piece::One(k) => {
                 let mut ks = vec![k];
                 while let Some(Piece::One(j)) = all.get(p) {
                     ks.push(*j);
                     p += 1;
                 }
-                for (k, s) in merged(steps, ks, false) {
+                for (k, s) in merged(steps, ks) {
                     out.push(shot_step(ix, k, &s, coding, track, window, cx));
                 }
                 continue;
@@ -3836,7 +3852,7 @@ fn work_steps(ix: usize, steps: &[Step], coding: bool, track: &Track, window: &m
             continue;
         };
         // A group's call repeated in the same words anywhere in it is one row with its count, where it first stood.
-        let rows: Vec<AnyElement> = merged(steps, r, true).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
+        let rows: Vec<AnyElement> = merged(steps, r).into_iter().map(|(k, s)| shot_step(ix, k, &s, coding, track, window, cx)).collect();
         let t = cx.theme().clone();
         out.push(div().flex().flex_col().min_w(px(0.)).child(head).child(drop_rows(rows, &t)).into_any_element());
     }
@@ -3924,16 +3940,13 @@ fn repeats(a: &Step, b: &Step) -> bool {
     plain(a) && plain(b) && a.glyph == b.glyph && a.text == b.text && a.failed == b.failed
 }
 
-/// The rows steps `ks` draw as: a call repeated in the same words is one row, where it first stood, standing for all
-/// of them and running while any of them runs. `anywhere`: repeats apart merge too, else only repeats in a row.
-fn merged(steps: &[Step], ks: impl IntoIterator<Item = usize>, anywhere: bool) -> Vec<(usize, Step)> {
+/// The rows steps `ks` draw as: a call repeated in the same words anywhere among them is one row, where it first
+/// stood, standing for all of them and running while any of them runs.
+fn merged(steps: &[Step], ks: impl IntoIterator<Item = usize>) -> Vec<(usize, Step)> {
     let mut out: Vec<(usize, Step)> = Vec::new();
     for k in ks {
         let s = &steps[k];
-        let hit = match anywhere {
-            true => out.iter_mut().find(|(_, o)| repeats(o, s)),
-            false => out.last_mut().filter(|(_, o)| repeats(o, s)),
-        };
+        let hit = out.iter_mut().find(|(_, o)| repeats(o, s));
         match hit {
             Some((_, o)) => {
                 let n = calls(o) + calls(s);
