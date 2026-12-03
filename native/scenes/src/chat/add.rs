@@ -844,16 +844,9 @@ mod tests {
     #[gpui::test]
     fn a_new_thread_starts_with_the_people_and_agents_picked(cx: &mut TestAppContext) {
         init(cx);
-        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-new-people"), cx));
-        // A first send only goes ahead once a program checks in on the machine (312): stage one
-        // so this test keeps proving the founders join the thread it makes.
-        cx.update(|cx| {
-            crate::pages::settings::clis::set(cx, vec![crate::pages::settings::clis::Cli {
-                kind: "codex".into(), name: "Codex".into(), path: Some(std::path::PathBuf::from("/x/codex")),
-                version: None, sign_in: crate::pages::settings::clis::SignIn::SignedOut,
-                account: None, env: vec![], cwd: None, install: None,
-            }]);
-        });
+        // The fake agent programs answer any turn that starts (a first send goes ahead once a program checks in, 312),
+        // so "nothing runs" is something this test can see; `a_new_thread_with_only_an_agent_picked_runs_it` is the control.
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_added("chat-new-people"), cx));
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
         view.update(cx, |v, cx| {
@@ -874,6 +867,8 @@ mod tests {
         cx.run_until_parked();
         let id = view.read_with(cx, |v, cx| {
             assert!(v.turn.is_idle() && !v.composer.read(cx).running(), "nothing runs");
+            // Codex, added by hand, asks for its model before its first turn: a turn for it would wait here.
+            assert!(v.held.is_none(), "no turn waits on Codex's model");
             assert!(v.pending.is_empty());
             assert_eq!(v.model.members.as_ref().map(|m| m.agents.len()), Some(1), "Codex shows in the header by its logo");
             v.real_thread().unwrap()
@@ -882,6 +877,44 @@ mod tests {
         assert_eq!(members, ["me", "codex", "priya"]);
         let kinds: Vec<String> = api.thread_messages(id, None, None).unwrap().into_iter().map(|m| m.kind).collect();
         assert_eq!(kinds, ["text"], "founders start in the thread: no joined lines");
+    }
+
+    /// Control for the test above: on the same back end, a new thread with only Codex picked holds its first message for
+    /// Codex's model, and Start runs it to a stored reply, so the person's presence is what keeps that one from running.
+    #[gpui::test]
+    fn a_new_thread_with_only_an_agent_picked_runs_it(cx: &mut TestAppContext) {
+        init(cx);
+        // The fake's reply arrives off the window's thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes_added("chat-new-agent-only"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
+        view.update(cx, |v, cx| v.add_member(agent("codex", "Codex"), cx));
+        cx.run_until_parked();
+        let composer = view.read_with(cx, |v, _| v.composer.clone());
+        composer.update(cx, |c, cx| {
+            c.set_text("Kickoff: signup page", cx);
+            c.send(cx);
+        });
+        cx.run_until_parked();
+        let id = view.read_with(cx, |v, _| v.real_thread()).expect("the thread is made");
+        // Codex was added by hand, so its first turn waits on its model card; Start runs it.
+        let card = view.read_with(cx, |v, _| {
+            assert!(v.held.is_some(), "the first message's turn waits on Codex's model: {:?}", v.model.items);
+            v.model.items.iter().position(|i| matches!(i, data::Item::ModelPick(_))).expect("the model card shows")
+        });
+        view.update(cx, |v, cx| v.start_card(card, cx));
+        // The fake answers on its own process: wait for its reply in real time.
+        let mut kinds: Vec<String> = Vec::new();
+        for _ in 0..500 {
+            cx.run_until_parked();
+            kinds = api.thread_messages(id, None, None).unwrap().into_iter().map(|m| m.kind).collect();
+            if kinds.len() > 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(kinds.len() > 1, "the first message runs Codex and its reply is stored: {kinds:?}");
     }
 
     /// The first message of a new thread makes what was picked over the composer: `kind` with `folder`, with Priya in
