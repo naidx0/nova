@@ -348,7 +348,7 @@ impl Machine {
             }
         }
         keys.remove(&me);
-        let mut owners = self.circle_keys();
+        let mut owners = self.answering_keys();
         owners.retain(|k| *k != me);
         owners.sort();
         owners.dedup();

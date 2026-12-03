@@ -582,6 +582,12 @@ impl CodeBook {
         }
     }
 
+    /// The person said yes to `key` again after removing it (a computer let back in on another of theirs): it is let in
+    /// as before it was removed.
+    pub fn forget_removed(&mut self, key: &KeyId) {
+        self.removed.retain(|k| k != key);
+    }
+
     pub fn block(&mut self, key: KeyId) {
         if !self.blocked.contains(&key) {
             self.blocked.push(key);

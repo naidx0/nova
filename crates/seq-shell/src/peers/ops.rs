@@ -747,7 +747,39 @@ impl Machine {
 
     /// One click on a waiting request.
     pub fn approve_join(&mut self, request: &str, yes: bool, now: i64) -> R<()> {
-        self.approve_join_as(request, yes, None, now)
+        self.approve_join_by_person(request, yes, None, now)
+    }
+
+    /// The person's own answer to an ask, as [`Machine::approve_join_as`]: a yes to an ask to link as one of their
+    /// computers, said while this computer is not out, also answers the asker's removals made before it on the person's
+    /// account list (`github_link`), which the account's own yeses never do. A yes to any other ask (a friend, a chat, a
+    /// team, a server over SSH) answers none.
+    pub fn approve_join_by_person(
+        &mut self,
+        request: &str,
+        yes: bool,
+        mode: Option<Mode>,
+        now: i64,
+    ) -> R<()> {
+        let computer = |t: &Option<Target>| {
+            matches!(
+                t,
+                Some(Target::Device {
+                    kind: DeviceKind::Computer,
+                    ..
+                })
+            )
+        };
+        // Asked before the link it makes, which ends this computer's own out state.
+        let out = self.rejoin().is_some();
+        let key = (self.book.pending().iter())
+            .find(|r| r.id == request && computer(&r.target) && !out)
+            .map(|r| r.key);
+        self.approve_join_as(request, yes, mode, now)?;
+        if let Some(k) = key.filter(|_| yes) {
+            super::github_link::note_yes(self, k);
+        }
+        Ok(())
     }
 
     /// [`Machine::approve_join`] with the permission mode the chat owner gives the person let in (wave 18: Auto or
