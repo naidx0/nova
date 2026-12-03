@@ -356,7 +356,7 @@ mod tests {
     /// it (nothing ever waits under full autonomy, so the deck's switch never shows); off, it says nothing.
     #[test]
     fn the_pilots_decide_switch_says_what_it_does() {
-        use super::super::waiting::{PILOTS_DECIDE, PILOTS_DECIDE_EMPTY, PILOTS_DECIDE_TIP};
+        use super::super::waiting::{PILOTS_DECIDE, PILOTS_DECIDE_EMPTY, PILOTS_DECIDE_OFF, PILOTS_DECIDE_TIP};
         let rec = std::sync::Arc::new(Drawn::default());
         let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, rec.clone());
         app.update(|cx| {
@@ -389,10 +389,13 @@ mod tests {
         };
         redraw(vcx, &|s| s.waiting.clear());
         assert!(vcx.debug_bounds("home-deck").is_none() && vcx.debug_bounds("home-pilots-decide-empty").is_some(), "on with nothing waiting: Pilots act on their own");
-        assert!(vcx.debug_bounds("home-autonomy").is_some(), "and the switch is still there to turn it off");
+        let on_at = vcx.debug_bounds("home-autonomy").expect("and the switch is still there to turn it off");
         assert!(drawn(&rec, PILOTS_DECIDE_EMPTY), "in its words");
         redraw(vcx, &|s| s.set_autonomy(false));
-        assert!(vcx.debug_bounds("home-pilots-decide-empty").is_none(), "off: Home says nothing there");
+        assert!(vcx.debug_bounds("home-pilots-decide-empty").is_none(), "off: it no longer says Pilots act on their own");
+        let off_at = vcx.debug_bounds("home-autonomy").expect("off with nothing waiting, the switch is still there to turn it on");
+        assert_eq!(on_at, off_at, "and it stays where it was");
+        assert!(drawn(&rec, PILOTS_DECIDE_OFF), "off, in its words");
     }
 
     /// Deck slice 4: the keys belong to the focused card only; a Y typed in Home's box types a letter and decides nothing.

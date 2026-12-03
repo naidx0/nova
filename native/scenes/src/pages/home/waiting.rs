@@ -492,18 +492,18 @@ pub fn on_home(s: &HomeState, window: &mut Window, cx: &mut App) -> Option<Div> 
     (!s.waiting.is_empty()).then(|| deck(&s.waiting, s.autonomy(), window, cx))
 }
 
-/// What Home says under the start box while Pilots decide and nothing waits: they act on their own, with the switch beside
-/// it, since under full autonomy nothing ever waits and the deck that carries the switch never shows.
+/// What Home shows under the start box while nothing waits, since then the deck that carries the switch never shows: the
+/// switch, on or off, and one line under it saying what that means.
 pub fn quiet_on_home(s: &HomeState, cx: &App) -> Option<Div> {
     let t = cx.theme();
-    (s.waiting.is_empty() && s.autonomy()).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(u(sp_5))
-            .child(label(PILOTS_DECIDE_EMPTY, Role::META, meta_ink(t)).debug_selector(|| "home-pilots-decide-empty".into()))
-            .child(pilots_decide_switch(true, t))
-    })
+    let on = s.autonomy();
+    let line = if on {
+        label(PILOTS_DECIDE_EMPTY, Role::META, meta_ink(t)).debug_selector(|| "home-pilots-decide-empty".into())
+    } else {
+        label(PILOTS_DECIDE_OFF, Role::META, meta_ink(t)).debug_selector(|| "home-pilots-decide-off".into())
+    };
+    // The switch first and one line under it in both states, so it stays where it is when it turns.
+    s.waiting.is_empty().then(|| div().flex().flex_col().items_center().gap(u(sp_4)).child(pilots_decide_switch(on, t)).child(line))
 }
 
 /// One switch sets every Pilot's default mode. It says what it does (a bare Autonomy tag did not): on, Pilots answer
@@ -525,6 +525,7 @@ fn pilots_decide_switch(autonomy: bool, t: &nova_kit::Theme) -> gpui::Stateful<D
 pub const PILOTS_DECIDE: &str = "Pilots decide";
 pub const PILOTS_DECIDE_TIP: &str = "Pilots answer their own approvals and never stop to ask you.";
 pub const PILOTS_DECIDE_EMPTY: &str = "Pilots act on their own.";
+pub const PILOTS_DECIDE_OFF: &str = "Each Pilot follows its own permission.";
 
 /// The deck's space between its parts, and its actions' height (BRAND 6: 16 inside a card).
 const DECK_GAP: f32 = 16.;

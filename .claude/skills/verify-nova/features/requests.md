@@ -46,7 +46,7 @@ Preconditions:
   2026-12-02: Home's card reads Bo, Bash: npm install left-pad, with Allow, Deny and Later; the sidebar foot says 1
   needs you).
 
-- **Both modes.** `run .claude/skills/verify-nova/scripts/autonomy.txt --run auto-1`: exit 0, eleven shots. With the
+- **Both modes.** `run .claude/skills/verify-nova/scripts/autonomy.txt --run auto-1`: exit 0, twelve shots. With the
   switch off, Ada (Full access) pushes with no card and only Bo (Ask first) waits in Needs you; Ada's page has no
   "Always ask before" line, Bo's does; Main's "Ask before" card shows only once the switch is off. Settings opens as a
   sheet over Home: `key escape` closes it before the next Home click.
