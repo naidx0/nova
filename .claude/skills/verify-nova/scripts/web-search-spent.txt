@@ -4,8 +4,10 @@
 connect claude
 pilot Ada
 coding ada Release notes
+wait composer-column
 wait 1500
 theme light
+click composer-column
 type TOOLFAIL mcp__seqc_web_search__firecrawl_search {"query":"release notes"} Firecrawl's free credits are used up until January 1. So this search did not run. Web search in Settings > Tools has the row.
 send
 wait 6000
