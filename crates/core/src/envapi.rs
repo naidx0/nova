@@ -301,24 +301,35 @@ pub fn dir_list(roots: &Roots, path: Option<&str>) -> Result<EnvDir, ApiError> {
 
 /// A page of the file `path` names ([`READ_PAGE`] bytes from `offset`); only a regular file.
 pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
+    read_allowed(&roots.allows(path)?, path, offset)
+}
+
+/// [`file_read`] of `real`, the file `path` names, once [`Roots::allows`] passed it.
+fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiError> {
     use std::io::{Read, Seek, SeekFrom};
-    let real = roots.allows(path)?;
-    let meta = std::fs::metadata(&real)
-        .map_err(|_| ApiError::not_found(format!("{path} is not there.")))?;
+    let real = real.to_path_buf();
+    let unreadable = |e: std::io::Error| ApiError::invalid(format!("Could not read {path}: {e}"));
+    let mut f = match open_unlinked(&real) {
+        Ok(f) => f,
+        Err(_) if is_link(&real) => return Err(ApiError::refused(OUTSIDE)),
+        Err(_) => return Err(ApiError::not_found(format!("{path} is not there."))),
+    };
+    // What was opened, not the name again: a link swapped in after the check is not followed.
+    let meta = f.metadata().map_err(unreadable)?;
+    if meta.file_type().is_symlink() {
+        return Err(ApiError::refused(OUTSIDE));
+    }
     if !meta.is_file() {
         return Err(ApiError::invalid(format!("{path} is not a file.")));
     }
     let total = meta.len();
-    let mut f = std::fs::File::open(&real)
-        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
     let start = (offset as u64).min(total);
-    f.seek(SeekFrom::Start(start))
-        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+    f.seek(SeekFrom::Start(start)).map_err(unreadable)?;
     // Three bytes more than a page, so a character cut at the end can be finished.
     let mut buf = Vec::new();
     f.take(READ_PAGE as u64 + 3)
         .read_to_end(&mut buf)
-        .map_err(|e| ApiError::invalid(format!("Could not read {path}: {e}")))?;
+        .map_err(unreadable)?;
     if buf[..buf.len().min(8192)].contains(&0) {
         return Ok(EnvFile {
             path: shown(&real),
@@ -345,6 +356,25 @@ pub fn file_read(roots: &Roots, path: &str, offset: usize) -> Result<EnvFile, Ap
         total,
         binary: false,
     })
+}
+
+/// `real` opened to read, never through a link at its last part (a link there is refused on Unix and opened as the
+/// link itself on Windows, which [`read_allowed`] then refuses).
+fn open_unlinked(real: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        &mut o,
+        windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0,
+    );
+    o.open(real)
+}
+
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// Run one command for another of the person's computers. The store is locked only for what it holds: a folder is

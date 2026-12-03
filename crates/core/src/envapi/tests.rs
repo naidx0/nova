@@ -316,3 +316,20 @@ fn a_huge_folder_is_scanned_only_so_far() {
         "the scan stopped at the cap and says so"
     );
 }
+
+/// The file read is the file that was checked: one that passed the check and was then swapped for a link to a file
+/// outside the roots is refused, its text never read.
+#[cfg(unix)]
+#[test]
+fn a_file_swapped_for_a_link_after_the_check_is_refused() {
+    let p = pc();
+    let readme = p.app.join("README.md");
+    let checked = p.roots.allows(&readme.to_string_lossy()).unwrap();
+    std::fs::remove_file(&readme).unwrap();
+    std::os::unix::fs::symlink(p.elsewhere.join("plans.md"), &readme).unwrap();
+    let got = read_allowed(&checked, &readme.to_string_lossy(), 0);
+    assert!(
+        got.as_ref().is_err_and(|e| e.code == "refused"),
+        "the swapped link is refused: {got:?}"
+    );
+}
