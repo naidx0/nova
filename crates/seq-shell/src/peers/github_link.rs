@@ -26,7 +26,7 @@ use super::commands::{now_ms, Peers};
 use super::devices::Rejoin;
 use super::machine::{Machine, RedeemTicket, Redeemed, R};
 use seq_peer::code::Code;
-use seq_peer::codes::Target;
+use seq_peer::codes::{CodeState, Target};
 use seq_peer::id::KeyId;
 use seq_peer::social::DeviceKind;
 use serde::{Deserialize, Serialize};
@@ -460,6 +460,14 @@ const ANSWERED: &str = "account_answered";
 /// account's list answers their removals there, a removal written late included.
 const YES: &str = "account_yes";
 
+/// The person here said no to an ask on this code: it is over, so the computer it was left for gets a fresh one and
+/// can ask again at once (it never uses a code twice).
+fn refused_here(m: &Machine, code: &str) -> bool {
+    (Code::parse(code).ok())
+        .and_then(|c| m.book.code_at(&c.rendezvous_key()))
+        .is_some_and(|o| matches!(o.state, CodeState::Declined { .. }))
+}
+
 /// The person said yes to `key` here, by hand (a device code's ask, or a held yes): its removals on the account's list
 /// are answered. Never this computer's own: a removed computer's yes to anything answers nothing about itself.
 pub(crate) fn note_yes(m: &mut Machine, key: KeyId, now: i64) {
@@ -834,8 +842,12 @@ impl Linker {
                 continue;
             }
             let hosts = asks_again || (mine.linked, &e.key) > (e.linked, &mine.key);
-            let left = (board.invites.iter())
-                .any(|i| i.from == me_hex && i.to == e.key && i.expires_at > now + MARGIN_MS);
+            let left = (board.invites.iter()).any(|i| {
+                i.from == me_hex
+                    && i.to == e.key
+                    && i.expires_at > now + MARGIN_MS
+                    && !refused_here(m, &i.code)
+            });
             if hosts && !left && board.invites.len() < MAX_INVITES {
                 let pair = m.device_code(now)?;
                 board
@@ -1971,6 +1983,78 @@ mod tests {
             w.linked(laptop, at) && w.linked(at, laptop),
             "the person's yes links it again"
         );
+        assert_eq!(w.m[laptop].rejoin(), None);
+    }
+
+    /// A removed computer's ask that the person refused can be made again at once: the refusal ends the code it came on,
+    /// so the computer that refused leaves a fresh one, and the next ask waits for the person there again. Before, the
+    /// refused code stayed on the list for the rest of its ten minutes, and the asker never uses a code twice.
+    #[test]
+    fn a_refused_ask_to_link_again_can_be_made_again_at_once() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Laptop", Some("tok_laptop")),
+            ],
+        );
+        let (home, laptop) = (0, 1);
+        for _ in 0..2000 {
+            if w.linked(home, laptop) && w.linked(laptop, home) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(home, laptop) && w.linked(laptop, home));
+        let gone = w.m[laptop].key();
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        for _ in 0..200 {
+            if w.m[laptop].rejoin() == Some(Rejoin::Out) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert_eq!(w.m[laptop].rejoin(), Some(Rejoin::Out));
+        let ask = |w: &World| {
+            (w.m[home].book.pending().iter())
+                .find(|r| r.key == gone)
+                .map(|r| r.id.clone())
+        };
+        for refused in [false, true] {
+            assert!(w.m[laptop].link_by_account_again().unwrap());
+            // Well inside the refused code's ten minutes.
+            for _ in 0..200 {
+                if ask(&w).is_some() {
+                    break;
+                }
+                w.round(&gh, &[]);
+            }
+            let id = ask(&w).unwrap_or_else(|| {
+                panic!("refused before: {refused}, the laptop's ask never reached the home PC")
+            });
+            let now = w.now;
+            if !refused {
+                w.m[home]
+                    .approve_join_by_person(&id, false, None, now)
+                    .unwrap();
+                w.round(&gh, &[]);
+                assert!(!w.linked(laptop, home), "a no links nothing");
+                continue;
+            }
+            w.m[home]
+                .approve_join_by_person(&id, true, None, now)
+                .unwrap();
+        }
+        for _ in 0..2000 {
+            if w.linked(laptop, home) && w.linked(home, laptop) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(laptop, home) && w.linked(home, laptop));
         assert_eq!(w.m[laptop].rejoin(), None);
     }
 
