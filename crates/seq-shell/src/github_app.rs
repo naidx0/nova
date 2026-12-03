@@ -145,6 +145,19 @@ fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
+/// How a call's reason starts when GitHub's answer never came (the network, or GitHub itself, not reached).
+const UNREACHED: &str = "Could not reach GitHub";
+/// An answer that was not GitHub's JSON (a captive portal, a proxy's page).
+const UNREADABLE: &str = "GitHub answered something Nova could not read.";
+/// A run that may not reach github.com ([`Site`]).
+const NEVER_HERE: &str = "A test profile never reaches GitHub.";
+
+/// Whether a sign-in that did not start for `why` may start later as it is: GitHub was not reached, or what came back
+/// was not its answer. Never for a run that may not reach GitHub, or an answer GitHub gave.
+pub fn may_start_later(why: &str) -> bool {
+    (why.starts_with(UNREACHED) || why == UNREADABLE) && !why.contains(NEVER_HERE)
+}
+
 fn post<T: for<'de> Deserialize<'de>>(
     fetch: &dyn Fetch,
     path: &str,
@@ -152,9 +165,8 @@ fn post<T: for<'de> Deserialize<'de>>(
 ) -> Result<T, String> {
     let body = fetch
         .post_form(&format!("https://{HOST}{path}"), &form(pairs))
-        .map_err(|e: Failed| format!("Could not reach GitHub: {e}"))?;
-    serde_json::from_str(&body)
-        .map_err(|_| "GitHub answered something Nova could not read.".to_string())
+        .map_err(|e: Failed| format!("{UNREACHED}: {e}"))?;
+    serde_json::from_str(&body).map_err(|_| UNREADABLE.to_string())
 }
 
 fn session_from(now: u64, r: &TokenResponse, access: String) -> Session {
@@ -294,7 +306,7 @@ impl Site {
     pub(crate) fn on(backend: &seq_vault::Backend) -> Site {
         let debug = !matches!(backend, seq_vault::Backend::Os);
         Site {
-            refused: debug.then(|| "A test profile never reaches GitHub.".to_string()),
+            refused: debug.then(|| NEVER_HERE.to_string()),
         }
     }
 

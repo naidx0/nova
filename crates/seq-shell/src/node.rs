@@ -146,10 +146,12 @@ pub const KEEP_CHECK_S: u64 = 60;
 
 /// `seq-node --github`, beside the node while it runs: keeps this computer signed in to GitHub in `store`. With no
 /// session it prints the device code and where to enter it once and waits for the person's yes on github.com; the
-/// linker's token source picks the session up when it lands, so nothing waits on it. A code that runs out, or a sign-in
-/// that fails, is said in one line and the node carries on with the links it has. A session that ends while the node
-/// runs (GitHub refused to renew it: its refresh token was revoked or ran out, and `github_app::token` signed out) is
-/// said in one line and the code is offered again the same way. `stop` ends it between checks.
+/// linker's token source picks the session up when it lands, so nothing waits on it. A sign-in that cannot start yet
+/// (GitHub not reached: a server that boots before its network) is said once and tried again each [`KEEP_CHECK_S`]; one
+/// that cannot start as things are (GitHub refused it, or this run may not reach GitHub), a code that runs out, or a
+/// sign-in that fails, is said in one line and the node carries on with the links it has. A session that ends while the
+/// node runs (GitHub refused to renew it: its refresh token was revoked or ran out, and `github_app::token` signed out)
+/// is said in one line and the code is offered again the same way. `stop` ends it between checks.
 pub fn keep_github_session(
     fetch: &dyn seq_accounts::oauth::mcp::Fetch,
     store: &dyn seq_vault::Store,
@@ -164,15 +166,31 @@ pub fn keep_github_session(
     if app::signed_in(store) {
         let _ = writeln!(out, "Signed in to GitHub.");
     }
+    // Whether a start GitHub did not answer was said: once, until one starts.
+    let mut told = false;
     loop {
         if !app::signed_in(store) {
             let p = match app::start(fetch, &id, now()) {
                 Ok(p) => p,
+                Err(why) if app::may_start_later(&why) => {
+                    if !std::mem::replace(&mut told, true) {
+                        let _ = writeln!(
+                            out,
+                            "The GitHub sign-in did not start: {why} It tries again each minute. {carry}"
+                        );
+                    }
+                    sleep(KEEP_CHECK_S);
+                    if stop() {
+                        return Ok(());
+                    }
+                    continue;
+                }
                 Err(why) => {
                     let _ = writeln!(out, "The GitHub sign-in did not start: {why} {carry}");
                     return Ok(());
                 }
             };
+            told = false;
             let _ = writeln!(
                 out,
                 "To link this computer by your GitHub account, open {} and enter:\n\n    {}\n",
@@ -786,6 +804,75 @@ mod tests {
             1,
             "the code shown once"
         );
+    }
+
+    /// GitHub not reached for its first `down` calls (the network is not up yet), then answered by `then`.
+    struct Offline(std::sync::atomic::AtomicUsize, DeviceFlow);
+
+    impl seq_accounts::oauth::mcp::Fetch for Offline {
+        fn get_url(&self, url: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            self.1.get_url(url)
+        }
+        fn post_form(&self, url: &str, form: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.0.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
+                return Err(seq_accounts::oauth::mcp::Failed::Other(
+                    "curl: (6) Could not resolve host: github.com".into(),
+                ));
+            }
+            self.1.post_form(url, form)
+        }
+        fn post_json(&self, url: &str, body: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+            self.1.post_json(url, body)
+        }
+    }
+
+    /// A server that boots before its network is up cannot start the sign-in: it says so once, looks again each
+    /// [`KEEP_CHECK_S`], and signs in once GitHub answers.
+    #[test]
+    fn a_server_that_boots_before_its_network_signs_in_once_it_is_up() {
+        use crate::github_app as app;
+        let gh = Offline(
+            3.into(),
+            DeviceFlow(
+                Mutex::new(vec![r#"{"access_token":"tok_node","expires_in":28800}"#, CODE]),
+                Default::default(),
+            ),
+        );
+        let store = seq_vault::MemStore::default();
+        let checks = std::cell::Cell::new(0);
+        let sleep = |s: u64| checks.set(checks.get() + usize::from(s == KEEP_CHECK_S));
+        let mut out = Vec::new();
+        let stop = || app::signed_in(&store) || checks.get() > 10;
+        keep_github_session(&gh, &store, &mut out, &sleep, &|| 2_000, &stop).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(app::signed_in(&store), "signed in once the network was up: {shown}");
+        assert_eq!(shown.matches("did not start").count(), 1, "said once: {shown}");
+        assert_eq!(shown.matches("WDJB-MJHT").count(), 1, "{shown}");
+        assert!(checks.get() >= 3, "it waited between tries: {}", checks.get());
+    }
+
+    /// An answer that cannot change stops the keeper after one line, with no wait: a run that may not reach GitHub,
+    /// and GitHub refusing the sign-in.
+    #[test]
+    fn a_server_whose_sign_in_cannot_start_says_so_once_and_stops() {
+        let refused = crate::github_app::Site::on(&seq_vault::Backend::Profile(std::env::temp_dir()));
+        let disabled = DeviceFlow(
+            Mutex::new(vec![r#"{"error":"device_flow_disabled","error_description":"Device flow is disabled for this app."}"#]),
+            Default::default(),
+        );
+        let gates: [&dyn seq_accounts::oauth::mcp::Fetch; 2] = [&refused, &disabled];
+        for gh in gates {
+            let store = seq_vault::MemStore::default();
+            let waits = std::cell::Cell::new(0);
+            let mut out = Vec::new();
+            let sleep = |_| waits.set(waits.get() + 1);
+            keep_github_session(gh, &store, &mut out, &sleep, &|| 2_000, &|| false).unwrap();
+            let shown = String::from_utf8(out).unwrap();
+            assert_eq!(shown.lines().filter(|l| !l.trim().is_empty()).count(), 1, "{shown}");
+            assert!(shown.contains("did not start"), "{shown}");
+            assert_eq!(waits.get(), 0, "no wait: {shown}");
+        }
     }
 
     /// A code nobody enters runs out: the node says so in one line and carries on with the links it has.
