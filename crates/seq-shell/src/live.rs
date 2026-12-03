@@ -21510,7 +21510,8 @@ for line in sys.stdin:
     }
 
     /// #1042: the lead messaging an earlier side thread of a Pilot at or over its spend limit gets
-    /// the limit line on its tool call; the thread takes no prompt and no turn starts.
+    /// the limit line on its tool call; the thread takes no prompt and no turn starts. Control: on the same host, a
+    /// Pilot with the same limit and nothing spent takes the prompt and starts a turn.
     #[tokio::test]
     async fn thread_message_to_an_over_cap_pilots_side_thread_is_refused() {
         let dir = scratch("cap-thread-message");
@@ -21542,9 +21543,14 @@ for line in sys.stdin:
             json!({ "id": "atlas", "name": "Atlas", "agent": "claude", "spend_cap_month_usd": 1.0 }),
         )
         .unwrap();
-        let (lead, side) = {
+        let under: sequence_core::teammates::Teammate = serde_json::from_value(
+            json!({ "id": "birch", "name": "Birch", "agent": "claude", "spend_cap_month_usd": 1.0 }),
+        )
+        .unwrap();
+        let (lead, side, birch) = {
             let s = live.store.lock().unwrap();
             s.put_teammate(&t).unwrap();
+            s.put_teammate(&under).unwrap();
             let lead = s.create_thread("lead", "claude", None).unwrap();
             let side = s
                 .create_thread_as("side", "claude", Some(lead), "chat", None)
@@ -21552,21 +21558,49 @@ for line in sys.stdin:
             s.add_message(side, "agent", "teammate", &crate::teammates::marker(&t))
                 .unwrap();
             let _ = s.set_status(side, "done");
-            (lead, side)
+            let birch = s
+                .create_thread_as("under", "claude", Some(lead), "chat", None)
+                .unwrap();
+            s.add_message(
+                birch,
+                "agent",
+                "teammate",
+                &crate::teammates::marker(&under),
+            )
+            .unwrap();
+            let _ = s.set_status(birch, "done");
+            (lead, side, birch)
         };
         live.runs.lock().unwrap().insert("cap-lead".into(), lead);
         live.hub.set_run_mode("cap-lead", Mode::Ask);
-        let before = live
-            .store
-            .lock()
-            .unwrap()
-            .messages(side, 0, 1000)
-            .unwrap()
-            .len();
+        let count = |thread: i64| {
+            live.store
+                .lock()
+                .unwrap()
+                .messages(thread, 0, 1000)
+                .unwrap()
+                .len()
+        };
+        let started = |thread: i64| {
+            live.tasks
+                .lock()
+                .unwrap()
+                .contains_key(&sequence_core::team::task_id(thread))
+        };
         let caller = Caller {
             run_id: "cap-lead".into(),
             depth: 0,
         };
+        let before = count(birch);
+        let got = AppHarness(live.clone())
+            .thread_message(&caller, birch, "check it")
+            .await;
+        assert_eq!(
+            (got.ok(), count(birch), started(birch)),
+            (Some(sequence_core::team::task_id(birch)), before + 1, true),
+            "control: a Pilot under its limit takes the prompt and starts a turn"
+        );
+        let before = count(side);
         let got = AppHarness(live.clone())
             .thread_message(&caller, side, "check it again")
             .await;
@@ -21576,18 +21610,9 @@ for line in sys.stdin:
             }
             other => panic!("an over-cap Pilot's side thread must be refused: {other:?}"),
         }
-        assert_eq!(
-            live.store
-                .lock()
-                .unwrap()
-                .messages(side, 0, 1000)
-                .unwrap()
-                .len(),
-            before,
-            "nothing written"
-        );
+        assert_eq!(count(side), before, "nothing written");
         assert!(
-            !live.child_runs.lock().unwrap().contains_key(&side),
+            !started(side) && !live.child_runs.lock().unwrap().contains_key(&side),
             "no turn started"
         );
         let _ = std::fs::remove_dir_all(&dir);
