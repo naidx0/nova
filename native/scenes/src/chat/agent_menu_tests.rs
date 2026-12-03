@@ -48,7 +48,7 @@ impl Booted {
 }
 
 /// Thread `id` opened in a window of its own.
-fn open<'a>(cx: &'a mut TestAppContext, id: i64) -> (Entity<ThreadView>, &'a mut VisualTestContext) {
+fn open(cx: &mut TestAppContext, id: i64) -> (Entity<ThreadView>, &mut VisualTestContext) {
     let key = crate::real::thread_key(id);
     cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx))
 }
@@ -90,7 +90,7 @@ fn slash(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> (Vec<String>,
         let all = c.command_matches("");
         let theirs: Vec<String> = all.iter().filter(|c| c.kind == CommandKind::Agent).map(|c| c.name.to_string()).collect();
         let first_agent = all.iter().position(|c| c.kind == CommandKind::Agent).unwrap_or(all.len());
-        assert!(all[first_agent..].iter().all(|c| c.kind == CommandKind::Agent), "the agent's rows come after Nova's");
+        assert!(all[first_agent..].iter().all(|c| c.kind == CommandKind::Agent), "the agent's rows come after the app's own");
         (theirs, c.agent_group.to_string(), all.iter().map(|c| format!("{} {}", c.name, c.description)).collect())
     });
     composer.update(cx, |c, cx| c.set_text("", cx));
@@ -100,6 +100,11 @@ fn slash(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> (Vec<String>,
 
 fn mode(view: &Entity<ThreadView>, cx: &mut VisualTestContext) -> Option<String> {
     view.read_with(cx, |v, cx| v.composer.read(cx).agent_mode().map(|m| m.to_string()))
+}
+
+/// A direction or format character by its code, built here so the source holds none the UI's fonts would be asked for.
+fn ch(code: u32) -> char {
+    char::from_u32(code).unwrap()
 }
 
 fn cmd(name: &str) -> AgentCommand {
@@ -157,7 +162,7 @@ fn an_agent_command_named_like_novas_is_left_out(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, id);
     let (theirs, _, all) = slash(&view, cx);
     assert_eq!(theirs, ["/review"]);
-    assert_eq!(all.iter().filter(|r| r.starts_with("/btw ")).count(), 1, "Nova's /btw once: {all:?}");
+    assert_eq!(all.iter().filter(|r| r.starts_with("/btw ")).count(), 1, "the app's /btw once: {all:?}");
 }
 
 /// What an agent sends is untrusted: a command needs a plain name, its words are one line without control or
@@ -180,7 +185,8 @@ fn an_agents_words_are_cleaned_before_they_are_kept_or_drawn() {
     assert_eq!(clean_name(&"a".repeat(agent_menu::NAME_MAX + 1)), None, "too long");
     assert_eq!(clean_text("Review\nthe branch", 160), "Review", "one line");
     assert_eq!(clean_text("\n\nsecond", 160), "second", "the first line with words");
-    assert_eq!(clean_text("a\u{202E}b\u{0007}c\u{200B}d\u{2066}e", 160), "abcde", "no direction or control characters");
+    let planted = format!("a{}b\u{0007}c{}d{}e", ch(0x202E), ch(0x200B), ch(0x2066));
+    assert_eq!(clean_text(&planted, 160), "abcde", "no direction or control characters");
     let long = clean_text(&"x".repeat(500), agent_menu::TEXT_MAX);
     assert_eq!(long.chars().count(), agent_menu::TEXT_MAX);
     assert!(long.ends_with('\u{2026}'), "cut with an ellipsis");
@@ -190,7 +196,7 @@ fn an_agents_words_are_cleaned_before_they_are_kept_or_drawn() {
         cmd("ok"),
         cmd("OK"),
         cmd("bad name"),
-        AgentCommand { name: "find".into(), description: "Find\u{202E} it\nnow".into(), hint: Some("what\u{0000} to find\nmore".into()) },
+        AgentCommand { name: "find".into(), description: format!("Find{} it\nnow", ch(0x202E)), hint: Some("what\u{0000} to find\nmore".into()) },
     ];
     assert_eq!(
         clean(&mixed),
@@ -217,7 +223,7 @@ fn planted_bad_values_in_the_store_list_nothing_and_never_crash(cx: &mut TestApp
     let (view, cx) = open(cx, id);
     assert_eq!(slash(&view, cx).0, Vec::<String>::new(), "no list");
     assert_eq!(mode(&view, cx), None, "no mode");
-    let planted = nova_data::serde_json::json!({ "agent": "gemini", "mode": "arch", "name": "\u{202E}Arch\nitect" }).to_string();
+    let planted = nova_data::serde_json::json!({ "agent": "gemini", "mode": "arch", "name": format!("{}Arch\nitect", ch(0x202E)) }).to_string();
     b.api.store.lock().unwrap().set_kv(&agent_menu::thread_mode_key(id), &planted).unwrap();
     let again = reopen(cx, id);
     assert_eq!(mode(&again, cx).as_deref(), Some("Arch"), "one clean line");

@@ -3554,11 +3554,10 @@ under `agentmenu.`. Every value is cleaned before it is kept and again when it i
 characters, at most 160 characters; at most 200 commands; a mode at most 64 characters. A value that does not read is no
 list.
 
-| Key | Value |
-|---|---|
-| `agentmenu.commands.<agent>.<folder>` | the last list the agent reported in that folder (`<folder>` empty: no folder), `[{ name, description, hint? }]` |
-| `agentmenu.thread.<id>.commands` | `{ agent, commands }`: the thread's own list once its agent reported there |
-| `agentmenu.thread.<id>.mode` | `{ agent, mode, name }`: the mode the agent last said in the thread |
+- `agentmenu.commands.<agent>.<folder>`: the last list the agent reported in that folder (`<folder>` empty: no folder),
+  `[{ name, description, hint? }]`.
+- `agentmenu.thread.<id>.commands`: `{ agent, commands }`, the thread's own list once its agent reported there.
+- `agentmenu.thread.<id>.mode`: `{ agent, mode, name }`, the mode the agent last said in the thread.
 
 A thread reads its own list when its agent reported there, else the folder's; a thread value kept for another agent is
 not read. The composer lists the commands after Nova's own (a name Nova lists is left out). A message that starts with
