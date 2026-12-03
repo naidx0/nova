@@ -3795,6 +3795,43 @@ impl Live {
         }
     }
 
+    /// A group member's event of its run `run`, which answers in thread `thread` under member `by`: kept there (its
+    /// failure or limit is the turn's own card row, `groupchat::end_row`, stored once elsewhere), and told to the
+    /// thread's watchers stamped with the uid its row travels under, read in the lock its write held, as a turn's pump
+    /// does.
+    pub fn keep_member_event(
+        &self,
+        thread: i64,
+        run: &str,
+        by: &str,
+        ev: &AgentEvent,
+    ) -> Result<(), String> {
+        let uid = match ev {
+            AgentEvent::Error { .. } | AgentEvent::Paused { .. } => None,
+            _ => {
+                let s = self.store.lock().unwrap();
+                let row = s
+                    .keep_event_by(thread, ev, Some(by))
+                    .map_err(|e| e.to_string())?;
+                stamp_of(&s, ev, row)
+            }
+        };
+        self.taps.tell(thread, ev, uid, Some(run));
+        Ok(())
+    }
+
+    /// A group member's run `run` in thread `thread` is over, however it ended: its watchers hear its end, as they hear
+    /// a turn's process exit.
+    pub fn member_run_ended(&self, thread: i64, run: &str) {
+        let exit = AgentEvent::Exit {
+            code: None,
+            duration_ms: 0,
+            stderr_tail: String::new(),
+            termination: None,
+        };
+        self.taps.tell(thread, &exit, None, Some(run));
+    }
+
     /// The end of a group chat member's turn on its thread: done when it finished (or was stopped, as a stopped run's
     /// exit reads), failed when it failed or hit its limit. Finished on the Usage page counts done threads.
     pub fn note_member_end(&self, thread_id: i64, outcome: &fo::Outcome) {
@@ -21116,6 +21153,80 @@ for line in sys.stdin:
         assert!(
             r[0].body.contains("the run engine has not started"),
             "{r:?}"
+        );
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// A Pilot answering in a coding thread streams its reply to the thread's watchers (another computer watching the
+    /// thread), as a turn's pump does: its pieces in order, each under its run and the uid its row travels under, then
+    /// the end of its run. The rows it keeps are what they were: its words under Ada, under the uids the watcher was
+    /// told.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_pilots_reply_reaches_the_threads_watchers_as_it_is_kept() {
+        let g = group_fake("group-taps", Mode::Skip, "claude");
+        let heard: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = heard.clone();
+        let _tap = g.live.taps.watch(
+            g.thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let (_, turn) = group_reply(&g, "@Ada write the file");
+        let replies = tokio::time::timeout(std::time::Duration::from_secs(60), turn)
+            .await
+            .expect("the turn ended")
+            .unwrap()
+            .unwrap();
+        let (said, uids) = {
+            let s = g.live.store.lock().unwrap();
+            let by: HashMap<i64, String> =
+                s.message_authors(g.thread).unwrap().into_iter().collect();
+            let ada: Vec<_> = (s.messages(g.thread, 0, 1000).unwrap().into_iter())
+                .filter(|m| {
+                    m.kind == "text" && by.get(&m.id).map(String::as_str) == Some("mate:ada")
+                })
+                .collect();
+            // A piece not yet folded keeps its text event as its body.
+            let said: String = (ada.iter())
+                .map(|m| match serde_json::from_str::<AgentEvent>(&m.body) {
+                    Ok(AgentEvent::Text { delta }) => delta,
+                    _ => m.body.clone(),
+                })
+                .collect();
+            let uids: std::collections::BTreeSet<String> = (ada.iter())
+                .map(|m| s.message_uid(m.id).unwrap().expect("a kept row travels"))
+                .collect();
+            (said, uids)
+        };
+        assert!(
+            said.contains("call 0 Write: allow") && said == replies[0].body,
+            "the reply is kept in the thread under Ada: {said:?} {replies:?}"
+        );
+        let heard = heard.lock().unwrap().clone();
+        let pieces: Vec<&Stamped> = (heard.iter())
+            .filter(|s| matches!(s.ev, AgentEvent::Text { .. }))
+            .collect();
+        let told: String = (pieces.iter())
+            .map(|s| match &s.ev {
+                AgentEvent::Text { delta } => delta.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(told, said, "the watcher hears the words kept, in order");
+        let run = pieces[0].run.clone();
+        assert!(run.is_some(), "under the Pilot's run");
+        assert!(
+            pieces.iter().all(|s| s.run == run && s.thread == g.thread),
+            "{pieces:?}"
+        );
+        let told_uids: std::collections::BTreeSet<String> =
+            pieces.iter().filter_map(|s| s.uid.clone()).collect();
+        assert_eq!(
+            told_uids, uids,
+            "each piece under the uid its row travels under"
+        );
+        assert!(
+            (heard.iter()).any(|s| s.run == run && crate::peers::watch::ends_run(&s.ev)),
+            "the run ends for the watcher: {heard:?}"
         );
         let _ = std::fs::remove_dir_all(&g.dir);
     }
