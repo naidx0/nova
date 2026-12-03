@@ -1167,11 +1167,12 @@ pub fn devices_rows(card: Div, cx: &mut App) -> Div {
     card
 }
 
-/// Invite opens the workspace's Team page, whose Invite is the one there is: it says whether the invite was sent. A join
-/// link made here is known to no other computer, so Members makes none.
+/// Invite opens the Team page of the workspace the window is in (the sidebar's), whose Invite is the one there is: it says
+/// whether the invite was sent. A join link made here is known to no other computer, so Members makes none.
 fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
     let Some(r) = ui(cx).real.as_ref() else { return super::navigate(nova_shell::Route::Page("team".into()), w, cx) };
-    let (api, ws) = (r.api.clone(), r.lists.workspaces.first().map(|w| w.id.to_string()));
+    let api = r.api.clone();
+    let ws = crate::pages::foundations::workspace::current_id(&api);
     let Some(ws) = ws else { return nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Make a workspace first".to_string()), cx) };
     // Personal is never shared (the core refuses it): say so, and offer what brings a person in, Add friend.
     if api.store.lock().ok().and_then(|s| s.workspace(&ws).ok().flatten()).is_some_and(|w| w.personal) {
@@ -1281,6 +1282,41 @@ mod tests {
         assert_eq!(toasts.iter().map(|t| t.to_string()).collect::<Vec<_>>(), [PERSONAL_INVITE.to_string()]);
         assert!(api.workspace_links(ws[0].id.clone()).unwrap_or_default().is_empty(), "no link was made");
         assert!(vcx.debug_bounds("toast-1-action").is_some(), "the toast offers Add friend");
+    }
+
+    /// Invite opens the Team page of the workspace the window is in, not the first by name: with Personal, Alpha and
+    /// Work, and Work current, it is Work's (its member Cy is listed), and Personal's toast does not show.
+    #[gpui::test]
+    fn invite_opens_the_current_workspaces_team(cx: &mut gpui::TestAppContext) {
+        use nova_data::sequence_core::members::{Loopback, Role};
+        cx.executor().allow_parking();
+        let booted = nova_data::testing::boot_temp("access-invite-current");
+        let api = booted.api.clone();
+        let work = {
+            let s = api.store.lock().unwrap();
+            s.create_workspace("Alpha", "me").unwrap();
+            let work = s.create_workspace("Work", "me").unwrap().id;
+            let inv = s.workspace_invite(&Loopback::default(), &work, "me", "cy", Role::Member).unwrap();
+            s.accept_invite(&Loopback::default(), &inv.code, "cy", "Cy", &[]).unwrap();
+            work
+        };
+        crate::pages::foundations::workspace::keep_current(&api, &work).unwrap();
+        let names: Vec<_> = api.workspaces_list(None).unwrap().into_iter().map(|w| (w.name, w.personal)).collect();
+        assert!(names.len() == 3 && names[0].0 != "Work", "the specimen lists Work after another: {names:?}");
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_data::install(booted, cx);
+        });
+        let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("access".into()), nova_shell::Chrome::Mac));
+        vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(900.)));
+        vcx.run_until_parked();
+        let at = vcx.debug_bounds("invite").expect("Members carries Invite");
+        vcx.simulate_click(at.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let toasts = vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts());
+        assert!(toasts.is_empty(), "{toasts:?}");
+        assert!(vcx.debug_bounds("team-invite-go").is_some(), "Team's Invite opens");
+        assert!(vcx.debug_bounds("team-remove-cy").is_some(), "it is Work's Team: Cy is listed");
     }
 
     fn open(cx: &mut gpui::TestAppContext) -> &mut gpui::VisualTestContext {
