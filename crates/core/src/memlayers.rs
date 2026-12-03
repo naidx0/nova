@@ -963,8 +963,16 @@ impl Store {
                 Some(Who::from_parts(kind, id.to_string()))
             })
             .unwrap_or_else(|| e.owner.clone());
-        let (from_turn, from_pilot) =
-            crate::memfacts::provenance(&e.source).map_or((None, None), |(t, p)| (Some(t), p));
+        let (from_turn, from_pilot) = match crate::memfacts::provenance(&e.source) {
+            Some((Some(crate::memfacts::FactLine::Id(id)), p)) => {
+                (self.mem_source_written_here(&e).then_some(id), p)
+            }
+            Some((Some(crate::memfacts::FactLine::Uid(uid)), p)) => {
+                (self.message_with_uid(&uid).ok().flatten(), p)
+            }
+            Some((None, p)) => (None, p),
+            None => (None, None),
+        };
         Note {
             source_label: source_label(&e.origin),
             pilot: match &e.owner {
