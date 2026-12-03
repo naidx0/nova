@@ -1068,6 +1068,9 @@ mod tests {
                     }
                     let at = format!("{w}x{h} {size:?} {key}");
                     bad.extend(super::super::pilot_form::line_faults(vcx, "first", "first-card", line, &at));
+                    if key == "auto" {
+                        bad.extend(super::super::pilot_form::wraps(vcx, "first", &at));
+                    }
                     stands.push((key, vcx.debug_bounds("first-next:on").expect("Continue").origin));
                 }
                 if stands.iter().any(|s| s.1 != stands[0].1) {

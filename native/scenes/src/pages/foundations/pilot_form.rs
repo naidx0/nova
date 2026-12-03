@@ -340,6 +340,14 @@ pub fn line_faults(vcx: &mut gpui::VisualTestContext, p: &str, within: &str, tex
     bad
 }
 
+/// The control beside [`line_faults`]: the line on screen is two lines or more tall, so the wrap is what is tested.
+#[cfg(test)]
+pub fn wraps(vcx: &mut gpui::VisualTestContext, p: &str, at: &str) -> Option<String> {
+    let line = vcx.debug_bounds(Box::leak(format!("{p}-mode-line").into_boxed_str()))?;
+    let tall = f32::from(line.size.height) / nova_kit::units::zoom();
+    (tall < 2. * nova_kit::typeface::line_px(Role::SECONDARY) - 0.5).then(|| format!("{at}: control: the line is {tall} tall, one line, so wrapping is not tested"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

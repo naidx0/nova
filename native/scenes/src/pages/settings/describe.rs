@@ -838,7 +838,8 @@ mod tests {
     }
 
     /// New Pilot's line under the access pills is whole: at the full and the smallest window, at Default and Large
-    /// text, each mode's line wraps inside the card (Auto's ran past the card's right edge, cut).
+    /// text, each mode's line wraps inside the card (Auto's ran past the card's right edge, cut). Control: Auto's line is
+    /// wider than the card, so it is two lines or more.
     #[gpui::test]
     fn new_pilots_access_line_is_whole_inside_the_card(cx: &mut TestAppContext) {
         use nova_kit::typeface::TextSize;
@@ -862,7 +863,11 @@ mod tests {
                     if vcx.debug_bounds(off).is_some() {
                         click(&mut vcx, off);
                     }
-                    bad.extend(pilot_form::line_faults(&mut vcx, "describe", "describe-page-card", line, &format!("{w}x{h} {size:?} {key}")));
+                    let at = format!("{w}x{h} {size:?} {key}");
+                    bad.extend(pilot_form::line_faults(&mut vcx, "describe", "describe-page-card", line, &at));
+                    if key == "auto" {
+                        bad.extend(pilot_form::wraps(&mut vcx, "describe", &at));
+                    }
                 }
             }
         }
