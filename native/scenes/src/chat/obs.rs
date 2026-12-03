@@ -7,14 +7,15 @@
 //! page's ground with a hairline and no shadow (a large shadow read heavy), regular weight, one size for rows, 14 glyphs, and by default only the computer, the scripts on
 //! one line, the repository on its branch, the open pull requests, the servers, the threads running and the usage; the
 //! commits, the other repositories and the finished threads wait behind a press.
-//! - Floating card, the default: the thread's side panel rests as plain rows at its right ([`super::side_list`]), and
-//!   its Context row opens the card over the chat; its minimise puts it back. The header's panel toggle hides the
-//!   panel, remembered.
+//! - Floating card, the default: the thread's side panel floats at its right, one plain row per item of the card
+//!   ([`super::side_list`]), and its Context row opens the card over the chat; its minimise puts it back. The header's
+//!   panel toggle minimises the panel to a column of icons, remembered.
 //! - Under the chat box (Settings, Appearance): one line under the box; a press opens the card over it.
 //!
 //! Only a coding thread draws either: a Pilot chat and a channel stay as they are.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, AnyElement, App, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window};
@@ -70,7 +71,7 @@ const SUB_H: f32 = sp_14;
 const SUB_INSET: f32 = sp_8;
 /// A meter: its row, the figure's column, and the pace tick standing a step over and under the bar.
 const METER_H: f32 = sp_14;
-const METER_VALUE_W: f32 = 36.;
+pub(super) const METER_VALUE_W: f32 = 36.;
 const TICK_W: f32 = sp_1;
 const TICK_H: f32 = sp_5;
 /// How many commits and running threads show before "Show N more" (T3 Code's three).
@@ -90,7 +91,7 @@ const LINE_ITEM_GAP: f32 = sp_8;
 const LINE_ICON_GAP: f32 = sp_3;
 /// The branch never gives way past this, on the line and beside a long name on the card; its whole name is its tooltip.
 pub const BRANCH_MIN: f32 = 72.;
-const MINI_BAR_W: f32 = sp_14;
+pub(super) const MINI_BAR_W: f32 = sp_14;
 /// The card over the line: its most height, scrolling past it.
 const POP_MAX_H: f32 = 440.;
 /// The line's card, a popover over the page.
@@ -153,9 +154,11 @@ pub enum Sample {
     Many,
     /// Nothing running: no server, no thread under it.
     Idle,
+    /// Every name long, every plan window used up and the context at its compaction point.
+    Full,
 }
 
-/// What a scene stages: the sample, where the details stand, the side panel hidden, the card open (over the chat, or
+/// What a scene stages: the sample, where the details stand, the side panel minimised, the card open (over the chat, or
 /// over the line under the box), a tooltip held.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stage {
@@ -168,14 +171,11 @@ pub struct Stage {
     pub scrolled: bool,
 }
 
-/// A stored thread's plan windows and server as last read: the thread, when, its windows and its servers.
-type Live = (i64, i64, Vec<LimitWindow>, Vec<Server>);
+/// A stored thread's plan windows and servers as last read.
+type Live = (Vec<LimitWindow>, Vec<Server>);
 
-/// The Context section's main figure.
-pub const FIGURE: Role = Role::NAME;
-
-/// Where a stored thread's CLI compacts as last read: the thread, its agent, the window, when, and the point.
-type Compacts = (i64, String, u64, i64, Option<u64>);
+/// Where a stored thread's CLI compacts as last read: its agent, the window and the point.
+type Compacts = (String, u64, Option<u64>);
 
 /// How full a thread's context is, against the room it has before its CLI compacts by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,8 +202,11 @@ impl Fill {
         format!("{} of {}", nova_kit::controls::composer::tokens(self.used), nova_kit::controls::composer::tokens(self.window))
     }
 
-    /// The bar covers the whole window: how much of it is filled.
+    /// The bar covers the whole window: how much of it is filled; none of it with no window to measure.
     pub fn bar(self) -> f32 {
+        if self.window == 0 {
+            return 0.;
+        }
         ContextUse { used: self.used, window: self.window }.share()
     }
 
@@ -269,11 +272,23 @@ pub fn folder_name(path: &str) -> &str {
     trimmed.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path)
 }
 
-/// The place of the thread `v` shows.
+/// The place of the thread `v` shows. A stored thread's computer is read when it first draws, then at most once a
+/// minute, after a computer, its icon or a Pilot moved ([`moved`]) or the thread moved ([`forget`]), never per frame.
 pub fn place_of(v: &ThreadView, cx: &App) -> Place {
     let computer: SharedString = v.place_name(cx).unwrap_or_else(|| super::run_on::here().into());
     let icon = match (nova_data::api(cx), v.model.real.as_ref().and_then(|r| r.thread_id)) {
-        (Some(api), Some(id)) => crate::computers::of_thread(&api, id),
+        (Some(api), Some(id)) => {
+            let now = nova_data::now_ms();
+            match PLACES.with(|p| p.borrow().get(&id).filter(|(at, _)| now - at < 60_000).map(|(_, icon)| *icon)) {
+                Some(icon) => icon,
+                None => {
+                    read();
+                    let icon = crate::computers::of_thread(&api, id);
+                    PLACES.with(|p| keep(&mut p.borrow_mut(), id, now, icon));
+                    icon
+                }
+            }
+        }
         _ => super::strip::COMPUTER_ICON,
     };
     Place::new(icon, computer, v.strip_folder(cx).map(|(_, path)| path.to_string()).as_deref())
@@ -283,14 +298,15 @@ pub fn place_of(v: &ThreadView, cx: &App) -> Place {
 /// minute (files, not per frame). No run engine: the CLI's default.
 pub fn compact_at(id: i64, agent: &str, window: u64, cx: &App) -> Option<u64> {
     let now = nova_data::now_ms();
-    if let Some(at) = COMPACTS.with(|c| c.borrow().as_ref().filter(|(t, a, w, read, _)| *t == id && a == agent && *w == window && now - read < 60_000).map(|c| c.4)) {
+    if let Some(at) = COMPACTS.with(|c| c.borrow().get(&id).filter(|(read, (a, w, _))| a == agent && *w == window && now - read < 60_000).map(|(_, c)| c.2)) {
         return at;
     }
+    read();
     let at = match nova_data::api(cx).and_then(|api| api.live.get().cloned()) {
         Some(live) => live.compact_at(id, agent, window),
         None => seq_providers::compact_at(agent, window, &|_| None),
     };
-    COMPACTS.with(|c| *c.borrow_mut() = Some((id, agent.to_string(), window, now, at)));
+    COMPACTS.with(|c| keep(&mut c.borrow_mut(), id, now, (agent.to_string(), window, at)));
     at
 }
 
@@ -308,16 +324,68 @@ thread_local! {
     static FOLDED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     static OPENED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     static WHOLE: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
-    /// A stored thread's plan windows and server, read at most once a minute (`usage.db` and the store, not per frame).
-    static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
-    /// Where a stored thread's CLI compacts, read at most once a minute.
-    static COMPACTS: RefCell<Option<Compacts>> = const { RefCell::new(None) };
+    /// Each stored thread's plan windows and server, read at most once a minute (`usage.db` and the store, not per
+    /// frame), kept by thread so two threads drawn side by side never take turns over one.
+    static LIVE: RefCell<HashMap<i64, (i64, Live)>> = RefCell::default();
+    /// Where each stored thread's CLI compacts, read at most once a minute.
+    static COMPACTS: RefCell<HashMap<i64, (i64, Compacts)>> = RefCell::default();
+    /// Each stored thread's computer icon and when it was read ([`place_of`]).
+    static PLACES: RefCell<HashMap<i64, (i64, &'static str)>> = RefCell::default();
     /// Where the card is scrolled: one card shows at a time.
     static SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
     /// The thread or channel the window's page shows, set as it draws.
     static PAGE: RefCell<Option<SharedString>> = const { RefCell::new(None) };
     /// A Settings scene's stage: read by Appearance alone, so it never reaches a thread drawn after it.
     static SETTINGS_STAGED: Cell<Option<Stage>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static READS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How often a thread's place, plan windows, server or compaction point were read from the store and its files, or the
+/// panel's placement and minimised choices from the settings file. Counted in the tests alone.
+#[cfg(test)]
+pub fn reads() -> usize {
+    READS.with(Cell::get)
+}
+
+fn read() {
+    #[cfg(test)]
+    READS.with(|r| r.set(r.get() + 1));
+}
+
+/// How many threads' records [`place_of`], the plan windows and [`compact_at`] keep, at most: a few more than are ever
+/// drawn at once.
+pub const KEPT: usize = 16;
+
+/// Keeps `v` as thread `id`'s record, read at `now`. Once [`KEPT`] threads are kept, the record read longest ago goes,
+/// so the records stay few however many threads the person opens.
+fn keep<T>(records: &mut HashMap<i64, (i64, T)>, id: i64, now: i64, v: T) {
+    if records.len() >= KEPT && !records.contains_key(&id) {
+        if let Some(oldest) = records.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| *k) {
+            records.remove(&oldest);
+        }
+    }
+    records.insert(id, (now, v));
+}
+
+/// How many threads' places, plan windows and compaction points are kept.
+#[cfg(test)]
+pub fn kept() -> [usize; 3] {
+    [PLACES.with(|p| p.borrow().len()), LIVE.with(|l| l.borrow().len()), COMPACTS.with(|c| c.borrow().len())]
+}
+
+/// A computer, its icon or a Pilot moved (`devices://changed`, `teammates://changed`, a computer's icon picked in
+/// Settings): every thread's computer is read again when it next draws.
+pub fn moved() {
+    PLACES.with(|p| p.borrow_mut().clear());
+}
+
+/// Thread `id` moved to another computer: its computer is read again when it next draws.
+pub fn forget(id: i64) {
+    PLACES.with(|p| p.borrow_mut().remove(&id));
 }
 
 /// A scene's stage; `None` puts every choice back on the person's saved settings.
@@ -358,7 +426,14 @@ pub fn settings_staged() -> Option<Stage> {
 
 /// Where the person keeps the run details.
 pub fn placement() -> Placement {
-    PLACEMENT.with(Cell::get).unwrap_or_else(|| Placement::parse(settings::get(PLACEMENT_KEY).as_deref()))
+    PLACEMENT.with(|c| {
+        c.get().unwrap_or_else(|| {
+            read();
+            let p = Placement::parse(settings::get(PLACEMENT_KEY).as_deref());
+            c.set(Some(p));
+            p
+        })
+    })
 }
 
 /// Settings' choice: drawn at once, saved for the next launch.
@@ -368,9 +443,16 @@ pub fn set_placement(p: Placement) {
     settings::set(PLACEMENT_KEY, p.key());
 }
 
-/// Whether the person hid a coding thread's side panel.
+/// Whether the person minimised a coding thread's side panel to its column.
 pub fn minimized() -> bool {
-    MINIMIZED.with(Cell::get).unwrap_or_else(|| settings::flag(MINIMIZED_KEY, false))
+    MINIMIZED.with(|c| {
+        c.get().unwrap_or_else(|| {
+            read();
+            let on = settings::flag(MINIMIZED_KEY, false);
+            c.set(Some(on));
+            on
+        })
+    })
 }
 
 pub fn set_minimized(on: bool) {
@@ -378,18 +460,27 @@ pub fn set_minimized(on: bool) {
     settings::set(MINIMIZED_KEY, if on { "true" } else { "false" });
 }
 
-/// Whether the side panel of thread `v` is hidden: the person's choice for its kind (a coding thread, a Pilot's chat).
-pub fn hidden(v: &ThreadView) -> bool {
+/// Whether the side panel of thread `v` is minimised to its column: the person's choice for its kind (a coding thread,
+/// a Pilot's chat).
+pub fn collapsed(v: &ThreadView) -> bool {
     if coding(v) {
         minimized()
     } else {
-        PILOT_HIDDEN.with(Cell::get).unwrap_or_else(|| settings::flag(PILOT_HIDDEN_KEY, false))
+        PILOT_HIDDEN.with(|c| {
+            c.get().unwrap_or_else(|| {
+                read();
+                let on = settings::flag(PILOT_HIDDEN_KEY, false);
+                c.set(Some(on));
+                on
+            })
+        })
     }
 }
 
-/// The header's panel toggle: hides the side panel of every thread of `v`'s kind, or shows it again, kept.
-pub fn toggle_hidden(v: &ThreadView) {
-    let on = !hidden(v);
+/// The header's panel toggle: minimises the side panel of every thread of `v`'s kind to its column, or expands it
+/// again, kept.
+pub fn toggle_collapsed(v: &ThreadView) {
+    let on = !collapsed(v);
     PEEK.with(|p| *p.borrow_mut() = None);
     if coding(v) {
         set_minimized(on);
@@ -404,7 +495,7 @@ pub fn peek(key: Option<SharedString>) {
     PEEK.with(|p| *p.borrow_mut() = key);
 }
 
-fn peeking(v: &ThreadView) -> bool {
+pub(super) fn peeking(v: &ThreadView) -> bool {
     PEEK.with(|p| p.borrow().as_ref() == Some(&v.model.key))
 }
 
@@ -724,9 +815,10 @@ fn live(v: &ThreadView, cx: &App) -> (Vec<LimitWindow>, Vec<Server>) {
         let windows = super::details::plan_windows(&crate::pages::home::limits::sample(now), "acc_claude_work", Some(&model));
         return (windows, Vec::new());
     };
-    if let Some((w, s)) = LIVE.with(|l| l.borrow().as_ref().filter(|(t, at, ..)| *t == id && now - at < 60_000).map(|(_, _, w, s)| (w.clone(), s.clone()))) {
-        return (w, s);
+    if let Some(kept) = LIVE.with(|l| l.borrow().get(&id).filter(|(at, _)| now - at < 60_000).map(|(_, kept)| kept.clone())) {
+        return kept;
     }
+    read();
     let windows = v.plan_windows(cx);
     let servers = nova_data::api(cx)
         .and_then(|api| api.thread_app_url(id))
@@ -735,7 +827,7 @@ fn live(v: &ThreadView, cx: &App) -> (Vec<LimitWindow>, Vec<Server>) {
             vec![Server { at: at.into(), what: "App".into() }]
         })
         .unwrap_or_default();
-    LIVE.with(|l| *l.borrow_mut() = Some((id, now, windows.clone(), servers.clone())));
+    LIVE.with(|l| keep(&mut l.borrow_mut(), id, now, (windows.clone(), servers.clone())));
     (windows, servers)
 }
 
@@ -747,12 +839,17 @@ pub fn run(v: &ThreadView, cx: &App) -> Run {
         Sample::Long => sample_long(),
         Sample::Many => sample_many(),
         Sample::Idle => sample_idle(),
+        Sample::Full => sample_long(),
     };
     if v.context.is_some() {
         r.context = v.fill(cx);
     }
     r.compacts = v.offers_compact();
     r.windows = live(v, cx).0;
+    if s.sample == Sample::Full {
+        r.windows.iter_mut().for_each(|w| w.used_pct = 100.);
+        r.context = r.context.map(|f| Fill { used: f.compact_at.unwrap_or(f.window), ..f });
+    }
     r
 }
 
@@ -796,8 +893,8 @@ pub fn set_page(route: &Route) {
 }
 
 /// The side panel stands at this thread's right: a coding thread's (Side) and a Pilot's chat's. Open Details takes its
-/// place, and a work panel open beside it takes it away completely. In a panel beside another chat it waits behind its
-/// glyph ([`wrap`]).
+/// place, and a work panel open beside it takes it away completely. In a panel beside another chat it is its column of
+/// icons ([`wrap`]).
 pub fn card_on(v: &ThreadView) -> bool {
     has_side(v) && !v.details_open && !v.beside
 }
@@ -863,7 +960,7 @@ fn child_state(s: Option<SessionStatus>, t: &Theme) -> Option<AnyElement> {
     }
 }
 
-fn running(r: &Run) -> usize {
+pub(super) fn running(r: &Run) -> usize {
     r.children.iter().filter(|c| c.status == Some(SessionStatus::Working)).count()
 }
 
@@ -1174,7 +1271,7 @@ fn servers(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App
 }
 
 /// A thread at work or waiting on the person: Lineage shows these; the rest wait behind "Previous".
-fn current(c: &Child) -> bool {
+pub(super) fn current(c: &Child) -> bool {
     matches!(c.status, Some(SessionStatus::Working | SessionStatus::NeedsYou))
 }
 
@@ -1278,7 +1375,7 @@ fn meter(sel: String, words_: SharedString, label_w: f32, used: f32, ink: Hsla, 
 }
 
 /// A window's words and hover: "Weekly | Opus", then what is used and when it resets.
-fn window_tip(w: &LimitWindow, now: i64) -> String {
+pub(super) fn window_tip(w: &LimitWindow, now: i64) -> String {
     let words = super::details::window_words(&w.label).replace(SEP, " ");
     let used = w.used_pct.round();
     match w.resets_at.filter(|r| *r > now) {
@@ -1308,35 +1405,45 @@ fn usage(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) 
     out
 }
 
-/// The Context section's lines, for the card and Details alike: the share of the room used before the CLI compacts,
-/// the totals under it, one bar over the whole window with a tick where it compacts, and `compact` (Compact context)
-/// on its own line. `sel` leads every selector; `x` is the block's side inset.
-pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<AnyElement>, cx: &App) -> Stateful<Div> {
-    let t = cx.theme().clone();
-    let part = |name: &str| {
-        let s = format!("{sel}-{name}");
-        move || s
-    };
-    let mark = t.text1;
-    let tick = f.tick().map(|at| {
-        let spot = div().flex_none().ml(u(-TICK_W / 2.)).w(u(TICK_W)).h(u(TICK_H)).rounded_full().bg(mark).debug_selector(part("tick"));
+/// The usage meter's thin quiet bar ([`crate::pages::foundations::usage_corner::quiet_bar`]), `share` full in `ink`,
+/// marked at `tick` (where a window's clock stands, or where the CLI compacts), `tip` on its hover alone (none while
+/// the meter cannot say): the bar of the card's and Details' Context and of the side panel's meters. Named `{sel}-bar`, its mark `{sel}-tick`.
+pub(super) fn bar_line(sel: &str, share: f32, ink: Hsla, tick: Option<f32>, tip: Option<SharedString>, cx: &App) -> Stateful<Div> {
+    use nova_kit::overlays::KitTooltip;
+    let mark = cx.theme().text1;
+    let (bar_sel, tick_sel) = (format!("{sel}-bar"), format!("{sel}-tick"));
+    let tick = tick.map(|at| {
+        let spot = div().flex_none().ml(u(-TICK_W / 2.)).w(u(TICK_W)).h(u(TICK_H)).rounded_full().bg(mark).debug_selector(move || tick_sel);
         div().absolute().top_0().left_0().size_full().flex().items_center().child(div().flex_none().w(gpui::relative(at))).child(spot)
     });
-    let bar = div().debug_selector(part("bar")).relative().w_full().h(u(TICK_H)).flex().items_center().child(crate::pages::foundations::usage_corner::quiet_bar(f.bar(), f.ink(&t), cx)).children(tick);
     div()
-        .id(sel)
-        .debug_selector(move || sel.into())
-        .flex_none()
-        .px(u(x))
+        .id(gpui::ElementId::Name(bar_sel.clone().into()))
+        .debug_selector(move || bar_sel)
+        .relative()
+        .h(u(TICK_H))
         .flex()
-        .flex_col()
-        .tooltip(Tooltip::text(f.words()))
-        .child(nova_kit::controls::card::title_detail(
-            div().flex().child(figures(f.figure(), FIGURE, t.text1).flex_none().debug_selector(part("figure"))),
-            Some(div().flex().child(figures(f.totals(), Role::SECONDARY, t.text2).flex_none().whitespace_nowrap().debug_selector(part("totals")))),
-        ))
-        .child(div().py(u(sp_3)).child(bar))
-        .children(compact.map(|c| div().flex().child(c)))
+        .items_center()
+        .when_some(tip, |d, tip| d.kit_tooltip(tip))
+        .child(crate::pages::foundations::usage_corner::quiet_bar(share, ink, cx))
+        .children(tick)
+}
+
+/// The Context section's lines, for the card and Details alike, read as a plan window's meter: one bar over the whole
+/// window with a tick where the CLI compacts, the share of the room used before then at its end, the counts on the
+/// bar's hover alone; and `compact` (Compact context) on its own line. `sel` leads every selector; `x` is the block's
+/// side inset.
+pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<AnyElement>, cx: &App) -> Stateful<Div> {
+    let t = cx.theme().clone();
+    let figure = format!("{sel}-figure");
+    let line = div()
+        .flex_none()
+        .h(u(METER_H))
+        .flex()
+        .items_center()
+        .gap(u(ROW_GAP))
+        .child(bar_line(sel, f.bar(), f.ink(&t), f.tick(), Some(f.words().into()), cx).flex_1().min_w_0())
+        .child(figures(f.figure(), Role::SECONDARY, t.text2).min_w(u(METER_VALUE_W)).flex().justify_end().debug_selector(move || figure));
+    div().id(sel).debug_selector(move || sel.into()).flex_none().px(u(x)).flex().flex_col().child(line).children(compact.map(|c| div().flex().child(c)))
 }
 
 /// Context, its own section after Usage: its head says the word, then [`context_lines`]. Nothing until a run said how
@@ -1474,26 +1581,30 @@ fn card_body(r: &Run, sel: &'static str, end: Option<AnyElement>, view: &Entity<
 /// Side: the chat in `root`, `area` wide, with its side panel at its right: the rows where there is room beside the
 /// chat, else their glyph at the edge; nothing while the person hid it. Its Context row's run card stands over the chat
 /// until put away.
-pub fn wrap(v: &ThreadView, view: &Entity<ThreadView>, root: AnyElement, area: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn wrap(v: &ThreadView, view: &Entity<ThreadView>, root: AnyElement, area: f32, panes: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     // A sub-thread opened in a panel beside another chat has the panel's width, not the page's: rows there would leave
-    // its words a sliver, so they wait behind their glyph.
-    // A Pilot's chat never gives the panel its room: its rows stand only where the column's gutter holds them, else
-    // their glyph where the gutter holds that, so a run's first usage never moves its chat.
+    // its words a sliver, so it shows the column of icons.
+    // A Pilot's chat never gives the rows their room: they stand only where the column's gutter holds them, else the
+    // column over the gutter; with no gutter for even the column, the column takes its strip (over the chat it covered
+    // the chat's words), unless panes stand beside the chat (`panes`): they take the panel's place, as Details does,
+    // and the chat keeps the room its box has beside them.
     let coding = coding(v);
     let gutter = (area - nova_kit::units::chat_column(false)) / 2.;
     let room = on_page(v) && if coding { fits(area) } else { gutter >= CARD_ROOM };
+    let full = room && !collapsed(v);
     let chat = div().flex_1().min_w_0().h_full().child(root);
     let out = div().relative().flex().flex_1().min_w_0().size_full().child(chat);
-    if hidden(v) || (!coding && !room && gutter < RAIL_W) {
+    let strip = gutter < RAIL_W;
+    if !coding && strip && panes {
         return out.into_any_element();
     }
-    let Some(list) = super::side_list::list(v, view, room, coding, window, cx) else {
+    let Some(list) = super::side_list::list(v, view, full, coding || strip, window, cx) else {
         return out.into_any_element();
     };
-    let out = if room && coding { out.child(div().flex_none().w(u(card_pad(area, true))).h_full()).child(list) } else { out.child(list) };
+    let out = if full && coding { out.child(div().flex_none().w(u(card_pad(area, true))).h_full()).child(list) } else { out.child(list) };
     let card = (coding && peeking(v)).then(|| {
         let r = run(v, cx);
-        floating(card_body(&r, "obs-card", Some(away_button(view, window, cx)), view, window, cx).into_any_element(), if room { 0. } else { RAIL_W })
+        floating(card_body(&r, "obs-card", Some(away_button(view, window, cx)), view, window, cx).into_any_element(), if full { 0. } else { RAIL_W })
     });
     out.children(card).into_any_element()
 }
