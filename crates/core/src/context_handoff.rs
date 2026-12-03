@@ -642,6 +642,10 @@ impl Store {
     pub fn handoff_turns(&self, thread_id: i64, after: i64, before: i64) -> Result<Vec<Turn>> {
         let starts = self.turn_starts(thread_id, 0)?;
         let resent = self.resent_messages(thread_id)?;
+        let folder = self
+            .thread(thread_id)?
+            .and_then(|t| t.project)
+            .map(|p| format!("{}/", p.replace('\\', "/").trim_end_matches('/')));
         let mut out = vec![];
         let mut n = 0;
         for (i, start) in starts.iter().enumerate() {
@@ -654,7 +658,7 @@ impl Store {
                 continue;
             }
             let end = starts.get(i + 1).map_or(before, |s| s.id.min(before));
-            let t = self.handoff_turn(thread_id, n, start.id, end)?;
+            let t = self.handoff_turn(thread_id, n, start.id, end, folder.as_deref())?;
             if t.ask.trim() != COMPACT {
                 out.push(t);
             }
@@ -662,7 +666,16 @@ impl Store {
         Ok(out)
     }
 
-    fn handoff_turn(&self, thread_id: i64, n: usize, start: i64, end: i64) -> Result<Turn> {
+    /// Turn `n`, from the person's message `start` to `end`; a file it changed inside `folder` (with its closing slash)
+    /// reads relative to it.
+    fn handoff_turn(
+        &self,
+        thread_id: i64,
+        n: usize,
+        start: i64,
+        end: i64,
+        folder: Option<&str>,
+    ) -> Result<Turn> {
         let msgs: Vec<Message> = self
             .conn
             .prepare_cached(
@@ -760,6 +773,10 @@ impl Store {
                 }),
                 StepKind::Edit if status != StepStatus::Failed => {
                     let path = target.replace('\\', "/");
+                    let path = match folder.and_then(|f| path.strip_prefix(f)) {
+                        Some(inside) => inside.to_string(),
+                        None => path,
+                    };
                     let (a, r) = (added.unwrap_or(0), removed.unwrap_or(0));
                     match t.files.iter_mut().find(|f| f.path == path) {
                         Some(f) => {
@@ -1028,6 +1045,34 @@ mod tests {
             s.handoff_next(t, &seat("claude"), &side("claude"), |_| String::new())
                 .unwrap(),
             Next::Same
+        );
+    }
+
+    /// A file the turn changed inside the thread's folder reads relative to it, as the rest of the handed text does; a
+    /// file outside it, or in a folder that only starts with the same letters, keeps its full path.
+    #[test]
+    fn a_changed_file_in_the_threads_folder_reads_relative_to_it() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("t", "claude", None, "chat", Some("/work/app"))
+            .unwrap();
+        s.add_message(t, "user", "text", "fix it").unwrap();
+        for target in [
+            "/work/app/src/a.rs",
+            "src/b.rs",
+            "/work/apple/c.rs",
+            "/etc/hosts",
+        ] {
+            let step = format!(
+                "{{\"type\":\"step\",\"kind\":\"edit\",\"label\":\"Edited\",\"target\":\"{target}\",\"added\":1,\"removed\":0}}"
+            );
+            s.add_message(t, "agent", "step", &step).unwrap();
+        }
+        let turns = s.handoff_turns(t, 0, i64::MAX).unwrap();
+        let files: Vec<&str> = turns[0].files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            files,
+            ["src/a.rs", "src/b.rs", "/work/apple/c.rs", "/etc/hosts"]
         );
     }
 

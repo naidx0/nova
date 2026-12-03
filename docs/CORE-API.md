@@ -287,10 +287,11 @@ Decided at the send, never when the picker moves; there is no handoff button.
   message, and the seat it started on, unless failover ended back on it, is marked as not having seen that turn.
 - What is handed: per turn the person's message, the agent's reply (each cut in the middle past 6000 bytes), its last
   plan, each command with its exit code and its output (from this computer's proof store; past 2400 bytes its first
-  and last 1200 with `[N bytes cut]` between), the files it edited with added and removed lines, and its error lines.
-  Reasoning, reads, searches, other tools, widgets and approvals are left out; attachments are their paths. A turn
-  that was the CLI's own `/compact` is not handed. Each field passes through `proof::redact` (memory's scrub) whole,
-  before it is cut, and the text cannot open or close the prompt's blocks.
+  and last 1200 with `[N bytes cut]` between), the files it edited with added and removed lines (relative to the
+  thread's folder when inside it), and its error lines. Reasoning, reads, searches, other tools, widgets and approvals
+  are left out; attachments are their paths. A turn that was the CLI's own `/compact` is not handed. Each field passes
+  through `proof::redact` (memory's scrub) whole, before it is cut, and the text cannot open or close the prompt's
+  blocks.
 - Budget: `min(24000, window - window / 4 - needs)` estimated tokens, the window from the provider registry (128000
   when it does not say), `needs` the memory block and the marked message (the thread's goal and the typed text). The
   role brief and the open side threads note come out of the quarter kept for the work. Whole turns: the latest, the
