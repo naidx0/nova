@@ -46,7 +46,7 @@ is, and each runs the command beside it:
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
 | rust | Linux, in three parts | `cargo nextest run --workspace --locked` |
-| rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter |
+| rust-macos | macOS | the root tests that need a desktop (a browser, the keyring): `cargo nextest run --locked -p seq-shell` with the workflow's `MACOS_TESTS` filter and `SEQUENCE_TEST_OS_KEYRING=1` |
 | linux | Linux | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` with no display, leaving out the tests the workflow's `LINUX_SKIP` names, each with its reason, and `cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` (the native app's lint, on Linux alone) |
 | macos | macOS | `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run` (builds the app and the tests), `python3 native/tools/bundle_macos_test.py`, then `cargo nextest run --locked --manifest-path native/Cargo.toml --workspace` |
 | windows | Windows, in two parts | the same native build and tests |
@@ -65,6 +65,14 @@ work, one package or one test is quicker: `cargo nextest run -p <package> <test 
 scripts/verify.test.mjs` for one script. Native code under `native/` is formatted by hand; never run `cargo fmt` there.
 
 Read the exit code. A check is green only at exit 0.
+
+A local test run never touches your own keychain or credential store. Every test process that starts the app's engine
+keeps its secrets in a throwaway test-only store in the test's own folder (`SEQUENCE_DEBUG_PROFILE`, set for it). Only
+`SEQUENCE_TEST_OS_KEYRING=1` keeps the real store, and only CI's `rust-macos` job sets it, for the tests it runs against
+the runner's keyring on purpose. On macOS, `node scripts/keychain-probe.mjs -- cargo nextest run ...` runs any test
+command with the Keychain's entry points intercepted (answered in place, never reached) and fails, naming the test, on
+any call; `node scripts/keychain-probe.mjs --self-test` proves it catches one. A test's child started through `/bin/sh`
+is not covered: macOS drops the probe there.
 
 ## Commits and pull requests
 
