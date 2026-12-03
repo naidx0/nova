@@ -73,6 +73,8 @@ fn b1_a_tall_post_leaves_the_thread_its_chat_box(cx: &mut TestAppContext) {
 /// B1 ("can't even copy anything"): the post on top shared its selectable runs' keys with the same post in the
 /// conversation, so a press in the panel selected and the conversation's copy cleared it at once. A drag across the
 /// panel's post selects its words.
+// The kit records painted runs in debug builds only.
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn b1_words_in_the_thread_panel_select(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, "site-launch");

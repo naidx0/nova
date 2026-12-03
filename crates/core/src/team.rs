@@ -89,11 +89,11 @@ impl TeamSlots {
     }
 }
 
-fn child_cap_key(lead: i64) -> String {
+pub(crate) fn child_cap_key(lead: i64) -> String {
     format!("child_cap:{lead}")
 }
 
-fn profile_cap_key(lead: i64) -> String {
+pub(crate) fn profile_cap_key(lead: i64) -> String {
     format!("profile_cap:{lead}")
 }
 

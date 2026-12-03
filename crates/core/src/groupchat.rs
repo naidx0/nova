@@ -1382,7 +1382,7 @@ pub struct Rolling {
     pub text: String,
 }
 
-fn summary_key(thread_id: i64) -> String {
+pub(crate) fn summary_key(thread_id: i64) -> String {
     format!("chat.summary.{thread_id}")
 }
 

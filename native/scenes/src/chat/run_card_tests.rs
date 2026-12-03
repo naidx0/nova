@@ -289,7 +289,7 @@ fn the_card_is_at_most_240_and_a_long_title_ends_in_an_ellipsis() {
     let vcx = scene(&mut app, "ob-card");
     let card = at(vcx, "obs-card").expect("the card");
     assert!((f32::from(card.size.width) - obs::CARD_W).abs() < 0.5, "the card stands at its width: {card:?}");
-    assert!(obs::CARD_W <= 240., "at most 240, a little smaller than r5's 264: {}", obs::CARD_W);
+    const { assert!(obs::CARD_W <= 240., "at most 240, a little smaller than r5's 264") };
     for sel in ["obs-head", "obs-repo-name", "obs-branch-words", "obs-branch-end", "obs-pr-0-words", "obs-pr-0-end", "obs-server-0", "obs-child-0", "obs-child-1"] {
         let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
         assert!(b.left() >= card.left() && b.right() <= card.right(), "{sel} stays inside the card: {b:?} in {card:?}");

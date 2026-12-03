@@ -258,15 +258,15 @@ impl Store {
     }
 }
 
-fn queue_mode_key(id: i64) -> String {
+pub(crate) fn queue_mode_key(id: i64) -> String {
     format!("queue.mode.{id}")
 }
 
-fn access_key(thread_id: i64) -> String {
+pub(crate) fn access_key(thread_id: i64) -> String {
     format!("thread.access.{thread_id}")
 }
 
-fn next_mode_key(thread_id: i64) -> String {
+pub(crate) fn next_mode_key(thread_id: i64) -> String {
     format!("turn.mode_next.{thread_id}")
 }
 
@@ -285,7 +285,7 @@ pub struct TurnNext {
 }
 
 /// The `app_kv` key that holds a thread's switched effort.
-fn effort_key(thread_id: i64) -> String {
+pub(crate) fn effort_key(thread_id: i64) -> String {
     format!("turn_next.effort:{thread_id}")
 }
 

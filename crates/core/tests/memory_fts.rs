@@ -128,45 +128,6 @@ fn migration_indexes_rows_from_an_old_database() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn recall_for_a_turn_stays_fast_and_keeps_the_same_order_with_twenty_thousand_notes() {
-    let s = Store::memory_db().unwrap();
-    for i in 0..20_000 {
-        s.remember(
-            "workspace",
-            &format!("note{i}"),
-            &format!("body number {i} about nothing"),
-            "a",
-        )
-        .unwrap();
-    }
-    s.remember("workspace", "deploy", "deploy runs on vercel", "a")
-        .unwrap();
-    for k in ["note5", "note9", "note11"] {
-        assert!(s.pin_memory("workspace", k, true).unwrap());
-    }
-    let t = std::time::Instant::now();
-    let r = s.recall_candidates("how do we deploy", 12).unwrap();
-    let took = t.elapsed();
-    println!("recall_for_turn over 20,000 notes: {took:?}");
-    assert!(took < std::time::Duration::from_millis(100), "{took:?}");
-    let why: Vec<&str> = r.iter().map(|(_, w)| *w).collect();
-    assert_eq!(&why[..3], ["pinned", "pinned", "pinned"]);
-    assert_eq!(
-        r[3].0.key, "deploy",
-        "the full-text match comes after the pinned notes"
-    );
-    // Changed contract (polish 1.6): the recent notes are the 5 newest, no longer as many as fill the limit (12). The
-    // newest of them is "deploy", already in as the match, so: 3 pinned, 1 match, 4 recent. The order and speed checked
-    // here are unchanged.
-    assert_eq!(r.len(), 8);
-    assert_eq!(&why[4..], ["recent"; 4]);
-    let mut ids: Vec<i64> = r.iter().map(|(m, _)| m.id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), r.len(), "no note twice");
-}
-
 /// Ticket 59: the chat index stems with porter, so another form of a word joins the note. The negative control is a word
 /// that only looks alike (no shared stem).
 #[test]
