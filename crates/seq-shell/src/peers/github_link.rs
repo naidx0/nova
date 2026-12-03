@@ -410,6 +410,12 @@ fn removed(m: &Machine, key: &KeyId) -> bool {
     (circle || m.removed_here(key)) && !m.is_linked(&key.to_hex())
 }
 
+/// This computer has its own link with `key` (hex): the link's chat, where its turns run. A member of the circle it
+/// has not linked with itself is linked by the circle's word only.
+fn direct(m: &Machine, key: &str) -> bool {
+    KeyId::from_hex(key).is_some_and(|k| m.social.devices().iter().any(|d| d.key == k))
+}
+
 /// Where a computer keeps the computers its account linked that its person has not been told of yet.
 const JOINED: &str = "account_joined";
 
@@ -604,15 +610,16 @@ impl Linker {
                 note_joined(m, key);
             }
         }
-        // A code for each listed computer not linked yet, left by the side that hosts the link: the one with more
-        // devices linked, else the lower key.
+        // A code for each listed computer this one has no link of its own with yet (one it knows only through the
+        // circle, a server admitted it while this one was off, has none), left by the side that hosts the link: the
+        // one with more devices linked, else the lower key.
         let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
         for e in board.devices.clone() {
             let Some(mine) = &mine else { break };
             let Some(key) = KeyId::from_hex(&e.key) else {
                 continue;
             };
-            if key == me || m.is_linked(&e.key) || removed(m, &key) {
+            if key == me || direct(m, &e.key) || removed(m, &key) {
                 continue;
             }
             let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
@@ -642,7 +649,7 @@ impl Linker {
                 i.to == me_hex
                     && i.expires_at > now + MARGIN_MS
                     && !self.used.contains(&i.code)
-                    && !m.is_linked(&i.from)
+                    && !direct(m, &i.from)
                     && KeyId::from_hex(&i.from)
                         .is_some_and(|k| listed.contains(&k) && !removed(m, &k))
             });
@@ -653,8 +660,7 @@ impl Linker {
         }
         // Codes that ended, and this computer's codes for computers it has linked or the person removed, leave the list.
         let before = board.invites.len();
-        let gone =
-            |to: &str| m.is_linked(to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
+        let gone = |to: &str| direct(m, to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
         board
             .invites
             .retain(|i| i.expires_at > now && !(i.from == me_hex && gone(&i.to)));
@@ -1008,6 +1014,7 @@ mod tests {
     use super::super::net::MemNetwork;
     use super::fake::{machine, FakeGitHub, T0};
     use super::*;
+    use crate::peers::devices::DevicePick;
 
     /// A GitHub call runs the system's curl by its fixed path, the one a sign-in runs, never a `curl` found on PATH
     /// (a planted one would get the token).
@@ -1060,9 +1067,136 @@ mod tests {
                 m.pump(self.now).unwrap();
             }
         }
+        /// A round with the `off` computers switched off: they neither read the list nor pump.
+        fn round_off(&mut self, gh: &FakeGitHub, off: &[usize]) {
+            self.now += 500;
+            for i in (0..self.m.len()).filter(|i| !off.contains(i)) {
+                let Some(tok) = self.tok[i] else {
+                    continue;
+                };
+                let mut r = fetch(gh, tok).unwrap();
+                if self.l[i]
+                    .step(&mut self.m[i], &mut r.board, self.now)
+                    .unwrap()
+                {
+                    store(gh, tok, &mut r).unwrap();
+                }
+            }
+            for i in (0..self.m.len()).filter(|i| !off.contains(i)) {
+                self.m[i].pump(self.now).unwrap();
+            }
+        }
         fn linked(&self, a: usize, b: usize) -> bool {
             self.m[a].is_linked(&self.m[b].key().to_hex())
         }
+        /// `a` has its own link with `b` (not only the circle's word for it).
+        fn direct(&self, a: usize, b: usize) -> bool {
+            let k = self.m[b].key();
+            self.m[a].social.devices().iter().any(|d| d.key == k)
+        }
+    }
+
+    /// The laptop is off and the server is on when a new computer signs in: the server links it with nothing typed.
+    /// The laptop comes back, learns the new computer through the circle, links with it itself, and runs a turn on it.
+    #[test]
+    fn a_computer_the_server_linked_while_the_laptop_was_off_runs_the_laptop_s_turns() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_laptop", "octo"),
+            ("tok_server", "octo"),
+            ("tok_desk", "octo"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Rae's laptop", Some("tok_laptop")),
+                ("Build Box", Some("tok_server")),
+                ("Desk PC", None),
+            ],
+        );
+        // A turn runs on the computer that hosts the link's chat. At one link each the lower key hosts, so the desk
+        // is the one of the two with the lower key.
+        let (laptop, server, desk) = if w.m[0].key().to_hex() > w.m[2].key().to_hex() {
+            (0, 1, 2)
+        } else {
+            (2, 1, 0)
+        };
+        w.m[laptop].set_device_name("Rae's laptop");
+        w.m[desk].set_device_name("Desk PC");
+        (w.tok[laptop], w.tok[desk]) = (Some("tok_laptop"), None);
+        let dir = tempfile::tempdir().unwrap();
+        w.m[desk].set_runner(true);
+        (w.m[desk]).set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        (w.m[desk])
+            .choose_device_folder(dir.path().into(), T0)
+            .unwrap();
+        for _ in 0..2000 {
+            if w.linked(laptop, server) && w.linked(server, laptop) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(laptop, server) && w.linked(server, laptop));
+        w.tok[desk] = Some("tok_desk");
+        for _ in 0..4000 {
+            if w.direct(server, desk) && w.direct(desk, server) {
+                break;
+            }
+            w.round_off(&gh, &[laptop]);
+        }
+        assert!(
+            w.direct(server, desk) && w.direct(desk, server),
+            "the server linked the desk while the laptop was off"
+        );
+        assert!(!w.linked(laptop, desk), "control: the laptop was off");
+        // Back on, the laptop hears the circle from the server before its next read of the list.
+        for _ in 0..400 {
+            if w.linked(laptop, desk) {
+                break;
+            }
+            w.round(&gh, &[laptop]);
+        }
+        assert!(
+            w.linked(laptop, desk),
+            "the laptop knows the desk through the circle"
+        );
+        let to = w.m[desk].key().to_hex();
+        let pick = DevicePick {
+            provider: "claude".into(),
+            model: None,
+            effort: None,
+        };
+        let mut sent = Err(String::new());
+        for _ in 0..4000 {
+            sent = (w.m[laptop]).device_ask_with(
+                &to,
+                "claude",
+                "hello",
+                sequence_core::approval::Mode::Ask,
+                None,
+                None,
+                Some(&pick),
+                w.now,
+            );
+            if sent.is_ok() {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(sent.is_ok(), "the laptop runs a turn there: {sent:?}");
+        let mut ran = false;
+        for _ in 0..400 {
+            w.round(&gh, &[]);
+            if !w.m[desk].take_runs().is_empty() {
+                ran = true;
+                break;
+            }
+        }
+        assert!(ran, "the turn reached the desk");
     }
 
     /// Sign in to the GitHub account on a phone, a Mac or another device, and you're in.
