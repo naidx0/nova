@@ -760,9 +760,9 @@ async fn words(tx: &mpsc::Sender<AgentEvent>, gap: u64) {
 
 /// What watching costs a run: with the node up and no other computer in the circle, a run's events wake no pass of
 /// the channel and look up no uid; with a computer in the circle and no thread of it watched, a run's words wake no
-/// pass either (at most one, the shell's own reread now and then), only its end does (the shell the other computer
-/// watches moved). Controls: a watcher of the thread here has its uids looked up; with a computer in the circle, the
-/// run's end wakes the channel.
+/// pass either (at most one, the shell's own reread now and then), only its start and its end do (the shell the other
+/// computer watches moved). Controls: a watcher of the thread here has its uids looked up; with a computer in the
+/// circle, the run's end wakes the channel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
     let net = MemNetwork::new();
@@ -814,9 +814,13 @@ async fn a_run_pays_for_watching_only_what_a_watcher_needs() {
     })
     .await;
     quiet(&there).await;
-    let was = costs();
     let (tx, rx) = mpsc::channel(32);
     let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    // Contract change: the run's first word used to wake no pass. A run that starts is a boundary now (the thread it
+    // runs in moved to running, and the shell the laptop watches says so at once), so its words are counted after it.
+    tx.send(text("Reading ")).await.unwrap();
+    quiet(&there).await;
+    let was = costs();
     words(&tx, 3).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let woke = there.passes.load(SeqCst) - was.0;
