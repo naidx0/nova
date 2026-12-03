@@ -2034,9 +2034,18 @@ mod tests {
         assert!(w.tick(at(2, 22)), "slept twenty seconds: a wake");
         assert!(!w.tick(at(3, 23)));
         let second = at(4, 31);
-        assert!(at(3, 23).woke(&second), "control: slept again, seven seconds");
-        assert!(!w.tick(second), "nine seconds after the first wake: not yet");
-        assert!(w.tick(at(5, 32)), "the ten seconds are over: the held wake is done");
+        assert!(
+            at(3, 23).woke(&second),
+            "control: slept again, seven seconds"
+        );
+        assert!(
+            !w.tick(second),
+            "nine seconds after the first wake: not yet"
+        );
+        assert!(
+            w.tick(at(5, 32)),
+            "the ten seconds are over: the held wake is done"
+        );
         assert!((6..20).all(|s| !w.tick(at(s, s + 27))), "and only once");
     }
 

@@ -419,7 +419,10 @@ pub(crate) const ACCOUNT_START: &str = "account_start";
 
 /// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
 pub fn account_start_unread(m: &Machine) -> bool {
-    m.db.get::<bool>(ACCOUNT_START).ok().flatten().unwrap_or(false)
+    m.db.get::<bool>(ACCOUNT_START)
+        .ok()
+        .flatten()
+        .unwrap_or(false)
 }
 
 /// A computer the person's GitHub account linked to this one, not yet told: the app says so once, with Remove.
@@ -1667,7 +1670,11 @@ mod tests {
         ];
         for b in runs {
             let site = Site::on(&b);
-            assert_eq!(gh_base(&site, None).is_err(), !site.reaches_github(), "{b:?}");
+            assert_eq!(
+                gh_base(&site, None).is_err(),
+                !site.reaches_github(),
+                "{b:?}"
+            );
         }
         assert_eq!(
             gh_base(&Site::on(&Backend::Os), None).as_deref(),

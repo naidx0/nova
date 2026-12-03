@@ -813,16 +813,28 @@ mod tests {
         fn get_url(&self, url: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
             self.1.get_url(url)
         }
-        fn post_form(&self, url: &str, form: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+        fn post_form(
+            &self,
+            url: &str,
+            form: &str,
+        ) -> Result<String, seq_accounts::oauth::mcp::Failed> {
             use std::sync::atomic::Ordering::SeqCst;
-            if self.0.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
+            if self
+                .0
+                .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
                 return Err(seq_accounts::oauth::mcp::Failed::Other(
                     "curl: (6) Could not resolve host: github.com".into(),
                 ));
             }
             self.1.post_form(url, form)
         }
-        fn post_json(&self, url: &str, body: &str) -> Result<String, seq_accounts::oauth::mcp::Failed> {
+        fn post_json(
+            &self,
+            url: &str,
+            body: &str,
+        ) -> Result<String, seq_accounts::oauth::mcp::Failed> {
             self.1.post_json(url, body)
         }
     }
@@ -835,7 +847,10 @@ mod tests {
         let gh = Offline(
             3.into(),
             DeviceFlow(
-                Mutex::new(vec![r#"{"access_token":"tok_node","expires_in":28800}"#, CODE]),
+                Mutex::new(vec![
+                    r#"{"access_token":"tok_node","expires_in":28800}"#,
+                    CODE,
+                ]),
                 Default::default(),
             ),
         );
@@ -846,19 +861,33 @@ mod tests {
         let stop = || app::signed_in(&store) || checks.get() > 10;
         keep_github_session(&gh, &store, &mut out, &sleep, &|| 2_000, &stop).unwrap();
         let shown = String::from_utf8(out).unwrap();
-        assert!(app::signed_in(&store), "signed in once the network was up: {shown}");
-        assert_eq!(shown.matches("did not start").count(), 1, "said once: {shown}");
+        assert!(
+            app::signed_in(&store),
+            "signed in once the network was up: {shown}"
+        );
+        assert_eq!(
+            shown.matches("did not start").count(),
+            1,
+            "said once: {shown}"
+        );
         assert_eq!(shown.matches("WDJB-MJHT").count(), 1, "{shown}");
-        assert!(checks.get() >= 3, "it waited between tries: {}", checks.get());
+        assert!(
+            checks.get() >= 3,
+            "it waited between tries: {}",
+            checks.get()
+        );
     }
 
     /// An answer that cannot change stops the keeper after one line, with no wait: a run that may not reach GitHub,
     /// and GitHub refusing the sign-in.
     #[test]
     fn a_server_whose_sign_in_cannot_start_says_so_once_and_stops() {
-        let refused = crate::github_app::Site::on(&seq_vault::Backend::Profile(std::env::temp_dir()));
+        let refused =
+            crate::github_app::Site::on(&seq_vault::Backend::Profile(std::env::temp_dir()));
         let disabled = DeviceFlow(
-            Mutex::new(vec![r#"{"error":"device_flow_disabled","error_description":"Device flow is disabled for this app."}"#]),
+            Mutex::new(vec![
+                r#"{"error":"device_flow_disabled","error_description":"Device flow is disabled for this app."}"#,
+            ]),
             Default::default(),
         );
         let gates: [&dyn seq_accounts::oauth::mcp::Fetch; 2] = [&refused, &disabled];
@@ -869,7 +898,11 @@ mod tests {
             let sleep = |_| waits.set(waits.get() + 1);
             keep_github_session(gh, &store, &mut out, &sleep, &|| 2_000, &|| false).unwrap();
             let shown = String::from_utf8(out).unwrap();
-            assert_eq!(shown.lines().filter(|l| !l.trim().is_empty()).count(), 1, "{shown}");
+            assert_eq!(
+                shown.lines().filter(|l| !l.trim().is_empty()).count(),
+                1,
+                "{shown}"
+            );
             assert!(shown.contains("did not start"), "{shown}");
             assert_eq!(waits.get(), 0, "no wait: {shown}");
         }

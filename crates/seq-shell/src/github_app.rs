@@ -486,15 +486,22 @@ mod tests {
         let planted = "let gh = crate::github_app::token(\n    vault,\n    &oauth::CurlExchange,\n    &id,\n);";
         assert_eq!(bare_calls("planted.rs", planted).len(), 1, "control: found");
         let site = "crate::github_app::token(vault, &crate::github_app::Site::here(), &id, now)";
-        assert!(bare_calls("site.rs", site).is_empty(), "control: a Site passes");
+        assert!(
+            bare_calls("site.rs", site).is_empty(),
+            "control: a Site passes"
+        );
         let (mut found, mut files) = (Vec::new(), 0);
-        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(&d).unwrap() {
                 let p = e.unwrap().path();
                 if p.is_dir() {
                     dirs.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("github_app.rs") {
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("github_app.rs")
+                {
                     files += 1;
                     let src = std::fs::read_to_string(&p).unwrap();
                     found.extend(bare_calls(&p.display().to_string(), &src));
@@ -502,7 +509,10 @@ mod tests {
             }
         }
         assert!(files > 20, "the scan read the crate ({files} files)");
-        assert!(found.is_empty(), "GitHub calls through the bare curl: {found:?}");
+        assert!(
+            found.is_empty(),
+            "GitHub calls through the bare curl: {found:?}"
+        );
     }
 
     /// The GitHub App calls (`token`, `start`, `wait`) in `src` whose arguments name `CurlExchange`, as `file:offset`.
