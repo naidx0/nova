@@ -4425,11 +4425,14 @@ and unwatches are dropped; an ack for a watch this end no longer serves (it rest
 watches again instead of waiting, and a push for a watch the watcher does not hold is answered `unwatch`, so the
 computer watched stops feeding nobody. An item counts only once its watch is answered (before that, the computer asked
 may still feed an older watch under the same id), and a `watch` under an id served already replaces that watch, refused
-or not. An `unwatch` that cannot go (the link is down) goes when a link to that computer comes back; a network that
-starts again stops the watches of the old one the same way. A question or watch asked waits on its answer or its time
-out (`TIMEOUT`, 15 s), nothing looked at in between. A `push` goes only to a watch this end serves now; replies, pushes
-and ends count only from a member of the circle, and a question to a computer that left fails at once. The watches
-(`seq_shell::peers::watch`):
+or not. An `unwatch` that cannot go (the link is down) goes when a link to that computer comes back, and is dropped if
+that computer leaves the circle first; a network that starts again stops the watches of the old one the same way. A
+question or watch asked waits on its answer or its time out (`TIMEOUT`, 15 s); a watch that times out is stopped as an
+`unwatch` stops one, as only its answer may have been lost. While one waits on a computer whose link is up and that
+nothing came from since, the channel is read again at `seal::INIT_RETRY` (500 ms), twice as long each time nothing came,
+up to 8 s: a sealed handshake that was lost goes again only when the channel is read. A `push` goes only to a watch
+this end serves now; replies, pushes and ends count only from a member of the circle, and a question to a computer that
+left fails at once. The watches (`seq_shell::peers::watch`):
 
 | Watch | Arguments | Start | Items |
 |---|---|---|---|
@@ -4437,9 +4440,9 @@ and ends count only from a member of the circle, and a question to a computer th
 | A thread (`thread_watch`) | `thread` (its portable id), `after?` (a message uid) | `thread_messages`'s answer for the same arguments | `{ batches?, snapshot?, uids? }`: one run's stream batches in order (`seq_peer::stream`; items coalesce 50 ms on a direct link, 250 ms on a relayed one), or the run so far as one snapshot for a watcher that opened mid-turn or fell behind its cursor; `uids` names the messages the events are. Every item fits one frame (`watch::ITEM_MAX`, under `seq_peer::env::FRAME_MAX`): batches past it wait for the next item, and a run so far too big for one goes as a note at a recent batch, the batches after it following (`uids` then names only theirs, so the window shows the earlier rows from the store). A push that does not go is not counted as sent and goes again after `RESEND_MS`. `unavailable` before the run engine is attached. |
 
 One gate: each pass of the engine reads the circle's keys once, and every answer (a call, a watch, each push to a
-watcher) and every watch this computer makes takes its keys from that read. A pass runs on every circle change, so a
-computer removed from the circle gets nothing more from the next pass on, and its watches end then, not at its next
-reconnect.
+watcher) and every watch this computer makes takes its keys from that read. A pass runs on every circle change (one
+that comes over the network wakes the engine from the pump's pass that takes it), so a computer removed from the circle
+gets nothing more from the next pass on, and its watches end then, not at its next reconnect.
 
 In the app, boot attaches the run engine to the channel (`EnvHandle::attach(Side::of(&live))`): its taps feed the runs
 the person's other computers watch, and the window's events take what this computer watches. Every computer watches
@@ -4457,7 +4460,9 @@ the window an end only after these moved. `EnvHandle::live_status(copy)` is the 
 (whatever that computer's shell last said of it): what the window showed of the run stays, one line under it says
 that computer is off, and the sidebar shows Off. `threads://live {}` says such a status moved; the sidebar repaints and
 the window looks for Off. A watch back after a dropped link goes on from its cursor and shows what was missed once.
-While a watcher's link is down, the computer watched sends it nothing and does not look at its feeds; back, it sends the
+While a watcher's link is down (from its `PeerDown` until it is back, whatever its sends said: the shipped transport
+takes a frame for a computer it can dial and loses it if the dial fails), the computer watched sends it nothing and does
+not look at its feeds; a send that fails with the link up goes again after `RESEND_MS`. Back, it sends the
 shell whole again and pushes `{}` once on each thread watch, so a watch the watcher let go meanwhile is answered with
 its `unwatch`. Back, each watch held sends its cursor (a thread's also a cursor of no run, which the computer watched
 answers with an empty item `{}`); a watch still asked sends nothing (the computer watched could read the cursor before
