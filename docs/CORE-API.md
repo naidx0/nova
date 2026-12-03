@@ -2697,7 +2697,9 @@ met clears nothing), a new key, sign-in or Remove lands, or the limit lapses (a 
 the month turns, UTC; a rate limit never replaces credits that still hold); listing tools (Try again) clears nothing,
 and a change sends `connectors://changed`. Out of credits outlives a restart: the store keeps when they ran out (app
 key `connectors.spent.<id>`, seconds since 1970) until one of those ends it. Out of credits, the Tools row offers Sign in and a key under
-Advanced, not Try again. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
+Advanced, not Try again. Its calls' steps read as a person says them in every driver (`connectors::web_search_phrase`:
+"Searched the web for" the query, "Read the page" or "Read the document" and the address), with the tool glyph, and a
+receipt counts them as reads. A failed step that is a call of the Web search connector (`connectors::web_search_step`: its
 kind and label, never its output) and whose first line starts with that sentence (`connectors::credits_sentence`) shows
 the sentence and opens Tools.
 

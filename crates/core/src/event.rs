@@ -950,6 +950,9 @@ pub fn teammate_memory_phrase(args: &Value) -> (String, String) {
 /// `mcpToolCall`, ACP tool calls): the harness's `artifact` and `show` are "Published artifact <title>" and
 /// "Showed <widget kind>", the other harness tools keep their phrases, anything else is "Used <tool> in <server>".
 pub fn mcp_call_phrase(server: &str, tool: &str, args: &Value) -> (String, String) {
+    if let Some(said) = crate::connectors::web_search_phrase(server, tool, args) {
+        return said;
+    }
     let g = |k: &str| {
         args.get(k)
             .and_then(Value::as_str)
@@ -1207,8 +1210,12 @@ pub fn mcp_server_name(raw: &str) -> String {
 }
 
 /// An MCP tool call's words as Claude Code's steps read: the tool's verb in the past tense, the rest of its name, and the
-/// server by its name ("Got design context in Figma", "Used firecrawl search in Seqc Web Search").
+/// server by its name ("Got design context in Figma"); the Web search row's tools read as a person says them
+/// ([`crate::connectors::web_search_phrase`]).
 pub fn mcp_tool_label(server: &str, tool: &str) -> String {
+    if let Some((words, _)) = crate::connectors::web_search_phrase(server, tool, &Value::Null) {
+        return words;
+    }
     let words = name_words(tool);
     let phrase = match words.split_first() {
         Some((verb, rest)) => match MCP_VERBS.iter().find(|(w, _)| w == verb) {

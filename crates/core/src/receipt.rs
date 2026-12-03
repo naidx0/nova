@@ -56,6 +56,9 @@ pub fn from_records(records: &[Record]) -> Receipt {
                     receipt
                         .scopes
                         .add(connectors::scope_of(&connector, &tool, None));
+                } else if let Some((_, scope)) = connectors::web_search_tool(&rec.name) {
+                    // A Web search call reads as a person says it, with no tool name left to judge.
+                    receipt.scopes.add(scope);
                 }
                 if writes_file(&rec.name)
                     && !rec.text.is_empty()
@@ -197,6 +200,20 @@ mod tests {
         assert_eq!(r.scopes.write, 1);
         assert_eq!((r.scopes.read, r.scopes.draft), (0, 0));
         assert_eq!(r.files_written, ["src/a.rs", "src/b.rs"]);
+    }
+
+    /// A Web search call reads as a person says it ("Searched the web for"), with no tool name left in the label: the
+    /// receipt still counts it, as the read its allow list says it is. Claude Code's own web search reads the same and
+    /// is a read of the web too.
+    #[test]
+    fn a_web_search_counts_as_a_read() {
+        let records = [
+            call("claude", "Searched the web for", "release notes"),
+            call("codex", "Read the page", "https://example.test/notes"),
+            call("claude", "Read the document", "https://example.test/a.pdf"),
+        ];
+        let r = from_records(&records);
+        assert_eq!((r.scopes.read, r.scopes.write, r.scopes.send), (3, 0, 0));
     }
 
     /// Slice 8: the receipt names each policy that governed the run, in order and once; a log with none has none,

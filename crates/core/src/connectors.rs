@@ -709,16 +709,52 @@ pub fn credits_used_up(words: &str) -> bool {
     credits_sentence(words).is_some()
 }
 
-/// Whether a step, by its kind and label, is a call of the Web search connector: the words each driver gives one of
-/// its allow-listed tools on its server, Claude Code's ([`crate::event::mcp_tool_label`]) or Codex and ACP's
-/// ([`crate::event::mcp_call_phrase`]). A step's title changes with those functions, and this answer with it.
+/// How a step reads each tool on the Web search row's allow list, as a person says it, and the argument it shows after
+/// the words: a search, a page read, a document read. Every driver's step reads these ([`web_search_phrase`]).
+const WEB_SEARCH_WORDS: &[(&str, &str, &str)] = &[
+    ("firecrawl_search", "Searched the web for", "query"),
+    ("firecrawl_scrape", "Read the page", "url"),
+    ("firecrawl_parse", "Read the document", "url"),
+];
+
+/// The MCP server name the Web search row runs under (`seqc_web_search`), as [`add`] names a catalogue row's.
+fn web_search_server() -> String {
+    format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"))
+}
+
+/// A call of `tool` on `server` as its step reads, when it is one of the Web search row's: the words and what it acted
+/// on. Claude Code's step ([`crate::event::mcp_tool_label`]) and Codex and ACP's ([`crate::event::mcp_call_phrase`])
+/// both read these, so the title, [`web_search_step`] and the receipt ([`web_search_tool`]) are one table.
+pub fn web_search_phrase(
+    server: &str,
+    tool: &str,
+    args: &serde_json::Value,
+) -> Option<(String, String)> {
+    if server != web_search_server() {
+        return None;
+    }
+    let (_, words, arg) = WEB_SEARCH_WORDS.iter().find(|(t, _, _)| *t == tool)?;
+    let on = args
+        .get(*arg)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    Some(((*words).into(), on.chars().take(80).collect()))
+}
+
+/// The Web search tool a step's label reads as, and its scope on the allow list. The label alone cannot tell it from
+/// Claude Code's own web search, which reads the same words; that is a read of the web too.
+pub fn web_search_tool(label: &str) -> Option<(&'static str, Scope)> {
+    let (tool, _, _) = WEB_SEARCH_WORDS
+        .iter()
+        .find(|(_, words, _)| *words == label)?;
+    WEB_SEARCH_TOOLS.iter().find(|(t, _)| t == tool).copied()
+}
+
+/// Whether a step, by its kind and label, is a call of the Web search connector: the words its tools read
+/// ([`web_search_phrase`]) with the wrench (kind `Tool`). Claude Code's own web search reads the same words with the
+/// globe (kind `Web`) and is not.
 pub fn web_search_step(kind: crate::StepKind, label: &str) -> bool {
-    let server = format!("{SERVER_PREFIX}{}", WEB_SEARCH.replace('-', "_"));
-    kind == crate::StepKind::Tool
-        && WEB_SEARCH_TOOLS.iter().any(|(tool, _)| {
-            label == crate::event::mcp_tool_label(&server, tool)
-                || label == crate::event::mcp_call_phrase(&server, tool, &serde_json::Value::Null).0
-        })
+    kind == crate::StepKind::Tool && web_search_tool(label).is_some()
 }
 
 /// The out-of-credits sentence that `words` start with, through its full stop and nothing after it.
