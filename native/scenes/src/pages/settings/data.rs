@@ -405,7 +405,7 @@ pub fn members() -> Vec<Member> {
     ]
 }
 
-/// Members the Access filter (All / Admins / Invited) shows.
+/// Members the Access filter (All / Admins) shows.
 pub fn members_for(filter: usize) -> Vec<Member> {
     members()
         .into_iter()

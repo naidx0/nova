@@ -1167,47 +1167,10 @@ pub fn devices_rows(card: Div, cx: &mut App) -> Div {
     card
 }
 
-/// The invite links still waiting for someone, as (link, code): the first workspace's open links in the store, or the
-/// sample's (whose code is the link itself).
-pub fn invited(cx: &mut App) -> Vec<(SharedString, SharedString)> {
-    let Some(r) = ui(cx).real.as_ref() else { return ui(cx).invites.iter().map(|l| (l.clone(), l.clone())).collect() };
-    let Some(ws) = r.lists.workspaces.first().map(|w| w.id.to_string()) else { return Vec::new() };
-    let links = r.api.workspace_links(ws).unwrap_or_default();
-    let word = |l: &nova_data::serde_json::Value, k: &str| l[k].as_str().map(|u| SharedString::from(u.to_string()));
-    links.iter().filter(|l| l["state"] == "open").filter_map(|l| Some((word(l, "url")?, word(l, "code")?))).collect()
-}
-
-/// Cancel on a waiting link: the core closes it for good (`workspace_link_revoke`), so the code admits nobody, and the
-/// row leaves Members.
-pub fn cancel_invite(code: &SharedString, w: &mut Window, cx: &mut App) {
-    let Some(r) = ui(cx).real.as_ref() else {
-        let gone = code.clone();
-        nova_kit::overlays::toast(nova_kit::overlays::Toast::done("Invite link cancelled".to_string()), cx);
-        return update(w, cx, |s| s.invites.retain(|l| *l != gone));
-    };
-    let (api, ws) = (r.api.clone(), r.lists.workspaces.first().map(|w| w.id.to_string()));
-    let Some(ws) = ws else { return };
-    match api.workspace_link_revoke(ws, "me".into(), code.to_string()) {
-        Ok(true) => nova_kit::overlays::toast(nova_kit::overlays::Toast::done("Invite link cancelled".to_string()), cx),
-        Ok(false) => nova_kit::overlays::toast(nova_kit::overlays::Toast::done("That link was already closed".to_string()), cx),
-        Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error(if e.contains("not_allowed") { "Only the people who manage this workspace can cancel its links.".to_string() } else { nova_data::plain_error(&e).0 }), cx),
-    }
-    w.refresh();
-}
-
-fn copy(text: &str, done: &str, cx: &mut App) {
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
-    nova_kit::overlays::toast(nova_kit::overlays::Toast::done(done.to_string()), cx);
-}
-
-/// T43 (Invite did nothing): Invite makes a one-person join link through the core
-/// (`workspace_link_create`), copies it, and the link waits in Members as Invited until someone joins with it.
+/// Invite opens the workspace's Team page, whose Invite is the one there is: it says whether the invite was sent. A join
+/// link made here is known to no other computer, so Members makes none.
 fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
-    let Some(r) = ui(cx).real.as_ref() else {
-        let link = format!("{}sample-{}", nova_data::sequence_core::members::JOIN_URL, ui(cx).invites.len() + 1);
-        copy(&link, "Invite link copied", cx);
-        return update(w, cx, |s| s.invites.push(link.into()));
-    };
+    let Some(r) = ui(cx).real.as_ref() else { return super::navigate(nova_shell::Route::Page("team".into()), w, cx) };
     let (api, ws) = (r.api.clone(), r.lists.workspaces.first().map(|w| w.id.to_string()));
     let Some(ws) = ws else { return nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Make a workspace first".to_string()), cx) };
     // Personal is never shared (the core refuses it): say so, and offer what brings a person in, Add friend.
@@ -1215,11 +1178,7 @@ fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
         let toast = nova_kit::overlays::Toast::info(PERSONAL_INVITE).action(super::people::ADD_FRIEND, Some("plus"), super::people::add_friend);
         return nova_kit::overlays::toast(toast, cx);
     }
-    match api.workspace_link_create(ws, "me".into(), Some(1), None) {
-        Ok(l) => copy(l["url"].as_str().unwrap_or_default(), "Invite link copied", cx),
-        Err(e) => nova_kit::overlays::toast(nova_kit::overlays::Toast::error(e), cx),
-    }
-    w.refresh();
+    super::navigate(nova_shell::Route::Page(format!("team/{ws}").into()), w, cx);
 }
 
 /// Invite on Personal: why there is no link, and what to do instead (its toast's action is Add friend).
@@ -1234,7 +1193,7 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
     let invite = div().debug_selector(|| "invite".into()).child(Button::setting("invite", "Invite", nova_kit::controls::ButtonKind::Secondary).icon("plus").on_click(invite));
     let all = members(cx);
     let count = all.len();
-    let filters = Segmented::filter("members-filter", ["All", "Admins", "Invited"], filter)
+    let filters = Segmented::filter("members-filter", ["All", "Admins"], filter)
         .on_change(|i, w, cx| update(w, cx, |s| s.members = i));
     // The page's title says Members and carries Invite (603). The people are the
     // same group card as Devices under it, and its first line says the count once, where the faces start.
@@ -1245,19 +1204,14 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
                 .right(filters),
         )
         .child(div().px(u(super::ui::ROW_PAD)).pb(u(8.)).child(search_input(MEMBER_SEARCH, "Search members", cx).h(u(33.))));
-    // The search words narrow the list by a member's name, email or role; a waiting link answers to "invite".
+    // The search words narrow the list by a member's name, email or role.
     let q = search_query(MEMBER_SEARCH, cx);
     let shown: Vec<data::Member> = all
         .into_iter()
-        .filter(|m| match filter {
-            1 => m.role == "Owner" || m.role == "Admin",
-            2 => false,
-            _ => true,
-        })
+        .filter(|m| filter != 1 || m.role == "Owner" || m.role == "Admin")
         .filter(|m| search_matches(&q, &[m.name.as_ref(), m.email.as_ref(), m.role]))
         .collect();
-    let links: Vec<_> = if filter == 1 { Vec::new() } else { invited(cx).into_iter().filter(|(link, _)| search_matches(&q, &["Invite link invited", link.as_ref()])).collect() };
-    let n = shown.len() + links.len();
+    let n = shown.len();
     // One role column, as wide as its longest word.
     let role_w = super::ui::text_w("Member", Role::SECONDARY, window) + 34.0;
     for (i, m) in shown.into_iter().enumerate() {
@@ -1272,28 +1226,6 @@ pub fn access(window: &mut Window, cx: &mut App) -> Div {
                 .right(right)
                 .height(40.)
                 .last(i + 1 == n),
-        );
-    }
-    let first = n - links.len();
-    for (i, (link, code)) in links.into_iter().enumerate() {
-        let copy_id = ElementId::Name(format!("copy-invite-{i}").into());
-        let text = link.clone();
-        let cancel = Button::quiet_text(ElementId::Name(format!("cancel-invite-{i}").into()), "Cancel").on_click(move |_, w, cx| cancel_invite(&code, w, cx));
-        let right = div()
-            .flex()
-            .items_center()
-            .gap(u(12.))
-            .child(meta("Invited", cx))
-            .child(div().debug_selector(move || format!("cancel-invite-{i}")).flex_none().child(cancel))
-            .child(Button::setting(copy_id, "Copy", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, _, cx| copy(&text, "Invite link copied", cx)));
-        members = members.child(
-            row(ElementId::Name(format!("invited-{i}").into()), "Invite link").flush()
-                .lead(icon("link", 14., t.text2), 5., 34.)
-                .role(Role::BODY)
-                .col(super::ui::DETAIL_X, label(link, Role::META, t.text3).whitespace_nowrap().text_ellipsis())
-                .right(div().debug_selector(move || format!("invited-{i}")).child(right))
-                .height(40.)
-                .last(first + i + 1 == n),
         );
     }
     // An empty filter is empty; only a search that found nobody says so (minimal friction).

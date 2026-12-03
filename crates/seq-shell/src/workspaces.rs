@@ -103,31 +103,10 @@ fn link_json(l: &sequence_core::members::InviteLink) -> serde_json::Value {
     v
 }
 impl Api {
-    /// A link anyone can open to join (wave 16): up to `uses` people (default 5, at most 100), as `role` (default member).
-    pub fn workspace_link_create(
-        &self,
-        workspace: String,
-        by: String,
-        uses: Option<i64>,
-        role: Option<String>,
-    ) -> R<serde_json::Value> {
-        let role = Role::parse(role.as_deref().unwrap_or("member")).map_err(coded)?;
-        with(self, |s| {
-            s.workspace_invite_link(&workspace, &by, role, uses.unwrap_or(5))
-                .map(|l| link_json(&l))
-                .map_err(coded)
-        })
-    }
     pub fn workspace_links(&self, workspace: String) -> R<Vec<serde_json::Value>> {
         with(self, |s| {
             s.workspace_links(&workspace)
                 .map(|v| v.iter().map(link_json).collect())
-                .map_err(coded)
-        })
-    }
-    pub fn workspace_link_revoke(&self, workspace: String, by: String, code: String) -> R<bool> {
-        with(self, |s| {
-            s.workspace_revoke_link(&workspace, &by, &code)
                 .map_err(coded)
         })
     }
