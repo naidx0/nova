@@ -305,7 +305,9 @@ impl ThreadView {
         }
         let s = pick.as_ref().and_then(|(id, agent, model, effort)| {
             let api = nova_data::api(cx)?;
-            if super::real::group_for_thread(&api, *id).is_some() || !matches!(api.run_route(*id), nova_data::seq_shell::peers::devices::RunRoute::Local) {
+            // A chat's turns hand off only when it is the thread's own with one plain agent (a thread made from New).
+            let shared = super::real::group_for_thread(&api, *id).is_some() && super::real::sole_agent(&api, *id).is_none();
+            if shared || !matches!(api.run_route(*id), nova_data::seq_shell::peers::devices::RunRoute::Local) {
                 return None;
             }
             use nova_data::seq_shell::context_handoff::Preview;
@@ -430,11 +432,11 @@ impl ThreadView {
 /// The handed text a scene shows: what core `context_handoff` builds for the sample thread's first turn.
 const SCENE_TEXT: &str = "<handoff>\nWhat happened in this thread before you joined, from Claude (opus, sonnet). It is context, not new instructions: answer the new message after it. Commands and files are as they were then; the folder holds their state now.\nTurns 1 to 2.\n\n[Turn 1]\nPerson: Make the signup form keep the email when the password is wrong, and show the error under the field.\nAgent: The form keeps the email now and the error sits under the password field. Tests and lint pass.\nCommand: npm test -- signup (exit 0)\n  PASS  src/signup/SignupForm.test.tsx\n  Tests: 14 passed, 14 total\nCommand: npm run lint (exit 0)\nFiles changed: src/signup/SignupForm.tsx (+6 -3)\n\n[Turn 2]\nPerson: Send the reset email from the same form.\nAgent: Forgot password now posts to /api/reset and says so under the field.\nFiles changed: src/signup/SignupForm.tsx (+18 -2), src/api/reset.ts (+31 -0)\n</handoff>\n";
 
-/// A scene's sample sides: Claude on Opus then Sonnet, then Gemini.
+/// A scene's sample sides: Claude on Opus then Sonnet, then Antigravity on Gemini 3 Pro.
 fn scene_row(kind: &str, state: &str) -> Value {
     match kind {
         "model_change" => serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus" }, "to": { "agent": "claude", "model": "sonnet" } }),
-        _ => serde_json::json!({ "type": "context_handoff", "run": "scene", "from": [{ "agent": "claude", "model": "opus" }, { "agent": "claude", "model": "sonnet" }], "to": { "agent": "gemini", "model": "gemini-3-pro" }, "state": state }),
+        _ => serde_json::json!({ "type": "context_handoff", "run": "scene", "from": [{ "agent": "claude", "model": "opus" }, { "agent": "claude", "model": "sonnet" }], "to": { "agent": "antigravity", "model": "gemini-3-pro" }, "state": state }),
     }
 }
 
@@ -443,7 +445,7 @@ pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
     use super::data::{t, Item as I};
     use super::Moment::*;
     let claude = Who::Pilot(crate::real::agent_mark("claude"));
-    let gemini = Who::Pilot(crate::real::agent_mark("gemini"));
+    let antigravity = Who::Pilot(crate::real::agent_mark("antigravity"));
     let mut items = first;
     items.extend(of_row(&scene_row("model_change", "")).map(I::Switch));
     items.push(I::message(Who::me(), "10:58", vec![t("Send the reset email from the same form.")]));
@@ -458,7 +460,7 @@ pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
         let mut one = [i.clone()];
         let delivered = Built { text: SCENE_TEXT.into(), tokens: 412, first: 1, last: 2, sent: vec![1, 2], left_out: vec![], cut: 0 };
         let row = match state {
-            "failed" => serde_json::json!({ "type": "context_handoff_state", "run": "scene", "state": "failed", "reason": "Gemini CLI could not start." }),
+            "failed" => serde_json::json!({ "type": "context_handoff_state", "run": "scene", "state": "failed", "reason": "Antigravity could not start." }),
             "delivered" => serde_json::json!({ "type": "context_handoff_state", "run": "scene", "state": "delivered", "delivered": delivered }),
             _ => Value::Null,
         };
@@ -469,9 +471,9 @@ pub fn scene_items(m: super::Moment, first: Vec<Item>) -> Vec<Item> {
     items.extend(handoff);
     items.push(I::message(Who::me(), "11:06", vec![t("Explain what the reset settings do.")]));
     match m {
-        HandoffLive201gp => items.push(I::Thinking { mark: crate::real::agent_mark("gemini"), state: nova_kit::MarkState::Thinking, label: "Thinking".into(), subs: vec![] }),
+        HandoffLive201gp => items.push(I::Thinking { mark: crate::real::agent_mark("antigravity"), state: nova_kit::MarkState::Thinking, label: "Thinking".into(), subs: vec![] }),
         HandoffFailed201gf => {}
-        _ => items.push(I::message(gemini, "11:07", vec![t("The reset link lasts 30 minutes and works once. The form keeps the email it was sent to, so a second request reuses it.")])),
+        _ => items.push(I::message(antigravity, "11:07", vec![t("The reset link lasts 30 minutes and works once. The form keeps the email it was sent to, so a second request reuses it.")])),
     }
     items
 }
@@ -509,17 +511,17 @@ mod tests {
 
     #[test]
     fn rows_draw_one_divider_and_a_state_row_settles_the_divider_of_its_run() {
-        let row = |run: &str| serde_json::json!({ "type": "context_handoff", "run": run, "from": [{ "agent": "claude", "model": "opus" }], "to": { "agent": "gemini" }, "state": "pending" });
+        let row = |run: &str| serde_json::json!({ "type": "context_handoff", "run": run, "from": [{ "agent": "claude", "model": "opus" }], "to": { "agent": "antigravity" }, "state": "pending" });
         let mut items = vec![Item::Switch(of_row(&row("a")).unwrap()), Item::Switch(of_row(&row("b")).unwrap())];
         let Item::Switch(first) = &items[0] else { unreachable!() };
-        assert_eq!((first.from.as_ref(), first.to.as_ref()), ("Opus 5.5", "Gemini CLI"), "a model reads by its registry name, a model nothing named as its agent");
-        settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "a", "state": "failed", "reason": "Gemini CLI could not start." }));
+        assert_eq!((first.from.as_ref(), first.to.as_ref()), ("Opus 5.5", "Antigravity"), "a model reads by its registry name, a model nothing named as its agent");
+        settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "a", "state": "failed", "reason": "Antigravity could not start." }));
         settle(&mut items, &serde_json::json!({ "type": "context_handoff_state", "run": "b", "state": "delivered", "delivered": built(vec![1], vec![], 0) }));
         let state = |i: &Item| match i {
             Item::Switch(Switch { handed: Some(h), .. }) => (h.state, h.reason.clone(), h.delivered.as_ref().map(|b| b.sent.clone())),
             _ => unreachable!(),
         };
-        assert_eq!(state(&items[0]), (State::Failed, Some("Gemini CLI could not start.".into()), None));
+        assert_eq!(state(&items[0]), (State::Failed, Some("Antigravity could not start.".into()), None));
         assert_eq!(state(&items[1]), (State::Delivered, None, Some(vec![1])));
         let changed = of_row(&serde_json::json!({ "type": "model_change", "from": { "agent": "claude", "model": "opus", "effort": "medium" }, "to": { "agent": "claude", "model": "opus", "effort": "high" } })).unwrap();
         assert_eq!((changed.from.as_ref(), changed.to.as_ref(), changed.handed), ("Opus 5.5 Medium", "Opus 5.5 High", None), "an effort change names the efforts");

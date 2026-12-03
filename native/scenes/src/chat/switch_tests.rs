@@ -148,7 +148,7 @@ fn scene_201go_is_the_handoff_opened(cx: &mut TestAppContext) {
 fn a_failed_handoff_says_why_and_offers_to_send_again(cx: &mut TestAppContext) {
     let (view, vcx) = scene(cx, "201gf");
     let (ix, s) = dividers(&view, vcx)[1].clone();
-    assert_eq!((handed(&s).state, handed(&s).reason.as_deref()), (State::Failed, Some("Gemini CLI could not start.")));
+    assert_eq!((handed(&s).state, handed(&s).reason.as_deref()), (State::Failed, Some("Antigravity could not start.")));
     let line = at(vcx, format!("switch-line-{ix}")).expect("the divider");
     let why = at(vcx, format!("switch-why-{ix}")).expect("the sentence");
     let again = at(vcx, format!("switch-again-{ix}")).expect("Send again");
@@ -193,13 +193,34 @@ fn stored_rows_draw_the_dividers_and_their_state() {
 /// Codex took the message the divider is delivered, and a reopened thread draws the same.
 #[gpui::test]
 fn changing_the_agent_says_so_before_the_send_and_the_send_draws_its_divider(cx: &mut TestAppContext) {
+    changing_the_agent(cx, false);
+}
+
+/// A thread made from New is a chat of the person and its agent, and its sends are that chat's turns: the pick moves the
+/// chat's agent, and the box, the divider and the reopened thread say the handoff all the same.
+#[gpui::test]
+fn a_thread_from_new_says_the_handoff_before_the_send_and_draws_its_divider(cx: &mut TestAppContext) {
+    changing_the_agent(cx, true);
+}
+
+/// A turn on Claude, the pick moved to Codex, a send. `chat`: the thread is a chat of the person and Claude, as New makes
+/// it, so the pick moves the chat's agent; else a thread from before chats, whose own agent switches.
+fn changing_the_agent(cx: &mut TestAppContext, chat: bool) {
+    use nova_data::sequence_core::group::{AgentOrigin, ChatMember};
     init(cx);
     cx.executor().allow_parking();
-    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("chat-handoff"), cx));
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes(if chat { "chat-handoff-new" } else { "chat-handoff" }), cx));
     let api = cx.update(|cx| nova_data::api(cx).unwrap());
-    let folder = std::env::temp_dir().join(format!("chat-handoff-project-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("chat-handoff-project-{chat}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let id = api.create_thread("Signup form".into(), "claude".into(), None, Some(folder.to_string_lossy().into_owned()), None).unwrap();
+    if chat {
+        let s = api.store.lock().unwrap();
+        let room = s.ensure_thread_chat(id).unwrap();
+        s.add_chat_member(&room, &ChatMember::person("me", "Ana Ruiz")).unwrap();
+        s.add_chat_member(&room, &ChatMember::agent("claude", "Claude Code", "claude", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
+        s.set_member_model(&room, "claude", &nova_data::sequence_core::groupchat::MemberModel { model: "opus".into(), effort: None }).unwrap();
+    }
     let key = crate::real::thread_key(id);
     let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&key), cx));
     let send = |text: &str, cx: &mut VisualTestContext| {
@@ -226,7 +247,12 @@ fn changing_the_agent_says_so_before_the_send_and_the_send_draws_its_divider(cx:
     idle(cx);
     assert!(view.read_with(cx, |v, cx| v.switch_hint(cx)).is_none(), "the agent that holds the thread: nothing to say");
     view.update(cx, |v, cx| {
-        v.real_switch("GPT-6.1 Sol", Some(("codex".into(), "gpt-6.1-sol".into())), 0, cx);
+        let ids = Some(("codex".into(), "gpt-6.1-sol".into()));
+        if chat {
+            v.set_agent_model("claude", "GPT-6.1 Sol", ids, 0, cx);
+        } else {
+            v.real_switch("GPT-6.1 Sol", ids, 0, cx);
+        }
         v.context = Some(super::strip::ContextUse { used: 90_000, window: 200_000 });
     });
     assert_eq!(view.read_with(cx, |v, cx| v.switch_hint(cx)).as_deref(), Some("Context handoff to GPT-6.1 Sol when you send"));
@@ -239,7 +265,8 @@ fn changing_the_agent_says_so_before_the_send_and_the_send_draws_its_divider(cx:
     view.read_with(cx, |v, _| {
         let at = v.model.items.iter().position(|i| matches!(i, Item::Switch(_))).expect("the divider, drawn at the send");
         match &v.model.items[at] {
-            Item::Switch(s) => assert_eq!((s.from.as_ref(), s.to.as_ref(), handed(s).state), ("Claude", "GPT-6.1 Sol", State::Pending)),
+            // The chat's Claude ran on Opus, its model by name; the older thread's on the agent's default, its agent by name.
+            Item::Switch(s) => assert_eq!((s.from.as_ref(), s.to.as_ref(), handed(s).state), (if chat { "Opus 5.5" } else { "Claude" }, "GPT-6.1 Sol", State::Pending)),
             _ => unreachable!(),
         }
         assert!(matches!(&v.model.items[at + 1], Item::Message { who: data::Who::Person { .. }, .. }), "right before the message: {:?}", v.model.items);

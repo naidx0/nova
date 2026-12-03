@@ -680,7 +680,7 @@ impl ThreadView {
         let mut b = Builder::new(dm, base);
         b.names = super::real::mention_names(&api);
         let before = self.model.items.len();
-        if here && group.is_none() {
+        if here {
             self.push_switch(&shown, cx);
         }
         b.person(&mut self.model.items, shown.trim(), nova_data::now_ms());
