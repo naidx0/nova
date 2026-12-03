@@ -134,12 +134,34 @@ pub(super) fn device_folder(key: &str, cx: &App) -> Option<(String, String)> {
     Some((name, path))
 }
 
+/// Whether New browses the linked computer `key`'s folders: one of the person's own computers, which the env channel
+/// answers; a server linked over SSH (`remote`) is not, and runs in its own work folder. A key not listed browses, and
+/// the sheet says why not.
+fn browses(rows: &[nova_data::seq_shell::peers::devices::DeviceRow], key: &str) -> bool {
+    !rows.iter().any(|d| d.key == key && d.remote)
+}
+
 /// A new thread's folder menu: no folder (a chat), the person's folders, then the OS picker for another.
 pub fn open_folders(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<ThreadView>, window: &mut Window, cx: &mut App) {
     // On a linked computer the folder is one of that computer's, never this Mac's: its work folder and projects, then
     // its folders, asked over the env channel.
     if let Some((key, name)) = view.read(cx).new_computer.clone() {
-        super::remote_folders::open(key, name, super::remote_folders::Step::Start, view, window, cx);
+        let rows = nova_data::api(cx).and_then(|api| api.devices_list().ok()).map(|l| l.devices).unwrap_or_default();
+        if browses(&rows, &key) {
+            super::remote_folders::open(key, name, super::remote_folders::Step::Start, view, window, cx);
+            return;
+        }
+        // A server linked over SSH runs in its own work folder (538): it is the one pick.
+        let now = view.read(cx).new_folder.as_ref().map(|(_, path)| path.clone());
+        let item = match device_folder(&key, cx) {
+            Some((label, path)) => {
+                let target = view.clone();
+                let lead = Lead::Icon(if now.as_deref() == Some(path.as_str()) { "check" } else { "folder" });
+                MenuItem::new("folder-0", lead, label.clone()).on_select(move |_, cx| target.update(cx, |v, cx| v.use_device_folder(label.clone(), path.clone(), cx)))
+            }
+            None => MenuItem::new("folder-0", Lead::Icon("folder"), format!("{name} has no work folder yet")),
+        };
+        nova_kit::overlays::open_menu("new-folder-menu", anchor, Placement::new(nova_kit::overlays::Side::Bottom, nova_kit::overlays::Align::Start).gap(6.), 240., vec![MenuEntry::Item(item)], None, None, window, cx);
         return;
     }
     // Plan section 14: each project leads with its tile, the one its coding threads wear.
@@ -1106,6 +1128,31 @@ mod tests {
         assert_eq!(api.list_threads().unwrap().len(), before, "nothing was made on an unknown computer");
         assert!(said(cx).contains("pair it again"), "the core's words: {}", said(cx));
         let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    /// A server linked over SSH is no computer the env channel answers: New keeps its one work folder for it instead of
+    /// browsing; the person's own computers, and a key not listed, browse.
+    #[test]
+    fn a_server_linked_over_ssh_keeps_its_work_folder() {
+        let row = |key: &str, remote: bool| nova_data::seq_shell::peers::devices::DeviceRow {
+            key: key.into(),
+            name: key.into(),
+            this: false,
+            online: true,
+            seen_at: None,
+            path: None,
+            memory: None,
+            synced_at: None,
+            folder: Some("/srv/work".into()),
+            pair_number: None,
+            agents: vec![],
+            remote,
+            account: false,
+            form: None,
+        };
+        let rows = [row("server", true), row("studio", false)];
+        assert!(!browses(&rows, "server"), "the server keeps its work folder");
+        assert!(browses(&rows, "studio") && browses(&rows, "elsewhere"));
     }
 
     /// New on another computer, end to end on the in-memory network: with Studio picked, the folder line asks Studio
