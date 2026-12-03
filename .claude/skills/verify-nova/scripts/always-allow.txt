@@ -13,8 +13,6 @@ click home-autonomy
 wait 500
 coding ada Clean the build
 wait 1500
-type @Ada clean the build
-key shift-enter
 type ASK Bash rm -rf build
 send
 wait q-scope-pick-1
@@ -32,8 +30,6 @@ click q-third-1
 wait 2000
 coding bo Clean the build too
 wait 1500
-type @Bo clean the build
-key shift-enter
 type ASK Bash rm -rf build
 send
 wait 4000
@@ -45,8 +41,6 @@ wait 1500
 theme light
 coding bo After the restart
 wait 1500
-type @Bo clean the build
-key shift-enter
 type ASK Bash rm -rf build
 send
 wait 4000
@@ -63,8 +57,6 @@ wait 800
 shot 08-removed-dark
 coding bo After the removal
 wait 1500
-type @Bo clean the build
-key shift-enter
 type ASK Bash rm -rf build
 send
 wait q-third-1
