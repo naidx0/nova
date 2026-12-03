@@ -3809,7 +3809,7 @@ impl Live {
     /// A group member's event of its run `run`, which answers in thread `thread` under member `by`: kept there (its
     /// failure or limit is the turn's own card row, `groupchat::end_row`, stored once elsewhere), and told to the
     /// thread's watchers stamped with the uid its row travels under, read in the lock its write held, as a turn's pump
-    /// does.
+    /// does (a step as it may leave the proof store, `proof::shared_step`).
     pub fn keep_member_event(
         &self,
         thread: i64,
@@ -3817,6 +3817,8 @@ impl Live {
         by: &str,
         ev: &AgentEvent,
     ) -> Result<(), String> {
+        // As a turn's pump keeps and tells it: a step that is not a command leaves without its output's hash.
+        let ev = &sequence_core::proof::shared_step(ev.clone());
         let watchers = self.taps.of(thread);
         let uid = match ev {
             AgentEvent::Error { .. } | AgentEvent::Paused { .. } => None,
@@ -21238,6 +21240,53 @@ for line in sys.stdin:
             (heard.iter()).any(|s| s.run == run && crate::peers::watch::ends_run(&s.ev)),
             "the run ends for the watcher: {heard:?}"
         );
+        let _ = std::fs::remove_dir_all(&g.dir);
+    }
+
+    /// A group member's step reaches the thread's watchers, and is kept, as a turn's is (`proof::shared_step`): a file
+    /// read's output hash stays in this computer's proof record. Control: a command's hash goes with its step.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_members_step_reaches_watchers_without_a_reads_output_hash() {
+        let g = group_fake("group-hash", Mode::Skip, "claude");
+        let heard: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = heard.clone();
+        let _tap = g.live.taps.watch(
+            g.thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let step = |kind: &str| -> AgentEvent {
+            serde_json::from_value(serde_json::json!({
+                "type": "step", "kind": kind, "label": "Read", "target": "src/a.rs", "status": "done",
+                "output_hash": "ab12"
+            }))
+            .unwrap()
+        };
+        for kind in ["read", "term"] {
+            (g.live
+                .keep_member_event(g.thread, "run-1", "mate:ada", &step(kind)))
+            .unwrap();
+        }
+        let hash = |ev: &AgentEvent| match ev {
+            AgentEvent::Step { output_hash, .. } => output_hash.clone(),
+            _ => None,
+        };
+        let told: Vec<Option<String>> = (heard.lock().unwrap().iter())
+            .map(|s| hash(&s.ev))
+            .collect();
+        let kept: Vec<Option<String>> = {
+            let s = g.live.store.lock().unwrap();
+            (s.messages(g.thread, 0, 1000).unwrap().into_iter())
+                .filter(|m| m.kind == "step")
+                .filter_map(|m| serde_json::from_str::<AgentEvent>(&m.body).ok())
+                .map(|e| hash(&e))
+                .collect()
+        };
+        let want = vec![None, Some("ab12".to_string())];
+        assert_eq!(
+            told, want,
+            "told: the read's hash stays here, the command's goes"
+        );
+        assert_eq!(kept, want, "kept: the same");
         let _ = std::fs::remove_dir_all(&g.dir);
     }
 
