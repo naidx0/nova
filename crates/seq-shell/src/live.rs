@@ -2885,6 +2885,19 @@ impl Live {
             config_id: s.config_id,
         });
         if let Some(key) = &key {
+            // A placed run takes the thread's warm agent only in a folder this computer still shares, as it is now
+            // (`peers::commands::vet_placed_open`); refused, that agent closes.
+            if let Err(error) =
+                crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)
+            {
+                let taken = self.sessions.take(key, std::time::Instant::now());
+                self.close_warm(taken.close.into_iter().chain(taken.hit).collect())
+                    .await;
+                if let Some(guard) = open_guard {
+                    guard.finish().await;
+                }
+                return Err(error);
+            }
             if let Some(warm) = self.take_warm(key, run_id, resume.clone()).await {
                 if let Some(guard) = open_guard {
                     guard.disarm();
@@ -3074,6 +3087,17 @@ impl Live {
             }
         };
         spec.keepalive.push(Arc::new(slot));
+        // A run another of the person's computers placed in a folder here starts only in a folder this computer still
+        // shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
+        if let Err(error) =
+            crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)
+        {
+            drop(unclaimed);
+            if let Some(guard) = open_guard {
+                guard.finish().await;
+            }
+            return Err(error);
+        }
         let (session, resumed) = match open_native_session(spec).await {
             Ok(opened) => opened,
             Err(error) => {
@@ -18766,7 +18790,9 @@ for line in sys.stdin:
             let _ = std::fs::remove_dir_all(&s.dir);
         }
 
-        /// Lens 3: no "Always allow" rule answers Ship (git push is destructive), and an "Always allow" on its card saves none.
+        /// Lens 3: no broader "Always allow" rule answers Ship (git push is destructive). Changed contract (Always allow
+        /// scopes: "always allow means always allow"): an "Always allow" on its card keeps a rule for that exact Ship
+        /// of that branch (it used to save none), and the next Ship of the branch runs without a card.
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn rev1247_no_always_allow_rule_answers_ship() {
             let s = setup("rev1247-rules");
@@ -18789,18 +18815,31 @@ for line in sys.stdin:
             assert!(s.live.hub.respond(&q.id, Decision::AllowAlways));
             let v = ship.await.unwrap().unwrap();
             assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
-            assert_eq!(
-                s.live.hub.always_rules(),
-                before,
-                "an Always allow on Ship saves no rule"
+            let kept: Vec<String> = s
+                .live
+                .hub
+                .always_rules()
+                .into_iter()
+                .filter(|r| !before.contains(r))
+                .collect();
+            assert_eq!(kept.len(), 1, "one rule kept: {kept:?}");
+            assert!(
+                kept[0].starts_with(&format!(
+                    "Bash:git push --no-follow-tags -u origin {branch} "
+                )),
+                "for that exact Ship: {kept:?}"
             );
-            // And the next Ship asks again.
+            // And the next Ship of the branch runs without a card.
             std::fs::write(s.wt.path.join("more.md"), "more\n").unwrap();
             let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let ship = tokio::spawn(async move { live.worktree_ship(tid, None, path).await });
-            let q = ship_question(&s.live, s.tid).await;
-            assert!(s.live.hub.respond(&q.id, Decision::Deny));
-            assert!(ship.await.unwrap().is_err());
+            let v = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                live.worktree_ship(tid, None, path),
+            )
+            .await
+            .expect("it ran without waiting on a card")
+            .unwrap();
+            assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
             let _ = std::fs::remove_dir_all(&s.dir);
         }
     }

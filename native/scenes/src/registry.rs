@@ -453,6 +453,9 @@ pub const SCENES: &[Scene] = &[
     chat_scene!("101p", "new-thread-people", People101p, Route::NewThread),
     chat_scene!("101k", "new-thread-code", Code101k, Route::NewThread),
     chat_scene!("101c", "new-thread-channel", Channel101c, Route::NewThread),
+    chat_scene!("101rc", "new-thread-computers", Computers101rc, Route::NewThread),
+    chat_scene!("101r", "new-thread-remote-folders", Remote101r, Route::NewThread),
+    chat_scene!("101rb", "new-thread-remote-browse", RemoteBrowse101rb, Route::NewThread),
     chat_scene!(
         "101n",
         "new-thread-no-provider",
@@ -3368,7 +3371,7 @@ pub const SCENES: &[Scene] = &[
         id: "623b",
         name: "settings-privacy-always",
         route: || {
-            crate::pages::settings::system::stage_rules(&["Bash:git fetch", "Bash:cargo test -p core", "Write"]);
+            crate::pages::settings::system::stage_rules(&["Bash:git fetch", "Bash:cargo test -p core", "Write", "Write:/elsewhere/notes.md"]);
             Route::SettingsPage("privacy".into())
         },
         width: WINDOW_W,

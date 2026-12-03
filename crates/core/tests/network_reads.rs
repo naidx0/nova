@@ -187,8 +187,9 @@ async fn a_network_path_asks_in_ask_and_auto_and_skip_runs_it() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// No rule answers a call that names a network path, and the person's "Always allow" for it is a yes for that call only.
-/// The rules still answer their own cards (positive controls).
+/// No rule of a local call answers a call that names a network path. The rules still answer their own cards (positive
+/// controls). Changed contract (Always allow scopes: "always allow means always allow"): the person's "Always allow"
+/// for a network path keeps a rule for that exact call (it used to be a yes for that call only), and another path asks.
 #[tokio::test]
 async fn no_rule_answers_a_network_path() {
     let t = Tree::new("rules");
@@ -229,20 +230,38 @@ async fn no_rule_answers_a_network_path() {
             "a rule answered a network path: {shown}"
         );
     }
-    // "Always allow" on the question is a yes for that call, never a rule: the same call asks again.
+    // "Always allow" on the question keeps a rule for that exact call: the same call runs, another path asks.
     let unc = || cmd("cat README.md //evil.example/share/x");
     assert_eq!(
         answer(&hub, &mut asks, "Bash", unc(), Decision::AllowAlways).await,
         Err(())
     );
-    assert_eq!(judge(&hub, &mut asks, "Bash", unc()).await, Err(()));
+    assert_eq!(
+        judge(&hub, &mut asks, "Bash", unc()).await,
+        Ok(Decision::Allow)
+    );
+    assert_eq!(
+        judge(
+            &hub,
+            &mut asks,
+            "Bash",
+            cmd("cat README.md //evil.example/share/y")
+        )
+        .await,
+        Err(())
+    );
     let (auto, mut auto_asks) = run_in(Mode::Auto, &t.app);
     let read = || json!({"file_path": r"\\evil.example\share\x"});
     assert_eq!(
         answer(&auto, &mut auto_asks, "Read", read(), Decision::AllowAlways).await,
         Err(())
     );
-    assert_eq!(judge(&auto, &mut auto_asks, "Read", read()).await, Err(()));
+    assert_eq!(
+        judge(&auto, &mut auto_asks, "Read", read()).await,
+        Ok(Decision::Allow)
+    );
+    let other = json!({"file_path": r"\\evil.example\share\y"});
+    assert_eq!(judge(&auto, &mut auto_asks, "Read", other).await, Err(()));
 }
 
 /// Two leading separators that name no other machine are not a network path: a search for `//` comments, a doubled slash

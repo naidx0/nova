@@ -46,8 +46,9 @@ To download by hand, start over or uninstall, see [docs/INSTALL.md](docs/INSTALL
 - **Channels.** Pilots and people in one conversation. Mention a Pilot with `@` and it picks up the work.
 - **Approvals.** New Pilots start at full autonomy (**Full access**): they act without asking and have no guardrails,
   the way Claude Code's bypass permissions work. Set a Pilot to **Ask first** and it asks before anything but a read;
-  **Always allow** on a card means that kind of call is not asked again, for every Pilot. A team workspace's admin
-  can cap its Pilots below Full access.
+  **Always allow** on a card means that call is not asked again, after a restart too, for that Pilot or for every
+  Pilot (you pick on the card); undo it in **Settings > Security**. A team workspace's admin can cap its Pilots below
+  Full access, and the cap wins over Always allow.
 - **Memory.** Pilots keep notes you can read, pin and forget.
 - **Your computers and friends.** Link your other computers and invite friends into a chat. Their prompts wait for
   your yes.

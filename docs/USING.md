@@ -59,10 +59,11 @@ New Pilots start at full autonomy (**Full access**). How much a Pilot asks you c
   installing, signing in or entering a secret on the person's behalf. It works like Claude Code's bypass permissions.
   Every step it takes on its own is logged in the chat.
 - **Ask first** asks before it acts. A card waits in the conversation with **Allow**, **Always allow** and **Deny**.
-- **Always allow** on a card saves a rule for every Pilot and agent, existing and new, so that kind of call is not
-  asked again, after a restart too. Some calls are a yes for that one time only and ask again next time, such as a
-  delete, push or other destructive command, an edit outside the project folder, a read of a key or saved login, a
-  path on another computer, and a message a connector sends.
+- **Always allow** on a card means that call is never asked again, after a restart too, for the Pilot that asked or,
+  if you pick **Every Pilot** on the card, for every Pilot and agent, new ones included. You can see and remove what
+  you allowed in **Settings > Security** under **Always allowed**; a card that says a yes covers that call only (a
+  request from another computer, a read of a key or saved login, a team workspace that asks every time) offers no
+  Always allow.
 
 A Pilot on Full access has no guardrails: the words under **Always ask before** on a Pilot and the actions under **Ask
 before** do not apply to it and are not shown for it, and what you saved there applies again once it leaves Full

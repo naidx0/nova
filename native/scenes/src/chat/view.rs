@@ -384,6 +384,8 @@ pub struct ThreadView {
     pub new_base: Option<String>,
     /// The computer a new thread will be made on (the new-thread plan): a linked one's key and name; `None` is this one.
     pub new_computer: Option<(String, SharedString)>,
+    /// New's folder is one on the linked computer picked (its work folder or one picked there), not this one's.
+    pub new_folder_there: bool,
     /// Why New could not make the thread, said under its line instead of a toast (an unlinked computer, say).
     pub new_error: Option<SharedString>,
     /// A turn waiting on a plain agent's model card.
@@ -960,6 +962,7 @@ impl ThreadView {
             new_branches: Vec::new(),
             new_base: None,
             new_computer: None,
+            new_folder_there: false,
             new_error: None,
             held: None,
             reacting: None,
@@ -5458,6 +5461,76 @@ mod tests {
             });
             assert_eq!(api.queue_list(t).unwrap().len(), queued + 1, "{what}: the words still go out as a message");
         }
+    }
+
+    /// Always allow scopes: a card in a Pilot's own run offers "Always allow" with whom it covers, Only <Pilot> (the
+    /// default) or Every Pilot, and the pick is the rule's scope. A card asked for from another computer offers no
+    /// "Always allow" and says a yes covers that call only.
+    #[gpui::test]
+    fn an_approval_card_picks_whom_always_allow_covers_and_a_peers_card_offers_none(cx: &mut TestAppContext) {
+        use nova_data::sequence_core::approval::{Decision, Mode, ONCE_REMOTE};
+        cx.update(|cx| {
+            nova_kit::theme::init(cx);
+            nova_kit::controls::text_area::bind_keys(cx);
+            nova_data::install(nova_data::testing::boot_temp("chat-always-scope"), cx);
+        });
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let t = api.store.lock().unwrap().create_thread("Launch", "claude", None).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(t)), cx));
+        cx.run_until_parked();
+        frame(cx);
+        // A peer's run keeps its seat: `waiting_approval` makes the run the person's own.
+        let peer_ask = |run: String| -> (String, std::sync::mpsc::Receiver<Decision>) {
+            let hub = api.hub.clone();
+            hub.set_run_peer(&run, Mode::Ask);
+            let (tx, answered) = std::sync::mpsc::channel();
+            nova_data::seq_shell::rt::spawn(async move {
+                let _ = tx.send(hub.request(&run, "Bash", nova_data::serde_json::json!({ "command": "rm -rf build" })).await);
+            });
+            for _ in 0..500 {
+                if let Some(q) = api.approvals_pending().into_iter().next() {
+                    return (q.id().to_string(), answered);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("the peer's question never waited");
+        };
+        let ask = |run: &str, peer: bool, cx: &mut VisualTestContext| -> (String, std::sync::mpsc::Receiver<Decision>, usize) {
+            let (id, answered) = if peer { peer_ask(run.to_string()) } else { waiting_approval(&api, run.to_string()) };
+            let ev = nova_data::serde_json::json!({ "type": "approval", "id": id, "label": "Run rm -rf build", "tool": "Bash", "input": { "command": "rm -rf build" } });
+            api.events.emit("thread://event", nova_data::serde_json::json!({ "thread_id": t, "event": ev }));
+            cx.run_until_parked();
+            frame(cx);
+            frame(cx);
+            let ix = view.read_with(cx, |v, _| v.model.items.iter().rposition(|i| matches!(i, Item::PilotLine { question: Some(q), .. } if q.other.as_ref() == id)).expect("its card"));
+            (id, answered, ix)
+        };
+        let own = format!("t{t}-claude-1");
+        api.hub.set_run_pilot_id(&own, "ada", "Ada");
+        let (id, answered, ix) = ask(&own, false, cx);
+        assert!(cx.debug_bounds(sel(format!("q-third-{ix}"))).is_some(), "its Always allow");
+        assert!(cx.debug_bounds(sel(format!("q-scope-{ix}"))).is_some(), "whom it covers");
+        assert!(cx.debug_bounds(sel(format!("q-once-{ix}"))).is_none(), "control: no one-call line");
+        assert!(api.approval_terms(&id).unwrap().pilot_only, "Only Ada by default");
+        let every = cx.debug_bounds(sel(format!("q-scope-pick-{ix}-seg1"))).expect("Every Pilot").center();
+        cx.simulate_mouse_move(every, None, gpui::Modifiers::none());
+        cx.simulate_click(every, gpui::Modifiers::none());
+        frame(cx);
+        assert!(!api.approval_terms(&id).unwrap().pilot_only, "Every Pilot picked");
+        let always = cx.debug_bounds(sel(format!("q-third-{ix}"))).unwrap().center();
+        cx.simulate_mouse_move(always, None, gpui::Modifiers::none());
+        cx.simulate_click(always, gpui::Modifiers::none());
+        cx.run_until_parked();
+        // Contract change (Always allow scopes): the hub keeps the rule and the agent hears a plain allow, so no CLI
+        // keeps its own session grant that Remove in Settings cannot take back.
+        assert_eq!(answered.recv_timeout(Duration::from_secs(5)).unwrap(), Decision::Allow);
+        assert_eq!(api.list_rules(), ["Bash:rm -rf build"], "kept for every Pilot");
+        let (id, _answered, ix) = ask(&format!("t{t}-claude-2"), true, cx);
+        assert_eq!(api.approval_terms(&id).unwrap().once, Some(ONCE_REMOTE));
+        assert!(cx.debug_bounds(sel(format!("q-third-{ix}"))).is_none(), "a peer's card offers no Always allow");
+        assert!(cx.debug_bounds(sel(format!("q-scope-{ix}"))).is_none(), "nor whom it covers");
+        assert!(cx.debug_bounds(sel(format!("q-once-{ix}"))).is_some(), "it says a yes covers that call only");
     }
 
     /// A Pilot's own ask card (`ask:<id>`, Approve or Deny) is declined by a send too: its Deny is

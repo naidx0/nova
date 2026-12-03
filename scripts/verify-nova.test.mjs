@@ -36,3 +36,23 @@ test("evidence that names this computer is caught, in any case and any text file
   assert.deepEqual(vn.leaks(dir), ["store.json"], "the planted name is found");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a script's restart lines cut it into launches of the same world, each ending in quit", () => {
+  assert.deepEqual(vn.segments("pilot Ada\nshot a\nquit\n"), ["pilot Ada\nshot a\nquit\n"], "control: no restart, one launch");
+  assert.deepEqual(vn.segments("# head\npilot Ada\nrestart\nshot b\n  restart  \nwait 10\nquit\n"), [
+    "# head\npilot Ada\nquit\n",
+    "shot b\nquit\n",
+    "wait 10\nquit\n",
+  ]);
+});
+
+test("a restart's launch reads the log from its own byte on, whatever came before", () => {
+  const d = tmp("logfrom");
+  const f = path.join(d, "app.log");
+  fs.writeFileSync(f, "first launch: café ✓\n");
+  const from = fs.statSync(f).size;
+  fs.appendFileSync(f, "script 1: Theme(true)\n");
+  assert.equal(vn.logSince(f, from), "script 1: Theme(true)\n", "the second launch's lines only, none cut");
+  assert.equal(vn.logSince(f, 0), "first launch: café ✓\nscript 1: Theme(true)\n", "control: from the start, all of it");
+  assert.equal(vn.logSince(path.join(d, "none.log"), 0), "", "no log yet is empty");
+});
