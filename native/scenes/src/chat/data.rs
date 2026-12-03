@@ -3231,6 +3231,12 @@ impl ChatSource for Fixtures {
     }
 }
 
+/// The commands the sample's ACP agent reports (scene 102ac).
+pub fn sample_agent_commands() -> Vec<nova_data::sequence_core::AgentCommand> {
+    let c = |name: &str, description: &str, hint: Option<&str>| nova_data::sequence_core::AgentCommand { name: name.into(), description: description.into(), hint: hint.map(String::from) };
+    vec![c("review", "Review the branch", None), c("search", "Search the web", Some("query to search for")), c("memory", "Show what it remembers", None), c("restore", "Go back to a checkpoint", Some("checkpoint id"))]
+}
+
 /// Shared mention catalogue (avoids scanning skills/commands when only `@` mentions are needed).
 pub fn shared_mentions(cx: &gpui::App) -> Rc<Vec<Mention>> {
     Rc::new(source(cx).mentions())

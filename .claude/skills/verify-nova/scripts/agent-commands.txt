@@ -1,0 +1,49 @@
+# agent-commands: a new thread on Antigravity (the fake ACP agent, linked as agy). After its first turn the agent has
+# said its own slash commands and its mode: "/" lists them under Nova's, in a group titled with the agent's name, and
+# the box's model chip says the mode after the model. Then a Claude thread, whose "/" lists Nova's alone (the control).
+# Run with --env FAKE_ACP_FIDELITY=1 --env FAKE_ACP_MODES=1. Light and dark.
+connect claude
+connect antigravity
+wait 1500
+theme light
+click nav-slot-0
+wait composer-new-model-name
+click composer-new-model
+wait model-menu
+click model-menu-tab-Antigravity
+wait model-menu-row-Deep 2
+click model-menu-row-Deep 2
+wait 400
+click composer-new-box
+type look at the signup form
+send
+wait 9000
+shot 01-after-turn-light
+type /
+wait 500
+shot 02-slash-light
+theme dark
+wait 400
+shot 03-slash-dark
+key backspace
+wait 400
+shot 04-chip-dark
+theme light
+wait 400
+shot 05-chip-light
+# The control: a Claude thread lists Nova's commands alone and its chip has no mode.
+click nav-slot-0
+wait composer-new-model-name
+click composer-new-model
+wait model-menu
+click model-menu-tab-Claude Code
+wait 400
+key escape
+click composer-new-box
+type /
+wait 500
+shot 06-claude-slash-light
+theme dark
+wait 400
+shot 07-claude-slash-dark
+quit

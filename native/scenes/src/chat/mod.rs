@@ -294,6 +294,10 @@ pub enum Moment {
     Skills102k,
     /// 102l: the "/" list over the composer with every skill, command and built-in entry, scrolling inside its cap.
     Slash102l,
+    /// 102am: a coding thread's box with a long model and the agent's long mode, at the smallest window.
+    AgentMode102am,
+    /// 102ac: a coding thread's "/" list with its agent's own commands under Nova's.
+    AgentSlash102ac,
     /// 102s: /compact's line and the /status card in the channel.
     Status102s,
     /// 102h: the header's more button opens the thread's menu.
@@ -765,7 +769,7 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
     use Moment::*;
     view.update(cx, |v, cx| {
         let items = match m {
-            Thread102 | Peek102 | File214f | ThreadS1 => data::items_102(),
+            Thread102 | Peek102 | File214f | ThreadS1 | AgentMode102am | AgentSlash102ac => data::items_102(),
             GoalQueue103 => data::items_103(),
             Handoff104 | Details104d | PagePanel221 | Panes222 => data::items_104(),
             Thinking105 => data::items_105(),
@@ -1206,6 +1210,20 @@ fn apply(m: Moment, view: &Entity<ThreadView>, cx: &mut App) {
                 composer.update(cx, |c, cx| {
                     c.config.model = "".into();
                     c.config.commands = std::rc::Rc::new(list);
+                    c.menu = nova_kit::controls::composer::Menu::Slash { query: String::new() };
+                    cx.notify();
+                })
+            }
+            AgentMode102am => composer.update(cx, |c, cx| {
+                c.set_tail(nova_kit::controls::composer::Tail::Model { name: "Gemini 3.1 Pro Preview".into(), level: Some("High".into()) }, cx);
+                c.set_agent_mode(Some("Architect, planning before it edits".into()), cx);
+            }),
+            AgentSlash102ac => {
+                let nova = tools::slash_list(&tools::skills(cx), &tools::workspace_commands(cx), data::ChatSource::commands(&data::Fixtures));
+                let theirs = agent_menu::rows(&data::sample_agent_commands(), &nova);
+                composer.update(cx, |c, cx| {
+                    c.config.commands = std::rc::Rc::new(nova.into_iter().chain(theirs).collect());
+                    c.agent_group = "Gemini CLI".into();
                     c.menu = nova_kit::controls::composer::Menu::Slash { query: String::new() };
                     cx.notify();
                 })
