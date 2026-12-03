@@ -224,7 +224,8 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
     let line: AnyElement = match &s.handed {
         Some(h) => {
             let v = view.clone();
-            let opens = h.delivered.is_some();
+            let built = h.delivered.clone();
+            let opens = built.is_some();
             let slot = view.read(cx).switch_anchor(ix);
             line.id(gpui::ElementId::Name(format!("switch-line-{ix}").into()))
                 .debug_selector(move || format!("switch-line-{ix}"))
@@ -235,8 +236,8 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
                 .on_click(move |_, window, cx| {
                     if overlays::is_open(HANDED, cx) {
                         overlays::close(window, cx);
-                    } else if opens {
-                        open_handed(v.clone(), ix, slot.clone(), window, cx);
+                    } else if let Some(b) = &built {
+                        open_handed(v.clone(), ix, b, slot.clone(), window, cx);
                     }
                 })
                 .into_any_element()
@@ -267,30 +268,34 @@ pub fn row(ix: usize, s: &Switch, again: bool, view: &Entity<ThreadView>, window
 
 /// Opens what the delivered handoff at `ix` handed, hung from its divider (`slot`): what it covered, then the handed
 /// text read-only. The thread under it does not move. A press anywhere else, Escape or the text's own x closes it.
-pub fn open_handed(view: Entity<ThreadView>, ix: usize, slot: AnchorSlot, window: &mut Window, cx: &mut App) {
+pub fn open_handed(view: Entity<ThreadView>, ix: usize, b: &Built, slot: AnchorSlot, window: &mut Window, cx: &mut App) {
+    // What it covered and the handed text, built once here: the popover draws them on every frame it is open.
+    let said = SharedString::from(coverage(b));
+    let code = super::items::Code::of(&b.text);
     let at = slot.rect(cx).unwrap_or(Rect::new(0., 0., 0., 0.));
     let (draw, closed, line) = (view.clone(), view, slot.clone());
-    let o = Overlay::popover(HANDED, at, HANDED_AT, move |w, cx| handed(ix, &draw, &line, w, cx)).follow(slot).on_close(move |_, cx| {
+    let o = Overlay::popover(HANDED, at, HANDED_AT, move |w, cx| handed(ix, &said, &code, &draw, &line, w, cx)).follow(slot).on_close(move |_, cx| {
         closed.update(cx, |v, cx| v.handed_closed(ix, cx));
     });
     overlays::open(o, window, cx);
 }
 
-/// The popover's content: as wide as the divider, what the handoff covered over the handed text's card.
-fn handed(ix: usize, view: &Entity<ThreadView>, line: &AnchorSlot, window: &mut Window, cx: &mut App) -> AnyElement {
+/// What the handoff of the divider at `ix` handed, when it was delivered.
+fn delivered(view: &Entity<ThreadView>, ix: usize, cx: &App) -> Option<Arc<Built>> {
+    match view.read(cx).model.items.get(ix) {
+        Some(Item::Switch(Switch { handed: Some(h), .. })) => h.delivered.clone(),
+        _ => None,
+    }
+}
+
+/// The popover's content: as wide as the divider, what the handoff covered (`said`) over the handed text's card.
+fn handed(ix: usize, said: &SharedString, code: &super::items::Code, view: &Entity<ThreadView>, line: &AnchorSlot, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = cx.theme().clone();
-    let (built, shut) = {
-        let v = view.read(cx);
-        let built = match v.model.items.get(ix) {
-            Some(Item::Switch(Switch { handed: Some(h), .. })) => h.delivered.clone(),
-            _ => None,
-        };
-        (built, v.closed_cards.contains(&super::items::card_key(ix, "code0")))
-    };
-    let Some(b) = built.filter(|_| !shut) else {
+    let shut = view.read(cx).closed_cards.contains(&super::items::card_key(ix, "code0"));
+    if shut || delivered(view, ix, cx).is_none() {
         window.defer(cx, overlays::close);
         return div().into_any_element();
-    };
+    }
     let mut card = div().debug_selector(move || format!("switch-handed-{ix}")).p(u(sp_4)).flex().flex_col().gap(u(sp_3));
     if let Some(r) = line.rect(cx) {
         // As wide as the divider, and no taller than the room on the roomier side of it: the handed text scrolls in
@@ -299,8 +304,8 @@ fn handed(ix: usize, view: &Entity<ThreadView>, line: &AnchorSlot, window: &mut 
         let (gap, margin) = (HANDED_AT.gap, HANDED_AT.margin);
         card = card.w(u(r.w)).max_h(u((r.y - gap - margin).max(high - r.bottom() - gap - margin)));
     }
-    card.child(label(coverage(&b), Role::META, t.text2).whitespace_normal().flex_none())
-        .children(super::items::code_card(ix, 0, Some("Handed text"), &b.text, view, window, cx))
+    card.child(label(said.clone(), Role::META, t.text2).whitespace_normal().flex_none())
+        .children(super::items::code_card_of(ix, 0, Some("Handed text"), code, view, window, cx))
         .into_any_element()
 }
 

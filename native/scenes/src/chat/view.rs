@@ -4313,7 +4313,9 @@ impl Render for ThreadView {
             super::dm::open_overlay(cx.entity(), window, cx);
         }
         if let Some(ix) = self.switch_pop.take() {
-            super::switch::open_handed(cx.entity(), ix, self.switch_anchor(ix), window, cx);
+            if let Some(Item::Switch(super::switch::Switch { handed: Some(super::switch::Handed { delivered: Some(b), .. }), .. })) = self.model.items.get(ix) {
+                super::switch::open_handed(cx.entity(), ix, b, self.switch_anchor(ix), window, cx);
+            }
         }
         if std::mem::take(&mut self.forced.plus_menu) {
             let size = window.viewport_size();

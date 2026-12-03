@@ -142,6 +142,23 @@ fn scene_201go_is_the_handoff_opened(cx: &mut TestAppContext) {
     assert!(at(vcx, format!("code-card-{ix}-0")).is_some());
 }
 
+/// 201go: the open popover builds its handed text once, when it opens, never on a redraw.
+#[gpui::test]
+fn the_open_popover_builds_its_text_once(cx: &mut TestAppContext) {
+    let (view, vcx) = scene(cx, "201go");
+    let ix = dividers(&view, vcx)[1].0;
+    assert!(at(vcx, format!("code-card-{ix}-0")).is_some(), "control: the handed text is drawn");
+    let built = super::items::codes_built();
+    for _ in 0..6 {
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+    }
+    assert!(at(vcx, format!("code-card-{ix}-0")).is_some(), "still open");
+    assert_eq!(super::items::codes_built(), built, "six frames of the open popover: its text is not built again");
+}
+
 /// 201gf: a failed handoff says why in one sentence and offers Send again; the picker still points at that agent, so
 /// the composer says, quietly over the box, that the next send hands the thread over.
 #[gpui::test]
