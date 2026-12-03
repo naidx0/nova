@@ -8,6 +8,8 @@ mod agent_slots;
 
 #[path = "always_allow.rs"]
 mod always_allow;
+#[path = "always_allow_scopes.rs"]
+mod always_allow_scopes;
 
 #[path = "approval_bench.rs"]
 mod approval_bench;

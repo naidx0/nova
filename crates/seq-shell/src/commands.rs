@@ -857,6 +857,19 @@ impl Api {
         self.hub.respond(&approval_id, decision)
     }
 
+    /// What waiting card `approval_id`'s "Always allow" may keep (docs/CORE-API.md, Always allow scopes).
+    pub fn approval_terms(
+        &self,
+        approval_id: &str,
+    ) -> Option<sequence_core::approval::AlwaysTerms> {
+        self.hub.always_terms(approval_id)
+    }
+
+    /// Pick the scope of waiting card `approval_id`'s "Always allow": its Pilot only, or every Pilot.
+    pub fn approval_scope(&self, approval_id: &str, pilot_only: bool) -> bool {
+        self.hub.set_always_scope(approval_id, pilot_only)
+    }
+
     /// Decline by typing (#1243): a send in a thread while the card `question_id` waits there answers it as Deny, the
     /// text goes to the agent as the reason and stays in the thread as the person's own message. The view passes the id
     /// of the card it shows, so an older card (a Ship card) is never the one declined. Always a Deny; the text is only

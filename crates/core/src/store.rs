@@ -4868,16 +4868,18 @@ impl Store {
             .optional()
     }
 
-    /// Save an "Always allow" rule. A connector's (`connector:<id>` or `connector:<id>:<scope>`,
+    /// Save an "Always allow" rule, for every Pilot (`key`) or one Pilot (`@<pilot id>/<key>`,
+    /// [`crate::approval::pilot_rule`]). A connector's (`connector:<id>` or `connector:<id>:<scope>`,
     /// [`crate::approval::is_connector_rule`]) only while that connector is here, checked in the same statement: one
     /// answered just before a remove and saved after it would answer the next connector under that id (#1051).
     pub fn add_rule(&self, rule: &str) -> Result<()> {
+        let key = crate::approval::rule_parts(rule).1;
         self.conn
             .execute(
                 "INSERT OR IGNORE INTO approval_rules(rule,created_at) SELECT ?1, ?2
-                 WHERE substr(?1, 1, 10) <> 'connector:' OR EXISTS(SELECT 1 FROM connectors
-                   WHERE ?1 = 'connector:' || id OR substr(?1, 1, length(id) + 11) = 'connector:' || id || ':')",
-                params![rule, now()],
+                 WHERE substr(?3, 1, 10) <> 'connector:' OR EXISTS(SELECT 1 FROM connectors
+                   WHERE ?3 = 'connector:' || id OR substr(?3, 1, length(id) + 11) = 'connector:' || id || ':')",
+                params![rule, now(), key],
             )
             .map(|_| ())
     }

@@ -18587,7 +18587,9 @@ for line in sys.stdin:
             let _ = std::fs::remove_dir_all(&s.dir);
         }
 
-        /// Lens 3: no "Always allow" rule answers Ship (git push is destructive), and an "Always allow" on its card saves none.
+        /// Lens 3: no broader "Always allow" rule answers Ship (git push is destructive). Changed contract (Always allow
+        /// scopes: "always allow means always allow"): an "Always allow" on its card keeps a rule for that exact Ship
+        /// of that branch (it used to save none), and the next Ship of the branch runs without a card.
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn rev1247_no_always_allow_rule_answers_ship() {
             let s = setup("rev1247-rules");
@@ -18610,18 +18612,31 @@ for line in sys.stdin:
             assert!(s.live.hub.respond(&q.id, Decision::AllowAlways));
             let v = ship.await.unwrap().unwrap();
             assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
-            assert_eq!(
-                s.live.hub.always_rules(),
-                before,
-                "an Always allow on Ship saves no rule"
+            let kept: Vec<String> = s
+                .live
+                .hub
+                .always_rules()
+                .into_iter()
+                .filter(|r| !before.contains(r))
+                .collect();
+            assert_eq!(kept.len(), 1, "one rule kept: {kept:?}");
+            assert!(
+                kept[0].starts_with(&format!(
+                    "Bash:git push --no-follow-tags -u origin {branch} "
+                )),
+                "for that exact Ship: {kept:?}"
             );
-            // And the next Ship asks again.
+            // And the next Ship of the branch runs without a card.
             std::fs::write(s.wt.path.join("more.md"), "more\n").unwrap();
             let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
-            let ship = tokio::spawn(async move { live.worktree_ship(tid, None, path).await });
-            let q = ship_question(&s.live, s.tid).await;
-            assert!(s.live.hub.respond(&q.id, Decision::Deny));
-            assert!(ship.await.unwrap().is_err());
+            let v = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                live.worktree_ship(tid, None, path),
+            )
+            .await
+            .expect("it ran without waiting on a card")
+            .unwrap();
+            assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
             let _ = std::fs::remove_dir_all(&s.dir);
         }
     }

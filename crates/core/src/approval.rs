@@ -3281,6 +3281,8 @@ struct Question {
     deadline: Option<tokio::time::Instant>,
     control: bool,
     phase: QuestionPhase,
+    /// Why its yes covers this call only (`None`: an "Always allow" keeps a rule).
+    once: Option<&'static str>,
 }
 
 struct Answer {
@@ -3296,6 +3298,7 @@ impl Drop for AskCleanup<'_> {
             .lock()
             .unwrap()
             .remove(&self.id[2..].parse::<u64>().unwrap());
+        self.hub.scopes.lock().unwrap().remove(&self.id);
     }
 }
 
@@ -3700,7 +3703,12 @@ fn runs_written(tool: &str, input: &Value, written: &HashSet<String>) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hold {
     ReadOnly,
+    /// An `ask_before` word names it: it asks every time.
     AskBefore,
+    /// A connector send ([`send_asks`]): it asks until an "Always allow" for that connector's sends answers it.
+    Send,
+    /// A call a cut turn had begun ([`cut_before`]): it asks every time.
+    Repeat,
 }
 
 /// The tools an agent CLI asks the person a question with (`asks::VENDOR_ASK_TOOLS`): only the person answers them.
@@ -4070,9 +4078,71 @@ fn rule_prefix(cmd: &str, shell: Shell) -> Option<String> {
 /// Whether `rule` is an "Always allow" of connector `id`: `connector:<id>:<anything>` or the old `connector:<id>`, never
 /// one of an id that only starts the same. Disconnect drops them all, so a connector added again under the id asks again.
 pub fn is_connector_rule(rule: &str, id: &str) -> bool {
-    rule.strip_prefix("connector:")
+    rule_parts(rule)
+        .1
+        .strip_prefix("connector:")
         .and_then(|r| r.strip_prefix(id))
         .is_some_and(|r| r.is_empty() || r.starts_with(':'))
+}
+
+/// An "Always allow" rule kept for one Pilot only: `@<pilot id>/<key>`. A bare `key` is for every Pilot and agent,
+/// existing and new (and every rule saved before scopes). [`rule_parts`] reads both.
+pub fn pilot_rule(pilot: &str, key: &str) -> String {
+    format!("@{pilot}/{key}")
+}
+
+/// A saved rule as (the Pilot it is kept for, `None` for every Pilot; its [`rule_key`]).
+pub fn rule_parts(rule: &str) -> (Option<&str>, &str) {
+    match rule.strip_prefix('@').and_then(|r| r.split_once('/')) {
+        Some((pilot, key)) if !pilot.is_empty() => (Some(pilot), key),
+        _ => (None, rule),
+    }
+}
+
+/// The rule an "Always allow" keeps for a call that answers only itself (a destructive command, an edit outside the
+/// folder, a path on another machine): an edit's tool and every file it names, a command whole, a file tool's file,
+/// or else the call's own [`rule_key`] (a browser step's domain), never a prefix.
+fn exact_rule(tool: &str, input: &Value) -> String {
+    if is_edit_tool(tool) || tool == "edit" {
+        if let Some(mut paths) = edit_paths(input).filter(|p| !p.is_empty()) {
+            paths.sort();
+            return format!("{tool}:{}", paths.join("\n"));
+        }
+    }
+    let cmd = command_text(input);
+    if !cmd.is_empty() {
+        return format!("{tool}:{cmd}");
+    }
+    let path = ["file_path", "notebook_path", "path"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str));
+    match path {
+        Some(p) => format!("{tool}:{p}"),
+        None => rule_key(tool, input),
+    }
+}
+
+/// Why a card's yes covers that call only: the card offers no "Always allow" and says this instead.
+pub const ONCE_REMOTE: &str = "Asked for from another computer: a yes covers this call only.";
+pub const ONCE_SECRET: &str =
+    "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
+pub const ONCE_CAPPED: &str = "Your team workspace asks every time: a yes covers this call only.";
+pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
+pub const ONCE_REPEAT: &str = "This call may already have run: a yes covers this call only.";
+pub const ONCE_OUTSIDE: &str = "It came after content from outside: a yes covers this call only.";
+pub const ONCE_ASK: &str = "A yes covers this call only.";
+pub const ONCE_CONTROL: &str = "Computer use is allowed for this run only.";
+pub const ONCE_TOOLS: &str = "This turns the tool on for this run only.";
+
+/// What a card's "Always allow" may keep ([`ApprovalHub::always_terms`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AlwaysTerms {
+    /// Why a yes covers this call only; `None`: "Always allow" keeps a rule.
+    pub once: Option<&'static str>,
+    /// The asking run's Pilot, when the rule may be kept for it alone: (id, name).
+    pub pilot: Option<(String, String)>,
+    /// The scope picked on the card: true (the default) for this Pilot only, false for every Pilot.
+    pub pilot_only: bool,
 }
 
 /// Key for "Always allow": per connector and scope (`connector:<id>:<scope>`), per domain for the browser (`browser:<host>`), the tool alone
@@ -4326,6 +4396,8 @@ pub struct ApprovalHub {
     /// run, so starting a run never changes how another run is judged.
     states: Mutex<HashMap<String, RunState>>,
     always: Mutex<HashSet<String>>,
+    /// The scope picked on a waiting card, by question id: true keeps its "Always allow" for the run's Pilot only.
+    scopes: Mutex<HashMap<String, bool>>,
     questions: Mutex<BTreeMap<u64, Question>>,
     asks: mpsc::UnboundedSender<ApprovalRequest>,
     seq: AtomicU64,
@@ -4349,6 +4421,8 @@ pub struct ApprovalHub {
 #[derive(Default)]
 struct RunState {
     policy: Option<RunPolicy>,
+    /// The Pilot it runs as, (id, name) ([`ApprovalHub::set_run_pilot_id`]): its own "Always allow" rules answer it.
+    pilot_id: Option<(String, String)>,
     /// Computer use: the apps the person answered (true granted, false denied).
     grants: HashMap<String, bool>,
     connectors_seen: HashSet<String>,
@@ -4394,6 +4468,7 @@ impl ApprovalHub {
                 mode: Mutex::new(mode),
                 states: Mutex::default(),
                 always: Mutex::default(),
+                scopes: Mutex::default(),
                 questions: Mutex::default(),
                 asks: tx,
                 seq: AtomicU64::new(1),
@@ -4747,7 +4822,7 @@ impl ApprovalHub {
         let mut p = self.policy_of(from);
         p.mode = effective_mode(p.mode, p.ceiling);
         let mut states = self.states.lock().unwrap();
-        let (root, scratch, pilot, setup, read, ws, on_its_own) = states
+        let (root, scratch, pilot, setup, read, ws, on_its_own, pilot_id) = states
             .get(from)
             .map(|src| {
                 (
@@ -4758,10 +4833,15 @@ impl ApprovalHub {
                     src.read_outside.clone(),
                     src.ws_policy.clone(),
                     src.on_its_own,
+                    src.pilot_id.clone(),
                 )
             })
             .unwrap_or_default();
         let st = states.entry(to.into()).or_default();
+        // A sub-agent works for its lead's Pilot until it is set up as a Pilot of its own.
+        if st.pilot_id.is_none() {
+            st.pilot_id = pilot_id;
+        }
         st.policy = Some(p);
         st.parent = Some(from.into());
         // A Full access lead's sub-thread is Full access too: it never asks what its lead would not.
@@ -4866,6 +4946,70 @@ impl ApprovalHub {
         v.sort();
         v
     }
+    /// The run runs as Pilot `id` (named `name`): an "Always allow" kept for that Pilot answers it, and its cards may
+    /// keep one for it alone.
+    pub fn set_run_pilot_id(&self, run_id: &str, id: &str, name: &str) {
+        self.states
+            .lock()
+            .unwrap()
+            .entry(run_id.into())
+            .or_default()
+            .pilot_id = Some((id.into(), name.into()));
+    }
+    fn pilot_of(&self, run_id: &str) -> Option<(String, String)> {
+        self.states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .and_then(|st| st.pilot_id.clone())
+    }
+    /// What waiting card `id`'s "Always allow" may keep: why a yes covers that call only, or the Pilot it may be kept
+    /// for alone and the scope picked so far. `None`: no such card is waiting.
+    pub fn always_terms(&self, id: &str) -> Option<AlwaysTerms> {
+        let n = id.strip_prefix("ap")?.parse::<u64>().ok()?;
+        let (once, run) = {
+            let questions = self.questions.lock().unwrap();
+            let q = questions.get(&n).filter(|q| q.request.id == id)?;
+            (q.once, q.request.run_id.clone())
+        };
+        let pilot = once.is_none().then(|| self.pilot_of(&run)).flatten();
+        let pilot_only =
+            pilot.is_some() && self.scopes.lock().unwrap().get(id).copied().unwrap_or(true);
+        Some(AlwaysTerms {
+            once,
+            pilot,
+            pilot_only,
+        })
+    }
+    /// Pick the scope of waiting card `id`'s "Always allow": true keeps it for the asking run's Pilot only, false for
+    /// every Pilot and agent. False when no such card waits.
+    pub fn set_always_scope(&self, id: &str, pilot_only: bool) -> bool {
+        if self.always_terms(id).is_none() {
+            return false;
+        }
+        self.scopes.lock().unwrap().insert(id.into(), pilot_only);
+        true
+    }
+    /// Whether a saved rule `key` answers `run_id`: one for every Pilot, or one kept for the run's own Pilot.
+    fn ruled(&self, always: &HashSet<String>, run_id: &str, key: &str) -> bool {
+        always.contains(key)
+            || self
+                .pilot_of(run_id)
+                .is_some_and(|(p, _)| always.contains(&pilot_rule(&p, key)))
+    }
+    /// Keep "Always allow" `key` for `run_id`'s Pilot alone (`pilot_only` and a run with a Pilot) or for every Pilot.
+    fn keep_rule(&self, run_id: &str, key: String, pilot_only: bool) {
+        let rule = match self.pilot_of(run_id).filter(|_| pilot_only) {
+            Some((p, _)) => pilot_rule(&p, &key),
+            None => key,
+        };
+        self.add_always(rule);
+    }
+    /// A team workspace's policy that caps the run below Skip: no "Always allow" rule answers it, and a yes keeps none.
+    fn ws_capped(&self, run_id: &str) -> bool {
+        self.ws_policy(run_id)
+            .is_some_and(|p| p.highest_mode != Mode::Skip)
+    }
     pub fn add_always(&self, key: String) {
         let fresh = self.always.lock().unwrap().insert(key.clone());
         if fresh {
@@ -4936,10 +5080,20 @@ impl ApprovalHub {
     /// save, or, for a command, the rule that is exactly the command. So every rule answers the command it names, a rule
     /// saved as the tool and the first two words before rules were exact included, and no rule answers a command with
     /// more in it ([`rule_prefix`]).
-    fn rule_answers(&self, tool: &str, input: &Value, key: &str) -> bool {
+    /// An `exact` call (a destructive command, an edit out of the folder, a path on another machine) is answered by its
+    /// own [`exact_rule`] alone.
+    fn rule_answers(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: &Value,
+        key: &str,
+        exact: bool,
+    ) -> bool {
         let always = self.always.lock().unwrap();
         let cmd = command_text(input);
-        always.contains(key) || (!cmd.is_empty() && always.contains(&format!("{tool}:{cmd}")))
+        self.ruled(&always, run_id, key)
+            || (!exact && !cmd.is_empty() && self.ruled(&always, run_id, &format!("{tool}:{cmd}")))
     }
 
     pub fn attach(&self, run_id: &str, sink: mpsc::Sender<AgentEvent>) {
@@ -5056,7 +5210,13 @@ impl ApprovalHub {
     fn pilot_hold(&self, run_id: &str, tool: &str, input: &Value) -> Option<Hold> {
         let full = self.skips_asking(run_id)
             || (!self.policy_of(run_id).seat.remote() && self.run_on_its_own(run_id));
-        let send = (send_asks(tool, input) && !full).then_some(Hold::AskBefore);
+        let send = (send_asks(tool, input) && !full).then(|| {
+            if cut_before(input) {
+                Hold::Repeat
+            } else {
+                Hold::Send
+            }
+        });
         let Some((read_only, words)) = self
             .states
             .lock()
@@ -5077,7 +5237,9 @@ impl ApprovalHub {
         if full {
             return None;
         }
-        send.or_else(|| asks_before(&words, tool, input, place).map(|_| Hold::AskBefore))
+        asks_before(&words, tool, input, place)
+            .map(|_| Hold::AskBefore)
+            .or(send)
     }
     /// The run runs as setup `setup` (a profile or teammate), whose `tools` are the only ones it may call. `None` or an
     /// empty list: no limit of its own, and an inherited list stays. A list over an inherited one keeps only the tools in
@@ -5384,11 +5546,19 @@ impl ApprovalHub {
                     Some(Refusal::ModeForbids(Forbidden::ReadOnlyPilot).message()),
                 )
             }
-            Some(Hold::AskBefore) => {
+            Some(hold @ (Hold::AskBefore | Hold::Repeat)) => {
                 let label = label_for(tool, &input);
-                let (d, unanswered) = self.ask(run_id, tool, input, label.clone(), true).await;
+                let why = if matches!(hold, Hold::Repeat) {
+                    ONCE_REPEAT
+                } else {
+                    ONCE_WORD
+                };
+                let (d, unanswered, _) = self
+                    .ask_kept(run_id, tool, input, label.clone(), Some(why))
+                    .await;
                 return (d, self.refused_why(run_id, &label, d, unanswered, false));
             }
+            Some(Hold::Send) => return self.request_send(run_id, tool, input).await,
             None => {}
         }
         let (root, scratch) = (self.run_root(run_id), self.run_scratch(run_id));
@@ -5443,7 +5613,9 @@ impl ApprovalHub {
                 .is_some_and(from_elsewhere)
         {
             let label = label_for(tool, &input) + READ_OUTSIDE;
-            let (d, unanswered) = self.ask(run_id, tool, input, label.clone(), true).await;
+            let (d, unanswered, _) = self
+                .ask_kept(run_id, tool, input, label.clone(), Some(ONCE_OUTSIDE))
+                .await;
             if let Some(st) = self
                 .states
                 .lock()
@@ -5489,8 +5661,9 @@ impl ApprovalHub {
             && class == Class::Edit
             && is_edit_tool(tool)
             && !self.edit_inside_root(run_id, &input);
-        // An edit into `.git` (a hook, `core.fsmonitor`) changes what git runs next: in Ask and Auto it asks, and no rule
-        // answers it, the same refusal the shell-write check makes ([`edit_into_git`]). Skip is unchanged.
+        // An edit into `.git` (a hook, `core.fsmonitor`) changes what git runs next: in Ask and Auto it asks, and only
+        // the exact rule its own Always allow keeps answers it, the same check the shell-write one makes
+        // ([`edit_into_git`]). Skip is unchanged.
         let edit_git = run.mode != Mode::Skip
             && class == Class::Edit
             && is_edit_tool(tool)
@@ -5511,16 +5684,20 @@ impl ApprovalHub {
             _ => key,
         };
         // A path on another machine (a UNC share, `\\?\UNC\..`, `file://host/..`) that a file tool or any word of a command
-        // names asks in Ask and Auto, and no rule answers it: opening it connects to that host and, on Windows, sends the
+        // names asks in Ask and Auto, and only its exact rule answers it: opening it connects to that host and, on Windows, sends the
         // person's login ([`names_network_path`], ticket 40). Skip is unchanged.
         let network =
             run.mode != Mode::Skip && names_network_path(tool, &input, Shell::of(tool), place);
+        // A destructive command, an edit out of the folder and a path on another machine keep a rule for exactly that
+        // call: the command whole, or the tool and the file it names.
+        let exact = class == Class::Destructive || edit_escapes || network;
+        let key = if exact { exact_rule(tool, &input) } else { key };
+        // A team workspace's cap below Skip is the admin's: no rule answers under it, whatever its scope.
+        let capped = self.ws_capped(run_id);
         if run.seat == Seat::Attended
-            && !edit_escapes
             && !secret
-            && !network
-            && class != Class::Destructive
-            && self.rule_answers(tool, &input, &key)
+            && !capped
+            && self.rule_answers(run_id, tool, &input, &key, exact)
         {
             return (Decision::Allow, None);
         }
@@ -5540,22 +5717,30 @@ impl ApprovalHub {
         }
         let label = label_for(tool, &input);
         // A peer run's "Always allow" is a yes for this call: neither a rule here nor the CLI's own "for the session".
-        // So is the answer to an edit out of the folder, to a credential read, and to a path on another machine.
-        let once = run.seat.remote() || edit_escapes || secret || network;
+        // So is the answer to a credential read (AGENTS.md rule 6: Nova keeps no standing yes to a login or key) and to a
+        // call under a team workspace's cap.
+        let once = if run.seat.remote() {
+            Some(ONCE_REMOTE)
+        } else if run.seat != Seat::Attended {
+            Some(ONCE_ASK)
+        } else if tool == REQUEST_TOOLS {
+            Some(ONCE_TOOLS)
+        } else if secret {
+            Some(ONCE_SECRET)
+        } else if capped {
+            Some(ONCE_CAPPED)
+        } else {
+            None
+        };
         if !run.seat.remote() && !secret && self.run_on_its_own(run_id) {
             self.post(run_id, on_its_own_row(&label)).await;
             return (Decision::Allow, None);
         }
-        let (d, unanswered) = self.ask(run_id, tool, input, label.clone(), once).await;
-        if d == Decision::AllowAlways
-            && class != Class::Destructive
-            && !matches!(
-                run.seat,
-                Seat::Unattended | Seat::Held(_) | Seat::Device(_) | Seat::Declining
-            )
-            && !once
-        {
-            self.add_always(key);
+        let (d, unanswered, pilot_only) = self
+            .ask_kept(run_id, tool, input, label.clone(), once)
+            .await;
+        if d == Decision::AllowAlways && once.is_none() {
+            self.keep_rule(run_id, key, pilot_only);
         }
         (d, self.refused_why(run_id, &label, d, unanswered, false))
     }
@@ -5611,13 +5796,14 @@ impl ApprovalHub {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let capped = self.ws_capped(run_id);
         let ruled = {
             let always = self.always.lock().unwrap();
-            always.contains(&key)
-                || (scope == Scope::Read && always.contains(&format!("connector:{id}")))
+            self.ruled(&always, run_id, &key)
+                || (scope == Scope::Read && self.ruled(&always, run_id, &format!("connector:{id}")))
                 || (scope == Scope::Send && never_asks_sends(&input))
         };
-        if run.seat == Seat::Attended && ruled {
+        if run.seat == Seat::Attended && !capped && ruled {
             return (Decision::Allow, None);
         }
         // Full autonomy (a Full access Pilot in a chat whose mode asks): its first call of a scope runs, logged.
@@ -5636,12 +5822,14 @@ impl ApprovalHub {
             return (Decision::Allow, None);
         }
         let label = label_for(tool, &input);
-        let once = run.seat != Seat::Attended;
+        let once = self.connector_once(run).or(capped.then_some(ONCE_CAPPED));
         let asked = self.forgotten(&id);
-        let (d, unanswered) = self.ask(run_id, tool, input, label.clone(), once).await;
+        let (d, unanswered, pilot_only) = self
+            .ask_kept(run_id, tool, input, label.clone(), once)
+            .await;
         // Under the rule set's lock, which `forget_connector` holds while it forgets: an answer given before the
         // connector was removed writes no rule and no run memory, however late this task runs after it (#1051).
-        let mut always = self.always.lock().unwrap();
+        let always = self.always.lock().unwrap();
         let current = self.forgotten(&id) == asked;
         if current && d.allowed() {
             self.states
@@ -5652,13 +5840,81 @@ impl ApprovalHub {
                 .connectors_seen
                 .insert(key.clone());
         }
-        let fresh = current && d == Decision::AllowAlways && !once && always.insert(key.clone());
+        drop(always);
+        self.keep_connector_rule(run_id, &id, asked, key, d, once, pilot_only);
+        (d, self.refused_why(run_id, &label, d, unanswered, false))
+    }
+
+    /// Why a connector card's yes covers that call only: a run nobody here started or is at, or one under a team
+    /// workspace's cap. `None`: its "Always allow" keeps a rule.
+    fn connector_once(&self, run: RunPolicy) -> Option<&'static str> {
+        if run.seat.remote() {
+            Some(ONCE_REMOTE)
+        } else if run.seat != Seat::Attended {
+            Some(ONCE_ASK)
+        } else {
+            None
+        }
+    }
+
+    /// Keep a connector card's "Always allow" (`key`), unless the connector was removed since the card was asked
+    /// (`asked`, its forget count then) or the yes covers that call only.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_connector_rule(
+        &self,
+        run_id: &str,
+        id: &str,
+        asked: u64,
+        key: String,
+        d: Decision,
+        once: Option<&'static str>,
+        pilot_only: bool,
+    ) {
+        if d != Decision::AllowAlways || once.is_some() {
+            return;
+        }
+        let rule = match self.pilot_of(run_id).filter(|_| pilot_only) {
+            Some((p, _)) => pilot_rule(&p, &key),
+            None => key,
+        };
+        // Under the rule set's lock, which `forget_connector` holds while it forgets (#1051).
+        let mut always = self.always.lock().unwrap();
+        let fresh = self.forgotten(id) == asked && always.insert(rule.clone());
         drop(always);
         // Saved outside the lock (the save takes the app's store lock, which a remove holds before this one); the store
         // saves no rule of a connector it no longer holds, so a remove that lands in between leaves none saved.
         if fresh {
-            self.persist_rule(&key);
+            self.persist_rule(&rule);
         }
+    }
+
+    /// A connector send ([`Hold::Send`]): an "Always allow" for that connector's sends, of either scope, answers it in a
+    /// run the person is at and no team workspace caps; otherwise it asks, and its "Always allow" keeps that rule.
+    async fn request_send(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+    ) -> (Decision, Option<String>) {
+        let run = self.policy_of(run_id);
+        let key = rule_key(tool, &input);
+        let id = input
+            .get("connector")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let capped = self.ws_capped(run_id);
+        let ruled = self.ruled(&self.always.lock().unwrap(), run_id, &key);
+        if run.seat == Seat::Attended && !capped && ruled {
+            return (Decision::Allow, None);
+        }
+        let once = self.connector_once(run).or(capped.then_some(ONCE_CAPPED));
+        let label = label_for(tool, &input);
+        let asked = self.forgotten(&id);
+        let (d, unanswered, pilot_only) = self
+            .ask_kept(run_id, tool, input, label.clone(), once)
+            .await;
+        self.keep_connector_rule(run_id, &id, asked, key, d, once, pilot_only);
         (d, self.refused_why(run_id, &label, d, unanswered, false))
     }
 
@@ -5748,8 +6004,8 @@ impl ApprovalHub {
                 self.post(run_id, on_its_own_row(&label)).await;
                 (Decision::Allow, false, false)
             } else {
-                let (_, d, unanswered, interrupted) = self
-                    .ask_with(run_id, tool, input, label.clone(), true)
+                let (_, d, unanswered, interrupted, _) = self
+                    .ask_with(run_id, tool, input, label.clone(), Some(ONCE_CONTROL))
                     .await;
                 (d, unanswered, interrupted)
             };
@@ -5781,8 +6037,25 @@ impl ApprovalHub {
         label: String,
         once: bool,
     ) -> (Decision, bool) {
-        let (_, d, unanswered, _) = self.ask_with(run_id, tool, input, label, once).await;
+        let (d, unanswered, _) = self
+            .ask_kept(run_id, tool, input, label, once.then_some(ONCE_ASK))
+            .await;
         (d, unanswered)
+    }
+
+    /// [`ask`](Self::ask) with why a yes covers this call only (`None`: an "Always allow" keeps a rule), also returning
+    /// the scope picked on the card (true: this Pilot only).
+    async fn ask_kept(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+        label: String,
+        once: Option<&'static str>,
+    ) -> (Decision, bool, bool) {
+        let (_, d, unanswered, _, pilot_only) =
+            self.ask_with(run_id, tool, input, label, once).await;
+        (d, unanswered, pilot_only)
     }
 
     /// [`ask`](Self::ask), also returning the question's id.
@@ -5792,8 +6065,8 @@ impl ApprovalHub {
         tool: &str,
         input: Value,
         label: String,
-        once: bool,
-    ) -> (String, Decision, bool, bool) {
+        once: Option<&'static str>,
+    ) -> (String, Decision, bool, bool, bool) {
         let id = format!("ap{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let control = is_computer_tool(tool);
         let seat = self.policy_of(run_id).seat;
@@ -5803,7 +6076,7 @@ impl ApprovalHub {
             // A run that never ends its card would otherwise keep these for ever.
             let over = kept.len().saturating_sub(DECLINED_KEPT);
             kept.drain(..over);
-            return (id, Decision::Deny, true, false);
+            return (id, Decision::Deny, true, false, false);
         }
         let hold = match seat {
             Seat::Held(ms) | Seat::Device(ms) => Some(ms.get()),
@@ -5827,6 +6100,7 @@ impl ApprovalHub {
                 deadline,
                 control,
                 phase: QuestionPhase::Waiting(tx),
+                once,
             },
         );
         let _clean = AskCleanup {
@@ -5834,9 +6108,12 @@ impl ApprovalHub {
             id: id.clone(),
         };
         let (d, unanswered, interrupted) = self
-            .ask_wait(req, once, hold, deadline, deadline_ms, rx)
+            .ask_wait(req, once.is_some(), hold, deadline, deadline_ms, rx)
             .await;
-        (id, d, unanswered, interrupted)
+        // The narrower scope unless the card picked every Pilot ([`keep_rule`](Self::keep_rule) keeps a run with no
+        // Pilot's rule for every Pilot either way).
+        let pilot_only = self.scopes.lock().unwrap().remove(&id).unwrap_or(true);
+        (id, d, unanswered, interrupted, pilot_only)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -8340,11 +8617,13 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         let q = asks.recv().await.unwrap();
         assert!(hub.respond(&q.id, Decision::Deny));
         assert_eq!(t.await.unwrap(), Decision::Deny);
-        // "Always allow" is a yes for this run, never a rule: another run is asked.
+        // "Always allow" is a yes for this run, never a rule: another run is asked. Changed contract (Always allow
+        // scopes): its card says so ([`ONCE_TOOLS`]) and offers no "Always allow", so a stray one reads as a plain yes.
         let t = ask("r2", "browser");
         let q = asks.recv().await.unwrap();
+        assert_eq!(hub.always_terms(&q.id).unwrap().once, Some(ONCE_TOOLS));
         assert!(hub.respond(&q.id, Decision::AllowAlways));
-        assert_eq!(t.await.unwrap(), Decision::AllowAlways);
+        assert_eq!(t.await.unwrap(), Decision::Allow);
         assert!(hub.run_tool_on("r2", "browser"));
         assert!(hub.always_rules().is_empty(), "{:?}", hub.always_rules());
         let t = ask("r3", "browser");
@@ -11669,11 +11948,12 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         assert!(!asks_first(&hub, &mut asks, "connector", &send).await);
     }
 
-    /// #1051 rule 6 (slice 5b): a send asks in Ask and Auto, through both doors, whatever rule there is (for its
-    /// scope, or the per-connector rule saved before scopes), and an "Always allow" on its card saves no rule. Changed
-    /// contract (full autonomy never asks): Skip used to ask it too; it now runs it.
+    /// #1051 rule 6 (slice 5b): a send asks in Ask and Auto, and the per-connector rule saved before scopes never answers
+    /// it. Changed contract (full autonomy never asks): Skip runs it. Changed contract (Always allow scopes: "always
+    /// allow means always allow"): an "Always allow" on a send's card keeps that connector's send rule, and the next
+    /// send runs without a card.
     #[tokio::test]
-    async fn a_send_asks_in_ask_and_auto_even_with_an_always_rule() {
+    async fn a_send_asks_until_its_own_always_allow_and_an_old_connector_rule_never_answers_it() {
         let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
         hub.set_run_mode("cap", Mode::Skip);
         let send = gmail("send_email", Some("send"), false);
@@ -11684,13 +11964,11 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
         for mode in [Mode::Ask, Mode::Auto] {
             let (hub, mut asks) = ApprovalHub::new(mode);
             hub.set_run_mode("cap", mode);
-            for rule in ["connector:c-gmail", "connector:c-gmail:send"] {
-                hub.add_always(rule.into());
-            }
+            hub.add_always("connector:c-gmail".into());
             let send = gmail("send_email", Some("send"), false);
             assert!(
                 asks_first(&hub, &mut asks, "connector", &send).await,
-                "{mode:?}"
+                "{mode:?}: the old per-connector rule answers reads only"
             );
             let always = Decision::AllowAlways;
             let label = connector_label(&hub, &mut asks, "cap", send.clone(), always).await;
@@ -11699,14 +11977,14 @@ cat metrics/__init__.py; head -8 CHANGELOG.md; python -m unittest discover -s te
                 Some("send_email in Gmail (send)"),
                 "{mode:?}"
             );
-            assert!(
-                asks_first(&hub, &mut asks, "connector", &send).await,
-                "{mode:?}"
-            );
             assert_eq!(
                 hub.always_rules(),
                 vec!["connector:c-gmail", "connector:c-gmail:send"],
                 "{mode:?}"
+            );
+            assert!(
+                !asks_first(&hub, &mut asks, "connector", &send).await,
+                "{mode:?}: its own Always allow answers the next send"
             );
         }
     }
