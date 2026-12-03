@@ -858,6 +858,9 @@ CREATE TABLE IF NOT EXISTS routine_runs(
   note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER);
 CREATE INDEX IF NOT EXISTS routine_runs_teammate ON routine_runs(teammate, id DESC);
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- The uid a streamed reply is logged under, bound to its first row when that row is written, so its live events carry
+-- it before it is folded (`memlayers::oplog::THREADS_SCHEMA` binds it, the fold moves it, `msg_logged` spends it).
+CREATE TABLE IF NOT EXISTS sync_reply_uid(msg_id INTEGER PRIMARY KEY, uid TEXT NOT NULL);
 -- 1132: `messages.id` has no AUTOINCREMENT, so deleting the newest rows lets the next insert reuse an id at or below
 -- the search mark (`search::MARK`). Such a delete lowers the mark to the highest id left: nothing is indexed twice.
 CREATE TRIGGER IF NOT EXISTS search_mark_follows_delete AFTER DELETE ON messages
@@ -3271,8 +3274,9 @@ impl Store {
     }
     /// 1057: a reply that has ended is stored as one row. The thread's trailing streamed text rows (after its last other
     /// row) are folded into the newest of them, which keeps its id (and so stays unread and in its run). Left as they are
-    /// when they are fewer than two, mix runs (or run and no run), the thread is imported, or search already indexed part
-    /// of them. Rows written the old way read the same either way: a reader concatenates consecutive text rows.
+    /// when they are fewer than two, mix runs (or run and no run), or the thread is imported. When search had indexed
+    /// part of them already, the segment that holds them is rewritten in the same transaction ([`crate::search::refold`]).
+    /// Rows written the old way read the same either way: a reader concatenates consecutive text rows.
     /// The kept row takes the first folded row's created_at, so the reply shows when it started. A reader that pages
     /// agent text rows by id cursor may see the start of a reply again after a fold (the kept row now holds it).
     /// The fold and the search indexer each read and write inside one IMMEDIATE transaction, so neither acts on rows the
@@ -3330,7 +3334,7 @@ impl Store {
         } else {
             0
         };
-        if rows.len() < 2 || indexed >= first || imported || linked != want || mine != want {
+        if rows.len() < 2 || imported || linked != want || mine != want {
             return Ok(());
         }
         let mut delta = String::new();
@@ -3340,11 +3344,20 @@ impl Store {
                 _ => return Ok(()),
             }
         }
+        if indexed >= first {
+            crate::search::refold(&tx, thread_id, (first, last), indexed, &delta)?;
+        }
         let body = crate::json_to_string(&AgentEvent::Text { delta })
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         tx.execute(
             "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
             params![last, body, started],
+        )?;
+        // The reply's uid goes with its words onto the kept row.
+        tx.execute(
+            "UPDATE OR IGNORE sync_reply_uid SET msg_id=?2
+             WHERE msg_id=(SELECT MIN(msg_id) FROM sync_reply_uid WHERE msg_id>=?1 AND msg_id<?2)",
+            params![first, last],
         )?;
         tx.execute(
             "DELETE FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3",
@@ -3352,6 +3365,19 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The uid the newest reply streamed in thread `thread_id` is stored and logged under, bound when its first row was
+    /// written; `None` once it is logged, and before any reply.
+    pub fn reply_uid(&self, thread_id: i64) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT r.uid FROM sync_reply_uid r JOIN messages m ON m.id=r.msg_id WHERE m.thread_id=?1
+                 ORDER BY r.msg_id DESC LIMIT 1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()
     }
 
     /// [`Store::coalesce_reply`] for an ending event: a failed fold is logged once and never fails the event insert
@@ -5963,6 +5989,85 @@ mod tests {
         s.add_text_events(bare, &deltas[100..]).unwrap();
         s.record_event(bare, "claude", "d0", &done).unwrap();
         assert_eq!(reply_rows(&s, bare), (1, whole));
+    }
+
+    /// A reply's uid is bound when its first row is written, so its live events can carry it while it streams. It is the
+    /// uid of the one row the reply is folded into and of the `msg` operation that row travels as; the next reply gets
+    /// its own.
+    #[test]
+    fn a_replys_uid_is_bound_with_its_first_row_and_survives_the_fold() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        assert_eq!(s.reply_uid(t).unwrap(), None, "no reply yet");
+        let text = AgentEvent::Text {
+            delta: "Hello ".into(),
+        };
+        s.record_run_event_id("r", t, "claude", "d0", &text)
+            .unwrap();
+        let uid = s.reply_uid(t).unwrap().expect("bound with the first row");
+        s.add_run_text_events("r", t, &["there, ".into(), "friend.".into()])
+            .unwrap();
+        assert_eq!(s.reply_uid(t).unwrap().as_deref(), Some(uid.as_str()));
+        s.record_run_event_id("r", t, "claude", "d0", &done)
+            .unwrap();
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(
+            travelled,
+            [uid.clone()],
+            "one operation, under the reply's uid"
+        );
+        let rows: Vec<(String, String)> = s
+            .conn
+            .prepare("SELECT uid, body FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'")
+            .unwrap()
+            .query_map([t], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows.len(), 1, "folded into one row");
+        assert_eq!(rows[0].0, uid, "the row keeps the reply's uid");
+        s.add_run_text_events("r2", t, &["Next.".into()]).unwrap();
+        let next = s.reply_uid(t).unwrap().expect("the next reply's");
+        assert_ne!(next, uid);
+        // An event that ends a reply comes before the log takes it: the words after it are a reply of their own.
+        let u = s.create_thread("u", "claude", None).unwrap();
+        s.add_run_text_events("r", u, &["Looking ".into(), "now.".into()])
+            .unwrap();
+        let one = s.reply_uid(u).unwrap().unwrap();
+        let ended = AgentEvent::Error {
+            message: "A tool failed.".into(),
+        };
+        s.record_run_event_id("r", u, "claude", "d0", &ended)
+            .unwrap();
+        s.add_run_text_events("r", u, &["Found ".into(), "it.".into()])
+            .unwrap();
+        let two = s.reply_uid(u).unwrap().unwrap();
+        assert_ne!(one, two);
+        s.record_run_event_id("r", u, "claude", "d0", &done)
+            .unwrap();
+        let thread = s.sync_uid("thread", &u.to_string()).unwrap();
+        let replies: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| {
+                o.kind == "msg"
+                    && o.body.contains(&thread)
+                    && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+            })
+            .map(|o| o.uid)
+            .collect();
+        assert_eq!(replies, [one, two]);
     }
 
     /// A thread's rows say which turn wrote them, so a reader keys a turn's work on its id and not on where its rows

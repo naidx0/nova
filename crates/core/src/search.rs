@@ -251,6 +251,48 @@ fn unwrapped(text: &str) -> String {
 }
 
 /// One message being joined from its rows.
+/// A reply whose rows `first..=last` of `thread` are being folded into row `last` after the indexer read up to row
+/// `indexed` (at or past `first`): the segment holding them keeps what came before the reply, then the whole reply
+/// (`folded`) when the indexer had read all of it; otherwise the indexer adds the folded row when it reaches it. The
+/// segment moves onto the kept row when it started inside the reply, so the fold's delete leaves it.
+pub(crate) fn refold(
+    c: &rusqlite::Connection,
+    thread: i64,
+    (first, last): (i64, i64),
+    indexed: i64,
+    folded: &str,
+) -> rusqlite::Result<()> {
+    let Some((doc, from)): Option<(i64, i64)> = c
+        .query_row(
+            "SELECT id, ref FROM search_docs WHERE src='message' AND thread_id=?1 AND ref<=?2 ORDER BY ref DESC LIMIT 1",
+            rusqlite::params![thread, first],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let mut text = String::new();
+    let before: Vec<String> = c
+        .prepare_cached(
+            "SELECT body FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3 AND kind='text' ORDER BY id",
+        )?
+        .query_map(rusqlite::params![thread, from, first], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for body in &before {
+        text.push_str(&crate::unread::text_of(body));
+    }
+    if indexed >= last {
+        text.push_str(folded);
+    }
+    cap(&mut text);
+    c.execute(
+        "UPDATE search_docs SET body=?2, ref=CASE WHEN ref>=?3 THEN ?4 ELSE ref END WHERE id=?1",
+        rusqlite::params![doc, unwrapped(&text), first, last],
+    )?;
+    Ok(())
+}
+
 struct Seg {
     doc: Option<i64>,
     first: i64,
@@ -753,6 +795,77 @@ mod tests {
             )
             .unwrap();
         assert_eq!(dangling, 0, "a search segment points at a folded-away row");
+    }
+
+    /// A reply the indexer reached while it streamed is still stored as one row once it ends, and travels as one `msg`
+    /// operation, not one per streamed piece. Search finds it once and whole, whether the indexer had read part of it
+    /// or all of it.
+    #[test]
+    fn a_reply_indexed_while_it_streams_is_still_folded_into_one_row() {
+        let mut got = vec![];
+        for all_read in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Store::open(dir.path().join("sequence.db")).unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "Say something").unwrap();
+            s.add_run_text_events("r", t, &["quokka ".into(), "starts ".into()])
+                .unwrap();
+            s.index_messages().unwrap();
+            s.add_run_text_events("r", t, &["and ".into(), "zephyrine ".into(), "ends".into()])
+                .unwrap();
+            if all_read {
+                s.index_messages().unwrap();
+            }
+            let done = crate::AgentEvent::Done {
+                summary: String::new(),
+            };
+            s.record_run_event_id("r", t, "claude", "d0", &done)
+                .unwrap();
+            while s.index_messages().unwrap() {}
+            let rows: Vec<String> = s
+                .conn
+                .prepare(
+                    "SELECT body FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'",
+                )
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let device = s.mem_device().unwrap();
+            let ops = s
+                .mem_ops_since(&device, 0)
+                .unwrap()
+                .into_iter()
+                .filter(|o| {
+                    o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+                })
+                .count();
+            let docs: Vec<String> = s
+                .conn
+                .prepare("SELECT body FROM search_docs WHERE kind='message' AND thread_id=?1 AND role='agent'")
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            got.push((
+                all_read,
+                rows.len(),
+                ops,
+                docs,
+                find(&s, "quokka ").total,
+                find(&s, "zephyrine ").total,
+            ));
+        }
+        let whole = vec!["quokka starts and zephyrine ends".to_string()];
+        assert_eq!(
+            got,
+            [
+                (false, 1, 1, whole.clone(), 1, 1),
+                (true, 1, 1, whole, 1, 1)
+            ]
+        );
     }
 
     /// 1132: `messages.id` is reused once the newest rows are gone. A message added after deleting the newest thread
