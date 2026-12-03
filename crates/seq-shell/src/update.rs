@@ -250,8 +250,8 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
         return None;
     }
     let mut out = [0u8; N];
-    for (o, pair) in out.iter_mut().zip(s.chunks_exact(2)) {
-        *o = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    for (o, [h, l]) in out.iter_mut().zip(s.as_chunks::<2>().0) {
+        *o = ((*h as char).to_digit(16)? * 16 + (*l as char).to_digit(16)?) as u8;
     }
     Some(out)
 }

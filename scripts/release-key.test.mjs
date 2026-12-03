@@ -120,7 +120,7 @@ test("the leak scan finds a seed planted in each channel and encoding before it 
     const dir = world(t);
     const s = standIn(dir);
     const text = name !== "raw bytes";
-    if (text) spawnSync(s.tool, ["find-generic-password", value], { env: { ...process.env, PLANTED: value }, input: "" });
+    if (text) spawnSync(s.tool, ["find-generic-password", value], { env: { ...process.env, PLANTED: value }, input: "", windowsHide: true });
     mkdirSync(path.join(dir, "deep"));
     writeFileSync(path.join(dir, "deep", "planted"), value);
     const run = caught(dir, () => { process.stdout.write(value); process.stderr.write(value); return 0; });

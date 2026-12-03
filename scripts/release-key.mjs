@@ -31,7 +31,7 @@ export function main(argv, opts = {}) {
   };
   const replace = argv.includes("--replace");
   if (argv.some((a) => a !== "--replace")) return fail("usage: node scripts/release-key.mjs [--replace]");
-  const found = spawnSync(tool, ["find-generic-password", "-s", ITEM.service, "-a", ITEM.account], { stdio: "ignore" });
+  const found = spawnSync(tool, ["find-generic-password", "-s", ITEM.service, "-a", ITEM.account], { stdio: "ignore", windowsHide: true });
   if (found.error) return fail(`could not run ${tool}: ${found.error.message}`);
   if (found.status === 0 && !replace) {
     return fail(`your keychain already holds ${ITEM.service}. Run with --replace to make a new key; every Nova then needs its public key (docs/SIGNING.md).`);
@@ -41,7 +41,7 @@ export function main(argv, opts = {}) {
   const seed = raw(privateKey, "pkcs8");
   const hex = seed.toString("hex");
   const line = `add-generic-password -a ${ITEM.account} -s ${ITEM.service} -w ${hex} -T ""${replace ? " -U" : ""}\n`;
-  const put = spawnSync(tool, ["-i"], { input: line, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  const put = spawnSync(tool, ["-i"], { input: line, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   seed.fill(0);
   if (put.status !== 0) {
     const said = `${put.stderr ?? ""}`.split(new RegExp(hex, "gi")).join("<key>").trim().split("\n").pop();
