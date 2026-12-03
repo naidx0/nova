@@ -13,9 +13,13 @@ use std::sync::{Arc, Mutex};
 const FAKE_KEY: &str = "sk-test-0000000000000000";
 
 fn api() -> Api {
+    api_on(sequence_core::Store::memory_db().unwrap())
+}
+
+fn api_on(store: sequence_core::Store) -> Api {
     let (hub, _) = ApprovalHub::new(Mode::Ask);
     Api {
-        store: Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap())),
+        store: Arc::new(Mutex::new(store)),
         trace_db_path: None,
         hub,
         socket: PathBuf::new(),
@@ -197,8 +201,8 @@ fn a_refused_file_says_the_cores_sentence_and_writes_nothing() {
             say::NOT_A_TEAM.to_string(),
         ),
     ];
-    // One byte over the limit, refused by its size before it is read: its first byte is not UTF-8, so a read would
-    // answer "not a team file" instead.
+    // One byte over the limit: the size check before the read answers. Its first byte is not UTF-8, so a read that
+    // stopped short of the limit would answer "not a team file" instead.
     let huge = file("huge.nova-team.json", &[0xff]);
     std::fs::OpenOptions::new()
         .write(true)
@@ -269,13 +273,7 @@ fn a_path_that_is_not_a_regular_file_is_not_a_team_file() {
     let dir = Folder::new("not-a-file");
     let mut paths = vec![dir.0.clone()];
     #[cfg(unix)]
-    {
-        let fifo = dir.0.join("pipe.nova-team.json");
-        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-        // SAFETY: a valid C string naming a path inside the test's own folder.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        paths.push(fifo);
-    }
+    paths.push(fifo(&dir, "pipe.nova-team.json"));
     for path in paths {
         let home = dir.0.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -287,4 +285,73 @@ fn a_path_that_is_not_a_regular_file_is_not_a_team_file() {
             .expect("it returns at once");
         assert_eq!(got, Err(say::NOT_A_TEAM.to_string()));
     }
+}
+
+/// A device that reads without end (`/dev/zero`): not a regular file, so "not a team file" before a byte is read.
+/// Without the regular-file check it would be read up to the limit and answer "too big". (A named pipe cannot show this:
+/// opened without waiting, a pipe whose writer is still open answers its read with "would block" on its own.)
+#[cfg(unix)]
+#[test]
+fn a_device_is_not_a_team_file_before_it_is_read() {
+    let dir = Folder::new("device");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let home = dir.0.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            api()
+                .team_plan(std::path::Path::new("/dev/zero"), &home)
+                .map(|_| ()),
+        );
+    });
+    let got = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("it returns at once");
+    assert_eq!(got, Err(say::NOT_A_TEAM.to_string()));
+}
+
+#[cfg(unix)]
+fn fifo(dir: &Folder, name: &str) -> PathBuf {
+    let p = dir.0.join(name);
+    let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+    // SAFETY: a valid C string naming a path inside the test's own folder.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    p
+}
+
+/// A profile Nova cannot write (opened read-only) or read (its channels' table gone): the app's own sentence, never the
+/// database's words, and nothing written.
+#[test]
+fn a_profile_that_cannot_be_read_or_written_says_one_sentence() {
+    let dir = Folder::new("store-broken");
+    let db = dir.0.join("store.db");
+    let rw = api_on(sequence_core::Store::open(&db).unwrap());
+    pilot(&rw, "Scout");
+    let path = dir.0.join("Studio.nova-team.json");
+    std::fs::write(&path, json!({ "nova_team": 1, "name": "Studio", "pilots": [{ "name": "Bo", "agent": "claude" }] }).to_string()).unwrap();
+    let ro = api_on(sequence_core::Store::open_read_only(&db).unwrap());
+    let plan = ro.team_plan(&path, &dir.0).unwrap();
+    assert_eq!(
+        ro.team_import(&plan, &dir.0, "Jordan Lee").map(|_| ()),
+        Err(seq_shell::chat::TEAM_UNREACHABLE.to_string()),
+        "a read-only profile"
+    );
+    assert_eq!(pilots(&rw), ["Scout"], "nothing written");
+    // Control: the same plan imports through the writer.
+    rw.team_import(&plan, &dir.0, "Jordan Lee").unwrap();
+    assert_eq!(pilots(&rw), ["Bo", "Scout"]);
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch("DROP TABLE threads")
+        .unwrap();
+    let out = dir.0.join("Out.nova-team.json");
+    assert_eq!(
+        rw.team_export(&out, &dir.0),
+        Err(seq_shell::chat::TEAM_UNREACHABLE.to_string()),
+        "an unreadable profile"
+    );
+    assert!(!out.exists(), "no file");
+    assert_eq!(
+        rw.team_plan(&path, &dir.0).map(|_| ()),
+        Err(seq_shell::chat::TEAM_UNREACHABLE.to_string())
+    );
 }

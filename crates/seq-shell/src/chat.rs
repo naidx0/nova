@@ -117,8 +117,7 @@ static PILOTS: LazyLock<Mutex<PilotsWatch>> = LazyLock::new(Mutex::default);
 /// What Export team says when the file cannot be written where the person chose.
 pub const TEAM_UNWRITTEN: &str = "Nova could not write the team file there, so nothing was saved.";
 /// What Export team and Import team say when the profile's store cannot be reached.
-pub const TEAM_UNREACHABLE: &str =
-    "Nova could not reach your Pilots just now, so nothing was written.";
+pub const TEAM_UNREACHABLE: &str = teamfile::say::UNREACHABLE;
 
 /// A team file's text, read at most one byte past the limit.
 fn team_text(r: impl std::io::Read) -> Result<String, String> {
