@@ -271,7 +271,8 @@ impl Store {
         }
     }
 
-    /// Delete a workspace (its manager only): its links and members go, and its threads go back to Personal.
+    /// Delete a workspace (its manager only): its links, members, invitations and any old join-link rows go, and its
+    /// threads go back to Personal.
     pub fn delete_workspace(&self, ws: &str, by: &str) -> R<()> {
         self.not_personal(ws, "deleted")?;
         self.ws_manager(ws, by)?;
@@ -283,6 +284,7 @@ impl Store {
             "DELETE FROM workspace_links WHERE workspace=?1 OR other=?1",
             "DELETE FROM project_members WHERE project='workspace:'||?1",
             "DELETE FROM project_invites WHERE project='workspace:'||?1",
+            "DELETE FROM invite_links WHERE project='workspace:'||?1",
             "DELETE FROM workspaces WHERE id=?1",
         ] {
             tx.execute(sql, [ws])?;

@@ -307,3 +307,37 @@ fn workspace_icon_survives_reopen() {
         "sketch"
     );
 }
+
+/// Deleting a workspace leaves none of its join-link rows behind (a code made before would otherwise outlive it).
+#[test]
+fn deleting_a_workspace_takes_its_join_link_rows() {
+    let d = std::env::temp_dir().join(format!("seq-ws-dellinks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let gone = s.create_workspace("Gone", "ana").unwrap().id;
+    let kept = s.create_workspace("Kept", "ana").unwrap().id;
+    let c = rusqlite::Connection::open(&path).unwrap();
+    for (code, ws) in [("inv_gone", &gone), ("inv_kept", &kept)] {
+        c.execute(
+            "INSERT INTO invite_links(code,project,role,invited_by,max_uses,uses,state,created_at,expires_at)
+             VALUES(?1,'workspace:'||?2,'member','ana',5,0,'open',1,9999999999999)",
+            [code, ws.as_str()],
+        )
+        .unwrap();
+    }
+    s.delete_workspace(&gone, "ana").unwrap();
+    let left: Vec<String> = c
+        .prepare("SELECT code FROM invite_links ORDER BY code")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        left,
+        ["inv_kept"],
+        "the deleted workspace's row goes; another's is not touched"
+    );
+}
