@@ -1433,7 +1433,7 @@ pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
 pub fn side_toggle(view: &Entity<ThreadView>, cx: &App) -> Option<AnyElement> {
     use nova_kit::overlays::KitTooltip;
     let v = view.read(cx);
-    if !obs::has_side(v) || !side_list::has_rows(v, cx) {
+    if !obs::has_side(v) || !side_list::has_rows(v) {
         return None;
     }
     let words = if obs::collapsed(v) { "Expand side panel" } else { "Minimise side panel" };

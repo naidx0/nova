@@ -133,10 +133,11 @@ fn the_cards_compact_context_compacts(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(vcx, lines), 1, "Compact context compacted");
 }
 
-/// No usage said yet: no Context section at all, never an empty one. A stored coding thread nothing has run in yet.
+/// No usage said yet: the Context section reads the model's window with nothing used, never an empty or missing one,
+/// and offers no Compact context, as nothing is there to compact. A stored coding thread nothing has run in yet.
 /// Control: its card is drawn.
 #[gpui::test]
-fn no_usage_draws_no_context_section(cx: &mut TestAppContext) {
+fn no_usage_reads_the_models_window_and_offers_no_compact(cx: &mut TestAppContext) {
     init(cx);
     cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("cx-no-context"), cx));
     cx.executor().allow_parking();
@@ -156,9 +157,11 @@ fn no_usage_draws_no_context_section(cx: &mut TestAppContext) {
     open_card(vcx);
     assert!(at(vcx, "obs-card").is_some(), "control: the card is drawn");
     assert_eq!(view.read_with(vcx, |v, _| v.context), None, "no usage yet");
-    for sel in ["obs-head-context", "obs-context", "obs-compact"] {
-        assert!(at(vcx, sel).is_none(), "{sel}: no section without usage");
+    // Contract change: the section was left out until a run reported, so the card had no Context for the first turn.
+    for sel in ["obs-head-context", "obs-context", "obs-context-figure"] {
+        assert!(at(vcx, sel).is_some(), "{sel}: the model's window before the first turn");
     }
+    assert!(at(vcx, "obs-compact").is_none(), "nothing to compact yet");
 }
 
 /// A CLI that compacts its own session (Claude Code, Codex) gets Compact context; one that does not, none.
@@ -381,4 +384,66 @@ fn a_place_shows_its_folders_own_name() {
     let none = obs::Place::new("laptop", "This computer".into(), None);
     assert_eq!(none.words().as_ref(), "This computer", "no folder: the computer's name");
     assert_eq!(none.tip().as_ref(), "This computer");
+}
+
+/// Before a run reported, only a thread one model answers in reads a window: a coding thread and a one-agent chat do; a
+/// group (of people, or of several agents), a channel that is a room and a person's DM have no model whose window it
+/// is, so they read none.
+#[gpui::test]
+fn only_a_thread_one_model_answers_reads_a_window_before_a_run(cx: &mut TestAppContext) {
+    use super::data::Kind;
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("cx-whose-window"), cx));
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let dir = nova_data::testing::TestDir::new("cx-whose-window");
+    let folder = dir.path().join("demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (coding, chat) = {
+        let s = api.store.lock().unwrap();
+        let coding = s.create_thread_as("Coding", "claude", None, "chat", Some(&folder.to_string_lossy())).unwrap();
+        let chat = s.create_thread_as("Chat", "claude", None, "chat", None).unwrap();
+        (coding, chat)
+    };
+    let open = |id: i64, cx: &mut TestAppContext| cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx)).0;
+    for (id, what) in [(coding, "a coding thread"), (chat, "a one-agent chat")] {
+        let view = open(id, cx);
+        assert!(cx.read(|cx| view.read(cx).fill(cx)).is_some(), "control: {what} reads its model's window");
+    }
+    type Make = fn(&mut ThreadView);
+    let rooms: [(&str, Make); 3] = [
+        ("a group", |v| v.model.kind = Kind::Group),
+        ("a channel that is a room", |v| {
+            v.model.kind = Kind::Channel;
+            v.turns = false;
+            v.coding = false;
+        }),
+        ("a person's DM", |v| {
+            v.model.kind = Kind::Dm;
+            v.model.pilot = None;
+        }),
+    ];
+    for (what, make) in rooms {
+        let view = open(chat, cx);
+        cx.update(|cx| view.update(cx, |v, _| make(v)));
+        assert!(cx.read(|cx| view.read(cx).fill(cx)).is_none(), "{what}: no model's window");
+    }
+}
+
+/// A window read before the agent reported its models follows the report: the thread's model, unknown at the open,
+/// reads its own window once the models cache has it.
+#[gpui::test]
+fn the_window_before_a_run_follows_the_models_the_agent_reports(cx: &mut TestAppContext) {
+    init(cx);
+    cx.update(|cx| nova_data::install(nova_data::testing::boot_fakes("cx-window-later"), cx));
+    let api = cx.update(|cx| nova_data::api(cx).unwrap());
+    let id = api.store.lock().unwrap().create_thread_as("Chat", "claude", None, "chat", None).unwrap();
+    let view = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(id)), cx)).0;
+    cx.update(|cx| view.update(cx, |v, _| v.model.real.as_mut().unwrap().model = Some("claude-test-9".into())));
+    let window = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).fill(cx).map(|f| f.window));
+    assert_ne!(window(cx), Some(77_000), "control: nothing reported that window yet");
+    let model = serde_json::json!({ "id": "claude-test-9", "name": "claude-test-9", "desc": "", "context": 77000, "efforts": [], "recommended": null });
+    let mut cache = seq_providers::models::Cache::default();
+    cache.providers.insert("claude".into(), seq_providers::models::CacheEntry { at_ms: 0, version: None, models: vec![serde_json::from_value(model).unwrap()] });
+    cache.save(&seq_providers::models::cache_path(&nova_data::seq_shell::live::data_dir())).unwrap();
+    assert_eq!(window(cx), Some(77_000), "the reported model's window");
 }

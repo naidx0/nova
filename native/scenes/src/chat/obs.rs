@@ -1447,8 +1447,9 @@ pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<
     div().id(sel).debug_selector(move || sel.into()).flex_none().px(u(x)).flex().flex_col().child(line).children(compact.map(|c| div().flex().child(c)))
 }
 
-/// Context, its own section after Usage: its head says the word, then [`context_lines`]. Nothing until a run said how
-/// full it is; Compact context only where the thread's CLI compacts its own session.
+/// Context, its own section after Usage: its head says the word, then [`context_lines`]. Before a run said how full it
+/// is, the model's window with nothing used; Compact context only where the thread's CLI compacts its own session and
+/// something is there to compact.
 fn context(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let t = cx.theme().clone();
     let Some(f) = r.context else { return Vec::new() };
@@ -1458,7 +1459,7 @@ fn context(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App
         return out;
     }
     let host = view.clone();
-    let compact = r.compacts.then(|| {
+    let compact = (r.compacts && f.used > 0).then(|| {
         let word = nova_kit::controls::Button::quiet_text("obs-compact-button", super::strip::COMPACT).on_click(move |_, _, cx| host.update(cx, |v, cx| v.compact(cx)));
         div().id("obs-compact").flex_none().debug_selector(|| "obs-compact".into()).child(word).into_any_element()
     });

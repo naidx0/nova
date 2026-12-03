@@ -476,12 +476,15 @@ impl Store {
 
     /// The newest `limit` text messages of a thread with their authors, oldest first.
     pub fn transcript(&self, thread_id: i64, limit: i64) -> rusqlite::Result<Vec<Said>> {
+        // A message sent again reads once, as the send that carried it: its copies are asked for on top and dropped.
+        let resent = self.resent_messages(thread_id)?;
+        let more = i64::try_from(resent.len()).unwrap_or(0);
         let mut s = self.conn.prepare_cached(
             "SELECT id,role,author,CASE WHEN role='agent' AND json_valid(body) THEN COALESCE(json_extract(body,'$.delta'),body)
              ELSE body END FROM (SELECT id,role,author,body FROM messages WHERE thread_id=?1 AND kind='text'
              ORDER BY id DESC LIMIT ?2) ORDER BY id",
         )?;
-        let r = s.query_map(params![thread_id, limit], |r| {
+        let r = s.query_map(params![thread_id, limit.saturating_add(more)], |r| {
             Ok(Said {
                 id: r.get(0)?,
                 role: r.get(1)?,
@@ -489,7 +492,14 @@ impl Store {
                 body: r.get(3)?,
             })
         })?;
-        r.collect()
+        let mut said: Vec<Said> = r
+            .filter(|s| !s.as_ref().is_ok_and(|s| resent.contains(&s.id)))
+            .collect::<rusqlite::Result<_>>()?;
+        let extra = said
+            .len()
+            .saturating_sub(usize::try_from(limit).unwrap_or(0));
+        said.drain(..extra);
+        Ok(said)
     }
 
     /// The files a thread's runs, and its sub-threads' runs, edited that were there before them (their "Edited"

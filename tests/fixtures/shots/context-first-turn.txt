@@ -1,0 +1,23 @@
+# A real-app script for a pull request's `shots` block: a new thread's first turn, still running. Its side panel's
+# Context row and the run card's Context section read the model's window with nothing used, before the run reports
+# how full it is. CI runs it once per theme and sets the theme itself.
+connect claude
+wait 1500
+click nav-slot-0
+wait composer-new-model-name
+key escape
+click composer-new-box
+type SLOWSTEP 8 make the header stay put when the page scrolls
+send
+wait side-list-context
+wait 1500
+shot throwaway
+wait 300
+shot first-turn-panel
+click side-list-context
+wait obs-context
+wait 300
+shot throwaway
+wait 300
+shot first-turn-card
+quit

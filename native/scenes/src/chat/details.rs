@@ -946,7 +946,7 @@ pub(super) fn more(v: &ThreadView, view: &Entity<ThreadView>, working: bool, _wi
     // room before the CLI compacts, the totals, the bar with its tick, and Compact context on its own line.
     if let Some(f) = v.fill(cx) {
         let host = view.clone();
-        let compact = v.offers_compact().then(|| {
+        let compact = (v.offers_compact() && f.used > 0).then(|| {
             let word = Button::quiet_text("details-compact-button", super::strip::COMPACT).on_click(move |_, _, cx| host.update(cx, |v, cx| v.compact(cx)));
             div().id("details-compact").flex_none().debug_selector(|| "details-compact".into()).child(word).into_any_element()
         });
