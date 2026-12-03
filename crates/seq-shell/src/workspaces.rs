@@ -162,61 +162,6 @@ mod tests {
     use super::*;
     use sequence_core::members::Loopback;
 
-    /// The `pub fn`s in `src` that hand the one-machine loopback (`team::NET`) to the core, by name.
-    fn loopback_users(src: &str) -> Vec<String> {
-        let mut at = String::new();
-        let mut out = vec![];
-        for line in src.lines() {
-            if let Some(rest) = line.trim_start().strip_prefix("pub fn ") {
-                at = rest
-                    .split(['(', '<'])
-                    .next()
-                    .unwrap_or_default()
-                    .to_string();
-            }
-            if line.contains("&*") && line.contains("NET") && !line.trim_start().starts_with("//") {
-                out.push(at.clone());
-            }
-        }
-        out
-    }
-
-    /// An invite that stays on this computer reaches nobody, so no shell method may send one through the loopback; only
-    /// an accept with no relay set takes it (`members_accept`). `workspace_invite` did, and nothing in the app called it.
-    #[test]
-    fn only_an_accept_takes_the_loopback() {
-        assert_eq!(
-            loopback_users("pub fn a(&self) {\n    f(&*NET, x)\n}\npub fn b() {}\n"),
-            ["a"],
-            "control: a planted user is found"
-        );
-        assert!(
-            loopback_users("pub fn a(&self) {\n    // &*NET\n    f(t)\n}\n").is_empty(),
-            "control: a comment is not a use"
-        );
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut users = vec![];
-        let mut stack = vec![dir];
-        while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    let src = std::fs::read_to_string(&p).unwrap();
-                    // Product code only: a file's tests may build their own loopback.
-                    let product = src
-                        .split("#[cfg(test)]\nmod tests")
-                        .next()
-                        .unwrap_or_default();
-                    users.extend(loopback_users(product));
-                }
-            }
-        }
-        users.sort();
-        assert_eq!(users, ["members_accept"]);
-    }
-
     #[test]
     fn workspace_commands_scope_access() {
         let d = std::env::temp_dir().join(format!("nova-wscmd-{}", std::process::id()));

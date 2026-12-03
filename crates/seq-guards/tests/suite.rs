@@ -18,6 +18,8 @@ mod guards;
 mod insecure_relay_tls;
 #[path = "line_endings.rs"]
 mod line_endings;
+#[path = "member_loopback.rs"]
+mod member_loopback;
 #[path = "native_emoji_table.rs"]
 mod native_emoji_table;
 #[path = "native_image_codecs.rs"]
