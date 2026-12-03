@@ -7,6 +7,7 @@ Usage: fake-agent [-p PROMPT] [--model NAME] [--fail]
                   [--ask "git fetch"]                      command to ask approval for (default "git fetch")
                   [--grandchild DIR]                       write DIR/agent.pid, spawn a sleeper that writes DIR/grandchild.pid, hang
 Env: FAKE_AGENT_DELAY seconds between lines (default 0.05)
+     FAKE_AGENT_HOLD DIR   after the first line, write DIR/<pid> and wait until DIR/go exists or DIR is gone
 """
 import json, os, subprocess, sys, time
 
@@ -53,6 +54,10 @@ def ask_mcp():
     return verdict["behavior"] == "allow"
 
 emit({"type": "session", "session_id": f"fake-{os.getpid()}", "model": model})
+hold = os.environ.get("FAKE_AGENT_HOLD")
+if hold:
+    open(os.path.join(hold, str(os.getpid())), "w").close()
+    while os.path.isdir(hold) and not os.path.exists(os.path.join(hold, "go")): time.sleep(0.01)
 
 def hang_with_grandchild(d):
     """Record our pid, spawn a long-sleeping grandchild that records its own, then hang."""
