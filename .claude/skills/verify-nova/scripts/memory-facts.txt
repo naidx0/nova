@@ -1,0 +1,57 @@
+# memory-facts: a chat leaves facts, not copies of its lines. Three exchanges in a channel with one Pilot: the fake
+# cheap model (fake-claude, "You keep a memory of facts") keeps "we decided ..." as a project fact and "I prefer ..." as
+# one about the person. The Memory page's Recent rows show each fact with its type, its chat and the Pilot, newest
+# first; the newest is about 300 characters and clips on its row. A row opens the fact whole; its From link opens the
+# chat at the line it came from.
+connect claude
+pilot Ada
+channel planner ada
+wait 1500
+theme light
+wait 300
+type @Ada we decided to ship the planner in March.
+send
+wait 8000
+type @Ada I prefer short answers with the code first.
+send
+wait 8000
+type @Ada we decided to keep the planner offline first so a family can plan a week of meals on a train with no signal, sync the shopping list when the phone is back online, never ask for an account before the first plan is made, and show the price of each basket next to the store it comes from.
+send
+wait 10000
+open page:memory
+wait memory-recent-row-2
+wait 300
+shot 01-recent-light
+theme dark
+wait 300
+shot 02-recent-dark
+window 720 480
+wait 300
+scroll home-page-column -400
+wait 300
+shot 03-small-dark
+theme light
+wait 300
+shot 04-small-light
+window 1400 964
+wait 300
+click memory-recent-row-0
+wait memory-item-card
+wait 300
+shot 05-long-fact-open-light
+theme dark
+wait 300
+shot 06-long-fact-open-dark
+key escape
+wait 500
+click memory-recent-row-2
+wait memory-item-source
+wait 300
+shot 07-fact-open-dark
+click memory-item-source
+wait 1500
+shot 08-chat-dark
+theme light
+wait 300
+shot 09-chat-light
+quit

@@ -1080,7 +1080,7 @@ fn a_fact_from_a_chat_is_a_recent_row_with_its_type_and_chat(cx: &mut TestAppCon
     let api = boot(cx, "memory-page-facts");
     let (t, line, uid) = learned(&api, None, "We decided to ship the planner in March.", "project | Planner launch | The planner ships in March. | 1");
     let mut vcx = overview(cx);
-    assert!(drawn(&mut vcx, format!("memory-recent-{uid}")), "the fact is a recent row");
+    assert!(drawn(&mut vcx, format!("memory-recent-{uid}")) && drawn(&mut vcx, "memory-recent-row-0".into()), "the fact is the first recent row");
     let rows = vcx.update(|_, cx| cx.global_mut::<Ui>().memory().map(|m| m.notes).unwrap_or_default());
     assert_eq!(rows.len(), 1, "one fact, no copied line: {:?}", rows.iter().map(|n| n.text.clone()).collect::<Vec<_>>());
     assert!(drawn(&mut vcx, format!("memory-recent-{uid}-detail")), "what it is and where it came from stand beside its words");

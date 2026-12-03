@@ -458,17 +458,20 @@ fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
         let t = cx.theme().clone();
         return sec.child(row("memory-recent-none", "Facts your chats leave will show up here.").flush().role(Role::BODY).title_color(t.text3));
     }
-    for n in notes.iter().take(LATEST) {
+    for (i, n) in notes.iter().take(LATEST).enumerate() {
         let uid = n.uid.clone();
         let lead = super::author_face(n, team, super::READER_MARK, cx);
+        let at = format!("memory-recent-row-{i}");
         sec = sec.child(
-            row(format!("memory-recent-{}", n.uid), n.text.clone())
-                .flush()
-                .role(Role::BODY)
-                .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
-                .sub(super::byline(n, team, cx))
-                .right(meta(n.when.clone(), cx))
-                .on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
+            div().debug_selector(move || at).child(
+                row(format!("memory-recent-{}", n.uid), n.text.clone())
+                    .flush()
+                    .role(Role::BODY)
+                    .lead(lead, super::READER_MARK_X, super::READER_TITLE_X)
+                    .sub(super::byline(n, team, cx))
+                    .right(meta(n.when.clone(), cx))
+                    .on_click(move |_, w, cx| super::open_item(&uid, w, cx)),
+            ),
         );
     }
     sec
