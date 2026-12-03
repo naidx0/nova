@@ -553,12 +553,19 @@ fn restart(p: &Pc) {
     (p.peers.with(|m| m.set_tap(Arc::default()))).unwrap();
 }
 
-/// The studio restarts while its thread is open here and idle (back, it serves none of the watches it served, and the
-/// link drops and comes back): the laptop finds out its watch is gone and watches again, so the studio's next turn
-/// streams here. Controls: the studio served the laptop's watch before the restart, and none after it. This is the case
-/// where the laptop's cursor after the link came back reaches the studio (the studio agreed a new session first, for
-/// its own watch of the laptop's shell) and is answered with the watch's end; the case where that cursor is lost is
-/// `a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again`.
+/// The ids of the watches `env`'s computer serves `to`, shells and threads, as its last pass left them.
+fn served_to(env: &EnvHandle, to: KeyId) -> BTreeSet<u64> {
+    (env.ledger.lock().unwrap().served.iter())
+        .filter(|(k, _)| *k == to)
+        .map(|(_, id)| *id)
+        .collect()
+}
+
+/// The studio restarts while its thread is open here and idle (back, it serves none of the watches it served and tells
+/// the laptop each is over, and the link drops and comes back): the laptop watches again, so the studio's next turn
+/// streams here. Controls: the studio served the laptop's watch before the restart, and none of the watches it served
+/// after it. A cursor of the laptop's that reaches the studio after the link came back is answered with the end too;
+/// the case where it is lost is `a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_computer_that_restarts_while_its_thread_is_open_here_and_idle_is_watched_again() {
     let net = MemNetwork::new();
@@ -577,10 +584,15 @@ async fn a_computer_that_restarts_while_its_thread_is_open_here_and_idle_is_watc
     })
     .await;
 
+    // The studio used to serve nothing until the laptop's cursor came; it now ends the old watches itself, and the
+    // laptop watches again at once, so what holds after the restart is that none of the old watches is served.
+    let old = served_to(&there, laptop.key);
+    assert!(!old.is_empty(), "control: the studio served the laptop");
     restart(&studio);
-    until("control: the studio restarted and serves no watch", || {
-        there.watched.load(SeqCst) == 0
-    })
+    until(
+        "control: the studio serves none of the watches it served",
+        || served_to(&there, laptop.key).is_disjoint(&old),
+    )
     .await;
     net.cut(laptop.key, studio.key);
     assert!(net.mend(laptop.key, studio.key));
@@ -600,10 +612,11 @@ async fn a_computer_that_restarts_while_its_thread_is_open_here_and_idle_is_watc
     run.await.unwrap().unwrap();
 }
 
-/// The studio restarts mid-turn while its thread is open here, and the turn does not survive the restart (it ends with
-/// nothing of it reaching the laptop, and a watch that starts after it never carries it): back, what the window showed
-/// of the turn ends, the window reads the thread as stored, and the thread is watched again. Controls: the window showed
-/// the turn's first words before the restart; the studio served no watch after it.
+/// The studio restarts mid-turn while its thread is open here, and the turn does not survive the restart (it ends,
+/// with the link down, with nothing of it reaching the laptop, and a watch that starts after it never carries it): back,
+/// what the window showed of the turn ends, the window reads the thread as stored, and the thread is watched again.
+/// Controls: the window showed the turn's first words before the restart; the studio served none of its old watches
+/// after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
     let net = MemNetwork::new();
@@ -629,15 +642,22 @@ async fn a_turn_going_when_its_computer_restarts_ends_on_screen_here() {
     })
     .await;
 
+    // The studio used to serve nothing until the laptop's cursor came, so the turn ended unseen after the restart; it
+    // now ends the old watches itself and the laptop watches again at once, joining a turn still going. So the link is
+    // down through the restart and the turn's end, and what holds after the restart is that none of the old watches is
+    // served.
+    let old = served_to(&there, laptop.key);
+    assert!(!old.is_empty(), "control: the studio served the laptop");
+    net.cut(laptop.key, studio.key);
     restart(&studio);
-    until("control: the studio restarted and serves no watch", || {
-        there.watched.load(SeqCst) == 0
-    })
+    until(
+        "control: the studio serves none of the watches it served",
+        || served_to(&there, laptop.key).is_disjoint(&old),
+    )
     .await;
     tx.send(end()).await.unwrap();
     drop(tx);
     run.await.unwrap().unwrap();
-    net.cut(laptop.key, studio.key);
     assert!(net.mend(laptop.key, studio.key));
     until("the laptop watches the studio's thread again", || {
         there.watched.load(SeqCst) == 1
@@ -1400,9 +1420,10 @@ async fn a_thread_streaming_here_reads_off_when_its_computer_goes_while_its_shel
 
 /// The studio restarts while the laptop watches its shell and holds its thread open, idle; the link drops and comes
 /// back, and the laptop's first frames after it (its cursors, one per watch) are lost on the way, as a frame sent on a
-/// session the studio no longer has is: with no other link event, each watch has no sign of life in a few seconds, so
-/// the laptop lets it go and watches again. The studio serves the thread's watch again and the laptop reads the status
-/// it says now. Controls: the frames were lost; the studio served no watch after its restart.
+/// session the studio no longer has is: with no other link event, a watch the studio no longer serves has no sign of
+/// life in a few seconds, so the laptop lets it go and watches again. The studio serves the thread's watch again and
+/// the laptop reads the status it says now. Controls: the frames were lost; the studio served none of its old watches
+/// after its restart (it now tells the laptop their end itself, so the laptop may watch again before the link drops).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again() {
     let net = MemNetwork::new();
@@ -1422,10 +1443,15 @@ async fn a_watch_whose_cursor_is_lost_after_the_link_comes_back_is_watched_again
     .await;
 
     let reads = there.reads.load(SeqCst);
+    // The studio used to serve nothing until the laptop's cursor came; it now ends the old watches itself, and the
+    // laptop watches again at once, so what holds after the restart is that none of the old watches is served.
+    let old = served_to(&there, laptop.key);
+    assert!(!old.is_empty(), "control: the studio served the laptop");
     restart(&studio);
-    until("control: the studio restarted and serves no watch", || {
-        there.watched.load(SeqCst) == 0 && there.reads.load(SeqCst) > reads
-    })
+    until(
+        "control: the studio serves none of the watches it served",
+        || served_to(&there, laptop.key).is_disjoint(&old) && there.reads.load(SeqCst) > reads,
+    )
     .await;
     studio
         .store
