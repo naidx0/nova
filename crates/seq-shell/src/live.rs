@@ -5737,7 +5737,7 @@ impl Live {
             .store
             .lock()
             .unwrap()
-            .app_settings_explicit_permission(None)
+            .app_settings_explicit_permission()
             .unwrap_or_else(|| {
                 sequence_core::router::load(&self.data.join("agent-settings.json")).permission
             });

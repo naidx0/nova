@@ -722,7 +722,7 @@ mod tests {
         // Unanswered card applies nothing.
         assert_eq!(s.apply_approved_settings_card(t, ask).unwrap(), None);
         assert_eq!(
-            s.app_settings_explicit_permission(None),
+            s.app_settings_explicit_permission(),
             None,
             "untouched permission stays None"
         );
@@ -731,7 +731,7 @@ mod tests {
         let applied = s.apply_approved_settings_card(t, ask).unwrap().unwrap();
         assert_eq!(applied["values"]["permission"], "ask_first");
         assert_eq!(
-            s.app_settings_explicit_permission(None),
+            s.app_settings_explicit_permission(),
             Some(crate::approval::Mode::Ask)
         );
         let count_after_ui = rows(&s, t).len();

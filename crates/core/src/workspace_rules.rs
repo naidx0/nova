@@ -66,7 +66,8 @@ pub fn valid(v: &Value) -> bool {
 /// Pin thread `thread_id`'s workspace to run `run_id`, after the run's mode is set: its admins' policy (the ceiling
 /// and the connector gates, [`ApprovalHub::set_run_workspace_policy`]) and its own access
 /// ([`ApprovalHub::set_run_workspace_access`]). The one place a run start does either (`seq-guards` checks), so no start
-/// keeps one and drops the other. Returns the policy. A thread in no workspace pins nothing.
+/// keeps one and drops the other. Returns the policy. A thread in no workspace pins nothing; a workspace or a policy
+/// that cannot be read holds the run closed ([`WorkspaceAccess::closed`]).
 pub fn pin_workspace(
     hub: &ApprovalHub,
     store: &Store,
@@ -80,7 +81,13 @@ pub fn pin_workspace(
             return None;
         }
     };
-    let policy = store.workspace_policy(&ws).ok().flatten();
+    let policy = match store.workspace_policy(&ws) {
+        Ok(p) => p,
+        Err(_) => {
+            hub.set_run_workspace_access(run_id, &WorkspaceAccess::closed());
+            return None;
+        }
+    };
     if let Some(p) = &policy {
         hub.set_run_workspace_policy(run_id, p);
     }
@@ -91,7 +98,7 @@ pub fn pin_workspace(
 impl Store {
     /// What workspace `ws` adds to its runs, read from its own settings document. Fails closed: a document that cannot
     /// be read, a permission word this build does not know or a rules value that is not an object holds the run to Ask
-    /// with every kind of act asking. An unknown entry inside rules is ignored.
+    /// with every kind of act asking. An unknown kind inside rules is ignored; a known kind with an unknown answer asks.
     pub fn workspace_access(&self, ws: &str) -> WorkspaceAccess {
         let closed = WorkspaceAccess::closed();
         let doc = match self.kv(&format!("settings.workspace.{}", ws.trim())) {
@@ -114,10 +121,16 @@ impl Store {
             Some(Value::Object(r)) => r.clone(),
             Some(_) => return closed,
         };
+        // A known kind answered with a word this build does not know (a newer build's) asks.
+        let answer = |w: &str| match rules.get(w) {
+            None | Some(Value::Null) => None,
+            Some(a) if a.as_str() == Some(ALLOW) => Some(ALLOW),
+            Some(_) => Some(ASK),
+        };
         let pick = |want: &str| -> Vec<String> {
             GUARDRAIL_WORDS
                 .iter()
-                .filter(|w| rules.get(**w).and_then(Value::as_str) == Some(want))
+                .filter(|w| answer(w) == Some(want))
                 .map(|w| w.to_string())
                 .collect()
         };
@@ -184,34 +197,79 @@ mod tests {
         }
     }
 
-    /// Main's saved mode read for a workspace is never wider than Main: a hand-written wider value reads as Main's. With
-    /// no mode saved for Main it says nothing; a run start reads Main's own file and `pin_workspace` narrows that (Ship:
-    /// `live::rev1247::a_workspace_on_auto_ships_as_auto_with_no_mode_saved_for_main`).
+    /// Main's saved mode is read in one place, with nothing to say about a workspace: a workspace's stored mode never
+    /// changes it, and with no mode saved for Main it says nothing. A workspace narrows through `applies` and
+    /// `pin_workspace` (Ship: `live::rev1247::a_workspace_on_auto_ships_as_auto_with_no_mode_saved_for_main`).
+    /// Changed contract: it took a workspace and narrowed by it, which no product caller ever passed.
     #[test]
-    fn the_explicit_permission_of_a_workspace_is_never_wider_than_mains() {
+    fn mains_saved_mode_is_mains_own_and_a_workspace_narrows_through_applies() {
         let s = Store::memory_db().unwrap();
         let ws = s.create_workspace("Studio", "me").unwrap().id;
-        s.app_settings_set(Some(&ws), &json!({ "permission": "full_autonomy" }))
-            .unwrap();
-        assert_eq!(
-            s.app_settings_explicit_permission(Some(&ws)),
-            None,
-            "Main saved none"
-        );
-        s.app_settings_set(None, &json!({ "permission": "act_then_tell" }))
-            .unwrap();
-        assert_eq!(
-            s.app_settings_explicit_permission(Some(&ws)),
-            Some(Mode::Auto)
-        );
-        s.app_settings_set(None, &json!({ "permission": "full_autonomy" }))
-            .unwrap();
         s.app_settings_set(Some(&ws), &json!({ "permission": "act_then_tell" }))
             .unwrap();
         assert_eq!(
-            s.app_settings_explicit_permission(Some(&ws)),
-            Some(Mode::Auto),
-            "control: it narrows"
+            s.app_settings_explicit_permission(),
+            None,
+            "Main saved none"
+        );
+        s.app_settings_set(None, &json!({ "permission": "full_autonomy" }))
+            .unwrap();
+        assert_eq!(s.app_settings_explicit_permission(), Some(Mode::Skip));
+        assert_eq!(
+            applies(Mode::Skip, &s.workspace_access(&ws)),
+            Mode::Auto,
+            "the workspace narrows it"
+        );
+    }
+
+    /// A policy the admins set that cannot be read holds the run as a workspace that cannot be read does: Ask, every
+    /// kind asking.
+    #[test]
+    fn a_policy_that_cannot_be_read_holds_the_run_to_ask() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        let t = s.create_thread("Tidy up", "claude", None).unwrap();
+        s.set_thread_workspace(t, &ws).unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO workspace_policies(workspace, policy, updated_at) VALUES(?1, '{not json', 0)",
+                [&ws],
+            )
+            .unwrap();
+        assert!(s.workspace_policy(&ws).is_err(), "the read fails");
+        let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("r", Mode::Skip);
+        pin_workspace(&hub, &s, t, "r");
+        assert_eq!(hub.run_mode("r"), Mode::Ask);
+        let (hub, _rx) = ApprovalHub::new(Mode::Skip);
+        let home = s.create_thread("Home", "claude", None).unwrap();
+        hub.set_run_mode("h", Mode::Skip);
+        pin_workspace(&hub, &s, home, "h");
+        assert_eq!(
+            hub.run_mode("h"),
+            Mode::Skip,
+            "control: a thread in no workspace"
+        );
+    }
+
+    /// A known kind with an answer this build does not know (a newer build's word) asks: it never falls back to the mode.
+    #[test]
+    fn a_known_kind_with_an_unknown_answer_asks() {
+        let s = Store::memory_db().unwrap();
+        let ws = s.create_workspace("Studio", "me").unwrap().id;
+        s.set_kv(
+            &format!("settings.workspace.{ws}"),
+            r#"{"rules":{"install":"never","delete":"allow"}}"#,
+        )
+        .unwrap();
+        let a = s.workspace_access(&ws);
+        assert_eq!(
+            (a.cap, a.ask, a.allow),
+            (
+                None,
+                vec!["install".to_string()],
+                vec!["delete".to_string()]
+            )
         );
     }
 
@@ -268,7 +326,9 @@ mod tests {
         }
         s.set_kv(
             &key,
-            r#"{"rules":{"delete":"ask","install":"allow","fly":"allow","publish":"sometimes"}}"#,
+            // A known kind with an unknown answer asks now (`a_known_kind_with_an_unknown_answer_asks`), so this row
+            // keeps the unknown kind only.
+            r#"{"rules":{"delete":"ask","install":"allow","fly":"allow"}}"#,
         )
         .unwrap();
         let a = s.workspace_access(&ws);
@@ -488,6 +548,10 @@ mod tests {
                 crate::connectors::APPROVAL_TOOL,
                 json!({"connector": "c-stripe", "name": "Stripe", "tool": "email_invoice", "scope": "write"}),
             );
+            let notes = (
+                crate::connectors::APPROVAL_TOOL,
+                json!({"connector": "c-notes", "name": "Notes", "tool": "create_page", "scope": "write"}),
+            );
             let mut n = 0;
             for ((tool, input), words, runs) in [
                 (bash("npm install left-pad"), &["install"][..], true),
@@ -524,6 +588,13 @@ mod tests {
                 (bash("rm -rf ~/install"), &["install"], false),
                 (invoice.clone(), &["spend"], false),
                 (invoice.clone(), &["spend", "email"], true),
+                // A connector call's kinds come from its connector id, name and tool words alone: words of no kind are
+                // covered by no Allow.
+                (
+                    notes,
+                    &["email", "spend", "delete", "publish", "install"],
+                    false,
+                ),
             ] {
                 for allow in [false, true] {
                     n += 1;
