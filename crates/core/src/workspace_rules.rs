@@ -348,6 +348,8 @@ mod tests {
         #[derive(Debug, Clone, Copy)]
         enum Who {
             Own,
+            /// The person's own run as a turn starts it: with the guardrails pinned, none of them on.
+            Guarded,
             Friend,
             Device,
             Nobody,
@@ -357,6 +359,10 @@ mod tests {
         fn seat(hub: &ApprovalHub, run: &str, who: Who, mode: Mode) {
             match who {
                 Who::Own => hub.set_run_mode(run, mode),
+                Who::Guarded => {
+                    hub.set_run_mode(run, mode);
+                    hub.set_run_pilot(run, false, &[]);
+                }
                 Who::Friend => hub.set_run_peer(run, mode),
                 Who::Device => hub.set_run_device(run, mode, 20, None),
                 Who::Nobody => hub.set_run_held_with_mode(run, 20, mode),
@@ -390,6 +396,7 @@ mod tests {
                     for answer in [None, Some(ASK), Some(ALLOW)] {
                         for who in [
                             Who::Own,
+                            Who::Guarded,
                             Who::Friend,
                             Who::Device,
                             Who::Nobody,
