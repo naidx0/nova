@@ -895,10 +895,12 @@ impl Circle {
             })
             .collect();
         // Seen, judged by what each entry's signer was when it signed: the founding vouches; so does a code's add or a
-        // `Seen` that the paper key signed, or that a computer signed while the person had seen it: an add of it that
-        // vouches in the entry's history, or a `Seen` of it that vouches, saw an add of it the entry rests on, and does
-        // not hold the entry in its own history (a `Seen` is a leaf, in no entry's history, and hangs on the heads, so
-        // what came before it is in its history), with no removal in the entry's history taking that add out. An
+        // `Seen` that the paper key signed, or that a computer signed while the person had seen it, and an enrolment a
+        // computer signed while the person had seen it. Seen then: an add of it that vouches in the entry's history,
+        // or a `Seen` of it that vouches, saw an add of it the entry rests on, and does not hold the entry in its own
+        // history (a `Seen` is a leaf, in no entry's history, and hangs on the heads, so what came before it is in its
+        // history), with no removal in the entry's history taking that add out. The paper key speaks only through an
+        // enrolment that vouches and stands at the entry, so a key a computer that waits enrolled sees nobody. An
         // account's add never vouches. Grown until nothing changes, so the order the entries came in does not matter.
         let mut says: HashMap<KeyId, u128> = HashMap::new();
         for i in ones(counted) {
@@ -921,11 +923,15 @@ impl Circle {
                                 && ones(adds & anc[y] & anc[i] & counted).any(stands)
                         })
                 };
-                let paper = enrols & anc[i] != 0;
+                // A counted enrolment of the signer in the entry's history that vouches, and that none of its
+                // retirers saw without seeing the entry too (as `rests` reads it).
+                let paper = ones(enrols & anc[i] & counted & vouch).any(|e| {
+                    ones(retirers(e, rv)).all(|r| anc[r] & bit(e) == 0 || anc[r] & bit(i) != 0)
+                });
                 let ok = match &es[i].1.op {
                     CircleOp::Found { .. } => true,
                     CircleOp::Add { via, .. } => paper || (*via == Via::Pair && seen_then()),
-                    CircleOp::Seen { .. } => paper || seen_then(),
+                    CircleOp::Seen { .. } | CircleOp::Recovery { .. } => paper || seen_then(),
                     _ => false,
                 };
                 if ok {
@@ -4761,6 +4767,63 @@ mod tests {
         by_account(&mut c, &home, &mini, "Mini", 8);
         assert_eq!(c.see(&desk, &mini.key(), 9), Ok(true));
         assert!(c.is_seen(&phone.key()) && c.is_seen(&mini.key()));
+        same_every_order(&c);
+    }
+
+    /// A computer that waits gets no paper standing from an enrolment of its own key: that enrolment does not count
+    /// (a computer's key is never a paper key), so a `Seen` of itself on top of it sees nothing. Control: the paper key
+    /// a seen computer enrolled sees it.
+    #[test]
+    fn a_computer_that_waits_is_not_seen_through_an_enrolment_of_its_own_key() {
+        let (home, desk) = (id(1), id(2));
+        let mut c = Circle::found(&home, "Home", 1);
+        by_account(&mut c, &home, &desk, "Desk PC", 2);
+        let on = c.adds[&desk.key()].clone();
+        let own = forge(&desk, on, CircleOp::Recovery { key: desk.key() }, 3);
+        let under = hash(&own);
+        assert!(c.merge(&[own]).unwrap());
+        assert!(!c.is_paper(&desk.key()), "it does not count");
+        let said = forge(&desk, vec![under], CircleOp::Seen { key: desk.key() }, 4);
+        assert!(c.merge(&[said]).unwrap());
+        assert!(!c.is_seen(&desk.key()), "no standing from it");
+        same_every_order(&c);
+        let (sheet, _) = paper(9);
+        assert!(c.enroll(&home, sheet.key(), 5).unwrap());
+        assert_eq!(c.see(sheet.identity(), &desk.key(), 6), Ok(true));
+        same_every_order(&c);
+    }
+
+    /// A key a computer that waits enrolled is a paper key all the same, but its enrolment vouches for nothing: what
+    /// that key says sees nobody, the computer that enrolled it included. An enrolment vouches when a computer the
+    /// person had seen signed it. Controls: the person's sheet, enrolled again by home, sees the desk; and a sheet the
+    /// desk enrols once home has seen it sees an account's add.
+    #[test]
+    fn a_paper_key_a_computer_that_waits_enrolled_sees_nobody() {
+        let (home, desk, phone) = (id(1), id(2), id(3));
+        let mut c = Circle::found(&home, "Home", 1);
+        by_account(&mut c, &home, &desk, "Desk PC", 2);
+        let (held, _) = paper(8);
+        assert_eq!(c.enroll(&desk, held.key(), 3), Ok(true));
+        assert!(c.is_paper(&held.key()), "an enrolment that counts");
+        let said = signed(&c, held.identity(), CircleOp::Seen { key: desk.key() }, 4);
+        assert!(c.merge(&[said]).unwrap());
+        assert!(
+            !c.is_seen(&desk.key()),
+            "the key it enrolled vouches for nobody"
+        );
+        same_every_order(&c);
+        let (sheet, _) = paper(9);
+        assert_eq!(c.enroll(&home, sheet.key(), 5), Ok(true));
+        assert_eq!(c.see(sheet.identity(), &desk.key(), 6), Ok(true));
+        same_every_order(&c);
+        // Home says so too, so the desk stays seen once its own enrolment below retires the sheet.
+        let by_home = signed(&c, &home, CircleOp::Seen { key: desk.key() }, 7);
+        assert!(c.merge(&[by_home]).unwrap());
+        let (next, _) = paper(10);
+        assert_eq!(c.enroll(&desk, next.key(), 8), Ok(true));
+        assert!(c.is_seen(&desk.key()));
+        by_account(&mut c, &home, &phone, "Phone", 9);
+        assert_eq!(c.see(next.identity(), &phone.key(), 10), Ok(true));
         same_every_order(&c);
     }
 
