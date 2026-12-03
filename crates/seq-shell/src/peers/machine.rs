@@ -53,6 +53,27 @@ pub enum RelaysSetting {
     Custom(Vec<String>),
 }
 
+/// The circle as a server's memory sync sees it: the computers it holds back are no members yet.
+struct HeldBack {
+    circle: seq_peer::circle::Circle,
+    held: Vec<KeyId>,
+}
+
+impl seq_sync::Members for HeldBack {
+    fn is_member(&self, key: &KeyId) -> bool {
+        !self.held.contains(key) && self.circle.is_member(key)
+    }
+    fn was_removed(&self, key: &KeyId) -> bool {
+        self.circle.was_removed(key)
+    }
+    fn device_key(&self, device: &str) -> Option<KeyId> {
+        (self.circle.device_key(device)).filter(|k| !self.held.contains(k))
+    }
+    fn mark(&self, device: &str) -> Option<(i64, String)> {
+        seq_sync::Members::mark(&self.circle, device)
+    }
+}
+
 /// The person's connection settings. LAN and DNS discovery are off unless they turn them on.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PeersSettings {
@@ -3379,11 +3400,22 @@ impl Machine {
         keys
     }
 
-    /// The device circle as it is now (no circle: nobody).
+    /// The device circle as the memory sync sees it now (no circle: nobody). On a computer with no screen, a computer
+    /// held back ([`Machine::held_back`]) is no member yet: no round with it, and no chain of its device, from it or
+    /// passed on by another member, until the person sees it; then the engine asks for what it refused again.
     pub fn sync_members(&self) -> Box<dyn seq_sync::Members + Send> {
-        match self.social.circle() {
-            Some(c) => Box::new(c.clone()),
-            None => Box::new(seq_sync::Keys::default()),
+        let Some(c) = self.social.circle() else {
+            return Box::new(seq_sync::Keys::default());
+        };
+        let held: Vec<KeyId> = (c.members().map(|m| m.key))
+            .filter(|k| self.held_back(k))
+            .collect();
+        match held.is_empty() {
+            true => Box::new(c.clone()),
+            false => Box::new(HeldBack {
+                circle: c.clone(),
+                held,
+            }),
         }
     }
 
@@ -4332,3 +4364,7 @@ mod invitations_view_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "held_sync_tests.rs"]
+mod held_sync_tests;

@@ -515,14 +515,7 @@ pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
 /// This computer waits to be seen and a server of the person's is in its circle: the server takes no request from it
 /// until the person confirms it on another computer.
 pub fn waits_on_server(m: &Machine) -> bool {
-    let me = m.key();
-    !m.social.is_headless()
-        && (m.social.circle()).is_some_and(|c| {
-            c.is_member(&me)
-                && !c.is_seen(&me)
-                && c.members()
-                    .any(|x| x.key != me && m.social.form_of(&x.key) == Some("server"))
-        })
+    (m.social.circle()).is_some_and(|c| c.members().any(|x| m.waits_on(&x.key)))
 }
 
 impl crate::Api {

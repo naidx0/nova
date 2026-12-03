@@ -5,8 +5,8 @@
 //! then the account's list says the yeses, `peers::github_link`; no agent CLI's sign-in is read or carried), and then
 //! runs the turns its linked computers send it, in its work folder, on the agent CLIs installed there. It has no
 //! screen: by the account it joins the circle a computer with a screen admits it to and admits nobody itself (alone on
-//! the account, it shows a code), and a computer the account added runs nothing here until the person sees it on
-//! another computer or types `seen <name>` here. `seqd` stays free of
+//! the account, it shows a code), and a computer the account added gets nothing here (no run, no read, no answer, no
+//! memory sync: `Machine::held_back`) until the person sees it on another computer or types `seen <name>` here. `seqd` stays free of
 //! network code (`crates/seq-guards`); this binary is where a server's network lives.
 use crate::peers::commands::{spawn_pump, Peers};
 use crate::peers::machine::Machine;

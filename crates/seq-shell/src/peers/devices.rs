@@ -1965,11 +1965,26 @@ impl Machine {
     }
 
     /// On a computer with no screen, a member of the circle the person has not seen yet (the account added it, or a
-    /// computer that waits added it): presence only, no runs, no reads and no answers on the circle's channels, until a
-    /// seen computer, the paper key or this one's `seen` says it is the person's.
+    /// computer that waits added it), until a seen computer, the paper key or this one's `seen` says it is the
+    /// person's. Here it gets presence only: its agent turns are kept, not run; no file is read for it and none of its
+    /// reads, searches or environment questions is answered, nor asked of it ([`Machine::answering_keys`]); no memory
+    /// syncs with it and no note of its device is taken, from it or passed on by another member
+    /// ([`Machine::sync_members`]). What this computer writes to memory still reaches it through a computer with a
+    /// screen, whose sync holds nobody back.
     pub fn held_back(&self, key: &KeyId) -> bool {
         self.social.is_headless()
             && (self.social.circle()).is_some_and(|c| c.is_member(key) && !c.is_seen(key))
+    }
+
+    /// This computer waits for the person to see it and `key` is a server of its circle: that server holds it back
+    /// ([`Machine::held_back`] there) until the person confirms it on another computer.
+    pub fn waits_on(&self, key: &KeyId) -> bool {
+        let me = self.key();
+        *key != me
+            && !self.social.is_headless()
+            && self.social.form_of(key) == Some("server")
+            && (self.social.circle())
+                .is_some_and(|c| c.is_member(key) && c.is_member(&me) && !c.is_seen(&me))
     }
 
     /// The computer `key` is a member of the circle the person has seen ([`seq_peer::circle::Circle::is_seen`]).
@@ -2084,7 +2099,10 @@ impl Machine {
                     online: p.is_some(),
                     seen_at: self.dev.seen.get(&k).copied(),
                     path: p.map(|p| if p.direct { "direct" } else { "relay" }.to_string()),
-                    memory: s.and_then(|s| s.status.word()).map(String::from),
+                    // A server that holds this computer back syncs no memory with it on purpose: not "stuck".
+                    memory: (s.filter(|_| !self.waits_on(&k)))
+                        .and_then(|s| s.status.word())
+                        .map(String::from),
                     synced_at: s.and_then(|s| s.synced_at),
                     folder: self.social.work_folder_of(&k).map(String::from),
                     pair_number: (self.dev.asked.iter())
@@ -5994,6 +6012,42 @@ mod tests {
             }
         }
         panic!("the kept turn never ran once the laptop was seen");
+    }
+
+    /// A computer that waits on a server says nothing of the memory sync with that server: the server holds it back on
+    /// purpose, so "memory sync stuck" there would be a false alarm. Once the person sees it, the row says how the sync
+    /// stands again.
+    #[test]
+    fn a_waiting_computer_says_no_memory_sync_stuck_for_the_server_that_holds_it() {
+        use seq_sync::{PeerSync, PeerSyncStatus};
+        let mut p = account_paired_server(&MemNetwork::new());
+        let (hk, lk) = (p.home.key(), p.laptop.key());
+        let row = |m: &Machine, k: &KeyId| {
+            (m.device_list().devices.into_iter())
+                .find(|d| d.key == k.to_hex())
+                .unwrap()
+        };
+        p.until("the laptop knows home is a server", |p| {
+            row(&p.laptop, &hk).form.as_deref() == Some("server")
+        });
+        let stuck = || {
+            vec![PeerSync {
+                key: hk,
+                status: PeerSyncStatus::Stuck,
+                synced_at: None,
+            }]
+        };
+        p.laptop.set_sync_peers(stuck());
+        assert_eq!(row(&p.laptop, &hk).memory, None, "it waits on that server");
+        let now = p.now;
+        assert!(p.home.see(&lk, now));
+        p.until("the laptop hears it is seen", |p| p.laptop.is_seen(&lk));
+        p.laptop.set_sync_peers(stuck());
+        assert_eq!(
+            row(&p.laptop, &hk).memory.as_deref(),
+            Some("stuck"),
+            "seen: a stuck sync is said"
+        );
     }
 
     #[test]
