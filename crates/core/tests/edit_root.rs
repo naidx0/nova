@@ -394,7 +394,13 @@ async fn an_edit_into_git_asks_and_no_rule_answers_it() {
     assert_eq!(t.await.unwrap(), Decision::Allow);
     // Changed contract (Always allow scopes): a relative path is kept joined to the run's folder, so the same words in
     // another project do not match it.
-    assert_eq!(hub.always_rules(), [format!("Write:{}", project.join(".git/hooks/pre-commit").display())]);
+    assert_eq!(
+        hub.always_rules(),
+        [format!(
+            "Write:{}",
+            project.join(".git/hooks/pre-commit").display()
+        )]
+    );
     assert_eq!(
         judge(&hub, &mut asks, "r1", "Write", hook).await,
         Ok(Decision::Allow),
