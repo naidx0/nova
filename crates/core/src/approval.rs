@@ -38,11 +38,10 @@ pub enum Mode {
     #[default]
     Auto,
     /// Full access, in any run of the person's own (one they are at, a routine, a run nobody is at): every classified call
-    /// runs at once — a delete, a push, a send — no card, no second pass. Only the person's own holds still fire (a
-    /// Pilot's `ask_before` words and the guardrails), with computer use under a workspace policy, the admin's ceiling;
-    /// what is denied stays denied (a setup or workspace
-    /// tool list, a read-only Pilot). A run another machine started keeps the floor: a destructive call still asks, the
-    /// person's own data is never written, and no "Always allow" rule answers.
+    /// runs at once — a delete, a push, a send — no card, no second pass, and a Pilot's `ask_before` words and the
+    /// guardrails do not apply. A team workspace's policy below Skip caps it; what is denied stays denied (a setup or
+    /// workspace tool list, a read-only Pilot). A run another machine started keeps the floor: a destructive call still
+    /// asks, the person's own data is never written, and no "Always allow" rule answers.
     Skip,
 }
 
@@ -3475,7 +3474,7 @@ pub const READ_ONLY_PILOT: &str =
     "This Pilot is read only, so it did not run: it may read, search and run the \
 project's checks, never change files. Say what should change instead.";
 
-/// The calls each Pilot `ask_before` word holds back in every mode, Skip included: a shell command or connector call
+/// The calls each Pilot `ask_before` word holds back outside full autonomy: a shell command or connector call
 /// of the class that names one of the words (none listed: any of the class). The one table ([`ApprovalHub::set_run_pilot`]).
 /// A connector send holds the same way with no word, in every run but one on full autonomy ([`send_asks`], #1051 rule 6).
 pub const ASK_BEFORE_CALLS: [(&str, Class, &[&str]); 12] = [
@@ -4965,9 +4964,9 @@ impl ApprovalHub {
         self.states.lock().unwrap().remove(run_id);
     }
     /// The run's Pilot has full autonomy (T55): what would ask the person is approved on its own and logged as one
-    /// quiet activity row ([`ON_ITS_OWN`]), a connector send and its first call included. Its Pilot's ask-before words,
-    /// the person's guardrails, a peer's run and a credential read (AGENTS.md rule 6: a CLI's login, an account's
-    /// home) still ask.
+    /// quiet activity row ([`ON_ITS_OWN`]), a connector send and its first call included. Its Pilot's ask-before words
+    /// and the person's guardrails do not apply. A peer's run, a team workspace's policy below Skip
+    /// ([`run_on_its_own`](Self::run_on_its_own)) and a credential read in a chat that asks still ask.
     pub fn set_run_on_its_own(&self, run_id: &str) {
         self.states
             .lock()
@@ -4983,17 +4982,20 @@ impl ApprovalHub {
             st.on_its_own = false;
         }
     }
-    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)).
+    /// Whether the run approves on its own ([`set_run_on_its_own`](Self::set_run_on_its_own)). Never under a team
+    /// workspace's policy that caps below Skip: the admin's cap wins over a Pilot's full autonomy, for every class.
     pub fn run_on_its_own(&self, run_id: &str) -> bool {
-        self.states
-            .lock()
-            .unwrap()
-            .get(run_id)
-            .is_some_and(|st| st.on_its_own)
+        self.states.lock().unwrap().get(run_id).is_some_and(|st| {
+            st.on_its_own
+                && st
+                    .ws_policy
+                    .as_ref()
+                    .is_none_or(|p| p.highest_mode == Mode::Skip)
+        })
     }
     /// The run runs as a Pilot: `read_only` refuses every call that changes files in every mode, Skip included
-    /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls in every mode ([`ASK_BEFORE_CALLS`]). A
-    /// second call, and a child's inherited limits, only add to them.
+    /// ([`READ_ONLY_PILOT`]), and each `ask_before` word asks before its calls outside full autonomy
+    /// ([`ASK_BEFORE_CALLS`]). A second call, and a child's inherited limits, only add to them.
     pub fn set_run_pilot(&self, run_id: &str, read_only: bool, ask_before: &[String]) {
         let mut states = self.states.lock().unwrap();
         let e = states

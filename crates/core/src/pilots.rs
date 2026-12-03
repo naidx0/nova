@@ -14,11 +14,11 @@ pub const MARK_FAMILIES: [&str; 8] = [
 ];
 /// The words a Pilot may name in its own `ask_before`.
 pub const ASK_BEFORE: [&str; 5] = ["email", "merge", "spend", "delete", "publish"];
-/// The guardrails (Home, Control): the few actions that still ask on Act on its own once the person turns them on. All
-/// off by default (B15: Pilots are not limited by anything).
+/// The guardrails (Home, Control): the few actions that ask once the person turns them on, outside full autonomy, which
+/// has none. All off by default (B15: Pilots are not limited by anything).
 pub const GUARDRAIL_WORDS: [&str; 5] = ["email", "spend", "delete", "publish", "install"];
-/// What every Pilot asks before in every mode, beside its own [`ASK_BEFORE`] words: nothing (B15; the person turns the
-/// guardrails on).
+/// What every Pilot asks before outside full autonomy, beside its own [`ASK_BEFORE`] words: nothing (B15; the person
+/// turns the guardrails on).
 pub const ALWAYS_ASK_BEFORE: [&str; 0] = [];
 /// The most bytes [`profile_block`] takes, without the memory block after it.
 pub const PROFILE_BLOCK_MAX: usize = 1024;
@@ -62,7 +62,7 @@ pub struct Mark {
 }
 
 /// What a pilot may do on its own. It sets the profile's `approval` (act_then_tell: Auto; ask_first and read_only: Ask;
-/// full_autonomy: Skip, where only its own ask-before words and the guardrails still ask).
+/// full_autonomy: Skip, which never asks: its ask-before words and the guardrails do not apply).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
