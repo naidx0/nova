@@ -301,6 +301,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A thread's own list and its mode go with the thread (`Store::discard_thread`); the folder's list stays until the
+    /// agent reports there again.
+    #[test]
+    fn a_discarded_thread_takes_its_list_and_mode_and_the_folder_keeps_its_own() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "gemini", None).unwrap();
+        s.agent_commands_note(Some(t), "gemini", Some("/w"), &[cmd("review")])
+            .unwrap();
+        s.agent_mode_note(t, "gemini", "architect", Some("Architect"))
+            .unwrap();
+        assert!(s.discard_thread(t).unwrap());
+        assert_eq!(s.kv(&thread_commands_key(t)).unwrap(), None);
+        assert_eq!(s.kv(&thread_mode_key(t)).unwrap(), None);
+        assert!(
+            s.kv(&folder_key("gemini", Some("/w"))).unwrap().is_some(),
+            "the folder's"
+        );
+    }
+
     /// A thread's own report wins over the folder's latest, and only for the agent that made it.
     #[test]
     fn a_threads_own_list_wins_and_is_only_its_agents() {
