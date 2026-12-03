@@ -1146,13 +1146,17 @@ async fn turn(
                 if new_turn && !delta.trim().is_empty() {
                     new_turn = false;
                     if !after_step && !text.trim().is_empty() {
+                        // The run sent the words as they came, so it sends only the breaks they still lack.
+                        let had = text[text.trim_end().len()..].matches('\n').count();
                         text.truncate(text.trim_end().len());
                         text.push_str("\n\n");
-                        let _ = out
-                            .send(AgentEvent::Text {
-                                delta: "\n\n".into(),
-                            })
-                            .await;
+                        if had < 2 {
+                            let _ = out
+                                .send(AgentEvent::Text {
+                                    delta: "\n".repeat(2 - had),
+                                })
+                                .await;
+                        }
                     }
                 }
                 if after_step && !delta.trim().is_empty() {
@@ -1810,6 +1814,42 @@ mod keep_tests {
             })
             .collect();
         assert_eq!(sent, said, "what the run sends reads the same");
+    }
+
+    /// The first agent's words already ended in a line break: the run sends only the breaks they still lack, so
+    /// anything that joins what it sends reads as the drive's own text, never with blank lines between.
+    #[tokio::test]
+    async fn a_takeover_after_words_that_end_a_line_sends_only_the_breaks_they_lack() {
+        for ended in ["Done.\n", "Done.\n\n"] {
+            let (s, _) = scripted(vec![vec![
+                text(ended),
+                AgentEvent::Error {
+                    message: "Claude AI usage limit reached|1893456000".into(),
+                },
+            ]]);
+            let (next, _) = scripted(vec![vec![text("Next."), done()]]);
+            let host = OneOther {
+                next: Mutex::new(Some(next)),
+            };
+            let (_tx, limits) = broadcast::channel(1);
+            let failover = Failover {
+                limits,
+                handoff: Box::new(|_, _| "continue".into()),
+                on_switch: None,
+            };
+            let (said, outcome, _, evs) =
+                keep_turn(&host, s, "first", Some(failover), no_stop()).await;
+            assert_eq!(outcome, Outcome::Finished);
+            assert_eq!(said, "Done.\n\nNext.", "{ended:?}");
+            let sent: String = evs
+                .iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, said, "{ended:?}");
+        }
     }
 
     #[tokio::test]
