@@ -1180,6 +1180,11 @@ impl Composer {
         }
     }
 
+    /// The agent's own mode the tail says, when one is set.
+    pub fn agent_mode(&self) -> Option<&SharedString> {
+        self.agent_mode.as_ref()
+    }
+
     /// The agent's mode the tail drew last, cut or whole (`None` when there was no room or no mode).
     pub fn shown_mode(&self) -> Option<String> {
         self.agent_mode.as_ref().filter(|_| self.mode_w.get() > 0.0).map(|m| m.to_string())

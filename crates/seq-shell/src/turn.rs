@@ -1403,6 +1403,15 @@ pub async fn start_turn_inner(
             // The CLI's own compaction goes in bare, so the CLI reads it as its command: nothing packed around it, and
             // the notes it has not read wait for the next turn.
             let compact = seq_providers::compacts(&agent) && user.trim() == seq_providers::COMPACT;
+            // An agent's own command (one it reported, `agent_commands`) goes in bare too: the agent runs it only when
+            // its prompt starts with it.
+            let command = !compact
+                && app.store.lock().unwrap().agent_command_in(
+                    Some(thread_id),
+                    &agent,
+                    project.as_deref(),
+                    &user,
+                );
             // A handed turn: the turns this session has not seen (all of them for a fresh one), then the memory it has not
             // read, then the person's message, marked.
             let handed = handing.as_ref().and_then(|(plan, budget)| {
@@ -1458,7 +1467,7 @@ pub async fn start_turn_inner(
             } else {
                 (fresh_prompt.clone(), fresh_cursor.clone())
             };
-            if !compact {
+            if !compact && !command {
                 let _ = app
                     .store
                     .lock()
@@ -1468,6 +1477,8 @@ pub async fn start_turn_inner(
             // A message that asks for a new app also gets the app rule, as a brief does (docs/repo-to-app-plan.md).
             let prompt = if compact {
                 seq_providers::COMPACT.to_string()
+            } else if command {
+                user.trim().to_string()
             } else {
                 live::chat_turn_prompt(&agent, resumed, Some(&lead), &body, &user)
             };

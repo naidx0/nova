@@ -5,6 +5,8 @@
 //! from the registry's route function); the running app opens the same views on fixtures.
 
 pub mod add;
+pub mod agent_menu;
+mod agent_menu_tests;
 mod answers_tests;
 #[cfg(test)]
 mod card_frame_tests;

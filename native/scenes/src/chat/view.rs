@@ -650,7 +650,13 @@ impl ThreadView {
         let on_data = nova_data::api(cx).is_some();
         let stash_to = composer.downgrade();
         composer.update(cx, |c, cx| super::stash::install(c, stash_to, cx));
-        composer.update(cx, |c, _| {
+        let mode = super::agent_menu::opened_mode(&model, run_on.is_some(), cx);
+        composer.update(cx, |c, cx| {
+            c.set_agent_mode(mode, cx);
+            if on_data {
+                let view = weak_view.clone();
+                c.fresh_commands = Some(std::rc::Rc::new(move |cx| super::agent_menu::fresh(&view, cx)));
+            }
             if on_data {
                 let view = weak_view.clone();
                 c.fresh_mentions = Some(std::rc::Rc::new(move |cx| {

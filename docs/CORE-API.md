@@ -3546,6 +3546,25 @@ it runs any side thread (`thread://spawned`); it is one of the current turn's re
 | `slash_commands` | `{}` | `[{ name, args, summary }]`, the registry in menu order |
 | `slash_parse` | `{ text }` | the `Slash`, or `null` when the text is not a registered command; a registered one with a bad argument is `invalid` |
 
+### The agent's own commands in the composer (`sequence_core::agent_commands`)
+
+An ACP agent's `commands` and `mode` events (see "ACP fidelity") are kept for the composer, in the key-value table
+under `agentmenu.`. Every value is cleaned before it is kept and again when it is read: a command keeps only a plain name
+(letters, digits, `-`, `_`, `:`; at most 64), its description and hint are one line without control or direction
+characters, at most 160 characters; at most 200 commands; a mode at most 64 characters. A value that does not read is no
+list.
+
+| Key | Value |
+|---|---|
+| `agentmenu.commands.<agent>.<folder>` | the last list the agent reported in that folder (`<folder>` empty: no folder), `[{ name, description, hint? }]` |
+| `agentmenu.thread.<id>.commands` | `{ agent, commands }`: the thread's own list once its agent reported there |
+| `agentmenu.thread.<id>.mode` | `{ agent, mode, name }`: the mode the agent last said in the thread |
+
+A thread reads its own list when its agent reported there, else the folder's; a thread value kept for another agent is
+not read. The composer lists the commands after Nova's own (a name Nova lists is left out). A message that starts with
+`/<name>` of a listed command goes to the agent bare, as `/compact` does: none of Nova's notes are packed around it, so
+the agent runs it as its command. Not kept per computer: a thread on a linked computer lists none.
+
 ### Retry, timed resume and model switch (`sequence_core::turnqueue`; 113 error, 114 rate limit)
 
 `turn_next` (schema 36) keeps a thread's next-turn settings: a timed resume and a model switch. The switch is the
