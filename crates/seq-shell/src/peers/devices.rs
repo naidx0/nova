@@ -6051,15 +6051,21 @@ mod tests {
     #[test]
     fn a_waiting_computer_says_no_memory_sync_stuck_for_the_server_that_holds_it() {
         use seq_sync::{PeerSync, PeerSyncStatus};
-        let mut p = account_paired_server(&MemNetwork::new());
+        let mut p = account_paired(&MemNetwork::new());
         let (hk, lk) = (p.home.key(), p.laptop.key());
         let row = |m: &Machine, k: &KeyId| {
             (m.device_list().devices.into_iter())
                 .find(|d| d.key == k.to_hex())
                 .unwrap()
         };
-        p.until("the laptop knows home is a server", |p| {
+        // Home's form reads `server` before it says it holds requests, as a Linux box with no display's does.
+        p.home.pin_form("server");
+        p.until("the laptop knows home's form", |p| {
             row(&p.laptop, &hk).form.as_deref() == Some("server")
+        });
+        p.home.set_headless(true);
+        p.until("the laptop knows home holds requests", |p| {
+            p.laptop.social.is_server(&hk)
         });
         let stuck = || {
             vec![PeerSync {
