@@ -7,22 +7,24 @@ import { fileURLToPath } from "node:url";
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tests", "fixtures", "fake-bins", "fake-claude");
 
-/** One user turn through the fake as the app sends it; resolves with the text events (each with its arrival time) and the elapsed ms. */
-function ask(prompt) {
+/** One user turn through the fake as the app sends it; resolves with the text events (each with its arrival time), every
+ * stdout line, and the elapsed ms. `extra` adds flags (the app's `--include-partial-messages`), `env` the fake's knobs. */
+function ask(prompt, extra = [], env = {}) {
   return new Promise((ok, no) => {
-    const p = spawn(process.platform === "win32" ? "python" : "python3", [FAKE, "-p", "--input-format", "stream-json", "--output-format", "stream-json"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env: { ...process.env, CLAUDE_CONFIG_DIR: "" } });
-    const t0 = Date.now(), events = []; let buf = "", done = false;
+    const p = spawn(process.platform === "win32" ? "python" : "python3", [FAKE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", ...extra], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env: { ...process.env, CLAUDE_CONFIG_DIR: "", ...env } });
+    const t0 = Date.now(), events = [], lines = []; let buf = "", done = false;
     p.on("error", no);
     p.stdout.on("data", (d) => {
-      buf += d; const lines = buf.split("\n"); buf = lines.pop();
-      for (const l of lines) {
+      buf += d; const got = buf.split("\n"); buf = got.pop();
+      for (const l of got) {
         if (!l.trim()) continue;
         const m = JSON.parse(l);
+        lines.push(m);
         if (m.type === "assistant") events.push({ at: Date.now() - t0, id: m.message.id, text: m.message.content.map((c) => c.text ?? "").join("") });
         if (m.type === "result" && !done) { done = true; p.stdin.end(); }
       }
     });
-    p.on("close", () => ok({ events, ms: Date.now() - t0 }));
+    p.on("close", () => ok({ events, lines, ms: Date.now() - t0 }));
     p.stdin.write(JSON.stringify({ type: "user", message: { content: [{ type: "text", text: prompt }] } }) + "\n");
   });
 }
@@ -58,4 +60,48 @@ test("a prompt that only mentions STREAM, and a plain one, still get the one ech
     assert.equal(events.length, 1, p);
     assert.ok(events[0].text.includes(`got: ${p}`), p);
   }
+});
+
+test("--include-partial-messages: a reply streams as one message's text deltas, then its whole block once, as the real CLI does", async () => {
+  const { lines, events } = await ask("STREAM 30 0", ["--include-partial-messages"]);
+  const partial = lines.filter((m) => m.type === "stream_event").map((m) => m.event);
+  assert.deepEqual(partial.filter((e) => e.type === "message_start").length, 1, "one message");
+  const deltas = partial.filter((e) => e.type === "content_block_delta" && e.delta.type === "text_delta").map((e) => e.delta.text);
+  assert.equal(deltas.length, 30, "one delta per piece");
+  assert.equal(events.length, 1, "the whole block comes once");
+  assert.equal(deltas.join(""), events[0].text, "the deltas add up to the whole block");
+  // The real CLI's order (one real turn, checked): the whole block comes after its last delta and before its stop, and
+  // message_delta before message_stop.
+  const at = (pred) => lines.findIndex(pred);
+  const last = lines.findLastIndex((m) => m.type === "stream_event" && m.event.delta?.type === "text_delta");
+  assert.ok(last < at((m) => m.type === "assistant") && at((m) => m.type === "assistant") < at((m) => m.event?.type === "content_block_stop"), "the whole block comes between its last delta and its stop");
+  assert.ok(at((m) => m.event?.type === "message_delta") < at((m) => m.event?.type === "message_stop"));
+  // Among the deltas, as the real CLI sends them: a rate_limit_event and a system status line.
+  const first = lines.findIndex((m) => m.event?.delta?.type === "text_delta");
+  for (const kind of ["rate_limit_event", "system"]) {
+    const k = lines.findIndex((m, i) => i > first && m.type === kind);
+    assert.ok(k > first && k < last, `a ${kind} line mid-text`);
+  }
+  const plain = await ask("hello", ["--include-partial-messages"]);
+  const said = plain.lines.filter((m) => m.type === "stream_event" && m.event.type === "content_block_delta").map((m) => m.event.delta.text).join("");
+  assert.ok(said.includes("got: hello") && said === plain.events[0].text, "every reply streams, the echo too");
+  const without = await ask("STREAM 30 0");
+  assert.ok(!without.lines.some((m) => m.type === "stream_event"), "negative control: no partial lines unless asked");
+});
+
+test("--include-partial-messages: a thinking block first and a tool call whose input streams with no gap, when asked", async () => {
+  const { lines } = await ask("hello", ["--include-partial-messages"], { FAKE_PARTIAL_THINK: "1", FAKE_PARTIAL_TOOL_MS: "200" });
+  const blocks = lines.filter((m) => m.event?.type === "content_block_start").map((m) => [m.event.index, m.event.content_block.type]);
+  assert.deepEqual(blocks, [[0, "thinking"], [1, "text"], [2, "tool_use"]], "thinking, then text, then the tool call, one message");
+  const kinds = lines.filter((m) => m.event?.type === "content_block_delta").map((m) => m.event.delta.type);
+  assert.ok(kinds.includes("thinking_delta") && kinds.includes("signature_delta"), "the thought streams and is signed");
+  assert.ok(lines.some((m) => m.type === "system" && m.subtype === "thinking_tokens"));
+  const input = kinds.filter((k) => k === "input_json_delta").length;
+  assert.ok(input > 1000, `the tool call's input streams densely for its time: ${input} lines`);
+  const whole = (type) => lines.findIndex((m) => m.type === "assistant" && m.message.content[0].type === type);
+  const stop = (ix) => lines.findIndex((m) => m.event?.type === "content_block_stop" && m.event.index === ix);
+  assert.ok(whole("thinking") < stop(0) && whole("text") < stop(1) && whole("tool_use") < stop(2), "each whole block before its stop");
+  assert.ok(lines.findIndex((m) => m.type === "user") > lines.findIndex((m) => m.event?.type === "message_stop"), "the tool's result after the message");
+  const plain = await ask("hello", ["--include-partial-messages"]);
+  assert.ok(!plain.lines.some((m) => ["thinking", "tool_use"].includes(m.event?.content_block?.type)), "negative control: neither unless asked");
 });

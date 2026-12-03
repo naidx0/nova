@@ -111,98 +111,83 @@ fn msg_ends(msg: &Msg) -> bool {
     }
 }
 
-/// A streamed reply shows at an even pace (choppy streaming reads as broken; DECISIONS: streaming must be
-/// smooth). Providers send text in bursts: a pause, then a dozen words at once. Applied as they come, the words jump. The
-/// pacer holds what arrived and lets one slice of text out per tick, a slice sized to the backlog (a small one drips, a
-/// large one catches up in a few ticks), so the reply grows a little every frame whatever the arrival cadence. Order is
-/// kept: other events wait behind the text before them, and the turn's end waits for the last of it.
-const PACE_TICK: Duration = nova_kit::motion::FRAME;
-/// The least and most characters of text one tick shows.
-const PACE_MIN: usize = 3;
-const PACE_MAX: usize = 160;
-
-#[derive(Default)]
-struct Pacer {
-    queue: std::collections::VecDeque<Msg>,
+/// What one wake of a live turn shows: every event that has arrived, through the turn's end and nothing after it. Text
+/// shows as it arrives, with no typewriter: a run sends a streamed reply a few words at a time (Claude's partial messages
+/// coalesced by its session), so the reply grows as it is said.
+fn arrived(mut batch: Vec<Msg>) -> Vec<Msg> {
+    if let Some(end) = batch.iter().position(msg_ends) {
+        batch.truncate(end + 1);
+    }
+    coalesce_stream_batch(batch)
 }
 
-/// A live turn's stream as its task holds it: what the pacer has not let out yet and what has not arrived at it. The
-/// view keeps it too, so a settled run shows the rest at once (T10).
-pub(crate) struct Paced {
-    pacer: std::cell::RefCell<Pacer>,
+/// A live turn's stream as its task reads it. The view keeps it too, so a settled run shows what had arrived and not
+/// been shown yet at once (T10).
+pub(crate) struct Flow {
     rx: async_channel::Receiver<Msg>,
+    /// What a wake has taken from `rx` and not shown yet, in order. It lives here, not in the wake, so a run that
+    /// settles while a wake waits a frame still shows it (T10).
+    taken: std::cell::RefCell<Vec<Msg>>,
 }
 
-impl Pacer {
-    fn push(&mut self, msg: Msg) {
-        if let (Msg::Ev(v), Some(Msg::Ev(last))) = (&msg, self.queue.back_mut()) {
-            if v["type"] == "text" && last["type"] == "text" {
-                if let (Some(d), Some(Value::String(s))) = (v["delta"].as_str(), last.get_mut("delta")) {
-                    s.push_str(d);
-                    return;
+impl Flow {
+    pub(crate) fn new(rx: async_channel::Receiver<Msg>) -> Self {
+        Self { rx, taken: Default::default() }
+    }
+
+    /// Every event waiting, without waiting for more: what a wake had taken first, then the stream.
+    fn waiting(&self) -> Vec<Msg> {
+        let mut all = std::mem::take(&mut *self.taken.borrow_mut());
+        all.extend(std::iter::from_fn(|| self.rx.try_recv().ok()));
+        all
+    }
+
+    /// The live turn's wakes until its end: each `show`s every event that has arrived ([`arrived`]); `show` says whether
+    /// the view is still there. A wake that showed only text waits one `frame` before the next takes more, so a run that
+    /// sends a text event per token (Codex, ACP, Pi) wakes the window at most once a frame and what came meanwhile merges
+    /// into the next wake. No wait before the first event, and anything other than text (a step, an approval, the end)
+    /// cuts the wait short.
+    async fn wakes<F: std::future::Future<Output = ()>>(&self, frame: impl Fn() -> F, mut show: impl FnMut(Vec<Msg>) -> bool) {
+        loop {
+            if self.taken.borrow().is_empty() {
+                let Ok(msg) = self.rx.recv().await else { return };
+                self.taken.borrow_mut().push(msg);
+            }
+            // What else has arrived behind it shows in the same wake.
+            let shown = arrived(self.waiting());
+            let end = shown.last().is_some_and(msg_ends);
+            let text_only = shown.iter().all(msg_is_text);
+            if !show(shown) || end {
+                return;
+            }
+            if text_only {
+                let mut frame = std::pin::pin!(frame());
+                loop {
+                    let mut recv = std::pin::pin!(self.rx.recv());
+                    let got = std::future::poll_fn(|cx| match std::future::Future::poll(recv.as_mut(), cx) {
+                        std::task::Poll::Ready(msg) => std::task::Poll::Ready(Some(msg)),
+                        std::task::Poll::Pending => std::future::Future::poll(frame.as_mut(), cx).map(|()| None),
+                    })
+                    .await;
+                    match got {
+                        Some(Ok(msg)) => {
+                            let more = msg_is_text(&msg);
+                            self.taken.borrow_mut().push(msg);
+                            if !more {
+                                break;
+                            }
+                        }
+                        // The frame is over, or the run has gone: what came shows now.
+                        Some(Err(_)) | None => break,
+                    }
                 }
             }
         }
-        self.queue.push_back(msg);
     }
+}
 
-    fn is_empty(&self) -> bool {
-        self.queue.is_empty()
-    }
-
-    /// Everything, at once: a test's turn, which has no frames to pace by.
-    fn drain(&mut self) -> Vec<Msg> {
-        let mut out = Vec::new();
-        while let Some(m) = self.queue.pop_front() {
-            let end = msg_ends(&m);
-            out.push(m);
-            if end {
-                self.queue.clear();
-            }
-        }
-        out
-    }
-
-    /// The characters of text waiting.
-    fn backlog(&self) -> usize {
-        self.queue.iter().map(|m| match m {
-            Msg::Ev(v) if v["type"] == "text" => v["delta"].as_str().map_or(0, |d| d.chars().count()),
-            _ => 0,
-        }).sum()
-    }
-
-    /// What one tick shows: the events up to the next text, and one slice of that text. A slice is an eighth of the
-    /// backlog, a third once the turn's end is waiting behind it (the tail catches up), between [`PACE_MIN`] and [`PACE_MAX`].
-    fn tick(&mut self) -> Vec<Msg> {
-        let ending = self.queue.iter().any(msg_ends);
-        let backlog = self.backlog();
-        let n = (backlog / if ending { 3 } else { 8 }).clamp(PACE_MIN, PACE_MAX);
-        let mut out = Vec::new();
-        while let Some(front) = self.queue.pop_front() {
-            let Msg::Ev(v) = &front else {
-                let end = msg_ends(&front);
-                out.push(front);
-                if end { break } else { continue }
-            };
-            if v["type"] != "text" {
-                let end = ends(v);
-                out.push(front);
-                if end { break } else { continue }
-            }
-            let text = v["delta"].as_str().unwrap_or_default();
-            match text.char_indices().nth(n) {
-                Some((at, _)) => {
-                    let (now, later) = text.split_at(at);
-                    let (now, later) = (now.to_string(), later.to_string());
-                    out.push(Msg::Ev(serde_json::json!({ "type": "text", "delta": now })));
-                    self.queue.push_front(Msg::Ev(serde_json::json!({ "type": "text", "delta": later })));
-                }
-                None => out.push(front),
-            }
-            break;
-        }
-        out
-    }
+fn msg_is_text(msg: &Msg) -> bool {
+    matches!(msg, Msg::Ev(v) if v.get("type").and_then(Value::as_str) == Some("text"))
 }
 
 /// Merges consecutive `{"type":"text","delta":...}` events in a drained stream batch into one delta string.
@@ -1250,8 +1235,6 @@ impl ThreadView {
         self.adopt_folder(cx);
         let teammate = if self.model.kind.direct() || r.thread_id.is_none() { r.teammate.clone() } else { None };
         let open = std::sync::Arc::downgrade(&self.attached);
-        let flow = Rc::new(Paced { pacer: Default::default(), rx: rx.clone() });
-        self.paced = Some(flow.clone());
         seq_shell::rt::spawn(async move {
             if let Err(e) = api.run_agent(id, prompt, agent.clone(), mode, model.clone(), effort.clone(), project.clone(), None, None, teammate.clone(), emit).await {
                 let _ = tx.try_send(Msg::Failed(e));
@@ -1262,43 +1245,29 @@ impl ThreadView {
             let _ = api.queue_send_unattended(id, agent, mode, model, effort, project, teammate, move || open.strong_count() > 0).await;
         });
         cx.defer(move |cx| announce("thread://spawned", id, cx));
-        let task = cx.spawn(async move |this, cx| {
-            let mut first = true;
-            // A real window paces the text by its ticks; a test's executor has no frames, so it shows each burst at once.
-            let paced = !cx.background_executor().is_test();
-            loop {
-                if flow.pacer.borrow().is_empty() {
-                    let Ok(msg) = rx.recv().await else { break };
-                    // The thread runs now: the sidebar reads its Pilot as working (B6; the start's own announce can come
-                    // before the run is stored as running).
-                    if std::mem::take(&mut first) {
-                        cx.update(|cx| announce("pilots://status", id, cx));
-                    }
-                    flow.pacer.borrow_mut().push(msg);
-                }
-                // Drain already-queued events behind it; the paced text is merged into one slice per tick.
-                let shown = {
-                    let mut pacer = flow.pacer.borrow_mut();
-                    while let Ok(next) = rx.try_recv() {
-                        pacer.push(next);
-                    }
-                    if paced { pacer.tick() } else { pacer.drain() }
-                };
-                let end = shown.last().is_some_and(msg_ends);
-                let batch = coalesce_stream_batch(shown);
-                if !batch.is_empty() && (this.update(cx, |v, cx| v.on_turn_batch(batch, cx)).is_err() || end) {
-                    break;
-                }
-                if end {
-                    break;
-                }
-                if paced && !flow.pacer.borrow().is_empty() {
-                    cx.background_executor().timer(PACE_TICK).await;
-                }
-            }
-            this.update(cx, |v, cx| v.end_turn(cx)).ok();
-        });
+        let task = self.follow_flow(rx, id, cx);
         let _ = self.turn_move(TurnGo::Start { task, thinking }, cx);
+    }
+
+    /// Shows thread `id`'s live turn as its events arrive ([`Flow::wakes`]) and ends the turn after its end. The view
+    /// keeps the stream too, so a run that settles first still shows what had arrived (T10).
+    pub(crate) fn follow_flow(&mut self, rx: async_channel::Receiver<Msg>, id: i64, cx: &mut Context<Self>) -> gpui::Task<()> {
+        let flow = Rc::new(Flow::new(rx));
+        self.flow = Some(flow.clone());
+        cx.spawn(async move |this, cx| {
+            let exec = cx.background_executor().clone();
+            let mut first = true;
+            flow.wakes(|| exec.timer(nova_kit::motion::FRAME), |shown| {
+                // The thread runs now: the sidebar reads its Pilot as working (B6; the start's own announce can come
+                // before the run is stored as running).
+                if std::mem::take(&mut first) {
+                    cx.update(|cx| announce("pilots://status", id, cx));
+                }
+                this.update(cx, |v, cx| v.on_turn_batch(shown, cx)).is_ok()
+            })
+            .await;
+            this.update(cx, |v, cx| v.end_turn(cx)).ok();
+        })
     }
 
     /// One event of the demo's scripted turn (527), drawn exactly as a live event is.
@@ -1492,31 +1461,24 @@ impl ThreadView {
     }
 
     /// T10 (a reply stopped at "Hi! You're in the Personal workspace, in the Shipper c"): the run settled
-    /// while its paced text was still coming out, and ending the turn there dropped the rest. The rest shows at once.
+    /// while its text had arrived but was not shown yet, and ending the turn there dropped the rest. The rest shows at once.
     pub(crate) fn settle_stream(&mut self, cx: &mut Context<Self>) {
-        let Some(flow) = self.paced.take() else { return };
-        let rest = {
-            let mut pacer = flow.pacer.borrow_mut();
-            while let Ok(next) = flow.rx.try_recv() {
-                pacer.push(next);
-            }
-            coalesce_stream_batch(pacer.drain())
-        };
+        let Some(flow) = self.flow.take() else { return };
+        let rest = arrived(flow.waiting());
         if !rest.is_empty() {
             self.on_turn_batch(rest, cx);
         }
     }
 
-    /// A turn whose pacer still holds `held` (a scene or a test standing in for a run that streamed faster than it
-    /// shows).
+    /// A turn whose stream still holds `held`, arrived and not shown yet (a test standing in for a run that settled
+    /// before its last events were shown).
     #[cfg(test)]
-    pub(crate) fn hold_paced(&mut self, held: Vec<Value>) {
-        let (_tx, rx) = async_channel::unbounded::<Msg>();
-        let flow = Paced { pacer: Default::default(), rx };
+    pub(crate) fn hold_flow(&mut self, held: Vec<Value>) {
+        let (tx, rx) = async_channel::unbounded::<Msg>();
         for v in held {
-            flow.pacer.borrow_mut().push(Msg::Ev(v));
+            let _ = tx.try_send(Msg::Ev(v));
         }
-        self.paced = Some(Rc::new(flow));
+        self.flow = Some(Rc::new(Flow::new(rx)));
     }
 
     /// The "From your brain" card at `ix` folds or unfolds (T51: folded by default).
@@ -4152,6 +4114,53 @@ mod tests {
         assert!(cx.debug_bounds("composer-failover").is_none(), "the next turn takes it down");
     }
 
+    /// Claude had said half a sentence when its limit moved the turn to Codex. In the live chat Codex's words start a
+    /// paragraph of their own (a line of their own in a Pilot's chat), never glued on ("...the configSure, I'll...") and
+    /// never after blank lines, whether or not the run sent a break before them. The batch goes through [`arrived`], as a
+    /// wake's does, so a break and the words after it come merged.
+    #[gpui::test]
+    fn the_next_agents_words_after_a_failover_start_their_own_line_live(cx: &mut TestAppContext) {
+        init(cx);
+        let text = |d: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": d }));
+        let (mut got, mut want) = (vec![], vec![]);
+        for (key, said) in [
+            ("dm:Scout", vec!["I'll start by checking the config", "Sure, I'll look at it."]),
+            ("site-launch", vec!["I'll start by checking the config\n\nSure, I'll look at it."]),
+        ] {
+            for gap in [false, true] {
+                want.push((key, gap, said.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+                let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(key), cx));
+                let before = view.read_with(cx, |v, _| v.model.items.len());
+                view.update(cx, |v, cx| {
+                    let mut b = super::super::real::Builder::new(v.model.kind.direct(), Mark::Scout);
+                    b.live = true;
+                    v.live = Some(b);
+                    let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+                    v.turn_move(TurnGo::Start { task: cx.spawn(async move |_, _| ()), thinking }, cx).unwrap();
+                });
+                let mut batch = vec![
+                    text("I'll start by checking the config"),
+                    Msg::Ev(serde_json::json!({ "type": "failover", "from": "claude", "to": "codex", "note": "Claude hit its limit. Continuing on Codex." })),
+                    Msg::Ev(serde_json::json!({ "type": "provider_switch", "from": "claude", "to": "codex", "reason": "limit" })),
+                ];
+                if gap {
+                    batch.push(text("\n\n"));
+                }
+                batch.push(text("Sure, I'll look at it."));
+                view.update(cx, |v, cx| v.on_turn_batch(arrived(batch), cx));
+                let said: Vec<String> = view.read_with(cx, |v, _| {
+                    v.model.items.iter().skip(before).filter_map(|i| match i {
+                        Item::PilotLine { text, question: None, .. } => Some(text.to_string()),
+                        Item::Message { who: Who::Pilot(_), body, .. } => Some(body.iter().map(|s| match s { super::super::data::Span::Text(t) => t.to_string(), _ => String::new() }).collect()),
+                        _ => None,
+                    }).collect()
+                });
+                got.push((key, gap, said));
+            }
+        }
+        assert_eq!(got, want);
+    }
+
     /// Review of the service fallback shots (Nov 29): "The banner outlives the work... A spinner never stays up after
     /// the run ends", and a failed call says so in words. Gmail fails through Codex and the run goes on through Claude:
     /// the note sits over the chat box while it runs, and once the run ends it is gone and the Worked row tells it, one
@@ -4441,51 +4450,85 @@ mod tests {
         assert!(cx.debug_bounds("composer-no-provider").is_none(), "gone once a program is installed");
     }
 
+    /// Contract change: the window used to drip a burst a slice per frame (the pacer). A run now sends a streamed reply a few
+    /// words at a time, so each wake shows everything that has arrived, merged, and the turn's end comes last.
     #[test]
-    fn the_pacer_lets_text_out_a_slice_a_tick_in_order_and_ends_last() {
+    fn a_burst_shows_at_once_merged_in_order_and_ends_last() {
         let text = |s: &str| Msg::Ev(serde_json::json!({"type":"text","delta":s}));
-        let body = |m: &Msg| match m { Msg::Ev(v) if v["type"] == "text" => v["delta"].as_str().unwrap().to_string(), _ => String::new() };
-        let mut p = Pacer::default();
         let long = "word ".repeat(400);
-        p.push(text(&long));
-        p.push(Msg::Ev(serde_json::json!({"type":"step","text":"ls"})));
-        p.push(Msg::Ev(serde_json::json!({"type":"done"})));
-        let mut shown = String::new();
-        let mut ticks = 0;
-        let mut ended = false;
-        while !p.is_empty() {
-            let out = p.tick();
-            ticks += 1;
-            assert!(!out.is_empty(), "a tick with a backlog shows something");
-            let chars: usize = out.iter().map(|m| body(m).chars().count()).sum();
-            assert!(chars <= PACE_MAX, "a tick shows at most {PACE_MAX} characters, showed {chars}");
-            for m in &out {
-                shown.push_str(&body(m));
-                if msg_ends(m) {
-                    ended = true;
-                } else {
-                    assert!(!ended, "nothing follows the end");
-                }
-            }
-            if ended && !p.is_empty() { panic!("the end leaves nothing behind it") }
-        }
-        assert_eq!(shown, long, "every character shows, in order");
-        assert!(ended, "the end arrives after the last of the text");
-        assert!(ticks >= 12, "2000 characters take several ticks, not one: {ticks}");
+        let shown = arrived(vec![text(&long[..900]), text(&long[900..]), Msg::Ev(serde_json::json!({"type":"step","text":"ls"})), text("Done."), Msg::Ev(serde_json::json!({"type":"done"})), text("after the end")]);
+        let kinds: Vec<&str> = shown.iter().map(|m| match m { Msg::Ev(v) => v["type"].as_str().unwrap_or_default(), _ => "" }).collect();
+        assert_eq!(kinds, ["text", "step", "text", "done"], "everything that arrived shows in one wake, through the end and nothing after it");
+        let Msg::Ev(first) = &shown[0] else { panic!() };
+        assert_eq!(first["delta"].as_str(), Some(long.as_str()), "the reply's words show as they arrived, merged, never dripped");
     }
 
-    #[test]
-    fn the_pacer_drips_a_small_burst_and_merges_adjacent_deltas() {
-        let text = |s: &str| Msg::Ev(serde_json::json!({"type":"text","delta":s}));
-        let mut p = Pacer::default();
-        p.push(text("Hello "));
-        p.push(text("there, how are you today?"));
-        assert_eq!(p.queue.len(), 1, "adjacent text merges");
-        let first = p.tick();
-        let Msg::Ev(v) = &first[0] else { panic!() };
-        let n = v["delta"].as_str().unwrap().chars().count();
-        assert!((PACE_MIN..31).contains(&n), "a small burst drips a few characters, not all of it: {n}");
-        assert!(!p.is_empty());
+    /// Codex, ACP and Pi send a text event per token, and with the pacer gone each was a wake of its
+    /// own (a copy of the growing text, a splice, a notify). A wake that showed only text now waits one frame before it
+    /// takes more: 500 one-token events arriving faster than a frame show in far fewer wakes, in order and whole. The
+    /// first event shows with no wait, and the end as soon as it comes.
+    #[gpui::test]
+    fn one_token_text_events_wake_the_window_at_most_once_a_frame(cx: &mut TestAppContext) {
+        let text = |s: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": s }));
+        let (tx, rx) = async_channel::unbounded::<Msg>();
+        let flow = Rc::new(Flow::new(rx));
+        let wakes: Rc<std::cell::RefCell<Vec<Vec<Msg>>>> = Rc::default();
+        let exec = cx.executor();
+        let (f, w) = (flow.clone(), wakes.clone());
+        let _task = cx.foreground_executor().spawn(async move {
+            f.wakes(|| exec.timer(nova_kit::motion::FRAME), |shown| {
+                w.borrow_mut().push(shown);
+                true
+            })
+            .await;
+        });
+        tx.try_send(text("w0 ")).unwrap();
+        cx.run_until_parked();
+        assert_eq!(wakes.borrow().len(), 1, "the first event shows with no wait");
+        for k in 1..500 {
+            tx.try_send(text(&format!("w{k} "))).unwrap();
+            cx.executor().advance_clock(Duration::from_micros(100));
+            cx.run_until_parked();
+        }
+        tx.try_send(Msg::Ev(serde_json::json!({ "type": "done" }))).unwrap();
+        cx.run_until_parked();
+        let wakes = wakes.borrow();
+        assert!(matches!(wakes.last().and_then(|w| w.last()), Some(m) if msg_ends(m)), "the end shows as soon as it comes, with no clock moved");
+        assert!(wakes.len() <= 10, "500 one-token events over 50 ms showed in {} wakes", wakes.len());
+        let said: String = wakes.iter().flatten().filter_map(|m| match m { Msg::Ev(v) => v["delta"].as_str().map(String::from), _ => None }).collect();
+        assert_eq!(said, (0..500).map(|k| format!("w{k} ")).collect::<String>(), "in order and whole");
+    }
+
+    /// T10 with the frame wait: text the live turn's wake took from the stream while it waited a frame is still the
+    /// view's to show, so a run that settles inside that frame shows it. Through the turn's own wake task.
+    #[gpui::test]
+    fn a_run_that_settles_inside_a_frame_wait_shows_the_text_the_wait_took(cx: &mut TestAppContext) {
+        init(cx);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("dm:Scout"), cx));
+        let text = |d: &str| Msg::Ev(serde_json::json!({ "type": "text", "delta": d }));
+        let (tx, rx) = async_channel::unbounded::<Msg>();
+        view.update(cx, |v, cx| {
+            let mut b = super::super::real::Builder::new(true, Mark::Scout);
+            b.live = true;
+            v.live = Some(b);
+            let task = v.follow_flow(rx, 0, cx);
+            let thinking = Item::Thinking { mark: Mark::Scout, state: MarkState::Thinking, label: "Thinking".into(), subs: vec![] };
+            v.turn_move(TurnGo::Start { task, thinking }, cx).unwrap();
+        });
+        tx.try_send(text("Hi! You're in the Personal workspace, in the Shipper c")).unwrap();
+        cx.run_until_parked();
+        // The first wake showed it and now waits a frame; what comes next is taken into that wait.
+        tx.try_send(text("hat Harbor set up.")).unwrap();
+        cx.run_until_parked();
+        view.update(cx, |v, cx| {
+            assert!(v.turn.is_running(), "control: the run has not ended");
+            v.settle_stream(cx);
+            v.end_turn(cx);
+        });
+        let said: String = view.read_with(cx, |v, _| {
+            v.model.items.iter().filter_map(|i| match i { Item::PilotLine { text, question: None, .. } => Some(text.to_string()), _ => None }).collect()
+        });
+        assert!(said.ends_with("in the Shipper chat Harbor set up."), "{said:?}");
     }
 
     #[test]

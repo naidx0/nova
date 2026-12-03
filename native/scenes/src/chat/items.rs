@@ -2509,7 +2509,7 @@ pub(crate) fn reply_text(
     col
 }
 
-/// A streaming reply as it draws (streaming text motion): the characters the pacer let out
+/// A streaming reply as it draws (streaming text motion): the characters that arrived
 /// in the last [`nova_kit::motion::ease::STREAM`] fade in at the body's colour, so the reply's edge is soft instead of
 /// each slice popping in. A reply first drawn, or at rest, is the doc itself; reduced motion never fades.
 pub(crate) fn faded_reply(key: &str, doc: Rc<Doc>, color: Hsla, window: &mut Window, cx: &App) -> Rc<Doc> {
