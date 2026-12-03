@@ -964,10 +964,13 @@ impl Store {
             })
             .unwrap_or_else(|| e.owner.clone());
         let (from_turn, from_pilot) = match crate::memfacts::provenance(&e.source) {
-            Some((crate::memfacts::FactLine::Id(id), p)) => (Some(id), p),
-            Some((crate::memfacts::FactLine::Uid(uid), p)) => {
+            Some((Some(crate::memfacts::FactLine::Id(id)), p)) => {
+                (self.mem_source_written_here(&e).then_some(id), p)
+            }
+            Some((Some(crate::memfacts::FactLine::Uid(uid)), p)) => {
                 (self.message_with_uid(&uid).ok().flatten(), p)
             }
+            Some((None, p)) => (None, p),
             None => (None, None),
         };
         Note {

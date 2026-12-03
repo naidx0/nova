@@ -4091,7 +4091,10 @@ the person's own layer, a Pilot's own notes, the Personal workspace), `workspace
 and `added_by` (a `who`: the author of the note's first history row, so a move keeps it). A fact a conversation
 left (below) also has `from_turn` (this computer's id of the chat line it came from; the fact's `source`,
 `fact:<message uid>:<Pilot>`, names the line by the uid it travels under, so the fact leads to it on each of the
-person's computers, and `from_turn` is null where the line has not arrived) and `from_pilot` (the Pilot of that
+person's computers, and `from_turn` is null where the line has not arrived; a line with no uid, a row an older build
+wrote, is named by none, `fact::<Pilot>`; a 32 hex name is a uid even when all its characters are digits; an older
+fact's number is the line's id on the computer that wrote it, told by the device of the first op that carried that
+source, and leads nowhere on another) and `from_pilot` (the Pilot of that
 exchange, when there was one); other notes leave both out. A person with the Guest role
 (`viewer`) reads a workspace's notes and can neither add, change nor move them. A card:
 `{ n, uid, text, kind, topic, origin, at }`, `n` the number the turn's block gave it.

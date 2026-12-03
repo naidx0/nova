@@ -1900,6 +1900,22 @@ impl Store {
         device(&self.conn).map_err(db)
     }
 
+    /// Whether this computer wrote note `e`'s source: the first op that carried it is in this device's chain or its
+    /// local one, or none did (a note from before the log). A line id in it leads to a line only there.
+    pub(crate) fn mem_source_written_here(&self, e: &MemEntry) -> bool {
+        let first = "SELECT device FROM mem_ops WHERE uid=?1 AND json_extract(body,'$.source')=?2
+                     ORDER BY hlc, device, seq LIMIT 1";
+        let by = self
+            .conn
+            .query_row(first, [&e.uid, &e.source], |r| r.get::<_, String>(0))
+            .optional();
+        match (by, device(&self.conn)) {
+            (Ok(None), _) => true,
+            (Ok(Some(by)), Ok(here)) => by == here || by == LOCAL,
+            _ => false,
+        }
+    }
+
     /// The computer that owns thread `id` when it is a copy of another computer's thread; `None` for one this
     /// computer owns, and for a Pilot's DM (every computer's own).
     pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
