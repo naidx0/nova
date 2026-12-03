@@ -9,7 +9,7 @@ channel planner ada
 # The channel's chat box takes the keys once the chat has settled.
 wait 5000
 theme light
-wait 300
+wait 500
 shot 00-channel-light
 type @Ada we decided to ship the planner in March.
 send
@@ -22,38 +22,38 @@ send
 wait 10000
 open page:memory
 wait memory-recent-row-2
-wait 300
+wait 500
 shot 01-recent-light
 theme dark
-wait 300
+wait 500
 shot 02-recent-dark
 window 720 480
 wait 300
 scroll home-page-column -400
-wait 300
+wait 500
 shot 03-small-dark
 theme light
-wait 300
+wait 500
 shot 04-small-light
 window 1400 964
 wait 300
 click memory-recent-row-0
 wait memory-item-card
-wait 300
+wait 500
 shot 05-long-fact-open-light
 theme dark
-wait 300
+wait 500
 shot 06-long-fact-open-dark
 key escape
 wait 500
 click memory-recent-row-2
 wait memory-item-source
-wait 300
+wait 500
 shot 07-fact-open-dark
 click memory-item-source
 wait 1500
 shot 08-chat-dark
 theme light
-wait 300
+wait 500
 shot 09-chat-light
 quit

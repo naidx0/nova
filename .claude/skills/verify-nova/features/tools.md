@@ -22,12 +22,12 @@ Preconditions:
 
 - None beyond the baseline: a fresh world has no connector connected.
 
-- **Page.** `open settings:tools`, `wait tools-connectors`, `wait 300`, `shot 01-tools-light`, `theme dark`,
-  `wait 300`, `shot 02-tools-dark`. Settings opens as a sheet on Tools (its Tools & MCP and Plugins tabs): the filters All, Connected,
+- **Page.** `open settings:tools`, `wait tools-connectors`, `wait 500`, `shot 01-tools-light`, `theme dark`,
+  `wait 500`, `shot 02-tools-dark`. Settings opens as a sheet on Tools (its Tools & MCP and Plugins tabs): the filters All, Connected,
   MCP and Built in, a search field, Add MCP server, Connectors listing GitHub, Gmail, Google Drive, Google Calendar,
   Slack, Linear, Supermemory and Notion, each with Connect, and Built in with Browser ("Needs Chrome or Edge").
-- **Add a server.** `theme light`, `click add-mcp`, `wait mcp-add-card`, `wait 300`, `shot 03-add-server-light`,
-  `theme dark`, `wait 300`, `shot 04-add-server-dark`. The Add MCP server dialog opens on its first of three steps
+- **Add a server.** `theme light`, `click add-mcp`, `wait mcp-add-card`, `wait 500`, `shot 03-add-server-light`,
+  `theme dark`, `wait 500`, `shot 04-add-server-dark`. The Add MCP server dialog opens on its first of three steps
   (Server, Connection, Secrets): a Name field and Command or URL, with Next disabled until a name is typed.
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/tools.txt --run tools-1`: exit 0, four shots.
 - **Gmail into memory.** `run .claude/skills/verify-nova/scripts/gmail-import.txt --run gmail-1`: Add MCP server with the

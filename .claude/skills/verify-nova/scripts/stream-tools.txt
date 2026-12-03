@@ -10,7 +10,7 @@ send
 wait 6000
 shot 01-streaming-light
 theme dark
-wait 300
+wait 500
 shot 02-streaming-dark
 theme light
 wait 20000
@@ -18,6 +18,6 @@ shot 03-streaming-later-light
 wait 25000
 shot 04-done-light
 theme dark
-wait 300
+wait 500
 shot 05-done-dark
 quit

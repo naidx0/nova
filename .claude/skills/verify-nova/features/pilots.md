@@ -22,10 +22,10 @@ Preconditions:
 
 - `connect claude` and `pilot Ada` (seed): one Pilot exists, so the list is not empty.
 
-- **List.** `open settings:pilots`, `wait new-pilot`, `wait 300`, `shot 01-pilots-light`, `theme dark`, `wait 300`,
+- **List.** `open settings:pilots`, `wait new-pilot`, `wait 500`, `shot 01-pilots-light`, `theme dark`, `wait 500`,
   `shot 02-pilots-dark`. Settings opens as a sheet over the app on Pilots; Your Pilots lists Ada (Idle, Claude Code,
   its model, Full access) with New Pilot at the right.
-- **New Pilot.** `theme light`, `click new-pilot`, `wait 500`, `shot 03-new-pilot-light`, `theme dark`, `wait 300`,
+- **New Pilot.** `theme light`, `click new-pilot`, `wait 500`, `shot 03-new-pilot-light`, `theme dark`, `wait 500`,
   `shot 04-new-pilot-dark`. The New Pilot dialog opens with a suggested name, Look, Colour, Access (Full access, Auto,
   Accept edits), Model, and Create Pilot and Cancel.
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/pilots.txt --run pilots-1`: exit 0, four shots.

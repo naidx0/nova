@@ -4,19 +4,19 @@ connect claude
 pilot Ada
 wait 1500
 theme light
-wait 300
+wait 500
 shot 01-dm-empty-light
 # The action: the person types and sends.
 type Make the header stay put when the page scrolls
-wait 300
+wait 500
 shot 02-typed-light
 send
-wait 300
+wait 500
 shot 03-sent-light
 # The result: the answer, settled, in both themes.
 wait 9000
 shot 04-reply-light
 theme dark
-wait 300
+wait 500
 shot 05-reply-dark
 quit

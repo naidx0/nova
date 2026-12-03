@@ -1,0 +1,9 @@
+# A Pilot's turn in its DM that edits a file: the answer's bubble, with no name row over it.
+connect claude
+pilot Ada
+wait 1500
+type Make the header stay put when the page scrolls
+send
+wait 9000
+shot dm-coding-reply
+quit

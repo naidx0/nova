@@ -21,15 +21,15 @@ Preconditions:
 
 - None beyond the baseline: a fresh world knows only this computer.
 
-- **List.** `open settings:devices`, `wait devices-add`, `wait 300`, `shot 01-devices-light`, `theme dark`, `wait 300`,
+- **List.** `open settings:devices`, `wait devices-add`, `wait 500`, `shot 01-devices-light`, `theme dark`, `wait 500`,
   `shot 02-devices-dark`. Settings opens as a sheet on Devices: where Pilots run, the Available list with this
   computer, named "Desk PC" on Windows and "Studio Mac" on a Mac ("Needs a work folder", Choose folder), Map and List, Add, and Mailbox.
-- **Add, first time.** `theme light`, `click devices-add`, `wait devices-add-card`, `wait 300`,
-  `shot 03-add-notice-light`, `theme dark`, `wait 300`, `shot 04-add-notice-dark`. A fresh world has not accepted the
+- **Add, first time.** `theme light`, `click devices-add`, `wait devices-add-card`, `wait 500`,
+  `shot 03-add-notice-light`, `theme dark`, `wait 500`, `shot 04-add-notice-dark`. A fresh world has not accepted the
   peer-chats notice, so the Add a computer sheet asks for that first: "Linked computers can run Pilots on each other,
   on your plan.", the notice word for word, Accept and Cancel.
-- **Add.** `theme light`, `click devices-add-accept`, `wait add-device`, `wait 300`, `shot 05-add-device-light`,
-  `theme dark`, `wait 300`, `shot 06-add-device-dark`. The same sheet goes on: Link a computer or Link a server, a
+- **Add.** `theme light`, `click devices-add-accept`, `wait add-device`, `wait 500`, `shot 05-add-device-light`,
+  `theme dark`, `wait 500`, `shot 06-add-device-dark`. The same sheet goes on: Link a computer or Link a server, a
   field for a code or a join link, Show my code instead, Connect and Cancel.
 - **Whole journey.** `run .claude/skills/verify-nova/scripts/computers.txt --run dev-1`: exit 0, six shots.
 

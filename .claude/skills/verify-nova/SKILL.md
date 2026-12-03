@@ -105,7 +105,7 @@ A script is one step a line (`#` lines are comments). The full list is the doc c
 | `open <route>` | `new`, `home`, `activity`, `automations`, `settings:<page>` (`pilots`, `tools`, `devices`, `providers`, ...), `page:memory`, `dm:<id>`, `channel:<key>`, `thread:<a>/<b>` |
 | `type <text>`, `key <keystroke>`, `send` | keys into whatever has focus (`key cmd-k`, `key escape`) |
 | `click`, `rightclick`, `hover`, `press`, `release`, `scroll <sel> <px>` | at the centre of the element drawn with that `debug_selector` |
-| `wait <ms>`, `wait <selector>` | a pause, or until that element is drawn (fails the script after 60 s) |
+| `wait <ms>`, `wait <selector>` | a fresh frame, then a pause; or until that element is drawn (fails the script after 60 s) |
 | `theme light\|dark`, `size small\|default\|large`, `window <w> <h>` | appearance |
 | `clock <ms>\|off` | pins the motion clock that many ms after the first `clock`, so shots are frames of a motion |
 | `chrome off\|on` | stages the person's Chrome as installed, remote debugging off or listening |
@@ -150,10 +150,18 @@ Proof standards:
 
 - Drive the real path: clicks, keys and routes, from a fresh profile. Never an internal setter, a scene render or a
   test hook for the behaviour under test. Seed steps are for preconditions only.
-- Capture the action and the result: a shot before the action, one about 300 ms after (the first frame after a click
-  can be mid-motion: `wait 300`, then `shot`), and the settled state. Shoot light and dark of every screen you touched
-  (`theme light`, `wait 300`, `shot x-light`, `theme dark`, `wait 300`, `shot x-dark`). A fresh profile follows the
-  computer's appearance, so set `theme light` before the first shot or a "light" shot comes out dark.
+- The quiet window. The script's window is never drawn by the OS on its own: only a step draws it (a `wait`, a
+  `shot`, a step at an element). A motion (a menu, a page push, a theme's cross-fade) starts on the first frame drawn
+  after the change that began it, so a `shot` straight after a change is that first frame, at opacity 0. Wait for the
+  element you shoot (`wait <selector>`), then longer than the longest motion: a `shot` needs at least 500 ms of
+  `wait <ms>` after the last step that changes the window, the last `wait <selector>` (the element appearing starts
+  its own motion) and the last `clock off`. While the `clock` is pinned a shot is a frame chosen on purpose and needs
+  none, and a `wait <ms>` moves no motion, so it does not count. Never flip the theme to force a draw. `run` and `launch` refuse a script that breaks this,
+  naming the line and the `wait 500` to add.
+- Capture the action and the result: a shot before the action, one after it, and the settled state. Shoot light and
+  dark of every screen you touched (`theme light`, `wait 500`, `shot x-light`, `theme dark`, `wait 500`,
+  `shot x-dark`). A fresh profile follows the computer's appearance, so set `theme light` before the first shot or a
+  "light" shot comes out dark.
 - Check side effects, not only pixels: the turn's rows in `store.json`, the files in `files.txt`, a setting in
   `world/data/ui-settings.json` (read it before cleanup).
 - The fakes are the only mock: they stand in for the vendor CLIs at the process boundary the app already has. Nothing

@@ -18,7 +18,7 @@ click model-menu-tab-Codex
 wait model-menu-row-GPT 6 Luna
 click model-menu-row-GPT 6 Luna
 wait switch-hint
-wait 300
+wait 500
 shot handoff-hint
 click composer-new-box
 type explain what the reset settings do
@@ -27,6 +27,6 @@ wait 9000
 shot handoff-divider
 click switch-line-2
 wait switch-handed-2
-wait 400
+wait 500
 shot handoff-open
 quit

@@ -25,16 +25,16 @@ send
 wait 6000
 click work-row-1
 wait step-credits-open-tf_0
-wait 300
+wait 500
 shot 01-codex-step-light
 theme dark
-wait 300
+wait 500
 shot 02-codex-step-dark
 window 720 720
 wait 600
 shot 03-codex-step-narrow-dark
 theme light
-wait 300
+wait 500
 shot 04-codex-step-narrow-light
 window 1404 864
 wait 600
