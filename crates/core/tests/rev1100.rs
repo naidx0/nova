@@ -95,8 +95,9 @@ fn a_fold_leaves_no_dangling_run_links() {
     assert_eq!(run_text, whole);
 }
 
-/// (a) search: a search mid-stream indexes part of the reply, so the fold must not run; either way the text is found
-/// once and the hit points at a row that exists.
+/// (a) search: a search mid-stream indexes part of the reply. The fold still runs (it rewrites the search segment that
+/// holds the reply), so either way the reply is one row, its text is found once and the hit points at a row that
+/// exists.
 #[test]
 fn a_search_before_or_after_the_fold_finds_the_reply_once_at_a_live_row() {
     use sequence_core::search::Query;
@@ -122,7 +123,7 @@ fn a_search_before_or_after_the_fold_finds_the_reply_once_at_a_live_row() {
         s.record_event(t, "claude", "d0", &done()).unwrap();
         let (n, all) = said(&raw, t);
         assert_eq!(all, parts.concat());
-        assert_eq!(n, if mid_search { 5 } else { 1 }, "mid_search={mid_search}");
+        assert_eq!(n, 1, "mid_search={mid_search}");
         let q = Query {
             query: "omega".into(),
             scope: None,
