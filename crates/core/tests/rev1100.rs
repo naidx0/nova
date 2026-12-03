@@ -311,14 +311,16 @@ fn e_interleaved_threads_and_runs() {
         (6, whole.clone()),
         "mixed runs are not folded"
     );
-    // A bare event on a thread whose trailing rows belong to a run does not fold them either.
+    // A bare event on a thread whose trailing rows belong to a run ends that run's reply from outside the run. The
+    // reply is folded by the sweep before the log takes it, as a watcher of the run saw it: one row. (Before the sweep
+    // folded a reply another row ended, it stayed two rows and travelled as two messages its watcher could not match.)
     let u = s.create_thread("bare on run", "claude", None).unwrap();
     for d in ["x", "y"] {
         s.record_run_event_id("r", u, "claude", "d0", &text(d))
             .unwrap();
     }
     s.record_event(u, "claude", "d0", &done()).unwrap();
-    assert_eq!(said(&raw, u), (2, "xy".into()));
+    assert_eq!(said(&raw, u), (1, "xy".into()));
 }
 
 /// (f) cost: an ending event in a 10,000-row thread must not cost much more than in a short one.
