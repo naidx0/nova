@@ -1352,6 +1352,7 @@ impl ThreadView {
         for msg in &batch {
             if let Msg::Ev(v) = msg {
                 self.note_context(v);
+                super::agent_menu::note(self, v, cx);
             }
         }
         let Some(mut b) = self.live.take() else { return };
@@ -1398,6 +1399,7 @@ impl ThreadView {
                 cx.notify();
             }
             self.note_context(v);
+            super::agent_menu::note(self, v, cx);
         }
         let at = self.run_now(cx);
         let (thinking, moved) = self.take_live_row();

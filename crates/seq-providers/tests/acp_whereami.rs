@@ -185,3 +185,45 @@ async fn a_new_session_gets_the_block_again() {
     assert!(second.contains("- workspace: Alpha"), "{second}");
     s.close().await;
 }
+
+/// The agent's own command goes out as written, first prompt of a fresh session or of a loaded one: nothing in front of
+/// it. What was owed (the notice, the rules and card) rides on the next ordinary prompt.
+#[tokio::test]
+async fn a_command_goes_first_as_written_and_the_block_waits_for_the_next_prompt() {
+    for loaded in [false, true] {
+        let d = TempDir::new(if loaded { "cmd-load" } else { "cmd-new" });
+        let mut spec = spec(&d, fixed(CARD));
+        spec.instructions = Some("NOTICE-TEXT".into());
+        if loaded {
+            spec.resume = Some("acp-old".into());
+            spec.account.env = vec![
+                ("HOME".into(), d.0.to_string_lossy().into()),
+                ("FAKE_ACP_LOAD".into(), "1".into()),
+            ]
+            .into();
+        }
+        let mut s = acp::AcpSession::start(spec).await.unwrap();
+        s.prompt_as_written("/review the branch").await.unwrap();
+        let first = text(&until(&mut s, is_done).await);
+        assert!(
+            first.contains("got: /review the branch"),
+            "{loaded}: as written: {first}"
+        );
+        assert!(
+            !first.contains("How work shows here") && !first.contains("<sequence>"),
+            "{loaded}: {first}"
+        );
+        s.prompt("and then this").await.unwrap();
+        let next = text(&until(&mut s, is_done).await);
+        assert!(
+            next.contains(RULES) && next.contains("- workspace: Alpha"),
+            "{loaded}: the block, owed: {next}"
+        );
+        assert_eq!(
+            next.contains("NOTICE-TEXT"),
+            !loaded,
+            "{loaded}: the notice, owed to a session it did not resume: {next}"
+        );
+        s.close().await;
+    }
+}
