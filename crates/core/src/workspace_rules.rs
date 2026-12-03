@@ -317,6 +317,15 @@ mod tests {
         assert_eq!(s.workspace_access(&ws).ask, vec!["delete".to_string()]);
     }
 
+    /// What an Ask rule's card says under its call.
+    #[test]
+    fn an_ask_rules_card_says_a_yes_covers_this_call_only() {
+        assert_eq!(
+            crate::approval::ONCE_RULE,
+            "This workspace asks before this every time: a yes covers this call only."
+        );
+    }
+
     mod hub {
         use super::*;
         use crate::approval::{ApprovalRequest, Decision};
