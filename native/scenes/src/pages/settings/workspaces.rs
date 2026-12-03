@@ -891,10 +891,14 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         });
 
     let mut settings = open_section(if is_main { "Defaults" } else { "Settings" }, None, cx);
-    // Permissions are one global mode (agent-settings.json): only Main shows the row; a workspace cannot override it.
-    let keys: Vec<_> = data::WORKSPACE_KEYS.iter().filter(|(k, ..)| is_main || *k != "permission").collect();
+    let keys: Vec<_> = data::WORKSPACE_KEYS.iter().collect();
     let n = keys.len();
     for (i, (key, text, _)) in keys.into_iter().enumerate() {
+        // A workspace's own Permissions only narrow Main's (`workspace_rules`).
+        if !is_main && *key == "permission" {
+            settings = settings.child(super::workspace_rules::permission_row(&ws, *text, i + 1 == n, cx));
+            continue;
+        }
         let value = ui(cx).store.get(&ws, key).text();
         let mut c = setting(ws.clone(), *key, cx);
         if let Some(l) = lead_for(key, &value, cx) {
@@ -937,6 +941,7 @@ pub fn page(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         .children(delete_card(&ws, &name_shown, window, cx))
         .when(!is_main, |d| d.child(div().mt(u(14.)).child(projects_card(&ws, window, cx))))
         .child(div().mt(u(if is_main { 12. } else { 16. })).child(settings))
+        .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::workspace_rules::card(&ws, cx))))
         .children(guards.map(|g| div().mt(u(16.)).child(g)))
         .child(div().mt(u(16.)).child(tools_card))
         .when(!is_main, |d| d.child(div().mt(u(16.)).child(super::limits::limits_section(&ws, &name_shown, window, cx))));
@@ -1224,14 +1229,16 @@ mod tests {
 
     /// 604: a setting the workspace actually overrides says so, quietly, with its Reset; a row on
     /// Main's value says nothing at all. The sample's Harbor overrides sandbox and tool.gmail and inherits the
-    /// rest. Permissions are one global mode (round-3 council), so a workspace draws no Permissions row at all.
+    /// rest. Changed contract (a workspace can try Auto): a workspace draws its own Permissions row, which only narrows
+    /// Main and so carries no override tag of the generic rows (`workspace_rules`).
     #[gpui::test]
     fn only_overridden_rows_say_so(cx: &mut TestAppContext) {
         cx.update(nova_kit::theme::init);
         let (_nova, vcx) = cx.add_window_view(|_, _| crate::Nova::new(Route::SettingsPage("workspaces".into()), Chrome::Mac));
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
         vcx.run_until_parked();
-        assert!(vcx.debug_bounds("ws-permission-right").is_none(), "a workspace has no Permissions row");
+        assert!(vcx.debug_bounds("ws-permission-pick").is_some(), "a workspace has its own Permissions row");
+        assert!(vcx.debug_bounds("ws-tag-permission").is_none(), "and no override tag");
         for key in ["sandbox", "tool.gmail"] {
             let sel = leak(format!("ws-tag-{key}"));
             assert!(vcx.debug_bounds(sel).is_some(), "{key}: the override says so");
