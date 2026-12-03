@@ -5,7 +5,7 @@
 //! second text and a small glyph at its end; a meter row ends in the usage meter's thin bar and its share instead, a
 //! plan window's bar marked where its clock stands and Context's where the thread's CLI compacts by itself, the count on
 //! the bar's hover alone. A pointer over the panel, the keyboard in it or a menu it opened brings in one floating card
-//! (the kit's popover surface: corners 12, a hairline, the raised fill and the one soft shadow), lights the row under
+//! (corners 12, the popover's hairline and the raised fill, no shadow, as the run card), lights the row under
 //! the pointer and adds a quiet "More" row last, which opens what the panel can add. Moving away settles it back.
 //! Nothing moves while it lifts or settles: the rows keep their places and the card's padding is there at rest too, so
 //! the thread beside it never shifts. The lift fades on the menu's tokens and lands at once under reduced motion.
@@ -310,25 +310,15 @@ pub fn ground() -> (f32, f32, bool) {
     GROUND.with(std::cell::Cell::get)
 }
 
-/// The card's look at lift `k` (0 at rest, 1 lifted): the popover surface faded in from the page's ground. At rest
-/// nothing of it shows (no border, no fill, no shadow); its hairline's width and its padding are there, clear, so
-/// nothing moves as it lifts.
+/// The card's look at lift `k` (0 at rest, 1 lifted): the popover's hairline and fill faded in from the page's ground,
+/// no shadow, as the run card has none (a popover's shadow had its tail cut into a box by the chat painted over it).
+/// At rest nothing of it shows; its hairline's width and its padding are there, clear, so nothing moves as it lifts.
 fn surface(d: gpui::Stateful<gpui::Div>, k: f32, t: &Theme) -> gpui::Stateful<gpui::Div> {
-    let shadows = t
-        .shadow_popover()
-        .into_iter()
-        .map(|mut s| {
-            s.color = s.color.opacity(k);
-            s
-        })
-        .collect::<Vec<_>>();
     let (line, fill) = (t.border_popover.opacity(k), mix(gpui::transparent_black(), t.raised, k));
-    GROUND.with(|g| g.set((line.a, fill.a, k > 0.001)));
-    d.rounded(u(radius::POPOVER))
-        .border(nova_kit::units::hair(0.5))
-        .border_color(line)
-        .bg(fill)
-        .when(k > 0.001, |d| d.shadow(shadows))
+    let mut d = d.rounded(u(radius::POPOVER)).border(nova_kit::units::hair(0.5)).border_color(line).bg(fill);
+    let shadow = d.style().box_shadow.as_ref().is_some_and(|s| !s.is_empty());
+    GROUND.with(|g| g.set((line.a, fill.a, shadow)));
+    d
 }
 
 /// How the last list was drawn: its lift (0 at rest, 1 lifted) and the rows (or icons) lit, More as "more".
