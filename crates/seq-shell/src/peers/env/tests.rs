@@ -237,3 +237,65 @@ fn a_friend_is_refused_before_any_method_runs() {
     assert_eq!(yes["name"], "Studio");
     assert_eq!(there.served.load(SeqCst), 1);
 }
+
+/// The app's Api on this computer: its chat store and its peer node.
+fn api_of(p: &Pc) -> crate::Api {
+    let hub = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto).0;
+    let dir = p._dir.path().to_path_buf();
+    let live = crate::live::Live::new_in(
+        p.store.clone(),
+        hub.clone(),
+        Default::default(),
+        PathBuf::new(),
+        PathBuf::new(),
+        Arc::new(crate::NoEvents),
+        dir.clone(),
+        dir,
+        Box::new(Vec::new),
+    );
+    assert!(live.peers.set(p.peers.clone()).is_ok());
+    let api = crate::Api {
+        store: p.store.clone(),
+        trace_db_path: None,
+        hub,
+        socket: PathBuf::new(),
+        runs: Default::default(),
+        events: Arc::new(crate::NoEvents),
+        live: Default::default(),
+    };
+    assert!(api.live.set(live).is_ok());
+    api
+}
+
+/// The app asks another of the person's computers through its Api, by that computer's key: the studio's projects come
+/// back. Before this computer's channel runs, and for a key that is none of the person's computers, it says so in words
+/// and nothing is asked.
+#[test]
+fn the_app_asks_another_of_your_computers_through_its_api() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    assert!(studio
+        .store
+        .lock()
+        .unwrap()
+        .add_project("app", "app", &s(&studio.app))
+        .unwrap());
+    let there = start(&studio);
+    let api = api_of(&laptop);
+    let studio_key = studio.key.to_hex();
+    let early = api.env_call(&studio_key, "projects_list", json!({}));
+    assert_eq!(early.unwrap_err(), NOT_READY);
+    let _here = start(&laptop);
+    let projects = api
+        .env_call(&studio_key, "projects_list", json!({}))
+        .unwrap();
+    assert_eq!(projects["projects"][0]["path"], s(&studio.app).as_str());
+    let no = api.env_call("not a computer", "projects_list", json!({}));
+    assert_eq!(no.unwrap_err(), NOT_A_COMPUTER);
+    assert_eq!(
+        there.served.load(SeqCst),
+        1,
+        "only the studio's key was asked"
+    );
+}

@@ -127,17 +127,31 @@ pub fn open_computers(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thre
 }
 
 /// The work folder the linked computer `key` told this one, named by its last part (a Windows path too).
-fn device_folder(key: &str, cx: &App) -> Option<(String, String)> {
+pub(super) fn device_folder(key: &str, cx: &App) -> Option<(String, String)> {
     let rows = nova_data::api(cx)?.devices_list().ok()?.devices;
     let path = rows.into_iter().find(|d| !d.this && d.key == key)?.folder?;
     let name = path.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(&path).to_string();
     Some((name, path))
 }
 
+/// Whether New browses the linked computer `key`'s folders: one of the person's own computers, which the env channel
+/// answers; a server linked over SSH (`remote`) is not, and runs in its own work folder. A key not listed browses, and
+/// the sheet says why not.
+fn browses(rows: &[nova_data::seq_shell::peers::devices::DeviceRow], key: &str) -> bool {
+    !rows.iter().any(|d| d.key == key && d.remote)
+}
+
 /// A new thread's folder menu: no folder (a chat), the person's folders, then the OS picker for another.
 pub fn open_folders(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<ThreadView>, window: &mut Window, cx: &mut App) {
-    // On a linked computer every run works in that computer's own work folder (538): it is the one pick, never this Mac's.
+    // On a linked computer the folder is one of that computer's, never this Mac's: its work folder and projects, then
+    // its folders, asked over the env channel.
     if let Some((key, name)) = view.read(cx).new_computer.clone() {
+        let rows = nova_data::api(cx).and_then(|api| api.devices_list().ok()).map(|l| l.devices).unwrap_or_default();
+        if browses(&rows, &key) {
+            super::remote_folders::open(key, name, super::remote_folders::Step::Start, view, window, cx);
+            return;
+        }
+        // A server linked over SSH runs in its own work folder (538): it is the one pick.
         let now = view.read(cx).new_folder.as_ref().map(|(_, path)| path.clone());
         let item = match device_folder(&key, cx) {
             Some((label, path)) => {
@@ -587,6 +601,7 @@ impl ThreadView {
     pub fn set_new_folder(&mut self, name: String, path: String, cx: &mut Context<Self>) {
         self.new_tile = Self::folder_tile(&path, cx);
         self.new_folder = Some((name, path));
+        self.new_folder_there = false;
         self.new_repo = false;
         self.new_worktree = false;
         self.new_branches.clear();
@@ -664,10 +679,10 @@ impl ThreadView {
     /// The computer the new thread is made on (`None`: this one): kept on the view and remembered under the folder's
     /// path, so the next thread on the project starts there too. A choice clears what the last send refused.
     pub fn set_new_computer(&mut self, to: Option<(String, SharedString)>, cx: &mut Context<Self>) {
-        // A thread on a linked computer works in that computer's own folder; a pick is remembered under this
+        // A thread on a linked computer works in a folder of that computer's; a pick is remembered under this
         // computer's folders only.
-        let theirs = self.new_computer.as_ref().and_then(|(k, _)| device_folder(k, cx)).map(|(_, path)| path);
-        let on_theirs = theirs.is_some() && theirs.as_ref() == self.new_folder.as_ref().map(|(_, p)| p);
+        let on_theirs = self.new_folder_there;
+        let off_another = on_theirs || self.new_computer.is_some();
         let saved = to.as_ref().map(|(k, n)| format!("{k}\t{n}")).unwrap_or_default();
         let remember = |path: &str, cx: &mut Context<Self>| {
             if let Some(api) = Self::api(cx) {
@@ -681,25 +696,33 @@ impl ThreadView {
         self.new_error = None;
         match self.new_computer.as_ref().map(|(k, _)| device_folder(k, cx)) {
             Some(Some((name, path))) => self.use_device_folder(name, path, cx),
-            // Off that computer's folder (back here, or to one that told none): this computer's first folder, as New
+            // A linked computer that told no work folder: no folder of this computer's (or another's) either; the line
+            // asks for a project, picked in that computer's sheet, and the thread stays the kind it was.
+            Some(None) => {
+                let kind = self.new_kind;
+                self.clear_new_folder(cx);
+                self.new_kind = kind;
+            }
+            // Back here off another computer (its folder, or none it told): this computer's first folder, as New
             // starts, with this pick.
-            _ if on_theirs => match Self::api(cx).and_then(|api| api.projects_list().ok()).and_then(|l| l.into_iter().next()) {
+            None if off_another => match Self::api(cx).and_then(|api| api.projects_list().ok()).and_then(|l| l.into_iter().next()) {
                 Some(p) => {
                     remember(&p.path, cx);
                     self.set_new_folder(p.name, p.path, cx);
                 }
                 None => self.clear_new_folder(cx),
             },
-            _ => {}
+            None => {}
         }
         cx.refresh_windows();
     }
 
     /// A linked computer's work folder for the new thread: its path there, never probed here, so no worktree
     /// or branch to pick.
-    fn use_device_folder(&mut self, name: String, path: String, cx: &mut Context<Self>) {
+    pub(super) fn use_device_folder(&mut self, name: String, path: String, cx: &mut Context<Self>) {
         self.new_tile = Self::folder_tile(&path, cx);
         self.new_folder = Some((name, path));
+        self.new_folder_there = true;
         self.new_repo = false;
         self.new_worktree = false;
         self.new_branches.clear();
@@ -719,6 +742,7 @@ impl ThreadView {
     /// A thread with no folder is a chat.
     pub fn clear_new_folder(&mut self, cx: &mut Context<Self>) {
         self.new_folder = None;
+        self.new_folder_there = false;
         self.new_tile = None;
         self.new_repo = false;
         self.new_worktree = false;
@@ -1062,6 +1086,34 @@ mod tests {
 
     /// A create the app refuses (New worktree on a folder that is not a git repository, say if it stopped being one
     /// after it was picked; a computer with no Pilot here) says why under New's line, makes nothing, and keeps the words.
+    /// Back on this computer from a linked computer that told no work folder, New takes this computer's first project
+    /// again, as it starts: never a coding thread with no folder.
+    #[gpui::test]
+    fn back_here_from_a_computer_with_no_work_folder_takes_this_computers_first_project(cx: &mut TestAppContext) {
+        init(cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-new-back-here"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let dir = nova_data::testing::TestDir::new("new-back-here-test");
+        let site = dir.path().join("website");
+        std::fs::create_dir_all(&site).unwrap();
+        let site = site.to_string_lossy().into_owned();
+        nova_data::seq_shell::rt::block_on(api.project_add("website".into(), "website".into(), site.clone())).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
+        view.update(cx, |v, cx| {
+            v.set_new_kind(NewKind::Code, cx);
+            v.set_new_folder("website".into(), site.clone(), cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.set_new_computer(Some(("studio".into(), "Studio".into())), cx));
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.new_folder.clone()), None, "Studio told no work folder");
+        view.update(cx, |v, cx| v.set_new_computer(None, cx));
+        cx.run_until_parked();
+        let back = view.read_with(cx, |v, _| (v.new_folder.clone(), v.new_kind));
+        assert_eq!(back, (Some(("website".into(), site)), NewKind::Code));
+    }
+
     #[gpui::test]
     fn a_refused_create_says_why_and_keeps_the_words(cx: &mut TestAppContext) {
         init(cx);
@@ -1102,9 +1154,11 @@ mod tests {
         assert_eq!(composer.read_with(cx, |c, cx| c.text(cx)), "Signup page", "the words stay");
 
         // Made on the computer picked on New: one with no Pilot here is refused by the core, the same way.
+        // A folder there, as its sheet picks one: a computer that told no work folder takes none of this computer's.
         view.update(cx, |v, cx| {
             v.set_new_worktree(false, cx);
             v.set_new_computer(Some(("ab".repeat(32), "Studio".into())), cx);
+            v.use_device_folder("site".into(), "/srv/site".into(), cx);
         });
         assert!(said(cx).is_empty(), "a new choice clears the last refusal");
         composer.update(cx, |c, cx| c.send(cx));
@@ -1114,11 +1168,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&plain);
     }
 
-    /// The New-thread picker on another computer never lists this Mac's projects: with a linked computer picked,
-    /// the thread names that computer's own work folder (where its runs work), the folder menu lists that folder and
-    /// nothing of this Mac's; back on this computer, this computer's folder again.
+    /// A server linked over SSH is no computer the env channel answers: New keeps its one work folder for it instead of
+    /// browsing; the person's own computers, and a key not listed, browse.
+    #[test]
+    fn a_server_linked_over_ssh_keeps_its_work_folder() {
+        let row = |key: &str, remote: bool| nova_data::seq_shell::peers::devices::DeviceRow {
+            key: key.into(),
+            name: key.into(),
+            this: false,
+            online: true,
+            seen_at: None,
+            path: None,
+            memory: None,
+            synced_at: None,
+            folder: Some("/srv/work".into()),
+            pair_number: None,
+            agents: vec![],
+            remote,
+            account: false,
+            form: None,
+        };
+        let rows = [row("server", true), row("studio", false)];
+        assert!(!browses(&rows, "server"), "the server keeps its work folder");
+        assert!(browses(&rows, "studio") && browses(&rows, "elsewhere"));
+    }
+
+    /// New on another computer, end to end on the in-memory network: with Studio picked, the folder line asks Studio
+    /// over the env channel and lists its work folder and its project, nothing of this Mac's; browsing goes through
+    /// Studio's own folders; the folder used there is the new thread's, and the thread is made pinned to Studio with
+    /// that folder for its runs there. Back on this computer, this computer's folder again.
     #[gpui::test]
-    fn the_folder_menu_on_a_linked_computer_lists_its_own_work_folder(cx: &mut TestAppContext) {
+    fn the_folder_sheet_on_a_linked_computer_asks_it_and_the_thread_is_made_there(cx: &mut TestAppContext) {
         use nova_data::seq_shell::peers::machine::{Machine, NetFactory, REDEEM_RETRY_MS};
         use nova_data::seq_shell::peers::net::{MemNetwork, Net};
         use nova_data::seq_shell::peers::store::PeerDb;
@@ -1130,10 +1210,13 @@ mod tests {
         cx.update(|cx| nova_data::install(booted, cx));
         let api = cx.update(|cx| nova_data::api(cx).unwrap());
         let app = cx.update(|cx| nova_data::accept_peers(cx)).expect("the node starts");
-        let root = std::env::temp_dir().join(format!("new-folder-remote-test-{}", std::process::id()));
-        let (site, work) = (root.join("website"), root.join("studio-work"));
-        std::fs::create_dir_all(&site).unwrap();
-        std::fs::create_dir_all(&work).unwrap();
+        let dir = nova_data::testing::TestDir::new("new-folder-remote-test");
+        let root = dir.path().to_path_buf();
+        let studio_home = root.join("studio-home");
+        let (site, work, theirs_app) = (root.join("website"), studio_home.join("studio-work"), studio_home.join("app"));
+        for d in [&site, &work, &theirs_app] {
+            std::fs::create_dir_all(d).unwrap();
+        }
         let site = site.to_string_lossy().into_owned();
         nova_data::seq_shell::rt::block_on(api.project_add("website".into(), "website".into(), site.clone())).unwrap();
 
@@ -1175,6 +1258,16 @@ mod tests {
             let _ = app.with(|m| m.pump(now));
         }
         assert!(told(&api), "Studio told this computer its work folder: {:?}", api.devices_list().map(|l| l.devices));
+        // Studio answers its person's other computers about its folders: its home and its project there.
+        let studio = std::sync::Arc::new(nova_data::seq_shell::peers::commands::PeersApp::on(studio));
+        let studio_store = std::sync::Arc::new(std::sync::Mutex::new(nova_data::sequence_core::Store::memory_db().unwrap()));
+        assert!(studio_store.lock().unwrap().add_project("app", "app", &theirs_app.to_string_lossy()).unwrap());
+        let home = studio_home.clone();
+        let roots: nova_data::seq_shell::peers::env::RootsOf = Box::new(move |s: &nova_data::sequence_core::Store| {
+            let projects: Vec<std::path::PathBuf> = s.projects().unwrap_or_default().into_iter().map(|p| p.path.into()).collect();
+            nova_data::sequence_core::envapi::Roots::new(Some(&home), &projects, &[])
+        });
+        nova_data::seq_shell::peers::env::spawn(studio_store, studio.clone(), roots).expect("Studio's node runs");
 
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::NewThread, nova_shell::Chrome::Mac));
         cx.run_until_parked();
@@ -1186,24 +1279,51 @@ mod tests {
         let folder = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.new_folder.clone());
         assert_eq!(folder(cx), Some(("studio-work".into(), theirs.clone())), "the thread names Studio's own folder");
 
-        let line = cx.debug_bounds("strip-folder").expect("the folder line");
-        cx.simulate_click(line.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        cx.update(|_, cx| nova_kit::overlays::settle(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let row = cx.debug_bounds("new-folder-menu-folder-0").expect("Studio's folder is listed");
-        for mine in ["new-folder-menu-folder-1", "new-folder-menu-folder-other", "new-folder-menu-folder-clone", "new-folder-menu-folder-create"] {
-            assert!(cx.debug_bounds(mine).is_none(), "{mine}: nothing of this Mac's on Studio");
-        }
-        cx.simulate_click(row.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(folder(cx), Some(("studio-work".into(), theirs.clone())), "the pick keeps Studio's folder");
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| nova_kit::overlays::settle(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        // Studio answers on its own thread: draw until the answer is on screen.
+        let answered = |sel: &'static str, cx: &mut gpui::VisualTestContext| {
+            for _ in 0..500 {
+                draw(cx);
+                if cx.debug_bounds(sel).is_some() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        let click = |sel: &'static str, cx: &mut gpui::VisualTestContext| {
+            let at = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
+            cx.simulate_click(at.center(), gpui::Modifiers::none());
+            draw(cx);
+        };
+        click("strip-folder", cx);
+        assert!(answered("remote-folders-row-1", cx), "Studio answered with its work folder and its project");
+        assert!(cx.debug_bounds("remote-folders-row-2").is_none(), "nothing of this Mac's: Studio's two folders only");
+        click("remote-folders-browse", cx);
+        assert!(answered("remote-folders-row-0", cx), "Studio's home");
+        click("remote-folders-row-0", cx);
+        assert!(answered("remote-folders-use", cx), "inside Studio's home");
+        click("remote-folders-row-0", cx);
+        assert!(answered("remote-folders-use", cx), "inside its app folder");
+        click("remote-folders-use", cx);
+        let app_there = std::fs::canonicalize(&theirs_app).unwrap().to_string_lossy().into_owned();
+        assert_eq!(folder(cx), Some(("app".into(), app_there.clone())), "the folder used on Studio");
+
+        // What New makes on the first message (turn.rs: `create_thread_on` with New's folder and computer).
+        nova_data::seq_shell::peers::commands::device_teammate(&api.store.lock().unwrap(), &hk, "Studio").unwrap();
+        let (path, key) = view.read_with(cx, |v, _| (v.new_folder.clone().map(|f| f.1), v.new_computer.clone().map(|c| c.0)));
+        let id = api.create_thread_on("Fix the app".into(), "claude".into(), Some("chat".into()), path, None, key).unwrap();
+        let placed = api.store.lock().unwrap().kv(&format!("run_on_folder:{id}")).unwrap();
+        assert_eq!(placed, Some(format!("{hk}\t{app_there}")), "its runs on Studio work in the folder picked there");
 
         view.update(cx, |v, cx| v.set_new_computer(None, cx));
         cx.run_until_parked();
         assert_eq!(folder(cx), Some(("website".into(), site.clone())), "back on this computer, its folder");
         app.shutdown();
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The new-thread plan: the computer picked on New is the project's from then on. A New page opened again on the
