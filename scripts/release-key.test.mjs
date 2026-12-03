@@ -58,8 +58,9 @@ function scan(seed, dir, run, calls) {
   return where;
 }
 
-/** A stand-in keychain tool in `dir`: it records each call and answers as an absent or present item, or fails. */
-function standIn(dir, { exists = false, fails = false } = {}) {
+/** A stand-in keychain tool in `dir`: it records each call and answers as an absent or present item, or fails, or says
+ * it stored the item and does not (`forgets`). */
+function standIn(dir, { exists = false, fails = false, forgets = false } = {}) {
   const tool = path.join(dir, "security");
   const log = path.join(dir, "calls.jsonl");
   writeFileSync(tool, `#!${process.execPath}
@@ -73,8 +74,10 @@ if (w) {
   call.publicKey = crypto.createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
 }
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(call) + "\\n");
-if (call.argv[0] === "find-generic-password") process.exit(${exists ? 0 : 44});
-if (${fails}) { process.stderr.write("security: could not add: " + input); process.exit(1); }
+const stored = ${JSON.stringify(path.join(dir, "stored"))};
+if (call.argv[0] === "find-generic-password") process.exit(${exists} || fs.existsSync(stored) ? 0 : 44);
+if (${fails}) { process.stdout.write(input); process.stderr.write("security: could not add: " + input); process.exit(1); }
+if (!${forgets}) fs.writeFileSync(stored, "");
 `);
   chmodSync(tool, 0o755);
   return { tool, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
@@ -148,8 +151,9 @@ test("release-key stores the seed through the keychain tool's standard input onl
   const seed = seedOf(k);
   const run = caught(dir, () => main([], { tool: s.tool, generate: () => k }));
   assert.equal(run.code, 0, run.stderr.toString());
-  const [find, put] = s.calls();
+  const [find, put, kept] = s.calls();
   assert.deepEqual(find.argv, ["find-generic-password", "-s", ITEM.service, "-a", ITEM.account]);
+  assert.deepEqual(kept.argv, find.argv, "it looks once more, at the attributes only");
   assert.deepEqual(put.argv, ["-i"], "the seed is not an argument");
   const line = `add-generic-password -a ${ITEM.account} -s ${ITEM.service} -w ${seed.toString("hex")} -T ""\n`;
   assert.equal(put.stdin, line.replace(seed.toString("hex"), "<seed>"));
@@ -191,9 +195,35 @@ test("release-key says the keychain tool failed without ever showing the key", {
   const k = generateKeyPairSync("ed25519");
   const run = caught(dir, () => main([], { tool: s.tool, generate: () => k }));
   assert.equal(run.code, 1);
-  assert.match(run.stderr.toString(), /the keychain tool did not store the key \(exit 1\): .*-w <key> /);
+  assert.equal(run.stderr.toString(), "release-key: the keychain tool did not store the key (exit 1).\n", "the exit code, none of its words");
   assert.equal(run.stdout.length, 0, "no public key for a key that was not stored");
   assert.deepEqual(scan(seedOf(k), dir, run, s.calls()), [], "the tool echoed the key; nothing passed it on");
+});
+
+test("release-key prints no public key when the keychain tool says it stored the key and did not", { skip }, (t) => {
+  const dir = world(t);
+  const s = standIn(dir, { forgets: true });
+  const k = generateKeyPairSync("ed25519");
+  const run = caught(dir, () => main([], { tool: s.tool, generate: () => k }));
+  assert.equal(run.code, 1);
+  assert.match(run.stderr.toString(), /said it stored the key, but nova-release-key is not in your keychain \(exit 44\)/);
+  assert.equal(run.stdout.length, 0, "no public key");
+  assert.deepEqual(scan(seedOf(k), dir, run, s.calls()), []);
+});
+
+test("release-key --item keeps a second key beside the first, and takes only a plain item name", { skip }, (t) => {
+  const dir = world(t);
+  const s = standIn(dir);
+  const run = caught(dir, () => main(["--item", "nova-release-key-2"], { tool: s.tool }));
+  assert.equal(run.code, 0, run.stderr.toString());
+  assert.deepEqual(s.calls()[0].argv, ["find-generic-password", "-s", "nova-release-key-2", "-a", ITEM.account]);
+  assert.match(s.calls()[1].stdin, /^add-generic-password -a nova -s nova-release-key-2 -w <seed> -T ""\n$/);
+  for (const bad of [["--item"], ["--item", "a b"], ["--item", "x\"; rm"], ["--other"]]) {
+    const r = caught(dir, () => main(bad, { tool: s.tool }));
+    assert.equal(r.code, 1, bad.join(" "));
+    assert.match(r.stderr.toString(), /^release-key: usage/);
+  }
+  assert.equal(s.calls().length, 3, "a usage error calls nothing");
 });
 
 test("release-key takes its key generator as an argument and reads no environment", { skip }, (t) => {

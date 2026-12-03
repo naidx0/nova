@@ -2,12 +2,13 @@
 // The one command that makes Nova's release key, run once by the maintainer on the Mac that builds releases
 // (docs/SIGNING.md):
 //
-//   node scripts/release-key.mjs [--replace]
+//   node scripts/release-key.mjs [--replace] [--item <name>]
 //
 // It makes an ed25519 key pair in memory, hands the private key's seed to the keychain tool (/usr/bin/security) on its
 // standard input only, as one generic-password item in the login keychain, and prints the public key, which goes into
 // RELEASE_KEYS in crates/seq-shell/src/update.rs. The seed is never an argument, an environment variable, a file or a
-// line on the terminal. It refuses when the item exists, unless --replace.
+// line on the terminal. It refuses when the item exists, unless --replace; --item names another item, for a rotation.
+// It prints the public key only once the keychain holds the item, and never the keychain tool's own words.
 import { generateKeyPairSync } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -29,26 +30,30 @@ export function main(argv, opts = {}) {
     process.stderr.write(`release-key: ${s}\n`);
     return 1;
   };
-  const replace = argv.includes("--replace");
-  if (argv.some((a) => a !== "--replace")) return fail("usage: node scripts/release-key.mjs [--replace]");
-  const found = spawnSync(tool, ["find-generic-password", "-s", ITEM.service, "-a", ITEM.account], { stdio: "ignore", windowsHide: true });
+  let [replace, service] = [false, ITEM.service];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--replace") replace = true;
+    else if (argv[i] === "--item" && /^[\w.-]+$/.test(argv[i + 1] ?? "")) service = argv[++i];
+    else return fail("usage: node scripts/release-key.mjs [--replace] [--item <name>]");
+  }
+  const look = () => spawnSync(tool, ["find-generic-password", "-s", service, "-a", ITEM.account], { stdio: "ignore", windowsHide: true });
+  const found = look();
   if (found.error) return fail(`could not run ${tool}: ${found.error.message}`);
   if (found.status === 0 && !replace) {
-    return fail(`your keychain already holds ${ITEM.service}. Run with --replace to make a new key; every Nova then needs its public key (docs/SIGNING.md).`);
+    return fail(`your keychain already holds ${service}. Run with --replace to make a new key; every Nova then needs its public key (docs/SIGNING.md).`);
   }
   if (found.status !== 0 && found.status !== 44) return fail(`could not read the keychain (${tool} exited ${found.status ?? found.signal}).`);
   const { publicKey, privateKey } = generate();
   const seed = raw(privateKey, "pkcs8");
   const hex = seed.toString("hex");
-  const line = `add-generic-password -a ${ITEM.account} -s ${ITEM.service} -w ${hex} -T ""${replace ? " -U" : ""}\n`;
-  const put = spawnSync(tool, ["-i"], { input: line, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const line = `add-generic-password -a ${ITEM.account} -s ${service} -w ${hex} -T ""${replace ? " -U" : ""}\n`;
+  const put = spawnSync(tool, ["-i"], { input: line, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
   seed.fill(0);
-  if (put.status !== 0) {
-    const said = `${put.stderr ?? ""}`.split(new RegExp(hex, "gi")).join("<key>").trim().split("\n").pop();
-    return fail(`the keychain tool did not store the key (exit ${put.status ?? put.signal}): ${said}`);
-  }
+  if (put.status !== 0) return fail(`the keychain tool did not store the key (exit ${put.status ?? put.signal}).`);
+  const kept = look();
+  if (kept.status !== 0) return fail(`the keychain tool said it stored the key, but ${service} is not in your keychain (exit ${kept.status ?? kept.signal}).`);
   process.stdout.write(`${raw(publicKey, "spki").toString("hex")}\n`);
-  process.stdout.write(`The private key is in your login keychain as ${ITEM.service} (account ${ITEM.account}), and nowhere else.\n`);
+  process.stdout.write(`The private key is in your login keychain as ${service} (account ${ITEM.account}), and nowhere else.\n`);
   process.stdout.write("Put the public key above in RELEASE_KEYS (crates/seq-shell/src/update.rs). macOS asks once, the first time a release is signed.\n");
   return 0;
 }
