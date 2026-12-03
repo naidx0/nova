@@ -547,8 +547,9 @@ impl Hosting {
     fn next_deadline(&self) -> Option<i64> {
         let changed = self.dirty.load(SeqCst);
         let runs = lock(&self.runs);
+        // A change read already waits in a feed whose window had not passed.
         (self.shells.values())
-            .filter_map(|f| f.next_deadline(changed))
+            .filter_map(|f| f.next_deadline(changed || f.behind(&self.shell)))
             .chain(self.threads.values().filter_map(|f| f.next_deadline(&runs)))
             // A batch waiting its window is due only for a watcher of a thread.
             .chain(runs.next_deadline().filter(|_| !self.threads.is_empty()))

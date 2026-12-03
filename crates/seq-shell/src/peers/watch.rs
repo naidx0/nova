@@ -200,6 +200,11 @@ impl ShellFeed {
         self.again = self.acked < self.seq;
     }
 
+    /// Whether the shell as it is (`now`) differs from what the watcher holds once every item sent so far arrived.
+    pub fn behind(&self, now: &EnvShell) -> bool {
+        *now != self.sent
+    }
+
     /// When to look again: the window's end when something waits to go, a resend when the watcher is silent.
     pub fn next_deadline(&self, changed: bool) -> Option<i64> {
         if self.again || changed {

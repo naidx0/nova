@@ -1199,3 +1199,51 @@ async fn a_thread_left_before_its_watch_is_answered_leaves_the_channel_quiet() {
         "the laptop's channel waits on nothing: {idle} passes"
     );
 }
+
+/// A step of a run: a boundary, so the shell of the computer running it is read again.
+fn step() -> AgentEvent {
+    let step = json!({ "type": "step", "kind": "read", "label": "Read", "target": "form.tsx", "status": "done" });
+    serde_json::from_value(step).unwrap()
+}
+
+/// Two changes of the studio's shell, the second inside the window after the item that carried the first: the laptop
+/// reads the second when the window ends, not at the studio's next reread of its shell. Control: it read the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_change_inside_the_window_reaches_the_watcher_when_the_window_ends() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("the laptop reads the studio's shell", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "waiting")
+        .unwrap();
+    (live.keep_member_event(t, "run-1", "mate:ada", &step())).unwrap();
+    until("control: the laptop reads the first change", || {
+        here.live_status(lc).as_deref() == Some("waiting")
+    })
+    .await;
+    let at = Instant::now();
+    studio.store.lock().unwrap().set_status(t, "done").unwrap();
+    (live.keep_member_event(t, "run-1", "mate:ada", &step())).unwrap();
+    until("the laptop reads the second", || {
+        here.live_status(lc).as_deref() == Some("done")
+    })
+    .await;
+    let took = at.elapsed();
+    assert!(
+        took < Duration::from_millis(SHELL_EVERY_MS as u64 / 4),
+        "the second change waited {took:?}"
+    );
+}
