@@ -11,7 +11,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The agents Settings shows a switch and a total for, when the UI does not name them.
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
@@ -36,6 +36,21 @@ impl cx::Secrets for Vault {
     }
     fn delete(&self, id: &str, key: &str) -> Result<(), String> {
         seq_vault::connector_delete(id, key).map_err(|e| e.to_string())
+    }
+}
+
+/// A credential store as connector secrets ([`cx::Secrets`]): a sign-in's store, in the app the OS one.
+struct Kept<'a>(&'a dyn seq_vault::Store);
+
+impl cx::Secrets for Kept<'_> {
+    fn put(&self, id: &str, key: &str, value: &str) -> Result<(), String> {
+        seq_vault::connector_store_in(self.0, id, key, value).map_err(e)
+    }
+    fn get(&self, id: &str, key: &str) -> Result<Option<String>, String> {
+        seq_vault::connector_load_from(self.0, id, key).map_err(e)
+    }
+    fn delete(&self, id: &str, key: &str) -> Result<(), String> {
+        seq_vault::connector_delete_in(self.0, id, key).map_err(e)
     }
 }
 
@@ -170,6 +185,10 @@ pub struct Known {
     /// Where a pasted key connects when it is not `url` (the sign-in's address): the connector's address follows the way
     /// it is connected. Empty: a pasted token goes to `url`.
     pub key_url: &'static str,
+    /// The only authorization server this row's sign-in may name (its metadata's `authorization_servers`), for a vetted
+    /// row whose issuer is known. Empty: any https issuer, as a custom connector's.
+    #[serde(skip)]
+    pub issuer: &'static str,
     pub auth: Auth,
     /// The env var or header the token goes into, and what is written before it.
     pub secret: &'static str,
@@ -202,6 +221,7 @@ const fn known(
         args: &[],
         url: "",
         key_url: "",
+        issuer: "",
         auth,
         secret: "Authorization",
         place: cx::Place::Header,
@@ -236,8 +256,13 @@ const fn at(k: Known, url: &'static str) -> Known {
     Known { url, ..k }
 }
 
-const fn keyed(k: Known, key_url: &'static str, note: &'static str) -> Known {
-    Known { key_url, note, ..k }
+const fn keyed(k: Known, key_url: &'static str, issuer: &'static str, note: &'static str) -> Known {
+    Known {
+        key_url,
+        issuer,
+        note,
+        ..k
+    }
 }
 
 /// The connectors Tools offers (`tools_catalog`).
@@ -325,6 +350,7 @@ pub const CATALOG: &[Known] = &[
             cx::WEB_SEARCH_URL,
         ),
         cx::WEB_SEARCH_KEY_URL,
+        cx::WEB_SEARCH_ISSUER,
         "A search can cost more than 2 of its free credits.",
     ),
     npx(
@@ -639,6 +665,7 @@ pub fn agent_servers(
         ..row("seq", "Nova", "nova", Answer::Ok)
     }];
     for c in cx::for_run(all, agent, None, 0) {
+        let c = &*cx::as_listed(c);
         let said = last_answer(c, vault)?;
         // A run gets no tool from a server that is down or signed out, whatever it listed before.
         let listed = said == Answer::Ok;
@@ -647,7 +674,9 @@ pub fn agent_servers(
             tools: c.tools.iter().filter(|_| listed).cloned().collect(),
             tool_count: c.tool_count.filter(|_| listed),
             checked_at: c.checked_at,
-            error: c.last_error.clone().filter(|_| said == Answer::Broken),
+            error: broken_reason(c)
+                .or_else(|| spent_why(&c.id))
+                .filter(|_| said == Answer::Broken),
             ..row(&c.server, &c.name, "connector", said)
         });
     }
@@ -684,7 +713,7 @@ fn last_answer(c: &Connector, vault: &dyn cx::Secrets) -> R<Answer> {
     }
     Ok(if !signed_in {
         Answer::NeedsSignIn
-    } else if broken_reason(c).is_some() {
+    } else if broken_reason(c).is_some() || spent_why(&c.id).is_some() {
         Answer::Broken
     } else if c.checked_at.is_none() {
         Answer::NotAsked
@@ -743,6 +772,17 @@ pub(crate) fn agent_brought_all(data: &std::path::Path) -> Vec<(String, cx::Brou
         })
         .flatten()
         .collect()
+}
+
+/// The catalogue entry connector `c` was installed from, if any.
+fn entry_of(c: &Connector) -> Option<&'static Known> {
+    let entry = c.extra.get(CATALOG_FIELD).and_then(|v| v.as_str())?;
+    CATALOG.iter().find(|k| k.id == entry)
+}
+
+/// The issuer connector `c`'s sign-in must name ([`Known::issuer`]), when its catalogue entry pins one.
+fn pinned_issuer(c: &Connector) -> Option<&'static str> {
+    entry_of(c).map(|k| k.issuer).filter(|i| !i.is_empty())
 }
 
 /// The Google entry (Gmail, Drive) connector `c` was installed from: its token is the Google sign-in's variable.
@@ -865,14 +905,22 @@ pub fn connect_with(
     if id == GITHUB {
         s.delete_kv(GITHUB_REMOVED).map_err(e)?;
     }
-    if let Some(t) = token {
+    if token.is_some() && c.secrets.is_empty() {
         // A row on the GitHub sign-in takes the pasted token as its own from now on.
-        if c.secrets.is_empty() {
-            c.secrets = vec![cx::SecretKey {
-                key: k.secret.into(),
-                place: k.place,
-            }];
-        }
+        c.secrets = vec![cx::SecretKey {
+            key: k.secret.into(),
+            place: k.place,
+        }];
+    }
+    // Connect is for every Pilot's agent, not only the ones `agents` names.
+    cx::switch_agents(&mut c, true);
+    for a in agents {
+        c.providers.insert(a.to_string(), true);
+    }
+    // The row (at its new address) is stored before a pasted key is kept: a store that refuses the write leaves no key
+    // for the old address to send.
+    s.put_connector(&c).map_err(e)?;
+    if let Some(t) = token {
         // A pasted token replaces a sign-in's: the sign-in's refresh token goes too, or a refresh would bring that
         // account back over the pasted one.
         if k.secret == cx::OAUTH_KEY {
@@ -888,12 +936,6 @@ pub fn connect_with(
             give_bridges(&c, &h);
         }
     }
-    // Connect is for every Pilot's agent, not only the ones `agents` names.
-    cx::switch_agents(&mut c, true);
-    for a in agents {
-        c.providers.insert(a.to_string(), true);
-    }
-    s.put_connector(&c).map_err(e)?;
     Ok(c)
 }
 
@@ -969,6 +1011,7 @@ impl Api {
     /// the accounts' init-line records reach the catalogue only with the guard on, so a "Through
     /// Claude" state can never be drawn before the owner has run one real sign-in.
     pub(crate) fn tools_catalog_gated(&self, through_claude: bool) -> R<Vec<CatalogRow>> {
+        listen(self);
         // The keychain read stays outside the store lock so background refreshes never block the UI.
         let github_app = crate::github_app::here::signed_in();
         let (all, made) = {
@@ -1038,6 +1081,7 @@ impl Api {
     /// What `agent`'s own runs get on this computer, server by server ([`agent_servers`]): the provider page's Tools. A
     /// plain read of the stored rows and of what the agents' own CLIs reported: it starts nothing and asks no server.
     pub fn agent_tools(&self, agent: String) -> R<Vec<AgentServer>> {
+        listen(self);
         // The UI's read-only connection: an agent holding the writer does not stall the page.
         let all = self.ui_store().lock().unwrap().connectors().map_err(e)?;
         let brought = self.brought(env_var(THROUGH_CLAUDE).is_some());
@@ -1353,16 +1397,18 @@ where
         .into_iter()
         .map(|mut v| {
             cx::keep_listed(&mut v, cx::allowlist(c));
-            match call.as_ref().filter(|id| v["id"] == **id) {
+            match call.as_ref().filter(|id| cx::same_id(&v["id"], id)) {
                 Some(id) => match cx::limit_in(c, &v) {
                     Some(l) => {
                         spent(c, l);
                         crate::json_from_str(&cx::limited(c, id, l)).unwrap_or(v)
                     }
-                    None => {
+                    // A call the service answered went through: whatever held it is gone.
+                    None if v.get("result").is_some() => {
                         forget_spent(&c.id);
                         v
                     }
+                    None => v,
                 },
                 None => v,
             }
@@ -1496,23 +1542,68 @@ fn status_limit(why: &str) -> Option<cx::Limit> {
 }
 
 /// The rows whose last call ran into a limit ([`cx::Limit`]), and when: the row reads broken with Nova's words for it
-/// until a call goes through. A rate limit lasts a minute.
-static SPENT: LazyLock<Mutex<HashMap<String, (cx::Limit, Instant)>>> =
+/// until a call goes through, a new key or sign-in lands, or the limit lapses ([`holds`]). Listing tools (Try again, a
+/// probe) costs no credits, so it proves nothing and clears nothing.
+static SPENT: LazyLock<Mutex<HashMap<String, (cx::Limit, SystemTime)>>> =
     LazyLock::new(Default::default);
 const RATE_FOR: Duration = Duration::from_secs(60);
 
+/// Where a changed limit is told: the events of the app that last read Tools or an agent's tools, so the page drawn
+/// from them reads again (a run's call has no handle on the app).
+static TELL: LazyLock<Mutex<Option<std::sync::Weak<dyn crate::Events>>>> =
+    LazyLock::new(Default::default);
+
+/// Remembers `app`'s events as where a changed limit is told ([`TELL`]).
+fn listen(app: &Api) {
+    if let Some(lv) = app.live.get() {
+        *lock(&TELL) = Some(Arc::downgrade(&lv.events));
+    }
+}
+
+fn tell() {
+    let events = lock(&TELL).as_ref().and_then(std::sync::Weak::upgrade);
+    if let Some(ev) = events {
+        let _ = ev.send("connectors://changed", json!({}));
+    }
+}
+
 fn spent(c: &Connector, l: cx::Limit) {
-    lock(&SPENT).insert(c.id.clone(), (l, Instant::now()));
+    let was = lock(&SPENT).insert(c.id.clone(), (l, SystemTime::now()));
+    if was.map(|(w, _)| w) != Some(l) {
+        tell();
+    }
 }
 
 fn forget_spent(id: &str) {
-    lock(&SPENT).remove(id);
+    if lock(&SPENT).remove(id).is_some() {
+        tell();
+    }
+}
+
+/// Whether limit `l`, met at `at`, still holds at `now`: a rate limit for [`RATE_FOR`], the month's credits until the
+/// month (UTC) turns.
+fn holds(l: cx::Limit, at: SystemTime, now: SystemTime) -> bool {
+    let month = |t: SystemTime| {
+        let days = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / 86_400;
+        // Howard Hinnant's civil-from-days: the year and month of a day count since 1970-01-01.
+        let z = days as i64 + 719_468;
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        (z.div_euclid(146_097) * 400 + yoe + i64::from(m <= 2), m)
+    };
+    match l {
+        cx::Limit::Rate => now.duration_since(at).unwrap_or_default() < RATE_FOR,
+        cx::Limit::Credits => month(at) == month(now),
+    }
 }
 
 /// Why connector `id` cannot search now, in Nova's words, while a limit holds.
 fn spent_why(id: &str) -> Option<String> {
     let (l, at) = *lock(&SPENT).get(id)?;
-    (l == cx::Limit::Credits || at.elapsed() < RATE_FOR).then(|| cx::limit_words(l).to_string())
+    holds(l, at, SystemTime::now()).then(|| cx::limit_words(l).to_string())
 }
 
 /// Called under the store lock: the one lock order is the store's, then BRIDGES.
@@ -1558,7 +1649,7 @@ where
             }
             keep_401(c, ch)
         }
-        _ => forget_401(&c.id),
+        _ => forget_challenge(&c.id),
     };
     // A 401 its refresh did not answer says why, in plain words.
     got.map_err(|e| match lock(&NOT_RENEWED).get(&c.id) {
@@ -1572,10 +1663,15 @@ fn keep_401(c: &Connector, ch: Challenge) {
     lock(&CHALLENGES).insert(c.id.clone(), (c.url.clone(), ch));
 }
 
-/// Forgets connector `id`'s kept 401, its server's last refusal of a renewed token and its shown Connect cards: the
-/// connector is new, gone, or has a new token.
+/// Forgets connector `id`'s kept 401, its server's last refusal of a renewed token, its shown Connect cards and a limit
+/// it met: the connector is new, gone, or has a new token.
 fn forget_401(id: &str) {
     forget_spent(id);
+    forget_challenge(id);
+}
+
+/// [`forget_401`] but the limit: any answer that is not a 401 ([`once_more`]), which says nothing about credits.
+fn forget_challenge(id: &str) {
     lock(&CHALLENGES).remove(id);
     lock(&REFUSED).remove(id);
     lock(&NOT_RENEWED).remove(id);
@@ -1721,7 +1817,7 @@ pub fn refresh_kept(
     // A late 401 of a removed connector never reads the refresh token of one added again under its id.
     let item = refresh_item(&lock(store), vault, c);
     let r = item
-        .and_then(|item| mcp::refresh(fetch, item, &c.id, &c.url, rm).map_err(e))
+        .and_then(|item| mcp::refresh(fetch, item, &c.id, &c.url, rm, pinned_issuer(c)).map_err(e))
         .and_then(|commit| {
             let s = lock(store);
             still(&s, c)?;
@@ -1777,18 +1873,27 @@ pub fn sign_in(
         let c = c
             .filter(|c| c.kind == cx::Kind::Http)
             .ok_or("That connector is gone.")?;
-        let mut open_now = lock(&SIGNING_IN);
-        if open_now.contains_key(id) {
+        if lock(&SIGNING_IN).contains_key(id) {
             return Err("a sign-in for this connector is already open in your browser".into());
         }
-        open_now.insert(id.into(), open_as.cancel.clone());
+        // A row connected by a pasted key signs in at its entry's sign-in address, whoever asks (Tools, a chat's
+        // Connect card): the address follows the way it is connected, and the key goes with the old address.
+        let c = match entry_of(&c) {
+            Some(k) if !k.key_url.is_empty() && c.url != k.url => {
+                let c = moved(&Kept(vault), c, k.url)?;
+                s.put_connector(&c).map_err(e)?;
+                c
+            }
+            _ => c,
+        };
+        lock(&SIGNING_IN).insert(id.into(), open_as.cancel.clone());
         c
     };
     let cancel = &mut open_as.cancel;
     let r = (|| {
         let ch = kept_401(&c).unwrap_or_default();
         let (rm, scope) = (ch.resource_metadata.as_deref(), ch.scope.as_deref());
-        let p = mcp::start(fetch, id, &c.url, rm, scope, None).map_err(e)?;
+        let p = mcp::start(fetch, id, &c.url, rm, scope, None, pinned_issuer(&c)).map_err(e)?;
         {
             // The metadata is read: still there at the same URL, and no Remove came. From here Remove's switch is the
             // one that stops the wait for the browser.
