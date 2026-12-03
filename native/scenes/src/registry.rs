@@ -1178,6 +1178,11 @@ pub const SCENES: &[Scene] = &[
     chat_scene!("201lw", "coding-live-run-working", LiveWork201lw, crate::pages::surfaces::scene_route("changes")),
     chat_scene!("201ld", "coding-run-ended", RunDone201ld, crate::pages::surfaces::scene_route("changes")),
     chat_scene!("201lo", "coding-run-opened", RunOpen201lo, crate::pages::surfaces::scene_route("changes")),
+    // Changing the agent mid-thread: the divider rows, the handed text opened, a failed handoff, and one while it sends.
+    chat_scene!("201g", "coding-context-handoff", Handoff201g, crate::pages::surfaces::scene_route("changes")),
+    chat_scene!("201go", "coding-context-handoff-open", HandoffOpen201go, crate::pages::surfaces::scene_route("changes")),
+    chat_scene!("201gf", "coding-context-handoff-failed", HandoffFailed201gf, crate::pages::surfaces::scene_route("changes")),
+    chat_scene!("201gp", "coding-context-handoff-live", HandoffLive201gp, crate::pages::surfaces::scene_route("changes")),
     chat_scene!("j4d", "channel-details-working", DetailsJ4d, Route::Channel("site-launch".into())),
     // A Pilot waiting on a sub-thread and the report that comes back, details folded. With the other
     // chat scenes: a registry walk stages each in turn, and the later staged pages keep their own.

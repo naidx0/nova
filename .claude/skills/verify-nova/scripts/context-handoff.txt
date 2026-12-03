@@ -1,0 +1,52 @@
+# context-handoff: a turn on Claude, then the picker on Antigravity (the fake ACP agent). The box says the handoff before
+# the send; the send draws one "Context handoff" divider over the message, Antigravity answers, and a press on the divider
+# opens what was handed. Light and dark, then the smallest window.
+# Seed: Claude and Antigravity connected (the world links the fake ACP agent as agy; it offers Fast 1 and Deep 2).
+connect claude
+connect antigravity
+wait 1500
+theme light
+click nav-slot-0
+wait composer-new-model-name
+key escape
+click composer-new-box
+type make the signup form keep the email when the password is wrong
+send
+wait 12000
+shot 01-claude-turn-light
+# The action: the picker moves to Antigravity; the box says what the send will do.
+click composer-new-model
+wait model-menu
+click model-menu-tab-Antigravity
+wait model-menu-row-Deep 2
+wait 300
+shot 02-picker-light
+click model-menu-row-Deep 2
+wait switch-hint
+wait 300
+shot 03-hint-light
+click composer-new-box
+type explain what the reset settings do
+send
+wait 300
+shot 04-sent-light
+# The result: the divider over the message, Antigravity's answer, in both themes.
+wait 9000
+shot 05-handed-light
+theme dark
+wait 300
+shot 06-handed-dark
+# What was handed: a press on the divider opens it; Escape closes it.
+click switch-line-2
+wait switch-handed-2
+wait 400
+shot 07-open-dark
+theme light
+wait 300
+shot 08-open-light
+key escape
+wait 400
+window 720 480
+wait 600
+shot 09-small-light
+quit
