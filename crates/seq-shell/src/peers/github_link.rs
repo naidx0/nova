@@ -87,6 +87,10 @@ pub struct Entry {
     /// address dials it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// This computer has no screen (`seq-node`): it leaves no code and answers no ask; a computer with a screen hosts
+    /// its link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headless: bool,
 }
 
 /// A device code `from` left for `to`.
@@ -530,6 +534,13 @@ impl Linker {
         let linked = m.social.devices().len();
         let name = m.device_name();
         let relay = m.net.relay().filter(|r| relay_ok(r));
+        let headless = m.social.is_headless();
+        // A server links only while it is new, or directly to a computer a screen already admitted to its circle: by
+        // the account it admits nobody (the screen side hosts, and says the yes that admits).
+        let fresh = m.social.device_keys().is_empty();
+        let member = |m: &Machine, k: &KeyId| (m.social.circle()).is_some_and(|c| c.is_member(k));
+        let direct = |m: &Machine, k: &KeyId| m.social.devices().iter().any(|d| d.key == *k);
+        let may_join = |m: &Machine, k: &KeyId| !direct(m, k) && (fresh || member(m, k));
         let mut changed = false;
         // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
         // goes to off).
@@ -547,9 +558,11 @@ impl Linker {
                 if e.name == name
                     && e.linked == linked
                     && e.relay == relay
+                    && e.headless == headless
                     && now - e.at < REFRESH_MS => {}
             Some(e) => {
-                (e.name, e.linked, e.at, e.relay) = (name, linked, now, relay);
+                (e.name, e.linked, e.at, e.relay, e.headless) =
+                    (name, linked, now, relay, headless);
                 changed = true;
             }
             None => {
@@ -559,6 +572,7 @@ impl Linker {
                     linked,
                     at: now,
                     relay,
+                    headless,
                 });
                 changed = true;
             }
@@ -582,13 +596,14 @@ impl Linker {
         }
         // The maker's yes for a listed computer's ask on a device code (one removed or blocked here before still
         // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
+        // A server says none: an ask there came from a code it showed, and waits for the typed yes.
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
-            .filter(|r| matches!(r.target, Some(Target::Device { .. })))
+            .filter(|r| !headless && matches!(r.target, Some(Target::Device { .. })))
             .filter(|r| !r.was_removed && !removed(m, &r.key) && listed.contains(&r.key))
             .map(|r| (r.id.clone(), r.key))
             .collect();
         for (id, key) in asks {
-            if m.approve_join_as(&id, true, None, now).is_ok() {
+            if m.approve_by_account(&id, now).is_ok() {
                 m.mark_account_link(key);
                 note_joined(m, key);
             }
@@ -597,6 +612,7 @@ impl Linker {
         let held: Vec<KeyId> = (m.device_list().confirm.iter())
             .filter_map(|c| KeyId::from_hex(&c.request))
             .filter(|k| listed.contains(k) && !removed(m, k))
+            .filter(|k| !headless || may_join(m, k))
             .collect();
         for key in held {
             if m.confirm_pairing(&key.to_hex(), true, now).is_ok() {
@@ -605,17 +621,24 @@ impl Linker {
             }
         }
         // A code for each listed computer not linked yet, left by the side that hosts the link: the one with more
-        // devices linked, else the lower key.
+        // devices linked, else the lower key. Never a server; a computer with a screen hosts a server that is new, or one
+        // of its circle it has no direct link with.
         let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
         for e in board.devices.clone() {
             let Some(mine) = &mine else { break };
             let Some(key) = KeyId::from_hex(&e.key) else {
                 continue;
             };
-            if key == me || m.is_linked(&e.key) || removed(m, &key) {
+            if key == me || removed(m, &key) {
                 continue;
             }
-            let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
+            let hosts = match (mine.headless, e.headless) {
+                (true, _) => false,
+                (false, true) => !direct(m, &key) && (e.linked == 0 || member(m, &key)),
+                (false, false) => {
+                    !m.is_linked(&e.key) && (mine.linked, &e.key) > (e.linked, &mine.key)
+                }
+            };
             let left = (board.invites.iter())
                 .any(|i| i.from == me_hex && i.to == e.key && i.expires_at > now + MARGIN_MS);
             if hosts && !left && board.invites.len() < MAX_INVITES {
@@ -639,12 +662,19 @@ impl Linker {
         self.drive(m, now)?;
         if self.redeem.is_none() {
             let next = (board.invites.iter()).find(|i| {
+                let Some(k) = KeyId::from_hex(&i.from) else {
+                    return false;
+                };
+                let open = match headless {
+                    true => may_join(m, &k),
+                    false => !m.is_linked(&i.from),
+                };
                 i.to == me_hex
                     && i.expires_at > now + MARGIN_MS
                     && !self.used.contains(&i.code)
-                    && !m.is_linked(&i.from)
-                    && KeyId::from_hex(&i.from)
-                        .is_some_and(|k| listed.contains(&k) && !removed(m, &k))
+                    && open
+                    && listed.contains(&k)
+                    && !removed(m, &k)
             });
             if let Some(i) = next.cloned() {
                 let from = KeyId::from_hex(&i.from).ok_or("not a key")?;
@@ -653,8 +683,12 @@ impl Linker {
         }
         // Codes that ended, and this computer's codes for computers it has linked or the person removed, leave the list.
         let before = board.invites.len();
-        let gone =
-            |to: &str| m.is_linked(to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
+        let server = |to: &str| (board.devices.iter()).any(|e| e.key == to && e.headless);
+        let gone = |to: &str| {
+            KeyId::from_hex(to).is_some_and(|k| {
+                removed(m, &k) || direct(m, &k) || (m.social.is_device(&k) && !server(to))
+            })
+        };
         board
             .invites
             .retain(|i| i.expires_at > now && !(i.from == me_hex && gone(&i.to)));
@@ -1130,6 +1164,81 @@ mod tests {
             gh.board_of("octo").invites.is_empty(),
             "used codes leave the list"
         );
+    }
+
+    /// A server signed in to the account joins the circle a computer with a screen admits it to, and admits nobody: it
+    /// leaves no code and answers no ask. A laptop that signs in later comes in by the screen's add, by the account,
+    /// and waits on the server to be seen; the server still links it directly (it admits nobody new by that), so the
+    /// laptop's turns can come once the person sees it. Control: the home PC, with a screen, is seen on the server.
+    #[test]
+    fn a_server_joins_by_the_account_and_admits_nobody_the_account_lists() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_server", "octo"),
+            ("tok_laptop", "octo"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Build Box", Some("tok_server")),
+                ("Bo's laptop", None),
+            ],
+        );
+        w.m[1].set_headless(true);
+        let direct = |w: &World, a: usize, b: usize| {
+            (w.m[a].social.devices().iter()).any(|d| d.key == w.m[b].key())
+        };
+        let server = w.m[1].key().to_hex();
+        let mut codes_left = 0;
+        let mut rounds = |w: &mut World, done: &dyn Fn(&World) -> bool| {
+            for _ in 0..4000 {
+                if done(w) {
+                    return;
+                }
+                w.round(&gh, &[]);
+                codes_left += (gh.board_of("octo").invites.iter())
+                    .filter(|i| i.from == server)
+                    .count();
+            }
+        };
+        rounds(&mut w, &|w| direct(w, 0, 1) && direct(w, 1, 0));
+        assert!(direct(&w, 0, 1) && direct(&w, 1, 0), "the server joined");
+        let (home, server_key) = (w.m[0].key(), w.m[1].key());
+        let c = w.m[0].social.circle().unwrap();
+        assert_eq!(c.adder_of(&server_key), Some(home), "home admitted it");
+        assert!(
+            !c.is_seen(&server_key),
+            "by the account: it waits to be seen"
+        );
+        assert!(w.m[1].social.is_seen(&home) && !w.m[1].held_back(&home));
+        w.tok[2] = Some("tok_laptop");
+        rounds(&mut w, &|w| {
+            direct(w, 0, 2) && direct(w, 2, 0) && direct(w, 1, 2) && direct(w, 2, 1)
+        });
+        assert!(
+            direct(&w, 0, 2) && direct(&w, 2, 0),
+            "home linked the laptop"
+        );
+        assert!(
+            direct(&w, 1, 2) && direct(&w, 2, 1),
+            "the server linked it directly"
+        );
+        let laptop = w.m[2].key();
+        let c = w.m[1].social.circle().unwrap();
+        assert_eq!(
+            c.adder_of(&laptop),
+            Some(home),
+            "a screen's add brought it in"
+        );
+        assert!(w.m[1].held_back(&laptop), "it waits on the server");
+        assert!(!w.m[0].held_back(&laptop), "control: home has a screen");
+        assert_eq!(codes_left, 0, "the server never left a code");
+        let signed_by_server = (c.entries().iter())
+            .filter(|e| e.key == server_key && e.body.contains("\"op\":\"add\""))
+            .count();
+        assert_eq!(signed_by_server, 0, "the server added nobody");
     }
 
     /// Both directions of hosting: a computer that signs in after two others linked joins each of them, though the
