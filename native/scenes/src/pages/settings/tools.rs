@@ -1034,7 +1034,7 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));
     // What to know before connecting it (a search's cost), until it is connected.
     let before = matches!(r.state, ToolState::Available | ToolState::NeedsSignIn) && !k.note.is_empty();
-    let note = before.then(|| under().debug_selector(move || format!("connector-{id}-note")).child(label(k.note, Role::SECONDARY, cx.theme().text2)));
+    let note = before.then(|| under().debug_selector(move || format!("connector-{id}-note")).child(label(k.note, Role::META, cx.theme().text3)));
     // A broken row says what its server last answered, where the row says what it does.
     let sub: SharedString = match (&r.state, &r.why) {
         (ToolState::Broken, Some(why)) => why.clone().into(),
