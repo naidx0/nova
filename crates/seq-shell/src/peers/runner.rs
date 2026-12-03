@@ -132,6 +132,7 @@ mod tests {
                 settings,
             },
             project,
+            place: Default::default(),
             fetch: seq_peer::workspace::FetchConfig::default(),
             hosted: true,
         }
