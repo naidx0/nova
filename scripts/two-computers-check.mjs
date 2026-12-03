@@ -1,6 +1,7 @@
 // Two computers check (d4): run on each of two machines, this proves a device code links them, the link's chat and
-// memory cross it both ways, and each sees the other's threads and folders, with no direct path at all (the node binds
-// no direct transport).
+// memory cross it both ways, each sees the other's threads and folders, and holds a copy of the other's thread that
+// names its owner by key with its message under the uid it was written under, with no direct path at all (the node
+// binds no direct transport).
 //
 //   maker:   node scripts/two-computers-check.mjs maker --node <two_computers test binary>
 //   joiner:  node scripts/two-computers-check.mjs joiner --node <two_computers test binary>
@@ -15,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const STEPS = ["link", "approve", "sync out", "sync back", "threads and folders", "relay-only"];
+export const STEPS = ["link", "approve", "sync out", "sync back", "threads and folders", "copies", "relay-only"];
 
 const STEP_MS = 120_000;
 const POLL_MS = 400;
@@ -183,6 +184,23 @@ export async function check(role, node, { stepMs = STEP_MS, code } = {}) {
     const roots = (await node.ask({ cmd: "env", method: "dir_list" })).value?.entries ?? [];
     return threads.some((t) => t.title === `two-computers thread on the ${theirs}`) && roots.length > 0;
   })) || "the other computer's threads or folders never came over the env channel";
+  // The other computer's thread reaches this one as a copy that names its owner by key, and its message keeps the uid
+  // it was written under there (that computer says the uid on the link's chat).
+  const made = await node.must({
+    cmd: "make_thread",
+    title: `two-computers copy from the ${mine}`,
+    text: `one uid from the ${mine}`,
+  });
+  await node.must({ cmd: "say", text: `message ${made.uid} from the ${mine}` });
+  const owner = (await devices(node)).find((d) => !d.this)?.key;
+  out.copies = (await wait(async () => {
+    const copy = await node.ask({ cmd: "copy_of", title: `two-computers copy from the ${theirs}` });
+    if (!owner || copy.key !== owner) return false;
+    for (const uid of copy.uids ?? []) {
+      if ((await node.ask({ cmd: "heard", text: `message ${uid} from the ${theirs}` })).heard === true) return true;
+    }
+    return false;
+  })) || "the other computer's thread never arrived here as its copy, with its key and its message's uid";
   out["relay-only"] = (await wait(async () => {
     const peers = (await node.ask({ cmd: "status" })).status?.peers ?? [];
     return peers.length > 0 && peers.every((p) => p.direct === false);
