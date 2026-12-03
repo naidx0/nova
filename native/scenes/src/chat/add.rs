@@ -682,6 +682,7 @@ impl ThreadView {
         // A thread on a linked computer works in a folder of that computer's; a pick is remembered under this
         // computer's folders only.
         let on_theirs = self.new_folder_there;
+        let off_another = on_theirs || self.new_computer.is_some();
         let saved = to.as_ref().map(|(k, n)| format!("{k}\t{n}")).unwrap_or_default();
         let remember = |path: &str, cx: &mut Context<Self>| {
             if let Some(api) = Self::api(cx) {
@@ -702,8 +703,9 @@ impl ThreadView {
                 self.clear_new_folder(cx);
                 self.new_kind = kind;
             }
-            // Back here off another computer's folder: this computer's first folder, as New starts, with this pick.
-            None if on_theirs => match Self::api(cx).and_then(|api| api.projects_list().ok()).and_then(|l| l.into_iter().next()) {
+            // Back here off another computer (its folder, or none it told): this computer's first folder, as New
+            // starts, with this pick.
+            None if off_another => match Self::api(cx).and_then(|api| api.projects_list().ok()).and_then(|l| l.into_iter().next()) {
                 Some(p) => {
                     remember(&p.path, cx);
                     self.set_new_folder(p.name, p.path, cx);
@@ -1084,6 +1086,34 @@ mod tests {
 
     /// A create the app refuses (New worktree on a folder that is not a git repository, say if it stopped being one
     /// after it was picked; a computer with no Pilot here) says why under New's line, makes nothing, and keeps the words.
+    /// Back on this computer from a linked computer that told no work folder, New takes this computer's first project
+    /// again, as it starts: never a coding thread with no folder.
+    #[gpui::test]
+    fn back_here_from_a_computer_with_no_work_folder_takes_this_computers_first_project(cx: &mut TestAppContext) {
+        init(cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| nova_data::install(nova_data::testing::boot_temp("chat-new-back-here"), cx));
+        let api = cx.update(|cx| nova_data::api(cx).unwrap());
+        let dir = nova_data::testing::TestDir::new("new-back-here-test");
+        let site = dir.path().join("website");
+        std::fs::create_dir_all(&site).unwrap();
+        let site = site.to_string_lossy().into_owned();
+        nova_data::seq_shell::rt::block_on(api.project_add("website".into(), "website".into(), site.clone())).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread("new"), cx));
+        view.update(cx, |v, cx| {
+            v.set_new_kind(NewKind::Code, cx);
+            v.set_new_folder("website".into(), site.clone(), cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |v, cx| v.set_new_computer(Some(("studio".into(), "Studio".into())), cx));
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.new_folder.clone()), None, "Studio told no work folder");
+        view.update(cx, |v, cx| v.set_new_computer(None, cx));
+        cx.run_until_parked();
+        let back = view.read_with(cx, |v, _| (v.new_folder.clone(), v.new_kind));
+        assert_eq!(back, (Some(("website".into(), site)), NewKind::Code));
+    }
+
     #[gpui::test]
     fn a_refused_create_says_why_and_keeps_the_words(cx: &mut TestAppContext) {
         init(cx);
