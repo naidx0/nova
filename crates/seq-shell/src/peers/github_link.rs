@@ -460,6 +460,10 @@ const ANSWERED: &str = "account_answered";
 /// account's list answers their removals there, a removal written late included.
 const YES: &str = "account_yes";
 
+/// Where a removed computer keeps the lines for its own key (remover, time) it read on the account's list while it was
+/// out: once its person's yes links it again they are behind it, whatever its clock says against the remover's.
+const SEEN_OUT: &str = "account_seen_out";
+
 /// The person here said no to an ask on this code: it is over, so the computer it was left for gets a fresh one and
 /// can ask again at once (it never uses a code twice).
 fn refused_here(m: &Machine, code: &str) -> bool {
@@ -711,12 +715,26 @@ impl Linker {
         let me_hex = me.to_hex();
         let mut changed = keep_removals(m, board, now)?;
         // Removed by another computer while it was off, or in a circle that started after: the list says so, unless a
-        // link with a computer made since (by a yes) put the removal behind it.
-        if m.rejoin().is_none() {
+        // link with a computer made since (by a yes) put the removal behind it. A line it read while it was out is behind
+        // it once it links again; the times weigh only a line it never read, since they are two computers' clocks.
+        let mut seen: Vec<(String, i64)> = m.db.get(SEEN_OUT).ok().flatten().unwrap_or_default();
+        let mut own = (board.removed.iter()).filter(|r| r.key == me_hex);
+        if m.rejoin().is_some() {
+            let new: Vec<(String, i64)> = (own.map(|r| (r.by.clone(), r.at)))
+                .filter(|x| !seen.contains(x))
+                .collect();
+            if !new.is_empty() {
+                seen.extend(new);
+                let over = seen.len().saturating_sub(MAX_REMOVALS);
+                seen.drain(..over);
+                m.save(SEEN_OUT, &seen)?;
+            }
+        } else {
             let since = |at: i64| {
                 (m.social.devices().iter()).any(|d| d.kind == DeviceKind::Computer && d.since >= at)
             };
-            let line = (board.removed.iter()).find(|r| r.key == me_hex && !r.yes && !since(r.at));
+            let read = |r: &RemovalLine| seen.iter().any(|(by, at)| *by == r.by && *at == r.at);
+            let line = own.find(|r| !r.yes && !read(r) && !since(r.at));
             if let Some(r) = line {
                 let by = KeyId::from_hex(&r.by).ok_or("not a key")?;
                 let row = (m.device_list().devices.into_iter()).find(|d| d.key == r.by);
@@ -1335,21 +1353,26 @@ mod tests {
         /// One round: each signed-in computer reads its account's list, steps and writes back; then every machine
         /// pumps. `skip` computers sit this round out.
         fn round(&mut self, gh: &FakeGitHub, skip: &[usize]) {
+            self.round_at(gh, skip, &[]);
+        }
+        /// [`World::round`] with computer `i`'s clock `behind[i]` ms behind the others' (none past the slice's end).
+        fn round_at(&mut self, gh: &FakeGitHub, skip: &[usize], behind: &[i64]) {
             self.now += 500;
+            let clock = |i: usize, now: i64| now - behind.get(i).copied().unwrap_or(0);
             for i in 0..self.m.len() {
                 let Some(tok) = self.tok[i].filter(|_| !skip.contains(&i)) else {
                     continue;
                 };
                 let mut r = fetch(gh, tok).unwrap();
                 if self.l[i]
-                    .step(&mut self.m[i], &mut r.board, self.now)
+                    .step(&mut self.m[i], &mut r.board, clock(i, self.now))
                     .unwrap()
                 {
                     store(gh, tok, &mut r).unwrap();
                 }
             }
-            for m in self.m.iter_mut() {
-                m.pump(self.now).unwrap();
+            for (i, m) in self.m.iter_mut().enumerate() {
+                m.pump(clock(i, self.now)).unwrap();
             }
         }
         /// A round with the `off` computers switched off: they neither read the list nor pump.
@@ -2068,6 +2091,131 @@ mod tests {
         }
         assert!(w.linked(laptop, home) && w.linked(home, laptop));
         assert_eq!(w.m[laptop].rejoin(), None);
+    }
+
+    /// A removed computer whose clock runs behind the remover's keeps the link its person's yes made, while the account's
+    /// list still holds its removal unanswered (the computer that said yes has not read the list since). It read that
+    /// line while it was out, so the line is behind it whatever its clock says. Before, it weighed the line's time, on
+    /// the remover's clock, against the new link's, on its own, and dropped the link the yes had just made.
+    #[test]
+    fn a_removed_computer_whose_clock_runs_behind_keeps_the_link_its_person_s_yes_made() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Laptop", Some("tok_laptop")),
+            ],
+        );
+        let (home, laptop) = (0, 1);
+        // Five minutes behind: inside the device code's life the links allow a clock to be behind.
+        let behind = [0, 5 * 60 * 1000];
+        for _ in 0..2000 {
+            if w.linked(home, laptop) && w.linked(laptop, home) {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        assert!(w.linked(home, laptop) && w.linked(laptop, home));
+        let gone = w.m[laptop].key();
+        let unanswered = |gh: &FakeGitHub| {
+            (fetch(gh, "tok_home").unwrap().board.removed.iter())
+                .any(|r| r.key == gone.to_hex() && !r.yes)
+        };
+        let now = w.now;
+        assert!(w.m[home].unlink(&gone.to_hex(), now).unwrap());
+        for _ in 0..200 {
+            if w.m[laptop].rejoin() == Some(Rejoin::Out) && unanswered(&gh) {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        assert_eq!(w.m[laptop].rejoin(), Some(Rejoin::Out));
+        assert!(unanswered(&gh), "the home PC wrote the removal");
+        assert!(w.m[laptop].link_by_account_again().unwrap());
+        let ask = |w: &World| {
+            (w.m[home].book.pending().iter())
+                .find(|r| r.key == gone)
+                .map(|r| r.id.clone())
+        };
+        for _ in 0..400 {
+            if ask(&w).is_some() {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        let id = ask(&w).expect("the laptop asked the home PC");
+        let now = w.now;
+        (w.m[home])
+            .approve_join_by_person(&id, true, None, now)
+            .unwrap();
+        // The home PC reads the list no more for now, so its yes is not on it yet.
+        for _ in 0..400 {
+            if w.direct(laptop, home) && w.direct(home, laptop) {
+                break;
+            }
+            w.round_at(&gh, &[home], &behind);
+        }
+        assert!(
+            w.direct(laptop, home) && w.direct(home, laptop),
+            "the yes links it"
+        );
+        for i in 0..100 {
+            w.round_at(&gh, &[home], &behind);
+            assert!(
+                w.direct(laptop, home) && w.m[laptop].rejoin().is_none(),
+                "the laptop dropped the link its person's yes made, in round {i}"
+            );
+        }
+        assert!(
+            unanswered(&gh),
+            "control: the removal is still on the list, unanswered"
+        );
+        for _ in 0..400 {
+            if !unanswered(&gh) {
+                break;
+            }
+            w.round_at(&gh, &[], &behind);
+        }
+        assert!(!unanswered(&gh), "the home PC's yes answers it there");
+        assert!(w.direct(laptop, home) && w.m[laptop].rejoin().is_none());
+    }
+
+    /// The account's list of removals is read with at most [`MAX_REMOVALS`] lines, the newest written, and with no line
+    /// whose keys are not keys. Control: a list under the cap reads whole.
+    #[test]
+    fn the_list_of_removals_reads_its_newest_lines_up_to_its_cap() {
+        let key = |i: u8| seq_peer::id::Identity::from_seed(&[i; 32]).key().to_hex();
+        let line = |i: u8| RemovalLine {
+            key: key(i),
+            by: key(255),
+            at: i64::from(i),
+            yes: false,
+        };
+        let read = |removed: Vec<RemovalLine>| {
+            let b = Board {
+                removed,
+                ..Board::default()
+            };
+            let s = serde_json::to_string(&b).unwrap();
+            (serde_json::from_str::<Board>(&s).unwrap().clean()).removed
+        };
+        let few: Vec<RemovalLine> = (0..3).map(line).collect();
+        assert_eq!(read(few.clone()), few, "control: under the cap");
+        let mut many: Vec<RemovalLine> = (0..MAX_REMOVALS as u8 + 6).map(line).collect();
+        many.insert(
+            9,
+            RemovalLine {
+                key: "not a key".into(),
+                ..line(200)
+            },
+        );
+        let kept = read(many);
+        assert_eq!(kept.len(), MAX_REMOVALS);
+        assert_eq!(kept.first().map(|r| r.at), Some(6), "the oldest go");
+        assert_eq!(kept.last().map(|r| r.at), Some(MAX_REMOVALS as i64 + 5));
+        assert!(kept.iter().all(|r| KeyId::from_hex(&r.key).is_some()));
     }
 
     /// A computer removed while it was off never hears it, and the remover, alone after the removal, takes the circle of
