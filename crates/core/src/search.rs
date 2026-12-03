@@ -255,6 +255,10 @@ fn unwrapped(text: &str) -> String {
 /// `indexed` (at or past `first`): the segment holding them keeps what came before the reply, then the whole reply
 /// (`folded`) when the indexer had read all of it; otherwise the indexer adds the folded row when it reaches it. The
 /// segment moves onto the kept row when it started inside the reply, so the fold's delete leaves it.
+///
+/// The segment holding them is the thread's open one: the rows are the thread's trailing agent text, and nothing but
+/// another author's text or a turn's end closes it. An error has a closed segment of its own and leaves the open one
+/// open, so the newest segment by `ref` may be the error's.
 pub(crate) fn refold(
     c: &rusqlite::Connection,
     thread: i64,
@@ -264,7 +268,8 @@ pub(crate) fn refold(
 ) -> rusqlite::Result<()> {
     let Some((doc, from)): Option<(i64, i64)> = c
         .query_row(
-            "SELECT id, ref FROM search_docs WHERE src='message' AND thread_id=?1 AND ref<=?2 ORDER BY ref DESC LIMIT 1",
+            "SELECT id, ref FROM search_docs WHERE src='message' AND thread_id=?1 AND open=1 AND ref<=?2
+             ORDER BY id DESC LIMIT 1",
             rusqlite::params![thread, first],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -864,6 +869,77 @@ mod tests {
             [
                 (false, 1, 1, whole.clone(), 1, 1),
                 (true, 1, 1, whole, 1, 1)
+            ]
+        );
+    }
+
+    /// An error mid-turn gets a search entry of its own and leaves the agent's open one open, so the words after it join
+    /// the open entry. The fold of those words rewrites that entry, never the error's: searched after the reply's first
+    /// row, after its last, or not until it ended, the error's words are found once, the reply's once, in one row.
+    #[test]
+    fn a_reply_after_an_error_is_folded_into_the_entry_that_holds_it() {
+        let mut got = vec![];
+        for point in [Some(1), Some(2), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Store::open(dir.path().join("sequence.db")).unwrap();
+            let t = s.create_thread("t", "claude", None).unwrap();
+            s.add_message(t, "user", "text", "Say something").unwrap();
+            s.add_run_text_events("r", t, &["quokka starts ".into()])
+                .unwrap();
+            s.index_messages().unwrap();
+            let error = crate::AgentEvent::Error {
+                message: "the tool failed on a badger".into(),
+            };
+            s.record_run_event_id("r", t, "claude", "d0", &error)
+                .unwrap();
+            for (n, piece) in ["and zephyrine ", "ends"].into_iter().enumerate() {
+                s.add_run_text_events("r", t, &[piece.into()]).unwrap();
+                if point == Some(n + 1) {
+                    s.index_messages().unwrap();
+                }
+            }
+            let done = crate::AgentEvent::Done {
+                summary: String::new(),
+            };
+            s.record_run_event_id("r", t, "claude", "d0", &done)
+                .unwrap();
+            while s.index_messages().unwrap() {}
+            let after_error: i64 = s
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM messages WHERE thread_id=?1 AND role='agent' AND kind='text'
+                     AND id>(SELECT id FROM messages WHERE thread_id=?1 AND kind='error')",
+                    [t],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let mut docs: Vec<String> = s
+                .conn
+                .prepare("SELECT body FROM search_docs WHERE kind='message' AND thread_id=?1 AND role<>'user'")
+                .unwrap()
+                .query_map([t], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            docs.sort();
+            got.push((
+                point,
+                after_error,
+                docs,
+                find(&s, "badger").total,
+                find(&s, "zephyrine").total,
+            ));
+        }
+        let docs = vec![
+            "quokka starts and zephyrine ends".to_string(),
+            "the tool failed on a badger".to_string(),
+        ];
+        assert_eq!(
+            got,
+            [
+                (Some(1), 1, docs.clone(), 1, 1),
+                (Some(2), 1, docs.clone(), 1, 1),
+                (None, 1, docs, 1, 1)
             ]
         );
     }
