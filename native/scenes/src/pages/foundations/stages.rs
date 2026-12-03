@@ -149,6 +149,8 @@ pub const STAGES: &[Scene] = &[
     // Link a server: the same row with the line a server pastes, on a fixed code.
     Scene { id: "i-device-server", name: "settings-device-server", route: || Route::SettingsPage("devices/server".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-update-available", name: "settings-update-available", route: || Route::SettingsPage("general/update-available".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
+    // The Updates card after a check found a release it could not verify: the one sentence and Check now.
+    Scene { id: "i-update-refused", name: "settings-update-refused", route: || Route::SettingsPage("general/update-refused".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // B11: a project folder in the Files tab, the tree open and README.md previewed.
     Scene { id: "i-files-tree", name: "files-tree", route: || crate::pages::surfaces::scene_route("tree/README.md"), width: WINDOW_W, height: WINDOW_H, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // 338: three toasts at three lifecycle moments on the frozen clock (see `toast_motion`).

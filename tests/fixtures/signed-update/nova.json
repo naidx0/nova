@@ -1,0 +1,16 @@
+{
+  "version": "0.3.0",
+  "notes": "A test-only manifest: it names no real download.",
+  "platforms": {
+    "aarch64-apple-darwin": {
+      "url": "https://example.invalid/Nova-aarch64-apple-darwin.zip",
+      "sha256": "5af70fea62738cca73aeda43fc5e656598aee3816c171d4fde69b38a743168df",
+      "size": 7
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "https://example.invalid/Nova-x86_64-pc-windows-msvc.zip",
+      "sha256": "15441fdd501b3d4de88ba9ac7557fd507d027abeaae5da21ec135f7a88f6aecf",
+      "size": 7
+    }
+  }
+}

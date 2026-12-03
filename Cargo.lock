@@ -5031,6 +5031,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "core-foundation",
+ "ed25519-dalek",
  "enigo",
  "fs2",
  "futures-util",

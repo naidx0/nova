@@ -255,7 +255,7 @@ fn main() {
     }
     // A staged update (Settings, General, Updates) goes in before anything else opens, then the new exe starts.
     if let (Some(paths), Ok(exe)) = (&paths, std::env::current_exe()) {
-        match nova_data::seq_shell::update::apply_pending(&paths.data, &exe) {
+        match nova_data::seq_shell::update::apply_pending(&paths.data, &exe, env!("CARGO_PKG_VERSION")) {
             Ok(nova_data::seq_shell::update::Applied::Replaced(new)) => {
                 let mut c = std::process::Command::new(new);
                 c.args(std::env::args_os().skip(1));
