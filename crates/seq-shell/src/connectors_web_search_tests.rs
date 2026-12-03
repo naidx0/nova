@@ -1158,10 +1158,13 @@ fn out_of_credits_outlives_a_restart_until_the_month_turns() {
     lock(&SPENT).remove(&c.id);
 }
 
+/// One way out of credits ends, on the row in `store`.
+type Ends = fn(&Arc<Mutex<Store>>, &MemStore);
+
 /// What ends out of credits ends what was kept of it too: a sign-in, a new key, removing the row.
 #[test]
 fn a_sign_in_a_new_key_or_removing_the_row_clears_what_was_kept() {
-    let ways: [(&str, fn(&Arc<Mutex<Store>>, &MemStore)); 3] = [
+    let ways: [(&str, Ends); 3] = [
         // The sign-in's commit: the limit forgotten under the store lock, as `sign_in_with` does.
         ("a sign-in", |store, _| {
             let _held = lock(store);
