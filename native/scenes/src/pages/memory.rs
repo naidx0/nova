@@ -38,7 +38,7 @@ use super::Page;
 mod graph;
 mod overview;
 pub use graph::{cluster_of, depth, dot_size, layout, tilt, Cluster, Dot, GRAPH_H, GRAPH_MAX};
-pub use overview::{access_line, counts, hits_word, kind_word, open_access, per_day, recent_detail, sources_line, when_word, LATEST, STATS};
+pub use overview::{access_line, counts, hits_word, kind_word, open_access, per_day, sources_line, when_word, LATEST, STATS};
 
 /// The search field's key, and what the page says when the words are in no note.
 pub const SEARCH: &str = "memory";
@@ -153,16 +153,24 @@ fn author_face(n: &NoteRow, team: Option<&TeamRow>, size: f32, cx: &mut App) -> 
     pilot_face(&id, size, cx)
 }
 
-/// A note row's second line: who added it, and where from when that is known; a fact's type and where it was learned.
+/// A note row's second line: who added it, and where from.
 fn byline(n: &NoteRow, team: Option<&TeamRow>, cx: &mut App) -> String {
-    if n.fact.is_some() {
-        return overview::recent_detail(n);
-    }
     let who = author(n, team, cx);
-    match n.place.as_ref() {
-        "Memory" | "" => who.to_string(),
-        from => format!("{who}, {from}"),
-    }
+    note_line(n, &who)
+}
+
+/// A note row's second line, in one order for every note: a fact's type, then where it came from (nothing for a note
+/// typed into Memory), then who (`who`, or for a fact the Pilot of its exchange).
+pub fn note_line(n: &NoteRow, who: &str) -> String {
+    let kind = n.fact.as_deref().and_then(real::fact_word);
+    let place = Some(n.place.as_ref()).filter(|p| !matches!(*p, "Memory" | ""));
+    let who = match kind {
+        Some(_) => n.from_pilot.as_deref().filter(|p| !p.is_empty()).unwrap_or(who),
+        None => who,
+    };
+    let mut parts: Vec<&str> = kind.into_iter().chain(place).collect();
+    parts.push(if !parts.is_empty() && who == "You" { "you" } else { who });
+    parts.join(", ")
 }
 
 /// A searched note's byline: a note its words were found in by its topic alone shows that topic too, so the reason it
@@ -871,7 +879,7 @@ fn item(uid: &str, cx: &mut App) -> Option<AnyElement> {
     };
     let from = n.thread.zip(Some(n.place.clone())).map(|(id, place)| {
         let place: SharedString = match &n.from_pilot {
-            Some(p) => format!("{place}, with {p}").into(),
+            Some(p) => format!("{place}, {p}").into(),
             None => place,
         };
         let turn = n.from_turn;
@@ -1077,6 +1085,19 @@ mod tests {
             from_pilot: None,
             from_turn: None,
         }
+    }
+
+    /// A note row's second line has one order whatever the note: its type when it is a fact, then where it came from,
+    /// then who (the Pilot of the exchange for a fact); "you" in lower case once something stands before it.
+    #[test]
+    fn a_note_line_is_type_then_place_then_who() {
+        let fact = NoteRow { place: "#site-launch".into(), fact: Some("feedback".into()), from_pilot: Some("Scout".into()), ..note(None, ("person", "me")) };
+        assert_eq!(note_line(&fact, "You"), "Feedback, #site-launch, Scout");
+        let pilots = NoteRow { place: "#site-launch".into(), ..note(None, ("teammate", "lead")) };
+        assert_eq!(note_line(&pilots, "Lead"), "#site-launch, Lead");
+        let dm = NoteRow { place: "DM".into(), ..note(None, ("person", "me")) };
+        assert_eq!(note_line(&dm, "You"), "DM, you");
+        assert_eq!(note_line(&note(None, ("person", "me")), "You"), "You", "typed into Memory: who added it alone");
     }
 
     /// The Workspace side says who can read and who can add from the people in it: a guest's Pilots read it, a guest

@@ -1084,7 +1084,7 @@ fn a_fact_from_a_chat_is_a_recent_row_with_its_type_and_chat(cx: &mut TestAppCon
     let rows = vcx.update(|_, cx| cx.global_mut::<Ui>().memory().map(|m| m.notes).unwrap_or_default());
     assert_eq!(rows.len(), 1, "one fact, no copied line: {:?}", rows.iter().map(|n| n.text.clone()).collect::<Vec<_>>());
     assert!(drawn(&mut vcx, format!("memory-recent-{uid}-detail")), "what it is and where it came from stand beside its words");
-    assert_eq!(nova_scenes::pages::memory::recent_detail(&rows[0]), "Project, # Meal kit, with Rook");
+    assert_eq!(nova_scenes::pages::memory::note_line(&rows[0], "You"), "Project, # Meal kit, Rook");
     click(&mut vcx, format!("memory-recent-{uid}").leak());
     draw(&mut vcx);
     assert!(vcx.debug_bounds("memory-item-type").is_some(), "the sheet says its type");

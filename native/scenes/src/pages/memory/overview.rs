@@ -434,23 +434,6 @@ fn chart_card(reqs: &[Request], cx: &mut App) -> Div {
         .child(div().pr(u(sp_8)).child(plot))
 }
 
-/// What a fact's row says under its words: its type, the chat it came from and the Pilot of that exchange; for another
-/// note, where it came from (nothing for one typed into Memory).
-pub fn recent_detail(n: &NoteRow) -> String {
-    let place = Some(n.place.as_ref()).filter(|p| !matches!(*p, "Memory" | ""));
-    let Some(kind) = n.fact.as_deref().and_then(real::fact_word) else {
-        return place.unwrap_or_default().to_string();
-    };
-    let mut out = kind.to_string();
-    if let Some(p) = place {
-        out.push_str(&format!(", {p}"));
-    }
-    if let Some(pilot) = n.from_pilot.as_deref().filter(|p| !p.is_empty()) {
-        out.push_str(&format!(", with {pilot}"));
-    }
-    out
-}
-
 /// The newest notes, either side: each says under its words what it is and where it came from; pressing one opens it.
 fn recent(notes: &[NoteRow], team: Option<&TeamRow>, cx: &mut App) -> Div {
     let mut sec = list_section("Recent notes", None, cx).debug_selector(|| "memory-recent".into());
