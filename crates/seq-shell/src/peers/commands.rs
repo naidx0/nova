@@ -1317,6 +1317,11 @@ pub fn peer_acknowledge(p: P<'_>) -> R<Value> {
     p.with(|m| m.acknowledge(now_ms()).map(|c| json!(c)))
 }
 
+/// A GitHub sign-in's yes to the notice ([`Machine::acknowledge_by_account`]).
+pub fn peer_acknowledge_by_account(p: P<'_>) -> R<Value> {
+    p.with(|m| m.acknowledge_by_account(now_ms()).map(|c| json!(c)))
+}
+
 pub fn create_invite(
     app: &Api,
     p: P<'_>,

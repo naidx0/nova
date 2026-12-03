@@ -1,5 +1,6 @@
-//! Linking by account: a person's computers signed in to the same GitHub account (the Nova GitHub App, Settings >
-//! Source control) find each other and link, with no server of ours. The account keeps one secret gist holding
+//! Linking by account: a person's computers signed in to the same GitHub account (the Nova GitHub App: at first run or
+//! in Settings > Profile in the app, or `seq-node --github` on a server) find each other and link, with no server of
+//! ours. The account keeps one secret gist holding
 //! [`GIST_FILE`]: each computer lists its peer key and name there, and the computer that hosts a link leaves a device
 //! code for each listed computer it has not linked yet. The other computer redeems that code, and both say the two
 //! yeses of a device pairing (840) on their own, but only for keys the account lists: a key it does not list waits for
@@ -7,10 +8,20 @@
 //! line also names the relay it listens on, so linked computers that both restarted without each other's address
 //! find each other again (the network has no address lookup of its own).
 //!
-//! The token is the GitHub App session from the OS credential store (`github_app::token`), never a file, and it
-//! reaches curl on its standard input, never its command line. The gist holds keys, names, relays (never a direct
-//! address) and device codes that end in ten minutes, never a token. A secret gist is unlisted, not private: a code read from it lets a stranger ask, and the
-//! ask waits for a yes because the stranger's key is not on the account's list.
+//! A computer the account linked becomes a full member of the person's device circle, the same as one linked by a
+//! typed code, and each side records it ([`joined`]) until its person has been told once, with Remove. A computer the
+//! person removed stays removed while the account still lists it: the circle keeps the removal in every member's
+//! store, and no round asks, answers, leaves or takes a code for it; only a link made by hand in Devices brings it
+//! back.
+//!
+//! The token is the GitHub App session from the OS credential store (`github_app::token`), or `seq-node`'s own memory
+//! when the computer has none, never a file, and it reaches curl on its standard input, never its command line. The
+//! gist holds keys, names, relays (never a direct address) and device codes that end in ten minutes, never a token. A
+//! secret gist is unlisted, not private: a code read from it lets a stranger ask, and the ask waits for a yes because
+//! the stranger's key is not on the account's list (`seq-node` asks no typed yes when signed in, so nobody answers it
+//! there). Whoever can write the gist (the account, or a token for it) can list a key of their own and is linked as one
+//! of the person's computers, and each of them then says so once, with Remove: the account is the person's circle,
+//! which is what linking by account means.
 use super::commands::{now_ms, Peers};
 use super::machine::{Machine, RedeemTicket, Redeemed, R};
 use seq_peer::code::Code;
@@ -154,8 +165,8 @@ fn quoted(v: &str) -> Result<String, String> {
 /// The environment variable that points the GitHub calls at another API (a fake GitHub on this machine for a test).
 pub const API_VAR: &str = "SEQUENCE_GITHUB_API";
 
-/// Where the GitHub calls go: [`API`], or `over` ([`API_VAR`]). A test profile (`SEQUENCE_DEBUG_PROFILE`) reaches only
-/// this machine, so it never reads or writes a real gist.
+/// Where the GitHub calls go: [`API`], or `over` ([`API_VAR`]). A debug run (`profile`: one the GitHub site refuses,
+/// [`gh_base`]) reaches only this machine, so it never reads or writes a real gist.
 pub fn api_base_in(profile: bool, over: Option<&str>) -> Result<String, String> {
     let base = over.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(API);
     let base = base.trim_end_matches('/');
@@ -169,6 +180,12 @@ pub fn api_base_in(profile: bool, over: Option<&str>) -> Result<String, String> 
         return Err("A test profile never reaches GitHub.".into());
     }
     Ok(base.to_string())
+}
+
+/// Where the gist calls go for a run whose GitHub site is `site`: a run the sign-in may not take to github.com reaches
+/// only this machine here too (one rule for both, [`crate::github_app::Site`]).
+fn gh_base(site: &crate::github_app::Site, over: Option<&str>) -> Result<String, String> {
+    api_base_in(!site.reaches_github(), over)
 }
 
 /// A call anyone may make with no sign-in: reading a person's public gists.
@@ -241,8 +258,8 @@ impl GhApi for CurlGh {
     ) -> Result<(u16, String), String> {
         use std::io::{Read, Write};
         use std::process::Stdio;
-        let base = api_base_in(
-            sequence_core::fakeguard::test_profile(),
+        let base = gh_base(
+            &crate::github_app::Site::here(),
             std::env::var(API_VAR).ok().as_deref(),
         )?;
         let config = config_at(&base, method, path, token, body)?;
@@ -384,6 +401,107 @@ pub fn store(api: &dyn GhApi, token: &str, remote: &mut Remote) -> Result<(), St
     Ok(())
 }
 
+/// The person removed `key` (here, or on another of their computers: the circle carries the removal to every member and
+/// keeps it in each one's store; this computer also keeps its own removals, which outlive a circle started again) and
+/// it is not linked now. The account never links it again on its own; a link the person makes by hand in Devices
+/// brings it back, and a removal of that link holds again.
+fn removed(m: &Machine, key: &KeyId) -> bool {
+    let circle = (m.social.circle()).is_some_and(|c| c.was_removed(key));
+    (circle || m.removed_here(key)) && !m.is_linked(&key.to_hex())
+}
+
+/// Where a computer keeps the computers its account linked that its person has not been told of yet.
+const JOINED: &str = "account_joined";
+
+/// Where a computer keeps that its launch started it linking by the person's GitHub account and the person has not
+/// read the notice that says so ([`Machine::acknowledge_by_account`]).
+pub(crate) const ACCOUNT_START: &str = "account_start";
+
+/// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
+pub fn account_start_unread(m: &Machine) -> bool {
+    m.db.get::<bool>(ACCOUNT_START)
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+/// A computer the person's GitHub account linked to this one, not yet told: the app says so once, with Remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Joined {
+    pub key: String,
+    pub name: String,
+}
+
+fn untold(m: &Machine) -> Vec<KeyId> {
+    m.db.get(JOINED).ok().flatten().unwrap_or_default()
+}
+
+/// A computer removed before its person was told is not kept: it may link again later by a typed code.
+fn prune_joined(m: &mut Machine) {
+    let keys = untold(m);
+    let kept: Vec<KeyId> = (keys.iter().copied())
+        .filter(|k| m.is_linked(&k.to_hex()))
+        .collect();
+    if kept.len() != keys.len() {
+        let _ = m.save(JOINED, &kept);
+    }
+}
+
+/// The account linked `key` here: kept until the person is told.
+fn note_joined(m: &mut Machine, key: KeyId) {
+    let mut keys = untold(m);
+    if !keys.contains(&key) {
+        keys.push(key);
+        let _ = m.save(JOINED, &keys);
+        m.emit("devices://changed", json!({}));
+    }
+}
+
+/// The computers the account linked here that the person has not been told of, while they stay linked.
+pub fn joined(m: &Machine) -> Vec<Joined> {
+    let rows = m.device_list().devices;
+    (untold(m).iter())
+        .filter_map(|k| rows.iter().find(|d| !d.this && d.key == k.to_hex()))
+        .map(|d| Joined {
+            key: d.key.clone(),
+            name: d.name.clone(),
+        })
+        .collect()
+}
+
+/// The person was told that `key` joined: it is not said again.
+pub fn joined_seen(m: &mut Machine, key: &str) -> R<()> {
+    let mut keys = untold(m);
+    keys.retain(|k| k.to_hex() != key);
+    m.save(JOINED, &keys)
+}
+
+impl crate::Api {
+    /// The computers the person's GitHub account linked to this one that the person has not been told of yet.
+    pub fn devices_joined(&self) -> Vec<Joined> {
+        (self.peers())
+            .and_then(|p| p.with_quiet(|m| Ok(joined(m))))
+            .unwrap_or_default()
+    }
+
+    /// The person was told that the computer `key` joined.
+    pub fn devices_joined_seen(&self, key: String) -> R<()> {
+        self.peers()?.with(|m| joined_seen(m, &key))
+    }
+
+    /// Whether this computer's launch started it linking by the account and the person has not read that notice yet.
+    pub fn devices_account_start(&self) -> bool {
+        (self.peers())
+            .and_then(|p| p.with_quiet(|m| Ok(account_start_unread(m))))
+            .unwrap_or(false)
+    }
+
+    /// The person read the notice that this computer now links by the account.
+    pub fn devices_account_start_seen(&self) -> R<()> {
+        self.peers()?.with(|m| m.save(ACCOUNT_START, &false))
+    }
+}
+
 /// A redeem on its way: the code, the listed computer that left it, and whether this is the join (else the preview).
 struct Pending {
     code: String,
@@ -406,6 +524,7 @@ impl Linker {
     /// computers, leaves codes for listed computers this one hosts and redeems the codes left for it. `true` when the
     /// board changed and should be written back.
     pub fn step(&mut self, m: &mut Machine, board: &mut Board, now: i64) -> R<bool> {
+        prune_joined(m);
         let me = m.key();
         let me_hex = me.to_hex();
         let linked = m.social.devices().len();
@@ -465,22 +584,24 @@ impl Linker {
         // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
             .filter(|r| matches!(r.target, Some(Target::Device { .. })))
-            .filter(|r| !r.was_removed && listed.contains(&r.key))
+            .filter(|r| !r.was_removed && !removed(m, &r.key) && listed.contains(&r.key))
             .map(|r| (r.id.clone(), r.key))
             .collect();
         for (id, key) in asks {
             if m.approve_join_as(&id, true, None, now).is_ok() {
                 m.mark_account_link(key);
+                note_joined(m, key);
             }
         }
         // The joiner's yes for the listed computer whose yes it holds.
         let held: Vec<KeyId> = (m.device_list().confirm.iter())
             .filter_map(|c| KeyId::from_hex(&c.request))
-            .filter(|k| listed.contains(k))
+            .filter(|k| listed.contains(k) && !removed(m, k))
             .collect();
         for key in held {
             if m.confirm_pairing(&key.to_hex(), true, now).is_ok() {
                 m.mark_account_link(key);
+                note_joined(m, key);
             }
         }
         // A code for each listed computer not linked yet, left by the side that hosts the link: the one with more
@@ -488,7 +609,10 @@ impl Linker {
         let mine = (board.devices.iter()).find(|e| e.key == me_hex).cloned();
         for e in board.devices.clone() {
             let Some(mine) = &mine else { break };
-            if e.key == me_hex || KeyId::from_hex(&e.key).is_none() || m.is_linked(&e.key) {
+            let Some(key) = KeyId::from_hex(&e.key) else {
+                continue;
+            };
+            if key == me || m.is_linked(&e.key) || removed(m, &key) {
                 continue;
             }
             let hosts = (mine.linked, &e.key) > (e.linked, &mine.key);
@@ -509,6 +633,9 @@ impl Linker {
             }
         }
         // The code a listed computer left for this one: the preview, then (when its maker is that computer) the join.
+        if (self.redeem.as_ref()).is_some_and(|p| removed(m, &p.from)) {
+            self.redeem = None;
+        }
         self.drive(m, now)?;
         if self.redeem.is_none() {
             let next = (board.invites.iter()).find(|i| {
@@ -516,18 +643,21 @@ impl Linker {
                     && i.expires_at > now + MARGIN_MS
                     && !self.used.contains(&i.code)
                     && !m.is_linked(&i.from)
-                    && KeyId::from_hex(&i.from).is_some_and(|k| listed.contains(&k))
+                    && KeyId::from_hex(&i.from)
+                        .is_some_and(|k| listed.contains(&k) && !removed(m, &k))
             });
             if let Some(i) = next.cloned() {
                 let from = KeyId::from_hex(&i.from).ok_or("not a key")?;
                 self.begin(m, i.code, from, false, now)?;
             }
         }
-        // Codes that ended, and this computer's codes for computers it has linked, leave the list.
+        // Codes that ended, and this computer's codes for computers it has linked or the person removed, leave the list.
         let before = board.invites.len();
+        let gone =
+            |to: &str| m.is_linked(to) || KeyId::from_hex(to).is_some_and(|k| removed(m, &k));
         board
             .invites
-            .retain(|i| i.expires_at > now && !(i.from == me_hex && m.is_linked(&i.to)));
+            .retain(|i| i.expires_at > now && !(i.from == me_hex && gone(&i.to)));
         changed |= board.invites.len() != before;
         Ok(changed)
     }
@@ -594,13 +724,14 @@ impl Linker {
 /// The kept GitHub App session's live token, renewed when due ([`crate::github_app::token`] with the shipped client
 /// id), or `None` when signed out.
 pub fn app_token() -> Option<String> {
+    token_in(&*seq_vault::default_store())
+}
+
+/// [`app_token`] from the session kept in `store`.
+pub fn token_in(store: &dyn seq_vault::Store) -> Option<String> {
     use crate::github_app as app;
-    app::token(
-        &*seq_vault::default_store(),
-        &seq_accounts::oauth::CurlExchange,
-        &app::client_id(),
-        app::now_ms(),
-    )
+    let now = app::now_ms();
+    app::token(store, &app::Site::here(), &app::client_id(), now)
 }
 
 /// Runs linking by account in the background while the node runs. Every [`ROUND_MS`] it reads the list with the kept
@@ -609,11 +740,17 @@ pub fn app_token() -> Option<String> {
 /// quickly. Signed out it reads the credential store once a round and does nothing else. Each full round also keeps the
 /// person's public friend card (`github_friend`).
 pub fn spawn(peers: Peers) {
+    spawn_with(peers, Box::new(app_token), true);
+}
+
+/// [`spawn`] with the token from `source` (`seq-node --github` keeps its own sign-in), and the public friend card only
+/// when `card` (a server's user name is not the person's name, and nobody is there to say yes to a friend).
+pub fn spawn_with(peers: Peers, source: Box<dyn Fn() -> Option<String> + Send>, card: bool) {
     let _ = std::thread::Builder::new()
         .name("github-link".into())
         .spawn(move || {
             let mut linker = Linker::default();
-            let mut card = super::github_friend::Publisher::default();
+            let mut friend = super::github_friend::Publisher::default();
             let mut last: Option<(i64, Remote)> = None;
             let mut busy = false;
             loop {
@@ -626,7 +763,7 @@ pub fn spawn(peers: Peers) {
                 let (read_at, mut remote, token) = match last.take() {
                     Some((at, r)) if now - at < ROUND_MS => (at, r, None),
                     _ => {
-                        let Some(token) = app_token() else {
+                        let Some(token) = source() else {
                             busy = false;
                             continue;
                         };
@@ -644,15 +781,15 @@ pub fn spawn(peers: Peers) {
                     continue;
                 };
                 if changed {
-                    let Some(token) = token.clone().or_else(app_token) else {
+                    let Some(token) = token.clone().or_else(&source) else {
                         continue;
                     };
                     if store(&CurlGh, &token, &mut remote).is_err() {
                         continue;
                     }
                 }
-                if let Some(token) = &token {
-                    let _ = card.step(&peers, &CurlGh, token, now);
+                if let Some(token) = token.as_ref().filter(|_| card) {
+                    let _ = friend.step(&peers, &CurlGh, token, now);
                 }
                 busy = linker.redeem.is_some()
                     || (remote.board.invites.iter()).any(|i| i.from == me || i.to == me);
@@ -1078,6 +1215,106 @@ mod tests {
         assert!(!rows[0].account, "this computer's own row");
     }
 
+    /// A computer the account links is one of the person's own computers like any other: a member of the device circle
+    /// on both sides, on the same row a typed device code gives (a computer, not a served client). The New picker and
+    /// every list of the person's computers read that circle and those rows.
+    #[test]
+    fn a_computer_the_account_links_is_a_full_member_of_the_circle() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_other", "mallory"),
+        ]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+                ("Other box", Some("tok_other")),
+            ],
+        );
+        let member = |w: &World, a: usize, b: usize| {
+            (w.m[a].social.circle()).is_some_and(|c| c.is_member(&w.m[b].key()))
+        };
+        for _ in 0..2000 {
+            if member(&w, 0, 1) && member(&w, 1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        for (a, b) in [(0, 1), (1, 0)] {
+            assert!(member(&w, a, b), "{b} is in {a}'s circle");
+            let key = w.m[b].key().to_hex();
+            let rows = w.m[a].device_list().devices;
+            let row = rows.iter().find(|d| d.key == key).expect("listed");
+            assert!(
+                !row.this && !row.remote && row.account,
+                "a computer of the person's: {row:?}"
+            );
+        }
+        assert!(
+            !member(&w, 0, 2) && !member(&w, 2, 0) && !member(&w, 1, 2),
+            "control: a computer on another account is in no circle of the person's"
+        );
+    }
+
+    /// When the account links two computers, each one says so once: the other is listed as joined until its person
+    /// has been told, a later round does not list it again, and a removed one is not listed. Nothing is listed before
+    /// a link.
+    #[test]
+    fn each_computer_the_account_links_is_told_once() {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let mut w = World::new(
+            &net,
+            &[
+                ("Home PC", Some("tok_home")),
+                ("Rae's laptop", Some("tok_laptop")),
+            ],
+        );
+        w.round(&gh, &[]);
+        assert!(
+            joined(&w.m[0]).is_empty() && joined(&w.m[1]).is_empty(),
+            "control: nothing before a link"
+        );
+        for _ in 0..2000 {
+            if w.linked(0, 1) && w.linked(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(0, 1) && w.linked(1, 0), "linked");
+        let names = |m: &Machine| joined(m).into_iter().map(|j| j.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(&w.m[0]),
+            ["Rae's laptop"],
+            "the home PC says the laptop joined"
+        );
+        assert_eq!(
+            names(&w.m[1]),
+            ["Home PC"],
+            "and the laptop says the home PC did"
+        );
+        let laptop = w.m[1].key().to_hex();
+        assert_eq!(joined(&w.m[0])[0].key, laptop);
+        joined_seen(&mut w.m[0], &laptop).unwrap();
+        w.round(&gh, &[]);
+        assert!(joined(&w.m[0]).is_empty(), "said once");
+        let home = w.m[0].key().to_hex();
+        let now = w.now;
+        w.m[1].unlink(&home, now).unwrap();
+        assert!(
+            joined(&w.m[1]).is_empty(),
+            "a removed computer is not listed"
+        );
+        w.round(&gh, &[]);
+        assert!(
+            untold(&w.m[1]).is_empty(),
+            "nor kept, should it link again by a typed code"
+        );
+    }
+
     /// A device code read from the account's list by a computer the account does not list (a leaked gist address)
     /// asks, and the ask waits for its person's yes: the account's list is what says yes on its own.
     #[test]
@@ -1125,6 +1362,258 @@ mod tests {
         assert!(!w.linked(host, 2) && !w.linked(2, host));
     }
 
+    /// Remove holds while the account still lists the computer. After the person removes a computer the account
+    /// linked, no round links it again: the remover leaves it no code and takes none from it, not when the removed
+    /// computer leaves a code of its own on the list and claims to host every link, and not after the remover starts
+    /// again from its store. Linking it by hand in Devices brings it back and clears the removal.
+    #[test]
+    fn a_computer_the_person_removed_stays_removed_while_the_account_lists_it() {
+        removal_holds(Removal::Plain);
+    }
+
+    /// The circle is full, so Remove cannot go in and the person starts again without the computer: the new circle has
+    /// no memory of the removal, and Remove still holds while the account lists the computer.
+    #[test]
+    fn a_computer_removed_by_starting_the_circle_again_stays_removed() {
+        removal_holds(Removal::FullCircle);
+    }
+
+    /// The app stops after Remove wrote the device list and before it wrote the circle: what the store kept still says
+    /// the computer was removed.
+    #[test]
+    fn a_removal_cut_off_before_the_circle_was_written_still_holds() {
+        removal_holds(Removal::CutOff);
+    }
+
+    /// How the person removed the computer in [`removal_holds`].
+    #[derive(Clone, Copy, Debug)]
+    enum Removal {
+        Plain,
+        FullCircle,
+        CutOff,
+    }
+
+    fn removal_holds(how: Removal) {
+        use super::super::machine::NetFactory;
+        use super::super::net::Net;
+        use super::super::testing::MemVault;
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let vaults = [MemVault::default(), MemVault::default()];
+        let names = ["Home PC", "Rae's laptop"];
+        let open = |i: usize| {
+            let n = net.clone();
+            let f: NetFactory =
+                Box::new(move |id, _| Ok(Box::new(n.join(id.key())) as Box<dyn Net>));
+            let mut m = Machine::open(dirs[i].path(), &vaults[i], "Rae", f, T0).unwrap();
+            m.acknowledge(T0).unwrap();
+            m.set_device_name(names[i]);
+            m
+        };
+        let mut w = World {
+            m: vec![open(0), open(1)],
+            l: vec![Linker::default(), Linker::default()],
+            tok: vec![Some("tok_home"), Some("tok_laptop")],
+            now: T0,
+        };
+        for _ in 0..2000 {
+            if w.linked(0, 1) && w.linked(1, 0) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(w.linked(0, 1) && w.linked(1, 0), "linked by the account");
+        // The remover is the computer that hosts the account's links (the lower key), so it is the one that would leave
+        // the other a code.
+        let (host, gone) = if w.m[0].key().to_hex() < w.m[1].key().to_hex() {
+            (0, 1)
+        } else {
+            (1, 0)
+        };
+        let (host_hex, gone_hex) = (w.m[host].key().to_hex(), w.m[gone].key().to_hex());
+        let (host_key, gone_key) = (w.m[host].key(), w.m[gone].key());
+        let now = w.now;
+        let knows = |m: &Machine| (m.social.circle()).is_some_and(|c| c.was_removed(&gone_key));
+        match how {
+            Removal::Plain => assert!(w.m[host].unlink(&gone_hex, now).unwrap(), "removed"),
+            Removal::FullCircle => {
+                let len = |m: &Machine| m.social.circle().unwrap().entries().len();
+                for i in len(&w.m[host])..seq_peer::circle::MAX_ENTRIES {
+                    assert!(w.m[host].sync_bind(&format!("h{i}")));
+                }
+                assert!(
+                    w.m[host].unlink(&gone_hex, now).is_err(),
+                    "the full circle cannot take the removal"
+                );
+                assert!(w.m[host].removal_needs_restart(&gone_hex));
+                assert_eq!(w.m[host].restart_without(&gone_hex, now), Ok(true));
+                assert!(!knows(&w.m[host]), "control: the new circle has no removal");
+            }
+            Removal::CutOff => {
+                w.m[host].db.test_sql(
+                    "CREATE TRIGGER cut BEFORE INSERT ON kv WHEN NEW.key='circle' BEGIN SELECT RAISE(FAIL,'cut'); END;",
+                ).unwrap();
+                assert!(
+                    w.m[host].unlink(&gone_hex, now).is_err(),
+                    "the circle was not written"
+                );
+                w.m[host].db.test_sql("DROP TRIGGER cut;").unwrap();
+                let stored: Option<Vec<seq_peer::team::Signed>> =
+                    w.m[host].db.get("circle").unwrap().flatten();
+                let stored = seq_peer::circle::Circle::from_entries(&stored.unwrap()).unwrap();
+                assert!(
+                    stored.is_member(&gone_key) && !stored.was_removed(&gone_key),
+                    "control: the stored circle has no removal"
+                );
+                drop(w.m.remove(host));
+                w.m.insert(host, open(host));
+                w.l[host] = Linker::default();
+            }
+        }
+        // Starting again leaves the removed computer in the old circle, which still names this one, so there only this
+        // side's link ends (1020: every other computer pairs again).
+        let both = !matches!(how, Removal::FullCircle);
+        let unlinked = |w: &World| !w.linked(host, gone) && !(both && w.linked(gone, host));
+        for _ in 0..50 {
+            if unlinked(&w) {
+                break;
+            }
+            w.now += 500;
+            for m in w.m.iter_mut() {
+                m.pump(w.now).unwrap();
+            }
+        }
+        assert!(
+            unlinked(&w),
+            "the removal ended the link (still linked on the remover {}, on the removed {})",
+            w.linked(host, gone),
+            w.linked(gone, host)
+        );
+        let leaves_code = |gh: &FakeGitHub| {
+            (gh.board_of("octo").invites.iter()).any(|i| i.from == host_hex && i.to == gone_hex)
+        };
+        // The removed computer leaves the remover a code and claims more links than anyone, so the remover would be
+        // the one to take its code; and it asks on a code the remover made (one left for another of the person's
+        // computers, read off the list).
+        let tempt = |w: &mut World| {
+            let now = w.now;
+            let code = w.m[gone].device_code(now).unwrap();
+            let mut r = fetch(&gh, w.tok[gone].unwrap()).unwrap();
+            for e in r.board.devices.iter_mut().filter(|e| e.key == gone_hex) {
+                e.linked = 99;
+            }
+            r.board.invites.retain(|i| i.from != gone_hex);
+            r.board.invites.push(Invite {
+                from: gone_hex.clone(),
+                to: host_hex.clone(),
+                code: code.code,
+                expires_at: code.expires_at,
+            });
+            store(&gh, w.tok[gone].unwrap(), &mut r).unwrap();
+            let theirs = w.m[host].device_code(now).unwrap().code;
+            let (lo, hi) = w.m.split_at_mut(1);
+            let (maker, asker) = if host == 0 {
+                (&mut lo[0], &mut hi[0])
+            } else {
+                (&mut hi[0], &mut lo[0])
+            };
+            let r = asker
+                .redeem_blocking(&theirs, true, now, || maker.pump(now).unwrap())
+                .unwrap();
+            assert_eq!(r["reply"], "pending", "the ask waits: {r}");
+        };
+        let stays_removed = |w: &mut World, what: &str| {
+            for i in 0..300 {
+                if i % 50 == 0 {
+                    tempt(w);
+                }
+                w.round(&gh, &[]);
+                assert!(unlinked(w), "{what}: linked again in round {i}");
+                assert!(
+                    !leaves_code(&gh),
+                    "{what}: the remover left the removed computer a code in round {i}"
+                );
+                assert!(
+                    !(w.l[host].redeem.as_ref()).is_some_and(|p| p.from == gone_key)
+                        && !(w.m[gone].book.pending().iter()).any(|r| r.key == host_key),
+                    "{what}: the remover took the removed computer's code in round {i}"
+                );
+                assert!(
+                    !(w.m[host].device_list().confirm.iter()).any(|c| c.request == gone_hex),
+                    "{what}: the remover holds the removed computer's yes in round {i}"
+                );
+            }
+        };
+        stays_removed(&mut w, "after Remove");
+        // The remover starts again from its store: nothing it kept only in memory says the computer was removed.
+        drop(w.m.remove(host));
+        w.m.insert(host, open(host));
+        w.l[host] = Linker::default();
+        assert_eq!(w.m[host].key().to_hex(), host_hex, "the same computer");
+        stays_removed(&mut w, "after a restart");
+        // The asks the removed computer made on the remover's codes waited for the person all along; they say no.
+        let asked: Vec<String> = (w.m[host].book.pending().iter())
+            .filter(|r| r.key == gone_key)
+            .map(|r| r.id.clone())
+            .collect();
+        assert!(!asked.is_empty(), "control: the removed computer did ask");
+        for ask in asked {
+            let now = w.now;
+            w.m[host].approve_join(&ask, false, now).unwrap();
+        }
+        // Its own waits on those codes end with the codes' life.
+        w.now += 11 * 60_000;
+        for _ in 0..10 {
+            w.round(&gh, &[]);
+        }
+        // The remover's person types a code the other computer shows: the other says yes, and the yes waits for this
+        // person's own, never the account's.
+        let now = w.now;
+        let pair = w.m[gone].device_code(now).unwrap();
+        let (lo, hi) = w.m.split_at_mut(1);
+        let (typer, shower) = if host == 0 {
+            (&mut lo[0], &mut hi[0])
+        } else {
+            (&mut hi[0], &mut lo[0])
+        };
+        let r = typer
+            .redeem_blocking(&pair.code, true, now, || shower.pump(now).unwrap())
+            .unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        for _ in 0..200 {
+            w.round(&gh, &[]);
+            let asks: Vec<String> = (w.m[gone].book.pending().iter())
+                .filter(|r| r.key == host_key)
+                .map(|r| r.id.clone())
+                .collect();
+            for ask in asks {
+                let now = w.now;
+                w.m[gone].approve_join(&ask, true, now).unwrap();
+            }
+        }
+        let held =
+            |w: &World| (w.m[host].device_list().confirm.iter()).any(|c| c.request == gone_hex);
+        assert!(held(&w), "the other computer's yes waits for this person's");
+        assert!(!w.linked(host, gone), "the account did not say it");
+        let now = w.now;
+        w.m[host].confirm_pairing(&gone_hex, true, now).unwrap();
+        for _ in 0..50 {
+            if w.linked(host, gone) && w.linked(gone, host) {
+                break;
+            }
+            w.round(&gh, &[]);
+        }
+        assert!(
+            w.linked(host, gone) && w.linked(gone, host),
+            "linked again by hand"
+        );
+        assert!(
+            !removed(&w.m[host], &gone_key),
+            "and no longer counts as removed"
+        );
+    }
+
     /// A refused token reads as signed out, an app without the Gists permission says so, and the curl config carries
     /// the token in a header line (never the command line) and refuses one that could break out of it.
     #[test]
@@ -1163,6 +1652,35 @@ mod tests {
         assert!(curl_config("DELETE", "/gists/g1", "ghu_abc", None).is_ok());
         assert!(curl_config("DELETE", "/user", "ghu_abc", None).is_err());
         assert!(curl_config("GET", "https://evil.example/", "ghu_abc", None).is_err());
+    }
+
+    /// The gist calls refuse every run the GitHub sign-in refuses (a test profile, debug variables naming no usable
+    /// profile, a port alone) and let a normal run through: one rule for both.
+    #[test]
+    fn the_gist_calls_and_the_sign_in_refuse_the_same_runs() {
+        use crate::github_app::Site;
+        use seq_vault::{backend_for, Backend};
+        use std::ffi::OsStr;
+        let abs = std::env::temp_dir();
+        let runs = [
+            backend_for(None, Some(OsStr::new("4000"))),
+            backend_for(Some(abs.as_os_str()), None),
+            backend_for(Some(OsStr::new("relative")), None),
+            Backend::Os,
+        ];
+        for b in runs {
+            let site = Site::on(&b);
+            assert_eq!(
+                gh_base(&site, None).is_err(),
+                !site.reaches_github(),
+                "{b:?}"
+            );
+        }
+        assert_eq!(
+            gh_base(&Site::on(&Backend::Os), None).as_deref(),
+            Ok(API),
+            "control: a normal run reaches the API"
+        );
     }
 
     /// Reading someone's public gists needs no sign-in and sends no Authorization header; anything else signed out is

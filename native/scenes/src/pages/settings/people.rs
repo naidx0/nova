@@ -279,7 +279,7 @@ fn key_line(fingerprint: &str) -> String {
 
 /// The short key in the Add friend sheet's line: "Key" and the fingerprint's first two groups; the whole one is its
 /// tooltip.
-fn short_key(fingerprint: &str) -> String {
+pub(super) fn short_key(fingerprint: &str) -> String {
     key_line(&fingerprint.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
 }
 

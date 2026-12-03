@@ -111,8 +111,26 @@ impl Machine {
 
     /// The person said yes to the notice on this machine (signed by the machine key, kept in the store).
     pub fn acknowledge(&mut self, now: i64) -> R<Consent> {
+        self.acknowledge_with(now, false)
+    }
+
+    /// A GitHub sign-in is the yes to the notice ([`Machine::acknowledge`]). When it is the first yes here, the notice
+    /// that says this computer now links by the account waits to be read, kept in the same write as the yes
+    /// ([`super::github_link::account_start_unread`]).
+    pub fn acknowledge_by_account(&mut self, now: i64) -> R<Consent> {
+        let first = self.consent.is_none();
+        self.acknowledge_with(now, first)
+    }
+
+    fn acknowledge_with(&mut self, now: i64, tell: bool) -> R<Consent> {
         let c = Consent::acknowledge(&self.id, now);
-        self.save("consent", &c)?;
+        self.db.write(|t| {
+            t.put("consent", &c)?;
+            if tell {
+                t.put(super::github_link::ACCOUNT_START, &true)?;
+            }
+            Ok(())
+        })?;
         self.consent = Some(c.clone());
         self.go_online()?;
         for chat in self.joined_ids() {
