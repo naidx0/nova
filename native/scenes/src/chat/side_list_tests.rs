@@ -237,10 +237,10 @@ fn a_pilots_chat_keeps_its_context_in_the_column_and_it_opens_details(cx: &mut T
 /// running, Context, and its plan's usage.
 const ICONS: [&str; 10] = ["side-rail-environment", "side-rail-project", "side-rail-scripts", "side-rail-changes", "side-rail-pr", "side-rail-outputs", "side-rail-servers", "side-rail-subthreads", "side-rail-context", "side-rail-usage"];
 
-/// The panel's groups, top to bottom, air between them: where it runs (the computer and its project), the scripts,
-/// the work (Changes and the pull request), what it made (Outputs, the files and the dev server), the run (the
-/// sub-threads and Context), then the plan's usage.
-const GROUPS: [&[&str]; 6] = [&["environment", "project"], &["script"], &["changes", "pr"], &["outputs", "file", "servers"], &["subthreads", "context"], &["usage"]];
+/// The panel's groups, top to bottom, air between them: where it runs (the computer, its project and its setup
+/// scripts), what the run did (Changes, the pull request, Outputs, the files, the dev server and the sub-threads), then
+/// its meters (Context, and the plan's usage last).
+const GROUPS: [&[&str]; 3] = [&["environment", "project", "script"], &["changes", "pr", "outputs", "file", "servers", "subthreads"], &["context", "usage"]];
 
 /// The group of a row's or an icon's key: "script-1" and the column's "scripts" are the scripts'.
 fn group(key: &str) -> usize {
@@ -256,7 +256,7 @@ fn group(key: &str) -> usize {
 /// meter per plan window (a thin bar, its share and its pace mark), and Context (the same bar, its share and the mark
 /// where it compacts). Each is one row high, in the list, the rows of a group flush and air between the groups.
 /// Contract change (the plan's windows stood before Context, every row flush): the person asked for the rows bunched
-/// in groups with air between, Context with the sub-threads and Usage at the end.
+/// in groups with air between, Context next to the sub-threads and Usage at the end.
 #[gpui::test]
 fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext) {
     use super::side_list::Meter;
@@ -311,6 +311,25 @@ fn at_rest_the_panel_keeps_the_cards_items_one_line_each(cx: &mut TestAppContext
         assert!((f32::from(tick.center().x) - at_).abs() < 1.5, "{k}: the pace mark: {tick:?} on {bar:?}, {at_}");
     }
     assert!(at(vcx, "side-list-context-tick").is_some(), "Context's mark where it compacts");
+}
+
+/// The usual panel (a thread on this computer in its folder, no script, no pull request, nothing running: the computer,
+/// the folder, Changes, Outputs, Context and the plan's two windows) stands in even groups, no row alone between two
+/// gaps. With the groups the rows are drawn in (the test above), that is what it shows. Contract change (six groups
+/// left Changes, Outputs and Context each alone, so the usual panel looked spaced out): three, where it runs, what the
+/// run did, and its meters with Usage last.
+#[test]
+fn the_usual_panel_has_no_row_standing_alone() {
+    let usual = ["environment", "project", "changes", "outputs", "context", "usage-0", "usage-1"];
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for k in usual {
+        match runs.last_mut() {
+            Some((g, n)) if *g == group(k) => *n += 1,
+            _ => runs.push((group(k), 1)),
+        }
+    }
+    assert!(runs.len() > 1, "control: the usual panel still stands in groups: {runs:?}");
+    assert!(runs.iter().all(|(_, n)| *n >= 2), "no row alone between two gaps: {runs:?}");
 }
 
 /// Nothing running (no server, no sub-thread at work): the panel has no Servers or Sub-threads row, and its column no
