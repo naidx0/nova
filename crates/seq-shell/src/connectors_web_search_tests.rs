@@ -945,6 +945,75 @@ async fn out_of_credits_holds_through_try_again_and_goes_with_a_call_that_went_t
     assert_eq!(row(&lock(&store), &v).why, None, "a new key clears it");
 }
 
+/// Search runs out of credits; scrape fails for a reason of its own (a page the service could not read), once in each
+/// shape the service gives a failed call; parse goes through.
+fn credits_on_search_and_a_failed_scrape(tool: &str) -> (u16, Value) {
+    match tool {
+        "firecrawl_scrape" => (
+            200,
+            json!({"jsonrpc": "2.0", "result": {"isError": true,
+                "content": [{"type": "text", "text": "Tool 'firecrawl_scrape' execution failed: Failed to scrape URL. Status code: 500."}],
+                "structuredContent": {"success": false, "error": {"code": "SCRAPE_FAILED", "status": 500}}}}),
+        ),
+        _ => credits_on_search(tool),
+    }
+}
+
+/// An error result that is not a limit says nothing about credits: it neither marks the row out of credits nor clears
+/// it. Only a call that went through does.
+#[tokio::test]
+async fn a_failed_call_that_is_not_a_limit_neither_sets_nor_clears_out_of_credits() {
+    let (url, _) = firecrawl_mcp(credits_on_search_and_a_failed_scrape).await;
+    let (store, v, c) = at_loopback(&url);
+    let headers = || header_secrets(&*v, &c);
+    let none = |_| async { None };
+    let words = cx::limit_words(cx::Limit::Credits);
+    let state = || {
+        let r = row(&lock(&store), &v);
+        (r.state, r.why)
+    };
+    let send = |i, tool| {
+        http_call(
+            &c,
+            "s5",
+            call(i, tool),
+            |_| async { true },
+            |_| async {},
+            headers,
+            none,
+        )
+    };
+
+    let got = send(1, "firecrawl_scrape").await.unwrap();
+    assert!(
+        text(&got[0]).contains("Failed to scrape"),
+        "{}",
+        text(&got[0])
+    );
+    assert_eq!(
+        state(),
+        (ToolState::Connected, None),
+        "a failed scrape does not set it"
+    );
+
+    send(2, "firecrawl_search").await.unwrap();
+    assert_eq!(state(), (ToolState::Broken, Some(words.to_string())));
+
+    send(3, "firecrawl_scrape").await.unwrap();
+    assert_eq!(
+        state(),
+        (ToolState::Broken, Some(words.to_string())),
+        "a failed scrape did not go through, so it does not clear it"
+    );
+
+    send(4, "firecrawl_parse").await.unwrap();
+    assert_eq!(
+        state(),
+        (ToolState::Connected, None),
+        "a call that went through clears it"
+    );
+}
+
 /// Item 3: the month's credits come back when the month (UTC) turns; a rate limit lapses after a minute.
 #[test]
 fn a_credits_limit_lapses_when_the_month_turns_and_a_rate_limit_after_a_minute() {

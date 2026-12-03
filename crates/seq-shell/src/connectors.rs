@@ -1403,8 +1403,11 @@ where
                         spent(c, l);
                         crate::json_from_str(&cx::limited(c, id, l)).unwrap_or(v)
                     }
-                    // A call the service answered went through: whatever held it is gone.
-                    None if v.get("result").is_some() => {
+                    // A call the service answered went through: whatever held it is gone. An error result of
+                    // another kind did not go through and says nothing about credits.
+                    None if v.get("result").is_some()
+                        && v["result"]["isError"] != serde_json::Value::Bool(true) =>
+                    {
                         forget_spent(&c.id);
                         v
                     }
