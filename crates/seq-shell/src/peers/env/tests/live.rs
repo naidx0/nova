@@ -1295,3 +1295,83 @@ async fn a_shell_change_inside_the_window_reaches_the_watcher_when_the_window_en
         "the second change waited {took:?}"
     );
 }
+
+/// A run that begins with words (no boundary yet) in a thread the studio's shell last read as done, the thread marked
+/// running as a run starts: the laptop reads it as running at once, not at the studio's next reread of its shell.
+/// Control: it read the thread as done before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_begins_with_words_reads_as_running_there_at_once() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    studio.store.lock().unwrap().set_status(t, "done").unwrap();
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    until("control: the laptop reads the thread as done", || {
+        here.live_status(lc).as_deref() == Some("done")
+    })
+    .await;
+    quiet(&there).await;
+
+    let at = Instant::now();
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_status(t, "running")
+        .unwrap();
+    (live.keep_member_event(t, "run-1", "mate:ada", &text("Ada says "))).unwrap();
+    until("the laptop reads the thread as running", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    let took = at.elapsed();
+    assert!(
+        took < Duration::from_millis(SHELL_EVERY_MS as u64 / 4),
+        "the run's start waited {took:?}"
+    );
+}
+
+/// A run streams here in a thread the studio's shell still calls done (a Pilot answering moves no status), and the
+/// link to the studio drops: the thread reads off all the same, and what the run showed stays. Control: the shell
+/// called the thread done while its words showed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_streaming_here_reads_off_when_its_computer_goes_while_its_shell_says_done() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    studio.store.lock().unwrap().set_status(t, "done").unwrap();
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    (live.keep_member_event(t, "run-ada", "mate:ada", &text("Ada says "))).unwrap();
+    until("the words show", || lw.text(lc) == "Ada says ").await;
+    two_passes(&there).await;
+    two_passes(&here).await;
+    assert_eq!(
+        here.live_status(lc).as_deref(),
+        Some("done"),
+        "control: the shell calls the thread done"
+    );
+
+    net.cut(laptop.key, studio.key);
+    until("the thread reads off", || {
+        here.live_status(lc).as_deref() == Some(OFF)
+    })
+    .await;
+    assert!(!lw.ended(lc), "what the run showed stays");
+    assert_eq!(lw.text(lc), "Ada says ");
+}

@@ -713,6 +713,11 @@ impl ThreadView {
             .unwrap_or_default()
     }
 
+    /// Whether a run held has not ended.
+    pub fn busy(&self) -> bool {
+        self.runs.iter().any(|(r, _)| !r.finished())
+    }
+
     /// The runs held that have not ended, each as received so far.
     pub fn going(&self) -> Vec<(String, Vec<AgentEvent>)> {
         (self.runs.iter())

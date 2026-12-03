@@ -582,6 +582,13 @@ impl Viewing {
                 }
             }
         }
+        // A run shown live here whose computer is away reads off, whatever that computer's shell last said of its
+        // thread (a run that began with words may not have moved it yet, and the shell names only the newest threads).
+        for o in self.threads.values().filter(|o| o.view.busy()) {
+            if !self.shells.get(&o.owner).is_some_and(|sh| sh.up) {
+                status.insert(o.copy, OFF.into());
+            }
+        }
         status
     }
 
@@ -966,12 +973,13 @@ fn tap(host: &Hosting, store: &Arc<Mutex<Store>>, wake: &Wake) -> crate::live::T
     );
     let (threads_fed, shells_fed) = (host.threads_fed.clone(), host.shells_fed.clone());
     Arc::new(move |st: &Stamped| {
-        let boundary = is_boundary(&st.ev);
+        // A run first heard names its thread's agent, read with the runs not locked.
+        let known = lock(&runs).knows(st);
+        // A run that starts is a boundary too: the thread it runs in moved to running, whatever its first event is.
+        let boundary = !known || is_boundary(&st.ev);
         if boundary {
             dirty.store(true, SeqCst);
         }
-        // A run first heard names its thread's agent, read with the runs not locked.
-        let known = lock(&runs).knows(st);
         let agent = (!known).then(|| {
             (lock(&store).thread(st.thread).ok().flatten())
                 .map(|t| t.agent)

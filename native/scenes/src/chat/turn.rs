@@ -3366,14 +3366,14 @@ mod tests {
         }
     }
 
-    /// Laptop's thread `t` running and its copy on Studio, Studio's app installed: Laptop's booted app, Studio's api, `t`
-    /// and the copy.
-    fn a_thread_from_the_laptop(tag: &str, cx: &mut TestAppContext) -> (nova_data::Booted, Arc<Api>, i64, i64) {
+    /// Laptop's thread `t` with `status` and its copy on Studio, Studio's app installed: Laptop's booted app, Studio's
+    /// api, `t` and the copy.
+    fn a_thread_from_the_laptop(tag: &str, status: &str, cx: &mut TestAppContext) -> (nova_data::Booted, Arc<Api>, i64, i64) {
         init(cx);
         let pair = nova_data::testing::two_computers(tag).expect("two computers boot");
         let t = pair.laptop.api.create_thread("Fix the form".into(), "claude".into(), None, None, None).unwrap();
         pair.laptop.api.store.lock().unwrap().add_message(t, "user", "text", "fix the form").unwrap();
-        pair.laptop.api.store.lock().unwrap().set_status(t, "running").unwrap();
+        pair.laptop.api.store.lock().unwrap().set_status(t, status).unwrap();
         let copy = pair.copy_of(&pair.laptop, t, Duration::from_secs(20)).expect("the studio has the laptop's thread");
         let nova_data::testing::Pair { laptop, studio, .. } = pair;
         let api = studio.api.clone();
@@ -3387,7 +3387,7 @@ mod tests {
     #[gpui::test]
     fn a_thread_whose_computer_goes_off_mid_run_keeps_its_words_and_says_so(cx: &mut TestAppContext) {
         use std::sync::atomic::Ordering::SeqCst;
-        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-off-line", cx);
+        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-off-line", "running", cx);
         let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(copy)), cx));
         let env = nova_data::peers::env(&api).expect("the studio's channel runs");
         let _held = env.watch_thread(copy);
@@ -3409,13 +3409,38 @@ mod tests {
         api.live.get().unwrap().peers.get().unwrap().shutdown();
     }
 
+    /// The same when the laptop's shell still calls the thread done as it goes off (its run began with words and moved no
+    /// status): the thread says the laptop is off all the same. Control: the studio read the thread as done while the
+    /// words showed.
+    #[gpui::test]
+    fn a_thread_whose_computer_goes_off_while_its_shell_says_done_says_so(cx: &mut TestAppContext) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-off-done", "done", cx);
+        let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(data::source(cx).thread(&crate::real::thread_key(copy)), cx));
+        let env = nova_data::peers::env(&api).expect("the studio's channel runs");
+        let _held = env.watch_thread(copy);
+        let there = nova_data::peers::env(&laptop.api).expect("the laptop's channel runs");
+        until_view(&view, vcx, "the laptop serves the studio's watch", |_| there.watched.load(SeqCst) > 0);
+        until_view(&view, vcx, "the studio reads the thread as done", |_| env.live_status(copy).as_deref() == Some("done"));
+        laptop.api.live.get().unwrap().taps.tell(t, &AgentEvent::Text { delta: "Reading the form.".into() }, None, Some("run-1"));
+        let said = |v: &ThreadView| v.model.items.iter().map(text_of).collect::<String>();
+        let off = |v: &ThreadView| v.model.items.iter().filter(|i| matches!(i, Item::System(s) if s.as_ref() == "Laptop is off.")).count();
+        until_view(&view, vcx, "the run's words show", |v| said(v).contains("Reading the form."));
+        assert_eq!(env.live_status(copy).as_deref(), Some("done"), "control: the shell still calls the thread done");
+
+        nova_data::testing::Pair::stop(&laptop);
+        until_view(&view, vcx, "the thread says the laptop is off", |v| off(v) == 1);
+        view.read_with(vcx, |v, _| assert!(said(v).contains("Reading the form."), "what the run showed stays: {:?}", v.model.items));
+        api.live.get().unwrap().peers.get().unwrap().shutdown();
+    }
+
     /// A thread another of the person's computers runs, opened here mid-turn when the device sync has already brought
     /// the words and a step of its run, then shown again from the run so far (another hold, as when the link comes
     /// back): each shows once each time. The run shows live, so its stored rows wait for the run's end. Control: before
     /// the watch, the stored rows show. The step has no tool-call id, so nothing else can join it to its stored row.
     #[gpui::test]
     fn a_run_from_another_computer_shows_what_the_sync_brought_once(cx: &mut TestAppContext) {
-        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-live-once", cx);
+        let (laptop, api, t, copy) = a_thread_from_the_laptop("chat-live-once", "running", cx);
         let live = laptop.api.live.get().unwrap();
         live.keep_member_event(t, "run-1", "claude", &AgentEvent::Text { delta: "Reading the form.".into() }).unwrap();
         let step: AgentEvent = serde_json::from_value(serde_json::json!({ "type": "step", "kind": "read", "label": "Read", "target": "form.tsx", "status": "done" })).unwrap();
