@@ -4385,7 +4385,7 @@ impl Render for ThreadView {
             // A coding thread's run card floats at the chat's right (observability first).
             if super::obs::card_on(self) {
                 let area = if self.beside { crate::pages::surfaces::chat_w(window, cx) } else { super::side::page_w(window) };
-                return super::obs::wrap(self, &cx.entity(), root.into_any_element(), area, window, cx);
+                return super::obs::wrap(self, &cx.entity(), root.into_any_element(), area, false, window, cx);
             }
             return root.into_any_element();
         }
@@ -4427,7 +4427,7 @@ impl Render for ThreadView {
         let blur = nova_kit::motion::blur::on(cx);
         let chat = if super::obs::card_on(self) {
             let area = if self.beside { crate::pages::surfaces::chat_w(window, cx) } else { super::side::page_w(window) } - total;
-            super::obs::wrap(self, &cx.entity(), root.into_any_element(), area, window, cx)
+            super::obs::wrap(self, &cx.entity(), root.into_any_element(), area, true, window, cx)
         } else {
             root.flex_1().min_w_0().h_full().into_any_element()
         };

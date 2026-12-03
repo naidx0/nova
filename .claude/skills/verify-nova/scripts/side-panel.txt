@@ -1,43 +1,163 @@
-# side-panel: a coding thread's side panel rests as plain rows at its right, lifts into one card under the pointer
-# (the hovered row lit, More last) and settles when the pointer leaves; Context opens the run card, and the header's
-# panel toggle hides the panel and shows it again. Light and dark.
-# Seed: a signed-in Claude, one Pilot and a coding thread with it in the world's code/ folder.
+# side-panel: a coding thread's side panel keeps all its items at rest, one plain line each in three groups (where it
+# runs, what the run did, its meters with usage last) with no card; the pointer or the keyboard in it brings in the
+# card (the hovered row lit, More last) and nothing moves; the token count shows only on Context's bar; minimised,
+# or in a window too narrow for the rows, it is a column of icons in the same groups whose hover opens the same card
+# beside it, every icon in sight, and an icon's press with the card open does what its row does. Light and dark.
+# Seed: a signed-in Claude and a new thread in its folder, run once so the panel has a run, a context and usage.
+# The driver draws no frame between steps: after a hover, click or key, a throwaway shot draws one, and the real shot
+# after it shows the landed state. The keyboard's lift starts a frame after the focus, so it takes two.
 connect claude
-pilot Ada
-coding ada Fix the header
 wait 1500
 theme light
-# The thread runs once, so it is past its first run and has a run to show.
+click nav-slot-0
+wait composer-new-model-name
+key escape
+wait 300
+click composer-new-box
 type Make the header stay put when the page scrolls
 send
-wait 9000
+wait 12000
+wait side-list-environment
 wait side-list-context
+wait 300
+shot throwaway
 shot 01-rest-light
-# The pointer over Changes lifts the rows into the card.
+# The pointer over Changes brings in the card; nothing moves.
 hover side-list-changes
-wait 600
+wait 300
+shot throwaway
+wait 300
 shot 02-hover-light
-# Away, it settles back to plain rows.
-hover composer-column
+# On Context's bar alone, the tokens.
+hover side-list-context-bar
 wait 600
-shot 03-settled-light
-# Context opens the run card over the chat; its minimise puts it back.
-click side-list-context
+shot throwaway
+wait 300
+shot 03-context-tokens-light
+# Away, it settles back to its lines.
+hover nav-slot-0
+wait 300
+shot throwaway
+wait 300
+shot 04-settled-light
+# Tab from the chat box reaches the panel's first row: the card comes in with that row lit.
+key tab
+wait 300
+shot throwaway
+wait 300
+shot throwaway
+wait 300
+shot 05-keyboard-light
+# The header's toggle minimises the panel to its column; the pointer over the column opens the card at its edge.
+click hdr-side
+wait 300
+hover nav-slot-0
+wait 300
+shot throwaway
+wait 300
+shot 06-minimised-light
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 07-column-hover-light
+hover nav-slot-0
+click hdr-side
+wait side-list-context
+# Too narrow for the rows: the column. The smallest window keeps it too.
+window 900 720
+wait 300
+shot throwaway
+wait 300
+shot 08-narrow-light
+# The column's card stands beside it; Context's icon, pressed with the card open, opens the run card.
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 08b-narrow-card-light
+click side-rail-context
 wait obs-card
-wait 400
-shot 04-context-card-light
+wait 300
+shot throwaway
+wait 300
+shot 08c-narrow-icon-press-light
 click obs-minimize
-wait 400
-# The header's toggle hides the panel entirely, and shows it again.
-click hdr-side
-wait 400
-shot 05-hidden-light
-click hdr-side
+hover nav-slot-0
+wait 300
+window 720 480
+wait 300
+shot throwaway
+wait 300
+shot 09-smallest-light
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 09b-smallest-card-light
+hover nav-slot-0
+wait 300
+window 1404 864
 wait side-list-context
 theme dark
-wait 400
-shot 06-rest-dark
+wait 300
+shot throwaway
+wait 300
+shot 10-rest-dark
 hover side-list-changes
+wait 300
+shot throwaway
+wait 300
+shot 11-hover-dark
+hover side-list-context-bar
 wait 600
-shot 07-hover-dark
+shot throwaway
+wait 300
+shot 12-context-tokens-dark
+hover nav-slot-0
+wait 300
+key tab
+wait 300
+shot throwaway
+wait 300
+shot throwaway
+wait 300
+shot 13-keyboard-dark
+click hdr-side
+wait 300
+hover nav-slot-0
+wait 300
+shot throwaway
+wait 300
+shot 14-minimised-dark
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 15-column-hover-dark
+hover nav-slot-0
+click hdr-side
+wait side-list-context
+window 900 720
+wait 300
+shot throwaway
+wait 300
+shot 16-narrow-dark
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 16b-narrow-card-dark
+hover nav-slot-0
+wait 300
+window 720 480
+wait 300
+shot throwaway
+wait 300
+shot 17-smallest-dark
+hover side-rail-changes
+wait 300
+shot throwaway
+wait 300
+shot 17b-smallest-card-dark
 quit

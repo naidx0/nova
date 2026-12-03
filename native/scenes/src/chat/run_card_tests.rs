@@ -106,19 +106,15 @@ fn minimize_puts_the_card_back_to_the_rows_and_context_opens_it_again(cx: &mut T
     assert!(at(vcx, "obs-card").is_some(), "Context brings the card back");
 }
 
-/// Contract change (a narrow window drew the rail, and a press on it showed the card over the chat): with no room for
-/// the rows the panel glyph stands at the edge; a pointer over it lifts the rows, and Context shows the card over the
-/// chat. Neither is the person hiding the panel.
+/// Contract change (a narrow window drew the rail, and a press on it showed the card over the chat; then one panel glyph
+/// lifted the rows): with no room for the rows the panel is its column of icons at the edge, and its Context icon shows
+/// the card over the chat. Neither is the person hiding the panel.
 #[gpui::test]
-fn a_narrow_window_keeps_the_rows_behind_their_glyph_and_context_shows_the_card_over_the_chat(cx: &mut TestAppContext) {
+fn a_narrow_window_shows_the_column_and_context_shows_the_card_over_the_chat(cx: &mut TestAppContext) {
     let vcx = scene(cx, "ob-narrow");
-    let glyph = at(vcx, "side-list-open").expect("no room for the rows: their glyph");
+    assert!(at(vcx, "side-rail").is_some() && at(vcx, "side-list-open").is_none(), "no room for the rows: the column, never one glyph");
     assert!(at(vcx, "obs-card").is_none() && at(vcx, "side-list-context").is_none(), "neither the card nor the rows at rest");
-    vcx.simulate_mouse_move(glyph.center(), None, Modifiers::none());
-    settle(vcx);
-    nova_kit::motion::skip_ahead(std::time::Duration::from_millis(300));
-    settle(vcx);
-    click(vcx, "side-list-context");
+    click(vcx, "side-rail-context");
     assert!(at(vcx, "obs-card").is_some(), "Context shows the card");
     assert!(!obs::minimized(), "a peek on a narrow window is not the person hiding the panel");
 }
@@ -228,8 +224,9 @@ fn long_words_end_before_their_figures_inside_the_card(cx: &mut TestAppContext) 
             assert!(words.right() <= figures.left() + px(0.5), "{size:?}: {w} ends before {e}: {words:?} then {figures:?}");
             assert!(figures.right() <= card.right(), "{size:?}: {e} inside the card: {figures:?} in {card:?}");
         }
-        // A script is a compact run button; its command is its tooltip.
-        for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-totals", "obs-window-weekly-end"] {
+        // A script is a compact run button; its command is its tooltip. Contract change (Context's totals stood under
+        // its share): Context reads as a plan window, its share at the bar's end and its count on the bar's hover.
+        for sel in ["obs-repo-name", "obs-server-0-words", "obs-script-0", "obs-context-figure", "obs-window-weekly-end"] {
             let b = at(vcx, sel).unwrap_or_else(|| panic!("{sel} is drawn"));
             assert!(b.right() <= card.right(), "{size:?}: {sel} ends inside the card: {b:?} in {card:?}");
         }

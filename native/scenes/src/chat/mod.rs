@@ -1427,19 +1427,19 @@ pub fn pane_toggle(view: &Entity<ThreadView>) -> AnyElement {
     details_button(move |_, cx| v.update(cx, |v, cx| v.toggle_details(cx)))
 }
 
-/// The header's panel toggle: hides the thread's side panel ([`side_list`]) or shows it again, the choice kept for
-/// its kind; none where the thread has no side panel or nothing to list.
+/// The header's panel toggle: minimises the thread's side panel ([`side_list`]) to its column of icons or expands it
+/// again, the choice kept for its kind; none where the thread has no side panel or nothing to list.
 pub fn side_toggle(view: &Entity<ThreadView>, cx: &App) -> Option<AnyElement> {
     use nova_kit::overlays::KitTooltip;
     let v = view.read(cx);
-    if !obs::has_side(v) || side_list::entries(v, cx).is_empty() {
+    if !obs::has_side(v) || !side_list::has_rows(v, cx) {
         return None;
     }
-    let words = if obs::hidden(v) { "Show side panel" } else { "Hide side panel" };
+    let words = if obs::collapsed(v) { "Expand side panel" } else { "Minimise side panel" };
     let host = view.clone();
     let press = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         host.update(cx, |v, cx| {
-            obs::toggle_hidden(v);
+            obs::toggle_collapsed(v);
             cx.notify();
         })
     };
@@ -1813,6 +1813,7 @@ fn forget(key: &str, cx: &mut App) {
 /// longer here, a thread view of a DM whose Pilot is back). Returns the dropped keys.
 pub fn pilots_moved(cx: &mut App) -> Vec<String> {
     add::invalidate_pilot_marks();
+    obs::moved();
     cx.set_global(DmOf::default());
     let Some(api) = nova_data::api(cx) else {
         return vec![];
@@ -8943,9 +8944,9 @@ name: old
         cx.update(|w, cx| { w.simulate_next_frame(cx); });
         draw(cx);
         assert!(cx.debug_bounds("details-context").is_some(), "Details shows its Context block");
-        // Contract change: the block reads the share of the room, the totals under it, one bar, and Compact context on
-        // its own line under the bar. It sat quiet at the end of the count's row.
-        assert!(cx.debug_bounds("details-context-totals").is_some(), "the count");
+        // Contract change: the block reads the bar and the share of the room on one line, and Compact context on its
+        // own line under it. It read the share, the totals under it, then the bar; the count lives on the bar's hover.
+        assert!(cx.debug_bounds("details-context-totals").is_none() && cx.debug_bounds("details-context-figure").is_some(), "the share, no count");
         let compact = cx.debug_bounds("details-compact").expect("Compact context is its action");
         let row = cx.debug_bounds("details-context").expect("the Context block");
         assert!(row.contains(&compact.center()), "Compact is in the Context block: {compact:?} in {row:?}");
