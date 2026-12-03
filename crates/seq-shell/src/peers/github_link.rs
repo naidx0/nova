@@ -699,12 +699,7 @@ pub fn app_token() -> Option<String> {
 pub fn token_in(store: &dyn seq_vault::Store) -> Option<String> {
     use crate::github_app as app;
     let now = app::now_ms();
-    app::token(
-        store,
-        &seq_accounts::oauth::CurlExchange,
-        &app::client_id(),
-        now,
-    )
+    app::token(store, &app::Site::here(), &app::client_id(), now)
 }
 
 /// Runs linking by account in the background while the node runs. Every [`ROUND_MS`] it reads the list with the kept

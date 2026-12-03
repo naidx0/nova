@@ -443,7 +443,7 @@ mod main_loop {
             std::thread::spawn(move || {
                 let sleep = |s: u64| std::thread::sleep(std::time::Duration::from_secs(s));
                 let _ = keep_github_session(
-                    &seq_accounts::oauth::CurlExchange,
+                    &crate::github_app::Site::here(),
                     &*kept,
                     &mut std::io::stdout(),
                     &sleep,

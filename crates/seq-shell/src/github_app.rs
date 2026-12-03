@@ -4,7 +4,8 @@
 //! it, or it expires, or Cancel); the session (a user token that expires, and the refresh token that renews it with the
 //! client id alone: the app has no client secret) is kept in the OS credential store and nowhere else: never a file, a
 //! setting or a log. `token` hands Nova's own gh runs for github.com a live token (`worktree::set_app_token_source`),
-//! refreshing it when it is about to expire; Sign out deletes the session.
+//! refreshing it when it is about to expire; Sign out deletes the session. A debug run (a test profile) never reaches
+//! github.com: the real calls go through [`Site`], which refuses them there.
 //!
 //! The client id is public and ships as the default; `SEQUENCE_GITHUB_APP_CLIENT_ID` overrides it.
 
@@ -277,13 +278,55 @@ pub fn wait(
     }
 }
 
+/// github.com through the system curl: what the app and `seq-node` sign in and renew with. A debug run (a test profile,
+/// `seq_vault::backend` other than the OS store) never reaches the real site: each call is refused with a clear error
+/// before curl runs, so in a test world only a fake GitHub a test passes in answers.
+pub struct Site {
+    refused: Option<String>,
+}
+
+impl Site {
+    /// For this process's credential backend.
+    pub fn here() -> Site {
+        Site::on(&seq_vault::backend())
+    }
+
+    fn on(backend: &seq_vault::Backend) -> Site {
+        let debug = !matches!(backend, seq_vault::Backend::Os);
+        Site {
+            refused: debug.then(|| "A test profile never reaches GitHub.".to_string()),
+        }
+    }
+
+    fn gate(&self) -> Result<(), Failed> {
+        self.refused
+            .clone()
+            .map_or(Ok(()), |why| Err(Failed::Other(why)))
+    }
+}
+
+impl Fetch for Site {
+    fn get_url(&self, url: &str) -> Result<String, Failed> {
+        self.gate()?;
+        seq_accounts::oauth::CurlExchange.get_url(url)
+    }
+    fn post_form(&self, url: &str, form: &str) -> Result<String, Failed> {
+        self.gate()?;
+        seq_accounts::oauth::CurlExchange.post_form(url, form)
+    }
+    fn post_json(&self, url: &str, body: &str) -> Result<String, Failed> {
+        self.gate()?;
+        seq_accounts::oauth::CurlExchange.post_json(url, body)
+    }
+}
+
 /// Gives Nova's own gh runs for github.com this sign-in's token (`worktree::set_app_token_source`); the app calls it
 /// once at launch. Each gh run reads the OS credential store, so a sign-in or a sign-out applies to the next run.
 pub fn install() {
     sequence_core::worktree::set_app_token_source(Some(std::sync::Arc::new(|| {
         token(
             &*seq_vault::default_store(),
-            &seq_accounts::oauth::CurlExchange,
+            &Site::here(),
             &client_id(),
             now_ms(),
         )
@@ -297,11 +340,11 @@ pub mod here {
         super::signed_in(&*seq_vault::default_store())
     }
     pub fn start() -> Result<Prompt, String> {
-        super::start(&seq_accounts::oauth::CurlExchange, &client_id(), now_ms())
+        super::start(&Site::here(), &client_id(), now_ms())
     }
     pub fn wait(prompt: &Prompt, cancel: &AtomicBool) -> Result<(), String> {
         super::wait(
-            &seq_accounts::oauth::CurlExchange,
+            &Site::here(),
             &*seq_vault::default_store(),
             &client_id(),
             prompt,
@@ -379,6 +422,27 @@ mod tests {
     use super::*;
     use seq_vault::MemStore;
     use std::sync::Mutex;
+
+    /// A debug run (a test profile, or debug variables that name no usable one) never reaches github.com: every call
+    /// is refused with a clear error before curl runs, so in a test world only a fake GitHub answers. A normal run's
+    /// site lets calls through (control: nothing is sent here).
+    #[test]
+    fn a_test_world_never_reaches_github() {
+        use seq_vault::Backend;
+        let profile = Site::on(&Backend::Profile(std::env::temp_dir()));
+        assert!(profile.gate().is_err(), "a test profile is refused");
+        assert!(Site::on(&Backend::Refused("no profile".into()))
+            .gate()
+            .is_err());
+        assert!(
+            Site::on(&Backend::Os).gate().is_ok(),
+            "control: a normal run goes through"
+        );
+        let e = start(&profile, CLIENT_ID, 0).unwrap_err();
+        assert!(e.contains("A test profile never reaches GitHub."), "{e}");
+        let store = MemStore::default();
+        assert_eq!(token(&store, &profile, CLIENT_ID, 0), None);
+    }
 
     /// A GitHub that answers each POST from a queue and records the forms it was sent.
     struct Fake {
