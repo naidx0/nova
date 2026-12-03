@@ -5,22 +5,119 @@
 //! It runs on its own thread once the peer node runs ([`spawn`]), on events only: the network, or a question from this
 //! computer. Only the device circle is answered: the node keeps the channel to it (`Machine::sync_links`), and the
 //! engine refuses any other key before a method runs.
-use super::commands::Peers;
+//!
+//! Once the app attaches its run engine ([`EnvHandle::attach`]), the computers also watch each other live
+//! (`peers/watch.rs`): each watches the shell of every other computer of the circle (its threads' status and the
+//! questions its runs wait on) and, for a thread open in a window here that runs on another computer
+//! ([`EnvHandle::watch_thread`]), that thread's runs as they stream. What arrives reaches the window as the thread's own
+//! `thread://event`s and [`LIVE_EVENT`]; while a thread is watched, the live stream owns its view: the end of a run is
+//! told once the device sync has brought its messages here, so a finished turn shows once. When the link to a computer
+//! drops, a run there reads as that computer being off ([`OFF`]), never as running.
+use super::commands::{now_ms, Peers};
 use super::sync::bridge;
-use seq_peer::env::{Answer, Endpoint, Refusal, Serve};
+use super::watch::{
+    self, ends_run, Folded, Runs, ShellFeed, ShellItem, ShellView, Shown, ThreadFeed, ThreadItem,
+    ThreadView, SHELL_WATCH, THREAD_WATCH,
+};
+use crate::live::{Stamped, Taps};
+use seq_peer::env::{Answer, Endpoint, Note, Refusal, Serve};
 use seq_peer::id::KeyId;
-use seq_peer::transport::{Transport, Wake};
-use sequence_core::envapi::{self, Here, Roots};
-use sequence_core::Store;
-use serde_json::Value;
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use seq_peer::stream::is_boundary;
+use seq_peer::transport::{LinkEvent, Transport, Wake};
+use sequence_core::envapi::{self, EnvShell, Here, Roots, ShellApproval};
+use sequence_core::{AgentEvent, Store};
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// While a question of this computer is out, the thread looks again after this long.
 const BUSY: Duration = Duration::from_millis(100);
+/// What the window hears when a watched computer's threads change their status, or its link comes or goes.
+pub const LIVE_EVENT: &str = "threads://live";
+/// The status a thread reads when it was busy on a computer whose link dropped.
+pub const OFF: &str = "off";
+/// How long the end of a watched run waits for the device sync to bring its messages before it is told anyway.
+pub const HOLD_MS: i64 = 10_000;
+/// While a run's end waits for its messages, the store is looked at this often.
+const HOLD_LOOK_MS: i64 = 100;
+/// A watch that could not start is asked again after this long (or when its computer's link comes back).
+const RETRY_MS: i64 = 15_000;
+/// While another computer watches this one's shell, the shell is read again this often even with no run moving.
+const SHELL_EVERY_MS: i64 = 10_000;
+
+/// What the channel needs from the app's run engine to serve watches and show them ([`Side::of`]); a test gives its
+/// own.
+pub struct Side {
+    /// The runs' events here, for the computers watching this one.
+    pub taps: Arc<Taps>,
+    /// Where a watched thread's events and status reach the window.
+    pub events: Arc<dyn crate::Events>,
+    /// The questions runs here wait on, each with the thread it is asked in.
+    pub waiting: Box<dyn Fn() -> Vec<(i64, ShellApproval)> + Send + Sync>,
+}
+
+impl Side {
+    /// The app's: its run engine's taps and events, and the approval hub's waiting questions by their run's thread.
+    pub fn of(live: &Arc<crate::live::Live>) -> Side {
+        let l = Arc::downgrade(live);
+        Side {
+            taps: live.taps.clone(),
+            events: live.events.clone(),
+            waiting: Box::new(move || {
+                let Some(l) = l.upgrade() else {
+                    return vec![];
+                };
+                let runs = l.runs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                (l.hub.pending_requests().into_iter())
+                    .filter_map(|q| {
+                        let thread = *runs.get(&q.run_id)?;
+                        Some((
+                            thread,
+                            ShellApproval {
+                                id: q.id,
+                                thread: String::new(),
+                                label: q.label,
+                                tool: q.tool,
+                            },
+                        ))
+                    })
+                    .collect()
+            }),
+        }
+    }
+}
+
+/// What the window reads of the threads watched live here, by local thread id.
+#[derive(Default)]
+struct Seen {
+    /// The status the computer that runs it says now, or [`OFF`].
+    status: HashMap<i64, String>,
+    /// The uids of the messages of the runs shown live: the stored copies of these wait while they are.
+    uids: HashMap<i64, BTreeSet<String>>,
+}
+
+/// Windows opening (a thread) and closing (none) their watches, by token.
+type Opens = Arc<Mutex<Vec<(u64, Option<i64>)>>>;
+
+/// A window's hold on a thread it shows live ([`EnvHandle::watch_thread`]): dropping it stops the watch.
+#[must_use = "the watch stops when this is dropped"]
+pub struct ThreadWatch {
+    token: u64,
+    opens: Opens,
+    open: Arc<AtomicU64>,
+    wake: Wake,
+}
+
+impl Drop for ThreadWatch {
+    fn drop(&mut self) {
+        (self.opens.lock().unwrap_or_else(|e| e.into_inner())).push((self.token, None));
+        self.open.fetch_sub(1, SeqCst);
+        self.wake.notify();
+    }
+}
 
 /// What the answering side shares: the folders under which another computer may browse, read from the store each
 /// time (its projects change). The app's are `Roots::here`; a test gives its own.
@@ -42,6 +139,14 @@ pub struct EnvHandle {
     pub passes: Arc<AtomicU64>,
     /// Calls of other computers a method answered, each counted before its answer is sent.
     pub served: Arc<AtomicU64>,
+    /// Threads of this computer that other computers watch now, as of the last pass.
+    pub watched: Arc<AtomicU64>,
+    side: Arc<OnceLock<Side>>,
+    opens: Opens,
+    /// Holds windows have open now ([`EnvHandle::watch_thread`]).
+    open: Arc<AtomicU64>,
+    tokens: Arc<AtomicU64>,
+    seen: Arc<Mutex<Seen>>,
 }
 
 impl EnvHandle {
@@ -73,6 +178,52 @@ impl EnvHandle {
                 "That computer did not answer. It may be off or offline.",
             )),
         }
+    }
+
+    /// The app's run engine is here: this computer serves its runs to the computers watching it, and shows theirs.
+    /// The first attach holds.
+    pub fn attach(&self, side: Side) {
+        let _ = self.side.set(side);
+        self.wake.notify();
+    }
+
+    /// Show thread `copy` (a copy of a thread another of the person's computers runs, open in a window) live, until the
+    /// hold returned is dropped. A thread this computer runs, or one it cannot name the owner of, is not watched.
+    pub fn watch_thread(&self, copy: i64) -> ThreadWatch {
+        let token = self.tokens.fetch_add(1, SeqCst);
+        self.open.fetch_add(1, SeqCst);
+        (self.opens.lock().unwrap_or_else(|e| e.into_inner())).push((token, Some(copy)));
+        self.wake.notify();
+        ThreadWatch {
+            token,
+            opens: self.opens.clone(),
+            open: self.open.clone(),
+            wake: self.wake.clone(),
+        }
+    }
+
+    /// The holds windows have open now: one per thread from another computer shown in a window.
+    pub fn watching(&self) -> u64 {
+        self.open.load(SeqCst)
+    }
+
+    /// The status the computer that runs thread `copy` says it has now (`running`, `waiting`, ...), [`OFF`] when it was
+    /// busy and that computer's link dropped; `None` when no watch names it.
+    pub fn live_status(&self, copy: i64) -> Option<String> {
+        (self.seen.lock().unwrap_or_else(|e| e.into_inner()))
+            .status
+            .get(&copy)
+            .cloned()
+    }
+
+    /// The uids of the messages of thread `copy`'s runs shown live now: a window leaves their stored copies out until
+    /// the run's end is told.
+    pub fn live_uids(&self, copy: i64) -> BTreeSet<String> {
+        (self.seen.lock().unwrap_or_else(|e| e.into_inner()))
+            .uids
+            .get(&copy)
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -124,6 +275,12 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         wake: peers.wake(),
         passes: Arc::default(),
         served: Arc::default(),
+        watched: Arc::default(),
+        side: Arc::default(),
+        opens: Arc::default(),
+        open: Arc::default(),
+        tokens: Arc::default(),
+        seen: Arc::default(),
     };
     peers.set_env(handle.clone());
     let h = handle.clone();
@@ -134,15 +291,345 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
     Some(handle)
 }
 
+/// This computer as watched: one stream per run going here, and each watcher's place in what it watches.
+#[derive(Default)]
+struct Hosting {
+    runs: Runs,
+    /// The every-thread tap's events, waiting for the thread to take them.
+    tapped: Arc<Mutex<Vec<Stamped>>>,
+    /// A run moved in a way the shell may show (a status, a question).
+    dirty: Arc<AtomicBool>,
+    tap: Option<crate::live::Watch>,
+    shells: HashMap<(KeyId, u64), ShellFeed>,
+    threads: HashMap<(KeyId, u64), ThreadFeed>,
+    /// The shell as last read, and when.
+    shell: EnvShell,
+    shell_at: i64,
+}
+
+/// One other computer's shell, watched from here.
+#[derive(Default)]
+struct Shelled {
+    watch: Option<u64>,
+    view: ShellView,
+    up: bool,
+    retry_at: i64,
+}
+
+/// The end of a watched run, waiting for the device sync to bring its messages.
+struct Held {
+    run: String,
+    events: Vec<AgentEvent>,
+    uids: BTreeSet<String>,
+    since: i64,
+}
+
+/// A thread open in a window here that runs on another computer, watched.
+struct Opened {
+    copy: i64,
+    owner: KeyId,
+    uid: String,
+    /// The newest message the store here holds of it, by uid: the watch starts after it.
+    after: Option<String>,
+    watch: Option<u64>,
+    view: ThreadView,
+    /// Finished messages the computer watched has that the store here did not when the watch started.
+    missing: BTreeSet<String>,
+    held: Vec<Held>,
+    retry_at: i64,
+}
+
+/// What this computer watches, and the watches it is waiting to start.
+#[derive(Default)]
+struct Viewing {
+    shells: HashMap<KeyId, Shelled>,
+    threads: HashMap<u64, Opened>,
+    starting: Vec<u64>,
+    /// Each link's window: direct or relayed.
+    direct: HashMap<KeyId, bool>,
+}
+
+fn emit(side: Option<&Side>, copy: i64, ev: &AgentEvent) {
+    if let Some(side) = side {
+        side.events
+            .emit("thread://event", json!({ "thread_id": copy, "event": ev }));
+    }
+}
+
+/// A watched thread's view ends what it shows live (the window reads the thread again).
+fn ended(side: Option<&Side>, copy: i64) {
+    emit(
+        side,
+        copy,
+        &AgentEvent::Done {
+            summary: String::new(),
+        },
+    );
+}
+
+/// Tell the window `events` of a run of `o`, holding the run's end (and what follows it) until the store has the run's
+/// messages.
+fn tell(side: Option<&Side>, o: &mut Opened, run: &str, events: Vec<AgentEvent>, at: i64) {
+    let cut = events.iter().position(ends_run).unwrap_or(events.len());
+    let mut events = events;
+    let rest = events.split_off(cut);
+    for ev in &events {
+        emit(side, o.copy, ev);
+    }
+    if !rest.is_empty() {
+        let uids = o.view.uids_of(run).union(&o.missing).cloned().collect();
+        o.held.push(Held {
+            run: run.into(),
+            events: rest,
+            uids,
+            since: at,
+        });
+    }
+}
+
+impl Hosting {
+    /// Read the shell again when a run moved, or now and then while it is watched (`now`: whatever the time).
+    fn reread(&mut self, store: &Mutex<Store>, side: Option<&Side>, at: i64, now: bool) {
+        let due = self.dirty.swap(false, SeqCst) || at - self.shell_at >= SHELL_EVERY_MS;
+        if !now && (self.shells.is_empty() || !due) {
+            return;
+        }
+        let waiting = side.map(|s| (s.waiting)()).unwrap_or_default();
+        let s = store.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(now) = envapi::shell(&s, &waiting) {
+            self.shell = now;
+        }
+        self.shell_at = at;
+    }
+
+    /// `from` asks to watch `method`: where its watch starts, or why not.
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        &mut self,
+        store: &Mutex<Store>,
+        side: Option<&Side>,
+        from: KeyId,
+        id: u64,
+        method: &str,
+        args: &Value,
+        window: i64,
+        at: i64,
+    ) -> Result<Value, Refusal> {
+        match method {
+            SHELL_WATCH => {
+                self.reread(store, side, at, true);
+                let (feed, first) = ShellFeed::start(&self.shell, window, at);
+                self.shells.insert((from, id), feed);
+                Ok(serde_json::to_value(first).unwrap_or_default())
+            }
+            THREAD_WATCH if side.is_none() => Err(Refusal::new(
+                "unavailable",
+                "This computer is not ready to be watched yet.",
+            )),
+            THREAD_WATCH => {
+                let uid = args["thread"].as_str().unwrap_or_default();
+                let s = store.lock().unwrap_or_else(|e| e.into_inner());
+                let page = envapi::thread_messages(&s, uid, args["after"].as_str())
+                    .map_err(|e| Refusal::new(e.code, e.message))?;
+                let thread = (s.thread_with_uid(uid).ok().flatten())
+                    .ok_or_else(|| Refusal::new("not_found", envapi::NO_THREAD))?;
+                self.threads
+                    .insert((from, id), ThreadFeed::new(thread, &self.runs, window, at));
+                Ok(serde_json::to_value(page).unwrap_or_default())
+            }
+            other => Err(Refusal::new(
+                "unknown_command",
+                format!("No watch {other}."),
+            )),
+        }
+    }
+
+    /// Send each watcher what is due.
+    fn push(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, at: i64) {
+        self.runs.tick(at);
+        let mut gone = vec![];
+        for (&(to, id), feed) in self.shells.iter_mut() {
+            if let Some(item) = feed.due(&self.shell, at) {
+                if ep.push(t, to, id, serde_json::to_value(item).unwrap_or_default())
+                    == Err(seq_peer::transport::TransportError::Closed)
+                {
+                    gone.push((to, id));
+                }
+            }
+        }
+        for k in gone.drain(..) {
+            self.shells.remove(&k);
+        }
+        for (&(to, id), feed) in self.threads.iter_mut() {
+            for item in feed.due(&self.runs, at) {
+                let sent = ep.push(t, to, id, serde_json::to_value(item).unwrap_or_default());
+                if sent == Err(seq_peer::transport::TransportError::Closed) {
+                    gone.push((to, id));
+                }
+            }
+        }
+        for k in gone {
+            self.threads.remove(&k);
+        }
+    }
+
+    fn next_deadline(&self) -> Option<i64> {
+        let changed = self.dirty.load(SeqCst);
+        (self.shells.values())
+            .filter_map(|f| f.next_deadline(changed))
+            .chain(
+                self.threads
+                    .values()
+                    .filter_map(|f| f.next_deadline(&self.runs)),
+            )
+            .chain(self.runs.next_deadline())
+            .chain((!self.shells.is_empty()).then_some(self.shell_at + SHELL_EVERY_MS))
+            .min()
+    }
+}
+
+impl Viewing {
+    /// What the window reads now, from the shells and the open threads.
+    fn seen(&self, store: &Mutex<Store>) -> Seen {
+        let s = store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = Seen::default();
+        for sh in self.shells.values() {
+            for t in sh.view.threads() {
+                let Some(copy) = s.thread_with_uid(&t.uid).ok().flatten() else {
+                    continue;
+                };
+                let busy = matches!(t.status.as_str(), "running" | "queued" | "waiting");
+                match (sh.up, busy) {
+                    (true, _) => {
+                        seen.status.insert(copy, t.status.clone());
+                    }
+                    (false, true) => {
+                        seen.status.insert(copy, OFF.into());
+                    }
+                    (false, false) => {}
+                }
+            }
+        }
+        for o in self.threads.values() {
+            let mut uids: BTreeSet<String> = (o.view.going().into_iter())
+                .flat_map(|(run, _)| o.view.uids_of(&run))
+                .collect();
+            uids.extend(o.held.iter().flat_map(|h| h.uids.iter().cloned()));
+            if !uids.is_empty() {
+                seen.uids.entry(o.copy).or_default().extend(uids);
+            }
+        }
+        seen
+    }
+
+    fn window(&self, k: &KeyId) -> i64 {
+        watch::window(self.direct.get(k).copied().unwrap_or(false))
+    }
+
+    /// Start the watches that are not running: each other computer's shell, each open thread.
+    fn start(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, circle: &[KeyId], at: i64) {
+        self.shells.retain(|k, _| circle.contains(k));
+        for k in circle {
+            let sh = self.shells.entry(*k).or_default();
+            if sh.watch.is_none() && at >= sh.retry_at {
+                sh.retry_at = at + RETRY_MS;
+                if let Ok(id) = ep.watch(t, *k, SHELL_WATCH, json!({})) {
+                    sh.watch = Some(id);
+                    self.starting.push(id);
+                }
+            }
+        }
+        for o in self.threads.values_mut() {
+            if o.watch.is_none() && at >= o.retry_at && circle.contains(&o.owner) {
+                o.retry_at = at + RETRY_MS;
+                let args = json!({ "thread": o.uid, "after": o.after });
+                if let Ok(id) = ep.watch(t, o.owner, THREAD_WATCH, args) {
+                    o.watch = Some(id);
+                    self.starting.push(id);
+                }
+            }
+        }
+    }
+
+    /// A computer's link came back (`Some`), or every link did (`None`): watches that failed start again, and each
+    /// open thread says again where it is, and shows again what its runs did so far.
+    fn back(
+        &mut self,
+        ep: &mut Endpoint,
+        t: &mut dyn Transport,
+        side: Option<&Side>,
+        k: Option<KeyId>,
+    ) {
+        for (_, sh) in self
+            .shells
+            .iter_mut()
+            .filter(|(key, _)| k.is_none_or(|k| **key == k))
+        {
+            sh.up = true;
+            sh.retry_at = 0;
+            if let Some(id) = sh.watch {
+                let mut c = sh.view.cursor();
+                c.resend = true;
+                let _ = ep.ack(t, id, c);
+            }
+        }
+        for o in self
+            .threads
+            .values_mut()
+            .filter(|o| k.is_none_or(|k| o.owner == k))
+        {
+            o.retry_at = 0;
+            let Some(id) = o.watch else { continue };
+            for (run, so_far) in o.view.going() {
+                ended(side, o.copy);
+                for ev in so_far.iter().filter(|e| !ends_run(e)) {
+                    emit(side, o.copy, ev);
+                }
+                if let Some(mut c) = o.view.cursor(&run) {
+                    c.resend = true;
+                    let _ = ep.ack(t, id, c);
+                }
+            }
+        }
+    }
+
+    /// A computer's link dropped (`Some`), or every link did: its busy threads read as off, and an open thread's live
+    /// run ends on screen (the window reads the thread as stored).
+    fn down(&mut self, side: Option<&Side>, k: Option<KeyId>) {
+        for (_, sh) in self
+            .shells
+            .iter_mut()
+            .filter(|(key, _)| k.is_none_or(|k| **key == k))
+        {
+            sh.up = false;
+        }
+        for o in self
+            .threads
+            .values_mut()
+            .filter(|o| k.is_none_or(|k| o.owner == k))
+        {
+            if !o.view.going().is_empty() || !o.held.is_empty() {
+                o.held.clear();
+                ended(side, o.copy);
+            }
+        }
+    }
+}
+
 fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
     let gen = Arc::new(AtomicU64::new(u64::MAX));
     let mut chan: Option<(u64, Box<dyn Transport>)> = None;
     let mut ep = Endpoint::new();
     let mut waiting: Vec<(u64, Sender<Answer>)> = vec![];
+    let mut host = Hosting::default();
+    let mut view = Viewing::default();
     loop {
         let seen = h.wake.generation();
         let have = chan.as_ref().map(|c| c.0);
-        // The channel, the circle's keys and this computer's name, read together under the machine's lock.
+        // The channel, the circle's keys and this computer's name, read together under the machine's lock. The single
+        // gate: every answer (a call, a watch, each push to a watcher) and every watch of this computer takes its keys
+        // from this one read, once per pass; a pass runs on every circle change (`Peers::with` wakes it) and before any
+        // push, so a computer that leaves the set gets nothing from the next pass on. No other read of the circle here.
         let state = peers.with_quiet(|m| {
             let fresh = match Some(m.net_gen()) == have {
                 true => None,
@@ -155,17 +642,76 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             h.wake.wait(seen, Some(Duration::from_secs(5)));
             continue;
         };
+        let side = h.side.get();
+        let at = now_ms();
+        if let (Some(side), None) = (side, host.tap.as_ref()) {
+            let (tapped, dirty, wake) = (host.tapped.clone(), host.dirty.clone(), h.wake.clone());
+            host.tap = Some(side.taps.watch_all(Arc::new(move |st: &Stamped| {
+                if is_boundary(&st.ev) {
+                    dirty.store(true, SeqCst);
+                }
+                (tapped.lock().unwrap_or_else(|e| e.into_inner())).push(st.clone());
+                wake.notify();
+            })));
+        }
+        for st in std::mem::take(&mut *host.tapped.lock().unwrap_or_else(|e| e.into_inner())) {
+            if circle.is_empty() {
+                continue;
+            }
+            let agent = || {
+                (store.lock().unwrap_or_else(|e| e.into_inner()))
+                    .thread(st.thread)
+                    .ok()
+                    .flatten()
+                    .map(|t| t.agent)
+                    .unwrap_or_default()
+            };
+            host.runs.take(&st, agent, at);
+        }
         if let Some((g, t, w)) = fresh {
-            // A network (re)started: questions on the old one are lost.
+            // A network (re)started: questions and watches on the old one are lost.
             ep = Endpoint::new();
             for (_, reply) in waiting.drain(..) {
                 let _ = reply.send(Answer::TimedOut);
             }
+            host.shells.clear();
+            host.threads.clear();
+            for sh in view.shells.values_mut() {
+                sh.watch = None;
+                sh.retry_at = 0;
+            }
+            for o in view.threads.values_mut() {
+                o.watch = None;
+                o.retry_at = 0;
+            }
+            view.starting.clear();
             gen.store(g, SeqCst);
             if let Some(w) = w {
                 bridge(w, h.wake.clone(), g, gen.clone());
             }
             chan = Some((g, t));
+            view.direct = links(&peers);
+        }
+        // Windows opening and closing their threads.
+        let opens: Vec<(u64, Option<i64>)> =
+            std::mem::take(&mut *h.opens.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut changed = false;
+        for (token, copy) in opens {
+            match copy {
+                Some(copy) => {
+                    if let Some(o) = opened(&store, copy, at) {
+                        view.threads.insert(token, o);
+                    }
+                }
+                None => {
+                    if let Some(o) = view.threads.remove(&token) {
+                        if let (Some(id), Some((_, t))) = (o.watch, chan.as_mut()) {
+                            ep.unwatch(&mut **t, id);
+                        }
+                        changed = true;
+                    }
+                }
+            }
         }
         if let Some((_, t)) = chan.as_mut() {
             let answering = Answering {
@@ -175,6 +721,9 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 served: &h.served,
             };
             ep.pump(&mut **t, &answering, &circle);
+            // A watcher that left the set is no longer served (`pump`): its feeds go now, not at its next push.
+            host.shells.retain(|(k, id), _| ep.serves(*k, *id));
+            host.threads.retain(|(k, id), _| ep.serves(*k, *id));
             let asks: Vec<Ask> = (h.asks.lock().unwrap_or_else(|e| e.into_inner()))
                 .drain(..)
                 .collect();
@@ -193,9 +742,278 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 }
                 None => true,
             });
+            // Where this computer's watches start.
+            let mut started = vec![];
+            view.starting.retain(|id| match ep.take(*id) {
+                Some(a) => {
+                    started.push((*id, a));
+                    false
+                }
+                None => true,
+            });
+            for (id, a) in started {
+                changed |= view_started(&mut view, &mut ep, &mut **t, &store, id, a, at);
+            }
+            for n in ep.notes() {
+                changed |= note(
+                    &mut host, &mut view, &mut ep, &mut **t, &store, side, &peers, n, at,
+                );
+            }
+            view.start(&mut ep, &mut **t, &circle, at);
+            host.reread(&store, side, at, false);
+            host.push(&mut ep, &mut **t, at);
         }
+        // The end of a run, told once the store has its messages (or after HOLD_MS).
+        for o in view.threads.values_mut() {
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            let (due, keep): (Vec<Held>, Vec<Held>) =
+                std::mem::take(&mut o.held).into_iter().partition(|h| {
+                    at - h.since >= HOLD_MS
+                        || h.uids
+                            .iter()
+                            .all(|u| s.message_with_uid(u).ok().flatten().is_some())
+                });
+            drop(s);
+            o.held = keep;
+            for h in due {
+                for ev in &h.events {
+                    emit(side, o.copy, ev);
+                }
+                o.missing.retain(|u| !h.uids.contains(u));
+                changed = true;
+            }
+        }
+        if changed {
+            let now = view.seen(&store);
+            let moved = {
+                let mut was = h.seen.lock().unwrap_or_else(|e| e.into_inner());
+                let moved = was.status != now.status;
+                *was = now;
+                moved
+            };
+            if let (true, Some(side)) = (moved, side) {
+                side.events.emit(LIVE_EVENT, json!({}));
+            }
+        }
+        h.watched.store(host.threads.len() as u64, SeqCst);
         h.passes.fetch_add(1, SeqCst);
-        h.wake.wait(seen, (!waiting.is_empty()).then_some(BUSY));
+        let held = view.threads.values().any(|o| !o.held.is_empty());
+        let next = [
+            host.next_deadline(),
+            held.then_some(at + HOLD_LOOK_MS),
+            (view.shells.values())
+                .filter(|s| s.watch.is_none())
+                .map(|s| s.retry_at)
+                .chain(
+                    view.threads
+                        .values()
+                        .filter(|o| o.watch.is_none())
+                        .map(|o| o.retry_at),
+                )
+                .min()
+                .filter(|_| chan.is_some() && !circle.is_empty()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|d| Duration::from_millis((d - now_ms()).clamp(1, 60_000) as u64));
+        let busy = (!waiting.is_empty() || !view.starting.is_empty()).then_some(BUSY);
+        h.wake.wait(seen, [next, busy].into_iter().flatten().min());
+    }
+}
+
+/// Each linked computer's link: direct (the same network or straight over the internet) or relayed.
+fn links(peers: &Peers) -> HashMap<KeyId, bool> {
+    let status = peers
+        .with_quiet(|m| Ok(m.peers_status()))
+        .unwrap_or_default();
+    (status["peers"].as_array().into_iter().flatten())
+        .filter_map(|p| {
+            let key = KeyId::from_hex(p["key"].as_str()?)?;
+            Some((key, p["direct"].as_bool().unwrap_or(false)))
+        })
+        .collect()
+}
+
+/// A thread open in a window, when another of the person's computers runs it: its owner's key and its portable id.
+fn opened(store: &Mutex<Store>, copy: i64, at: i64) -> Option<Opened> {
+    let s = store.lock().unwrap_or_else(|e| e.into_inner());
+    let owner = s.thread_owner(copy).ok().flatten()?;
+    let owner = KeyId::from_hex(owner.key.as_deref()?)?;
+    let uid = s.thread_uid(copy).ok().flatten()?;
+    let after = (s.messages(copy, 0, 1).ok().into_iter().flatten())
+        .next()
+        .and_then(|m| s.message_uid(m.id).ok().flatten());
+    Some(Opened {
+        copy,
+        owner,
+        uid,
+        after,
+        watch: None,
+        view: ThreadView::default(),
+        missing: BTreeSet::new(),
+        held: vec![],
+        retry_at: at,
+    })
+}
+
+/// The answer to one of this computer's watches: where it starts, or why it did not. Whether what the window reads
+/// changed.
+fn view_started(
+    view: &mut Viewing,
+    ep: &mut Endpoint,
+    t: &mut dyn Transport,
+    store: &Mutex<Store>,
+    id: u64,
+    a: Answer,
+    at: i64,
+) -> bool {
+    if let Some((_, sh)) = view.shells.iter_mut().find(|(_, s)| s.watch == Some(id)) {
+        return match a {
+            Answer::Value(v) => {
+                sh.up = true;
+                let item: ShellItem = serde_json::from_value(v).unwrap_or_default();
+                sh.view.accept(item);
+                let _ = ep.ack(t, id, sh.view.cursor());
+                true
+            }
+            _ => {
+                sh.watch = None;
+                false
+            }
+        };
+    }
+    if let Some(o) = view.threads.values_mut().find(|o| o.watch == Some(id)) {
+        match a {
+            Answer::Value(v) => {
+                let page: envapi::EnvMessages =
+                    serde_json::from_value(v).unwrap_or(envapi::EnvMessages {
+                        messages: vec![],
+                        more: false,
+                    });
+                let s = store.lock().unwrap_or_else(|e| e.into_inner());
+                o.missing = (page.messages.into_iter())
+                    .map(|m| m.uid)
+                    .filter(|u| s.message_with_uid(u).ok().flatten().is_none())
+                    .collect();
+            }
+            _ => {
+                o.watch = None;
+                o.retry_at = at + RETRY_MS;
+            }
+        }
+    }
+    false
+}
+
+/// One thing the channel filed. Whether what the window reads changed.
+#[allow(clippy::too_many_arguments)]
+fn note(
+    host: &mut Hosting,
+    view: &mut Viewing,
+    ep: &mut Endpoint,
+    t: &mut dyn Transport,
+    store: &Mutex<Store>,
+    side: Option<&Side>,
+    peers: &Peers,
+    n: Note,
+    at: i64,
+) -> bool {
+    match n {
+        Note::Watch {
+            from,
+            id,
+            method,
+            args,
+        } => {
+            let window = view.window(&from);
+            let start = host.start(store, side, from, id, &method, &args, window, at);
+            if ep.start(t, from, id, start).is_err() || !ep.serves(from, id) {
+                host.shells.remove(&(from, id));
+                host.threads.remove(&(from, id));
+            }
+            false
+        }
+        Note::Ack { from, id, cursor } => {
+            if let Some(f) = host.shells.get_mut(&(from, id)) {
+                f.on_cursor(&cursor);
+            }
+            if let Some(f) = host.threads.get_mut(&(from, id)) {
+                f.on_cursor(&cursor, at);
+            }
+            false
+        }
+        Note::Unwatched { from, id } => {
+            host.shells.remove(&(from, id));
+            host.threads.remove(&(from, id));
+            false
+        }
+        Note::Pushed { id, item } => {
+            if let Some(sh) = view.shells.values_mut().find(|s| s.watch == Some(id)) {
+                let Ok(item) = serde_json::from_value::<ShellItem>(item) else {
+                    return false;
+                };
+                let folded = sh.view.accept(item);
+                sh.up = true;
+                let _ = ep.ack(t, id, sh.view.cursor());
+                return folded == Folded::Changed;
+            }
+            let Some(o) = view.threads.values_mut().find(|o| o.watch == Some(id)) else {
+                return false;
+            };
+            let Ok(item) = serde_json::from_value::<ThreadItem>(item) else {
+                return false;
+            };
+            let (run, shown) = o.view.accept(item);
+            match shown {
+                Shown::Events(e) => tell(side, o, &run, e, at),
+                Shown::Reset(e) => {
+                    o.held.retain(|h| h.run != run);
+                    ended(side, o.copy);
+                    tell(side, o, &run, e, at);
+                }
+                Shown::Nothing => {}
+            }
+            if let Some(c) = o.view.cursor(&run) {
+                let _ = ep.ack(t, id, c);
+            }
+            true
+        }
+        Note::Ended { id } => {
+            for sh in view.shells.values_mut().filter(|s| s.watch == Some(id)) {
+                sh.watch = None;
+                sh.retry_at = at;
+            }
+            for o in view.threads.values_mut().filter(|o| o.watch == Some(id)) {
+                o.watch = None;
+                o.retry_at = at;
+            }
+            false
+        }
+        Note::Link(LinkEvent::PeerUp(k)) => {
+            for f in (host.shells.iter_mut()).filter(|((w, _), _)| *w == k) {
+                f.1.rewind();
+            }
+            for f in (host.threads.iter_mut()).filter(|((w, _), _)| *w == k) {
+                f.1.rewind();
+            }
+            view.direct = links(peers);
+            view.back(ep, t, side, Some(k));
+            true
+        }
+        Note::Link(LinkEvent::Up) => {
+            view.direct = links(peers);
+            view.back(ep, t, side, None);
+            true
+        }
+        Note::Link(LinkEvent::PeerDown(k)) => {
+            view.down(side, Some(k));
+            true
+        }
+        Note::Link(LinkEvent::Down) => {
+            view.down(side, None);
+            true
+        }
     }
 }
 

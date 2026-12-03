@@ -378,6 +378,17 @@ impl MemNetwork {
         self.lock().relay = hint;
     }
 
+    /// Tests: the link between `a` and `b` drops, as a network fault would (each hears it); sending on it fails until
+    /// [`MemNetwork::mend`].
+    pub fn cut(&self, a: KeyId, b: KeyId) {
+        self.lock().drop_conn(a, b);
+    }
+
+    /// Tests: `a` dials `b` again after [`MemNetwork::cut`]; whether they are linked.
+    pub fn mend(&self, a: KeyId, b: KeyId) -> bool {
+        self.lock().dial(a, b)
+    }
+
     /// Whether a machine with this key is on the network now (tests: nothing is announced before it is used).
     pub fn knows(&self, key: &KeyId) -> bool {
         self.lock().nodes.get(key).is_some_and(|n| n.online)

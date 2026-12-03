@@ -1,0 +1,414 @@
+//! Computers in one process on the in-memory network, each with its own stores: a thread running on one (its real run
+//! pump) streams to the window of another that holds it open ([`EnvHandle::watch_thread`]), from the start or from
+//! mid-turn, through a dropped link, a removal from the circle and a closed window.
+use super::*;
+use crate::live::Live;
+use sequence_core::approval::{ApprovalHub, Mode};
+use std::time::Instant;
+use tokio::sync::mpsc;
+
+/// What one computer's window heard, each event with when it came.
+#[derive(Default)]
+struct Window(Mutex<Vec<(Instant, String, Value)>>);
+
+impl crate::Events for Window {
+    fn emit(&self, topic: &str, payload: Value) {
+        (self.0.lock().unwrap()).push((Instant::now(), topic.into(), payload));
+    }
+}
+
+impl Window {
+    /// The events of thread `copy`, in order, with when each came.
+    fn of(&self, copy: i64) -> Vec<(Instant, AgentEvent)> {
+        (self.0.lock().unwrap().iter())
+            .filter(|(_, topic, p)| topic == "thread://event" && p["thread_id"] == copy)
+            .filter_map(|(at, _, p)| Some((*at, serde_json::from_value(p["event"].clone()).ok()?)))
+            .collect()
+    }
+
+    /// What the window shows live of `copy`: the events since it last read the thread from the store (an end), a run's
+    /// own end left out, each run of text pieces as one.
+    fn shown(&self, copy: i64) -> Vec<Value> {
+        let mut evs: Vec<AgentEvent> = self.of(copy).into_iter().map(|(_, e)| e).collect();
+        while matches!(evs.last(), Some(AgentEvent::Done { .. })) {
+            evs.pop();
+        }
+        let from = (evs.iter())
+            .rposition(|e| matches!(e, AgentEvent::Done { .. }))
+            .map_or(0, |i| i + 1);
+        let mut out: Vec<Value> = vec![];
+        for e in &evs[from..] {
+            match (e, out.last_mut()) {
+                (AgentEvent::Text { delta }, Some(last)) if last["type"] == "text" => {
+                    let joined = format!("{}{delta}", last["delta"].as_str().unwrap_or_default());
+                    last["delta"] = json!(joined);
+                }
+                _ => out.push(serde_json::to_value(e).unwrap()),
+            }
+        }
+        out
+    }
+
+    /// The words the window shows live of `copy`.
+    fn text(&self, copy: i64) -> String {
+        (self.shown(copy).iter())
+            .filter_map(|e| e["delta"].as_str().map(String::from))
+            .collect()
+    }
+
+    /// Whether the last thing the window heard of `copy` is an end (it reads the thread as stored).
+    fn ended(&self, copy: i64) -> bool {
+        matches!(self.of(copy).last(), Some((_, AgentEvent::Done { .. })))
+    }
+
+    fn told(&self, topic: &str) -> usize {
+        (self.0.lock().unwrap().iter())
+            .filter(|(_, t, _)| t == topic)
+            .count()
+    }
+}
+
+/// A window on `env`: what it hears.
+fn window_of(env: &EnvHandle) -> Arc<Window> {
+    let w = Arc::new(Window::default());
+    env.attach(Side {
+        taps: Arc::default(),
+        events: w.clone(),
+        waiting: Box::new(Vec::new),
+    });
+    w
+}
+
+/// The run engine of the computer that runs thread `t`, attached to its channel, and `t` running (an engine that starts
+/// settles a thread left running with no run as failed).
+fn engine(p: &Pc, env: &EnvHandle, t: i64) -> Arc<Live> {
+    let dir = p._dir.path().to_path_buf();
+    let live = Live::new_in(
+        p.store.clone(),
+        ApprovalHub::new(Mode::Auto).0,
+        Default::default(),
+        PathBuf::new(),
+        PathBuf::new(),
+        Arc::new(crate::NoEvents),
+        dir.clone(),
+        dir,
+        Box::new(Vec::new),
+    );
+    p.store.lock().unwrap().set_status(t, "running").unwrap();
+    env.attach(Side::of(&live));
+    live
+}
+
+/// The device sync, in one step: `to` takes every op `from` wrote, and names `from`'s key as the owner of its threads.
+fn sync(from: &Pc, to: &Pc) {
+    let (device, ops) = {
+        let s = from.store.lock().unwrap();
+        let d = s.mem_device().unwrap();
+        let ops = s.mem_ops_since(&d, 0).unwrap();
+        (d, ops)
+    };
+    let s = to.store.lock().unwrap();
+    s.mem_apply(&ops).unwrap();
+    let key = from.key.to_hex();
+    s.key_thread_owners(|d| (d == device).then(|| key.clone()))
+        .unwrap();
+}
+
+/// A thread on `p` with the person's first line in it: its id and portable id.
+fn thread_on(p: &Pc) -> (i64, String) {
+    let s = p.store.lock().unwrap();
+    let t = s.create_thread("Fix the form", "claude", None).unwrap();
+    s.add_message(t, "user", "text", "fix the form").unwrap();
+    let uid = s.sync_uid("thread", &t.to_string()).unwrap();
+    (t, uid)
+}
+
+fn copy_of(p: &Pc, uid: &str) -> i64 {
+    (p.store.lock().unwrap().thread_with_uid(uid).unwrap()).expect("the copy is here")
+}
+
+fn text(d: &str) -> AgentEvent {
+    AgentEvent::Text { delta: d.into() }
+}
+
+fn end() -> AgentEvent {
+    AgentEvent::Done {
+        summary: String::new(),
+    }
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < end, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// The laptop holds the studio's thread open before its turn starts, the phone opens it mid-turn: each shows the
+/// words as they come, the same turn in the end (a step and the words after it included), and the turn's end only
+/// once the device sync has brought its messages, so the finished turn shows once. Closing the windows lets every
+/// watch go, there and here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_running_on_another_computer_streams_here_from_the_start_and_from_mid_turn_alike()
+{
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    sync(&studio, &phone);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let (here, far) = (start(&laptop), start(&phone));
+    let (lw, pw) = (window_of(&here), window_of(&far));
+    let (lc, pcopy) = (copy_of(&laptop, &uid), copy_of(&phone, &uid));
+
+    let held = here.watch_thread(lc);
+    assert_eq!(here.watching(), 1);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    let wrote = Instant::now();
+    tx.send(text("Reading ")).await.unwrap();
+    until("the laptop shows the first words", || {
+        lw.text(lc) == "Reading "
+    })
+    .await;
+    let painted = (lw.of(lc).into_iter())
+        .find(|(_, e)| matches!(e, AgentEvent::Text { .. }))
+        .unwrap()
+        .0;
+    eprintln!(
+        "live: the first words reached the laptop's window {} ms after the studio's run wrote them",
+        painted.duration_since(wrote).as_millis()
+    );
+    tx.send(text("the form.")).await.unwrap();
+    until("the laptop shows the next words", || {
+        lw.text(lc) == "Reading the form."
+    })
+    .await;
+
+    let opened = far.watch_thread(pcopy);
+    until(
+        "the phone, opened mid-turn, shows what was said so far",
+        || pw.text(pcopy) == "Reading the form.",
+    )
+    .await;
+    let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
+        "label": "Read", "target": "src/form.tsx", "status": "done", "id": "toolu_1"}))
+    .unwrap();
+    for ev in [step, text("Fixed."), end()] {
+        tx.send(ev).await.unwrap();
+    }
+    drop(tx);
+    run.await.unwrap().unwrap();
+    until("both show the whole turn", || {
+        lw.text(lc) == "Reading the form.Fixed." && pw.text(pcopy) == "Reading the form.Fixed."
+    })
+    .await;
+    assert_eq!(
+        lw.shown(lc),
+        pw.shown(pcopy),
+        "from the start and from mid-turn, the same items"
+    );
+    assert_eq!(
+        lw.shown(lc).len(),
+        3,
+        "the words, the step, the words after it"
+    );
+
+    // The turn's end waits for its messages: until the device sync brings them, the window keeps the live turn and
+    // leaves the stored copies of its messages out.
+    assert!(
+        !lw.ended(lc) && !pw.ended(pcopy),
+        "no end before the messages"
+    );
+    assert!(!here.live_uids(lc).is_empty());
+    sync(&studio, &laptop);
+    sync(&studio, &phone);
+    until(
+        "each window hears the end once the messages are here",
+        || lw.ended(lc) && pw.ended(pcopy),
+    )
+    .await;
+    assert!(here.live_uids(lc).is_empty() && far.live_uids(pcopy).is_empty());
+
+    drop(held);
+    drop(opened);
+    assert_eq!(
+        (here.watching(), far.watching()),
+        (0, 0),
+        "no hold left here"
+    );
+    until("the studio serves no watch of its threads", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+}
+
+/// The link to the studio drops mid-turn: the laptop's window ends the live turn and reads the studio's thread as off,
+/// never as running. The link comes back: the window shows the turn again, what it missed once, and the thread runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_link_reads_as_off_and_coming_back_shows_what_was_missed_once() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the laptop reads the studio's thread as running", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading ")).await.unwrap();
+    until("the laptop shows the first words", || {
+        lw.text(lc) == "Reading "
+    })
+    .await;
+
+    let lives = lw.told(LIVE_EVENT);
+    net.cut(laptop.key, studio.key);
+    until("the laptop reads the thread as off", || {
+        here.live_status(lc).as_deref() == Some(OFF)
+    })
+    .await;
+    assert!(lw.ended(lc), "the live turn ends on screen");
+    assert!(lw.told(LIVE_EVENT) > lives, "the window is told");
+    tx.send(text("the form.")).await.unwrap();
+    until(
+        "the studio kept the words said while the link was down",
+        || {
+            let s = studio.store.lock().unwrap();
+            (s.messages(t, 0, 100).unwrap().iter()).any(|m| m.body.contains("the form."))
+        },
+    )
+    .await;
+
+    assert!(net.mend(laptop.key, studio.key));
+    until(
+        "back, the laptop shows the turn with what it missed",
+        || lw.text(lc) == "Reading the form.",
+    )
+    .await;
+    until("and reads the thread as running again", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    sync(&studio, &laptop);
+    until("the turn ends here", || lw.ended(lc)).await;
+    let words: Vec<String> = (lw.of(lc).into_iter())
+        .filter_map(|(_, e)| match e {
+            AgentEvent::Text { delta } => Some(delta),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        words.concat().matches("the form.").count(),
+        1,
+        "what was missed came once: {words:?}"
+    );
+}
+
+/// A computer removed from the studio's circle mid-turn gets no later piece of the turn it watched, at once and not at
+/// its next reconnect: the studio's node still carries its frames here (the removal is the channel's own gate). Control:
+/// before the removal it got the turn's words; the phone, still in the circle, gets the words after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    sync(&studio, &phone);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let (here, far) = (start(&laptop), start(&phone));
+    let (lw, pw) = (window_of(&here), window_of(&far));
+    let (lc, pcopy) = (copy_of(&laptop, &uid), copy_of(&phone, &uid));
+    let (_a, _b) = (here.watch_thread(lc), far.watch_thread(pcopy));
+    until("the studio serves both watches", || {
+        there.watched.load(SeqCst) == 2
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Before ")).await.unwrap();
+    until("control: both show the words before the removal", || {
+        lw.text(lc) == "Before " && pw.text(pcopy) == "Before "
+    })
+    .await;
+
+    // The studio removes the laptop (this wakes its channel), and makes a pass after.
+    let p = there.passes.load(SeqCst);
+    studio
+        .peers
+        .with(|m| {
+            let me = m.identity().clone();
+            let mut c = m.social.circle().unwrap().clone();
+            assert!(c.remove(&me, &laptop.key, vec![], 3).unwrap());
+            assert!(m.social.set_circle(c.entries()));
+            Ok(())
+        })
+        .unwrap();
+    until("the studio's channel made a pass after the removal", || {
+        there.passes.load(SeqCst) > p
+    })
+    .await;
+    let served = there.watched.load(SeqCst);
+    tx.send(text("after.")).await.unwrap();
+    until(
+        "control: the phone shows the words after the removal",
+        || pw.text(pcopy) == "Before after.",
+    )
+    .await;
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    // Everything the studio sent the laptop before this answer has been read there once the laptop makes a pass after.
+    let no = tokio::task::block_in_place(|| here.call(studio.key, "env_describe", json!({}), WAIT));
+    let p = here.passes.load(SeqCst);
+    laptop.peers.wake().notify();
+    until("the laptop's channel made a pass after that", || {
+        here.passes.load(SeqCst) > p
+    })
+    .await;
+    assert_eq!(
+        lw.text(lc),
+        "Before ",
+        "the removed laptop got nothing after"
+    );
+    assert!(
+        !lw.of(lc)
+            .iter()
+            .any(|(_, e)| matches!(e, AgentEvent::Text { delta } if delta.contains("after"))),
+        "{:?}",
+        lw.of(lc)
+    );
+    assert_eq!(
+        no.map_err(|r| r.code),
+        Err("forbidden".into()),
+        "the studio answers the laptop nothing now"
+    );
+    assert_eq!(
+        served, 1,
+        "the laptop's watch went in the pass after the removal"
+    );
+}
