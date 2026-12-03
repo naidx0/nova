@@ -4157,7 +4157,7 @@ A call is a command name and a JSON argument object, as `chatapi::call` takes th
 | `threads_list` | `limit?` (at most 200) | `{ threads: [{ uid, title, agent, kind, status, project, updated_at, archived }] }`: the threads this computer owns, newest first; `uid` is the thread's portable id (`Store::sync_uid("thread", id)`) once it has one (the device sync or an ask to run it elsewhere gives it one), else null: a listing writes nothing. `project` is its folder there. A copy of another computer's thread is not listed. |
 | `projects_list` | none | `{ projects: [{ name, path, remote }] }`: its project folders; `remote` is the git remote as `host/owner/repo`, `null` without one. |
 | `dir_list` | `path?` | `{ path, parent, entries: [{ name, path, dir }], more }`: the folder's entries, folders first, at most 500 of the first 2000 looked at (`more` when there are others, or may be). With no `path`, the roots: the home folder, then each project folder outside it (`path` and `parent` null). `parent` is null where the folder above is not shared. |
-| `file_read` | `path`, `offset?` | `{ path, offset, text, total, binary }`: at most 64 KiB of a regular file from byte `offset`, cut on a character boundary; `total` is the file's size; a file that is not text (a zero byte in its first 8 KiB, whatever the `offset`) answers `binary: true` and no text. The file read is the one checked: a link at the path's last part is `refused`, never followed. |
+| `file_read` | `path`, `offset?` | `{ path, offset, text, total, binary }`: at most 64 KiB of a regular file from byte `offset`, cut on a character boundary; `total` is the file's size; a file that is not text (a zero byte in its first 8 KiB, whatever the `offset`) answers `binary: true` and no text. The file read is the one checked: a link at the path's last part is `refused`, never followed; anything but a regular file (a folder, a named pipe) is `invalid` at once, never waited on. |
 
 **What is shared.** A path is answered only under the computer's roots (`envapi::Roots`): its home folder and every project
 folder, compared after links are followed. Never inside a folder Sequence keeps its own data in (`runfolder::own_folders`:
@@ -4179,13 +4179,15 @@ id)`); `title`, its title; `folder`, a path on the computer that runs it, sent o
 computer: `create_thread_on` with a `device` keeps the folder picked there under `run_on_folder:<thread id>` as that
 computer's key and the path, tab-separated, and sends it to that computer only). Each part is checked when sent and when
 taken (an id; one plain line of at most 200 characters; a one-line path) and travels as none otherwise; no place sends
-no field, and a frame without one reads as none. The computer that runs it keeps one store thread per asking thread
+no field, and a frame without one reads as none. A place is taken only from a member of the person's device circle, the
+computers the env channel answers: a remote link's ask runs as one with none. The computer that runs it keeps one store thread per asking thread
 (the peer state's `threads` key `chat/agent/<thread uid>`, titled as on the asking computer; with no `thread`, the link's
 one thread `chat/agent`), so each keeps its own conversation and session. A `folder` is vetted as a work folder is (an
 existing absolute folder on its own drives; not a drive root, the home itself or a system folder) and must then be one
 this section shares (`envapi::Roots`); the link's own work folder counts as no placement. A refusal fails that run with
-its reason, never running it in another folder. A thread pinned with Run here sends no folder: it runs in the link's
-work folder.
+its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
+(the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
+sends no folder: it runs in the link's work folder.
 
 ## Sequence account (`seq-idd` + `crates/seq-shell/src/account.rs`)
 

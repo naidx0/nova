@@ -334,6 +334,32 @@ fn a_file_swapped_for_a_link_after_the_check_is_refused() {
     );
 }
 
+/// A named pipe in a shared folder is no file: refused at once, never waited on for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_refused_at_once() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = pc();
+    let pipe = p.app.join("pipe");
+    let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a valid C string for the call's length; mkfifo only reads it.
+    assert_eq!(
+        unsafe { libc::mkfifo(name.as_ptr(), 0o600) },
+        0,
+        "the pipe is made"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (roots, path) = (p.roots.clone(), pipe.to_string_lossy().into_owned());
+    std::thread::spawn(move || tx.send(file_read(&roots, &path, 0).map(|_| ())));
+    let got = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the read answers without waiting for a writer");
+    assert!(
+        got.as_ref().is_err_and(|e| e.code == "invalid"),
+        "a pipe is not a file: {got:?}"
+    );
+}
+
 /// Whether a file is text is decided by its first 8 KiB, wherever the page starts: a binary file read past 8 KiB is
 /// still binary.
 #[test]

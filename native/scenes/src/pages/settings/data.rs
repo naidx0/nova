@@ -746,15 +746,19 @@ pub const SUGGESTIONS: &[(&str, &str, &str, &str)] = &[
     ("bar-chart", "Claude Max resets in 3 hours at 62%", "Move big runs there first", "Prefer it"),
 ];
 
-/// A memory note row (613): the text, the owning pilot's slug (the person's when `None`), its layer,
-/// where it came from, when, and whether it sits in a chain (the row draws the corrected mark).
-pub type MemoryNote = (&'static str, Option<&'static str>, &'static str, &'static str, &'static str, bool);
+/// A sample note (613): its words, the Pilot that owns it (the person's when `None`), its side, where it came from,
+/// when, whether it sits in a chain (the row draws the corrected mark), and for a fact a chat left, its type.
+pub type MemoryNote = (&'static str, Option<&'static str>, &'static str, &'static str, &'static str, bool, Option<&'static str>);
 pub const MEMORY_NOTES: &[MemoryNote] = &[
-    ("Open the waitlist before launch", Some("researcher"), "Project", "#site-launch", "Sep 12", false),
-    ("Prefers short answers", None, "Personal", "DM", "Aug 30", false),
-    ("The hero copy is final", Some("scout"), "Workspace", "#site-launch", "Today", true),
-    ("Launch film due Nov 20", Some("atlas"), "Project", "#launch-film", "Oct 2", false),
+    ("Wants the code first, then a short why", None, "Personal", "#site-launch", "Today", false, Some("feedback")),
+    ("The launch checklist lives in docs/launch.md", None, "Project", "#site-launch", "Yesterday", false, Some("reference")),
+    ("Open the waitlist before launch", Some("researcher"), "Project", "#site-launch", "Sep 12", false, None),
+    ("Prefers short answers", None, "Personal", "DM", "Aug 30", false, None),
+    ("The hero copy is final", Some("scout"), "Workspace", "#site-launch", "Today", true, None),
+    ("Launch film due Nov 20", Some("atlas"), "Project", "#launch-film", "Oct 2", false, None),
 ];
+/// Where the sample's notes that are not facts start in [`MEMORY_NOTES`].
+pub const MEMORY_NOTES_TYPED: usize = 2;
 
 /// The setup steps (627) and which one the pilot is on.
 pub const SETUP_STEPS: &[&str] = &["Workspace", "Models", "Tools", "Pilots", "Voice"];

@@ -2017,13 +2017,20 @@ impl Social {
                     self.events.push(drop("not a linked computer"));
                     return;
                 }
+                // Where it runs is honoured only from the person's own circle, the computers the env channel answers:
+                // a remote's ask runs in the link's own thread and work folder.
+                let own = self.circle.as_ref().is_some_and(|c| c.is_member(&from));
                 self.events.push(SocialEvent::DeviceAsk {
                     key: from,
                     message_id,
                     mode,
                     model: model.filter(|m| pick_ok(m)),
                     effort: effort.filter(|e| pick_ok(e)),
-                    place: place.checked(),
+                    place: if own {
+                        place.checked()
+                    } else {
+                        DevicePlace::default()
+                    },
                 });
             }
             SocialFrame::DeviceAnswer {

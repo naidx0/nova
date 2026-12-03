@@ -4660,6 +4660,78 @@ mod tests {
         assert_eq!(r.project, real_path(dir.path()));
     }
 
+    /// A placed ask queued on Home when Home quits runs where it was asked once Home starts again: its own thread and
+    /// the folder picked there. The ask that placed it was held only in memory, so the replay ran in the link's one
+    /// thread and work folder.
+    #[test]
+    fn a_placed_ask_queued_over_a_restart_runs_where_it_was_asked() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let site = dir.path().join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        let api = api_with_peers(laptop, &dir);
+        super::super::commands::device_teammate(&api.store.lock().unwrap(), &hk, "Home").unwrap();
+        let t_site = (api.create_thread_on(
+            "Site".into(),
+            "claude".into(),
+            Some("chat".to_string()),
+            Some(site.to_string_lossy().into_owned()),
+            None,
+            Some(hk.clone()),
+        ))
+        .unwrap();
+        let home = std::sync::Arc::new(super::super::commands::PeersApp::on(home));
+        let laptop = api.live.get().unwrap().peers.get().unwrap().clone();
+        crate::rt::block_on(api.run_agent(
+            t_site,
+            "build the site".into(),
+            "claude".into(),
+            Mode::Auto,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        let mut asked = None;
+        for _ in 0..500 {
+            now += 20;
+            laptop.with(|m| m.pump(now)).unwrap();
+            home.with(|m| m.pump(now)).unwrap();
+            if let Some(r) = home.with(|m| Ok(m.take_runs())).unwrap().pop() {
+                asked = Some(r);
+                break;
+            }
+        }
+        let asked = asked.expect("the ask reached Home");
+        assert!(asked.place.thread.is_some(), "{:?}", asked.place);
+        assert_eq!(asked.project, real_path(&site));
+        // Home quits before the run shows anything and starts again on the same store.
+        now += 20;
+        home.with(|m| m.pump(now)).unwrap();
+        let again = (home.with(|m| {
+            restart(m, &net, now);
+            Ok(m.take_runs())
+        }))
+        .unwrap();
+        let r = (again.into_iter().find(|r| r.run == asked.run)).expect("the run starts again");
+        assert_eq!(
+            (&r.place, &r.project),
+            (&asked.place, &asked.project),
+            "where it was asked, not the link's thread and work folder"
+        );
+    }
+
     /// 650: the same delegate with the link down, or naming a Pilot placed on a computer that is not connected,
     /// refuses in one line and makes no thread here (never a local spawn instead, the fault 665 closed).
     #[test]

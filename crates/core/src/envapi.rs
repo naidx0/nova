@@ -368,12 +368,13 @@ fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiEr
 const TEXT_PROBE: usize = 8192;
 
 /// `real` opened to read, never through a link at its last part (a link there is refused on Unix and opened as the
-/// link itself on Windows, which [`read_allowed`] then refuses).
+/// link itself on Windows, which [`read_allowed`] then refuses). Non-blocking on Unix, so a named pipe opens at once
+/// and is refused as no file instead of waiting for a writer; a regular file reads as ever.
 fn open_unlinked(real: &Path) -> std::io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW | libc::O_NONBLOCK);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::custom_flags(
         &mut o,

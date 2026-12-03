@@ -489,7 +489,9 @@ fn requests_list_who_asked_what_and_the_overview_counts_them(cx: &mut TestAppCon
     click(&mut vcx, "memory-part-seg0");
     draw(&mut vcx);
     assert!(drawn(&mut vcx, "memory-stat-3:1".into()), "one search this week (the turn's recall is the chart's)");
-    assert!(drawn(&mut vcx, "memory-latest-0".into()) && !drawn(&mut vcx, "memory-latest-1".into()), "the latest searches: the search, not the turn");
+    // Contract change: the Overview has no Latest searches list. A search's words with "1 note" told the person nothing
+    // about what was used; the Requests part lists every read with the notes it picked.
+    assert!(!drawn(&mut vcx, "memory-latest".into()), "no latest searches on the Overview");
     assert!(drawn(&mut vcx, "memory-sources".into()), "the sources line");
     assert!(drawn(&mut vcx, "memory-search-on".into()), "keyword search here, with the way to meaning search");
 }
@@ -963,7 +965,7 @@ fn the_top_bar_and_every_memory_part_fit_a_narrow_window(cx: &mut TestAppContext
                     let controls = gpui::px(w - chrome.header_right_inset());
                     assert!(switch.left() >= room.left() && switch.right() <= room.right() && switch.right() <= controls, "{chrome:?} {size:?} at {w}, part {part}: the view switch stands whole, clear of the window's controls: {switch:?} in {room:?}");
                     let edge = gpui::px(w);
-                    let parts: &[&str] = &["home-page-column", "memory-part", "memory-chart-card", "memory-stats", "memory-latest", "memory-recent", "memory-access-card", "memory-dream-line", "memory-sides", "memory-notes", "memory-graph", "memory-requests"];
+                    let parts: &[&str] = &["home-page-column", "memory-part", "memory-chart-card", "memory-stats", "memory-recent", "memory-access-card", "memory-dream-line", "memory-sides", "memory-notes", "memory-graph", "memory-requests"];
                     for &sel in parts {
                         if let Some(b) = vcx.debug_bounds(sel) {
                             assert!(b.right() <= edge, "{chrome:?} {size:?} at {w}, part {part}: {sel} ends inside the window: {b:?}");
@@ -1037,4 +1039,117 @@ fn a_gmail_import_is_a_requests_row_from_gmail_and_its_notes_open(cx: &mut TestA
     click(&mut vcx, format!("memory-request-note-{}", row.notes[0]).leak());
     draw(&mut vcx);
     assert_eq!(vcx.update(|_, cx| cx.global_mut::<Ui>().memory_note.clone()), Some(row.notes[0].clone()), "the note opens from the row");
+}
+
+/// A chat of the person (Mira) and one Pilot (Rook): its thread, and an exchange the cheap model's scripted answer
+/// `raw` turns into facts (`memfacts`). The fact's chat line and its uid.
+fn learned(api: &Api, t: Option<i64>, said: &str, raw: &str) -> (i64, i64, String) {
+    use nova_data::sequence_core::group::{AgentOrigin, ChatMember};
+    let s = api.store.lock().unwrap();
+    let t = t.unwrap_or_else(|| {
+        let t = s.create_thread("Meal kit", "claude", None).unwrap();
+        let chat = nova_data::sequence_core::groupchat::chat_id_of(t);
+        s.create_chat(&chat, "Meal kit").unwrap();
+        s.add_chat_member(&chat, &ChatMember::person("me", "Mira")).unwrap();
+        s.add_chat_member(&chat, &ChatMember::agent("rook", "Rook", "claude", AgentOrigin::AddedBy { by: "me".into() })).unwrap();
+        t
+    });
+    let line = s.add_message_by(t, "user", "text", said, Some("me")).unwrap();
+    s.add_message_by(t, "assistant", "text", "Noted.", Some("rook")).unwrap();
+    let ask = s.mem_facts_ask(t).unwrap().expect("the exchange is read");
+    let got = s.mem_facts_apply(&ask, raw).unwrap();
+    let e = got.added.first().or(got.updated.first()).expect("a fact").clone();
+    (t, line, e.uid)
+}
+
+/// The Overview open on the person's data, at a size that shows every section.
+fn overview(cx: &mut TestAppContext) -> VisualTestContext {
+    cx.update(|cx| show_part(0, cx));
+    let (_nova, vcx) = cx.add_window_view(|_, _| Nova::new(nova_shell::sidebar::memory(), Chrome::Mac));
+    let mut vcx = vcx.clone();
+    vcx.simulate_resize(gpui::size(px(1404.), px(1200.)));
+    draw(&mut vcx);
+    vcx
+}
+
+/// Memory holds facts worked out from a chat (`memfacts`): a fact is a Recent notes row that says under its words what
+/// it is, the chat it came from and the Pilot of that exchange, and its sheet says its type and opens that chat at the
+/// line it came from. The chat's own lines are no row at all.
+#[gpui::test]
+fn a_fact_from_a_chat_is_a_recent_row_with_its_type_and_chat(cx: &mut TestAppContext) {
+    let api = boot(cx, "memory-page-facts");
+    let (t, line, uid) = learned(&api, None, "We decided to ship the planner in March.", "project | Planner launch | The planner ships in March. | 1");
+    let mut vcx = overview(cx);
+    assert!(drawn(&mut vcx, format!("memory-recent-{uid}")) && drawn(&mut vcx, "memory-recent-row-0".into()), "the fact is the first recent row");
+    let rows = vcx.update(|_, cx| cx.global_mut::<Ui>().memory().map(|m| m.notes).unwrap_or_default());
+    assert_eq!(rows.len(), 1, "one fact, no copied line: {:?}", rows.iter().map(|n| n.text.clone()).collect::<Vec<_>>());
+    assert!(drawn(&mut vcx, format!("memory-recent-{uid}-detail")), "what it is and where it came from stand beside its words");
+    assert_eq!(nova_scenes::pages::memory::note_line(&rows[0], "You"), "Project, # Meal kit, Rook");
+    click(&mut vcx, format!("memory-recent-{uid}").leak());
+    draw(&mut vcx);
+    assert!(vcx.debug_bounds("memory-item-type").is_some(), "the sheet says its type");
+    assert!(vcx.debug_bounds("memory-item-source").is_some(), "and the chat it came from");
+    // The chat talked on long after: opened at its end, the fact's line would be far above the screen.
+    {
+        let s = api.store.lock().unwrap();
+        for n in 0..80 {
+            s.add_message_by(t, "user", "text", &format!("Later line {n}."), Some("me")).unwrap();
+        }
+    }
+    click(&mut vcx, "memory-item-source");
+    draw(&mut vcx);
+    // Its line is among the chat's first rows (a day's divider may stand above it).
+    let at = ["msg-text-0", "msg-text-1", "msg-text-2"].into_iter().find_map(|sel| vcx.debug_bounds(sel)).map(|b| f32::from(b.top()));
+    assert!(at.is_some_and(|y| (0. ..1200.).contains(&y)), "the chat opens at the line the fact came from (line {line}): {at:?}");
+    assert!(vcx.update(|_, cx| cx.try_global::<nova_scenes::chat::view::Landing>().is_none()), "it lands once");
+}
+
+/// A fact the next exchange changed is one row, in its newest words; a page with no facts and no notes says so in one
+/// plain sentence.
+#[gpui::test]
+fn an_updated_fact_is_one_recent_row_in_its_newest_words(cx: &mut TestAppContext) {
+    let api = boot(cx, "memory-page-fact-updated");
+    {
+        let mut vcx = overview(cx);
+        assert!(drawn(&mut vcx, "memory-recent-none".into()), "no facts yet: one plain line");
+    }
+    let (t, _, first) = learned(&api, None, "The planner ships in March.", "project | Planner launch | The planner ships in March. | 1");
+    let (_, _, now) = learned(&api, Some(t), "Actually the planner moves to April.", "project | Planner launch | The planner ships in April, a month later than planned. | 1");
+    cx.update(|cx| cx.global_mut::<Ui>().memory_stale());
+    let mut vcx = overview(cx);
+    let rows = vcx.update(|_, cx| cx.global_mut::<Ui>().memory().map(|m| m.notes).unwrap_or_default());
+    assert_eq!(rows.iter().map(|n| n.text.to_string()).collect::<Vec<_>>(), vec!["The planner ships in April, a month later than planned.".to_string()]);
+    assert!(drawn(&mut vcx, format!("memory-recent-{now}")), "the newest words are the row");
+    assert!(first == now || !drawn(&mut vcx, format!("memory-recent-{first}")), "the older words are no row");
+}
+
+/// A fact synced from another of the person's computers names that computer's line (`fact:<message id>:<Pilot>`), which
+/// is no line of the chat here: its From opens the chat as before, at its end with its lines showing, and sets no
+/// landing that would open it empty or at the wrong line.
+#[gpui::test]
+fn a_facts_line_from_another_computer_opens_its_chat_at_the_end(cx: &mut TestAppContext) {
+    use nova_data::sequence_core::memlayers::{Layer, MemOpts, Origin, Place, Who};
+    let api = boot(cx, "memory-page-fact-synced");
+    let (t, _, _) = learned(&api, None, "We decided the pantry list syncs.", "project | Pantry list | The pantry list syncs. | 1");
+    let uid = {
+        let s = api.store.lock().unwrap();
+        for n in 0..80 {
+            s.add_message_by(t, "user", "text", &format!("Later line {n}."), Some("me")).unwrap();
+        }
+        let opts = MemOpts {
+            kind: "project".into(),
+            source: "fact:999999:Rook".into(),
+            topic: "Planner launch".into(),
+            origin: Origin { kind: "chat".into(), reference: t.to_string(), label: "# Meal kit".into() },
+            ..Default::default()
+        };
+        s.mem_remember(&Who::Person("me".into()), &Place::default(), Layer::Person, "The planner ships in March.", &opts).unwrap().uid
+    };
+    let mut vcx = overview(cx);
+    click(&mut vcx, format!("memory-recent-{uid}").leak());
+    draw(&mut vcx);
+    click(&mut vcx, "memory-item-source");
+    draw(&mut vcx);
+    let shown = (0..200).filter(|i| drawn(&mut vcx, format!("msg-row-{i}"))).count();
+    assert!(shown > 0, "the chat opens with its lines showing");
 }
