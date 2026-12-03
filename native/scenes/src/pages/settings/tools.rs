@@ -1232,6 +1232,7 @@ pub fn revoke_page(catalog: &str) -> Option<&'static str> {
         "linear" => Some("https://linear.app/settings/account/security"),
         "notion" => Some("https://www.notion.so/profile/integrations"),
         "supermemory" => Some("https://console.supermemory.ai"),
+        "web-search" => Some("https://www.firecrawl.dev/app/api-keys"),
         _ => None,
     }
 }
