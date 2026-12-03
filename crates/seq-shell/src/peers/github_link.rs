@@ -1,5 +1,6 @@
-//! Linking by account: a person's computers signed in to the same GitHub account (the Nova GitHub App, Settings >
-//! Source control) find each other and link, with no server of ours. The account keeps one secret gist holding
+//! Linking by account: a person's computers signed in to the same GitHub account (the Nova GitHub App: at first run or
+//! in Settings > Profile in the app, or `seq-node --github` on a server) find each other and link, with no server of
+//! ours. The account keeps one secret gist holding
 //! [`GIST_FILE`]: each computer lists its peer key and name there, and the computer that hosts a link leaves a device
 //! code for each listed computer it has not linked yet. The other computer redeems that code, and both say the two
 //! yeses of a device pairing (840) on their own, but only for keys the account lists: a key it does not list waits for
@@ -7,10 +8,17 @@
 //! line also names the relay it listens on, so linked computers that both restarted without each other's address
 //! find each other again (the network has no address lookup of its own).
 //!
-//! The token is the GitHub App session from the OS credential store (`github_app::token`), never a file, and it
-//! reaches curl on its standard input, never its command line. The gist holds keys, names, relays (never a direct
-//! address) and device codes that end in ten minutes, never a token. A secret gist is unlisted, not private: a code read from it lets a stranger ask, and the
-//! ask waits for a yes because the stranger's key is not on the account's list.
+//! A computer the account linked becomes a full member of the person's device circle, the same as one linked by a
+//! typed code, and each side records it ([`joined`]) until its person has been told once, with Remove.
+//!
+//! The token is the GitHub App session from the OS credential store (`github_app::token`), or `seq-node`'s own memory
+//! when the computer has none, never a file, and it reaches curl on its standard input, never its command line. The
+//! gist holds keys, names, relays (never a direct address) and device codes that end in ten minutes, never a token. A
+//! secret gist is unlisted, not private: a code read from it lets a stranger ask, and the ask waits for a yes because
+//! the stranger's key is not on the account's list (`seq-node` asks no typed yes when signed in, so nobody answers it
+//! there). Whoever can write the gist (the account, or a token for it) can list a key of their own and is linked as one
+//! of the person's computers, and each of them then says so once, with Remove: the account is the person's circle,
+//! which is what linking by account means.
 use super::commands::{now_ms, Peers};
 use super::machine::{Machine, RedeemTicket, Redeemed, R};
 use seq_peer::code::Code;
@@ -680,11 +688,17 @@ pub fn app_token() -> Option<String> {
 /// quickly. Signed out it reads the credential store once a round and does nothing else. Each full round also keeps the
 /// person's public friend card (`github_friend`).
 pub fn spawn(peers: Peers) {
+    spawn_with(peers, Box::new(app_token), true);
+}
+
+/// [`spawn`] with the token from `source` (`seq-node --github` keeps its own sign-in), and the public friend card only
+/// when `card` (a server's user name is not the person's name, and nobody is there to say yes to a friend).
+pub fn spawn_with(peers: Peers, source: Box<dyn Fn() -> Option<String> + Send>, card: bool) {
     let _ = std::thread::Builder::new()
         .name("github-link".into())
         .spawn(move || {
             let mut linker = Linker::default();
-            let mut card = super::github_friend::Publisher::default();
+            let mut friend = super::github_friend::Publisher::default();
             let mut last: Option<(i64, Remote)> = None;
             let mut busy = false;
             loop {
@@ -697,7 +711,7 @@ pub fn spawn(peers: Peers) {
                 let (read_at, mut remote, token) = match last.take() {
                     Some((at, r)) if now - at < ROUND_MS => (at, r, None),
                     _ => {
-                        let Some(token) = app_token() else {
+                        let Some(token) = source() else {
                             busy = false;
                             continue;
                         };
@@ -715,15 +729,15 @@ pub fn spawn(peers: Peers) {
                     continue;
                 };
                 if changed {
-                    let Some(token) = token.clone().or_else(app_token) else {
+                    let Some(token) = token.clone().or_else(&source) else {
                         continue;
                     };
                     if store(&CurlGh, &token, &mut remote).is_err() {
                         continue;
                     }
                 }
-                if let Some(token) = &token {
-                    let _ = card.step(&peers, &CurlGh, token, now);
+                if let Some(token) = token.as_ref().filter(|_| card) {
+                    let _ = friend.step(&peers, &CurlGh, token, now);
                 }
                 busy = linker.redeem.is_some()
                     || (remote.board.invites.iter()).any(|i| i.from == me || i.to == me);
