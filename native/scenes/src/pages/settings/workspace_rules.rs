@@ -25,6 +25,8 @@ use crate::pages::foundations::composer::permissions_hint;
 pub const SAME_AS_MAIN: &str = "Same as Main";
 /// The Rules card's title.
 pub const RULES: &str = "Rules";
+/// What the card's answers do, under its title (`ws-rules-say`).
+pub const RULES_SAY: &str = "Allow runs that kind of act as Full access would while this workspace is on Auto; Ask waits for your yes every time.";
 /// A rule's two answers.
 pub const ASK_WORD: &str = "Ask";
 pub const ALLOW_WORD: &str = "Allow";
@@ -36,7 +38,7 @@ pub fn rule_name(word: &str) -> &'static str {
     match word {
         "email" => "Sending email",
         "spend" => "Spending",
-        "delete" => "Deletes",
+        "delete" => "Deleting",
         "publish" => "Publishing",
         "install" => "Installing",
         _ => "",
@@ -169,10 +171,13 @@ pub fn permission_row(ws: &SharedString, title: &'static str, last: bool, cx: &m
     div().flex().flex_col().child(r).children(auto)
 }
 
-/// The workspace's Rules card (`ws-rules`): a row per kind of act (`ws-rule-{word}`).
+/// The workspace's Rules card (`ws-rules`): what its answers do (`ws-rules-say`), then a row per kind of act
+/// (`ws-rule-{word}`).
 pub fn card(ws: &SharedString, cx: &mut App) -> Div {
+    let t = cx.theme().clone();
     let (main, access) = read(ws, cx);
-    let mut c = open_section(RULES, None, cx).debug_selector(|| "ws-rules".into());
+    let say = label(RULES_SAY, Role::META, t.text3).w_full().min_w_0().whitespace_normal().debug_selector(|| "ws-rules-say".into());
+    let mut c = open_section(RULES, None, cx).debug_selector(|| "ws-rules".into()).child(div().px(u(ROW_PAD)).py(u(nova_kit::units::sp_6)).child(say));
     for (i, word) in GUARDRAIL_WORDS.into_iter().enumerate() {
         let (shown, offered) = rule_choice(main, &access, word);
         let (id, acc) = (ws.clone(), access.clone());
@@ -199,7 +204,8 @@ mod tests {
     #[test]
     fn the_rows_say_these_words() {
         assert_eq!([SAME_AS_MAIN, RULES, ASK_WORD, ALLOW_WORD, NOT_SAVED], ["Same as Main", "Rules", "Ask", "Allow", "Could not save this workspace's access"]);
-        assert_eq!(GUARDRAIL_WORDS.map(rule_name), ["Sending email", "Spending", "Deletes", "Publishing", "Installing"], "one row per guardrail word, in its order");
+        assert_eq!(GUARDRAIL_WORDS.map(rule_name), ["Sending email", "Spending", "Deleting", "Publishing", "Installing"], "one row per guardrail word, in its order");
+        assert_eq!(RULES_SAY, "Allow runs that kind of act as Full access would while this workspace is on Auto; Ask waits for your yes every time.");
         assert_eq!(AUTO_ASKS, "Auto asks before it deletes, pushes, publishes, sends email, goes online, runs a command it does not know, calls a connector, edits outside the folder or uses your screen.");
     }
 
@@ -247,7 +253,7 @@ mod tests {
         let vcx: &mut VisualTestContext = vcx;
         vcx.simulate_resize(gpui::size(gpui::px(1404.), gpui::px(864.)));
         vcx.run_until_parked();
-        for sel in ["ws-permission-pick", "ws-rules", "ws-rule-email-pick", "ws-rule-install-pick"] {
+        for sel in ["ws-permission-pick", "ws-rules", "ws-rules-say", "ws-rule-email-pick", "ws-rule-install-pick"] {
             assert!(vcx.debug_bounds(sel).is_some(), "{sel}");
         }
         assert!(vcx.debug_bounds("ws-permission-auto").is_none(), "Full access draws no sentence");
