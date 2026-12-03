@@ -2188,12 +2188,13 @@ async fn a_watch_whose_first_handshake_was_lost_is_served_in_about_a_second() {
     let net = MemNetwork::new();
     let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
     circle(&[&laptop, &studio]);
-    let (_, uid) = thread_on(&studio);
+    let (t, uid) = thread_on(&studio);
     sync(&studio, &laptop);
     let chan = seq_peer::env::CHANNEL;
     net.lose(laptop.key, studio.key, chan, 1);
     net.lose(studio.key, laptop.key, chan, 1);
     let there = start(&studio);
+    let _live = engine(&studio, &there, t);
     let here = start(&laptop);
     until("control: both first handshakes are lost", || {
         net.losing(laptop.key, studio.key, chan) + net.losing(studio.key, laptop.key, chan) == 0
