@@ -615,23 +615,40 @@ impl AgentSettings {
 /// that is there but unreadable or invalid resets its settings, never a crash, and never widens access: it keeps the
 /// mode it saved when that still reads, else Ask. This is the one place "never chose" and "could not read" part.
 pub fn load(path: &Path) -> AgentSettings {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return AgentSettings::default(),
-        Err(_) => return unreadable(None),
+    if never_chose(path) {
+        return AgentSettings::default();
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return unreadable(None);
     };
-    match crate::json_from_str::<AgentSettings>(&text) {
+    // Straight from the text, never through a map that keeps the last of a key given twice.
+    match serde_json::from_str::<AgentSettings>(&text) {
         Ok(s) if s.validate().is_ok() => s,
         _ => unreadable(Some(&text)),
     }
 }
 
+/// Whether the person never chose: nothing at all is at `path` (not even a link that leads nowhere). The one place
+/// that says so; anything there that cannot be read is a choice nobody can read, and asks.
+fn never_chose(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The mode the person saved, as [`load`] reads it; none only when they never chose.
+pub fn saved_mode(path: &Path) -> Option<Mode> {
+    (!never_chose(path)).then(|| load(path).permission)
+}
+
 /// The defaults for a file that could not be read back, on the mode it saved when that field still reads, else Ask.
 fn unreadable(text: Option<&str>) -> AgentSettings {
+    // A derived struct refuses a field given twice: a file that says two modes has not readably said one.
+    #[derive(Deserialize)]
+    struct Saved {
+        permission: Mode,
+    }
     let saved = text
-        .and_then(|t| crate::json_from_str::<serde_json::Value>(t).ok())
-        .and_then(|v| v.get("permission").cloned())
-        .and_then(|p| serde_json::from_value::<Mode>(p).ok());
+        .and_then(|t| serde_json::from_str::<Saved>(t).ok())
+        .map(|s| s.permission);
     AgentSettings {
         permission: saved.unwrap_or(Mode::Ask),
         ..Default::default()
@@ -1048,6 +1065,37 @@ mod tests {
             "a file that cannot be opened asks"
         );
         std::fs::remove_dir(&path).unwrap();
+        // A file that says two things has not readably said one, whatever the order.
+        for (first, then) in [("ask", "skip"), ("skip", "ask")] {
+            std::fs::write(
+                &path,
+                format!(r#"{{"permission":"{first}","permission":"{then}",{bad_cell}}}"#),
+            )
+            .unwrap();
+            assert_eq!(load(&path).permission, Mode::Ask, "{first} then {then}");
+            std::fs::write(
+                &path,
+                format!(r#"{{"permission":"{first}","permission":"{then}"}}"#),
+            )
+            .unwrap();
+            assert_eq!(
+                load(&path).permission,
+                Mode::Ask,
+                "{first} then {then}, valid"
+            );
+        }
+        // An entry that is there but cannot be read (a dangling symlink) is not "never chose".
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(dir.join("gone.json"), &path).unwrap();
+            assert_eq!(load(&path).permission, Mode::Ask, "a dangling symlink asks");
+            assert_eq!(saved_mode(&path), Some(Mode::Ask));
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(saved_mode(&path), None, "control: no entry, never chose");
+            std::fs::write(&path, r#"{"permission":"auto"}"#).unwrap();
+            assert_eq!(saved_mode(&path), Some(Mode::Auto), "control: a saved Auto");
+        }
         // Controls: no file, and a valid file that saved Full access.
         std::fs::write(&path, r#"{"permission":"skip"}"#).unwrap();
         assert_eq!(load(&path).permission, Mode::Skip, "a valid skip");
