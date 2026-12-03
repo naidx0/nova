@@ -2549,7 +2549,17 @@ mod devices_tests {
             home.with(|m| m.pump(nova_data::now_ms())).unwrap();
             cx.run_until_parked();
         }
-        panic!("the account never linked them");
+        // Which side hosts each link follows the keys' order: say it, with what each computer still holds.
+        let keys: Vec<String> = std::iter::once(home_key.clone()).chain(others.iter().map(|o| o.key().to_hex())).collect();
+        let held = |m: &Machine| {
+            let l = m.device_list();
+            let numbers = l.devices.iter().filter(|d| d.pair_number.is_some()).count();
+            format!("{} links, {} asks held, {numbers} numbers", keys.iter().filter(|k| m.is_linked(k)).count(), l.confirm.len())
+        };
+        let mut each = vec![(home_key.clone(), format!("home: {}", home.with(|m| Ok(held(m))).unwrap()))];
+        each.extend(others.iter().enumerate().map(|(i, o)| (o.key().to_hex(), format!("other {}: {}", i + 1, held(o)))));
+        each.sort();
+        panic!("the account never linked them; lowest key first: {:?}", each.into_iter().map(|(_, s)| s).collect::<Vec<_>>());
     }
 
     /// How many notices on screen say `said`.

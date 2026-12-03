@@ -133,6 +133,18 @@ impl Board {
             .filter(|k| k != me)
             .collect()
     }
+
+    /// `from` has a code on the list for `to` with time left to use it.
+    fn code_for(&self, from: &str, to: &str, now: i64) -> bool {
+        (self.invites.iter())
+            .any(|i| i.from == from && i.to == to && i.expires_at > now + MARGIN_MS)
+    }
+
+    /// The pair's code is `them`'s: it left `me` one, and `me` left none for it or (both read the list before the other
+    /// wrote) has the higher key. One code per pair, so each pair links once.
+    fn theirs(&self, them: &str, me: &str, now: i64) -> bool {
+        self.code_for(them, me, now) && !(self.code_for(me, them, now) && me < them)
+    }
 }
 
 /// One call to GitHub's REST API at `path` (`/user`, `/gists`): its status and body. Tests answer with a fake GitHub.
@@ -636,7 +648,9 @@ impl Linker {
         // A code for each listed computer this one has no link of its own with yet (one it knows only through the
         // circle, a server admitted it while this one was off, has none), left by the side that hosts the link: the
         // one with more devices linked, else the lower key. A removed computer whose person asked to link again is left
-        // a code by every one that knows the removal, and its ask waits for the person's yes there.
+        // a code by every one that knows the removal, and its ask waits for the person's yes there. None for a computer
+        // whose code for this one is on the list or in use here: the other's line can be older than its links, and a
+        // pair with a code each way said yes twice and kept a number to compare on both rows.
         let mine = (board.devices.iter())
             .find(|e| e.key == me_hex)
             .filter(|_| state.is_none())
@@ -648,6 +662,10 @@ impl Linker {
             };
             let asks_again = removed(m, &key) && e.again;
             if key == me || direct(m, &e.key) || (removed(m, &key) && !asks_again) {
+                continue;
+            }
+            let using = (self.redeem.as_ref()).is_some_and(|p| p.from == key);
+            if using || board.theirs(&e.key, &me_hex, now) {
                 continue;
             }
             let hosts = asks_again || (mine.linked, &e.key) > (e.linked, &mine.key);
@@ -679,6 +697,7 @@ impl Linker {
                     && i.expires_at > now + MARGIN_MS
                     && !self.used.contains(&i.code)
                     && !direct(m, &i.from)
+                    && board.theirs(&i.from, &me_hex, now)
                     && KeyId::from_hex(&i.from)
                         .is_some_and(|k| listed.contains(&k) && !removed(m, &k))
             });
@@ -687,12 +706,17 @@ impl Linker {
                 self.begin(m, i.code, from, false, now)?;
             }
         }
-        // Codes that ended, and this computer's codes for computers it has linked or the person removed (unless it asks
-        // again), leave the list; all of them once another computer removed this one.
+        // Codes that ended, and this computer's codes for computers it has linked, the person removed (unless it asks
+        // again) or whose own code the pair uses, leave the list; all of them once another computer removed this one.
         let before = board.invites.len();
+        let yielded: Vec<String> = (board.devices.iter())
+            .filter(|e| board.theirs(&e.key, &me_hex, now))
+            .map(|e| e.key.clone())
+            .collect();
         let gone = |to: &str| {
             state.is_some()
                 || direct(m, to)
+                || yielded.iter().any(|k| k == to)
                 || KeyId::from_hex(to).is_some_and(|k| removed(m, &k) && !again_of(to))
         };
         board
@@ -1429,6 +1453,82 @@ mod tests {
             !member(&w, 0, 2) && !member(&w, 2, 0) && !member(&w, 1, 2),
             "control: a computer on another account is in no circle of the person's"
         );
+    }
+
+    /// Three computers sign in to one account at once: in every order of their keys, and with any one of them reading
+    /// the list only every other round (the app reuses a list it read for a while), all three link with nothing typed,
+    /// each pair once (one hosts), and every link settles (no number left to compare, no yes held) well within a device
+    /// code's life. A computer whose ask on another's code still waited left that one a code too, once it had more
+    /// links than the other's line said: each said yes to the other's ask, and each kept a number on the other's row
+    /// for the code's whole life (the macOS check, 16 runs of 100, with the home computer's key the highest).
+    #[test]
+    fn three_computers_signing_in_at_once_link_once_in_every_order_of_their_keys() {
+        let mut failed = vec![];
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            for late in [None, Some(0), Some(1), Some(2)] {
+                failed.extend(three_at_once(order, late).err());
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    /// `order[i]`: where computer i's key falls among the three, 0 the lowest. `late`: the computer that reads the
+    /// list only every other round.
+    fn three_at_once(order: [usize; 3], late: Option<usize>) -> Result<(), String> {
+        let net = MemNetwork::new();
+        let gh = FakeGitHub::new(&[("tok_0", "octo"), ("tok_1", "octo"), ("tok_2", "octo")]);
+        let mut by_key: Vec<Option<Machine>> =
+            (0..3).map(|_| Some(machine(&net, "Desk PC"))).collect();
+        by_key.sort_by_key(|m| m.as_ref().unwrap().key().to_hex());
+        let mut m: Vec<Machine> = order.iter().map(|&r| by_key[r].take().unwrap()).collect();
+        m[0].set_device_name("Studio");
+        let mut w = World {
+            m,
+            l: (0..3).map(|_| Linker::default()).collect(),
+            tok: vec![Some("tok_0"), Some("tok_1"), Some("tok_2")],
+            now: T0,
+        };
+        let calm = |m: &Machine| {
+            let l = m.device_list();
+            l.confirm.is_empty() && l.devices.iter().all(|d| d.pair_number.is_none())
+        };
+        let pairs = [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)];
+        let mut slow = false;
+        // Within a device code's life: a number held until the code ends is a number the person sees for that long.
+        while w.now < T0 + seq_peer::codes::DEVICE_TTL_MS {
+            if pairs.iter().all(|&(a, b)| w.linked(a, b)) && w.m.iter().all(calm) {
+                for (a, b) in pairs {
+                    let hosts = |x: usize, y: usize| {
+                        let k = w.m[y].key();
+                        (w.m[x].social.devices().iter()).any(|d| d.key == k && d.host)
+                    };
+                    if hosts(a, b) && hosts(b, a) {
+                        return Err(format!(
+                            "keys {order:?}, late {late:?}: {a} and {b} each host the other"
+                        ));
+                    }
+                }
+                return Ok(());
+            }
+            slow = !slow;
+            let skip: Vec<usize> = late.filter(|_| slow).into_iter().collect();
+            w.round(&gh, &skip);
+        }
+        let unlinked: Vec<_> = pairs
+            .into_iter()
+            .filter(|&(a, b)| !w.linked(a, b))
+            .collect();
+        let restless: Vec<_> = (0..3).filter(|&i| !calm(&w.m[i])).collect();
+        Err(format!(
+            "keys {order:?}, late {late:?}: not linked {unlinked:?}, not settled {restless:?}"
+        ))
     }
 
     /// When the account links two computers, each one says so once: the other is listed as joined until its person
