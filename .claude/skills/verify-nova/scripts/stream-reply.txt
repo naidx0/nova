@@ -1,0 +1,20 @@
+# stream-reply: a Claude reply streams into a Pilot's DM word by word, light and dark mid-reply and settled.
+# Launch with --reply .claude/skills/verify-nova/fixtures/stream-reply.txt --env FAKE_REPLY_MS=150: the fake streams
+# that file as partial messages, two words every 150 ms (about 7 s).
+connect claude
+pilot Ada
+wait 1500
+theme light
+type Write the release notes for this week
+send
+wait 2500
+shot 01-mid-reply-light
+theme dark
+wait 300
+shot 02-mid-reply-dark
+wait 9000
+shot 03-reply-dark
+theme light
+wait 300
+shot 04-reply-light
+quit
