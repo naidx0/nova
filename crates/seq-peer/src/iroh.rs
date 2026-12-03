@@ -37,8 +37,9 @@
 //!
 //! Back from sleep (the wall clock ran ahead of the monotonic one, or a tick came late), it tells iroh the network
 //! moved and then redials every machine it wants at once, instead of waiting out the backoff; at most once in ten
-//! seconds, since a loop starved of time reads like a wake on each late tick. On a new network (its own direct
-//! addresses changed) it redials at once too. It sends sooner what it would have sent later, nothing new.
+//! seconds, since a loop starved of time reads like a wake on each late tick, and a wake inside those ten seconds is
+//! done when they end. On a new network (its own direct addresses changed) it redials at once too. It sends sooner
+//! what it would have sent later, nothing new.
 //!
 //! Codes get their own throwaway endpoint (ALPN `seq-peer/join/1`, key derived from the code, see [`crate::code`]) that accepts anyone
 //! holding the code and answers only through the app's [`crate::codes::CodeBook`].
@@ -1446,10 +1447,11 @@ fn ticker() -> tokio::time::Interval {
     tick
 }
 
-/// The loop's last reading of the clocks and its last wake, kept between ticks.
+/// The loop's last reading of the clocks, its last wake, and a wake held for later, kept between ticks.
 struct Waking {
     clocks: Clocks,
     last: Option<Clocks>,
+    held: bool,
 }
 
 impl Waking {
@@ -1457,12 +1459,13 @@ impl Waking {
         Waking {
             clocks: now,
             last: None,
+            held: false,
         }
     }
 
     /// Whether the tick read at `read` counts as a wake: the machine slept since the last tick ([`Clocks::woke`]), and
     /// [`WAKE_EVERY`] passed since the last wake by either clock (a sleep stops the monotonic one; the wall clock lets
-    /// a real sleep through).
+    /// a real sleep through). A wake inside that time is held, not dropped: it is done at the first tick after it.
     fn tick(&mut self, read: Clocks) -> bool {
         let woke = self.clocks.woke(&read);
         self.clocks = read;
@@ -1471,10 +1474,12 @@ impl Waking {
             let wall = read.wall.duration_since(l.wall).unwrap_or_default();
             mono.max(wall) >= WAKE_EVERY
         });
-        if woke && spaced {
+        let due = woke || self.held;
+        self.held = due && !spaced;
+        if due && spaced {
             self.last = Some(read);
         }
-        woke && spaced
+        due && spaced
     }
 }
 
@@ -2013,6 +2018,26 @@ mod tests {
             w.tick(at(last + 1, last + 3600)),
             "slept an hour right after: a wake"
         );
+    }
+
+    /// The lid opened twice in ten seconds: the second wake is not dropped but held, and done at the first tick once
+    /// the ten seconds since the first have passed (the network may have moved again), once.
+    #[test]
+    fn a_second_wake_inside_ten_seconds_is_done_when_they_end() {
+        let t0 = Clocks::now();
+        let at = |mono: u64, wall: u64| Clocks {
+            mono: t0.mono + Duration::from_secs(mono),
+            wall: t0.wall + Duration::from_secs(wall),
+        };
+        let mut w = Waking::new(t0);
+        assert!(!w.tick(at(1, 1)), "a tick on time");
+        assert!(w.tick(at(2, 22)), "slept twenty seconds: a wake");
+        assert!(!w.tick(at(3, 23)));
+        let second = at(4, 31);
+        assert!(at(3, 23).woke(&second), "control: slept again, seven seconds");
+        assert!(!w.tick(second), "nine seconds after the first wake: not yet");
+        assert!(w.tick(at(5, 32)), "the ten seconds are over: the held wake is done");
+        assert!((6..20).all(|s| !w.tick(at(s, s + 27))), "and only once");
     }
 
     /// A tick that comes late fires once, and the next one a whole tick after it: never a burst of the missed ones,
