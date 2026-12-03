@@ -299,7 +299,9 @@ impl Store {
                 agents,
             } => {
                 // Judged by the stored invite only, read and changed in one transaction: its state, its expiry (the
-                // accept's copy of the invite says what its sender wrote), its project and its role.
+                // accept's copy of the invite says what its sender wrote), its project and its role. As `accept_invite`:
+                // the id must be one, and someone already in the project is refused with the invite left open.
+                let me = crate::members::id_ok(&member.member_id)?;
                 self.expire_invites(now())?;
                 self.conn.execute_batch("BEGIN IMMEDIATE")?;
                 let run = || -> R<()> {
@@ -322,22 +324,25 @@ impl Store {
                             "the accept does not match the invite".into(),
                         ));
                     }
+                    if self.member(&project, me)?.is_some() {
+                        return Err(MemberError::AlreadyMember(me.into()));
+                    }
                     let at = now();
                     let n = self.conn.execute(
                         "UPDATE project_invites SET state='accepted', accepted_by=?2, decided_at=?3
                          WHERE code=?1 AND state='pending' AND expires_at>?3",
-                        params![invite.code, member.member_id, at],
+                        params![invite.code, me, at],
                     )?;
                     if n == 0 {
                         return Err(MemberError::InviteClosed("expired".into()));
                     }
                     self.conn.execute(
-                        "INSERT OR IGNORE INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES(?1,?2,?3,?4,?5,?6)",
-                        params![project, member.member_id, member.name, role, invited_by, at],
+                        "INSERT INTO project_members(project,member_id,name,role,invited_by,joined_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![project, me, member.name, role, invited_by, at],
                     )?;
                     if member.role >= Role::Member {
                         for a in agents {
-                            self.share_agent(&project, &member.member_id, a)?;
+                            self.put_shared(&project, me, a, at)?;
                         }
                     }
                     Ok(())
@@ -349,7 +354,7 @@ impl Store {
                         return Err(e);
                     }
                 }
-                let _ = self.note_contact(&member.member_id);
+                let _ = self.note_contact(me);
                 Ok(())
             }
         }
@@ -440,5 +445,148 @@ mod tests {
             Some("kim")
         );
         assert_eq!(s.members("launch").unwrap().len(), 2);
+    }
+
+    fn mate(id: &str) -> crate::teammates::Teammate {
+        serde_json::from_value(
+            serde_json::json!({"id": id, "name": id, "role": "Helper", "agent": "claude"}),
+        )
+        .unwrap()
+    }
+
+    fn pending(s: &Store, code: &str) -> bool {
+        s.invites("launch")
+            .unwrap()
+            .iter()
+            .any(|i| i.code == code && i.state == "pending")
+    }
+
+    /// An accept that names someone already in the project (the owner) is refused: their shared agents stay theirs and
+    /// the invite stays open for the person it was for.
+    #[test]
+    fn an_accept_naming_a_member_is_refused_and_leaves_their_agents_and_the_invite() {
+        let (s, inv) = issued();
+        s.share_agent("launch", "ana", &mate("ada")).unwrap();
+        let before: Vec<_> = s
+            .shared_agents("launch")
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.owner, a.teammate.id, a.teammate.name))
+            .collect();
+        let Envelope::Accept { invite, member, .. } = accept(&inv, "ana", inv.expires_at) else {
+            unreachable!()
+        };
+        let mut renamed = mate("ada");
+        renamed.name = "Not Ada".into();
+        let env = Envelope::Accept {
+            invite,
+            member,
+            agents: vec![renamed, mate("bob")],
+        };
+        assert!(matches!(
+            s.apply_envelope(&env),
+            Err(MemberError::AlreadyMember(_))
+        ));
+        let after: Vec<_> = s
+            .shared_agents("launch")
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.owner, a.teammate.id, a.teammate.name))
+            .collect();
+        assert_eq!(after, before, "the owner's shared agents are unchanged");
+        assert!(pending(&s, &inv.code), "the invite is still pending");
+    }
+
+    /// An id `accept_invite` would refuse (empty, control characters) is refused here too.
+    #[test]
+    fn an_accept_with_a_bad_id_is_refused() {
+        for bad in ["", "  ", "kim\u{7}"] {
+            let (s, inv) = issued();
+            assert!(
+                matches!(
+                    s.apply_envelope(&accept(&inv, bad, inv.expires_at)),
+                    Err(MemberError::BadId(_))
+                ),
+                "{bad:?}"
+            );
+            assert_eq!(s.members("launch").unwrap().len(), 1);
+            assert!(pending(&s, &inv.code));
+        }
+    }
+
+    /// The refusals the arm claims: an unknown code, a revoked invite, and a project or role other than the stored row's.
+    #[test]
+    fn an_accept_for_an_unknown_revoked_or_different_invite_is_refused() {
+        let (s, inv) = issued();
+        let mut other = inv.clone();
+        other.code = "inv_nope".into();
+        assert!(matches!(
+            s.apply_envelope(&accept(&other, "kim", inv.expires_at)),
+            Err(MemberError::NoSuchInvite)
+        ));
+
+        let (s, inv) = issued();
+        s.revoke_invite(&inv.code, "ana").unwrap();
+        assert!(matches!(
+            s.apply_envelope(&accept(&inv, "kim", inv.expires_at)),
+            Err(MemberError::InviteClosed(_))
+        ));
+        assert!(s.member("launch", "kim").unwrap().is_none());
+
+        for change in [
+            |m: &mut Member| m.project = "elsewhere".into(),
+            |m: &mut Member| m.role = Role::Admin,
+        ] {
+            let (s, inv) = issued();
+            let Envelope::Accept {
+                invite,
+                mut member,
+                agents,
+            } = accept(&inv, "kim", inv.expires_at)
+            else {
+                unreachable!()
+            };
+            change(&mut member);
+            assert!(matches!(
+                s.apply_envelope(&Envelope::Accept {
+                    invite,
+                    member,
+                    agents
+                }),
+                Err(MemberError::NotAllowed(_))
+            ));
+            assert!(s.member("launch", "kim").unwrap().is_none());
+            assert!(pending(&s, &inv.code));
+        }
+    }
+
+    /// Who invited comes from the stored invite, not from what the accept says.
+    #[test]
+    fn invited_by_comes_from_the_stored_invite() {
+        let (s, inv) = issued();
+        let Envelope::Accept {
+            mut invite,
+            mut member,
+            agents,
+        } = accept(&inv, "kim", inv.expires_at)
+        else {
+            unreachable!()
+        };
+        invite.invited_by = "mallory".into();
+        member.invited_by = Some("mallory".into());
+        s.apply_envelope(&Envelope::Accept {
+            invite,
+            member,
+            agents,
+        })
+        .unwrap();
+        assert_eq!(
+            s.member("launch", "kim")
+                .unwrap()
+                .unwrap()
+                .invited_by
+                .as_deref(),
+            Some("ana")
+        );
     }
 }
