@@ -273,8 +273,12 @@ fn peer_chats_start_at_boot_only_with_the_notice_accepted_and_a_computer_paired(
 }
 
 /// A computer signed in to GitHub starts its node at boot like one with an account session: the person's other
-/// computers on that GitHub account link to it (github_link) with no page opened. The notice still gates it, and a
-/// computer not signed in to GitHub starts nothing more.
+/// computers on that GitHub account link to it (github_link) with no page opened. A computer not signed in to GitHub
+/// starts nothing more.
+///
+/// Contract change: the sign-in is the yes. Signing in anywhere in the app now accepts the peer-chats notice (the first
+/// run always did), so a computer that holds a GitHub session but no recorded yes signed in from Profile on an older
+/// build, where that sign-in did not link. It starts at boot and records the yes, instead of waiting for a page.
 #[test]
 fn a_machine_signed_in_to_github_starts_its_node_at_boot() {
     for (tag, consent, github) in [("gh-boot", true, true), ("gh-none", true, false), ("gh-no-notice", false, true)] {
@@ -287,10 +291,11 @@ fn a_machine_signed_in_to_github_starts_its_node_at_boot() {
         let live = booted.api.live.get().unwrap().clone();
         assert!(live.peers.get().is_none(), "{tag}: nothing else starts it");
         let woke = super::boot::wake_if_github(&booted, move || github).join().unwrap();
-        assert_eq!(woke, consent && github, "{tag}");
-        assert_eq!(live.peers.get().is_some(), consent && github, "{tag}");
-        assert_eq!(net.knows(&machine_key(&me)), consent && github, "{tag}: on the network");
+        assert_eq!(woke, github, "{tag}");
+        assert_eq!(live.peers.get().is_some(), github, "{tag}");
+        assert_eq!(net.knows(&machine_key(&me)), github, "{tag}: on the network");
         if let Some(p) = live.peers.get() {
+            assert!(p.with(|m| Ok(m.consented())).unwrap(), "{tag}: the sign-in recorded the yes");
             p.shutdown();
         }
     }
