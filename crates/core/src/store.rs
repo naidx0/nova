@@ -3536,6 +3536,25 @@ impl Store {
             .optional()
     }
 
+    /// The uid of the streamed reply row `row` is a piece of: its first row's, bound when it was written (or its own once
+    /// logged). `None` for a row that is no piece of a reply here, and for an imported thread's.
+    pub fn reply_uid_of(&self, row: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT COALESCE(NULLIF(m.uid,''), b.uid) FROM messages m LEFT JOIN sync_msg_uid b ON b.msg_id=m.id,
+                        (SELECT thread_id t FROM messages WHERE id=?1) r
+                 WHERE m.thread_id=r.t AND m.id<=?1 AND m.role='agent' AND m.kind='text'
+                   AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=r.t AND x.id<=?1
+                                      AND NOT (x.role='agent' AND x.kind='text')),0)
+                 ORDER BY m.id LIMIT 1",
+                [row],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// [`Store::coalesce_reply`] for an ending event: a failed fold is logged once and never fails the event insert
     /// (the reply then stays as its streamed rows, which read the same).
     fn fold_reply(&self, thread_id: i64, run_id: Option<&str>) {
