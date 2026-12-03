@@ -580,7 +580,9 @@ pub enum SocialEvent {
     Joined {
         key: KeyId,
     },
-    /// `key` removed this computer from the circle, under the name this one knew it by: the link has ended there.
+    /// `key` removed this computer from the circle, under the name this one knew it by: the link has ended there. When
+    /// another computer's removal took it out but none can be named (two removals at once, one of them of its signer),
+    /// `key` is this computer's own and `name` is empty.
     EndedThere {
         key: KeyId,
         name: String,
@@ -1171,6 +1173,11 @@ impl Social {
                         .or_else(|| c.members().find(|m| m.key == by).map(|m| m.name.clone()))
                         .unwrap_or_else(|| by.short());
                     self.events.push(SocialEvent::EndedThere { key: by, name });
+                } else if c.removed_by_another(&me) {
+                    self.events.push(SocialEvent::EndedThere {
+                        key: me,
+                        name: String::new(),
+                    });
                 }
                 self.devices.clear()
             }
@@ -2049,8 +2056,11 @@ impl Social {
                             .filter(|k| *k != me && !self.devices.iter().any(|d| d.key == *k))
                             .collect();
                         self.circle_changed(before);
-                        for key in joined {
-                            self.events.push(SocialEvent::Joined { key });
+                        // A merge that also took this computer out says nobody joined: it is no longer in that circle.
+                        if self.circle.as_ref().is_some_and(|c| c.is_member(&me)) {
+                            for key in joined {
+                                self.events.push(SocialEvent::Joined { key });
+                            }
                         }
                     }
                     Ok(false) => {}
@@ -2906,6 +2916,75 @@ mod tests {
         s.handle(alex.key(), &crate::json_to_vec(&frame).unwrap(), 5_000);
         let got = &s.invitations()[0];
         assert_eq!((got.sender, got.at), (Some(alex.key()), Some(5_000)));
+    }
+
+    /// A computer that hears it was removed says so whether or not a remover can be named. Desk removes the laptop
+    /// while Home removes Desk, neither seeing the other: the laptop is out with no remover to name, and says the link
+    /// ended with its own key and no name. The control: Home's own removal of it names Home.
+    #[test]
+    fn a_computer_two_removals_at_once_took_out_says_its_link_ended_with_no_name() {
+        let (h, d, l) = (
+            Identity::from_seed(&[1; 32]),
+            Identity::from_seed(&[2; 32]),
+            Identity::from_seed(&[3; 32]),
+        );
+        let mut c = Circle::found(&h, "Home", 1);
+        c.add(&h, d.key(), "Desk PC", 2).unwrap();
+        c.add(&h, l.key(), "Laptop", 3).unwrap();
+        let before = c.entries().to_vec();
+        let laptop = |c: &Circle| {
+            let mut s = Social::new(l.clone(), Profile::new("Laptop", 1), None).unwrap();
+            assert!(s.set_circle(&before));
+            assert!(s.link_device(computer(h.key(), "Home", 4)));
+            s.handle(h.key(), &circle_frame(c.entries()), 10);
+            let ended: Vec<(KeyId, String)> = (s.take_events().into_iter())
+                .filter_map(|e| match e {
+                    SocialEvent::EndedThere { key, name } => Some((key, name)),
+                    _ => None,
+                })
+                .collect();
+            (s.circle().is_none(), ended)
+        };
+        let mut both = c.clone();
+        let mut at_desk = c.clone();
+        assert_eq!(at_desk.remove(&d, &l.key(), vec![], 5), Ok(true));
+        assert_eq!(both.remove(&h, &d.key(), vec![], 5), Ok(true));
+        assert!(both.merge(at_desk.entries()).unwrap());
+        assert_eq!(both.remover_of(&l.key()), None, "no remover is named");
+        assert_eq!(laptop(&both), (true, vec![(l.key(), String::new())]));
+        let mut by_home = c.clone();
+        assert_eq!(by_home.remove(&h, &l.key(), vec![], 5), Ok(true));
+        assert_eq!(laptop(&by_home), (true, vec![(h.key(), "Home".into())]));
+    }
+
+    /// A circle that adds Desk and removes the laptop, heard by the laptop in one frame, says nobody joined there: the
+    /// laptop is out of that circle. The control: the same add alone says Desk joined.
+    #[test]
+    fn a_merge_that_takes_this_computer_out_says_nobody_joined() {
+        let (h, d, l) = (
+            Identity::from_seed(&[1; 32]),
+            Identity::from_seed(&[2; 32]),
+            Identity::from_seed(&[3; 32]),
+        );
+        let mut c = Circle::found(&h, "Home", 1);
+        c.add(&h, l.key(), "Laptop", 2).unwrap();
+        let before = c.entries().to_vec();
+        let joined = |c: &Circle| {
+            let mut s = Social::new(l.clone(), Profile::new("Laptop", 1), None).unwrap();
+            assert!(s.set_circle(&before));
+            assert!(s.link_device(computer(h.key(), "Home", 3)));
+            s.handle(h.key(), &circle_frame(c.entries()), 10);
+            (s.take_events().into_iter())
+                .filter_map(|e| match e {
+                    SocialEvent::Joined { key } => Some(key),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        c.add(&h, d.key(), "Desk PC", 4).unwrap();
+        assert_eq!(joined(&c), vec![d.key()], "the control: Desk joined");
+        assert_eq!(c.remove(&h, &l.key(), vec![], 5), Ok(true));
+        assert_eq!(joined(&c), vec![], "the laptop is out of that circle");
     }
 
     /// 1020: a circle frame with these entries.

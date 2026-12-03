@@ -123,8 +123,9 @@ pub struct Circle {
     root: String,
     members: BTreeMap<KeyId, Member>,
     removed: HashSet<KeyId>,
-    /// For each removed computer, the signer of the counted removal that took it out (the last, in the fold's order).
-    removers: HashMap<KeyId, KeyId>,
+    /// Each computer a counted removal by another computer took out, with the signer of the last such removal that
+    /// rests (None when none rests: two removals at once, one of them of its signer).
+    removers: HashMap<KeyId, Option<KeyId>>,
     /// Device ids in the memory log, by the member that named itself with each.
     devices: BTreeMap<String, KeyId>,
     /// Every naming of a device id that counts in the fold, with its signer (a removed one's and a contested id's too).
@@ -327,7 +328,13 @@ impl Circle {
     /// The computer whose counted removal took `key` out (the last, in the fold's order), other than `key` itself:
     /// the computer a removed machine says ended its link. None when `key` is not removed, or removed itself.
     pub fn remover_of(&self, key: &KeyId) -> Option<KeyId> {
-        self.removers.get(key).copied()
+        self.removers.get(key).copied().flatten()
+    }
+
+    /// Removed by a counted removal another computer signed, whether or not [`Circle::remover_of`] can name it. False
+    /// for a key that is a member, was never in, or only removed itself.
+    pub fn removed_by_another(&self, key: &KeyId) -> bool {
+        self.removers.contains_key(key)
     }
 
     /// Enrol a paper recovery key (signed by `by`, a computer member); it replaces any earlier one. False only when it
@@ -758,8 +765,9 @@ impl Circle {
                             && rests(x, counted, rv)
                             && alive(k, counted_in(anc[x], seen), seen) != 0
                     });
-                    if let Some(x) = took.last() {
-                        removers.insert(*k, es[x].0);
+                    let named = took.last().map(|x| es[x].0);
+                    if named.is_some() || ones(r & rv).any(|x| es[x].0 != *k) {
+                        removers.insert(*k, named);
                     }
                 }
                 None => {}
@@ -4519,6 +4527,50 @@ mod tests {
             back.remover_of(&desk.key()),
             Some(home.key()),
             "in every order"
+        );
+    }
+
+    /// Two removals at once, neither seeing the other: Desk removes the laptop while Home removes Desk. The laptop is
+    /// out, though no removal of it rests to name a remover: it was removed by another computer all the same, in
+    /// every order. A computer that only removed itself was not.
+    #[test]
+    fn a_computer_two_removals_at_once_took_out_is_removed_by_another_with_no_remover_named() {
+        let (home, desk, laptop) = (id(1), id(2), id(3));
+        let mut c = Circle::found(&home, "Home", 1);
+        c.add(&home, desk.key(), "Desk PC", 2).unwrap();
+        c.add(&home, laptop.key(), "Laptop", 3).unwrap();
+        let before = c.entries().to_vec();
+        let mut at_desk = c.clone();
+        assert_eq!(at_desk.remove(&desk, &laptop.key(), vec![], 4), Ok(true));
+        assert_eq!(c.remove(&home, &desk.key(), vec![], 4), Ok(true));
+        let both: Vec<Signed> = (c.entries().iter())
+            .chain(at_desk.entries())
+            .filter(|e| !before.contains(e))
+            .cloned()
+            .collect();
+        for order in [both.clone(), both.iter().rev().cloned().collect()] {
+            let mut at_laptop = Circle::found(&home, "Home", 1);
+            at_laptop.merge(&before).unwrap();
+            at_laptop.merge(&order).unwrap();
+            assert!(!at_laptop.is_member(&laptop.key()));
+            assert!(at_laptop.was_removed(&laptop.key()));
+            assert_eq!(at_laptop.remover_of(&laptop.key()), None);
+            assert!(
+                at_laptop.removed_by_another(&laptop.key()),
+                "the laptop was taken out by Desk's removal"
+            );
+        }
+        let mut alone = Circle::found(&home, "Home", 1);
+        alone.merge(&before).unwrap();
+        assert_eq!(alone.remove(&laptop, &laptop.key(), vec![], 4), Ok(true));
+        assert!(alone.was_removed(&laptop.key()));
+        assert!(
+            !alone.removed_by_another(&laptop.key()),
+            "it left on its own"
+        );
+        assert!(
+            !alone.removed_by_another(&desk.key()),
+            "Desk is a member there"
         );
     }
 }
