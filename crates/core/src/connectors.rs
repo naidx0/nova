@@ -549,6 +549,9 @@ const SUPERMEMORY_URL: &str = "https://mcp.supermemory.ai/mcp";
 pub const WEB_SEARCH: &str = "web-search";
 pub const WEB_SEARCH_URL: &str = "https://mcp.firecrawl.dev/v2/mcp-oauth";
 pub const WEB_SEARCH_KEY_URL: &str = "https://mcp.firecrawl.dev/v2/mcp";
+/// The authorization server the Web search sign-in must name (its resource metadata's `authorization_servers`, read
+/// 2026-12-03): any other is refused before its metadata is read.
+pub const WEB_SEARCH_ISSUER: &str = "https://www.firecrawl.dev";
 
 /// The only tools of the Web search row an agent sees, calls or counts ([`allowlist`]): search, and reading a page or a
 /// document. Map, crawl, extract, agent and the rest of what the service lists never appear by themselves.
@@ -589,16 +592,44 @@ fn table_of(c: &Connector) -> &'static [(&'static str, Scope)] {
         Kind::Stdio if c.args.iter().any(|a| a == DRIVE_PACKAGE) => DRIVE_TOOLS,
         Kind::Http if url == GITHUB_URL => GITHUB_TOOLS,
         Kind::Http if url == SLACK_URL => SLACK_TOOLS,
-        Kind::Http if allowlist_at(url).is_some() => WEB_SEARCH_TOOLS,
+        Kind::Http
+            if one_slash(&c.url) == WEB_SEARCH_URL || one_slash(&c.url) == WEB_SEARCH_KEY_URL =>
+        {
+            WEB_SEARCH_TOOLS
+        }
         _ => &[],
     }
 }
 
-/// The tools a server at `url` may show, be called for and count, when its row has a list of ours: the Web search
-/// row's two addresses, matched whole (a trailing `/` aside).
+/// `url` with at most one trailing `/` taken off: `a/` is `a`, and `a//` stays another address.
+fn one_slash(url: &str) -> &str {
+    url.strip_suffix('/').unwrap_or(url)
+}
+
+/// An https address as the server it reaches: the host lower-cased with no trailing `.`, the default port, any user
+/// part, query and fragment dropped, and the path with one trailing `/` taken off. `None` for anything else.
+fn reached(url: &str) -> Option<(String, String)> {
+    let rest = url
+        .get(..8)
+        .filter(|s| s.eq_ignore_ascii_case("https://"))
+        .map(|_| &url[8..])?;
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (auth, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = auth.rsplit('@').next().unwrap_or_default();
+    let host = host
+        .strip_suffix(":443")
+        .unwrap_or(host)
+        .trim_end_matches('.');
+    Some((host.to_ascii_lowercase(), one_slash(path).to_string()))
+}
+
+/// The tools a server at `url` may show, be called for and count, when its row has a list of ours: any spelling of an
+/// address that reaches the Web search row's two ([`reached`]), so a custom row someone adds there gets the list too
+/// (fail closed). Only the exact two vet a server ([`vetted`]).
 pub fn allowlist_at(url: &str) -> Option<&'static [(&'static str, Scope)]> {
-    let url = url.trim_end_matches('/');
-    (url == WEB_SEARCH_URL || url == WEB_SEARCH_KEY_URL).then_some(WEB_SEARCH_TOOLS)
+    let at = reached(url)?;
+    let ours = [WEB_SEARCH_URL, WEB_SEARCH_KEY_URL].map(reached);
+    ours.contains(&Some(at)).then_some(WEB_SEARCH_TOOLS)
 }
 
 /// The tools `c` may show, be called for and count (fail closed: a tool its server adds later never appears by itself);
@@ -694,6 +725,26 @@ pub fn limit_in(c: &Connector, reply: &Value) -> Option<Limit> {
     } else {
         None
     }
+}
+
+/// `c` as its list lets it count: a row stored before it had one (or before this build) keeps only its listed tools,
+/// and its measured size (of the whole list) goes. A row with no list, or nothing off it, is as stored.
+pub fn as_listed(c: &Connector) -> std::borrow::Cow<'_, Connector> {
+    let allow = allowlist(c);
+    if !c.tools.iter().any(|t| off_list(allow, t)) {
+        return std::borrow::Cow::Borrowed(c);
+    }
+    let mut c = c.clone();
+    c.tools.retain(|t| !off_list(allow, t));
+    c.read_hints.retain(|t| !off_list(allow, t));
+    c.tool_count = c.tool_count.map(|_| c.tools.len() as u32);
+    (c.tools_bytes, c.tools_tokens) = (None, None);
+    std::borrow::Cow::Owned(c)
+}
+
+/// Whether two JSON-RPC ids answer the same call, as the agent's SDK pairs them ([`id_number`]): `1` and `"1"` are one.
+pub fn same_id(a: &Value, b: &Value) -> bool {
+    a == b || id_number(a).is_some_and(|n| id_number(b) == Some(n))
 }
 
 /// A server we have vetted: the catalogue's own (its exact package or URL), with a table or not. Only its
@@ -1124,7 +1175,10 @@ pub fn totals(all: &[Connector], providers: &[&str], harness_tools: u32) -> Vec<
     providers
         .iter()
         .map(|p| {
-            let on = for_run(all, p, None, 0);
+            let on: Vec<Connector> = for_run(all, p, None, 0)
+                .into_iter()
+                .map(|c| as_listed(c).into_owned())
+                .collect();
             let tools = harness_tools + on.iter().filter_map(|c| c.tool_count).sum::<u32>();
             let est_tokens = on
                 .iter()

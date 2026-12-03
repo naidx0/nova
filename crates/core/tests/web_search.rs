@@ -333,6 +333,91 @@ fn only_the_services_own_refusal_is_read_as_a_limit() {
     );
 }
 
+/// Item 6: any spelling of an address that reaches the server's two paths gets the list (fail closed), and only the
+/// exact two (one trailing `/` aside) are vetted.
+#[test]
+fn every_spelling_of_the_two_addresses_gets_the_list_and_only_the_exact_two_are_vetted() {
+    for url in [
+        "https://MCP.Firecrawl.DEV/v2/mcp",
+        "https://mcp.firecrawl.dev:443/v2/mcp-oauth",
+        "https://someone@mcp.firecrawl.dev/v2/mcp",
+        "https://mcp.firecrawl.dev/v2/mcp?x=1",
+        "https://mcp.firecrawl.dev/v2/mcp-oauth#top",
+        "https://mcp.firecrawl.dev./v2/mcp",
+        "HTTPS://mcp.firecrawl.dev/v2/mcp/",
+    ] {
+        let mut c = row(url);
+        c.id = "custom".into();
+        assert_eq!(allowlist(&c).map(|l| l.len()), Some(3), "{url}");
+        assert_eq!(
+            scope_of(&c, "firecrawl_search", Some(true)),
+            Scope::Write,
+            "{url}: listed, not vetted"
+        );
+    }
+    for url in [
+        "https://mcp.firecrawl.dev/v2/mcp//",
+        "https://mcp.firecrawl.dev:8443/v2/mcp",
+        "https://mcp.firecrawl.dev/V2/mcp",
+    ] {
+        let mut c = row(url);
+        c.id = "custom".into();
+        assert_eq!(allowlist(&c), None, "{url}: another address");
+    }
+    assert_eq!(
+        scope_of(
+            &row(&format!("{WEB_SEARCH_URL}/")),
+            "firecrawl_search",
+            None
+        ),
+        Scope::Read
+    );
+    assert_eq!(
+        scope_of(
+            &row(&format!("{WEB_SEARCH_URL}//")),
+            "firecrawl_search",
+            Some(true)
+        ),
+        Scope::Write,
+        "two slashes are another address"
+    );
+}
+
+/// Item 8: a reply's id pairs with a call's as the agent's SDK pairs them.
+#[test]
+fn a_replys_id_is_the_calls_as_a_number_or_its_string() {
+    assert!(cx::same_id(&json!(1), &json!(1)));
+    assert!(cx::same_id(&json!("1"), &json!(1)));
+    assert!(cx::same_id(&json!("a"), &json!("a")));
+    assert!(!cx::same_id(&json!("2"), &json!(1)));
+    assert!(!cx::same_id(&json!(null), &json!(1)));
+}
+
+/// Item 7: a row stored with the whole list counts as its three in the totals before its next probe; a row with
+/// nothing off its list, or no list, is as stored.
+#[test]
+fn a_row_stored_with_34_tools_counts_three_in_the_totals() {
+    let mut c = row(WEB_SEARCH_URL);
+    c.tools = thirty_four();
+    c.tool_count = Some(34);
+    c.tools_tokens = Some(90_000);
+    c.providers.insert("claude".into(), true);
+    let listed = cx::as_listed(&c);
+    assert_eq!(
+        (listed.tools.len(), listed.tool_count, listed.tools_tokens),
+        (3, Some(3), None)
+    );
+    let t = &cx::totals(&[c.clone()], &["claude"], 0)[0];
+    assert_eq!(t.tools, 3, "{t:?}");
+    assert!(!t.warn);
+    let mut linear = row("https://mcp.linear.app/mcp");
+    linear.tools = thirty_four();
+    assert!(matches!(
+        cx::as_listed(&linear),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
 #[tokio::test]
 async fn a_search_marks_the_run_as_having_read_outside_content() {
     let c = row(WEB_SEARCH_URL);
