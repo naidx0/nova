@@ -908,6 +908,8 @@ impl Live {
         home: PathBuf,
         detect: Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>,
     ) -> Arc<Self> {
+        #[cfg(any(test, feature = "testing"))]
+        test_secrets_in(&data);
         // A handoff claimed by a process that died before it recorded the delivery goes back to waiting.
         let _ = sequence_core::inbox::recover(&store.lock().unwrap());
         // A linked-computer child has no local process to resume. Record its result as unknown and close the local
@@ -8838,9 +8840,112 @@ fn codex_ask_readonly(env: Option<String>) -> bool {
     env.as_deref() != Some("0")
 }
 
+/// Set to `1`, a test build keeps the OS credential store: CI's macOS job runs the tests that cover the real keyring
+/// with it (CONTRIBUTING.md). Unset, a test process never reaches the person's store.
+#[cfg(any(test, feature = "testing"))]
+pub const OS_KEYRING_TEST_VAR: &str = "SEQUENCE_TEST_OS_KEYRING";
+
+/// The debug profile a test engine on `data` names for its process: `<data>/test-profile` (the test's own folder) when
+/// seq-vault would otherwise pick the OS credential store, none when the process is already a debug run (a profile or
+/// a port set) or [`OS_KEYRING_TEST_VAR`] is `1`.
+#[cfg(any(test, feature = "testing"))]
+fn test_profile_for(
+    profile: Option<&std::ffi::OsStr>,
+    port: Option<&std::ffi::OsStr>,
+    os_keyring: Option<&std::ffi::OsStr>,
+    data: &Path,
+) -> Option<PathBuf> {
+    if os_keyring == Some(std::ffi::OsStr::new("1"))
+        || seq_vault::backend_for(profile, port) != seq_vault::Backend::Os
+    {
+        return None;
+    }
+    Some(data.join("test-profile"))
+}
+
+/// Test builds only: a test process keeps its secrets in a throwaway test-only store, never the OS credential store,
+/// whatever reaches `seq_vault::default_store()` behind the engine (the accounts' endpoint keys, the connectors' vault,
+/// the GitHub App sign-in). A fresh unsigned test binary is a new program to the macOS Keychain, so a test that reached
+/// it raised a dialog, stalled an unattended run, and could read or delete the person's own items.
+#[cfg(any(test, feature = "testing"))]
+fn test_secrets_in(data: &Path) {
+    let var = std::env::var_os;
+    if let Some(profile) = test_profile_for(
+        var(seq_vault::DEBUG_PROFILE_VAR).as_deref(),
+        var(seq_vault::DEBUG_PORT_VAR).as_deref(),
+        var(OS_KEYRING_TEST_VAR).as_deref(),
+        data,
+    ) {
+        std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, profile);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test engine names a profile of its own exactly where seq-vault would otherwise pick the OS store.
+    #[test]
+    fn a_test_engine_names_its_own_profile_only_where_the_os_store_would_be_used() {
+        use std::ffi::OsStr;
+        let data = std::env::temp_dir().join("seq-test-secrets-data");
+        let mine = Some(data.join("test-profile"));
+        let set = std::env::temp_dir().join("seq-test-secrets-set");
+        let (port, one) = (Some(OsStr::new("9333")), Some(OsStr::new("1")));
+        assert_eq!(
+            test_profile_for(None, None, None, &data),
+            mine,
+            "unset: the test's own"
+        );
+        assert_eq!(
+            test_profile_for(None, None, Some(OsStr::new("0")), &data),
+            mine,
+            "only 1 keeps the OS store"
+        );
+        assert_eq!(
+            test_profile_for(Some(set.as_os_str()), None, None, &data),
+            None,
+            "a profile set is kept"
+        );
+        assert_eq!(
+            test_profile_for(None, port, None, &data),
+            None,
+            "a port alone: seq-vault refuses, never the OS store"
+        );
+        assert_eq!(
+            test_profile_for(None, None, one, &data),
+            None,
+            "the real keyring, asked for"
+        );
+    }
+
+    /// Every test that starts an engine keeps its secrets off the OS credential store: the GitHub App sign-in, the
+    /// connectors' vault and the accounts' endpoint keys all take `seq_vault::default_store()`.
+    #[test]
+    fn a_test_engine_never_reaches_the_os_credential_store() {
+        for v in [
+            seq_vault::DEBUG_PROFILE_VAR,
+            seq_vault::DEBUG_PORT_VAR,
+            OS_KEYRING_TEST_VAR,
+        ] {
+            std::env::remove_var(v);
+        }
+        assert_eq!(
+            seq_vault::backend(),
+            seq_vault::Backend::Os,
+            "the control: a bare test process picks the OS store"
+        );
+        let dir = scratch("test-secrets");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let seq_vault::Backend::Profile(vault) = seq_vault::backend() else {
+            panic!("a test engine picked {:?}", seq_vault::backend())
+        };
+        assert!(
+            vault.starts_with(&live.data),
+            "{vault:?} in the test's own folder"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use seq_providers::test_support::isolated;
     use seq_providers::{AccountEnv, SessionSpec};
     use sequence_core::approval::Mode;
