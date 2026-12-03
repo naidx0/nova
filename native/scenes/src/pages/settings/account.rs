@@ -1182,8 +1182,8 @@ fn invite(_: &gpui::ClickEvent, w: &mut Window, cx: &mut App) {
     super::navigate(nova_shell::Route::Page(format!("team/{ws}").into()), w, cx);
 }
 
-/// Invite on Personal: why there is no link, and what to do instead (its toast's action is Add friend).
-pub const PERSONAL_INVITE: &str = "Personal is just yours, so it has no invite link. Add a friend to message them or bring them into a chat.";
+/// Invite on Personal: why nobody joins it, and what to do instead (its toast's action is Add friend).
+pub const PERSONAL_INVITE: &str = "Personal is only yours, so add a friend to message them or bring them into a chat.";
 
 /// The Members search field's key.
 pub const MEMBER_SEARCH: &str = "members";
@@ -1255,6 +1255,14 @@ mod tests {
     fn the_sign_in_line_is_what_it_adds() {
         assert!(!SIGN_IN_NOTE.starts_with("Optional"), "{SIGN_IN_NOTE}");
         assert!(SIGN_IN_NOTE.starts_with("Sign in to"), "{SIGN_IN_NOTE}");
+    }
+
+    /// Invite on Personal says in one sentence why and what works instead; nothing has invite links any more, so it
+    /// names none.
+    #[test]
+    fn the_personal_invite_line_is_one_sentence_with_no_link() {
+        assert!(!PERSONAL_INVITE.to_lowercase().contains("link"), "{PERSONAL_INVITE}");
+        assert!(PERSONAL_INVITE.ends_with('.') && !PERSONAL_INVITE.trim_end_matches('.').contains(". "), "one sentence: {PERSONAL_INVITE}");
     }
 
     /// Members > Invite on a person's data with Personal alone toasted the core's refusal as
