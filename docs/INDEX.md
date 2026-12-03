@@ -21,6 +21,7 @@ and the doc gets fixed.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The layout, the event protocol, approvals and the data model |
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | How we treat each other |
 | [SECURITY.md](../SECURITY.md) | How to report a vulnerability privately |
+| [SIGNING.md](SIGNING.md) | What a release signs, what it does not, and the release key |
 
 Reference for contributors, checked by tests: [CORE-API.md](CORE-API.md) (the JSON contract between the core, `seqd` and
 the app), [CODEMAP.md](CODEMAP.md) (one line per crate, module and script) and [design/TOKENS.md](design/TOKENS.md)
