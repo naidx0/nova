@@ -348,7 +348,8 @@ pub fn passes(id: &str) -> usize {
     if id == "ob-tabs-menu" {
         return 5;
     }
-    if matches!(id, "617n" | "617s" | "201w" | "p02a" | "604p" | "604q" | "604r" | "604s" | "102qm" | "102sn" | "102sp" | "102so" | "102st" | "i-thread-menu" | "i-settle-menu" | "i-settled-menu" | "i-final-archive" | "i-final-archive-12" | "ob-under-open" | "ob-panels" | "ob-browser") || id.starts_with("ob-tabs-") { 3 } else { 2 }
+    // 101rc, 101r, 101rb: the computer list or the folder sheet opens off New's first drawing.
+    if matches!(id, "617n" | "617s" | "201w" | "101rc" | "101r" | "101rb" | "p02a" | "604p" | "604q" | "604r" | "604s" | "102qm" | "102sn" | "102sp" | "102so" | "102st" | "i-thread-menu" | "i-settle-menu" | "i-settled-menu" | "i-final-archive" | "i-final-archive-12" | "ob-under-open" | "ob-panels" | "ob-browser") || id.starts_with("ob-tabs-") { 3 } else { 2 }
 }
 
 pub fn find(id: &str) -> Option<&'static Scene> {

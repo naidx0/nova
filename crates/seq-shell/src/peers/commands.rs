@@ -847,46 +847,76 @@ pub(crate) fn share_tap(
 /// The store thread a peer prompt runs in here: the owner's own thread for a guest's prompt in a shared thread's chat;
 /// for a linked computer's thread, a thread of its own here named as it is there (`place.thread`), so each of the
 /// person's threads keeps its own conversation and session; else the chat agent's thread. Made once (in `folder`, with
-/// `provider`).
+/// `provider`); a new thread for a linked computer's asking thread only while it has room
+/// ([`super::machine::MAX_ASKED_THREADS`] open here), else the words why not.
 pub(crate) fn run_thread(
     peers: &Peers,
     store: &Mutex<sequence_core::Store>,
     req: &RunRequest,
     provider: &str,
     folder: &Path,
-) -> Option<i64> {
+) -> Result<i64, String> {
     let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
     let asked = req.place.thread.as_deref();
-    let guest = store.lock().ok().and_then(|s| guest_thread(&s, chat));
-    match peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
-        _ if guest.is_some() => guest,
-        Ok(Some(t)) => Some(t),
-        _ => {
-            let title = match (asked, req.place.title.as_deref()) {
-                (Some(_), Some(title)) => title.to_string(),
-                _ => {
-                    let chat_title =
-                        (peers.with(|m| Ok(m.chat_meta_title(chat)))).unwrap_or_default();
-                    format!("{chat_title} (peer chat)")
-                }
-            };
-            let folder = folder.to_string_lossy().into_owned();
-            let made = store.lock().unwrap().create_thread_as(
-                &title,
-                provider,
-                None,
-                "member",
-                Some(&folder),
-            );
-            match made {
-                Ok(t) => {
-                    let _ = peers.with(|m| m.set_thread_asked(chat, agent, asked, t));
-                    Some(t)
-                }
-                Err(_) => None,
+    if let Some(t) = store.lock().ok().and_then(|s| guest_thread(&s, chat)) {
+        return Ok(t);
+    }
+    // The threads that computer opened here as they are now: one deleted here is forgotten (its place back, and a new
+    // thread if its asking thread asks again), and one archived here gives its place back.
+    let mut shut = std::collections::BTreeSet::new();
+    if asked.is_some() {
+        let mine = peers.with(|m| Ok(m.asked_threads(chat)))?;
+        let mut gone = std::collections::BTreeSet::new();
+        {
+            let s = store.lock().unwrap();
+            for (key, t) in mine {
+                match s.thread(t).map_err(|e| e.to_string())? {
+                    None => gone.insert((key, t)),
+                    Some(row) if row.archived => shut.insert(t),
+                    Some(_) => false,
+                };
             }
         }
+        if !gone.is_empty() {
+            peers.with(|m| m.forget_asked_threads(chat, &gone))?;
+        }
     }
+    if let Ok(Some(t)) = peers.with(|m| Ok(m.thread_asked(chat, agent, asked))) {
+        return Ok(t);
+    }
+    // A thread it asks from that is new here: only while that computer has room for one more.
+    if asked.is_some() {
+        peers.with(|m| m.asked_thread_room(chat, &shut))?;
+    }
+    let title = match (asked, req.place.title.as_deref()) {
+        (Some(_), Some(title)) => title.to_string(),
+        _ => {
+            let chat_title = (peers.with(|m| Ok(m.chat_meta_title(chat)))).unwrap_or_default();
+            format!("{chat_title} (peer chat)")
+        }
+    };
+    let folder = folder.to_string_lossy().into_owned();
+    let t = (store.lock().unwrap())
+        .create_thread_as(&title, provider, None, "member", Some(&folder))
+        .map_err(|_| "no thread for the run".to_string())?;
+    keep_asked(peers, store, (chat, agent, asked), t, &shut)
+}
+
+/// Keep `t`, just made, as the thread `chat`'s agent runs in for the thread `asked` from: the thread to run in, which is
+/// another when a second ask from that asking thread kept its own first. Not kept, `t` goes again (another ask may also
+/// have taken the last place meanwhile).
+fn keep_asked(
+    peers: &Peers,
+    store: &Mutex<sequence_core::Store>,
+    (chat, agent, asked): (&str, &str, Option<&str>),
+    t: i64,
+    shut: &std::collections::BTreeSet<i64>,
+) -> Result<i64, String> {
+    let kept = peers.with(|m| m.set_thread_asked(chat, agent, asked, t, shut));
+    if kept != Ok(t) {
+        let _ = store.lock().unwrap().discard_thread(t);
+    }
+    kept
 }
 
 /// Why a run another of the person's computers placed in `folder` here (New on another computer) may not run there: a
@@ -902,6 +932,44 @@ fn placed_refusal(
         .allows(&folder.to_string_lossy())
         .err()
         .map(|e| e.message)
+}
+
+/// An agent for `thread` is about to work in `cwd`: a process about to start, its slot held, or a warm one about to take
+/// the turn. When the thread's current run is a placed one, or it is a side thread of one, `cwd` must still be a folder
+/// this computer shares, as it is now ([`placed_refusal`]'s rule): the wait for a slot can last minutes. A writing side
+/// thread works in its own worktree, this computer's copy in its own data (never shared) of the folder it was made
+/// from, which must be. Any other thread's agent works where it works. An unreadable mark refuses.
+pub(crate) fn vet_placed_open(
+    store: &Mutex<sequence_core::Store>,
+    thread: i64,
+    cwd: &Path,
+) -> Result<(), String> {
+    let s = store.lock().unwrap();
+    match s.placed_run(thread) {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            let at = match s.thread_worktree(thread) {
+                Ok(Some((dir, from))) if std::fs::canonicalize(&dir).is_ok_and(|d| d == cwd) => {
+                    from
+                }
+                _ => cwd.to_string_lossy().into_owned(),
+            };
+            (sequence_core::envapi::Roots::here(&s))
+                .allows(&at)
+                .map(|_| ())
+                .map_err(|e| e.message)
+        }
+        Err(e) => Err(format!("Could not read where this run was placed: {e}")),
+    }
+}
+
+/// Marks `thread`'s current run as placed or not (`Store::set_placed_run`): `start_run` sets it for a placed run and
+/// removes it for one that is not, and it outlasts a restart, so the resume after a usage limit is covered too
+/// ([`vet_placed_open`]).
+fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -> R<()> {
+    (store.lock().unwrap())
+        .set_placed_run(thread, placed)
+        .map_err(|e| format!("Could not keep where this run was placed: {e}"))
 }
 
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
@@ -941,14 +1009,23 @@ fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
             });
             return;
         }
-        let thread = run_thread(&peers, &app.store, &req, &plan.provider, &plan.folder);
-        let Some(thread_id) = thread else {
+        let thread_id = match run_thread(&peers, &app.store, &req, &plan.provider, &plan.folder) {
+            Ok(t) => t,
+            Err(why) => {
+                let _ = peers.with(|m| {
+                    m.run_failed(&chat, &run, &why, now_ms());
+                    Ok(())
+                });
+                return;
+            }
+        };
+        if let Err(why) = mark_placed(&app.store, thread_id, req.place.folder.is_some()) {
             let _ = peers.with(|m| {
-                m.run_failed(&chat, &run, "no thread for the run", now_ms());
+                m.run_failed(&chat, &run, &why, now_ms());
                 Ok(())
             });
             return;
-        };
+        }
         let (account_paths, account_ids) = live.account_protection(&plan.provider);
         let _ = peers.with(|m| {
             m.protect_run_accounts(&chat, &run, &account_paths, &account_ids);
@@ -1933,6 +2010,9 @@ fn seen_due(seen: &mut std::collections::HashMap<KeyId, i64>, key: KeyId, now: i
 }
 
 #[cfg(test)]
+mod placed_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2245,6 +2325,140 @@ mod tests {
         let n = p.with(|m| Ok(m.notice())).unwrap();
         assert_eq!(n["text"], seq_peer::RISK_NOTICE);
         assert_eq!(n["given"], Value::Null);
+    }
+
+    /// One linked computer has at most so many threads open here for the threads it asks from. Past that a new asking
+    /// thread is refused in words that say what to do and nothing is made; one deleted here gives its place back, and so
+    /// does one archived here; a known asking thread still runs; another link has room of its own.
+    #[test]
+    fn a_link_has_at_most_so_many_threads_open_here() {
+        use super::super::machine::MAX_ASKED_THREADS;
+        let peers = lone_peers();
+        let store = Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let from = |chat: &str, uid: &str| RunRequest {
+            chat_id: chat.into(),
+            run: format!("r-{uid}"),
+            provider: "claude".into(),
+            pilot: None,
+            prompt: seq_peer::PeerPrompt {
+                chat_id: chat.into(),
+                message_id: format!("m-{uid}"),
+                agent: "claude".into(),
+                from: "bo".into(),
+                from_name: "Bo".into(),
+                from_key: seq_peer::id::Identity::from_seed(&[2; 32]).key(),
+                billed_to: "bo".into(),
+                text: "hi".into(),
+                hops: 0,
+                own: true,
+                chain: vec!["bo".into()],
+                origin_unknown: false,
+                root_run: String::new(),
+                settings: RunSettings::default(),
+            },
+            project: Some(dir.path().to_path_buf()),
+            place: seq_peer::social::DevicePlace {
+                thread: Some(uid.into()),
+                title: Some(uid.into()),
+                folder: None,
+            },
+            fetch: FetchConfig::default(),
+            hosted: true,
+        };
+        let open = |chat: &str, uid: &str| {
+            run_thread(&peers, &store, &from(chat, uid), "claude", dir.path())
+        };
+        let count = || store.lock().unwrap().threads().unwrap().len();
+        let threads: Vec<i64> = (0..MAX_ASKED_THREADS)
+            .map(|i| open("dev-a", &format!("u{i}")).unwrap())
+            .collect();
+        assert!(open("dev-a", "one-more").is_err(), "full");
+        assert_eq!(count(), MAX_ASKED_THREADS, "nothing made past it");
+        store.lock().unwrap().discard_thread(threads[0]).unwrap();
+        let more = open("dev-a", "one-more").expect("a deleted thread gives its place back");
+        let why = open("dev-a", "two-more").unwrap_err();
+        assert!(why.contains(&MAX_ASKED_THREADS.to_string()), "{why}");
+        assert!(why.contains("Archive or delete one of them there"), "{why}");
+        (store.lock().unwrap())
+            .set_archived(threads[1], true, sequence_core::store::ArchiveSource::Menu)
+            .unwrap();
+        assert!(
+            open("dev-a", "two-more").is_ok(),
+            "an archived thread gives its place back"
+        );
+        assert_eq!(open("dev-a", "three-more").unwrap_err(), why, "full again");
+        assert_eq!(
+            open("dev-a", "u3"),
+            Ok(threads[3]),
+            "a known asking thread still runs"
+        );
+        assert_eq!(open("dev-a", "one-more"), Ok(more));
+        assert!(open("dev-b", "u0").is_ok(), "another link's room");
+    }
+
+    /// Peer chats on a machine of their own, on a network nobody else is on.
+    fn lone_peers() -> Peers {
+        let net = super::super::net::MemNetwork::new();
+        let factory: super::super::machine::NetFactory = Box::new(move |id, _| {
+            Ok(Box::new(net.join(id.key())) as Box<dyn super::super::net::Net>)
+        });
+        let m = Machine::with_db(
+            super::super::store::PeerDb::memory().unwrap(),
+            &super::super::testing::MemVault::default(),
+            "Home",
+            factory,
+            1,
+        )
+        .unwrap();
+        Arc::new(PeersApp::on(m))
+    }
+
+    /// A thread just made for a new asking thread's run is kept once, or goes again: refused because the link took its
+    /// last place meanwhile, and made by a second ask from the same asking thread at the same time as the first, whose
+    /// thread the run uses instead.
+    #[test]
+    fn a_thread_made_for_an_ask_and_not_kept_goes_again() {
+        use super::super::machine::MAX_ASKED_THREADS;
+        let peers = lone_peers();
+        let store = Mutex::new(sequence_core::Store::memory_db().unwrap());
+        let none = std::collections::BTreeSet::new();
+        let made = |title: &str| {
+            (store.lock().unwrap())
+                .create_thread_as(title, "claude", None, "member", None)
+                .unwrap()
+        };
+        let alive = |t: i64| store.lock().unwrap().thread(t).unwrap().is_some();
+        peers
+            .with(|m| {
+                for i in 0..MAX_ASKED_THREADS {
+                    let uid = format!("u{i}");
+                    m.set_thread_asked("dev-a", "claude", Some(&uid), 10_000 + i as i64, &none)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let t = made("one-more");
+        let why = keep_asked(
+            &peers,
+            &store,
+            ("dev-a", "claude", Some("one-more")),
+            t,
+            &none,
+        )
+        .unwrap_err();
+        assert!(why.contains("Archive or delete one of them there"), "{why}");
+        assert!(!alive(t), "the refused thread is gone");
+        let first = made("first");
+        let asks = ("dev-b", "claude", Some("u-new"));
+        assert_eq!(keep_asked(&peers, &store, asks, first, &none), Ok(first));
+        let second = made("second");
+        assert_eq!(
+            keep_asked(&peers, &store, asks, second, &none),
+            Ok(first),
+            "the run uses the thread kept first"
+        );
+        assert!(alive(first) && !alive(second), "the second goes");
     }
 
     // Changed contract (#1676): the answer used to send every message kind unscrubbed and filtered a memory scope
