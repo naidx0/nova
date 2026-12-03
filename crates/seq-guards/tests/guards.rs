@@ -1356,7 +1356,7 @@ fn a_module_declared_with_any_visibility_is_read() {
         let src = tree_of(&[
             (
                 "y/src/lib.rs",
-                format!("mod a;\n#[cfg(test)]\n#[path = \"a/x.rs\"]\nmod again;\n"),
+                "mod a;\n#[cfg(test)]\n#[path = \"a/x.rs\"]\nmod again;\n".to_string(),
             ),
             ("y/src/a.rs", format!("{vis}mod x;\n")),
             ("y/src/a/x.rs", u.to_string()),
