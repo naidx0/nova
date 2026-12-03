@@ -854,8 +854,8 @@ pub fn gap(prev: &Item, next: &Item) -> f32 {
             },
         ) if text.is_empty() => 0.0,
         (_, Seen { .. }) => 6.0,
-        (Day(_), _) => 14.0,
-        (_, Day(_)) => 30.0,
+        (Day(_) | Switch(_), _) => 14.0,
+        (_, Day(_) | Switch(_)) => 30.0,
         (_, ModelPick(_)) => 16.0,
         // BRAND.md 6 and 16: one bubble per thought, 8 apart within a speaker's run; 12 from the working line to the
         // answer under it; 24 between turns.
@@ -1291,6 +1291,10 @@ pub fn render(
             .items_center()
             .child(label(text.clone(), Role::META, t0.text3))
             .into_any_element(),
+        Item::Switch(s) => {
+            let again = super::switch::last_turn(&view.read(cx).model.items, ui.ix);
+            super::switch::row(ui.ix, s, again, view, window, cx)
+        }
         Item::Status(rows) => status_card(rows, ui.dm, cx),
         Item::Denied { what, why, link } => denied_card(what, why, link, ui.dm, cx),
         Item::Connect { connector, name } => connect_card(connector, name, ui.dm, cx),
@@ -2360,7 +2364,7 @@ pub fn code_just_copied(key: &str) -> bool {
 
 /// Copy on a code card's header (T3 Code's MarkdownCodeBlock copy, MIT, T3 Tools Inc.): the code without its last
 /// newline to the clipboard, and a check for a moment after.
-fn copy_code_button(key: SharedString, code: String, _window: &mut Window) -> gpui::Stateful<gpui::Div> {
+fn copy_code_button(key: SharedString, code: SharedString, _window: &mut Window) -> gpui::Stateful<gpui::Div> {
     let done = code_just_copied(&key);
     let sel = format!("card-copy-{key}");
     let id = gpui::ElementId::Name(format!("card-copy-{key}").into());
@@ -2371,7 +2375,7 @@ fn copy_code_button(key: SharedString, code: String, _window: &mut Window) -> gp
         .tooltip(nova_kit::overlays::Tooltip::text(if done { CODE_COPIED } else { COPY_CODE }))
         .child(Button::icon_only(id, if done { "check" } else { "copy" }).icon_size(12.).on_click(move |_, window, cx| {
             cx.stop_propagation();
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_string()));
             CODE_COPIED_AT.with(|c| *c.borrow_mut() = Some((key.clone(), std::time::Instant::now())));
             window.refresh();
             let w = window.window_handle();
@@ -2805,13 +2809,55 @@ pub fn code_cap(body_h: f32) -> f32 {
     (body_h * CODE_CAP).floor()
 }
 
+/// A code block's text as its card draws it: tabs as spaces, no trailing newline, and its first line for the folded
+/// header. Built once where the text holds still (the handed text's popover), else on each draw.
+#[derive(Clone)]
+pub(crate) struct Code {
+    pub text: SharedString,
+    pub first: SharedString,
+}
+
+impl Code {
+    pub(crate) fn of(text: &str) -> Code {
+        #[cfg(test)]
+        CODES.with(|n| n.set(n.get() + 1));
+        let text = text.trim_end_matches('\n').replace('\t', "    ");
+        let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string().into();
+        Code { text: text.into(), first }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static CODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a card's code text was built ([`Code::of`]). Counted in the tests alone.
+#[cfg(test)]
+pub fn codes_built() -> usize {
+    CODES.with(std::cell::Cell::get)
+}
+
 /// A code block in the chat as a card: its language and the controls on a header row, the code under it; folded, one
 /// line with the code's first line; closed, nothing.
-fn code_card(
+pub(crate) fn code_card(
     ix: usize,
     n: usize,
     lang: Option<&str>,
     text: &str,
+    view: &Entity<ThreadView>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    code_card_of(ix, n, lang, &Code::of(text), view, window, cx)
+}
+
+/// [`code_card`] of a code text already built.
+pub(crate) fn code_card_of(
+    ix: usize,
+    n: usize,
+    lang: Option<&str>,
+    code: &Code,
     view: &Entity<ThreadView>,
     window: &mut Window,
     cx: &mut App,
@@ -2825,12 +2871,6 @@ fn code_card(
         return None;
     }
     let t = cx.theme().clone();
-    let code = text.trim_end_matches('\n').replace('\t', "    ");
-    let first: String = code
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or_default()
-        .to_string();
     let name: SharedString = lang
         .filter(|l| !l.is_empty())
         .unwrap_or("Code")
@@ -2853,10 +2893,10 @@ fn code_card(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .when(folded, |d| {
-                    d.child(mono(SharedString::from(first), 13., t.text2))
+                    d.child(mono(code.first.clone(), 13., t.text2))
                 }),
         )
-        .child(copy_code_button(key.clone(), code.clone(), window))
+        .child(copy_code_button(key.clone(), code.text.clone(), window))
         .child(card_controls(key.clone(), folded, view));
     // A long output scrolls inside its card (it could not be scrolled before): at most
     // CODE_CAP of the window's height, its own scroll and bar; the wheel is the kit's smooth one.
@@ -2891,8 +2931,12 @@ fn code_card(
                 .bg(t.border_strong)
                 .debug_selector(move || format!("code-bar-{ix}-{n}"))
         });
+        // Held shorter than its cap (a popover's room), the code scrolls in what is left.
         div()
             .relative()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .id(gpui::ElementId::Name(
@@ -2911,7 +2955,7 @@ fn code_card(
                             .font_family(nova_kit::typeface::MONO)
                             .text_color(t.text1)
                             .debug_selector(|| "md-code".into())
-                            .child(code),
+                            .child(code.text.clone()),
                     ),
             )
             .children(bar)
@@ -2921,6 +2965,7 @@ fn code_card(
             .debug_selector(move || sel.clone())
             .w_full()
             .min_w(px(0.))
+            .min_h(px(0.))
             .rounded(u(6.))
             .bg(t.fill)
             .flex()

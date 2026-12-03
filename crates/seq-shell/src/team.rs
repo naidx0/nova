@@ -295,6 +295,8 @@ struct SessionRunner<'a> {
     turning: Turning<'a>,
     /// Each Pilot answering in a room this turn and its own chat, which keeps its run (`own_chat`).
     own: Mutex<Vec<(String, i64)>>,
+    /// The thread's own agent's turn in its own chat: what its send planned (`Api::own_turn`), for its run.
+    own_turn: Mutex<Option<crate::context_handoff::OwnRun>>,
 }
 
 impl gc::MemberRunner for SessionRunner<'_> {
@@ -305,6 +307,17 @@ impl gc::MemberRunner for SessionRunner<'_> {
         on: &'a (dyn Fn(&sequence_core::AgentEvent) + Sync),
     ) -> Result<String, gc::TurnError> {
         self.turning.set(Some(&t.id));
+        // Taken before any way out: each one settles a handoff its agent never took (dropped on a stop's abort too).
+        let mut own_turn = self
+            .own_turn
+            .lock()
+            .unwrap()
+            .take_if(|o| o.own.member == t.id);
+        let no_start = |o: &Option<crate::context_handoff::OwnRun>| {
+            if let Some(o) = o {
+                o.unsent(crate::context_handoff::Unsent::NoStart);
+            }
+        };
         let own = self
             .own
             .lock()
@@ -314,26 +327,33 @@ impl gc::MemberRunner for SessionRunner<'_> {
             .map(|x| x.1);
         let (agent, hub) = (t.agent.as_str(), &self.api.hub);
         let Some(lv) = self.live.clone() else {
+            no_start(&own_turn);
             let line = "the run engine has not started. Restart the app, then send again.";
             return Err(gc::TurnError::Spawn(line.into()));
         };
         let found = lv.detected().into_iter().find(|d| d.kind == agent);
         let Some(program) = found.map(|d| d.path) else {
+            no_start(&own_turn);
             let missing = format!("{agent} is not installed or not signed in on this computer. Install it or sign in, then send again.");
             let line = crate::turn::not_connected(agent).unwrap_or(missing);
             return Err(gc::TurnError::Spawn(line));
         };
         if !seq_providers::chat_runnable(agent) {
+            no_start(&own_turn);
             let product = sequence_core::brand::PRODUCT;
             let line = format!("{product} cannot run {agent} in a chat yet.");
             return Err(gc::TurnError::Spawn(line));
         }
-        let run_id = self.api.runs.run_id(self.thread, agent);
+        let run_id = own_turn.as_ref().map_or_else(
+            || self.api.runs.run_id(self.thread, agent),
+            |o| o.own.run.clone(),
+        );
         // The chat's workspace policy bars this agent or caps the run (lane p7); a barred teammate refuses before
         // its session starts.
         let ws_policy =
             crate::live::workspace_policy_of(&self.api.store.lock().unwrap(), self.thread);
         if let Some(why) = ws_policy.as_ref().and_then(|p| p.agent_denial(agent)) {
+            no_start(&own_turn);
             return Err(gc::TurnError::Spawn(why));
         }
         hub.set_run_mode(&run_id, member_mode(hub, t));
@@ -368,10 +388,29 @@ impl gc::MemberRunner for SessionRunner<'_> {
             .open_member(agent, program, self.thread, &run_id, &t.id, extra, folder)
             .await;
         match opened {
-            Err(why) => Err(gc::TurnError::Spawn(crate::turn::start_failure(
-                agent, &why,
-            ))),
-            Ok(session) => {
+            Err(why) => {
+                no_start(&own_turn);
+                Err(gc::TurnError::Spawn(crate::turn::start_failure(
+                    agent, &why,
+                )))
+            }
+            Ok(opened) => {
+                let resumed = opened.resumed || opened.warm;
+                let (session, prompt) = match own_turn.as_mut() {
+                    Some(o) => {
+                        let (session, prompt, mark) = crate::context_handoff::own_open(
+                            &self.api.store,
+                            self.thread,
+                            &o.own,
+                            opened.session,
+                            resumed,
+                            prompt,
+                        );
+                        o.mark = Some(mark);
+                        (session, prompt)
+                    }
+                    None => (opened.session, prompt.to_string()),
+                };
                 // A coding thread keeps the run inline as it goes, as a one-on-one turn does (`keeps_run_here`).
                 // Under its member id in this chat (`mate:<id>`), as its reply row is stored.
                 let by = {
@@ -384,9 +423,11 @@ impl gc::MemberRunner for SessionRunner<'_> {
                     here.then(|| member.map_or_else(|| t.id.clone(), |m| m.id))
                 };
                 let by = by.as_deref();
-                Ok(self
-                    .drive(&lv, session, agent, &run_id, prompt, own, by, on)
-                    .await)
+                let reply = self
+                    .drive(&lv, session, agent, &run_id, &prompt, own, by, on)
+                    .await;
+                // Dropped here, `own_turn` settles a handoff the run never delivered.
+                Ok(reply)
             }
         }
     }
@@ -564,6 +605,16 @@ impl Api {
             .and_then(|p| std::fs::canonicalize(p).ok())
             .filter(|p| p.is_dir())
             .map(|p| p.to_string_lossy().into_owned());
+        // The thread's own agent decides at send as a one-to-one turn does (docs/CORE-API.md "Context handoff"). When not
+        // even the frame fits, the message is kept under the row that says why, and nothing runs.
+        let own_turn = match self.own_turn(&chat_id, thread_id, &to, &text) {
+            Ok(own) => own,
+            Err(why) => {
+                let _ =
+                    gc::begin_chat_turn(&store.lock().unwrap(), &chat_id, thread_id, &from, &text);
+                return Err(why);
+            }
+        };
         let runner = SessionRunner {
             api: self,
             live: self.live.get().cloned(),
@@ -576,6 +627,11 @@ impl Api {
                 chat: chat_id.clone(),
             },
             own: Default::default(),
+            own_turn: Mutex::new(
+                own_turn
+                    .zip(self.live.get().cloned())
+                    .map(|(o, lv)| crate::context_handoff::OwnRun::new(o, lv, thread_id)),
+            ),
         };
         let out = gc::chat_turn_run(
             |f| f(&store.lock().unwrap()),
@@ -626,6 +682,7 @@ impl Api {
                 chat,
             },
             own: Default::default(),
+            own_turn: Default::default(),
         };
         gc::handoff_reply_run(
             |f| f(&store.lock().unwrap()),
@@ -762,6 +819,7 @@ impl Api {
                     chat: gc::chat_id_of(thread),
                 },
                 own: Default::default(),
+                own_turn: Default::default(),
             },
         )
         .await

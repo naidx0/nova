@@ -2736,13 +2736,12 @@ impl Live {
         mate: &str,
         extra: Vec<String>,
         project: Option<PathBuf>,
-    ) -> Result<Box<dyn Session>, String> {
+    ) -> Result<OpenedSession, String> {
         let how = Opening::Member(mate);
         self.open_with(
             agent, program, thread_id, run_id, 0, extra, project, how, None,
         )
         .await
-        .map(|opened| opened.session)
     }
 
     /// A chat turn's session (decision D1): the thread's warm session when nothing that shaped it changed
