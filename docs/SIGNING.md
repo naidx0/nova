@@ -11,16 +11,18 @@ sha256 and size). `scripts/release.mjs` signs the line `nova-release-manifest-v1
 The app (`crates/seq-shell/src/update.rs`) checks that signature against the public keys in `RELEASE_KEYS` before it
 reads the manifest, then checks the archive against the sha256 in those verified bytes. When a release does not verify,
 the check is refused: the Updates card says "Nova found an update it could not verify, so it was not downloaded.",
-offers nothing, and withdraws an update already downloaded and waiting for a restart. Releases tagged before 0.2.3
-(`FIRST_SIGNED`) were published unsigned; they are dropped without a word.
+offers nothing, and withdraws an update already downloaded and waiting for a restart. A start puts in place only an
+update a verifying build staged. A failing release tagged with a whole version before 0.2.3 (`FIRST_SIGNED`), published
+before signing began, is dropped without a word; any other tag on a failing release is refused.
 
 ## What is not
 
 - The app is not code signed (no Apple Developer ID, no Authenticode), so the first open asks once (`docs/INSTALL.md`).
 - The installers (`scripts/install.sh`, `scripts/install.ps1`) check only a sha256 published in the same place as the
   archive: whoever can change the release can change both.
-- A feed can always withhold. Whoever controls it can stop offering updates or keep offering an older signed one;
-  signing proves who made an update, not that it is the newest.
+- A feed can always withhold. Whoever controls it can stop offering updates or keep offering an older signed one, and
+  removing `nova.json` from a release withholds it (installs skip such a release, as 0.1.x has none) and installs
+  nothing. Signing proves who made an update, not that it is the newest.
 - It does not protect a computer that already runs malware.
 - `.github/workflows/release.yml` signs nothing and publishes no `nova.json`, so the updater ignores what it publishes.
   `scripts/release-local.sh` builds and packs only; signing, tagging and publishing are the maintainer's.
@@ -46,10 +48,19 @@ app it just built would not verify that signature.
 
 ## Rotation, loss and leaks
 
-- The app accepts a manifest signed by any key in `RELEASE_KEYS`. To rotate, publish one release signed by the old key
-  that lists both keys; sign the next ones with the new key and drop the old one from the list. `release-key.mjs` keeps
-  one keychain item, so keeping two keys at once is left for the first rotation.
-- Lost: no installed Nova accepts an update again, and people update with the installer. Make a new key with
-  `--replace`, list it, and say so in the release notes.
-- Leaked: whoever holds it can sign an update every installed Nova accepts. Publish at once a release signed by it that
-  lists only a new key, and ask everyone to update; until they do, the leaked key still works for them.
+A build trusts the keys in `RELEASE_KEYS` and treats a failing release tagged before `FIRST_SIGNED` as history: those
+two constants are all that moves.
+
+- Rotation, in two releases (`a_rotation_as_signing_md_gives_it_ends_with_installs_that_update` walks it):
+  1. `node scripts/release-key.mjs --item nova-release-key-2` makes the new key beside the old one. Add its public key
+     to `RELEASE_KEYS` and publish the next release as usual, signed by the old key: installs take it and trust both.
+  2. For the release after, drop the old key, set `FIRST_SIGNED` to this release's version (what the old key signed is
+     history to it), and sign with `node scripts/release.mjs <version> --item nova-release-key-2`, as every release
+     after it.
+  An install that has not taken the first by the time the second is out is refused on every check and updates once with
+  the installer, so leave time between the two.
+- Lost: no install accepts an update again. Make a new key (`--replace` if the old item is still there), list only it,
+  set `FIRST_SIGNED` to the next release's version, and say in its notes that it is installed with the installer; later
+  releases update as before.
+- Leaked: rotate at once, the second release right after the first. Until an install takes the second, the leaked key
+  can still sign an update it accepts.
