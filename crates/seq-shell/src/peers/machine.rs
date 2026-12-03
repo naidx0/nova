@@ -367,6 +367,9 @@ pub struct Machine {
     queued: BTreeMap<String, (PeerPrompt, bool)>,
     /// The same for runs that showed an event and have not ended: the next launch ends them with the reason.
     begun: BTreeMap<String, (PeerPrompt, bool)>,
+    /// Where a queued run of a linked computer was asked to run ([`seq_peer::social::DevicePlace`]), by `chat/run`,
+    /// kept with `queued`: the ask that placed it is held only in memory, and a run started again runs there too.
+    placed: BTreeMap<String, seq_peer::social::DevicePlace>,
     queued_dirty: bool,
     active: HashMap<(String, String), Active>,
     runner: bool,
@@ -651,6 +654,7 @@ impl Machine {
             events: vec![],
             runs: vec![],
             queued: BTreeMap::new(),
+            placed: BTreeMap::new(),
             begun: BTreeMap::new(),
             queued_dirty: false,
             active: HashMap::new(),
@@ -881,9 +885,12 @@ impl Machine {
         let cut: BTreeMap<String, (PeerPrompt, bool)> =
             self.db.get("runs_begun")?.unwrap_or_default();
         self.queued_dirty = !unstarted.is_empty() || !cut.is_empty();
+        self.placed = self.db.get("runs_placed")?.unwrap_or_default();
         for (p, hosted) in unstarted.into_values() {
             self.queue_runs(vec![p], hosted);
         }
+        let queued = &self.queued;
+        self.placed.retain(|k, _| queued.contains_key(k));
         for (p, hosted) in cut.into_values() {
             let run = run_id(&p.message_id, &p.agent);
             if hosted {
@@ -1760,6 +1767,12 @@ impl Machine {
                 false => Default::default(),
             };
             let run = run_id(&p.message_id, &p.agent);
+            let key = format!("{}/{run}", p.chat_id);
+            // Started again at launch: where its ask placed it, kept with the run.
+            if place.is_none() {
+                place = self.placed.get(&key).cloned().unwrap_or_default();
+            }
+            let asked = place.clone();
             let mut project = self.chat_meta(&p.chat_id).and_then(|m| m.project.clone());
             // Started on this computer from another of the person's (New on another computer): in the folder picked here.
             let placed = self.placed_folder(place.folder.as_deref(), project.as_deref());
@@ -1833,8 +1846,10 @@ impl Machine {
                     continue;
                 }
             }
-            self.queued
-                .insert(format!("{}/{run}", p.chat_id), (p.clone(), hosted));
+            self.queued.insert(key.clone(), (p.clone(), hosted));
+            if !asked.is_none() {
+                self.placed.insert(key, asked);
+            }
             self.queued_dirty = true;
             self.runs.push(RunRequest {
                 chat_id: p.chat_id.clone(),
@@ -1936,9 +1951,14 @@ impl Machine {
         // Stored before the event is taken: whatever the run does from here, a restart will not do again.
         let id = format!("{chat}/{run}");
         if let Some(p) = self.queued.remove(&id) {
+            self.placed.remove(&id);
             self.begun.insert(id, p);
-            let (left, begun) = (&self.queued, &self.begun);
-            let stored = (self.db).write(|t| t.put("runs", left).and(t.put("runs_begun", begun)));
+            let (left, begun, placed) = (&self.queued, &self.begun, &self.placed);
+            let stored = (self.db).write(|t| {
+                t.put("runs", left)
+                    .and(t.put("runs_begun", begun))
+                    .and(t.put("runs_placed", placed))
+            });
             self.queued_dirty = stored.is_err();
         }
         let Some(a) = self.active.get_mut(&key) else {
@@ -3368,10 +3388,12 @@ impl Machine {
         }
         let asks = self.device_asks_snapshot();
         let (queued, begun, queued_dirty) = (&self.queued, &self.begun, self.queued_dirty);
+        let placed = &self.placed;
         self.db.write(|t| {
             if queued_dirty {
                 t.put("runs", queued)?;
                 t.put("runs_begun", begun)?;
+                t.put("runs_placed", placed)?;
             }
             for c in &changes {
                 t.put_chat(&c.chat, c.role, &c.saved, &c.meta)?;
