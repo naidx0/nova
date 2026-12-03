@@ -1175,12 +1175,17 @@ mod tests {
     #[test]
     fn a_computer_the_account_links_is_a_full_member_of_the_circle() {
         let net = MemNetwork::new();
-        let gh = FakeGitHub::new(&[("tok_home", "octo"), ("tok_laptop", "octo")]);
+        let gh = FakeGitHub::new(&[
+            ("tok_home", "octo"),
+            ("tok_laptop", "octo"),
+            ("tok_other", "mallory"),
+        ]);
         let mut w = World::new(
             &net,
             &[
                 ("Home PC", Some("tok_home")),
                 ("Rae's laptop", Some("tok_laptop")),
+                ("Other box", Some("tok_other")),
             ],
         );
         let member = |w: &World, a: usize, b: usize| {
@@ -1202,6 +1207,10 @@ mod tests {
                 "a computer of the person's: {row:?}"
             );
         }
+        assert!(
+            !member(&w, 0, 2) && !member(&w, 2, 0) && !member(&w, 1, 2),
+            "control: a computer on another account is in no circle of the person's"
+        );
     }
 
     /// When the account links two computers, each one says so once: the other is listed as joined until its person
