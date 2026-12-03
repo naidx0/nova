@@ -216,7 +216,8 @@ fn the_access_popover_lists_each_level_with_its_line_its_default_and_a_check(cx:
     }
 }
 
-/// The access popover keeps its words inside its edge at every text size: at Large, every named element in it ends
+/// The access popover keeps its words inside its edge at every text size and at the smallest window (720 x 480): it
+/// stands inside the window, and at Large every named element in it ends
 /// inside its list, the list stands inside the popover's padding, and a level's line wider than its room wraps (it is
 /// two lines tall or more), never runs on past the edge (coordinator, Nov 30: "Runs commands and edits without asking."
 /// ran past the right border).
@@ -225,14 +226,26 @@ fn the_access_popover_keeps_its_words_inside_at_large_text(cx: &mut TestAppConte
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let (_nova, cx, _, _) = open_with_access("picker-t3-access-large", cx);
     let mut bad = Vec::new();
-    for size in [nova_kit::typeface::TextSize::Default, nova_kit::typeface::TextSize::Large] {
+    // At the full window and the smallest one (720 x 480), each at Default and Large text.
+    for (wide, high, size) in [(nova_kit::units::WINDOW_W, nova_kit::units::WINDOW_H), (720., 480.)].into_iter().flat_map(|(w, h)| [nova_kit::typeface::TextSize::Default, nova_kit::typeface::TextSize::Large].map(|s| (w, h, s))) {
+        cx.simulate_resize(gpui::size(px(wide), px(high)));
         cx.update(|_, cx| nova_kit::theme::set_text_size(size, cx));
         let (heard, set): (Heard, Set) = Default::default();
         menu_at(cx, |lw, lh| Rect::new(lw - 300.0, lh - 60.0, 120.0, 28.0), Side::Top, &heard, &set);
         click(cx, "model-menu-access");
         let (pop, list) = (at(cx, "model-menu-access-pop").expect("the popover"), at(cx, "model-menu-access-list").expect("its list"));
-        if !(list.left() > pop.left() && list.right() < pop.right() && list.top() > pop.top() && list.bottom() < pop.bottom()) {
-            bad.push(format!("{size:?}: the list {list:?} is not inside the popover's padding {pop:?}"));
+        if pop.left() < px(0.) || pop.top() < px(0.) || pop.right() > px(wide) || pop.bottom() > px(high) {
+            bad.push(format!("{wide}x{high} {size:?}: the popover {pop:?} runs out of the window"));
+        }
+        // Changed contract: a level's line that wraps can make the levels taller than the room over the menu's bar, and
+        // then they scroll under a fade. What shows is the scroll box: it stands inside the padding, and the list runs
+        // on under it only with the fade saying more is there.
+        let shown = at(cx, "model-menu-access-scroll").expect("the levels' scroll box");
+        if !(shown.left() > pop.left() && shown.right() < pop.right() && shown.top() > pop.top() && shown.bottom() < pop.bottom()) {
+            bad.push(format!("{wide}x{high} {size:?}: the levels {shown:?} are not inside the popover's padding {pop:?}"));
+        }
+        if list.bottom() > shown.bottom() + px(0.5) && !drawn(cx, "model-menu-more-fade:access") {
+            bad.push(format!("{wide}x{high} {size:?}: the levels {list:?} run on under {shown:?} with no fade"));
         }
         let mut notes = 0;
         for (name, b) in cx.debug_selectors() {
@@ -248,15 +261,15 @@ fn the_access_popover_keeps_its_words_inside_at_large_text(cx: &mut TestAppConte
                 let words = cx.update(|w, _| nova_kit::typeface::text_width(model_menu::access_note(level), nova_kit::controls::menu::HINT, w));
                 let (room, tall) = (f32::from(b.size.width) / z, f32::from(b.size.height) / z);
                 if words > room + 0.5 && tall < 2. * nova_kit::typeface::line_px(nova_kit::controls::menu::HINT) - 0.5 {
-                    bad.push(format!("{size:?}: {word}'s line is {words} wide in {room} and one line tall: it runs past the edge"));
+                    bad.push(format!("{wide}x{high} {size:?}: {word}'s line is {words} wide in {room} and one line tall: it runs past the edge"));
                 }
             }
             if b.right() > list.right() + px(0.5) || b.bottom() > list.bottom() + px(0.5) {
-                bad.push(format!("{size:?}: {name} {b:?} runs past the list {list:?}"));
+                bad.push(format!("{wide}x{high} {size:?}: {name} {b:?} runs past the list {list:?}"));
             }
         }
         if notes == 0 {
-            bad.push(format!("{size:?}: control: no level's line was measured"));
+            bad.push(format!("{wide}x{high} {size:?}: control: no level's line was measured"));
         }
         cx.simulate_keystrokes("escape");
         frames(cx);

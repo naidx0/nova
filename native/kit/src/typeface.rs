@@ -317,6 +317,17 @@ pub fn text_width(text: &str, role: Role, window: &gpui::Window) -> f32 {
     f32::from(shaped.width) / crate::units::zoom()
 }
 
+/// How many lines `text` takes at `role` wrapped at `width` CSS px, as a wrapping [`label`] lays it out.
+pub fn wrapped_lines(text: &str, role: Role, width: f32, window: &gpui::Window) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let font = gpui::Font { family: UI.into(), features: ui_features(), fallbacks: None, weight: role.weight, style: gpui::FontStyle::Normal };
+    let run = gpui::TextRun { len: text.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None, font_size: None };
+    let shaped = window.text_system().shape_text(text.to_string().into(), u(scaled(role.size)), &[run], Some(u(width)), None);
+    shaped.map(|lines| lines.iter().map(|l| l.wrap_boundaries.len() + 1).sum()).unwrap_or(1)
+}
+
 /// A section head's ink, as a share of the full ink: Reason's section names are its ink at 40%, lighter than its rows'
 /// second lines (56%).
 pub const HEAD_INK: f32 = 0.40;
