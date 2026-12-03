@@ -880,6 +880,10 @@ fn said_in_block(p: &mut HashMap<String, Value>, index: &Value, t: &str) -> Vec<
             blocks.last_mut().expect("just pushed")
         }
     };
+    // Its whole line has said the block already.
+    if block["whole"] == true {
+        return vec![];
+    }
     let Value::String(text) = &mut block["text"] else {
         return vec![];
     };
@@ -2255,7 +2259,8 @@ mod tests {
     }
 
     /// A sub agent's partial messages arriving while the parent's message streams never show, and
-    /// never take the parent's place: the parent's words keep coming and its whole line still adds nothing.
+    /// never take the parent's place: the parent's words keep coming and its whole line still adds nothing. This guards
+    /// the `parent_tool_use_id` check the partial stream has had from the start; with that check gone it fails.
     #[test]
     fn a_sub_agents_partial_messages_never_show_while_the_parent_streams() {
         let sub = |event: Value| {
@@ -2292,6 +2297,29 @@ mod tests {
         let pending = Mutex::new(HashMap::new());
         let got: Vec<AgentEvent> = lines.iter().flat_map(|l| map_line(l, &pending)).collect();
         assert_eq!(texts(&got), ["The parent ", "keeps talking."], "{got:?}");
+    }
+
+    /// A block's whole line has said it all: a delta for that block arriving after it is no event, so no word shows
+    /// twice.
+    #[test]
+    fn a_delta_after_its_blocks_whole_line_is_no_event() {
+        let pending = Mutex::new(HashMap::new());
+        let mut lines = vec![start("m1")];
+        lines.extend(
+            text_block("m1", 0, &["Hi"], "Hi there.")
+                .into_iter()
+                .take(3),
+        );
+        let said: Vec<AgentEvent> = lines.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            texts(&said),
+            ["Hi", " there."],
+            "control: the whole line adds what did not stream"
+        );
+        let late = partial(
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" there."}}),
+        );
+        assert_eq!(map_line(&late, &pending), vec![]);
     }
 
     /// An empty text delta is no event.
