@@ -1255,3 +1255,155 @@ async fn send_again_hands_the_failed_message_once() {
 async fn send_again_in_a_thread_from_new_hands_the_failed_message_once() {
     send_again_lists_the_message_once(true).await;
 }
+
+/// Gemini reported `/review` in the project's folder (the menu lists it there from then on).
+fn reported(api: &seq_shell::Api, dir: &Path) {
+    let review = sequence_core::AgentCommand {
+        name: "review".into(),
+        description: "Review the branch".into(),
+        hint: None,
+    };
+    api.store
+        .lock()
+        .unwrap()
+        .agent_commands_note(None, "gemini", Some(&project(dir)), &[review])
+        .unwrap();
+}
+
+/// A turn that is the agent's own command hands nothing: it goes as written, first in the new agent's fresh session,
+/// and the earlier turns go to that agent with the next ordinary message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_turn_hands_nothing_and_the_next_message_carries_the_handoff() {
+    let dir = scratch("seq-handoff-command");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    reported(&api, &dir);
+    send(&api, &dir, t, "gemini", None, "/review the branch")
+        .await
+        .unwrap();
+    let got = prompts(&dir, "gemini");
+    assert_eq!(got, ["/review the branch"], "as written, nothing in front");
+    assert!(
+        records(&api, t).iter().all(|h| h.state != State::Delivered),
+        "nothing handed yet: {:?}",
+        records(&api, t)
+    );
+    send(&api, &dir, t, "gemini", None, "explain bravo settings?")
+        .await
+        .unwrap();
+    let got = prompts(&dir, "gemini");
+    assert_eq!(got.len(), 2, "{got:?}");
+    let next = &got[1];
+    assert!(
+        next.contains("<handoff>") && next.contains("fix the failing alpha test"),
+        "the earlier turns ride on the next message: {next}"
+    );
+    assert!(
+        next.contains("<sequence>"),
+        "the notice it was owed: {next}"
+    );
+    let handed = records(&api, t);
+    assert_eq!(
+        handed
+            .iter()
+            .filter(|h| h.state == State::Delivered)
+            .count(),
+        1,
+        "{handed:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Only the person's own message in a one-agent thread goes bare. Controls: a command the agent did not report, the same
+/// command in a room (a role brief) and from a peer are wrapped as any message is; `//review` is not `/review`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_persons_own_command_goes_bare() {
+    let dir = scratch("seq-command-who");
+    let (_live, api) = boot(&dir);
+    reported(&api, &dir);
+    let gemini = |api: &seq_shell::Api| {
+        api.store
+            .lock()
+            .unwrap()
+            .create_thread_as("g", "gemini", None, "chat", Some(&project(&dir)))
+            .unwrap()
+    };
+    let last = |dir: &Path| prompts(dir, "gemini").last().cloned().unwrap_or_default();
+    let t = gemini(&api);
+    for text in ["/unknown thing", "//review this"] {
+        send(&api, &dir, t, "gemini", None, text).await.unwrap();
+        let got = last(&dir);
+        assert!(
+            !got.starts_with('/') && got.contains(text),
+            "{text}: wrapped: {got}"
+        );
+    }
+    send(&api, &dir, t, "gemini", None, "/review now")
+        .await
+        .unwrap();
+    assert_eq!(last(&dir), "/review now", "control: the person's own, bare");
+
+    let room = gemini(&api);
+    api.run_agent(
+        room,
+        "/review the room".into(),
+        "gemini".into(),
+        Mode::Skip,
+        None,
+        None,
+        Some(project(&dir)),
+        None,
+        Some("coding".into()),
+        None,
+        Arc::new(|_| false),
+    )
+    .await
+    .unwrap();
+    wait_for("the room turn", || last(&dir).contains("/review the room")).await;
+    assert!(
+        !last(&dir).starts_with('/'),
+        "a room: wrapped: {}",
+        last(&dir)
+    );
+
+    let peer = gemini(&api);
+    seq_shell::start_turn(
+        &api,
+        seq_shell::Turn {
+            thread_id: peer,
+            prompt: "/review the peer".into(),
+            agent: "gemini".into(),
+            mode: Mode::Ask,
+            model: None,
+            effort: None,
+            project: Some(project(&dir)),
+            unattended: false,
+            role: None,
+            peer: true,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        },
+        Arc::new(|_| false),
+        None,
+    )
+    .await
+    .unwrap();
+    wait_for("the peer turn", || last(&dir).contains("/review the peer")).await;
+    assert!(
+        !last(&dir).starts_with('/'),
+        "a peer: wrapped: {}",
+        last(&dir)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

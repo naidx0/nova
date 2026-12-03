@@ -498,6 +498,11 @@ pub trait Session: Send {
     fn events(&mut self) -> &mut mpsc::Receiver<AgentEvent>;
     /// Start a turn.
     async fn prompt(&mut self, text: &str) -> Result<()>;
+    /// Start a turn with `text` exactly as written: the agent's own command (`/review`), which it runs only when its
+    /// prompt starts with it. Whatever the driver puts in front of a prompt stays owed to the next one.
+    async fn prompt_as_written(&mut self, text: &str) -> Result<()> {
+        self.prompt(text).await
+    }
     /// Add guidance to the running turn (Codex `turn/steer`; Claude queues a user line;
     /// ACP has no steer, so it cancels and re-prompts).
     async fn steer(&mut self, text: &str) -> Result<()>;
@@ -899,6 +904,9 @@ impl Session for Slotted {
     }
     async fn prompt(&mut self, text: &str) -> Result<()> {
         self.inner.prompt(text).await
+    }
+    async fn prompt_as_written(&mut self, text: &str) -> Result<()> {
+        self.inner.prompt_as_written(text).await
     }
     async fn steer(&mut self, text: &str) -> Result<()> {
         self.inner.steer(text).await
