@@ -2851,7 +2851,7 @@ snapshot of the `Teammate` profile) with the project.
 - Removing a member deletes the agents they shared.
 - Transport: `trait MemberTransport { send_invite, send_accept }`. `Loopback` (one machine) and `memberrelay::RelayTransport` (two machines through `seqd member-relay`; `seqd members ... --relay host:port --box <box>`, `seqd members sync`). People vs teammates and access scope: `people.rs` (`contacts`, `access`, `require_access`, `projects_of`, `resolve_mate`, `apply_envelope`); `seqd contacts`. Hosting: docs/TEAMMATES_SERVER.md. A contact's box may be addressed on their own relay (`<relay>/box/<box>`, what `relay_card` gives out once a relay URL is set): `memberrelay::box_at` posts there, and a bare box goes to the sender's relay. Each person polls only their own. A card and an invite's `from_box` (`RelayTransport::reply_address`) carry only the box's `memberrelay::post_address` (`pbx_`), never the box id, which is the read secret; the relay never reads a `pbx_` address. `seqd contacts new-box` prints both (`box` to keep, `post` to hand out). `seq-node --host-mailbox <addr>` (`node::host_mailbox`) serves the same mailbox for friends.
   TODO(D2-net): deliver over seq-peer / seq-relay.
-- Errors serialize as `{"code": "bad_role|bad_id|not_allowed|no_such_invite|invite_closed|already_member|no_such_member|last_owner|transport|store", "detail": ...}`. The app's `members_invite` answers a `transport` refusal, and an invite with no relay to carry it, as `not_sent`.
+- Errors serialize as `{"code": "bad_role|bad_id|not_allowed|no_such_invite|invite_closed|already_member|no_such_member|last_owner|not_sent|transport|store", "detail": ...}`. `not_sent` is an invite the transport did not deliver (`members::NotSent`: `not_a_contact`, `unreachable`, `refused`; the app adds `no_relay`); `transport` is an accept whose notice did not go out.
 
 CLI (JSON out; refusals print `{"error":{code,detail}}` and exit 1):
 
@@ -2940,7 +2940,7 @@ the error as JSON text (`{"code":..., "detail"|"message":...}`); the page can `J
 | command | arguments | returns |
 |---|---|---|
 | `members_list` | `project` | `Member[]` |
-| `members_invite` | `project, by, invitee, role?` (default `member`; `by` becomes owner of a project with no members) | `Invite`, once the relay took it; with no relay set, or a relay that refuses or cannot be reached, `{"code":"not_sent","detail":<why>}` and no open invite is kept |
+| `members_invite` | `project, by, invitee, role?` (default `member`; `by` becomes owner of a project with no members) | `Invite`, once the relay took it. Otherwise `{"code":"not_sent","detail":{"reason":R,"detail"?:..}}` and no open invite is kept; R is `no_relay` (none set), `not_a_contact` (no contact by that name with a box and key; the relay is not asked), `unreachable` (detail: the error) or `refused` (detail: the relay's status) |
 | `members_accept` | `code, me, name?, share?: string[]` (the person's own teammate ids) | `{member, shared}` |
 | `members_remove` | `project, by, member_id` | `Member` |
 | `teammates_agents_list` | `project` | `SharedAgent[]` |

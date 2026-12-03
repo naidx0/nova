@@ -8,7 +8,7 @@ use sequence_core::chatinvites::ChatInvite;
 use sequence_core::group::ChatMember;
 use sequence_core::groupchat::{self as gc, Reply};
 use sequence_core::members::{
-    Invite, Loopback, Member, MemberError, MemberTransport, Role, SharedAgent,
+    Invite, Loopback, Member, MemberError, MemberTransport, NotSent, Role, SharedAgent,
 };
 use sequence_core::teammates::Teammate;
 use sequence_core::{AgentSpec, Store};
@@ -40,19 +40,12 @@ pub fn members_invite_in(
     if s.members(project).map_err(coded)?.is_empty() {
         s.ensure_owner(project, by, by).map_err(coded)?;
     }
-    s.invite(t, project, by, invitee, role)
-        .map_err(|e| match e {
-            MemberError::Transport(why) => not_sent(why),
-            e => coded(e),
-        })
+    s.invite(t, project, by, invitee, role).map_err(coded)
 }
 
-/// `not_sent`'s reason when no relay is set: nothing else carries an invite off this computer.
-pub const NO_RELAY: &str = "no relay is set";
-
-/// An invite that never left this computer: `{"code":"not_sent","detail":<why>}`.
-pub fn not_sent(why: impl std::fmt::Display) -> String {
-    coded(json!({ "code": "not_sent", "detail": why.to_string() }))
+/// An invite that never left this computer: `{"code":"not_sent","detail":{"reason":..}}`.
+pub fn not_sent(why: NotSent) -> String {
+    coded(MemberError::NotSent(why))
 }
 
 pub fn members_accept_in(

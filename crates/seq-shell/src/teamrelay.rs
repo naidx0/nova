@@ -8,7 +8,7 @@ use seq_http_bridge::relay::HttpsRelay;
 use seq_peer::id::Identity;
 use seq_peer::sealbox::SealBoxIdentity;
 use sequence_core::memberrelay::{new_box, RelayHttp, RelayTransport};
-use sequence_core::members::Invite;
+use sequence_core::members::{Invite, NotSent};
 use sequence_core::people::Contact;
 use sequence_core::Store;
 use serde_json::{json, Value};
@@ -193,9 +193,11 @@ impl Api {
         role: Option<String>,
     ) -> R<Invite> {
         if self.relay_url()?.is_none() {
-            return Err(crate::team::not_sent(crate::team::NO_RELAY));
+            return Err(crate::team::not_sent(NotSent::NoRelay));
         }
-        let t = self.relay_transport().map_err(crate::team::not_sent)?;
+        let t = self
+            .relay_transport()
+            .map_err(|e| crate::team::not_sent(NotSent::Unreachable(e)))?;
         crate::team::members_invite_in(
             &self.store.lock().unwrap(),
             &t,
@@ -499,22 +501,24 @@ mod tests {
         }
     }
 
-    fn not_sent(err: &str) -> String {
+    /// The reason a `not_sent` refusal carries, as the page reads it.
+    fn not_sent(err: &str) -> Value {
         let v: Value = crate::json_from_str(err).unwrap();
         assert_eq!(v["code"], "not_sent", "{err}");
-        v["detail"].as_str().unwrap_or_default().to_string()
+        v["detail"].clone()
     }
 
     /// An invite reads as made only when it left this computer. With no relay nothing leaves, so the answer is
-    /// `not_sent` and no invite or member is written; a relay that refuses or cannot be reached is `not_sent` with its
-    /// reason and leaves no open invite; a relay that takes it answers the invite.
+    /// `not_sent` (no relay) and no invite or member is written; someone who is not a contact, a relay that cannot be
+    /// reached and one that refuses are each `not_sent` with that reason and leave no open invite; a relay that takes it
+    /// answers the invite.
     #[test]
     fn an_invite_is_made_only_when_it_leaves_this_computer() {
         let app = api();
         let err = app
             .members_invite("workspace:w".into(), "me".into(), "bo".into(), None)
             .unwrap_err();
-        assert!(not_sent(&err).contains("relay"), "{err}");
+        assert_eq!(not_sent(&err), json!({ "reason": "no_relay" }));
         let s = app.store.lock().unwrap();
         assert!(
             s.invites("workspace:w").unwrap().is_empty(),
@@ -547,18 +551,32 @@ mod tests {
         assert!(err.contains("no_such_invite"), "{err}");
 
         let (sa, _, _, ida, _) = setup();
-        for down in [
-            Ok((503, "full".to_string())),
-            Err("connection refused".to_string()),
+        let up = Arc::new(Fake::default());
+        let err = members_invite_in(&sa, &transport(&sa, &ida, &up), "proj", "alex", "cy", None)
+            .unwrap_err();
+        assert_eq!(
+            not_sent(&err),
+            json!({ "reason": "not_a_contact" }),
+            "Cy is no contact"
+        );
+        assert!(
+            up.seen.lock().unwrap().is_empty(),
+            "the relay was never asked"
+        );
+        for (down, want) in [
+            (
+                Ok((503, "full".to_string())),
+                json!({ "reason": "refused", "detail": 503 }),
+            ),
+            (
+                Err("connection refused".to_string()),
+                json!({ "reason": "unreachable", "detail": "connection refused" }),
+            ),
         ] {
             let http: Arc<dyn RelayHttp> = Arc::new(Down(down));
             let t = transport_in(&sa, ida.clone(), Some(http), "https://relay.example").unwrap();
             let err = members_invite_in(&sa, &t, "proj", "alex", "bo", None).unwrap_err();
-            let why = not_sent(&err);
-            assert!(
-                why.contains("503") || why.contains("connection refused"),
-                "{why}"
-            );
+            assert_eq!(not_sent(&err), want);
         }
         assert!(
             sa.invites("proj")
