@@ -1792,10 +1792,10 @@ pub fn items_range(api: &Api, id: i64, dm: bool, base: Mark, after: Option<Drawn
     fold_files_before(&mut items, &mut body);
     if dm {
         // A reply made for a card that never came (an edited file's, `Builder::artifact`) would draw only its name row.
-        let mut k = 0;
+        let (made, mut k) = (body, 0);
         items.retain(|i| {
             let keep = !bare_reply(i);
-            if !keep && k < body {
+            if !keep && k < made {
                 body -= 1;
             }
             k += 1;

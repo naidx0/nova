@@ -223,6 +223,32 @@ fn a_dm_turn_stopped_after_its_edit_reopens(cx: &mut TestAppContext) {
     assert_eq!(name_rows(vcx), Vec::<String>::new());
 }
 
+/// Two whole edit turns, then one stopped after its edit: the third bare reply sits among the rows' items but past the
+/// count left once the first two came off it, and it must come off too. With no answer nothing trails the rows.
+#[gpui::test]
+fn a_dm_with_two_edit_turns_then_one_stopped_reopens(cx: &mut TestAppContext) {
+    use super::data::Item;
+    let api = boot("dm-name-row-two-stopped", cx);
+    let mate = pilot(&api);
+    let dm = api.teammate_dm(mate.clone(), None).unwrap()["thread_id"].as_i64().unwrap();
+    turn(&api, dm, &mate);
+    turn(&api, dm, &mate);
+    {
+        let s = api.store.lock().unwrap();
+        s.add_message(dm, "user", "text", "Make the footer stay put").unwrap();
+        let who = format!(r##"{{"type":"who","agent":"tm:{mate}","teammate":{{"id":"{mate}","name":"Ana Ruiz","role":"","color":"#0A84FF","head":"square"}}}}"##);
+        s.add_message(dm, "agent", "who", &who).unwrap();
+        s.add_message(dm, "agent", "step", r#"{"type":"step","kind":"edit","label":"Edited","target":"src/Footer.css","status":"done","id":"tu_3","added":2,"removed":0}"#).unwrap();
+        s.add_message(dm, "agent", "artifact", r#"{"type":"artifact","key":"src/Footer.css","title":"Footer.css","path":"src/Footer.css","kind":"code"}"#).unwrap();
+    }
+    let base = crate::real::mark_of(&api.store.lock().unwrap().teammate(&mate).unwrap().unwrap());
+    let (items, drawn) = super::real::items_drawn(&api, dm, true, base, None).expect("the DM draws");
+    let trailing = items.iter().rev().take_while(|i| matches!(i, Item::Seen { .. })).count();
+    assert_eq!((drawn.len, drawn.tail), (items.len(), trailing), "the tail is the items after the rows: {items:?}");
+    let vcx = open(cx, Route::Dm(mate.into()));
+    assert_eq!(name_rows(vcx), Vec::<String>::new());
+}
+
 /// What a reopen drew says which items trail its rows: "Seen" is one of them, so the next turn's rows replace it and the
 /// chat ends on exactly one Seen, after the last bubble.
 #[gpui::test]
