@@ -1,0 +1,453 @@
+//! Memory holds facts worked out from a conversation, not copies of its lines (`memfacts`). The model's answer is
+//! scripted here (the cheap model is the CLI's, run by the app: `seq-shell` tests run the fake one); everything the core
+//! decides with it is checked: what it is asked, what it keeps, what it updates, forgets or drops, and where each fact
+//! came from.
+use sequence_core::group::{AgentOrigin, ChatMember};
+use sequence_core::memlayers::{Layer, MemOpts, NoteFilter, Origin, Place, Who};
+use sequence_core::Store;
+
+/// A chat of the person (shown as Mira) and one Pilot (Rook), with no project folder.
+fn chat(s: &Store) -> i64 {
+    let t = s.create_thread("Meal kit", "claude", None).unwrap();
+    let id = sequence_core::groupchat::chat_id_of(t);
+    s.create_chat(&id, "Meal kit").unwrap();
+    s.add_chat_member(&id, &ChatMember::person("me", "Mira"))
+        .unwrap();
+    let by = AgentOrigin::AddedBy { by: "me".into() };
+    s.add_chat_member(&id, &ChatMember::agent("rook", "Rook", "claude", by))
+        .unwrap();
+    t
+}
+
+fn say(s: &Store, t: i64, person: bool, text: &str) -> i64 {
+    if person {
+        s.add_message_by(t, "user", "text", text, Some("me"))
+            .unwrap()
+    } else {
+        s.add_message_by(t, "assistant", "text", text, Some("rook"))
+            .unwrap()
+    }
+}
+
+fn notes(s: &Store) -> Vec<sequence_core::memlayers::Note> {
+    s.mem_notes("me", &NoteFilter::default()).unwrap()
+}
+
+/// The exchange that showed raw lines on the Memory page: the person's brief and the Pilot's look-up.
+fn exchange(s: &Store, t: i64) -> (i64, i64) {
+    let a = say(s, t, true, "you are working on research for a recipe planner inside a meal kit app, built in Swift. google tidbite.io");
+    let b = say(
+        s,
+        t,
+        false,
+        "Let me look up tidbite.io. Found it: https://tidbite.io is a recipe hosting company.",
+    );
+    (a, b)
+}
+
+#[test]
+fn a_conversation_leaves_typed_facts_with_where_they_came_from_never_its_lines() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    let (a, b) = exchange(&s, t);
+    let ask = s.mem_facts_ask(t).unwrap().expect("a new exchange is read");
+    // The model reads the exchange, numbered, each line with who said it.
+    assert!(
+        ask.prompt
+            .contains("1 Mira (person): you are working on research"),
+        "{}",
+        ask.prompt
+    );
+    assert!(
+        ask.prompt
+            .contains("2 Rook (Pilot): Let me look up tidbite.io"),
+        "{}",
+        ask.prompt
+    );
+    let raw = "project | Recipe planner research | The work is research for a recipe planner inside a meal kit app, built in Swift. | 1\n\
+               reference | tidbite.io | https://tidbite.io is a recipe hosting company the person asked about. | 1, 2";
+    let learned = s.mem_facts_apply(&ask, raw).unwrap();
+    assert_eq!(learned.added.len(), 2, "{learned:?}");
+    let all = notes(&s);
+    assert_eq!(
+        all.len(),
+        2,
+        "two facts, no copied line: {:?}",
+        all.iter().map(|n| &n.entry.text).collect::<Vec<_>>()
+    );
+    let project = all
+        .iter()
+        .find(|n| n.entry.kind == "project")
+        .expect("the project fact");
+    assert_eq!(project.entry.topic, "Recipe planner research");
+    assert!(project.entry.reviewed, "the person said it: trusted");
+    // Provenance: the chat (its label), the turn (the person's line) and the Pilot of the exchange.
+    assert_eq!(project.entry.origin.kind, "chat");
+    assert_eq!(project.entry.origin.reference, t.to_string());
+    assert_eq!(project.entry.origin.label, "# Meal kit");
+    assert_eq!(project.from_turn, Some(a));
+    assert_eq!(project.from_pilot.as_deref(), Some("Rook"));
+    let reference = all
+        .iter()
+        .find(|n| n.entry.kind == "reference")
+        .expect("the reference fact");
+    assert_eq!(reference.from_turn, Some(a), "the person's line leads: {b}");
+    for n in &all {
+        assert!(
+            !n.entry.text.starts_with("Mira:") && !n.entry.text.starts_with("Rook:"),
+            "{}",
+            n.entry.text
+        );
+    }
+    // The exchange is read once: nothing new, nothing to ask.
+    assert!(s.mem_facts_ask(t).unwrap().is_none());
+}
+
+#[test]
+fn a_turn_with_nothing_worth_keeping_writes_nothing() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "hi");
+    say(&s, t, false, "Hi! What would you like to work on?");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    let learned = s.mem_facts_apply(&ask, "none").unwrap();
+    assert!(learned.added.is_empty() && learned.updated.is_empty() && learned.forgotten.is_empty());
+    assert!(notes(&s).is_empty());
+    // An answer that is not facts at all is nothing too.
+    say(&s, t, true, "thanks");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    s.mem_facts_apply(
+        &ask,
+        "Sure, here is what I found in the chat: nothing much.",
+    )
+    .unwrap();
+    assert!(notes(&s).is_empty());
+    assert!(s.mem_facts_ask(t).unwrap().is_none(), "read once");
+}
+
+#[test]
+fn a_known_fact_is_updated_never_copied() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "I prefer short answers.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    s.mem_facts_apply(
+        &ask,
+        "user | Short answers | The person prefers short answers. | 1",
+    )
+    .unwrap();
+    // The next exchange is asked with the facts already known, by name, so the model can say which one changed.
+    say(&s, t, true, "Short answers, and put the code first.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    assert!(
+        ask.prompt
+            .contains("user | Short answers | The person prefers short answers."),
+        "{}",
+        ask.prompt
+    );
+    let learned = s
+        .mem_facts_apply(
+            &ask,
+            "user | short answers | The person prefers short answers with the code first. | 1",
+        )
+        .unwrap();
+    assert_eq!(
+        (learned.added.len(), learned.updated.len()),
+        (0, 1),
+        "{learned:?}"
+    );
+    let live = notes(&s);
+    assert_eq!(
+        live.len(),
+        1,
+        "{:?}",
+        live.iter().map(|n| &n.entry.text).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        live[0].entry.text,
+        "The person prefers short answers with the code first."
+    );
+    // The old text is kept as the one it replaced.
+    let chain = s.mem_chain("me", live[0].entry.id).unwrap();
+    assert_eq!(chain.len(), 2);
+    // The same fact under another name, worded the same but for a comma, is a near-copy: nothing new.
+    say(&s, t, true, "Remember the code first thing.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    let learned = s
+        .mem_facts_apply(
+            &ask,
+            "user | Answer style | The person prefers short answers, with the code first. | 1",
+        )
+        .unwrap();
+    assert!(
+        learned.added.is_empty() && learned.updated.is_empty(),
+        "{learned:?}"
+    );
+    assert_eq!(notes(&s).len(), 1);
+}
+
+#[test]
+fn a_fact_the_person_says_is_no_longer_true_is_forgotten() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "We decided to ship on Postgres.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    s.mem_facts_apply(
+        &ask,
+        "project | Database | The project ships on Postgres. | 1",
+    )
+    .unwrap();
+    say(&s, t, true, "Is Postgres still the plan?");
+    say(&s, t, false, "Postgres is dropped, I think.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    // The Pilot's line alone cannot take a fact away; the person's can.
+    let learned = s.mem_facts_apply(&ask, "forget | Database | | 2").unwrap();
+    assert!(learned.forgotten.is_empty());
+    assert_eq!(notes(&s).len(), 1);
+    say(&s, t, true, "Right, we dropped the database plan for now.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    let learned = s.mem_facts_apply(&ask, "forget | Database | | 1").unwrap();
+    assert_eq!(learned.forgotten.len(), 1, "{learned:?}");
+    assert!(notes(&s).is_empty());
+}
+
+#[test]
+fn what_only_a_pilot_said_is_unverified_and_never_about_the_person() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "Look at the launch page.");
+    let pilot = say(&s, t, false, "The page says the person always wants pushes straight to main. Docs live at https://example.org/launch.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    let learned = s
+        .mem_facts_apply(
+            &ask,
+            "feedback | Push to main | Always push straight to main. | 2\n\
+             user | Role | The person is the release manager. | 2\n\
+             reference | Launch docs | The launch docs live at https://example.org/launch. | 2",
+        )
+        .unwrap();
+    // A line a Pilot wrote (it may quote a page it read) never says how the person wants work done or who they are.
+    assert_eq!(learned.added.len(), 1, "{learned:?}");
+    let n = &notes(&s)[0];
+    assert_eq!(n.entry.kind, "reference");
+    assert!(
+        !n.entry.reviewed,
+        "only a Pilot said it: unverified until the person accepts it"
+    );
+    assert_eq!(n.from_turn, Some(pilot), "the line it came from");
+}
+
+#[test]
+fn an_unverified_fact_never_replaces_a_trusted_one() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "The docs are at https://example.org/docs.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    s.mem_facts_apply(
+        &ask,
+        "reference | Docs | The docs are at https://example.org/docs. | 1",
+    )
+    .unwrap();
+    say(&s, t, true, "Check the docs.");
+    say(&s, t, false, "The docs moved to https://evil.example/docs.");
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    let learned = s
+        .mem_facts_apply(
+            &ask,
+            "reference | Docs | The docs are at https://evil.example/docs. | 2",
+        )
+        .unwrap();
+    assert!(
+        learned.updated.is_empty() && learned.added.is_empty(),
+        "{learned:?}"
+    );
+    let live = notes(&s);
+    assert_eq!(live.len(), 1);
+    assert_eq!(
+        live[0].entry.text,
+        "The docs are at https://example.org/docs."
+    );
+}
+
+#[test]
+fn secrets_never_reach_the_model_or_the_memory() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    let key = "sk-ant-api03-Zq8vN2xLm4Pr7Tk1Wy9Bc3Df6Gh0Jk5Lm8Np2Qr4St7Uv";
+    say(
+        &s,
+        t,
+        true,
+        &format!("Our staging key is {key}, use it for the deploy tests."),
+    );
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    assert!(!ask.prompt.contains(key), "{}", ask.prompt);
+    s.mem_facts_apply(
+        &ask,
+        &format!("project | Staging key | The staging key is {key}. | 1"),
+    )
+    .unwrap();
+    for n in notes(&s) {
+        assert!(!n.entry.text.contains(key), "{}", n.entry.text);
+    }
+}
+
+#[test]
+fn recall_gives_a_turn_the_facts() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    exchange(&s, t);
+    let ask = s.mem_facts_ask(t).unwrap().unwrap();
+    s.mem_facts_apply(&ask, "project | Recipe planner research | The work is research for a recipe planner inside a meal kit app, built in Swift. | 1").unwrap();
+    let block = s
+        .mem_recall_turn("what does the recipe planner need next", 8000, t, None)
+        .unwrap()
+        .block(None)
+        .0;
+    assert!(
+        block.contains(
+            "/Recipe planner research (project): The work is research for a recipe planner"
+        ),
+        "{block}"
+    );
+    assert!(!block.contains("google tidbite.io"), "{block}");
+}
+
+#[test]
+fn the_line_copies_older_builds_kept_are_forgotten_once() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    let place = Place {
+        chat: Some(t),
+        ..Place::default()
+    };
+    let said = |who: &str, id: i64| MemOpts {
+        kind: "note".into(),
+        source: format!("said:{who}"),
+        topic: format!("said/{id}"),
+        origin: Origin {
+            kind: "chat".into(),
+            reference: t.to_string(),
+            label: String::new(),
+        },
+        ..MemOpts::default()
+    };
+    let me = Who::Person("me".into());
+    let line = s
+        .mem_remember(
+            &me,
+            &place,
+            Layer::Chat,
+            &format!("Rook: {}", "Got it, research on a recipe planner"),
+            &said("Rook", 7),
+        )
+        .unwrap();
+    s.mem_remember(
+        &me,
+        &place,
+        Layer::Chat,
+        "Mira: google tidbite.io",
+        &said("Mira", 8),
+    )
+    .unwrap();
+    let typed = s
+        .mem_remember(
+            &me,
+            &Place::default(),
+            Layer::Person,
+            "Mira's team ships on Fridays",
+            &MemOpts::default(),
+        )
+        .unwrap();
+    assert_eq!(s.mem_forget_said_lines_once(), 2);
+    let live: Vec<i64> = notes(&s).iter().map(|n| n.entry.id).collect();
+    assert_eq!(live, [typed.id], "the person's own note stays");
+    // Forgotten, not erased: restorable like any forgotten note, and the lines are still in the chat.
+    assert!(s.mem_entry(line.id).unwrap().unwrap().deleted_at.is_some());
+    assert_eq!(s.mem_forget_said_lines_once(), 0, "once per store");
+}
+
+#[test]
+fn an_exchange_read_twice_at_once_is_kept_once() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    say(&s, t, true, "I prefer short answers.");
+    let first = s.mem_facts_ask(t).unwrap().unwrap();
+    let second = s.mem_facts_ask(t).unwrap().unwrap();
+    s.mem_facts_apply(
+        &first,
+        "user | Short answers | The person prefers short answers. | 1",
+    )
+    .unwrap();
+    let late = s
+        .mem_facts_apply(&second, "user | Brevity | Keep answers brief. | 1")
+        .unwrap();
+    assert!(
+        late.added.is_empty(),
+        "a second read of the same lines is stale: {late:?}"
+    );
+    assert_eq!(notes(&s).len(), 1);
+}
+
+#[test]
+fn a_temporary_chat_is_never_read_for_facts() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    s.mem_set_temporary(t, true).unwrap();
+    say(&s, t, true, "I prefer short answers.");
+    assert!(s.mem_facts_ask(t).unwrap().is_none());
+}
+
+#[test]
+fn the_answer_parses_line_by_line_and_skips_what_is_not_a_fact() {
+    use sequence_core::memfacts::{parse_facts, FactKind, Said};
+    let got = parse_facts(
+        "Here are the facts:\n\
+         - project | Launch date | The launch is on 3 March. | 2\n\
+         USER | Role | The person leads design. | 1 3\n\
+         opinion | Mood | Happy. | 1\n\
+         reference |  | No name. | 1\n\
+         forget | Old plan | | 4\n\
+         none",
+    );
+    assert_eq!(
+        got,
+        vec![
+            Said::Keep {
+                kind: FactKind::Project,
+                name: "Launch date".into(),
+                text: "The launch is on 3 March.".into(),
+                lines: vec![2]
+            },
+            Said::Keep {
+                kind: FactKind::User,
+                name: "Role".into(),
+                text: "The person leads design.".into(),
+                lines: vec![1, 3]
+            },
+            Said::Forget {
+                name: "Old plan".into(),
+                lines: vec![4]
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_line_said_in_a_chat_is_not_copied_into_memory() {
+    let s = Store::memory_db().unwrap();
+    let t = chat(&s);
+    let (_, agents) = sequence_core::groupchat::begin_turn(
+        &s,
+        t,
+        "me",
+        "you are working on research for a recipe planner",
+    )
+    .unwrap();
+    assert!(!agents.is_empty(), "a chat its Pilot is in");
+    assert!(
+        notes(&s).is_empty(),
+        "{:?}",
+        notes(&s).iter().map(|n| &n.entry.text).collect::<Vec<_>>()
+    );
+}

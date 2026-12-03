@@ -39,6 +39,11 @@ pub struct Note {
     /// Where the query's words were in a note its words found; none when they were not (or with no query).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub found_in: Option<WordsIn>,
+    /// A fact a conversation left ([`crate::memfacts`]): the chat line it came from, and the Pilot of that exchange.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_turn: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_pilot: Option<String>,
 }
 
 /// The part of a note a query's words were in, the first that holds one: the text the row shows, its topic, or the

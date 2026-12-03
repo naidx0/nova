@@ -1657,59 +1657,13 @@ pub fn begin_chat_turn(
         true => members,
         false => store.chat_members(chat_id)?,
     };
-    let id = store.add_message_by(thread_id, "user", "text", text, Some(from))?;
+    // The line is the chat's: memory keeps the facts the exchange leaves (`memfacts`), never a copy of it.
+    store.add_message_by(thread_id, "user", "text", text, Some(from))?;
     let agents = store.chat_agents(chat_id, thread_id)?;
-    if !agents.is_empty() {
-        let name = members
-            .iter()
-            .find(|m| m.id == from)
-            .map_or(from, |m| m.name.as_str());
-        store.note_said(thread_id, id, name, text);
-    }
     Ok((members, agents))
 }
 
 impl Store {
-    /// Remember a line said in a chat its agents are in, as the chat's own note: every agent there reads it in the
-    /// transcript and recalls it from memory later ("From your brain"), whether or not it answered. Best effort: the
-    /// line is already posted.
-    pub fn note_said(&self, thread_id: i64, message_id: i64, who: &str, body: &str) {
-        let Ok(tags) = self.memory_tags_for_thread(thread_id) else {
-            return;
-        };
-        // The chat's note, not the project's: other threads in the folder do not get it.
-        let workspace = tags.project.as_deref().and_then(|p| {
-            self.workspaces_of_project(p)
-                .ok()
-                .and_then(|v| v.into_iter().next())
-        });
-        let place = crate::memlayers::Place {
-            workspace,
-            project: None,
-            chat: tags.chat,
-            team: None,
-        };
-        let line = format!("{who}: {}", body.trim());
-        let opts = crate::memlayers::MemOpts {
-            kind: "note".into(),
-            source: format!("said:{who}"),
-            topic: format!("said/{message_id}"),
-            origin: crate::memlayers::Origin {
-                kind: "chat".into(),
-                reference: thread_id.to_string(),
-                label: String::new(),
-            },
-            ..Default::default()
-        };
-        let _ = self.mem_remember(
-            &crate::memlayers::Who::Person("me".into()),
-            &place,
-            crate::memlayers::Layer::Chat,
-            &line,
-            &opts,
-        );
-    }
-
     /// What a called-on agent is given besides the recent lines: the chat's notes its words recall (recorded for the
     /// "From your brain" card), and, past [`HISTORY_LINES`], the thread's rolling summary of what came before.
     fn chat_context(&self, thread_id: i64, text: &str) -> Result<String, TurnError> {
@@ -2648,7 +2602,6 @@ where
                 Some(chat) => s.add_message_by(chat, "assistant", "text", &body, Some(&m.id))?,
                 None => {
                     let id = reply_row(s, thread_id, &m.id, &body, here)?;
-                    s.note_said(thread_id, id, &m.name, &body);
                     keep_run(s, id, &runs, &m.id)?;
                     id
                 }
@@ -2746,7 +2699,6 @@ where
             if let Some((_, said)) = held.iter().find(|(id, _)| *id == m.id) {
                 let Step::Stored(id) = with(&|s| {
                     let id = s.add_message_by(thread_id, "assistant", "text", said, Some(&m.id))?;
-                    s.note_said(thread_id, id, &m.name, said);
                     keep_run(s, id, &runs, &m.id)?;
                     Ok(Step::Stored(id))
                 })?
@@ -2830,7 +2782,6 @@ where
         };
         let Step::Stored(id) = with(&|s| {
             let id = reply_row(s, thread_id, &m.id, &body, here)?;
-            s.note_said(thread_id, id, &m.name, &body);
             keep_run(s, id, &runs, &m.id)?;
             Ok(Step::Stored(id))
         })?
