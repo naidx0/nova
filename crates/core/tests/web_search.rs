@@ -306,6 +306,24 @@ fn out_of_credits_names_the_first_of_the_next_month_utc() {
         "Firecrawl's free credits are used up until December 1.",
         "November 30 23:59:59 UTC"
     );
+    // February of a leap year has a 29th; both its last days read March 1, and March 1 itself reads April 1.
+    let march = "Firecrawl's free credits are used up until March 1.";
+    assert_eq!(words(1_835_352_000), march, "February 28, 2028 12:00 UTC");
+    assert_eq!(
+        words(1_835_481_599),
+        march,
+        "February 29, 2028 23:59:59 UTC"
+    );
+    assert_eq!(
+        words(1_835_481_600),
+        "Firecrawl's free credits are used up until April 1.",
+        "March 1, 2028 00:00 UTC"
+    );
+    assert_eq!(
+        words(1_803_859_199),
+        march,
+        "February 28, 2027 23:59:59 UTC (no 29th)"
+    );
     assert!(
         cx::credits_used_up(&words(dec1)),
         "the sentence is the one the row and the step know"

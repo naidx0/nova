@@ -24,14 +24,21 @@ fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
     vcx.debug_bounds(sel).is_some()
 }
 
+/// The Web search row is as high as a plain catalogue row (Linear: its name and one line under it), so nothing under
+/// its one line made it taller.
+fn one_line(vcx: &mut VisualTestContext) {
+    let row = vcx.debug_bounds("connector-web-search").expect("the Web search row");
+    let plain = vcx.debug_bounds("connector-linear").expect("a plain one-line row");
+    assert_eq!(row.size.height, plain.size.height, "the Web search row is one line under its name: {row:?} {plain:?}");
+}
+
 #[gpui::test]
 fn not_connected_offers_connect_and_says_nothing_else(cx: &mut TestAppContext) {
     let mut v = scene(cx, "614");
     assert!(drawn(&mut v, "connector-web-search"), "the row is in the catalogue");
     assert!(drawn(&mut v, "connector-connect-web-search"));
-    assert!(!drawn(&mut v, "connector-web-search-note"), "no second line under the row");
+    one_line(&mut v);
     assert!(!drawn(&mut v, "connector-manage-web-search"));
-    assert!(!drawn(&mut v, "connector-linear-note"), "a row with no note draws none");
 }
 
 #[gpui::test]
@@ -39,7 +46,7 @@ fn waiting_for_its_sign_in_offers_sign_in_and_a_key_under_advanced(cx: &mut Test
     let mut v = scene(cx, "614ws");
     assert!(drawn(&mut v, "connector-web-search-sign-in"));
     assert!(drawn(&mut v, "connector-web-search-advanced"), "a pasted key is the fallback, folded");
-    assert!(!drawn(&mut v, "connector-web-search-note"), "no second line under the row");
+    one_line(&mut v);
 }
 
 #[gpui::test]
@@ -47,7 +54,7 @@ fn connected_shows_manage_and_no_cost_line(cx: &mut TestAppContext) {
     let mut v = scene(cx, "614wc");
     assert!(drawn(&mut v, "connector-manage-web-search"));
     assert!(drawn(&mut v, "connector-web-search-state"));
-    assert!(!drawn(&mut v, "connector-web-search-note"));
+    one_line(&mut v);
     assert!(!drawn(&mut v, "connector-connect-web-search"));
 }
 
@@ -58,7 +65,7 @@ fn out_of_credits_offers_only_what_can_end_it_in_one_sentence(cx: &mut TestAppCo
     assert!(!drawn(&mut v, "connector-web-search-retry"), "no Try again: it cannot end out of credits");
     assert!(drawn(&mut v, "connector-web-search-sign-in"), "signing in ends it");
     assert!(drawn(&mut v, "connector-web-search-advanced"), "another key ends it, folded under Advanced");
-    assert!(!drawn(&mut v, "connector-web-search-back"), "the row's one sentence says when; no second line");
     assert!(drawn(&mut v, "connector-manage-web-search"), "still set up");
-    assert!(!drawn(&mut v, "connector-web-search-note"));
+    // The row's one sentence says when; no second line.
+    one_line(&mut v);
 }

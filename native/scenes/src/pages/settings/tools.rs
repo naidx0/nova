@@ -2260,7 +2260,8 @@ mod tests {
         let cx = tools_window(cx);
         assert!(cx.debug_bounds("connector-web-search-sign-in").is_some(), "Sign in");
         assert!(cx.debug_bounds("connector-web-search-retry").is_none(), "no Try again");
-        assert!(cx.debug_bounds("connector-web-search-back").is_none(), "no second line");
+        let (row, plain) = (cx.debug_bounds("connector-web-search").unwrap(), cx.debug_bounds("connector-linear").unwrap());
+        assert_eq!(row.size.height, plain.size.height, "one line, as high as a plain row: {row:?} {plain:?}");
         super::stage_row(WEB_SEARCH, super::ToolState::Broken, Some("the server did not answer".into()));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
