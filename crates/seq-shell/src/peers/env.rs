@@ -824,10 +824,13 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                 sh.retry_at = 0;
                 sh.probe = None;
             }
+            // What open threads showed live ends on screen: a watch that starts again never carries a run that ended
+            // meanwhile, and joins one still going from the run so far.
             for o in view.threads.values_mut() {
                 o.watch = None;
                 o.retry_at = 0;
                 o.probe = None;
+                o.drop_live();
             }
             view.starting.clear();
             gen.store(g, SeqCst);

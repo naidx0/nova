@@ -1481,3 +1481,40 @@ async fn a_window_opened_while_a_runs_end_is_held_shows_its_reply() {
     sync(&studio, &laptop);
     until("the run's end comes with the sync", || lw.ended(lc)).await;
 }
+
+/// The laptop's own network restarts while a run of the studio's streams into its window, and the run ends before the
+/// laptop watches again (the link is down meanwhile): a watch that starts after the run's end never carries it, so the
+/// window ends what it showed instead of keeping the run going for good. Control: the window showed the run's words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_going_when_this_computers_network_restarts_ends_on_screen_here() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading ")).await.unwrap();
+    until("control: the window shows the run's words", || {
+        lw.text(lc) == "Reading "
+    })
+    .await;
+
+    net.cut(laptop.key, studio.key);
+    restart(&laptop);
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+    assert!(net.mend(laptop.key, studio.key));
+    until("what the window showed of the run ends", || lw.ended(lc)).await;
+}
