@@ -183,8 +183,9 @@ fn records(api: &seq_shell::Api, t: i64) -> Vec<sequence_core::context_handoff::
 }
 
 fn alive(pid: i64) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
+    let mut c = std::process::Command::new("kill");
+    sequence_core::process::hide_console(&mut c);
+    c.args(["-0", &pid.to_string()])
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
