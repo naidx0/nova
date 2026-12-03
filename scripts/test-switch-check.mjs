@@ -3,7 +3,7 @@
 // it keeps every secret in a throwaway store instead of the OS credential store. The switch's code names its folder with
 // MARKER, so a binary that holds the string was built with it. The marker is read from that source, never copied here.
 // Usage: node scripts/test-switch-check.mjs <binary>...   (release.yml and scripts/release-local.sh, after the builds)
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,4 +33,7 @@ function main(paths) {
   return bad.length ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+// Real paths on both sides: node resolves this module through symlinks (and junctions, drive-letter case) while argv[1]
+// keeps the path as typed, so a plain compare would skip main() and exit 0 having scanned nothing.
+const real = (p) => realpathSync.native(p);
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) process.exit(main(process.argv.slice(2)));

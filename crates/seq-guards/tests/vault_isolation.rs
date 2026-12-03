@@ -587,6 +587,59 @@ fn vault_linkers(manifests: &[(String, String, String)]) -> Vec<String> {
     linked.into_iter().collect()
 }
 
+/// Rule 5: the packages whose test builds link seq-vault: the linkers, and every package that reaches seq-vault or a
+/// linker only through its dev-dependencies. Cargo never turns on a dependency's own dev-dependencies, so such a package's
+/// tests get seq-vault without the switch unless it switches it on itself.
+fn test_linkers(manifests: &[(String, String, String)]) -> Vec<String> {
+    let mut linked = vault_linkers(manifests);
+    let reach: std::collections::BTreeSet<String> = linked
+        .iter()
+        .cloned()
+        .chain(["seq-vault".to_string()])
+        .collect();
+    for (name, _, text) in manifests {
+        if name != "seq-vault"
+            && !linked.contains(name)
+            && deps(text, "dev-dependencies")
+                .iter()
+                .any(|(d, _)| reach.contains(d))
+        {
+            linked.push(name.clone());
+        }
+    }
+    linked.sort();
+    linked
+}
+
+/// Rule 5: the lines of `manifest` that switch seq-vault's `testing` on anywhere but a dev-dependency: a normal or build
+/// dependency (a plain debug run of the app would keep its secrets in a throwaway store), a `[features]` entry, or a
+/// workspace dependency every member inherits.
+fn testing_outside_dev(manifest: &str) -> Vec<String> {
+    let mut head = String::new();
+    let mut out = vec![];
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            continue;
+        }
+        if t.starts_with('[') {
+            head = t.trim_matches(|c| c == '[' || c == ']').to_string();
+            continue;
+        }
+        let dev = head == "dev-dependencies"
+            || head.ends_with(".dev-dependencies")
+            || head.contains("dev-dependencies.");
+        let vault_table = head.ends_with("dependencies.seq-vault");
+        let names_vault = t.starts_with("seq-vault") || vault_table;
+        if t.contains("seq-vault/testing")
+            || (!dev && names_vault && head.contains("dependencies") && t.contains("\"testing\""))
+        {
+            out.push(format!("[{head}] {t}"));
+        }
+    }
+    out
+}
+
 /// Rule 5: a manifest whose dev-dependencies switch seq-vault's `testing` on.
 fn switches_testing_on(manifest: &str) -> bool {
     deps(manifest, "dev-dependencies")
@@ -599,7 +652,7 @@ fn switches_testing_on(manifest: &str) -> bool {
 #[test]
 fn every_crate_that_links_the_vault_tests_on_the_throwaway_store() {
     let m = manifests();
-    let linkers = vault_linkers(&m);
+    let linkers = test_linkers(&m);
     for known in [
         "seq-accounts",
         "seq-shell",
@@ -621,6 +674,32 @@ fn every_crate_that_links_the_vault_tests_on_the_throwaway_store() {
         missing.is_empty(),
         "these link seq-vault but their tests could reach the OS credential store; add to [dev-dependencies]: seq-vault = {{ path = \"..\", features = [\"testing\"] }}: {missing:?}"
     );
+    // The switch only ever from a dev-dependency: the members and both workspace manifests.
+    let r = root();
+    let mut all: Vec<(String, String)> = m
+        .iter()
+        .map(|(_, rel, t)| (rel.clone(), t.clone()))
+        .collect();
+    for ws in ["Cargo.toml", "native/Cargo.toml"] {
+        all.push((ws.to_string(), std::fs::read_to_string(r.join(ws)).unwrap()));
+    }
+    let outside: Vec<String> = all
+        .iter()
+        .flat_map(|(rel, t)| {
+            testing_outside_dev(t)
+                .into_iter()
+                .map(move |l| format!("{rel}: {l}"))
+        })
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "seq-vault's test switch is only for tests (a dev-dependency); outside one it puts a normal run on a throwaway store: {outside:?}"
+    );
+    // seq-vault's own integration tests would build the library without `cfg(test)` and without the feature.
+    assert!(
+        !r.join("crates/seq-vault/tests").exists(),
+        "crates/seq-vault/tests/ would test seq-vault without its test switch: give it `required-features = [\"testing\"]` and update this rule"
+    );
 }
 
 /// Rule 5's controls: a member that links seq-vault through another one is found, a dev-only or build-only use is not a
@@ -641,6 +720,16 @@ fn controls_rule_5_derives_the_linkers_and_wants_the_switch() {
         m("d", "[package]\nname = \"d\"\n[dependencies]\n# seq-vault = { path = \"x\" }\nserde = \"1\"\n"),
     ];
     assert_eq!(vault_linkers(&set), ["a", "b"]);
+    assert_eq!(
+        test_linkers(&set),
+        ["a", "b", "c"],
+        "c's tests link seq-vault through its dev-dependency on b, which never turns on b's dev-dependencies"
+    );
+    let dev_direct = [m(
+        "e",
+        "[package]\nname = \"e\"\n[dev-dependencies]\nseq-vault = { path = \"x\" }\n",
+    )];
+    assert_eq!(test_linkers(&dev_direct), ["e"]);
     assert!(switches_testing_on(
         "[dev-dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n"
     ));
@@ -650,6 +739,24 @@ fn controls_rule_5_derives_the_linkers_and_wants_the_switch() {
     assert!(!switches_testing_on(
         "[dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n"
     ));
+    for bad in [
+        "[dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[build-dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[target.'cfg(unix)'.dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[features]\ndemo = [\"seq-vault/testing\"]\n",
+        "[workspace.dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[dependencies.seq-vault]\npath = \"x\"\nfeatures = [\"testing\"]\n",
+    ] {
+        assert_eq!(testing_outside_dev(bad).len(), 1, "flagged: {bad}");
+    }
+    for ok in [
+        "[dev-dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[target.'cfg(unix)'.dev-dependencies]\nseq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[dependencies]\nseq-vault = { path = \"x\" }\n# seq-vault = { path = \"x\", features = [\"testing\"] }\n",
+        "[dependencies]\nother = { path = \"x\", features = [\"testing\"] }\n",
+    ] {
+        assert!(testing_outside_dev(ok).is_empty(), "not flagged: {ok}");
+    }
     assert_eq!(
         package_name("[package]\nname = \"nova-data\"\nversion = \"1\"\n").as_deref(),
         Some("nova-data")

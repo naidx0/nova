@@ -1111,6 +1111,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
+    /// Two threads of one process writing the same item: each write has its own temporary file, so every write lands
+    /// whole and none fails because the other moved or cut its file (one store per test process makes this common).
+    #[test]
+    fn threads_writing_one_item_never_share_a_temporary_file() {
+        let root =
+            std::env::temp_dir().join(format!("seq-vault-profile-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = std::sync::Arc::new(ProfileStore::new(root.join(profile::DIR)));
+        let n = connector_name("race-test", "TOKEN").unwrap();
+        let values: Vec<Vec<u8>> = (0..8u8).map(|t| vec![b'a' + t; 2048]).collect();
+        let threads: Vec<_> = values
+            .iter()
+            .cloned()
+            .map(|v| {
+                let (store, n) = (store.clone(), n.clone());
+                std::thread::spawn(move || (0..200).try_for_each(|_| store.put(&n, &v)))
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap().expect("every write lands");
+        }
+        let got = store.get(&n).unwrap().unwrap();
+        assert!(values.contains(&got), "a whole value, not a mix");
+        let left: Vec<_> = std::fs::read_dir(root.join(profile::DIR))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "no temporary file left: {left:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The test-only store opens only the files it names: it never lists a folder, reads a home or a vendor's file, or
     /// reaches the OS store (a scan of its source; a planted line is found, the positive control).
     #[test]

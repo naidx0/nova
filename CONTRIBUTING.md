@@ -66,8 +66,9 @@ scripts/verify.test.mjs` for one script. Native code under `native/` is formatte
 
 Read the exit code. A check is green only at exit 0.
 
-A local test run never touches your own keychain or credential store. Every crate that links `seq-vault` switches on
-its `testing` feature in its dev-dependencies (`crates/seq-guards/tests/vault_isolation.rs` checks it), and in such a
+A local test run never touches your own keychain or credential store. Every crate whose tests link `seq-vault` (also
+through a dev-dependency) switches on its `testing` feature in its dev-dependencies, and only there
+(`crates/seq-guards/tests/vault_isolation.rs` checks both), and in such a
 build any store that would be the OS credential store is a throwaway test-only store instead: one private folder per
 test process (`seq-vault-test-store-...` in the temp folder, owner-only, removed when the process exits). Nothing is set
 in the environment, so a `SEQUENCE_DEBUG_PROFILE` you set yourself still wins. Only `SEQUENCE_TEST_OS_KEYRING=1` keeps
@@ -79,7 +80,9 @@ covered: macOS drops the probe there.
 
 The switch never ships. A release build of the app, seqd or seq-node refuses to compile with it (a const assertion on
 `seq_vault::TEST_SWITCH`), so `cargo test --release` of a package that builds one of those binaries fails by design;
-`release.yml` and `scripts/release-local.sh` also run `node scripts/test-switch-check.mjs` on every packed binary. A
+every release flow (`release.yml`, `scripts/release-local.sh`, `scripts/release.mjs`, `scripts/release-linux-node.sh`)
+also runs `node scripts/test-switch-check.mjs` on each binary before it packs it, and a script test finds every pack
+command and fails on one without the check before it. A
 debug binary a test build leaves behind (`native/target/debug/sequence` after `cargo nextest run`) has the switch on: run
 from there, it keeps its secrets in the throwaway store, not your keychain. Build it plainly
 (`cargo build -p sequence`) to run the app against your own keychain.

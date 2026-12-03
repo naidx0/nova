@@ -83,8 +83,11 @@ impl ProfileStore {
     fn write(&self, n: &Name, secret: &[u8]) -> std::io::Result<()> {
         self.make_dir()?;
         let f = self.file(n);
-        // Written beside it, then moved over it: a reader in another process (seqd) never sees half an item.
-        let tmp = f.with_extension(format!("tmp{}", std::process::id()));
+        // Written beside it, then moved over it: a reader in another process (seqd) never sees half an item. The name is
+        // this process's and this write's, so two threads writing one item never share (or cut) a temporary file.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = f.with_extension(format!("tmp{}-{seq}", std::process::id()));
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
         #[cfg(unix)]
