@@ -179,6 +179,11 @@ pub struct Endpoint {
     /// The newest stops of this computer's watches that did not go: each goes when its link comes back.
     unsent: VecDeque<(KeyId, u64)>,
     notes: VecDeque<Note>,
+    /// Computers a frame came from since their link was last down.
+    heard: HashSet<KeyId>,
+    /// Computers whose link is down, each since its `PeerDown`; and whether every link is.
+    down: HashSet<KeyId>,
+    all_down: bool,
 }
 
 fn send(t: &mut dyn Transport, to: KeyId, f: &Frame) -> Result<(), TransportError> {
@@ -388,6 +393,14 @@ impl Endpoint {
         }
     }
 
+    /// Whether a question or a watch being started waits on a computer whose link is up and that nothing came from
+    /// since: the sealed channel may hold it behind a handshake that was lost, which goes again only when the channel
+    /// is read ([`crate::seal::INIT_RETRY`] after the last), so the app reads it again soon.
+    pub fn waits_unheard(&self) -> bool {
+        let unheard = |k: &KeyId| !self.heard.contains(k) && !self.down.contains(k);
+        !self.all_down && self.pending.values().any(|p| unheard(&p.to))
+    }
+
     /// When the oldest question or watch still waiting on its answer times out ([`TIMEOUT`]), if any is.
     pub fn next_expiry(&self) -> Option<Instant> {
         (self.pending.values().map(|p| p.at + TIMEOUT)).min()
@@ -415,12 +428,31 @@ impl Endpoint {
     pub fn pump(&mut self, t: &mut dyn Transport, serve: &dyn Serve, members: &[KeyId]) {
         while let Some(r) = t.try_recv() {
             let (from, bytes) = match r {
-                Received::Frame { from, bytes } => (from, bytes),
+                Received::Frame { from, bytes } => {
+                    self.heard.insert(from);
+                    self.down.remove(&from);
+                    (from, bytes)
+                }
                 Received::Link(e) => {
                     let back = match &e {
-                        LinkEvent::PeerUp(k) => Some(Some(*k)),
-                        LinkEvent::Up => Some(None),
-                        _ => None,
+                        LinkEvent::PeerUp(k) => {
+                            self.down.remove(k);
+                            Some(Some(*k))
+                        }
+                        LinkEvent::Up => {
+                            self.all_down = false;
+                            Some(None)
+                        }
+                        LinkEvent::PeerDown(k) => {
+                            self.heard.remove(k);
+                            self.down.insert(*k);
+                            None
+                        }
+                        LinkEvent::Down => {
+                            self.heard.clear();
+                            self.all_down = true;
+                            None
+                        }
                     };
                     if let Some(k) = back {
                         let unsent = std::mem::take(&mut self.unsent);
@@ -1257,6 +1289,32 @@ mod tests {
             !b.serves(ka, id),
             "the old network's watch is stopped once the link is up"
         );
+    }
+
+    /// A question, and a watch being started, on a computer nothing came from since its link came up: the endpoint says
+    /// so (the sealed channel may hold them behind a handshake that was lost) until a frame of that computer arrives,
+    /// and not while its link is down. Controls: nothing asked; a computer heard from.
+    #[test]
+    fn an_ask_on_a_computer_unheard_since_its_link_came_up_is_said() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, serve) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        a.pump(&mut ta, &serve, &[kb]);
+        assert!(!a.waits_unheard(), "control: nothing asked");
+        let id = a.ask(&mut ta, kb, "env_describe", json!({})).unwrap();
+        assert!(a.waits_unheard(), "a question");
+        assert!(answer((&mut a, &mut ta), (&mut b, &mut tb, &serve, &[ka]), id).is_some());
+        a.ask(&mut ta, kb, "env_describe", json!({})).unwrap();
+        assert!(!a.waits_unheard(), "control: the studio was heard from");
+
+        let (mut c, mut tc) = (Endpoint::new(), hub.connect(key(3)));
+        c.pump(&mut tc, &serve, &[kb]);
+        c.watch(&mut tc, kb, "thread_watch", json!({})).unwrap();
+        assert!(c.waits_unheard(), "a watch being started");
+        hub.disconnect(kb);
+        c.pump(&mut tc, &serve, &[kb]);
+        assert!(!c.waits_unheard(), "not while its link is down");
     }
 
     /// A watch asked under an id served already (the watcher restarted) and refused: the old watch under that id is

@@ -47,6 +47,9 @@ const SHELL_EVERY_MS: i64 = 10_000;
 /// After a link comes back, a watch with no sign of life (an item, its end) in this long is let go and started again:
 /// the cursor it sent may be lost (one sent on a session the other computer no longer has is).
 const PROBE_MS: i64 = 3_000;
+/// An ask on a computer heard nothing from since its link came up is looked at again at most this long after the last
+/// look, the first after [`seq_peer::seal::INIT_RETRY`], twice as long each time nothing came.
+const LOOK_MAX: Duration = Duration::from_secs(8);
 
 /// What the channel needs from the app's run engine to serve watches and show them ([`Side::of`]); a test gives its
 /// own.
@@ -831,6 +834,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
     let mut waiting: Vec<(u64, Sender<Answer>)> = vec![];
     let mut host = Hosting::default();
     let mut view = Viewing::default();
+    let mut look = seq_peer::seal::INIT_RETRY;
     loop {
         let seen = h.wake.generation();
         let have = chan.as_ref().map(|c| c.0);
@@ -1087,11 +1091,18 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
         // A question or watch asked waits on its answer, which wakes the channel, or on its time out.
         let expiry =
             (ep.next_expiry()).map(|e| e.saturating_duration_since(std::time::Instant::now()));
+        // An ask on a computer heard nothing from since its link came up may wait behind a sealed handshake that was
+        // lost, which goes again only when the channel is read: look again, less often each time nothing came.
+        let unheard = ep.waits_unheard();
+        if !unheard {
+            look = seq_peer::seal::INIT_RETRY;
+        }
         #[cfg(test)]
         {
             let said: Vec<String> = (waits.iter())
                 .filter_map(|&(what, d)| Some(format!("{what} in {} ms", d? - at)))
                 .chain(expiry.map(|e| format!("a time out in {} ms", e.as_millis())))
+                .chain(unheard.then(|| format!("a look in {} ms", look.as_millis())))
                 .collect();
             let mut l = lock(&h.ledger);
             if l.passes.len() >= 8 {
@@ -1099,8 +1110,16 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             }
             l.passes.push_back(format!("{at}: {}", said.join(", ")));
         }
-        h.wake
-            .wait(seen, [next, expiry].into_iter().flatten().min());
+        let woke = h.wake.wait(
+            seen,
+            [next, expiry, unheard.then_some(look)]
+                .into_iter()
+                .flatten()
+                .min(),
+        );
+        if unheard && !woke {
+            look = (look * 2).min(LOOK_MAX);
+        }
     }
 }
 
