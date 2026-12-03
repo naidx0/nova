@@ -327,10 +327,30 @@ fn a_file_swapped_for_a_link_after_the_check_is_refused() {
     let checked = p.roots.allows(&readme.to_string_lossy()).unwrap();
     std::fs::remove_file(&readme).unwrap();
     std::os::unix::fs::symlink(p.elsewhere.join("plans.md"), &readme).unwrap();
-    let got = read_allowed(&checked, &readme.to_string_lossy(), 0);
+    let got = read_allowed(&p.roots, &checked, &readme.to_string_lossy(), 0);
     assert!(
         got.as_ref().is_err_and(|e| e.code == "refused"),
         "the swapped link is refused: {got:?}"
+    );
+}
+
+/// A folder above the file swapped for a link after the check is not followed out of the roots: what was opened is
+/// checked again by its own path, not the name that was checked.
+#[cfg(unix)]
+#[test]
+fn a_folder_above_swapped_for_a_link_after_the_check_is_refused() {
+    let p = pc();
+    let docs = p.app.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(docs.join("plans.md"), "shared").unwrap();
+    let file = docs.join("plans.md");
+    let checked = p.roots.allows(&file.to_string_lossy()).unwrap();
+    std::fs::remove_dir_all(&docs).unwrap();
+    std::os::unix::fs::symlink(&p.elsewhere, &docs).unwrap();
+    let got = read_allowed(&p.roots, &checked, &file.to_string_lossy(), 0);
+    assert!(
+        got.as_ref().is_err_and(|e| e.code == "refused"),
+        "the folder swapped for a link is refused: {got:?}"
     );
 }
 
