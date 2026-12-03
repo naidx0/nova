@@ -480,6 +480,8 @@ mod tests {
                 ("npm install x && gh repo delete acme/site --yes", false),
                 ("rm -rf node_modules && npm install", false),
                 ("npm install x; gh repo delete acme/site --yes", false),
+                ("npm install left-pad && npm run build", false),
+                ("npm install left-pad $(cat list.txt)", false),
             ] {
                 for allow in [false, true] {
                     n += 1;
