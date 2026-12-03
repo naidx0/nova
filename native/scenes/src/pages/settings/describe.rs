@@ -37,7 +37,7 @@ pub const TOOLS: [&str; 5] = ["Browser", "Files", "Terminal", "GitHub", "Mail"];
 /// read only last: it is the rare one.
 pub const MODES: [(&str, &str, &str); 4] = [
     ("ask_first", ASK_FIRST_WORD, "Asks before it changes anything"),
-    ("act_then_tell", AUTO_WORD, "Does the work, then tells you what it did"),
+    ("act_then_tell", AUTO_WORD, nova_data::sequence_core::approval::AUTO_ASKS),
     ("full_autonomy", FULL_ACCESS_WORD, "Never stops to ask; every step is logged"),
     ("read_only", READ_ONLY_WORD, "Reads and answers; changes nothing"),
 ];

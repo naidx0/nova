@@ -1050,7 +1050,7 @@ fn provider_lead(p: &ModelProvider, size: f32, t: &nova_kit::Theme) -> gpui::Any
 pub fn access_note(level: &AccessLevel) -> &'static str {
     match level.id {
         "skip" => "Runs commands and edits without asking.",
-        "auto" => "Asks before risky commands and network calls.",
+        "auto" => nova_data::sequence_core::approval::AUTO_ASKS,
         "edits" => "Edits files in the folder, asks before commands.",
         "plan" => "Reads and plans, asks before it changes anything.",
         "read-only" => "Reads, asks before each edit or command.",

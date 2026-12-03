@@ -28,7 +28,7 @@ pub const NO_ONE: &str = "Everyone you know is here";
 /// The modes a person's prompts can run with, in the order the segmented control shows them, with the line each says.
 pub const MODES: [(Mode, &str, &str); 3] = [
     (Mode::Ask, "Ask", "Each of their prompts waits for your yes on every change."),
-    (Mode::Auto, "Auto", "Reads, edits in this folder and known-safe commands run; the rest asks."),
+    (Mode::Auto, "Auto", nova_data::sequence_core::approval::AUTO_ASKS),
     (Mode::Skip, "Skip", "Everything runs, except what stays denied for another computer's run."),
 ];
 

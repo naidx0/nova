@@ -66,6 +66,7 @@ impl Step {
     pub fn line(self) -> Option<&'static str> {
         match self {
             Step::SignIn => Some("Use a plan you already pay for."),
+            Step::Model => Some(CHOSEN_ONCE),
             _ => None,
         }
     }
@@ -302,10 +303,13 @@ pub const JOBS: [(&str, &str, &str); 4] = [
 /// its icon, what it means).
 pub const MODES: [(&str, &str, &str, &str); 3] = [
     ("skip", "Full access", "zap", "Runs everything and tells you after."),
-    ("auto", "Auto", "shield-check", "Safe steps go through. It stops at the ones that matter."),
+    ("auto", "Auto", "shield-check", nova_data::sequence_core::approval::AUTO_ASKS),
     ("edits", "Accept edits", "pencil", "Edits go through. Commands wait for you."),
 ];
 // product-copy: end
+
+/// The access step's line: the choice is made once and every new thing keeps it.
+pub const CHOSEN_ONCE: &str = "Chosen once, and everything made after keeps it.";
 
 /// A job by key.
 pub fn job(key: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -717,6 +721,26 @@ pub(crate) use view::asking_for_code;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Auto says one sentence wherever it is described, the core's, which its test keeps to what Auto asks before: the
+    /// first run and a Pilot's access pills, New Pilot's modes, the model menu's access note and Add people's modes.
+    /// They were four different lines, one of them wrong ("Does the work, then tells you what it did").
+    #[test]
+    fn every_place_that_describes_auto_says_the_one_sentence() {
+        use nova_data::sequence_core::approval::{Mode, AUTO_ASKS};
+        let first = MODES.iter().find(|m| m.0 == "auto").unwrap().3;
+        let pilot = crate::pages::settings::describe::MODES.iter().find(|m| m.0 == "act_then_tell").unwrap().2;
+        let menu = super::super::model_menu::access_note(&nova_data::seq_shell::agents::AUTO);
+        let share = crate::chat::share::MODES.iter().find(|m| m.0 == Mode::Auto).unwrap().2;
+        assert_eq!([first, pilot, menu, share], [AUTO_ASKS; 4]);
+    }
+
+    /// The access step says the choice is made once and carried to everything made after.
+    #[test]
+    fn the_access_step_says_it_is_chosen_once() {
+        assert_eq!(Step::Model.line(), Some(CHOSEN_ONCE));
+        assert!(CHOSEN_ONCE.contains("once") && CHOSEN_ONCE.matches('.').count() == 1, "{CHOSEN_ONCE}");
+    }
 
     fn found(id: &str, found: bool, signed_in: bool) -> Found {
         let name = match id {

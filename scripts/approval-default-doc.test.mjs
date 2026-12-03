@@ -109,3 +109,30 @@ test("every listed doc names the permission crates/core starts new Pilots at", (
 test("USING.md says plainly that full autonomy signs in and enters secrets without asking", () => {
   assert.match(plain(read("docs/USING.md")), /signing in or entering a secret on the person's behalf/);
 });
+
+/// The one sentence Auto is described by (`AUTO_ASKS` in crates/core/src/approval.rs), and the lines in `text` that
+/// describe Auto (a `**Auto**` table row, list item or mode in parentheses) without it.
+export function autoProblems(doc, text, sentence) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    if (!/\*\*Auto\*\*\s*(\||:|\()/.test(line)) continue;
+    if (!line.includes(sentence)) out.push(`${doc}: describes Auto without the one sentence: ${line.trim().slice(0, 120)}`);
+  }
+  return out;
+}
+
+const autoSentence = (rs) => rs.match(/pub const AUTO_ASKS: &str = "([^"]+)";/)?.[1];
+
+test("autoProblems passes a doc that says the one sentence and fails one that says another", () => {
+  const s = "Auto asks before it deletes.";
+  assert.deepEqual(autoProblems("good.md", `| **Auto** | ${s} |\n- **Auto**: ${s}`, s), []);
+  assert.equal(autoProblems("bad.md", "| **Auto** | Reads and known-safe commands run. |", s).length, 1);
+  assert.equal(autoProblems("bad.md", "Modes: **Auto** (reads run; the rest asks)", s).length, 1);
+  assert.equal(autoSentence('pub const AUTO_ASKS: &str = "Auto asks before x.";'), "Auto asks before x.");
+});
+
+test("every doc that describes Auto says the core's one sentence", () => {
+  const sentence = autoSentence(read("crates/core/src/approval.rs"));
+  assert.ok(sentence, "AUTO_ASKS is read from approval.rs");
+  assert.deepEqual(DOCS.flatMap((d) => autoProblems(d, read(d), sentence)), []);
+});
