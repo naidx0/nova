@@ -305,18 +305,18 @@ fn set_update(state: Option<UpdateState>, line: Option<String>, cx: &mut App) {
 }
 
 /// A check's answer: the release list, when it answered, and the card's state, unless a download is under way. A refusal
-/// wins over that too, and withdraws an update already staged.
+/// wins over that too (the check itself withdrew an update already staged), and closes the way back to an older version.
 fn apply_checked(c: nova_data::seq_shell::update::Checked, cx: &mut App) {
     super::state::ensure(cx);
     let at = now_secs();
     super::state::persist(CHECKED_KEY, &at.to_string());
-    if c.refused.is_some() && ui(cx).real.is_some() {
-        nova_data::seq_shell::update::withdraw(&nova_data::seq_shell::live::data_dir());
-    }
     let state = UpdateState::from_checked(APP_VERSION, &c);
     let ui = cx.global_mut::<super::state::Ui>();
     ui.update_releases = c.releases;
     ui.update_checked = Some(at);
+    if state == UpdateState::Refused {
+        ui.update_back = None;
+    }
     if state == UpdateState::Refused || !matches!(ui.update, Some(UpdateState::Downloading { .. } | UpdateState::Ready { .. })) {
         ui.update = Some(state);
         ui.update_line = None;
@@ -374,7 +374,7 @@ pub fn at_launch(cx: &mut App) {
             let on = auto_on();
             let (tx, rx) = nova_data::async_channel::bounded(1);
             drop(nova_data::seq_shell::rt::spawn_blocking(move || {
-                let _ = tx.try_send(up::auto_check(on, &up::feed_url(), APP_VERSION));
+                let _ = tx.try_send(up::auto_check(on, &up::feed_url(), APP_VERSION, &nova_data::seq_shell::live::data_dir()));
             }));
             match rx.recv().await {
                 Ok(Ok(Some(c))) => cx.update(|cx| auto_checked(c, cx)),

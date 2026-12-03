@@ -8,11 +8,11 @@
 //! A manifest counts only when one of [`RELEASE_KEYS`] signed [`SIGNED_PREFIX`] and its exact bytes; the signature is
 //! the release's own [`SIGNATURE`] asset (beside a one-manifest feed: `<feed>.sig`), checked before the bytes are read
 //! (docs/SIGNING.md). Any release that fails, except one tagged before [`FIRST_SIGNED`], makes the whole check
-//! [`REFUSED`]: it offers nothing, and what a refused feed verified before is forgotten.
+//! [`REFUSED`]: it offers nothing, what a refused feed verified before is forgotten, and an update staged is withdrawn.
 //!
 //! `download` saves this platform's archive (`Nova-<triple>.zip`) under `<data dir>/updates/<version>/`, refuses one
 //! whose size or sha256 differs from the manifest, and unpacks it beside it. `stage` writes `<data dir>/updates/
-//! pending.txt` (one line: the unpacked folder). On the next start, before anything else, `apply_pending` puts it in
+//! pending.txt` ([`STAGED`], then the unpacked folder); one an older build wrote, without verifying, is dropped. On the next start, before anything else, `apply_pending` puts it in
 //! place of the running install: the whole `Nova.app` on a Mac (wherever it lives), `sequence.exe` and `seqd.exe` on
 //! Windows. What it replaced is kept as `<name>.old` until the new app starts, which removes it.
 //!
@@ -309,15 +309,25 @@ fn listed(list_body: &[u8]) -> R<Vec<Listed>> {
         .collect())
 }
 
-/// A release tagged before [`FIRST_SIGNED`].
-fn history(tag: &str) -> bool {
-    let v = tag.trim().trim_start_matches(['v', 'V']);
-    safe_version(v).is_ok() && cmp_versions(v, FIRST_SIGNED) == std::cmp::Ordering::Less
+/// A release tagged with a whole version (`v0.2.1`) below `first`, the first signed version. Any other tag is not.
+fn history(tag: &str, first: &str) -> bool {
+    let v = tag.strip_prefix('v').unwrap_or(tag);
+    let parts: Vec<&str> = v.split('.').collect();
+    let whole = parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    whole && cmp_versions(v, first) == std::cmp::Ordering::Less
 }
 
 /// The feed's verified releases for `platform`, newest first, and whether any other release failed to verify. An
 /// unreadable feed is an error.
-fn read_feed(feed_url: &str, platform: &str, keys: &[&str]) -> R<(Vec<Release>, bool)> {
+fn read_feed(
+    feed_url: &str,
+    platform: &str,
+    keys: &[&str],
+    first: &str,
+) -> R<(Vec<Release>, bool)> {
     let body = get_bytes(feed_url)?;
     let mut out = Vec::new();
     let mut refused = false;
@@ -331,7 +341,7 @@ fn read_feed(feed_url: &str, platform: &str, keys: &[&str]) -> R<(Vec<Release>, 
                 });
             match got {
                 Ok(r) => out.extend(r),
-                Err(_) if history(&l.tag) => {}
+                Err(_) if history(&l.tag, first) => {}
                 Err(e) => {
                     eprintln!("update: refused {}: {e}", l.manifest);
                     refused = true;
@@ -368,9 +378,9 @@ fn is_verified(r: &Release) -> bool {
 }
 
 /// The feed's releases that `keys` verify and the newest above `current`; [`REFUSED`] alone when any other release
-/// failed. What this check verified replaces what the feed's last one did.
-pub fn check_with(feed_url: &str, current: &str, keys: &[&str]) -> R<Checked> {
-    let (releases, refused) = read_feed(feed_url, platform(), keys)?;
+/// failed, unless its tag is a version before `first`. What this check verified replaces what the feed's last one did.
+pub fn check_with(feed_url: &str, current: &str, keys: &[&str], first: &str) -> R<Checked> {
+    let (releases, refused) = read_feed(feed_url, platform(), keys, first)?;
     let releases = if refused { Vec::new() } else { releases };
     held(&VERIFIED).insert(feed_url.to_string(), releases.clone());
     let newer = releases
@@ -384,17 +394,27 @@ pub fn check_with(feed_url: &str, current: &str, keys: &[&str]) -> R<Checked> {
     })
 }
 
-/// [`check_with`] Nova's [`RELEASE_KEYS`].
-pub fn check_all(feed_url: &str, current: &str) -> R<Checked> {
-    check_with(feed_url, current, RELEASE_KEYS)
+/// [`check_with`] Nova's [`RELEASE_KEYS`] and [`FIRST_SIGNED`]. A refusal also withdraws the update `data_dir` has
+/// staged, so the next start keeps the running version.
+pub fn check_all(feed_url: &str, current: &str, data_dir: &Path) -> R<Checked> {
+    let c = check_with(feed_url, current, RELEASE_KEYS, FIRST_SIGNED)?;
+    if c.refused.is_some() {
+        let _ = std::fs::remove_file(pending_file(data_dir));
+    }
+    Ok(c)
 }
 
 /// The automatic check: with the switch off it reads nothing and finds nothing.
-pub fn auto_check(enabled: bool, feed_url: &str, current: &str) -> R<Option<Checked>> {
+pub fn auto_check(
+    enabled: bool,
+    feed_url: &str,
+    current: &str,
+    data_dir: &Path,
+) -> R<Option<Checked>> {
     if !enabled {
         return Ok(None);
     }
-    check_all(feed_url, current).map(Some)
+    check_all(feed_url, current, data_dir).map(Some)
 }
 
 /// `<data dir>/updates`.
@@ -589,16 +609,14 @@ pub fn stage(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
     mark_pending(data_dir, unpacked)
 }
 
-/// After a refused check: nothing stays staged, so the next start keeps the running version.
-pub fn withdraw(data_dir: &Path) {
-    let _ = std::fs::remove_file(pending_file(data_dir));
-}
+/// The first line of a pending file a verifying build wrote: [`apply_pending`] drops one without it.
+pub const STAGED: &str = "nova-staged-verified-v1";
 
 fn mark_pending(data_dir: &Path, unpacked: &Path) -> R<PathBuf> {
     payload(unpacked).map_err(|_| MISSING.to_string())?;
     let f = pending_file(data_dir);
     std::fs::create_dir_all(updates_dir(data_dir)).map_err(crate::e)?;
-    std::fs::write(&f, format!("{}\n", unpacked.display())).map_err(crate::e)?;
+    std::fs::write(&f, format!("{STAGED}\n{}\n", unpacked.display())).map_err(crate::e)?;
     Ok(f)
 }
 
@@ -692,7 +710,7 @@ fn swap(pairs: &[(PathBuf, PathBuf)]) -> R<()> {
 }
 
 /// Runs first on every start: removes the `.old` copies a previous update left (the new app has started), then puts a
-/// staged release in place of the install `exe` runs from. On a Mac that is the whole bundle around `exe`; elsewhere
+/// release a verifying build staged in place of the install `exe` runs from. On a Mac that is the whole bundle around `exe`; elsewhere
 /// the app's binary (whatever its name) and the `seqd` beside it. Running files are renamed (both systems allow it),
 /// never deleted.
 pub fn apply_pending(data_dir: &Path, exe: &Path) -> R<Applied> {
@@ -706,11 +724,13 @@ pub fn apply_pending(data_dir: &Path, exe: &Path) -> R<Applied> {
         }
     }
     let f = pending_file(data_dir);
-    let Ok(line) = std::fs::read_to_string(&f) else {
+    let Ok(text) = std::fs::read_to_string(&f) else {
         return Ok(Applied::Nothing);
     };
-    let staged = PathBuf::from(line.trim());
-    let Ok(found) = payload(&staged) else {
+    let mut lines = text.lines();
+    let verified = lines.next() == Some(STAGED);
+    let staged = PathBuf::from(lines.next().unwrap_or_default().trim());
+    let Some(found) = verified.then(|| payload(&staged).ok()).flatten() else {
         let _ = std::fs::remove_file(&f);
         return Ok(Applied::Nothing);
     };
@@ -764,7 +784,8 @@ impl crate::Api {
     /// this crate's version is not the app's).
     pub async fn update_check(current: String) -> R<Checked> {
         let url = feed_url();
-        crate::rt::spawn_blocking(move || check_all(&url, &current))
+        let data = crate::live::data_dir();
+        crate::rt::spawn_blocking(move || check_all(&url, &current, &data))
             .await
             .map_err(crate::e)?
     }
@@ -836,7 +857,7 @@ mod tests {
     }
     /// A check with only the test-only key listed.
     fn check(feed: &str, current: &str) -> R<Checked> {
-        check_with(feed, current, &[&key_hex(&test_key())])
+        check_with(feed, current, &[&key_hex(&test_key())], FIRST_SIGNED)
     }
     fn newer(feed: &str, current: &str) -> R<Option<Release>> {
         check(feed, current).map(|c| c.newer)
@@ -1122,14 +1143,15 @@ mod tests {
     #[test]
     fn the_auto_check_switch_stops_the_check() {
         let d = tmp("auto");
+        let data = d.join("data");
         let missing = url(&d.join("no-such-feed.json"));
         assert_eq!(
-            auto_check(false, &missing, "0.2.0"),
+            auto_check(false, &missing, "0.2.0", &data),
             Ok(None),
             "off: the feed is not read at all"
         );
         assert!(
-            auto_check(true, &missing, "0.2.0").is_err(),
+            auto_check(true, &missing, "0.2.0", &data).is_err(),
             "on: the same feed is read (and fails)"
         );
         let a = zip(&d, "a");
@@ -1139,9 +1161,12 @@ mod tests {
             &a,
             &sha(&std::fs::read(&a).unwrap()),
         ));
-        assert_eq!(auto_check(false, &feed, "0.2.0"), Ok(None));
+        assert_eq!(auto_check(false, &feed, "0.2.0", &data), Ok(None));
         assert_eq!(
-            auto_check(true, &feed, "0.2.0").unwrap().unwrap().refused,
+            auto_check(true, &feed, "0.2.0", &data)
+                .unwrap()
+                .unwrap()
+                .refused,
             Some(REFUSED),
             "on: the feed is read, and Nova's own keys do not know the test-only key"
         );
@@ -1366,7 +1391,7 @@ mod tests {
             "with its key listed"
         );
         let (f, _, _) = signed_feed("empty", "0.3.1");
-        let c = check_with(&url(&f), "0.3.0", &[]).unwrap();
+        let c = check_with(&url(&f), "0.3.0", &[], FIRST_SIGNED).unwrap();
         assert_eq!((c.refused, c.newer), (Some(REFUSED), None));
     }
 
@@ -1555,7 +1580,16 @@ mod tests {
             Err(REFUSED.into()),
             "nor again"
         );
-        withdraw(&data);
+        assert!(
+            pending_file(&data).exists(),
+            "a check alone leaves the file"
+        );
+        let auto = auto_check(true, &feed, "0.2.0", &data).unwrap().unwrap();
+        assert_eq!(
+            auto.refused,
+            Some(REFUSED),
+            "the automatic check, as the app runs it"
+        );
         let exe = d.join("install").join(exe_name("sequence"));
         assert_eq!(
             apply_pending(&data, &exe),
@@ -1567,6 +1601,128 @@ mod tests {
             newer(&feed, "0.2.0"),
             Ok(Some(r)),
             "a feed that verifies again offers it"
+        );
+    }
+
+    #[test]
+    fn an_update_an_older_build_staged_is_dropped_not_applied() {
+        let d = tmp("old-pending");
+        let (new, data, install) = (d.join("app"), d.join("data"), d.join("install"));
+        for (dir, v) in [(&new, "new"), (&install, "old")] {
+            std::fs::create_dir_all(dir).unwrap();
+            put(&dir.join(exe_name("sequence")), format!("app {v}"));
+            put(&dir.join(exe_name("seqd")), format!("seqd {v}"));
+        }
+        let exe = install.join(exe_name("sequence"));
+        std::fs::create_dir_all(updates_dir(&data)).unwrap();
+        put(&pending_file(&data), format!("{}\n", new.display()));
+        let kept = (
+            apply_pending(&data, &exe),
+            pending_file(&data).exists(),
+            read(&exe),
+        );
+        assert_eq!(
+            kept,
+            (Ok(Applied::Nothing), false, b"app old".to_vec()),
+            "the old one-line form"
+        );
+        mark_pending(&data, &new).unwrap();
+        assert_eq!(
+            apply_pending(&data, &exe),
+            Ok(Applied::Replaced(exe.clone())),
+            "what this build stages"
+        );
+    }
+
+    #[test]
+    fn a_failing_release_is_history_only_when_tagged_a_whole_version_before_the_first_signed() {
+        let (good, a, s) = signed_feed("tags", "0.3.1");
+        let d = good.parent().unwrap();
+        let g = ("v0.3.1", vec![(MANIFEST, good.clone())]);
+        let bad = unsigned(d, "0.3.2", &a, &s);
+        for tag in [
+            "latest",
+            "nightly",
+            "vNext",
+            "v0.2.3-rc.1",
+            "v0.2.2-rc.1",
+            "v0.2",
+            "V0.2.2",
+            "",
+        ] {
+            assert!(
+                refused(&list(d, &[g.clone(), (tag, vec![(MANIFEST, bad.clone())])])),
+                "{tag:?}"
+            );
+        }
+        for tag in ["v0.2.2", "0.2.1"] {
+            let feed = list(d, &[g.clone(), (tag, vec![(MANIFEST, bad.clone())])]);
+            assert_eq!(offered(&feed), Some("0.3.1".into()), "{tag}: history");
+        }
+    }
+
+    #[test]
+    fn a_release_without_a_manifest_is_neither_offered_nor_refused() {
+        let (good, _, _) = signed_feed("bare", "0.3.1");
+        let d = good.parent().unwrap();
+        let (g, bare) = (
+            ("v0.3.1", vec![(MANIFEST, good.clone())]),
+            ("v0.3.2", vec![("notes.md", good.clone())]),
+        );
+        for order in [[g.clone(), bare.clone()], [bare, g]] {
+            let c = check(&list(d, &order), "0.3.0").unwrap();
+            assert_eq!(
+                (c.refused, c.newer.map(|r| r.version)),
+                (None, Some("0.3.1".into()))
+            );
+        }
+    }
+
+    /// docs/SIGNING.md's rotation, release by release: each build's keys and first signed version against the feed.
+    #[test]
+    fn a_rotation_as_signing_md_gives_it_ends_with_installs_that_update() {
+        let (old, new) = (key_hex(&test_key()), key_hex(&other_key()));
+        let d = tmp("rotation");
+        let (a, mut feed) = (zip(&d, "rotation"), Vec::new());
+        let mut publish = |version: &str, k: &SigningKey| {
+            let m = unsigned(&d, version, &a, &sha(&read(&a)));
+            put(&sig_of(&m), sign(k, &read(&m)));
+            feed.push((format!("v{version}"), m));
+            let entries: Vec<_> = feed
+                .iter()
+                .map(|(t, m)| (t.as_str(), vec![(MANIFEST, m.clone())]))
+                .collect();
+            list(&d, &entries)
+        };
+        let ask = |feed: &str, running: &str, keys: &[&str], first: &str| {
+            let c = check_with(feed, running, keys, first).unwrap();
+            (c.refused.is_some(), c.newer.map(|r| r.version))
+        };
+        let (was, both, after) = ([old.as_str()], [old.as_str(), new.as_str()], [new.as_str()]);
+        publish("0.3.0", &test_key());
+        // 1. The new key listed beside the old one, the release signed by the old key.
+        let url = publish("0.4.0", &test_key());
+        assert_eq!(
+            ask(&url, "0.3.0", &was, "0.2.3"),
+            (false, Some("0.4.0".into())),
+            "the old install takes it"
+        );
+        assert_eq!(ask(&url, "0.4.0", &both, "0.2.3"), (false, None));
+        // 2. The old key dropped, FIRST_SIGNED moved to this release, signed by the new key.
+        let url = publish("0.5.0", &other_key());
+        assert_eq!(
+            ask(&url, "0.4.0", &both, "0.2.3"),
+            (false, Some("0.5.0".into()))
+        );
+        assert_eq!(
+            ask(&url, "0.5.0", &after, "0.5.0"),
+            (false, None),
+            "what the old key signed is history"
+        );
+        assert_eq!(
+            ask(&url, "0.3.0", &was, "0.2.3"),
+            (true, None),
+            "an install that skipped step 1"
         );
     }
 
@@ -1634,6 +1790,7 @@ mod tests {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Kind {
         Good,
+        NoManifest,
         NoPlatform,
         Unlisted,
         NoSig,
@@ -1645,9 +1802,9 @@ mod tests {
         Unreadable,
     }
     use Kind::*;
-    const KINDS: [Kind; 10] = [
-        Good, NoPlatform, Unlisted, NoSig, Malformed, Short, Tampered, OtherBytes, NoPrefix,
-        Unreadable,
+    const KINDS: [Kind; 11] = [
+        Good, NoManifest, NoPlatform, Unlisted, NoSig, Malformed, Short, Tampered, OtherBytes,
+        NoPrefix, Unreadable,
     ];
     const RUNNING: &str = "0.3.0";
 
@@ -1674,8 +1831,13 @@ mod tests {
         ];
         for j in 0..if one { 1 } else { 1 + next(&mut s) % 4 } {
             let version = versions[(next(&mut s) % 8) as usize];
-            // Good about seven times in sixteen, each other kind once.
-            let kind = KINDS[(next(&mut s) % 16).saturating_sub(6) as usize];
+            // Good about six times in sixteen, each other kind once; a one-manifest feed has its manifest.
+            let kind = KINDS[(next(&mut s) % 16).saturating_sub(5) as usize];
+            let kind = if one && kind == NoManifest {
+                Good
+            } else {
+                kind
+            };
             let triple = [platform(), "other-triple"][(kind == NoPlatform) as usize];
             let json = |notes: &str| {
                 serde_json::json!({"version": version, "notes": notes,
@@ -1688,7 +1850,7 @@ mod tests {
                 [(kind == Tampered) as usize]
                 .clone();
             let m = dir.join(format!("{j}.json"));
-            if kind != Unreadable {
+            if !matches!(kind, Unreadable | NoManifest) {
                 put(&m, &served);
                 f.named.extend(
                     parse_manifest(std::str::from_utf8(&served).unwrap(), platform()).unwrap(),
@@ -1696,7 +1858,7 @@ mod tests {
             }
             let good = sign(&test_key(), &bytes);
             let sig = match kind {
-                Good | NoPlatform | Tampered | Unreadable => good,
+                Good | NoManifest | NoPlatform | Tampered | Unreadable => good,
                 Unlisted => sign(&other_key(), &bytes),
                 NoSig => String::new(),
                 Malformed => "zz".repeat(64),
@@ -1707,17 +1869,27 @@ mod tests {
             if kind != NoSig {
                 put(&sig_of(&m), sig);
             }
-            let tag = format!("v{version}");
+            let tag = match next(&mut s) % 8 {
+                0 => "latest".to_string(),
+                1 => format!("v{version}-rc.1"),
+                _ => format!("v{version}"),
+            };
+            // History by the generator's own count: a whole version published before signing began.
+            let old = ["v0.2.1", "v0.2.2"].contains(&tag.as_str());
             match kind {
                 Good => f.good.extend(
                     parse_manifest(std::str::from_utf8(&bytes).unwrap(), platform()).unwrap(),
                 ),
                 NoPlatform => {}
-                _ => f.failing |= one || !history(&tag),
+                NoManifest => {}
+                _ => f.failing |= one || !old,
             }
             f.unreadable |= one && kind == Unreadable;
-            f.kinds.push((kind, history(&tag)));
-            entries.push((tag, vec![(MANIFEST, m)]));
+            f.kinds.push((kind, old));
+            entries.push((
+                tag,
+                vec![([MANIFEST, "notes.md"][(kind == NoManifest) as usize], m)],
+            ));
         }
         let entries: Vec<_> = entries
             .iter()
@@ -1837,7 +2009,7 @@ mod tests {
         let (mut refused, mut offered, mut quiet_history, mut kinds) = (0, 0, 0, Vec::new());
         for seed in 0..SEEDS {
             let f = feed(seed, &d, &archive);
-            let checked = check_with(&f.url, RUNNING, &[keys[0].as_str()]);
+            let checked = check_with(&f.url, RUNNING, &[keys[0].as_str()], FIRST_SIGNED);
             let data = d.join(format!("data-{seed}"));
             let seen = act(&f, checked, &data, &stray, (&download, &stage), true);
             let v = violations(&f, &seen);
@@ -1847,7 +2019,7 @@ mod tests {
             let bad_history = f
                 .kinds
                 .iter()
-                .any(|(k, h)| *h && !matches!(k, Good | NoPlatform));
+                .any(|(k, h)| *h && !matches!(k, Good | NoPlatform | NoManifest));
             quiet_history += (!f.failing && bad_history) as u32;
             kinds.extend(f.kinds.iter().map(|(k, _)| *k));
         }
@@ -1880,7 +2052,9 @@ mod tests {
             };
             let seen = act(&f, Ok(old), &data, &stray, (&fetch, &mark_pending), false);
             unverified += found(&f, &seen, "without verifying") as u32;
-            let Ok((releases, failed)) = read_feed(&f.url, platform(), &[keys[0].as_str()]) else {
+            let Ok((releases, failed)) =
+                read_feed(&f.url, platform(), &[keys[0].as_str()], FIRST_SIGNED)
+            else {
                 continue;
             };
             let newer = releases.iter().find(above).cloned();

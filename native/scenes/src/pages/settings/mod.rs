@@ -1625,9 +1625,10 @@ mod tests {
             let ui = cx.global_mut::<state::Ui>();
             ui.update = Some(UpdateState::Ready { release: release.clone(), path: String::new() });
             ui.update_releases = vec![release.clone()];
+            ui.update_back = Some(Release { version: "0.0.9".into(), ..release.clone() });
         });
         let mut vcx = drawn("general", cx);
-        assert!(vcx.debug_bounds("update-restart").is_some(), "the control: staged, Restart now");
+        assert!(vcx.debug_bounds("update-restart").is_some() && vcx.debug_bounds("update-back").is_some(), "the control: staged, Restart now, the way back open");
         vcx.update(|_, cx| general::auto_checked(Checked { refused: Some(REFUSED), ..Checked::default() }, cx));
         vcx.run_until_parked();
         vcx.update(|w, _| w.refresh());
@@ -1636,6 +1637,7 @@ mod tests {
         assert!(vcx.update(|_, cx| state::ui(cx).update_releases.is_empty()), "nothing on offer");
         assert!(vcx.debug_bounds("update-refused").is_some() && vcx.debug_bounds("check-updates").is_some());
         assert!(vcx.debug_bounds("update-restart").is_none() && vcx.debug_bounds("update-download").is_none());
+        assert!(vcx.debug_bounds("update-back").is_none(), "nor the way back to an older version");
         assert!(vcx.update(|_, cx| nova_kit::overlays::layer(cx).read(cx).toast_texts()).is_empty(), "no alert");
     }
 
