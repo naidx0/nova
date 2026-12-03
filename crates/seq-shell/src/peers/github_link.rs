@@ -88,8 +88,8 @@ pub struct Entry {
     /// address dials it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
-    /// Another computer removed this one, and the person at it asked to link again: the computers that know the removal
-    /// leave it a code, and its ask on one waits for the person's yes there.
+    /// Another computer removed this one, and the person at it asked to link again (until it links): the computers that
+    /// know the removal leave it a code, and its ask on any computer waits for the person's yes there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
 }
@@ -542,9 +542,9 @@ impl Linker {
         let name = m.device_name();
         let relay = m.net.relay().filter(|r| relay_ok(r));
         // Removed by another computer, this one links by the account no more until the person at it asks again; then
-        // its line says so and it only uses a code, and once that ask is made it only takes the yes.
+        // its line says so until it links, it only uses a code, and once that ask is made it only takes the yes.
         let state = m.rejoin();
-        let again = state == Some(Rejoin::Asking);
+        let again = matches!(state, Some(Rejoin::Asking | Rejoin::Asked));
         let mut changed = false;
         // "Friends can find me by my GitHub name" is the person's: the newer choice wins on every computer (a tie
         // goes to off).
@@ -598,11 +598,15 @@ impl Linker {
             }
         }
         // The maker's yes for a listed computer's ask on a device code (one removed or blocked here before still
-        // waits for its person, as `was_removed` says). A yes the machine refuses stays for the person to answer.
+        // waits for its person, as `was_removed` says, and so does one whose line says another computer removed it,
+        // which a computer whose circle started after the removal does not know). A yes the machine refuses stays for
+        // the person to answer.
+        let again_of = |to: &str| (board.devices.iter()).any(|e| e.key == to && e.again);
         let asks: Vec<(String, KeyId)> = (m.book.pending().iter())
             .filter(|_| state.is_none())
             .filter(|r| matches!(r.target, Some(Target::Device { .. })))
             .filter(|r| !r.was_removed && !removed(m, &r.key) && listed.contains(&r.key))
+            .filter(|r| !again_of(&r.key.to_hex()))
             .map(|r| (r.id.clone(), r.key))
             .collect();
         for (id, key) in asks {
@@ -680,7 +684,6 @@ impl Linker {
         // Codes that ended, and this computer's codes for computers it has linked or the person removed (unless it asks
         // again), leave the list; all of them once another computer removed this one.
         let before = board.invites.len();
-        let again_of = |to: &str| (board.devices.iter()).any(|e| e.key == to && e.again);
         let gone = |to: &str| {
             state.is_some()
                 || direct(m, to)
@@ -1528,9 +1531,16 @@ mod tests {
     /// A computer another one removed does not link by the account again on its own: not with a computer new to the
     /// account, which knows nothing of the removal, and not after it starts again from its store. Control: the remover,
     /// never removed, links with the new computer with nothing typed. Once the person at the removed computer asks
-    /// again, its ask waits for a yes on another computer (they know its key was removed), and that yes links it.
+    /// again, its ask waits for a yes on another computer, and that yes links it. That holds when the new computer
+    /// hosts its link with the remover, so the circle they share starts there and does not know the removal.
     #[test]
     fn a_removed_computer_links_by_the_account_again_only_when_the_person_at_it_asks() {
+        for desk_hosts in [true, false] {
+            removed_asks_again(desk_hosts);
+        }
+    }
+
+    fn removed_asks_again(desk_hosts: bool) {
         use super::super::machine::NetFactory;
         use super::super::net::Net;
         use super::super::testing::MemVault;
@@ -1550,11 +1560,19 @@ mod tests {
             m.set_device_name("Rae's laptop");
             m
         };
-        let mut w = World::new(&net, &[("Home PC", Some("tok_home")), ("Desk PC", None)]);
+        let mut w = World::new(&net, &[("Home PC", None), ("Desk PC", None)]);
+        // Neither has linked anything when they meet, so the lower key hosts their link.
+        let (home, desk) = match (w.m[1].key() < w.m[0].key()) == desk_hosts {
+            true => (0, 1),
+            false => (1, 0),
+        };
+        w.m[home].set_device_name("Home PC");
+        w.m[desk].set_device_name("Desk PC");
+        w.tok[home] = Some("tok_home");
         w.m.push(open());
         w.l.push(Linker::default());
         w.tok.push(Some("tok_laptop"));
-        let (home, desk, laptop) = (0, 1, 2);
+        let laptop = 2;
         for _ in 0..2000 {
             if w.linked(home, laptop) && w.linked(laptop, home) {
                 break;
@@ -1620,7 +1638,7 @@ mod tests {
             w.round(&gh, &[]);
             assert!(
                 !w.linked(laptop, home) && !w.linked(laptop, desk),
-                "linked with no yes in round {i}"
+                "desk hosts: {desk_hosts}, linked with no yes in round {i}"
             );
         }
         assert_eq!(
