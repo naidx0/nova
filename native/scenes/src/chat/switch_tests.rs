@@ -495,3 +495,61 @@ fn send_again_that_cannot_send_leaves_the_divider_failed(cx: &mut TestAppContext
     assert!(view.read_with(cx, |v, _| v.switch_live.is_none()), "no divider waits");
     assert_eq!(api.store.lock().unwrap().messages(id, 0, 500).unwrap().len(), rows, "nothing stored");
 }
+
+/// Send again on a failed handoff whose message carried a file: the agent is given the same file as the first send was,
+/// and the message draws as the first send drew it, with no "Attached file:" line of the prompt in it.
+#[gpui::test]
+fn send_again_gives_the_agent_the_files_of_the_first_send(cx: &mut TestAppContext) {
+    send_again_with_a_file(cx, true);
+}
+
+/// The same in a thread from before chats.
+#[gpui::test]
+fn send_again_in_an_older_thread_gives_the_agent_the_files_of_the_first_send(cx: &mut TestAppContext) {
+    send_again_with_a_file(cx, false);
+}
+
+fn send_again_with_a_file(cx: &mut TestAppContext, chat: bool) {
+    let (view, cx, id, dir) = opened(cx, chat, if chat { "chat-handoff-again-file" } else { "chat-handoff-again-file-own" });
+    let log = dir.path().join("prompts.jsonl");
+    std::env::set_var("FAKE_PROMPT_LOG", &log);
+    let file = dir.path().join("project").join("notes.md");
+    std::fs::write(&file, "bravo: 3\n").unwrap();
+    send(&view, "Fix the failing alpha test", cx);
+    idle(&view, id, cx);
+    std::env::set_var("FAKE_DIE_ON", "initialize");
+    pick(&view, "claude", "GPT-6.1 Sol", "gpt-6.1-sol", cx);
+    let text = "Explain the bravo settings in [[file:notes.md]]";
+    view.update(cx, |v, cx| v.real_send(text.into(), vec![file.clone()], cx));
+    idle(&view, id, cx);
+    std::env::remove_var("FAKE_DIE_ON");
+    // What the message draws: its words with the prompt's attachment lines dropped, as the row draws them (`refs::attached`).
+    let person = |items: &[Item]| {
+        let raw = items.iter().rev().find_map(|i| match i {
+            Item::Message { who: data::Who::Person { .. }, body, .. } => Some(body.iter().map(|s| match s { data::Span::Text(t) => t.to_string(), data::Span::Mention { name, .. } => format!("@{name}") }).collect::<String>()),
+            Item::Bubble { text, .. } => Some(text.to_string()),
+            _ => None,
+        });
+        super::refs::attached(&raw.expect("the person's message")).0
+    };
+    let first = person(&view.read_with(cx, |v, _| v.model.items.clone()));
+    assert_eq!(first, text, "control: the first send draws the words as typed");
+    let (ix, s) = dividers(&view, cx).last().cloned().expect("the handoff's divider");
+    assert_eq!(handed(&s).state, State::Failed, "control: the handoff failed");
+    let before = std::fs::read_to_string(&log).unwrap_or_default().lines().count();
+    view.update(cx, |v, cx| v.send_switch_again(ix, cx));
+    idle(&view, id, cx);
+    // The turn's prompt, not the memory note Codex writes after it.
+    let given: Vec<String> = std::fs::read_to_string(&log).unwrap_or_default().lines().skip(before).map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["text"].as_str().unwrap_or_default().to_string()).filter(|t| t.contains("<handoff>") && !t.starts_with("You keep a memory")).collect();
+    assert_eq!(given.len(), 1, "one turn on Codex: {given:#?}");
+    // The new message: the last time the prompt says the person's words (a chat's prompt quotes the conversation).
+    let message = given[0].rsplit("Explain the bravo settings").next().unwrap_or_default();
+    let line = format!("Attached file: {}", file.display());
+    assert!(message.contains(&line), "the agent is given the file, as the first send gave it: {}", given[0]);
+    let check = |items: &[Item], when: &str| {
+        assert_eq!(person(items), first, "{when}: the message draws as the first send drew it");
+    };
+    check(&view.read_with(cx, |v, _| v.model.items.clone()), "live");
+    let reopened = cx.update(|_, cx| data::source(cx).thread(&crate::real::thread_key(id)));
+    check(&reopened.items, "reopened");
+}
