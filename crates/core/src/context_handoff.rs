@@ -641,13 +641,20 @@ impl Store {
     /// their place in the thread. A turn that was the CLI's own compaction is not one.
     pub fn handoff_turns(&self, thread_id: i64, after: i64, before: i64) -> Result<Vec<Turn>> {
         let starts = self.turn_starts(thread_id, 0)?;
+        let resent = self.resent_messages(thread_id)?;
         let mut out = vec![];
+        let mut n = 0;
         for (i, start) in starts.iter().enumerate() {
+            // A message sent again is handed once, as the send that carried it: the thread no longer shows the copy.
+            if resent.contains(&start.id) {
+                continue;
+            }
+            n += 1;
             if start.id <= after || start.id >= before {
                 continue;
             }
             let end = starts.get(i + 1).map_or(before, |s| s.id.min(before));
-            let t = self.handoff_turn(thread_id, i + 1, start.id, end)?;
+            let t = self.handoff_turn(thread_id, n, start.id, end)?;
             if t.ask.trim() != COMPACT {
                 out.push(t);
             }
@@ -921,6 +928,38 @@ impl Store {
             AGAIN_KIND,
             &crate::json_to_string(&row).unwrap_or_default(),
         )
+    }
+
+    /// The person's messages a Send again stood in for: for each failed handoff a `context_handoff_again` row names, the
+    /// person's message right after its row. The new send stored that message again.
+    pub fn resent_messages(&self, thread_id: i64) -> Result<Vec<i64>> {
+        let runs: Vec<String> = self
+            .conn
+            .prepare_cached("SELECT body FROM messages WHERE thread_id=?1 AND kind=?2")?
+            .query_map(params![thread_id, AGAIN_KIND], |r| r.get::<_, String>(0))?
+            .filter_map(|b| match crate::json_from_str::<Row>(&b.ok()?) {
+                Ok(Row::ContextHandoffAgain { run }) => Some(run),
+                _ => None,
+            })
+            .collect();
+        if runs.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut out = vec![];
+        for r in self.context_handoffs(thread_id)? {
+            if r.state != State::Failed || !runs.contains(&r.run) {
+                continue;
+            }
+            let copy: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT MIN(id) FROM messages WHERE thread_id=?1 AND role='user' AND kind='text' AND id>?2",
+                    params![thread_id, r.msg_id],
+                    |row| row.get(0),
+                )?;
+            out.extend(copy);
+        }
+        Ok(out)
     }
 
     /// The `model_change` row a send on the same seat with another model or effort writes before the person's message.

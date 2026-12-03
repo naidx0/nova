@@ -542,6 +542,7 @@ fn send_again_with_a_file(cx: &mut TestAppContext, chat: bool) {
     // The turn's prompt, not the memory note Codex writes after it.
     let given: Vec<String> = std::fs::read_to_string(&log).unwrap_or_default().lines().skip(before).map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["text"].as_str().unwrap_or_default().to_string()).filter(|t| t.contains("<handoff>") && !t.starts_with("You keep a memory")).collect();
     assert_eq!(given.len(), 1, "one turn on Codex: {given:#?}");
+    assert_eq!(given[0].matches("Explain the bravo settings").count(), 1, "the message once, not also as a handed turn: {}", given[0]);
     // The new message: the last time the prompt says the person's words (a chat's prompt quotes the conversation).
     let message = given[0].rsplit("Explain the bravo settings").next().unwrap_or_default();
     let line = format!("Attached file: {}", file.display());

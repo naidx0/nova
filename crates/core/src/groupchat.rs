@@ -489,7 +489,10 @@ impl Store {
                 body: r.get(3)?,
             })
         })?;
-        r.collect()
+        // A message sent again reads once, as the send that carried it.
+        let resent = self.resent_messages(thread_id)?;
+        r.filter(|s| !s.as_ref().is_ok_and(|s| resent.contains(&s.id)))
+            .collect()
     }
 
     /// The files a thread's runs, and its sub-threads' runs, edited that were there before them (their "Edited"

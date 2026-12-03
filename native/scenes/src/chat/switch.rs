@@ -497,7 +497,7 @@ impl ThreadView {
 
     /// Send again from a failed divider: the person's message once more, as a new send on what the picker points at now.
     /// That send draws its own divider and message in place of the failed pair, and a stored row hides the pair on reopen
-    /// too; a send that cannot start leaves the pair as it was.
+    /// too; a send that cannot start leaves the pair as it was and stores nothing.
     pub fn send_switch_again(&mut self, ix: usize, cx: &mut Context<Self>) {
         let (Some(api), Some(id)) = (nova_data::api(cx), self.real_thread()) else { return };
         let Some(Item::Switch(Switch { handed: Some(h), .. })) = self.model.items.get(ix) else { return };
@@ -511,6 +511,12 @@ impl ThreadView {
             s.messages(id, at, 20).ok()?.into_iter().find(|m| m.role == "user" && m.kind == "text").map(|m| m.body)
         });
         let Some(text) = text else { return };
+        // Stored before the send, so what the send hands over already leaves out the failed copy of the message.
+        if !self.cannot_answer(&api, &text, cx) {
+            if let Err(e) = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.context_handoff_again(id, &run).map_err(|e| e.to_string())) {
+                crate::pages::home::backend::fail(e, cx);
+            }
+        }
         let draft = self.composer.read(cx).text(cx);
         let taken = take_attempt(&mut self.model.items, ix);
         let left = self.model.items.len();
@@ -519,9 +525,6 @@ impl ThreadView {
             // Kept items went out of the list: the turn's end reads the whole thread again, not only its new rows.
             if let Some(r) = self.model.real.as_mut() {
                 r.drawn = None;
-            }
-            if let Err(e) = api.store.lock().map_err(|e| e.to_string()).and_then(|s| s.context_handoff_again(id, &run).map_err(|e| e.to_string())) {
-                crate::pages::home::backend::fail(e, cx);
             }
         } else {
             // Refused before it posted anything (it said why): the failed pair goes back, and the box keeps the draft.

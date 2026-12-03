@@ -320,8 +320,10 @@ Decided at the send, never when the picker moves; there is no handoff button.
   the next send builds a new one. A turn still opening its agent keeps its own. A delivered handoff restarts the
   thread's context meter (`thread_context` is `null` until the new session reports).
 - Send again on a failed handoff sends the person's message once more as a new send, on whatever the picker points at
-  then, which writes its own rows. Once that send has started, one `context_handoff_again` row names the failed run:
-  the thread draws that divider and the message copy right after it (with its turn's error cards) no more.
+  then, which writes its own rows. Just before that send, one `context_handoff_again` row names the failed run (a send
+  nothing can answer writes none): the thread draws that divider and the message copy right after it (with its turn's
+  error cards) no more, and what an agent is given (the handed turns, a chat's conversation) leaves that copy out, so
+  the message reads once.
 
 ```jsonc
 // kind "context_handoff", role "agent": before the person's message; state "pending", or "failed" with a reason
