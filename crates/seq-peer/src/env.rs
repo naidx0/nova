@@ -195,13 +195,18 @@ impl Endpoint {
     }
 
     /// A new endpoint for a network that started again: questions and watches of this one are lost, and its ids are
-    /// not used again (a computer that has not heard a watch of this one is gone may still push to it).
+    /// not used again. The watches it held are stopped once a link to their computer is up (that computer may not
+    /// have heard the network went, and would serve them on).
     pub fn restarted(&self) -> Self {
-        Self {
+        let mut next = Self {
             next: self.next,
             unsent: self.unsent.clone(),
             ..Self::default()
+        };
+        for (&id, &host) in &self.watching {
+            next.stop_later(host, id);
         }
+        next
     }
 
     pub fn stats(&self) -> Stats {
@@ -310,12 +315,17 @@ impl Endpoint {
         self.done.remove(&id);
         if let Some(host) = self.watching.remove(&id) {
             if send(t, host, &Frame::Unwatch { id }).is_err() {
-                if self.unsent.len() >= UNSENT_MAX {
-                    self.unsent.pop_front();
-                }
-                self.unsent.push_back((host, id));
+                self.stop_later(host, id);
             }
         }
+    }
+
+    /// A stop of watch `id` on `host` that could not go now: it goes when a link to `host` comes back.
+    fn stop_later(&mut self, host: KeyId, id: u64) {
+        if self.unsent.len() >= UNSENT_MAX {
+            self.unsent.pop_front();
+        }
+        self.unsent.push_back((host, id));
     }
 
     /// Answer `from`'s watch `id` ([`Note::Watch`]) with where it starts, or refuse it. A started watch is served until
@@ -1219,6 +1229,34 @@ mod tests {
             "the stop got there once the link came back"
         );
         assert!(!b.serves(ka, id));
+    }
+
+    /// The watcher's network starts again while the link to the computer watched is down: once that link is up on the
+    /// new network, the watch of the old one is stopped, and served no more. Control: until then, it is served.
+    #[test]
+    fn a_network_that_starts_again_stops_the_watches_of_the_old_one() {
+        let hub = MemHub::new(64);
+        let (ka, kb) = (key(1), key(2));
+        let (mut ta, mut tb) = (hub.connect(ka), hub.connect(kb));
+        let (mut a, mut b, none) = (Endpoint::new(), Endpoint::new(), Echo::default());
+        let id = a.watch(&mut ta, kb, "thread_watch", json!({})).unwrap();
+        b.pump(&mut tb, &none, &[ka]);
+        b.start(&mut tb, ka, id, Ok(json!({}))).unwrap();
+        a.pump(&mut ta, &none, &[kb]);
+        assert_eq!(a.take(id), Some(Answer::Value(json!({}))));
+
+        hub.disconnect(kb);
+        let (mut a, mut ta) = (a.restarted(), hub.connect(ka));
+        a.pump(&mut ta, &none, &[kb]);
+        let mut tb = hub.connect(kb);
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(b.serves(ka, id), "control: served while the link is down");
+        a.pump(&mut ta, &none, &[kb]);
+        b.pump(&mut tb, &none, &[ka]);
+        assert!(
+            !b.serves(ka, id),
+            "the old network's watch is stopped once the link is up"
+        );
     }
 
     /// A watch asked under an id served already (the watcher restarted) and refused: the old watch under that id is

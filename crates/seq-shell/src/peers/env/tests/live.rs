@@ -1932,3 +1932,60 @@ async fn a_watch_whose_ask_was_lost_waits_on_its_time_out_and_wakes_nothing() {
         "the laptop waits for the ask's time out: {idle} passes"
     );
 }
+
+/// The laptop's network starts again while its link to the studio is down, and the push the studio makes on the
+/// laptop's old thread watch as the link comes back is lost: the laptop stops the watches of its old network once the
+/// link is up, so the studio serves exactly the laptop's new ones. Controls: the studio served the old watch, and its
+/// push as the link came back was lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_whose_network_starts_again_stops_the_watches_of_its_old_network() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("control: the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let old = here.ledger.lock().unwrap().held.clone();
+
+    net.cut(laptop.key, studio.key);
+    restart(&laptop);
+    two_passes(&here).await;
+    net.lose(studio.key, laptop.key, seq_peer::env::CHANNEL, 1);
+    assert!(net.mend(laptop.key, studio.key));
+    until(
+        "control: the studio's push as the link came back is lost",
+        || net.losing(studio.key, laptop.key, seq_peer::env::CHANNEL) == 0,
+    )
+    .await;
+    until("the laptop holds new watches on the studio", || {
+        let l = here.ledger.lock().unwrap();
+        l.held.len() == 2 && l.held.is_disjoint(&old)
+    })
+    .await;
+    let new = here.ledger.lock().unwrap().held.clone();
+    until("the studio serves the laptop's new watches", || {
+        let l = there.ledger.lock().unwrap();
+        new.iter()
+            .all(|(_, id)| l.served.contains(&(laptop.key, *id)))
+    })
+    .await;
+    two_passes(&here).await;
+    two_passes(&there).await;
+    let served: BTreeSet<u64> = (there.ledger.lock().unwrap().served.iter())
+        .filter(|(k, _)| *k == laptop.key)
+        .map(|(_, id)| *id)
+        .collect();
+    let held: BTreeSet<u64> = new.iter().map(|(_, id)| *id).collect();
+    assert_eq!(
+        served, held,
+        "the studio serves the laptop's new watches only"
+    );
+}
