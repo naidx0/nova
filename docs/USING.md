@@ -115,7 +115,8 @@ A linked computer can run Pilots and work, and its row shows whether it is conne
 
 Signing in to the same GitHub account (**Settings > Profile > GitHub**) links your computers too, with nothing to type.
 Each of your other computers then says once that the new one joined, with **Remove**. A computer you removed does not
-link again on its own: sign in to GitHub again on it, then say yes on one of your other computers.
+link again on its own: its Devices page says which computer removed it, with **Ask to link again** when it is signed in
+to GitHub (on a server, type `link`). Then say yes on one of your other computers.
 
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices.png#gh-light-mode-only)
 ![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices-dark.png#gh-dark-mode-only)

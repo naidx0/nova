@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{div, prelude::FluentBuilder, AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Global, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Window};
-use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode, Rejoin};
+use nova_data::seq_shell::peers::devices::{device_pilot, DeviceEnded, DeviceJoin, DeviceList, DeviceRow, HeldReadRow, PairCode, Rejoin, SOME_COMPUTER};
 use nova_data::seq_shell::peers::{RELAY_WAIT, RISK_NOTICE};
 use nova_data::sequence_core::approval::Mode;
 use nova_data::sequence_core::sandboxes::{Sandbox as Place, SandboxKind};
@@ -635,6 +635,7 @@ pub(super) fn act(api: &Arc<Api>, what: Action, cx: &mut App) {
         // The held read's row leaves the card either way; the grant Always writes shows on the computer's row.
         Action::ReadOnce(req) => api.remote_read_once(req),
         Action::ReadAccess(key, scope, allow) => api.remote_access_set(key, scope, allow),
+        Action::LinkAgain => api.devices_link_again().map(|_| ()),
     };
     pairing(cx).list = None;
     if let Err(e) = done {
@@ -882,6 +883,8 @@ pub(super) enum Action {
     Screen(String),
     ReadOnce(String),
     ReadAccess(String, &'static str, bool),
+    /// Another computer removed this one: the person here asks to link again by the GitHub account.
+    LinkAgain,
 }
 
 fn on(api: &Arc<Api>, what: impl Fn() -> Action + 'static) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
@@ -978,13 +981,10 @@ struct Dev {
 /// The one word on a computer the person's GitHub account linked.
 pub(super) const ACCOUNT_WORD: &str = "GitHub";
 
-/// What the row of a computer that removed this one says, by where this computer stands since (`devices_rejoin`).
+/// What the row of a computer that removed this one says, by where this computer stands since (`devices_rejoin`): the
+/// words a server prints at its terminal too.
 pub(crate) fn gone_line(rejoin: Option<Rejoin>) -> &'static str {
-    match rejoin {
-        Some(Rejoin::Out) => "Removed this computer. It does not link again on its own: sign in to GitHub again to ask.",
-        Some(Rejoin::Asking | Rejoin::Asked) => "Removed this computer. Your ask to link again waits for a yes on one of your other computers.",
-        None => "Removed this computer. The link has ended.",
-    }
+    rejoin.unwrap_or(Rejoin::Out).line()
 }
 
 /// The place each computer's own row carries (one row, T3 Code's linked environments): this computer's is the local
@@ -1533,11 +1533,21 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
         card = card.child(sel("device-ended".into(), r.right(sel("device-ended-dismiss".into(), dismiss))));
     }
     // A computer that removed this one: the link has ended there, said on its row until Dismiss forgets it, with
-    // whether this computer asked to link again.
+    // where this computer's ask to link again stands. Signed in to GitHub here, the row asks to link again; a computer
+    // paired by a typed code, with no GitHub here, has Dismiss only.
     let rejoin = match &api {
         Some(api) => api.devices_rejoin(),
         None if arg == "removed-asked" => Some(Rejoin::Asked),
         None => Some(Rejoin::Out),
+    };
+    // Signed in, and whether the sign-in works (GitHub said who it is); the scenes are signed in.
+    let github = match &api {
+        _ if gone.is_empty() || rejoin != Some(Rejoin::Out) => (false, false),
+        Some(_) => {
+            let (on, user) = super::account::github_now(cx);
+            (on == Some(true), user.is_some())
+        }
+        None => (true, true),
     };
     for (j, g) in gone.into_iter().enumerate() {
         let dismiss = Button::setting(ElementId::Name(format!("device-gone-dismiss-{j}").into()), "Dismiss", ButtonKind::Secondary);
@@ -1548,8 +1558,25 @@ fn devices_for(arg: &str, window: &mut Window, cx: &mut App) -> Div {
             }
             None => dismiss,
         };
-        let r = row(ElementId::Name(format!("device-gone-row-{j}").into()), g.name.clone()).flush().lead(device_icon(device_form(&g.name, false), 16., cx), 15., 42.).role(Role::BODY).sub(gone_line(rejoin));
-        card = card.child(sel(format!("device-gone-{j}"), r.right(sel(format!("device-gone-dismiss-{j}"), dismiss))));
+        // A removal that named no computer: one of the person's computers did it.
+        let name = Some(g.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| SOME_COMPUTER.to_string());
+        let r = row(ElementId::Name(format!("device-gone-row-{j}").into()), name.clone()).flush().lead(device_icon(device_form(&name, false), 16., cx), 15., 42.).role(Role::BODY).sub(gone_line(rejoin));
+        let mut r = r.right(sel(format!("device-gone-dismiss-{j}"), dismiss));
+        if github.0 {
+            let ask = Button::setting(ElementId::Name(format!("device-gone-ask-{j}").into()), "Ask to link again", ButtonKind::Secondary);
+            let ask = match &api {
+                Some(api) if github.1 => ask.on_click(on(api, || Action::LinkAgain)),
+                // The sign-in does not work: it starts again on Profile, where its code shows, and the ask follows it in
+                // (`github::app_finish`).
+                Some(_) => ask.on_click(|ev, w, cx| {
+                    super::github::app_start(cx);
+                    super::go("account")(ev, w, cx);
+                }),
+                None => ask,
+            };
+            r = r.right(sel(format!("device-gone-ask-{j}"), ask));
+        }
+        card = card.child(sel(format!("device-gone-{j}"), r));
     }
     // 840: that computer said yes; Link asks this person to compare the number on both screens before anything links.
     for (j, h) in held.into_iter().enumerate() {
@@ -2629,9 +2656,63 @@ mod devices_tests {
         assert_eq!(word, 1, "the desk PC's row still says the account linked it");
     }
 
-    /// A computer that removed this one says so on Devices once this one hears it: its row says the link has ended
-    /// there and that this computer does not link by the account on its own; a GitHub sign-in here asks to link again,
-    /// and Dismiss forgets the row. Control: while the link stands, no such row.
+    /// The notice for a computer the account linked is never cut, however long its name: its words wrap inside the
+    /// toast, which grows to hold them, with Remove after them and never over them.
+    #[gpui::test]
+    fn the_joined_notice_wraps_a_long_name_and_never_cuts_it(cx: &mut TestAppContext) {
+        use nova_kit::overlays::toast::HEIGHT;
+        cx.update(nova_kit::theme::init);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        for (name, key) in [("Mac mini", "a1"), ("Rae's Mac mini on the second floor", "b2")] {
+            cx.update(|_, cx| say_joined(name, &key.repeat(32), true, |_, _| true, |_, _| {}, cx));
+        }
+        cx.update(|_, cx| overlays::settle(cx));
+        cx.run_until_parked();
+        let b = |cx: &mut VisualTestContext, s: String| cx.debug_bounds(Box::leak(s.clone().into_boxed_str())).expect(&s);
+        let texts = toast_handles(cx, "-text");
+        assert_eq!(texts.len(), 2, "both notices");
+        for (i, t) in texts.into_iter().enumerate() {
+            let base = t.trim_end_matches("-text").to_string();
+            let (row, text, act) = (b(cx, base.clone()), b(cx, t.to_string()), b(cx, format!("{base}-action")));
+            assert!(text.top() >= row.top() && text.bottom() <= row.bottom(), "notice {i}: its words fit its height: {text:?} in {row:?}");
+            assert!(text.left() >= row.left() && text.right() <= act.left(), "notice {i}: Remove sits after its words: {text:?} {act:?}");
+            assert!(act.right() <= row.right(), "notice {i}: Remove inside the toast");
+            if i == 1 {
+                assert!(f32::from(text.size.height) > 30.0 && f32::from(row.size.height) > HEIGHT, "the long name wraps and the toast grows: {text:?} {row:?}");
+            }
+        }
+    }
+
+    /// The removed row's one line, as drawn (`device-gone-row-{j}-detail`).
+    fn gone_said(cx: &mut VisualTestContext) -> Vec<String> {
+        super::super::ui::DRAWN_DETAILS.with(|d| d.borrow_mut().clear());
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx)
+        });
+        super::super::ui::DRAWN_DETAILS.with(|d| d.borrow().iter().filter(|(sel, _, _)| sel.starts_with("device-gone-row-")).map(|(_, s, _)| s.clone()).collect())
+    }
+
+    /// The removed row says one sentence in each state, with its action: removed, "Removed this computer." with Ask to
+    /// link again beside Dismiss; once asked, that the ask waits for a yes, with Dismiss only.
+    #[gpui::test]
+    fn the_removed_row_says_one_sentence_in_each_state_with_its_action(cx: &mut TestAppContext) {
+        cx.update(nova_kit::theme::init);
+        let states = [("removed", "Removed this computer.", true), ("removed-asked", "Your ask to link again waits for a yes on one of your other computers.", false)];
+        for (arg, line, ask) in states {
+            let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage(format!("devices/{arg}").into()), nova_shell::Chrome::Mac));
+            cx.run_until_parked();
+            assert_eq!(gone_said(cx), [line], "{arg}");
+            assert_eq!(cx.debug_bounds("device-gone-ask-0").is_some(), ask, "{arg}: Ask to link again");
+            assert!(cx.debug_bounds("device-gone-dismiss-0").is_some(), "{arg}: Dismiss");
+        }
+        assert_eq!(gone_line(Some(Rejoin::Asking)), "Your ask to link again is on its way to your other computers.");
+    }
+
+    /// A computer that removed this one says so on Devices once this one hears it, in one sentence; with no GitHub
+    /// sign-in here (paired by a typed code) Dismiss is its only action. A GitHub sign-in here asks to link again, and
+    /// Dismiss forgets the row. Control: while the link stands, no such row.
     #[gpui::test]
     fn a_computer_that_removed_this_one_says_the_link_ended_there(cx: &mut TestAppContext) {
         let (api, home, net, mut clock) = joined_world(cx, "settings-devices-removed-here");
@@ -2657,14 +2738,62 @@ mod devices_tests {
         assert_eq!(ended(&api), ["Desk PC"]);
         assert!(cx.debug_bounds("device-gone-0").is_some(), "the desk PC's row says the link ended there");
         assert_eq!(api.devices_rejoin(), Some(Rejoin::Out), "it does not link by the account on its own");
+        assert_eq!(gone_said(cx), ["Removed this computer."]);
+        assert!(cx.debug_bounds("device-gone-ask-0").is_none(), "no GitHub sign-in here: Dismiss only");
         // Signing in to GitHub again here is the person asking to link again.
         cx.update(|_, cx| super::super::github::app_finish(Ok(()), cx));
         cx.run_until_parked();
         assert_eq!(api.devices_rejoin(), Some(Rejoin::Asking), "the sign-in asks to link again");
-        assert!(cx.debug_bounds("device-gone-0").is_some(), "the row stays, saying the ask waits for a yes");
+        assert!(cx.debug_bounds("device-gone-0").is_some(), "the row stays, saying the ask is on its way");
+        assert_eq!(gone_said(cx), ["Your ask to link again is on its way to your other computers."]);
         click(cx, "device-gone-dismiss-0");
         assert!(ended(&api).is_empty(), "Dismiss forgets it");
         assert!(cx.debug_bounds("device-gone-0").is_none(), "and its row leaves");
+    }
+
+    /// Signed in to GitHub here, the removed row's Ask to link again makes the ask, and the row then says it is on its
+    /// way, with Dismiss only. A new link with the computer that removed this one ends the row.
+    #[gpui::test]
+    fn ask_to_link_again_makes_the_ask_and_a_new_link_ends_the_row(cx: &mut TestAppContext) {
+        let (api, home, net, mut clock) = joined_world(cx, "settings-devices-removed-ask");
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("devices".into()), nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        link_by_account(cx, &home, &mut [&mut desk], &mut clock, |_| true);
+        let here = home.with(|m| Ok(m.key().to_hex())).unwrap();
+        assert!(desk.unlink(&here, clock).unwrap());
+        for _ in 0..200 {
+            if cx.debug_bounds("device-gone-0").is_some() {
+                break;
+            }
+            clock += 500;
+            desk.pump(clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(api.devices_rejoin(), Some(Rejoin::Out));
+        // Signed in to GitHub here: the sample's sign-in, so no GitHub is reached.
+        cx.update(|_, cx| {
+            super::super::github::sample_flow(true, cx);
+            super::super::github::set_sample_signed_in(true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(gone_said(cx), ["Removed this computer."]);
+        click(cx, "device-gone-ask-0");
+        assert_eq!(api.devices_rejoin(), Some(Rejoin::Asking), "Ask to link again made the ask");
+        assert_eq!(gone_said(cx), ["Your ask to link again is on its way to your other computers."]);
+        assert!(cx.debug_bounds("device-gone-ask-0").is_none(), "once asked, Dismiss only");
+        // The desk PC links this computer again by a typed code: the new link ends the row.
+        let link = home.with(|m| m.device_code(nova_data::now_ms())).unwrap().link;
+        let r = desk.redeem_blocking(&link, true, clock, || home.with(|m| m.pump(nova_data::now_ms())).unwrap()).unwrap();
+        assert_eq!(r["reply"], "pending", "{r}");
+        let asks = |home: &Peers| home.with(|m| Ok(m.device_list().waiting.first().map(|w| w.request.clone()))).unwrap();
+        spin("the desk PC asks", cx, &home, &mut [&mut desk], &mut clock, |_| asks(&home).is_some());
+        let request = asks(&home).unwrap();
+        home.with(|m| m.approve_join(&request, true, nova_data::now_ms())).unwrap();
+        spin("the new link ends the row", cx, &home, &mut [&mut desk], &mut clock, |cx| cx.debug_bounds("device-gone-0").is_none());
+        assert!(api.devices_list().unwrap().ended_there.is_empty(), "the new link ended the row");
+        assert_eq!(api.devices_rejoin(), None);
     }
 
     /// A computer another one added is said once here, where it was heard of in the circle: it joined the person's

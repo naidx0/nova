@@ -82,7 +82,11 @@ pub fn link_step(
         // Only a computer this one linked by the account says the account: one heard of in the circle may have come by
         // a code typed on another computer, so it says the computer joined and the start of its key.
         let line = match j.account {
-            true => format!("Linked {} through your GitHub account.", j.name),
+            true => format!(
+                "{} linked through your GitHub account. Key {}.",
+                j.name,
+                short_key(&j.key)
+            ),
             false => format!("{} joined your devices. Key {}.", j.name, short_key(&j.key)),
         };
         // Told only once the line is written: one a closed or full terminal never took is said at the next step.
@@ -94,10 +98,13 @@ pub fn link_step(
     let list = m.device_list();
     let linked = list.devices.iter().any(|d| !d.this);
     if answer.as_deref().map(str::trim) == Some("link") {
+        use crate::peers::devices::Rejoin;
         let said = match l.by {
             _ if linked => "This computer is linked already.",
-            By::Account if m.link_by_account_again()? => {
-                "This computer asks to link again by your GitHub account."
+            // Removed by another computer: the ask is made or already on its way, and said once.
+            By::Account if m.link_by_account_again()? || m.rejoin() == Some(Rejoin::Asking) => {
+                l.said_rejoin = Some(Rejoin::Asking);
+                Rejoin::Asking.line()
             }
             By::Account => "This computer links by your GitHub account on its own.",
             _ => "This computer links by a code: start it with --github to link by your account.",
@@ -182,8 +189,8 @@ pub fn link_step(
     Ok(())
 }
 
-/// What a computer another one removed says of linking again: who removed it and what to type, once; that its ask
-/// waits for a yes, once; nothing more until that changes.
+/// What a computer another one removed says of linking again, in the app's words: who removed it and what to type,
+/// once; that its ask is on its way, then that it waits for a yes, once each; nothing more until that changes.
 fn rejoin_lines(
     m: &Machine,
     l: &mut Linking,
@@ -195,28 +202,24 @@ fn rejoin_lines(
     if now == l.said_rejoin {
         return;
     }
+    // The app's words: the remover's name, then what its row says.
     let line = match now {
-        None | Some(Rejoin::Asking) => None,
+        None => None,
         Some(Rejoin::Out) => {
             let who = (list.ended_there.last())
-                .map(|e| format!("{} removed this computer.", e.name))
-                .unwrap_or_else(|| "This computer was removed.".into());
+                .map(|e| e.name.as_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or(crate::peers::devices::SOME_COMPUTER);
             let how = match l.by {
-                By::Account => {
-                    "It does not link by your GitHub account again on its own: type link here to ask again, or use \
-                     the code below."
-                }
+                By::Account => "Type link here to ask to link again, or use the code below.",
                 By::OwnCode => "To link it again, use the code below.",
                 By::TheirCode => {
                     "To link it again, start it with a new code from your laptop (--join)."
                 }
             };
-            Some(format!("{who} {how}"))
+            Some(format!("{who} removed this computer. {how}"))
         }
-        Some(Rejoin::Asked) => Some(format!(
-            "Asked to link again: say yes to {} on one of your other computers.",
-            m.device_name()
-        )),
+        Some(r) => Some(r.line().to_string()),
     };
     if line.is_none_or(|t| writeln!(out, "{t}").is_ok()) {
         l.said_rejoin = now;
@@ -1109,7 +1112,7 @@ mod tests {
         assert!(!shown.contains("type yes"), "no typed yes: {shown}");
         assert_eq!(
             shown
-                .matches("Linked Rae's laptop through your GitHub account.")
+                .matches("Rae's laptop linked through your GitHub account. Key ")
                 .count(),
             1,
             "said once: {shown}"
@@ -1291,8 +1294,8 @@ mod tests {
         // The home PC removes the server.
         let now = a.now;
         assert!(a.m[home].unlink(&node_hex, now).unwrap());
-        let said = "Home PC removed this computer. It does not link by your GitHub account again on its own: type \
-                    link here to ask again, or use the code below.";
+        let said =
+            "Home PC removed this computer. Type link here to ask to link again, or use the code below.";
         for _ in 0..400 {
             if screen.text().contains("enter:") {
                 break;
@@ -1328,16 +1331,23 @@ mod tests {
             "{}",
             screen.text()
         );
-        // The person types link: the ask waits for a yes on the home PC.
+        // The person types link: the ask is on its way, said in the app's words, and typed again before it is made it
+        // says the same (never that this computer links on its own); then it waits for a yes on the home PC.
+        use crate::peers::devices::Rejoin;
+        let asking = "Your ask to link again is on its way to your other computers.\n";
         step(&mut a, &mut l, &mut w, Some("link"));
-        assert!(
-            screen
-                .text()
-                .ends_with("This computer asks to link again by your GitHub account.\n"),
-            "{}",
-            screen.text()
+        assert!(screen.text().ends_with(asking), "{}", screen.text());
+        assert_eq!(a.m[node].rejoin(), Some(Rejoin::Asking));
+        step(&mut a, &mut l, &mut w, Some("link"));
+        assert!(screen.text().ends_with(asking), "{}", screen.text());
+        assert!(!screen.text().contains("on its own"), "{}", screen.text());
+        step(&mut a, &mut l, &mut w, None);
+        assert_eq!(
+            screen.text().matches(asking).count(),
+            2,
+            "said once more each time it was typed"
         );
-        let asked = "Asked to link again: say yes to Build Box on one of your other computers.";
+        let asked = "Your ask to link again waits for a yes on one of your other computers.";
         let node_key = a.m[node].key();
         for _ in 0..4000 {
             if screen.text().contains(asked) {
@@ -1451,6 +1461,55 @@ mod tests {
         assert_eq!(out.iter().filter(|b| **b == b'\n').count(), 1, "said once");
     }
 
+    /// A removed server says, once, who removed it and how it links again, by how it links: its own code, a new code
+    /// from the laptop, or the account. A removal that named no computer says "One of your computers".
+    #[cfg(feature = "peers")]
+    #[test]
+    fn a_removed_server_says_who_removed_it_and_how_it_links_again() {
+        let net = MemNetwork::default();
+        let mut node = machine(&net, "Rae");
+        let home = machine(&net, "Rae").key();
+        node.on_ended_there(home, "Home PC".into()).unwrap();
+        let said = |node: &Machine, l: &mut Linking| {
+            let mut out = Vec::<u8>::new();
+            super::rejoin_lines(node, l, &node.device_list(), &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        let ways = [
+            (By::OwnCode, "To link it again, use the code below."),
+            (
+                By::TheirCode,
+                "To link it again, start it with a new code from your laptop (--join).",
+            ),
+            (
+                By::Account,
+                "Type link here to ask to link again, or use the code below.",
+            ),
+        ];
+        for (by, how) in ways {
+            let mut l = Linking {
+                by,
+                ..Linking::default()
+            };
+            assert_eq!(
+                said(&node, &mut l),
+                format!("Home PC removed this computer. {how}\n")
+            );
+            assert_eq!(said(&node, &mut l), "", "said once");
+        }
+        assert!(node.unlink(&home.to_hex(), T0).unwrap(), "Dismiss");
+        let me = node.key();
+        node.on_ended_there(me, String::new()).unwrap();
+        let mut l = Linking {
+            by: By::OwnCode,
+            ..Linking::default()
+        };
+        assert_eq!(
+            said(&node, &mut l),
+            "One of your computers removed this computer. To link it again, use the code below.\n"
+        );
+    }
+
     /// A line the terminal never took (a closed or full pipe) did not tell the person: the computer stays to be said
     /// at the next step, and is marked told only once its line was written.
     #[cfg(feature = "peers")]
@@ -1496,10 +1555,14 @@ mod tests {
         link_step(&mut node, &mut l, None, &mut Closed, now).unwrap();
         assert_eq!(joined(&node).len(), 1, "a line not written is still to say");
         assert!(!l.said_linked);
+        let key = short_key(&joined(&node)[0].key);
         let mut out = Vec::<u8>::new();
         link_step(&mut node, &mut l, None, &mut out, now).unwrap();
         let shown = String::from_utf8(out).unwrap();
-        assert_eq!(shown, "Linked Rae's laptop through your GitHub account.\n");
+        assert_eq!(
+            shown,
+            format!("Rae's laptop linked through your GitHub account. Key {key}.\n")
+        );
         assert!(joined(&node).is_empty() && l.said_linked, "written: told");
     }
 

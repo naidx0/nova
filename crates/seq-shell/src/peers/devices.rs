@@ -465,6 +465,22 @@ pub enum Rejoin {
     Asked,
 }
 
+impl Rejoin {
+    /// What the row of the computer that removed this one says, the same words at a server's terminal.
+    pub fn line(self) -> &'static str {
+        match self {
+            Rejoin::Out => "Removed this computer.",
+            Rejoin::Asking => "Your ask to link again is on its way to your other computers.",
+            Rejoin::Asked => {
+                "Your ask to link again waits for a yes on one of your other computers."
+            }
+        }
+    }
+}
+
+/// The name a removed computer gives the remover when no removal names one (`DeviceEnded` with an empty `name`).
+pub const SOME_COMPUTER: &str = "One of your computers";
+
 /// A computer that removed this one, by its key and the name this computer knew it by.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DeviceEnded {
