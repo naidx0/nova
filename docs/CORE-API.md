@@ -2869,13 +2869,13 @@ snapshot of the `Teammate` profile) with the project.
 - Removing a member deletes the agents they shared.
 - Transport: `trait MemberTransport { send_invite, send_accept }`. `Loopback` (one machine) and `memberrelay::RelayTransport` (two machines through `seqd member-relay`; `seqd members ... --relay host:port --box <box>`, `seqd members sync`). People vs teammates and access scope: `people.rs` (`contacts`, `access`, `require_access`, `projects_of`, `resolve_mate`, `apply_envelope`); `seqd contacts`. Hosting: docs/TEAMMATES_SERVER.md. A contact's box may be addressed on their own relay (`<relay>/box/<box>`, what `relay_card` gives out once a relay URL is set): `memberrelay::box_at` posts there, and a bare box goes to the sender's relay. Each person polls only their own. A card and an invite's `from_box` (`RelayTransport::reply_address`) carry only the box's `memberrelay::post_address` (`pbx_`), never the box id, which is the read secret; the relay never reads a `pbx_` address. `seqd contacts new-box` prints both (`box` to keep, `post` to hand out). `seq-node --host-mailbox <addr>` (`node::host_mailbox`) serves the same mailbox for friends.
   TODO(D2-net): deliver over seq-peer / seq-relay.
-- Errors serialize as `{"code": "bad_role|bad_id|not_allowed|no_such_invite|invite_closed|already_member|no_such_member|last_owner|not_sent|transport|store", "detail": ...}`. `not_sent` is an invite the transport did not deliver (`members::NotSent`: `not_a_contact`, `unreachable`, `refused`; the app adds `no_relay`); `transport` is an accept whose notice did not go out.
+- Errors serialize as `{"code": "bad_role|bad_id|not_allowed|no_such_invite|invite_closed|already_member|no_such_member|last_owner|not_sent|transport|store", "detail": ...}`. `not_sent` is an invite the transport did not deliver (`members::NotSent`: `not_a_contact`, `unreachable`, `refused`; `no_relay` when no relay is set: the app's Team page and `seqd members|workspaces invite` without `--relay`, both with `members::NO_RELAY_SENTENCE`); `transport` is an accept whose notice did not go out.
 
 CLI (JSON out; refusals print `{"error":{code,detail}}` and exit 1):
 
 ```
 seqd members init <project> --by ME [--name N]          make ME the owner (idempotent)
-seqd members invite <project> <invitee> --by ME [--role R]
+seqd members invite <project> <invitee> --by ME [--role R] --relay host:port --box B   no --relay: not_sent (no_relay)
 seqd members accept <code> --as ME [--name N] [--share id,id]   --share: ME's own teammates
 seqd members list <project> | invites <project> | agents <project>
 seqd members remove <project> <member> --by ME
@@ -3006,7 +3006,10 @@ App commands: `workspaces_list`, `workspaces_create`, `workspaces_rename`, `work
 app's invite is Team's relay-only `members_invite`). `workspace_teammates` takes required string arguments
 `workspace` and `person`; the person must belong to the workspace. It returns `Member[]` (project, member_id, name, role,
 invited_by, joined_at) excluding the caller, or a coded error if access is denied. Linked projects and referenced workspaces
-do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`.
+do not widen the roster. CLI: `seqd workspaces <list|create|rename|link|unlink|invite|members>`. Like `seqd members
+invite`, `seqd workspaces invite` needs `--relay host:port --box B`; without it the invite would stay on this computer,
+so it is refused as `{"error":{"code":"not_sent","detail":{"reason":"no_relay"},"message":..}}` (exit 1), the message
+being `members::NO_RELAY_SENTENCE`, the sentence the app's Team page shows.
 
 `workspace_metrics` takes required arguments `workspace`, `person` and `window_secs`; the person must belong to the
 workspace (the same visibility rule as `Store::workspace_overview`). Pure read: it returns

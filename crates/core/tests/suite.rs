@@ -127,9 +127,6 @@ mod history_import_hardening;
 #[path = "history_import_root_fifo.rs"]
 mod history_import_root_fifo;
 
-#[path = "invite_links.rs"]
-mod invite_links;
-
 #[path = "legacy_names.rs"]
 mod legacy_names;
 

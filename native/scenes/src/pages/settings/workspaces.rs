@@ -338,10 +338,10 @@ fn workspace_list(ws: &str, wide: bool, window: &mut Window, cx: &mut App) -> Di
             _ => list.child(list_item(w.id, w.name, w.line, face, selected, window, cx)),
         };
     }
-    // New workspace opens the sheet that makes one (name and folder) and opens it; Join a workspace the sheet that
-    // takes the code or link someone sent.
+    // New workspace opens the sheet that makes one (name and folder) and opens it; the Join row the sheet that takes
+    // the invitation code someone sent, and it says so in the sheet's own words.
     list.child(list_action("ws-new", "plus", "New workspace", crate::pages::foundations::workspace::open_here, window, cx))
-        .child(list_action("ws-join", "link", super::join::TITLE, super::join::open_sheet, window, cx))
+        .child(list_action("ws-join", "key", super::join::HINT, super::join::open_sheet, window, cx))
 }
 
 /// A quiet action under the workspace rows: a glyph and its words.

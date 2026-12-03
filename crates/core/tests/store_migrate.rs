@@ -47,6 +47,7 @@ impl Drop for Tmp {
 /// The one place that pins the number (ticket 966): a schema bump edits this line and adds its line to the list, and
 /// every other test reads `current_schema_version()`.
 /// Changed contract, newest first:
+/// - 52 empties invite_links: a join link was known only to the store that made it, and nothing makes one now.
 /// - 50 adds threads.settled_at and threads.color, and the thread_unsettle trigger (still-open S1).
 /// - 49 adds projects.style, a project tile filled or plain.
 /// - 48 adds projects.icon and projects.color, the look a person picks for a project (plan section 14, P1).
@@ -70,7 +71,7 @@ impl Drop for Tmp {
 /// - 9 adds memory.chat_id and memory.thread_id; 8 memory.project; 7 threads.archived; 6 the chat topic column.
 #[test]
 fn the_schema_version_is_pinned_here_and_nowhere_else() {
-    assert_eq!(current_schema_version(), 51);
+    assert_eq!(current_schema_version(), 52);
 }
 
 /// Positive and negative control for the old-store fixtures' helper: what reads the dropped column goes with it, what
@@ -1067,4 +1068,47 @@ fn a_version_41_store_gains_imported_sessions_keeping_its_threads_and_messages()
         .map(|m| m.body)
         .collect();
     assert_eq!(bodies, ["hello", "still writable"]);
+}
+
+/// Upgrade 52: the join links a store kept admit nobody after it (their rows go), and an invitation made for one person
+/// (the control) is still there, pending.
+#[test]
+fn a_version_51_store_loses_its_join_links_and_keeps_its_invitations() {
+    let t = Tmp::new("v52-links");
+    let path = t.0.join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let ws = s.create_workspace("Team", "ana").unwrap().id;
+    let inv = s
+        .workspace_invite(
+            &sequence_core::members::Loopback::default(),
+            &ws,
+            "ana",
+            "kim",
+            sequence_core::members::Role::Member,
+        )
+        .unwrap();
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(&format!(
+        "INSERT INTO invite_links(code,project,role,invited_by,max_uses,uses,state,created_at,expires_at)
+         VALUES('inv_old','workspace:{ws}','member','ana',5,0,'open',1,9999999999999);
+         PRAGMA user_version=51;"
+    ))
+    .unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(version(&path), current_schema_version());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let links: i64 = c
+        .query_row("SELECT COUNT(*) FROM invite_links", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(links, 0, "no join link is left to admit anyone");
+    let kept = s
+        .invites(&sequence_core::workspaces::member_key(&ws))
+        .unwrap();
+    assert!(
+        kept.iter()
+            .any(|i| i.code == inv.code && i.state == "pending"),
+        "control: the invitation stays: {kept:?}"
+    );
 }

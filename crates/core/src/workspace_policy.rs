@@ -152,8 +152,9 @@ mod tests {
             ("cy", "Cy", Role::Viewer),
             ("dan", "Dan", Role::Admin),
         ] {
-            let link = s.workspace_invite_link(&ws, "ana", role, 1).unwrap();
-            s.workspace_join(&link.code, who, name).unwrap();
+            let net = crate::members::Loopback::default();
+            let inv = s.workspace_invite(&net, &ws, "ana", who, role).unwrap();
+            s.accept_invite(&net, &inv.code, who, name, &[]).unwrap();
         }
         (s, ws)
     }
