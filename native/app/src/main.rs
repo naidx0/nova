@@ -194,6 +194,26 @@ fn start_route(scene: Option<&str>) -> nova_shell::Route {
     nova_scenes::launch_route()
 }
 
+/// The profile a render names for itself: `fresh` when seq-vault would otherwise pick the OS credential store (neither
+/// debug variable set). A debug run the caller started keeps its own: a profile it set, or a port alone, which seq-vault
+/// refuses rather than reach the OS store.
+#[cfg(any(feature = "shot", test))]
+fn render_profile(profile: Option<&std::ffi::OsStr>, port: Option<&std::ffi::OsStr>, fresh: impl FnOnce() -> std::path::PathBuf) -> Option<std::path::PathBuf> {
+    (seq_vault::backend_for(profile, port) == seq_vault::Backend::Os).then(fresh)
+}
+
+/// A render is a test run: it never reads, writes or deletes anything in the person's credential store. With no debug
+/// variable set it names a throwaway profile of its own, made private and removed at exit, so seq-vault keeps its secrets
+/// in that profile's test-only store. `--scenes` children inherit it.
+#[cfg(any(feature = "shot", test))]
+fn isolate_render() {
+    let var = std::env::var_os;
+    let fresh = || nova_data::testing::TestDir::new("nova-shot-profile").into_inner();
+    if let Some(dir) = render_profile(var(seq_vault::DEBUG_PROFILE_VAR).as_deref(), var(seq_vault::DEBUG_PORT_VAR).as_deref(), fresh) {
+        std::env::set_var(seq_vault::DEBUG_PROFILE_VAR, dir);
+    }
+}
+
 fn main() {
     crash::install();
     crash::note_recent();
@@ -206,6 +226,10 @@ fn main() {
     }
     let entered = Instant::now();
     let _ = ENTERED.set(entered);
+    #[cfg(feature = "shot")]
+    if args.scenes.is_some() || (args.scene.is_some() && args.shot.is_some()) {
+        isolate_render();
+    }
     // Many scenes: one child process each, so every scene starts from a clean App.
     #[cfg(feature = "shot")]
     if args.scenes.is_some() {
@@ -847,7 +871,7 @@ fn bench_ui(handle: gpui::WindowHandle<Nova>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ms_since_process_start, start_route, version_line};
+    use super::{isolate_render, ms_since_process_start, render_profile, start_route, version_line};
 
     #[test]
     fn the_version_line_names_the_build_commit_or_says_it_is_unknown() {
@@ -891,5 +915,43 @@ mod tests {
     #[test]
     fn with_the_catalog_a_scene_id_opens_its_screen() {
         assert_eq!(start_route(Some("001")), nova_shell::Route::Tokens);
+    }
+
+    /// A render names a profile of its own exactly when seq-vault would otherwise pick the person's credential store.
+    #[test]
+    fn a_render_names_its_own_profile_only_where_the_os_store_would_be_used() {
+        use std::ffi::OsStr;
+        let fresh = std::env::temp_dir().join("seq-shot-fresh-profile");
+        let given = std::env::temp_dir().join("seq-shot-given-profile");
+        let port = Some(OsStr::new("9333"));
+        assert_eq!(render_profile(None, None, || fresh.clone()), Some(fresh.clone()), "unset: the render's own");
+        assert_eq!(render_profile(Some(given.as_os_str()), None, || fresh.clone()), None, "set: the caller's is kept");
+        assert_eq!(render_profile(Some(given.as_os_str()), port, || fresh.clone()), None, "set with a port: kept");
+        // A port alone, or an empty or relative profile: seq-vault refuses every call, never the OS store.
+        for (profile, port) in [(None, port), (Some(OsStr::new("")), None), (Some(OsStr::new("rel")), None)] {
+            assert!(matches!(seq_vault::backend_for(profile, port), seq_vault::Backend::Refused(_)));
+            assert_eq!(render_profile(profile, port, || fresh.clone()), None, "{profile:?} {port:?}: left as the caller set it");
+        }
+    }
+
+    /// After the render setup, this process's secrets go to a throwaway test-only store, never the OS credential store;
+    /// a `--scenes` child, which inherits the profile, keeps it.
+    #[test]
+    fn after_the_render_setup_secrets_never_reach_the_os_store() {
+        use seq_vault::{Backend, DEBUG_PORT_VAR, DEBUG_PROFILE_VAR};
+        let _env = nova_data::testing::EnvGuard::new(&[DEBUG_PROFILE_VAR, DEBUG_PORT_VAR]);
+        std::env::remove_var(DEBUG_PROFILE_VAR);
+        std::env::remove_var(DEBUG_PORT_VAR);
+        assert_eq!(seq_vault::backend(), Backend::Os, "the control: a process with neither variable picks the OS store");
+        isolate_render();
+        let Backend::Profile(dir) = seq_vault::backend() else { panic!("a render picked {:?}", seq_vault::backend()) };
+        let profile = std::env::var_os(DEBUG_PROFILE_VAR).expect("the render's profile");
+        assert!(dir.starts_with(&profile) && std::path::Path::new(&profile).is_dir(), "{dir:?} in {profile:?}");
+        let store = seq_vault::default_store();
+        seq_vault::connector_store_in(&*store, "shot-test", "TOKEN", "kept-here").expect("the test-only store keeps it");
+        assert_eq!(seq_vault::connector_load_from(&*store, "shot-test", "TOKEN"), Ok(Some("kept-here".into())));
+        assert!(dir.is_dir(), "the secret went to the profile's folder");
+        isolate_render();
+        assert_eq!(std::env::var_os(DEBUG_PROFILE_VAR), Some(profile), "a child render keeps the profile it inherited");
     }
 }

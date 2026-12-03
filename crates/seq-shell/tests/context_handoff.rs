@@ -1,0 +1,766 @@
+//! Changing the agent mid-thread hands the conversation to the new one (docs/CORE-API.md "Context handoff"), end to end
+//! through the public `Api`: fake-claude, and fake-acp as Gemini and as Antigravity, in shot mode (they answer like an
+//! agent instead of echoing), each logging every prompt it gets. Fake binaries only; no network, no real account.
+#![cfg(unix)]
+use seq_shell::live::Live;
+use sequence_core::approval::{ApprovalHub, Mode};
+use sequence_core::context_handoff::{Plan, Side, State};
+use sequence_core::detect::DetectedCli;
+use sequence_core::store::Message;
+use sequence_core::threadstatus::ThreadStatus;
+use sequence_core::Store;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+const KEY: &str = "sk-ant-api03-Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7Q7";
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // Claude's home exists before its first run, as it does once the CLI is set up: a session's fingerprint names it.
+    std::fs::create_dir_all(dir.join("home").join(".claude")).unwrap();
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    dir
+}
+
+/// A launcher for fake `script` as `kind`: shot mode, its prompts in `<kind>-prompts.jsonl` and its spawns in
+/// `<kind>-spawns.jsonl`, plus whatever `<kind>.env` exports when a test writes one. Claude keeps its transcripts in the
+/// account's default home, where a resume looks for them. A shot command prints a few lines, one of them a key.
+fn fake(dir: &Path, kind: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins")
+        .join(script);
+    let path = dir.join(format!("fake-{kind}"));
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nexport FAKE_SHOT=1\nexport FAKE_RUN_OUTPUT='suite: 17 passed\nANTHROPIC_API_KEY={KEY}\nfinished in 3.1s'\nexport CLAUDE_CONFIG_DIR='{}'\nexport FAKE_PROMPT_LOG='{}'\nexport FAKE_SPAWN_LOG='{}'\n[ -f '{}' ] && . '{}'\nexec python3 '{}' \"$@\"\n",
+            dir.join("home").join(".claude").display(),
+            dir.join(format!("{kind}-prompts.jsonl")).display(),
+            dir.join(format!("{kind}-spawns.jsonl")).display(),
+            dir.join(format!("{kind}.env")).display(),
+            dir.join(format!("{kind}.env")).display(),
+            bin.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+fn clis(dir: &Path) -> Vec<DetectedCli> {
+    [
+        ("claude", "fake-claude"),
+        ("gemini", "fake-acp"),
+        ("antigravity", "fake-acp"),
+        ("codex", "fake-codex"),
+    ]
+    .into_iter()
+    .map(|(kind, script)| DetectedCli {
+        kind: kind.into(),
+        name: kind.into(),
+        path: fake(dir, kind, script),
+    })
+    .collect()
+}
+
+/// One app run on `dir`'s data folder; a second call after the first pair dropped is a restart.
+fn boot(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>) {
+    let (hub, _questions) = ApprovalHub::new(Mode::Skip);
+    let detected = clis(dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    let store = Arc::new(Mutex::new(
+        Store::open(dir.join("data").join("sequence.db")).unwrap(),
+    ));
+    let runs = Arc::new(sequence_core::runs::RunRegistry::default());
+    let live = Live::new_in(
+        store.clone(),
+        hub,
+        runs.clone(),
+        dir.join("approvals.sock"),
+        dir.join("seqd-not-built"),
+        Arc::new(seq_shell::NoEvents),
+        dir.join("data"),
+        dir.join("home"),
+        Box::new(move || detected.clone()),
+    );
+    let api = Arc::new(seq_shell::Api {
+        store,
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs,
+        events: Arc::new(seq_shell::NoEvents),
+        live: Default::default(),
+    });
+    api.live.set(live.clone()).ok();
+    live.api.set(Arc::downgrade(&api)).ok();
+    (live, api)
+}
+
+fn project(dir: &Path) -> String {
+    std::fs::canonicalize(dir.join("project"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn thread(api: &seq_shell::Api, dir: &Path) -> i64 {
+    api.store
+        .lock()
+        .unwrap()
+        .create_thread_as("t", "claude", None, "chat", Some(&project(dir)))
+        .unwrap()
+}
+
+async fn wait_for(what: &str, mut want: impl FnMut() -> bool) {
+    for _ in 0..600 {
+        if want() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// One send from the composer with `agent` and `model` picked, then its turn to the end.
+async fn send(
+    api: &seq_shell::Api,
+    dir: &Path,
+    t: i64,
+    agent: &str,
+    model: Option<&str>,
+    text: &str,
+) -> Result<(), String> {
+    let sent = api
+        .run_agent(
+            t,
+            text.into(),
+            agent.into(),
+            Mode::Skip,
+            model.map(String::from),
+            None,
+            Some(project(dir)),
+            None,
+            None,
+            None,
+            Arc::new(|_| false),
+        )
+        .await;
+    wait_for("the turn to end", || {
+        !api.store
+            .lock()
+            .unwrap()
+            .thread(t)
+            .unwrap()
+            .is_some_and(|t| ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working))
+    })
+    .await;
+    sent
+}
+
+fn prompts(dir: &Path, kind: &str) -> Vec<String> {
+    std::fs::read_to_string(dir.join(format!("{kind}-prompts.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .map(|v| v["text"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn spawns(dir: &Path, kind: &str) -> Vec<Value> {
+    std::fs::read_to_string(dir.join(format!("{kind}-spawns.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn rows(api: &seq_shell::Api, t: i64) -> Vec<Message> {
+    api.store.lock().unwrap().messages(t, 0, 10_000).unwrap()
+}
+
+fn records(api: &seq_shell::Api, t: i64) -> Vec<sequence_core::context_handoff::Record> {
+    api.store.lock().unwrap().context_handoffs(t).unwrap()
+}
+
+fn alive(pid: i64) -> bool {
+    let mut c = std::process::Command::new("kill");
+    sequence_core::process::hide_console(&mut c);
+    c.args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Turn 1 on Claude (it runs a command whose output holds a key), turn 2 on Gemini.
+async fn claude_then_gemini(dir: &Path) -> (Arc<Live>, Arc<seq_shell::Api>, i64) {
+    let (live, api) = boot(dir);
+    let t = thread(&api, dir);
+    send(
+        &api,
+        dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    send(&api, dir, t, "gemini", None, "explain bravo settings?")
+        .await
+        .unwrap();
+    (live, api, t)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claude_to_acp_hands_the_earlier_turns_to_the_new_agent_before_the_message() {
+    let dir = scratch("seq-handoff-claude-acp");
+    let (_live, api, t) = claude_then_gemini(&dir).await;
+
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "one handoff: {handed:?}");
+    let h = &handed[0];
+    assert_eq!(h.state, State::Delivered, "{h:?}");
+    assert_eq!(h.from[0].agent, "claude");
+    assert_eq!(h.from[0].model, "opus");
+    assert_eq!(h.to.agent, "gemini");
+
+    let all = rows(&api, t);
+    let at = |id: i64| all.iter().position(|m| m.id == id).unwrap();
+    let typed = all
+        .iter()
+        .find(|m| m.role == "user" && m.body == "explain bravo settings?")
+        .expect("the person's message is stored exactly as typed");
+    assert_eq!(
+        at(h.msg_id) + 1,
+        at(typed.id),
+        "the divider sits right before the person's message"
+    );
+
+    let got = prompts(&dir, "gemini");
+    assert_eq!(got.len(), 1, "{got:?}");
+    let first = &got[0];
+    assert!(first.contains("<handoff>"), "{first}");
+    assert!(
+        first.contains("fix the failing alpha test"),
+        "the earlier ask: {first}"
+    );
+    assert!(
+        first.contains("All 42 tests pass now."),
+        "the earlier answer: {first}"
+    );
+    assert!(first.contains("npm test"), "the earlier command: {first}");
+    assert!(
+        first.contains("<message>\nexplain bravo settings?\n</message>"),
+        "the person's message, marked: {first}"
+    );
+    assert!(
+        first.find("</handoff>").unwrap() < first.find("<message>").unwrap(),
+        "context first, then the message: {first}"
+    );
+    let delivered = h
+        .delivered
+        .as_ref()
+        .expect("the handed text is on the record");
+    assert!(
+        first.contains(&delivered.text),
+        "the record holds what was sent"
+    );
+    assert_eq!(delivered.sent, vec![1]);
+
+    // The key a command printed never crossed to the other vendor; the rest of that output did, with the mark.
+    assert!(!first.contains(KEY), "{first}");
+    assert!(
+        first.contains("suite: 17 passed") && first.contains("finished in 3.1s"),
+        "the output's other lines: {first}"
+    );
+    assert!(
+        first.contains("[redacted]"),
+        "the mark where the key was: {first}"
+    );
+
+    // The old agent's warm CLI closed when the new one opened: its own background work ends with it.
+    let claude = spawns(&dir, "claude");
+    assert_eq!(claude.len(), 1, "{claude:?}");
+    let pid = claude[0]["pid"].as_i64().unwrap();
+    wait_for("the old agent's CLI to close", || !alive(pid)).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn back_to_claude_resumes_its_own_session_and_gets_only_the_turns_it_missed() {
+    let dir = scratch("seq-handoff-back");
+    let (_live, api, t) = claude_then_gemini(&dir).await;
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "review charlie changes",
+    )
+    .await
+    .unwrap();
+
+    let claude = spawns(&dir, "claude");
+    assert_eq!(claude.len(), 2, "{claude:?}");
+    let argv: Vec<String> = serde_json::from_value(claude[1]["argv"].clone()).unwrap();
+    assert!(
+        argv.iter().any(|a| a == "--resume"),
+        "its own session resumes: {argv:?}"
+    );
+
+    let got = prompts(&dir, "claude");
+    assert_eq!(got.len(), 2, "{got:?}");
+    let back = &got[1];
+    assert_eq!(back.matches("<handoff>").count(), 1, "once: {back}");
+    assert!(
+        back.contains("explain bravo settings?"),
+        "the turn it missed: {back}"
+    );
+    assert!(
+        !back.contains("fix the failing alpha test"),
+        "not what its session already holds: {back}"
+    );
+    assert!(
+        back.contains("<message>\nreview charlie changes\n</message>"),
+        "{back}"
+    );
+
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "{handed:?}");
+    assert_eq!(handed[1].to.agent, "claude");
+    assert_eq!(handed[1].state, State::Delivered);
+    assert_eq!(handed[1].delivered.as_ref().unwrap().sent, vec![2]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_agent_on_another_model_is_a_model_change_and_no_handoff() {
+    let dir = scratch("seq-handoff-model");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("sonnet"),
+        "explain bravo settings?",
+    )
+    .await
+    .unwrap();
+
+    assert!(records(&api, t).is_empty());
+    let changes: Vec<Value> = rows(&api, t)
+        .into_iter()
+        .filter(|m| m.kind == sequence_core::context_handoff::MODEL_KIND)
+        .map(|m| serde_json::from_str(&m.body).unwrap())
+        .collect();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0]["from"]["model"], "opus");
+    assert_eq!(changes[0]["to"]["model"], "sonnet");
+    let got = prompts(&dir, "claude");
+    assert!(got.iter().all(|p| !p.contains("<handoff>")), "{got:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_the_app_closed_on_is_settled_failed_and_the_next_send_delivers_once() {
+    let dir = scratch("seq-handoff-restart");
+    let t = {
+        let (_live, api) = boot(&dir);
+        let t = thread(&api, &dir);
+        send(
+            &api,
+            &dir,
+            t,
+            "claude",
+            Some("opus"),
+            "fix the failing alpha test",
+        )
+        .await
+        .unwrap();
+        // The app closed after the record and the message were stored, before the new agent got anything.
+        let s = api.store.lock().unwrap();
+        let plan = Plan {
+            from: vec![Side {
+                agent: "claude".into(),
+                model: "opus".into(),
+                effort: None,
+            }],
+            to: Side {
+                agent: "gemini".into(),
+                ..Side::default()
+            },
+            since: 0,
+        };
+        s.record_context_handoff(t, &plan, "r-closed", None)
+            .unwrap();
+        s.add_message(t, "user", "text", "explain bravo settings?")
+            .unwrap();
+        t
+    };
+    let (_live, api) = boot(&dir);
+    send(&api, &dir, t, "gemini", None, "explain delta settings?")
+        .await
+        .unwrap();
+
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "{handed:?}");
+    assert_eq!(handed[0].state, State::Failed);
+    assert_eq!(
+        handed[0].reason.as_deref(),
+        Some("The app closed before the thread reached Gemini CLI.")
+    );
+    assert_eq!(handed[1].state, State::Delivered);
+    let got = prompts(&dir, "gemini");
+    assert_eq!(got.len(), 1, "delivered exactly once: {got:?}");
+    assert_eq!(got[0].matches("<handoff>").count(), 1, "{}", got[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_too_small_for_the_frame_fails_the_send_and_keeps_the_message() {
+    let dir = scratch("seq-handoff-small");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    // Antigravity names no window: the 128k assumed leaves no room beside a ~105k-token message.
+    let long = "word ".repeat(84_000);
+    let err = send(&api, &dir, t, "antigravity", None, &long)
+        .await
+        .unwrap_err();
+    assert!(err.contains("Antigravity"), "one plain sentence: {err}");
+
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(handed[0].state, State::Failed);
+    assert_eq!(handed[0].reason.as_deref(), Some(err.as_str()));
+    let kept = rows(&api, t)
+        .into_iter()
+        .rfind(|m| m.role == "user")
+        .unwrap();
+    assert_eq!(kept.body, long, "the message is stored whole");
+    assert!(prompts(&dir, "antigravity").is_empty(), "nothing was sent");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What `kind` exports on its next starts, until the test removes it.
+fn env_for(dir: &Path, kind: &str, exports: &str) {
+    std::fs::write(dir.join(format!("{kind}.env")), exports).unwrap();
+}
+
+fn ledger(api: &seq_shell::Api, t: i64) -> Value {
+    let raw = api
+        .store
+        .lock()
+        .unwrap()
+        .kv(&format!("context_handoff.{t}"))
+        .unwrap()
+        .unwrap_or_default();
+    serde_json::from_str(&raw).unwrap_or(Value::Null)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_error_on_the_other_agent_forgets_only_its_session_and_claude_resumes_its_own() {
+    let dir = scratch("seq-handoff-error");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    // Gemini answers, then its API fails the turn.
+    env_for(&dir, "gemini", "export FAKE_ACP_ERROR=1\n");
+    let _ = send(&api, &dir, t, "gemini", None, "explain bravo settings?").await;
+    std::fs::remove_file(dir.join("gemini.env")).unwrap();
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "review charlie changes",
+    )
+    .await
+    .unwrap();
+
+    let claude = spawns(&dir, "claude");
+    assert_eq!(claude.len(), 2, "{claude:?}");
+    let argv: Vec<String> = serde_json::from_value(claude[1]["argv"].clone()).unwrap();
+    assert!(
+        argv.iter().any(|a| a == "--resume"),
+        "Gemini's error did not take Claude's own session with it: {argv:?}"
+    );
+    let got = prompts(&dir, "claude");
+    let back = got.last().unwrap();
+    assert!(
+        back.contains("explain bravo settings?"),
+        "the turn it missed: {back}"
+    );
+    assert!(
+        !back.contains("fix the failing alpha test"),
+        "not what its session already holds: {back}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_whose_agent_cannot_start_leaves_the_seats_mark_where_it_was() {
+    let dir = scratch("seq-handoff-nostart");
+    let t = {
+        let (_live, api) = boot(&dir);
+        let t = thread(&api, &dir);
+        send(&api, &dir, t, "gemini", None, "fix the failing alpha test")
+            .await
+            .unwrap();
+        t
+    };
+    // After a restart no warm CLI is kept, so the next turn starts one, and that one cannot start.
+    let (_live, api) = boot(&dir);
+    let before = ledger(&api, t);
+    assert!(before["seen"].is_object(), "{before}");
+    env_for(&dir, "gemini", "export FAKE_ACP_INIT_ERROR=1\n");
+    let err = send(&api, &dir, t, "gemini", None, "explain bravo settings?").await;
+    std::fs::remove_file(dir.join("gemini.env")).unwrap();
+    assert!(err.is_err(), "{err:?}");
+    assert_eq!(
+        ledger(&api, t)["seen"],
+        before["seen"],
+        "the seat never got that message"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handed_turn_that_fails_over_leaves_the_thread_with_the_agent_that_finished_it() {
+    let dir = scratch("seq-handoff-failover");
+    // Codex can take over: its CLI is detected and its added default home has a sign-in marker.
+    std::fs::create_dir_all(dir.join("home/.codex")).unwrap();
+    std::fs::write(dir.join("home/.codex/auth.json"), "{}").unwrap();
+    std::fs::write(dir.join("home/.codex/.signed-in"), "").unwrap();
+    let (_live, api) = boot(&dir);
+    api.accounts_use_default("codex", "Work", "default")
+        .unwrap();
+    api.project_failover_set(true, Some(project(&dir))).unwrap();
+    api.agent_failover_set("gemini".into(), vec!["codex".into()])
+        .unwrap();
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    // Gemini takes the handed prompt, then its daily quota ends the turn there and Codex finishes it.
+    env_for(&dir, "gemini", "export FAKE_ACP_LIMIT=1\n");
+    send(&api, &dir, t, "gemini", None, "explain bravo settings?")
+        .await
+        .unwrap();
+    std::fs::remove_file(dir.join("gemini.env")).unwrap();
+    assert_eq!(prompts(&dir, "codex").len(), 1, "Codex finished the turn");
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(
+        handed[0].state,
+        State::Delivered,
+        "Gemini took the handed prompt"
+    );
+
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "review charlie changes",
+    )
+    .await
+    .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "{handed:?}");
+    assert_eq!(
+        handed[1]
+            .from
+            .iter()
+            .map(|s| s.agent.as_str())
+            .collect::<Vec<_>>(),
+        vec!["codex"],
+        "the thread came back from the agent that finished the turn"
+    );
+    let got = prompts(&dir, "claude");
+    let back = got.last().unwrap();
+    assert!(back.contains("explain bravo settings?"), "{back}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_sends_at_once_each_settle_their_own_handoff() {
+    let dir = scratch("seq-handoff-twice");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    let go = |text: &str| {
+        api.run_agent(
+            t,
+            text.into(),
+            "gemini".into(),
+            Mode::Skip,
+            None,
+            None,
+            Some(project(&dir)),
+            None,
+            None,
+            None,
+            Arc::new(|_| false),
+        )
+    };
+    let (a, b) = tokio::join!(go("explain bravo settings?"), go("explain delta settings?"));
+    assert_eq!(
+        (&a, &b),
+        (&Ok(()), &Ok(())),
+        "both sends started their turns"
+    );
+    wait_for("both turns to end", || {
+        let s = api.store.lock().unwrap();
+        let settled = s
+            .context_handoffs(t)
+            .unwrap()
+            .iter()
+            .all(|r| r.state != State::Pending);
+        settled
+            && !s.thread(t).unwrap().is_some_and(|t| {
+                ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working)
+            })
+    })
+    .await;
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "one handoff per send: {handed:?}");
+    assert_ne!(handed[0].run, handed[1].run, "{handed:?}");
+    for h in &handed {
+        assert_eq!(
+            h.state,
+            State::Delivered,
+            "each run's handoff reached Gemini, none ends as an orphan: {handed:?}"
+        );
+        assert_eq!(h.reason, None, "{handed:?}");
+    }
+    // Every handoff that says delivered holds text a prompt Gemini got carried, and no prompt got two.
+    let got = prompts(&dir, "gemini");
+    for h in handed.iter().filter(|h| h.state == State::Delivered) {
+        let text = &h.delivered.as_ref().unwrap().text;
+        assert!(
+            got.iter().any(|p| p.contains(text.as_str())),
+            "{handed:?}\n{got:?}"
+        );
+    }
+    assert!(
+        got.iter().all(|p| p.matches("<handoff>").count() <= 1),
+        "{got:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_that_cannot_be_built_once_open_leaves_the_ledger_and_the_next_send_plans_it_again(
+) {
+    let dir = scratch("seq-handoff-rebuild");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+    )
+    .await
+    .unwrap();
+    let before = ledger(&api, t);
+    let first = rows(&api, t)
+        .into_iter()
+        .find(|m| m.role == "user")
+        .unwrap()
+        .id;
+    // Gemini starts slowly; while it opens, the person's first message goes, so nothing is left to hand once it is open.
+    env_for(&dir, "gemini", "sleep 1\n");
+    let db = dir.join("data").join("sequence.db");
+    let gone = async {
+        wait_for("the planned handoff", || !records(&api, t).is_empty()).await;
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        c.execute("DELETE FROM messages WHERE id=?1", [first])
+            .unwrap();
+    };
+    let (sent, ()) = tokio::join!(
+        send(&api, &dir, t, "gemini", None, "explain bravo settings?"),
+        gone
+    );
+    std::fs::remove_file(dir.join("gemini.env")).unwrap();
+    sent.unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(handed[0].state, State::Failed, "{handed:?}");
+    assert_eq!(
+        ledger(&api, t),
+        before,
+        "nothing was handed, so no seat moved"
+    );
+
+    send(&api, &dir, t, "gemini", None, "explain delta settings?")
+        .await
+        .unwrap();
+    let handed = records(&api, t);
+    assert_eq!(handed.len(), 2, "the next send plans it again: {handed:?}");
+    assert_eq!(handed[1].state, State::Delivered, "{handed:?}");
+    let got = prompts(&dir, "gemini");
+    let last = got.last().unwrap();
+    assert!(
+        last.contains("<handoff>") && last.contains("explain bravo settings?"),
+        "{last}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

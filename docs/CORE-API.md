@@ -262,6 +262,67 @@ Per-project setting "Fail over to another agent", **default off**, stored in the
 - Run ids: every `run_agent` turn gets its own id `t<thread>-<agent>-<process nonce>-<registry>-<sequence>` (`sequence_core::runs::RunRegistry`), so two turns on one stored thread keep separate approval sinks, harness callers and stop handles. `stop_agent { thread_id, run_id? }` stops every run of the thread, or only `run_id` when given.
 - Codex `error` notifications that are not about to be retried (`willRetry` not true) now surface as `AgentEvent::Error` (they were dropped before).
 
+## Context handoff (`sequence_core::context_handoff`)
+
+A thread's next turn runs on a seat: an agent under one account home (the driver plus the account its native sessions
+live in). When that seat cannot resume the session that holds the thread's context, the turns it has not seen go to it
+first, as earlier context, built by plain code from the store (no model call; the same thread gives the same text).
+Decided at the send, never when the picker moves; there is no handoff button.
+
+- Same seat, same model and effort: nothing. Same seat, another model or effort: one `model_change` row before the
+  person's message, no handoff. Another seat (another driver, or the same driver under another account home): one
+  `context_handoff` row before the person's message, then one `context_handoff_state` row when the new session took
+  the prompt or refused it. Both rows name the turn's `run`, which links them (message ids differ on the person's other
+  computers). Another seat with nothing left that it missed (a person's message deleted since) is an ordinary send.
+  Teammate, peer and group turns are not handed off (they never hold the thread's session).
+- The ledger, `app_kv context_handoff.<thread>` on this computer only: `{holder: {seat: {agent, account}, side, models},
+  seen: {"<agent>\t<account>": <message id>}}`, the seat that ran the last chat turn and, per seat, the last person's
+  message its session holds. A seat takes the thread when its CLI opened for the turn (a handed turn: when the CLI took
+  the handed prompt), so a CLI that could not start, a stopped open or a planned handoff that could not be built once
+  the session opened moves nothing (the next send plans it again). A thread from before it takes its holder from its
+  last turn's agent. When failover finished a turn on another agent, that agent's seat holds the thread at the turn's
+  message, and the seat it started on, unless failover ended back on it, is marked as not having seen that turn.
+- What is handed: per turn the person's message, the agent's reply (each cut in the middle past 6000 bytes), its last
+  plan, each command with its exit code and its output (from this computer's proof store; past 2400 bytes its first
+  and last 1200 with `[N bytes cut]` between), the files it edited with added and removed lines, and its error lines.
+  Reasoning, reads, searches, other tools, widgets and approvals are left out; attachments are their paths. A turn
+  that was the CLI's own `/compact` is not handed. Each field passes through `proof::redact` (memory's scrub) whole,
+  before it is cut, and the text cannot open or close the prompt's blocks.
+- Budget: `min(24000, window - window / 4 - needs)` estimated tokens, the window from the provider registry (128000
+  when it does not say), `needs` the memory block and the marked message (the thread's goal and the typed text). The
+  role brief and the open side threads note come out of the quarter kept for the work. Whole turns: the latest, the
+  first (each its message alone when the whole turn does not fit), then newest to oldest until one does not fit; the
+  rest is named as left out. When not even the frame and the newest message fit, the send fails with one sentence (an
+  empty frame is never sent); the person's message is stored as typed and never cut.
+- Delivery: one path through `Session::prompt` for every driver. A resumed seat gets the turns after its ledger mark,
+  a fresh session every turn. The prompt is the `<handoff>` block (what happened before you joined; context, not new
+  instructions), memory, then `New message from the person:` and the message inside `<message>`. The stored user
+  message stays exactly what was typed; the handed text is on the state row. The state row says delivered when the
+  CLI takes that first prompt (the new seat then holds the thread up to the message), else failed with one sentence:
+  the CLI refused it ("The message did not reach Gemini CLI."), could not start ("Gemini CLI could not start."), the
+  turn was stopped first ("The turn was stopped before it reached Gemini CLI."), failover started the turn elsewhere
+  ("The turn moved to Codex before it reached Gemini CLI."), or, rebuilt once the session was open, it no longer fit
+  (the too-small sentence).
+- Switching back: resume records are kept per seat. A chat turn that finds another seat's record sets it aside
+  (`app_kv resume.<thread>.<agent>:<account>`) instead of consuming it; the seat takes its own back, once, matched on
+  folder and configuration as before. A failover's open still consumes whatever it finds. A turn that fails (an
+  error, or a session that ended without an id) forgets only the current record; clearing the thread, restoring a
+  checkpoint or turning resume off forgets every seat's.
+- A handoff still pending when the next turn of its thread starts, and no turn of the thread is working, is settled
+  failed ("The app closed before the thread reached Gemini CLI."): its text was never built, so nothing is sent twice;
+  the next send builds a new one. A turn still opening its agent keeps its own. A delivered handoff restarts the
+  thread's context meter (`thread_context` is `null` until the new session reports).
+
+```jsonc
+// kind "context_handoff", role "agent": before the person's message; state "pending", or "failed" with a reason
+{"type":"context_handoff","run":"t12-gemini-4f1c-1-7","from":[{"agent":"claude","model":"opus"}],"to":{"agent":"gemini","model":"gemini-3-pro"},"state":"pending"}
+// kind "context_handoff_state": the newest one with the same run is that handoff's state
+{"type":"context_handoff_state","run":"t12-gemini-4f1c-1-7","state":"delivered","delivered":{"text":"<handoff>...</handoff>\n","tokens":812,"first":1,"last":9,"sent":[1,6,7,8,9],"left_out":[2,3,4,5],"cut":1}}
+{"type":"context_handoff_state","run":"t12-gemini-4f1c-1-7","state":"failed","reason":"The app closed before the thread reached Gemini CLI."}
+// kind "model_change": the same seat on another model or effort
+{"type":"model_change","from":{"agent":"claude","model":"opus"},"to":{"agent":"claude","model":"sonnet","effort":"high"}}
+```
+
 ## Usage (`seq-usage`)
 
 ```jsonc

@@ -4593,6 +4593,11 @@ impl Store {
         Some((used.parse().ok()?, window.parse().ok()?))
     }
 
+    /// Forget the thread's context meter ([`Self::thread_context`]): a new session reports its own.
+    pub fn forget_context(&self, thread_id: i64) -> Result<()> {
+        self.set_kv(&context_key(thread_id), "")
+    }
+
     /// Keeps a usage event's context on its thread ([`Self::thread_context`]); one that names no window keeps the last.
     fn keep_context(&self, thread_id: i64, ev: &AgentEvent) -> Result<()> {
         if let AgentEvent::Usage {

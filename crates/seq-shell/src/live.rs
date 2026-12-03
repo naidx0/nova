@@ -2823,18 +2823,16 @@ impl Live {
         let mut unclaimed =
             Unclaimed((identity != run_id).then(|| (self.as_ref(), identity.clone())));
         if let Some(identity) = &resume {
-            spec.resume = self
-                .store
-                .lock()
-                .unwrap()
-                .take_resume(
-                    thread_id,
-                    agent,
-                    &account_id,
-                    &identity.cwd,
-                    &identity.config_id,
-                )
-                .map_err(|e| e.to_string())?;
+            // A chat turn sets another agent's saved session aside for the way back (context handoff); any other
+            // open (failover's) consumes what it finds.
+            let s = self.store.lock().unwrap();
+            let (cwd, config) = (&identity.cwd, &identity.config_id);
+            spec.resume = if chat {
+                s.take_seat_resume(thread_id, agent, &account_id, cwd, config)
+            } else {
+                s.take_resume(thread_id, agent, &account_id, cwd, config)
+            }
+            .map_err(|e| e.to_string())?;
         } else if mate.is_none() {
             // A group member's run leaves the shared thread's saved session alone.
             // Disabling native resume (or being unable to verify this turn's identity) must not
@@ -4951,9 +4949,9 @@ fn process_live_event(
         }
     }
     // Native continuation: a finished turn keeps its vendor session; a failed one drops it, so a session that
-    // cannot be resumed is never tried twice.
+    // cannot be resumed is never tried twice. The sessions other seats set aside are theirs and stay.
     if matches!(&ev, AgentEvent::Error { .. }) {
-        let _ = store.lock().unwrap().clear_resume(thread_id);
+        let _ = store.lock().unwrap().drop_resume(thread_id);
     }
     if *viewer && !emit(sequence_core::proof::shared_step(ev)) {
         *viewer = false;

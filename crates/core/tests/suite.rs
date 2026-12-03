@@ -58,6 +58,9 @@ mod connectors_session;
 #[path = "context_compact.rs"]
 mod context_compact;
 
+#[path = "context_handoff.rs"]
+mod context_handoff;
+
 #[path = "context_history.rs"]
 mod context_history;
 
