@@ -275,3 +275,45 @@ fn a_link_dropped_mid_token_replays_only_the_gap() {
     show(&mut view, &mut shown, again);
     assert_eq!(shown, vec![text("The lockfile was stale.")]);
 }
+
+/// A watcher that stops acking while its link stays up gets the whole shell again less and less often: each resend
+/// waits twice as long as the one before, up to a cap. Controls: the first resend comes after the resend time; once the
+/// watcher acks again, a silence is answered after the resend time again.
+#[test]
+fn a_silent_shell_watcher_gets_the_whole_shell_less_and_less_often() {
+    let now = shell(&[t("a", "running")]);
+    let (mut feed, _) = ShellFeed::start(&now, DIRECT_MS, 0);
+    let mut wholes = vec![];
+    for at in (0..=60_000).step_by(50) {
+        if let Some(item) = feed.due(&now, at) {
+            assert!(item.full, "only the whole shell is sent again");
+            wholes.push(at);
+        }
+    }
+    assert_eq!(
+        wholes.first(),
+        Some(&RESEND_MS),
+        "control: the first resend"
+    );
+    assert!(
+        wholes.len() <= 8,
+        "{} whole shells to a silent watcher in a minute: {wholes:?}",
+        wholes.len()
+    );
+
+    let last = *wholes.last().unwrap();
+    let seq = 1 + wholes.len() as u64;
+    feed.on_cursor(&StreamCursor {
+        run: SHELL.into(),
+        upto: seq,
+        resend: false,
+    });
+    let changed = shell(&[t("a", "done")]);
+    let at = last + 30_000;
+    assert!(feed.due(&changed, at).is_some_and(|i| !i.full));
+    assert_eq!(
+        feed.next_deadline(false),
+        Some(at + RESEND_MS),
+        "control: back to the resend time"
+    );
+}

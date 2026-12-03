@@ -4,7 +4,8 @@
 //! - **The shell** ([`SHELL_WATCH`]): the computer's own threads its other computers know, each with its status, and
 //!   the questions its runs wait on (`envapi::EnvShell`). The watch starts with all of it; each change after is one
 //!   numbered item with only what changed. A watcher that missed an item (a gap, a dropped link) says so in its cursor
-//!   and gets the whole shell again, as one compact item; so does one that says nothing for [`RESEND_MS`].
+//!   and gets the whole shell again, as one compact item; so does one that says nothing for [`RESEND_MS`] (twice
+//!   as long after each such resend, up to a cap).
 //! - **A thread** ([`THREAD_WATCH`], only for a thread open in a window): where it starts names the finished messages
 //!   after the newest the watcher holds (`envapi::thread_messages`); then each run of the thread streams as the
 //!   stream's numbered batches (`seq_peer::stream`). A run already going when the watch starts comes first as a
@@ -107,7 +108,12 @@ pub struct ShellFeed {
     /// The watcher gets the whole shell next.
     again: bool,
     window: i64,
+    /// Whole shells sent again to a watcher that said nothing since: each waits twice as long as the one before.
+    resends: u32,
 }
+
+/// The longest a silent shell watcher waits for the whole shell again: [`RESEND_MS`] doubled this many times.
+const RESENDS_MAX: u32 = 6;
 
 impl ShellFeed {
     /// A watch starts at `at`: its answer is the whole shell, item 1.
@@ -119,15 +125,23 @@ impl ShellFeed {
             sent_at: at,
             again: false,
             window,
+            resends: 0,
         };
         (feed, whole(1, now))
     }
 
+    /// How long a watcher that said nothing waits for the whole shell again.
+    fn resend_after(&self) -> i64 {
+        RESEND_MS << self.resends.min(RESENDS_MAX)
+    }
+
     /// What to send at `at` for the shell as it is (`now`): the whole shell when the watcher asked for it again or
-    /// said nothing for [`RESEND_MS`], else what changed once the window since the last item has passed, else nothing.
+    /// said nothing for [`RESEND_MS`] (twice that after each such resend, up to a cap), else what changed once the
+    /// window since the last item has passed, else nothing.
     pub fn due(&mut self, now: &EnvShell, at: i64) -> Option<ShellItem> {
-        if self.acked < self.seq && at - self.sent_at >= RESEND_MS {
+        if !self.again && self.acked < self.seq && at - self.sent_at >= self.resend_after() {
             self.again = true;
+            self.resends += 1;
         }
         let changed = *now != self.sent;
         if !(self.again || changed) || at - self.sent_at < self.window {
@@ -145,7 +159,11 @@ impl ShellFeed {
 
     /// The watcher's cursor: what it holds, and whether it wants the whole shell again.
     pub fn on_cursor(&mut self, c: &StreamCursor) {
-        self.acked = self.acked.max(c.upto.min(self.seq));
+        let upto = c.upto.min(self.seq);
+        if upto > self.acked {
+            self.resends = 0;
+        }
+        self.acked = self.acked.max(upto);
         self.again |= c.resend;
     }
 
@@ -159,7 +177,7 @@ impl ShellFeed {
         if self.again || changed {
             Some(self.sent_at + self.window)
         } else if self.acked < self.seq {
-            Some(self.sent_at + RESEND_MS)
+            Some(self.sent_at + self.resend_after())
         } else {
             None
         }
