@@ -1551,3 +1551,146 @@ async fn a_thread_opened_with_two_runs_going_shows_both() {
     })
     .await;
 }
+
+/// The laptop restarted and asks to watch the studio's thread under an id the studio still feeds an older watch under:
+/// an item of that older watch gets to the laptop before the new watch's answer. The window shows nothing of it, so no
+/// run of another watch sits in the thread for good. Control: an item of the watch after its answer shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_watchs_item_that_crosses_a_new_watch_shows_nothing_in_its_window() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (_, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    // The studio's channel, driven here.
+    let (_, mut ch, _) = (studio.peers.with_quiet(|m| m.env_channel())).unwrap();
+    let mut ep = Endpoint::new();
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    let mut asked = None;
+    until("the laptop asks to watch the thread", || {
+        ep.pump(&mut *ch, &Refuses, &[laptop.key]);
+        for n in ep.notes() {
+            if let Note::Watch {
+                from, id, method, ..
+            } = n
+            {
+                match method == THREAD_WATCH {
+                    true => asked = Some(id),
+                    false => {
+                        let no = Err(Refusal::new("unavailable", "Not now."));
+                        let _ = ep.start(&mut *ch, from, id, no);
+                    }
+                }
+            }
+        }
+        asked.is_some()
+    })
+    .await;
+    let id = asked.unwrap();
+    let words = |run: &str, said: &str| {
+        json!({ "snapshot": { "run": run, "agent": "claude", "upto": 1,
+            "events": [{ "type": "text", "delta": said }] } })
+    };
+    let old = seq_peer::env::Frame::Push {
+        id,
+        item: words("run-old", "Older words."),
+    };
+    let to = seq_peer::transport::Route::Peer(laptop.key);
+    ch.send(&to, serde_json::to_vec(&old).unwrap()).unwrap();
+    let page = json!({ "messages": [], "more": false });
+    ep.start(&mut *ch, laptop.key, id, Ok(page)).unwrap();
+    ep.push(&mut *ch, laptop.key, id, words("run-new", "Its own words."))
+        .unwrap();
+    until("control: the watch's own item shows", || {
+        lw.text(lc).contains("Its own words.")
+    })
+    .await;
+    assert!(
+        !lw.text(lc).contains("Older words."),
+        "nothing of the older watch shows: {:?}",
+        lw.shown(lc)
+    );
+}
+
+/// A window on the studio's thread closes while the link to the studio is down, so the laptop's stop does not go: the
+/// studio serves the watch no more once the link is back. Control: it served the watch while the link was down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_closed_while_its_computers_link_is_down_lets_its_watch_go_once_the_link_is_back()
+{
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    net.cut(laptop.key, studio.key);
+    let w = here.watches.load(SeqCst);
+    drop(held);
+    until("the laptop lets its watch go", || {
+        here.watches.load(SeqCst) == w - 1
+    })
+    .await;
+    two_passes(&there).await;
+    assert_eq!(
+        there.watched.load(SeqCst),
+        1,
+        "control: the studio serves it while the link is down"
+    );
+    assert!(net.mend(laptop.key, studio.key));
+    until("the studio serves it no more once the link is back", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+}
+
+/// The laptop's stop for its watch of the studio's thread is lost on the way: the studio's next push for it is
+/// answered with a stop, and the watch is served no more. Control: the stop was lost, and the studio still served it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_whose_stop_was_lost_is_stopped_at_its_next_push() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    let held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    quiet(&here).await;
+    quiet(&there).await;
+
+    net.lose(laptop.key, studio.key, seq_peer::env::CHANNEL, 1);
+    drop(held);
+    until("control: the laptop's stop is lost on the way", || {
+        net.losing(laptop.key, studio.key, seq_peer::env::CHANNEL) == 0
+    })
+    .await;
+    two_passes(&there).await;
+    assert_eq!(
+        there.watched.load(SeqCst),
+        1,
+        "control: the studio still serves the watch"
+    );
+    (live.keep_member_event(t, "run-1", "mate:ada", &text("Reading."))).unwrap();
+    until("the studio's push is answered with a stop", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+}
