@@ -176,6 +176,8 @@ fn threads_and_projects_are_listed_with_status_and_remote() {
     let a = s().create_thread("Fix the build", "claude", None).unwrap();
     let b = s().create_thread("Write the notes", "codex", None).unwrap();
     s().set_status(b, "idle").unwrap();
+    // A portable id comes from the device sync or an ask to run elsewhere, never from a listing.
+    let uid = s().sync_uid("thread", &b.to_string()).unwrap();
     let here = Here {
         name: "Studio",
         roots: &p.roots,
@@ -192,13 +194,13 @@ fn threads_and_projects_are_listed_with_status_and_remote() {
         .find(|t| t["title"] == "Write the notes")
         .unwrap();
     assert_eq!(notes["status"], "idle");
-    let uid = s().sync_uid("thread", &b.to_string()).unwrap();
-    assert_eq!(
-        notes["uid"],
-        uid.as_str(),
-        "the portable id, the same each time"
+    assert_eq!(notes["uid"], uid.as_str(), "the portable id it has");
+    let fix = rows.iter().find(|t| t["title"] == "Fix the build").unwrap();
+    assert!(
+        fix["uid"].is_null(),
+        "none is made for a thread without one: {fix}"
     );
-    assert_ne!(uid, s().sync_uid("thread", &a.to_string()).unwrap());
+    let _ = a;
     let one = call(&m, &here, "threads_list", &json!({ "limit": 1 })).unwrap();
     assert_eq!(one["threads"].as_array().unwrap().len(), 1);
 
@@ -227,4 +229,69 @@ fn threads_and_projects_are_listed_with_status_and_remote() {
         (Some("Studio"), Some(true))
     );
     assert_eq!(d["os"], std::env::consts::OS);
+}
+
+/// Every table's rows, in order: what a listing must leave as it found it.
+fn every_row(s: &Store) -> Vec<(String, Vec<String>)> {
+    let tables: Vec<String> = (s
+        .conn
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"))
+    .unwrap()
+    .query_map([], |r| r.get(0))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap();
+    (tables.into_iter())
+        .map(|t| {
+            let sql = format!("SELECT quote(rowid) FROM \"{t}\" ORDER BY rowid");
+            let rows = match s.conn.prepare(&sql) {
+                Ok(mut st) => (st.query_map([], |r| r.get::<_, String>(0)))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap(),
+                Err(_) => vec![],
+            };
+            let uids = match t.as_str() {
+                "sync_uids" => (s
+                    .conn
+                    .prepare("SELECT kind||' '||local||' '||uid FROM sync_uids ORDER BY 1"))
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap(),
+                _ => vec![],
+            };
+            (t, rows.into_iter().chain(uids).collect())
+        })
+        .collect()
+}
+
+/// Another computer asking for the threads changes nothing here: a thread that has no portable id yet is listed
+/// without one, and none is made for it.
+#[test]
+fn a_listing_leaves_the_store_as_it_found_it() {
+    let p = pc();
+    let m = std::sync::Mutex::new(Store::memory_db().unwrap());
+    let fresh = m
+        .lock()
+        .unwrap()
+        .create_thread("Never synced", "claude", None)
+        .unwrap();
+    let before = every_row(&m.lock().unwrap());
+    let here = Here {
+        name: "Studio",
+        roots: &p.roots,
+    };
+    let v = call(&m, &here, "threads_list", &json!({})).unwrap();
+    assert_eq!(
+        every_row(&m.lock().unwrap()),
+        before,
+        "the listing wrote nothing"
+    );
+    let row = (v["threads"].as_array().unwrap().iter())
+        .find(|t| t["title"] == "Never synced")
+        .unwrap_or_else(|| panic!("listed: {v}"));
+    assert!(row["uid"].is_null(), "no portable id yet: {row}");
+    let _ = fresh;
 }

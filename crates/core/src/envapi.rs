@@ -137,8 +137,9 @@ fn out(v: impl Serialize) -> Result<Value, ApiError> {
 /// One thread this computer runs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EnvThread {
-    /// Its portable id (`Store::sync_uid`): the same thread on every computer that holds a copy.
-    pub uid: String,
+    /// Its portable id (`Store::sync_uid`), the same thread on every computer that holds a copy, once it has one: the
+    /// device sync or an ask to run it elsewhere gives it one, a listing never does.
+    pub uid: Option<String>,
     pub title: String,
     pub agent: String,
     pub kind: String,
@@ -209,9 +210,7 @@ pub fn threads_list(store: &Store, limit: Option<usize>) -> Result<Vec<EnvThread
         {
             continue;
         }
-        let uid = store
-            .sync_uid("thread", &t.id.to_string())
-            .map_err(ApiError::invalid)?;
+        let uid = store.thread_uid(t.id).map_err(ApiError::invalid)?;
         list.push(EnvThread {
             uid,
             title: t.title,
