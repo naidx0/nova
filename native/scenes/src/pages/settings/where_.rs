@@ -714,10 +714,11 @@ fn say_joined(name: &str, key: &str, account: bool, remove: impl Fn(&mut Window,
     overlays::toast(notice.try_action("Remove", None, remove).until_read(read), cx);
 }
 
-/// The scenes' notice for the sample's second computer, linked through the account.
-pub fn sample_joined(cx: &mut App) {
+/// The scenes' notice for the sample's second computer: linked through the account here (`account`), or heard of in
+/// the circle.
+pub fn sample_joined(account: bool, cx: &mut App) {
     let name = super::data::devices().get(1).map(|d| d.name.clone()).unwrap_or_default();
-    say_joined(&name, &"a1".repeat(32), true, |_, _| true, |_, _| {}, cx);
+    say_joined(&name, &"a1".repeat(32), account, |_, _| true, |_, _| {}, cx);
 }
 
 fn show_code(api: &Arc<Api>, c: PairCode, server: bool, cx: &mut App) {
@@ -980,7 +981,7 @@ pub(super) const ACCOUNT_WORD: &str = "GitHub";
 /// What the row of a computer that removed this one says, by where this computer stands since (`devices_rejoin`).
 pub(crate) fn gone_line(rejoin: Option<Rejoin>) -> &'static str {
     match rejoin {
-        Some(Rejoin::Out) => "Removed this computer. It does not link by your GitHub account on its own: sign in to GitHub again to ask.",
+        Some(Rejoin::Out) => "Removed this computer. It does not link again on its own: sign in to GitHub again to ask.",
         Some(Rejoin::Asking | Rejoin::Asked) => "Removed this computer. Your ask to link again waits for a yes on one of your other computers.",
         None => "Removed this computer. The link has ended.",
     }

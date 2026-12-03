@@ -218,6 +218,7 @@ pub const STAGES: &[Scene] = &[
     Scene { id: "i-device-account", name: "settings-device-account", route: || Route::SettingsPage("devices/account".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     // The person's GitHub account linked another computer: said once, wherever the app is, with Remove.
     stage!("i-device-joined", "devices-account-joined"),
+    stage!("i-device-joined-circle", "devices-circle-joined"),
     // Profile signed in with GitHub: the account, Sign out, its name and picture offered, Friends can find me.
     Scene { id: "i-profile-github", name: "settings-profile-github", route: || Route::SettingsPage("account/github".into()), width: WINDOW_W, height: 1064.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
     Scene { id: "i-device-joining", name: "settings-device-joining", route: || Route::SettingsPage("devices/joining".into()), width: WINDOW_W, height: 1700.0, flags: SceneFlags { link_card: false }, variants: LIGHT_DARK },
@@ -662,7 +663,7 @@ pub fn stage(id: &str, window: &mut Window, cx: &mut App) {
         "i-people-github" => crate::pages::settings::sample_github("@ana-kim", window, cx),
         "i-people-github-missing" => crate::pages::settings::sample_github("@sam-ortiz", window, cx),
         "i-device-confirm" => crate::pages::settings::sample_confirm(window, cx),
-        "i-device-joined" => crate::pages::settings::sample_joined(cx),
+        "i-device-joined" | "i-device-joined-circle" => crate::pages::settings::sample_joined(id == "i-device-joined", cx),
         "i-sandbox-add" => crate::pages::settings::sample_sandbox_add(window, cx),
         "i-sandbox-setup" => crate::pages::settings::sample_sandbox_setup(window, cx),
         "i-send-to" => drop(crate::chat::send_to::open_passage("Ship the signup form today. The launch email can wait for the review.".into(), None, window, cx)),
