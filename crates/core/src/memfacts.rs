@@ -543,7 +543,9 @@ mod tests {
                 None
             ))
         );
-        assert_eq!(provenance("fact::Rook"), None);
+        // Changed with the rule that a line with no uid is named by none: such a source is now a fact's that still
+        // knows its Pilot, where it used to be no provenance at all.
+        assert_eq!(provenance("fact::Rook"), Some((None, Some("Rook".into()))));
         assert_eq!(provenance("run:r1"), None);
     }
 
