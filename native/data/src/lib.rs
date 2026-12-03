@@ -596,6 +596,45 @@ pub mod testing {
         boot_in(tag, Vec::new(), peers)
     }
 
+    /// A second computer of the person's, Studio, with a store of its own: in the circle of a back end
+    /// ([`boot_with_studio`]), its device id named there, so that back end names Studio as the owner of Studio's threads.
+    /// It runs no node: the two never connect.
+    pub struct Studio {
+        pub store: sequence_core::store::Store,
+        key: String,
+        device: String,
+        _dir: TestDir,
+    }
+
+    impl Studio {
+        /// `to` takes every thread and message written in Studio's store so far, Studio named their owner, as the device
+        /// sync does.
+        pub fn sync_to(&self, to: &sequence_core::store::Store) -> Result<(), String> {
+            to.mem_apply(&self.store.mem_ops_since(&self.device, 0)?)?;
+            to.key_thread_owners(|d| (d == self.device).then(|| self.key.clone()))?;
+            Ok(())
+        }
+    }
+
+    /// [`boot_temp`] whose node, once started ([`super::accept_peers`]), is in a circle with [`Studio`].
+    pub fn boot_with_studio(tag: &str) -> Result<(Booted, Studio), String> {
+        use seq_peer::circle::Circle;
+        let vault = Arc::new(MemVault::default());
+        let here = seq_peer::id::machine_identity(&*vault)?;
+        let studio = seq_peer::id::machine_identity(&MemVault::default())?;
+        let dir = TestDir::new(format!("{tag}-studio"));
+        let store = sequence_core::store::Store::open(dir.path().join("studio.db")).map_err(|e| e.to_string())?;
+        let device = store.mem_device()?;
+        let now = super::now_ms();
+        let mut c = Circle::found(&here, "Laptop", now);
+        c.add(&here, studio.key(), "Studio", now).map_err(|e| format!("{e:?}"))?;
+        c.bind(&studio, &device, now).map_err(|e| format!("{e:?}"))?;
+        let booted = boot_temp_with(tag, mem_peers(&MemNetwork::new(), vault, Arc::default()));
+        let mut db = seq_shell::peers::store::PeerDb::open(&booted.paths.data.join("peers").join("peers.db"))?;
+        db.write(|t| t.put("circle", &c.entries()))?;
+        Ok((booted, Studio { store, key: studio.key().to_hex(), device, _dir: dir }))
+    }
+
     /// [`boot_temp_with`] whose turns run on the fake CLIs (see [`boot_fakes`]): a peer prompt's run can run.
     pub fn boot_fakes_with(tag: &str, peers: PeerStart) -> Booted {
         boot_in(tag, fake_clis(), peers)

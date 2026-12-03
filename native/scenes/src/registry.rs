@@ -1967,6 +1967,35 @@ pub const SCENES: &[Scene] = &[
         flags: SceneFlags { link_card: false },
         variants: MAC_LIGHT_DARK,
     },
+    // A thread another of the person's computers runs, on the back end's own data (`chat::live_scene`): its reply
+    // arriving, the run ended, and the link to that computer dropped while it worked.
+    Scene {
+        id: "616w",
+        name: "thread-elsewhere-words",
+        route: crate::chat::live_scene::route,
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "616e",
+        name: "thread-elsewhere-ended",
+        route: crate::chat::live_scene::route,
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
+    Scene {
+        id: "616o",
+        name: "thread-elsewhere-off",
+        route: crate::chat::live_scene::route,
+        width: WINDOW_W,
+        height: WINDOW_H,
+        flags: SceneFlags { link_card: false },
+        variants: MAC_LIGHT_DARK,
+    },
     // Usage's Limits view (usage-truth slice 9, T3 Code's): a card per window.
     Scene {
         id: "402l",
