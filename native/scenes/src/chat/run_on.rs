@@ -101,7 +101,7 @@ impl ThreadView {
     pub(super) fn run_choices(&self, cx: &App) -> Vec<Choice> {
         match nova_data::api(cx) {
             Some(api) => {
-                let all = api.devices_list().map(|l| choices(&l)).unwrap_or_else(|_| choices(&DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![] }));
+                let all = api.devices_list().map(|l| choices(&l)).unwrap_or_else(|_| choices(&DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![] }));
                 // A computer switched off in Settings, Devices takes no asks, so it is not offered.
                 let s = api.store.lock().unwrap();
                 all.into_iter().filter(|c| c.this || !nova_data::sequence_core::settings::device_off(&s, &c.key)).collect()
@@ -465,6 +465,7 @@ mod tests {
             waiting: vec![],
             confirm: vec![],
             ended: vec![],
+            ended_there: vec![],
         };
         let got: Vec<(String, String, bool)> = choices(&list).into_iter().map(|c| (c.key, c.name.to_string(), c.online)).collect();
         assert_eq!(

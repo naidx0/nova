@@ -102,7 +102,7 @@ pub fn open_computers(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thre
     use super::run_on::{choices, sample, LINK, OFFLINE};
     use nova_data::seq_shell::peers::devices::DeviceList;
     let all = match nova_data::api(cx) {
-        Some(api) => choices(&api.devices_list().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![] })),
+        Some(api) => choices(&api.devices_list().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![] })),
         None => sample(),
     };
     let now = view.read(cx).new_computer.as_ref().map(|(k, _)| k.clone());
@@ -245,7 +245,7 @@ pub fn open_workspaces(anchor: nova_kit::overlays::Rect, view: &gpui::Entity<Thr
     use super::run_on::{choices, sample, LINK, OFFLINE};
     use nova_data::seq_shell::peers::devices::DeviceList;
     let all = match nova_data::api(cx) {
-        Some(api) => choices(&api.devices_list().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![] })),
+        Some(api) => choices(&api.devices_list().unwrap_or(DeviceList { devices: vec![], waiting: vec![], confirm: vec![], ended: vec![], ended_there: vec![] })),
         None => sample(),
     };
     let (worktree, now) = view.read_with(cx, |v, _| (v.new_worktree, v.new_computer.as_ref().map(|(k, _)| k.clone())));

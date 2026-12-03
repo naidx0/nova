@@ -285,8 +285,9 @@ pub(crate) fn app_finish(done: Result<(), String>, cx: &mut App) {
             _ => {}
         }
     }
-    if done.is_ok() && nova_data::api(cx).is_some() {
-        if let Err(e) = nova_data::accept_peers(cx) {
+    if let Some(api) = nova_data::api(cx).filter(|_| done.is_ok()) {
+        // A sign-in here is also the person asking to link again, should another computer have removed this one.
+        if let Err(e) = nova_data::accept_peers(cx).and_then(|_| api.devices_link_again()) {
             nova_kit::overlays::toast(nova_kit::overlays::Toast::error("Your computers did not link").detail(e), cx);
         }
     }

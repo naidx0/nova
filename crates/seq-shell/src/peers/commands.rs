@@ -1403,7 +1403,7 @@ pub fn pending_joins(p: P<'_>) -> R<Vec<Value>> {
 /// `mode`: the permission mode the chat owner gives the person let into a chat (wave 18); a friend code takes none.
 pub fn approve_join(p: P<'_>, request: String, yes: bool, mode: Option<Mode>) -> R<Value> {
     p.with(|m| {
-        m.approve_join_as(&request, yes, mode, now_ms())
+        m.approve_join_by_person(&request, yes, mode, now_ms())
             .map(|_| json!({ "ok": true }))
     })
 }
