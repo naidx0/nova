@@ -1150,6 +1150,6 @@ fn a_facts_line_from_another_computer_opens_its_chat_at_the_end(cx: &mut TestApp
     draw(&mut vcx);
     click(&mut vcx, "memory-item-source");
     draw(&mut vcx);
-    let shown = (0..200).filter(|i| drawn(&mut vcx, format!("msg-text-{i}"))).count();
+    let shown = (0..200).filter(|i| drawn(&mut vcx, format!("msg-row-{i}"))).count();
     assert!(shown > 0, "the chat opens with its lines showing");
 }
