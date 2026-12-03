@@ -552,8 +552,13 @@ fn no_token_count_is_drawn_anywhere_until_the_bar_is_hovered(cx: &mut TestAppCon
     assert_eq!(counts(&drawn_words(vcx), fill), Vec::<String>::new(), "Details: no token count before the bar is hovered");
 }
 
-/// At rest the panel floats: no border, no card fill, no shadow, in either theme. A pointer over it brings the border,
-/// the card's fill and its shadow. The same for the column of icons, where the keyboard brings them too.
+/// At rest the panel floats: no border, no card fill, no shadow, in either theme. A pointer over it brings the border
+/// and the card's fill, still no shadow, as the run card has none. The same for the column of icons, where the keyboard
+/// brings them too.
+///
+/// Contract change: the hover once brought the popover's shadow too. It drew at 0.6% (its alpha applied twice), so
+/// the look the person accepted had none; at its real 8% the chat's own ground, painted after it, cut its tail into a
+/// box at the chat's edge and under the top bar.
 #[gpui::test]
 fn at_rest_the_panel_floats_and_hover_brings_the_card(cx: &mut TestAppContext) {
     use nova_kit::theme::Mode;
@@ -567,7 +572,7 @@ fn at_rest_the_panel_floats_and_hover_brings_the_card(cx: &mut TestAppContext) {
         vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
         walk(vcx);
         let (line, fill, shadow) = super::side_list::ground();
-        assert!(line > 0.05 && fill > 0.99 && shadow, "{mode:?}: the hover brings the card: {line} {fill} {shadow}");
+        assert!(line > 0.05 && fill > 0.99 && !shadow, "{mode:?}: the hover brings the card, no shadow: {line} {fill} {shadow}");
         press(vcx, "hdr-side");
         vcx.simulate_mouse_move(away, None, Modifiers::none());
         walk(vcx);
@@ -576,7 +581,7 @@ fn at_rest_the_panel_floats_and_hover_brings_the_card(cx: &mut TestAppContext) {
         vcx.simulate_mouse_move(icon.center(), None, Modifiers::none());
         walk(vcx);
         let (line, fill, shadow) = super::side_list::ground();
-        assert!(line > 0.05 && fill > 0.99 && shadow && lifted(), "{mode:?}: the hover brings the column's card: {line} {fill} {shadow}");
+        assert!(line > 0.05 && fill > 0.99 && !shadow && lifted(), "{mode:?}: the hover brings the column's card, no shadow: {line} {fill} {shadow}");
         press(vcx, "hdr-side");
         vcx.simulate_mouse_move(away, None, Modifiers::none());
         walk(vcx);
@@ -597,7 +602,7 @@ fn keyboard_focus_in_the_column_brings_its_card(cx: &mut TestAppContext) {
         }
     }
     let sel = reached.expect("Tab reaches an icon of the column");
-    assert!(lifted() && super::side_list::ground().2, "focus in the column brings its card");
+    assert!(lifted() && super::side_list::ground().0 > 0.05, "focus in the column brings its card");
     assert!(lit(sel.trim_start_matches("side-rail-")), "the focused icon is lit");
 }
 
