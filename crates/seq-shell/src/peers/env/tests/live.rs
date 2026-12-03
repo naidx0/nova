@@ -1020,3 +1020,121 @@ async fn an_end_told_to_the_window_comes_after_what_it_leaves_out_moved() {
         "a run whose end is told is read from the store"
     );
 }
+
+/// The laptop's network restarts while it holds the studio's thread open (its watch goes with no word to the studio),
+/// and then its window closes: the studio feeds the old watch until its first push, which the laptop answers with the
+/// watch's end, and after that a run's words wake the studio's channel no more. Controls: the studio fed the laptop's
+/// watch before the restart; the laptop watched the thread again after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watcher_whose_network_restarted_is_fed_its_old_watch_no_more() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lc = copy_of(&laptop, &uid);
+    // A call before the watch: the laptop's ids after its restart do not line up with the studio's old feeds by chance.
+    (here.call(studio.key, "env_describe", json!({}), WAIT)).unwrap();
+    let held = here.watch_thread(lc);
+    until("control: the studio feeds the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    restart(&laptop);
+    until("control: the laptop watches the thread again", || {
+        there.watched.load(SeqCst) == 2
+    })
+    .await;
+    drop(held);
+    until("the laptop let its new watch go", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(32);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Reading ")).await.unwrap();
+    until("the first push ends the old watch", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    quiet(&there).await;
+    let was = there.passes.load(SeqCst);
+    words(&tx, 3).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let woke = there.passes.load(SeqCst) - was;
+    assert!(woke <= 1, "a run's words wake no pass: {woke}");
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+}
+
+/// Answers no call: a watcher in a test that serves nothing.
+struct Refuses;
+
+impl Serve for Refuses {
+    fn call(&self, _: &str, _: &Value) -> Result<Value, Refusal> {
+        Err(Refusal::new("unknown_command", "Nothing here."))
+    }
+}
+
+/// The laptop restarts (its ids start again) and watches the studio's shell under the id the studio still feeds an old
+/// thread watch of the laptop's under: the new watch replaces every feed under that id, so none of the thread's items
+/// arrives on it. Control: the old thread watch was fed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_watch_under_an_old_watchs_id_replaces_what_was_fed_under_it() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    // The laptop's channel, driven here as the app's would be.
+    let (_, mut ch, _) = (laptop.peers.with_quiet(|m| m.env_channel())).unwrap();
+    let mut ep = Endpoint::new();
+    let pump = |ep: &mut Endpoint, ch: &mut Box<dyn Transport>| {
+        ep.pump(&mut **ch, &Refuses, &[studio.key]);
+        for n in ep.notes() {
+            if let Note::Watch { from, id, .. } = n {
+                let _ = ep.start(&mut **ch, from, id, Err(Refusal::new("unavailable", "")));
+            }
+        }
+    };
+    let args = json!({ "thread": uid, "after": null });
+    let old = ep.watch(&mut *ch, studio.key, THREAD_WATCH, args).unwrap();
+    until("control: the studio feeds the old thread watch", || {
+        pump(&mut ep, &mut ch);
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+
+    let mut ep = Endpoint::new();
+    let new = ep
+        .watch(&mut *ch, studio.key, SHELL_WATCH, json!({}))
+        .unwrap();
+    assert_eq!(new, old, "the restarted laptop uses the old id again");
+    until("the new watch replaces the old feed", || {
+        pump(&mut ep, &mut ch);
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    (live.keep_member_event(t, "run-1", "mate:ada", &text("Reading the form."))).unwrap();
+    two_passes(&there).await;
+    let mut items = vec![];
+    until("the shell watch is answered", || {
+        pump(&mut ep, &mut ch);
+        items.extend(ep.notes());
+        ep.take(new).is_some()
+    })
+    .await;
+    two_passes(&there).await;
+    pump(&mut ep, &mut ch);
+    items.extend(ep.notes());
+    assert!(
+        !items.iter().any(|n| matches!(n, Note::Pushed { item, .. } if item.get("batches").is_some() || item.get("snapshot").is_some())),
+        "no item of the thread arrives on the shell's watch: {items:?}"
+    );
+}

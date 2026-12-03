@@ -755,8 +755,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             _ => {}
         }
         if let Some((g, t, w)) = fresh {
-            // A network (re)started: questions and watches on the old one are lost.
-            ep = Endpoint::new();
+            // A network (re)started: questions and watches on the old one are lost, and their ids are not used again.
+            ep = ep.restarted();
             for (_, reply) in waiting.drain(..) {
                 let _ = reply.send(Answer::TimedOut);
             }
@@ -1089,6 +1089,9 @@ fn note(
             method,
             args,
         } => {
+            // A new watch replaces whatever was fed under its id (a watcher that restarted uses its ids again).
+            host.shells.remove(&(from, id));
+            host.threads.remove(&(from, id));
             let window = view.window(&from);
             let start = host.start(store, side, from, id, &method, &args, window, at);
             if ep.start(t, from, id, start).is_err() || !ep.serves(from, id) {
