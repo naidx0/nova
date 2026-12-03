@@ -36,3 +36,12 @@ test("evidence that names this computer is caught, in any case and any text file
   assert.deepEqual(vn.leaks(dir), ["store.json"], "the planted name is found");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a script's restart lines cut it into launches of the same world, each ending in quit", () => {
+  assert.deepEqual(vn.segments("pilot Ada\nshot a\nquit\n"), ["pilot Ada\nshot a\nquit\n"], "control: no restart, one launch");
+  assert.deepEqual(vn.segments("# head\npilot Ada\nrestart\nshot b\n  restart  \nwait 10\nquit\n"), [
+    "# head\npilot Ada\nquit\n",
+    "shot b\nquit\n",
+    "wait 10\nquit\n",
+  ]);
+});
