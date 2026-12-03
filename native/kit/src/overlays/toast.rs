@@ -269,6 +269,16 @@ impl ToastStack {
         }
     }
 
+    /// Starts the exit of every live toast about `about` ([`Toast::about`]), one that waits to be read too: what it said
+    /// no longer holds. Its read is not called.
+    pub fn dismiss_about_at(&mut self, now: Instant, about: &str) {
+        for t in &mut self.items {
+            if t.leaving.is_none() && t.about.as_deref() == Some(about) {
+                t.leaving = Some(now);
+            }
+        }
+    }
+
     /// Starts the exit of every live toast of one of `kinds` (leaving a page clears its errors).
     pub fn clear_kinds_at(&mut self, now: Instant, kinds: &[ToastKind]) {
         for t in &mut self.items {
@@ -723,6 +733,22 @@ mod tests {
         let t = &s.items[0];
         assert_eq!((t.action.as_ref().map(|a| a.0.clone()), t.later.as_ref().map(|l| l.0.clone())), (Some("Update".into()), Some("Later".into())));
         assert_eq!(t.deadline(), None, "an alert without a dwell stays until it is answered");
+    }
+
+    /// A notice whose news no longer holds (another computer dealt with it) leaves by what it is about, one that waits to
+    /// be read too, and leaves the notices about anything else.
+    #[test]
+    fn a_notice_leaves_by_what_it_is_about() {
+        let t0 = Instant::now();
+        let mut s = ToastStack::default();
+        s.push_at(t0, Toast::info("Desk PC linked").about("k1".to_string()).until_read(|_, _| {}));
+        s.push_at(t0, Toast::info("Studio Mac linked").about("k2".to_string()).until_read(|_, _| {}));
+        s.push_at(t0, Toast::done("Saved"));
+        s.dismiss_about_at(at(t0, 100), "k1");
+        assert!(!s.shows_about("k1") && s.shows_about("k2"));
+        assert_eq!(s.texts(), vec![SharedString::from("Studio Mac linked"), SharedString::from("Saved")]);
+        s.dismiss_about_at(at(t0, 200), "k9");
+        assert_eq!(s.texts().len(), 2, "nothing about it: nothing leaves");
     }
 
     #[test]

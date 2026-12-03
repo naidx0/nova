@@ -1953,6 +1953,11 @@ impl Machine {
             && (self.social.circle()).is_some_and(|c| c.is_member(key) && !c.is_seen(key))
     }
 
+    /// The computer `key` is a member of the circle the person has seen ([`seq_peer::circle::Circle::is_seen`]).
+    pub fn is_seen(&self, key: &KeyId) -> bool {
+        self.social.is_seen(key)
+    }
+
     /// The person says the computer `key` is theirs: a `Seen` signed here goes to every member. False when nothing
     /// changed (not a member, seen already, or this computer is not seen itself).
     pub fn see(&mut self, key: &KeyId, now: i64) -> bool {

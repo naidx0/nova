@@ -508,6 +508,10 @@ pub(super) struct Pairing {
     ended: Option<(String, String)>,
     /// The list's holds this start ended were said on the row (once per run, so Dismiss keeps it gone).
     restart_said: bool,
+    /// The computers a joined notice was raised for: one no longer listed leaves the screen.
+    told: Vec<String>,
+    /// The person read that this computer waits on their server: not said again while it waits, this run.
+    waits_read: bool,
     _follow: Option<Entity<Follow>>,
 }
 
@@ -546,7 +550,7 @@ pub(super) fn pairing(cx: &mut App) -> &mut Pairing {
                 Follow
             })
         });
-        cx.set_global(Pairing { list: None, stored: vec![], reads: vec![], access: vec![], consent: false, code: None, server: false, known: vec![], fresh: None, field: None, ssh_field: None, ssh_hosts: None, ssh: SshLink::Idle, ssh_before: vec![], joining: None, ended: None, restart_said: false, _follow: follow });
+        cx.set_global(Pairing { list: None, stored: vec![], reads: vec![], access: vec![], consent: false, code: None, server: false, known: vec![], fresh: None, field: None, ssh_field: None, ssh_hosts: None, ssh: SshLink::Idle, ssh_before: vec![], joining: None, ended: None, restart_said: false, told: vec![], waits_read: false, _follow: follow });
     }
     cx.global_mut::<Pairing>()
 }
@@ -680,11 +684,20 @@ fn joined_detail(key: &str) -> String {
 /// the node starts and on `devices://changed`.
 pub(crate) fn tell_joined(cx: &mut App) {
     let Some(api) = nova_data::api(cx) else { return };
-    for j in api.devices_joined() {
+    let joined = api.devices_joined();
+    // One the person saw on another of their computers, or that left, is not said here any more.
+    let gone: Vec<String> = pairing(cx).told.iter().filter(|k| !joined.iter().any(|j| &j.key == *k)).cloned().collect();
+    for k in &gone {
+        overlays::dismiss_about(k, cx);
+    }
+    pairing(cx).told.retain(|k| !gone.contains(k));
+    tell_waits(&api, cx);
+    for j in joined {
         // One notice per computer, whatever it is called now: a rename while it shows is the same computer.
         if overlays::layer(cx).read(cx).shows_about(&j.key) {
             continue;
         }
+        pairing(cx).told.push(j.key.clone());
         let (key, a) = (j.key.clone(), api.clone());
         // A Remove that fails says why and leaves the notice up and unread.
         let remove = move |_: &mut Window, cx: &mut App| match a.devices_remove(key.clone()) {
@@ -700,6 +713,30 @@ pub(crate) fn tell_joined(cx: &mut App) {
         };
         say_joined(&j.name, &j.key, remove, read, cx);
     }
+}
+
+/// What a computer that waits to be seen says while the person's server takes no request from it.
+pub(crate) const WAITS_LINE: &str = "Your server will take requests from this computer once you confirm on another computer.";
+
+/// What that notice is about, for finding it on screen.
+const WAITS_ABOUT: &str = "devices://waits_on_server";
+
+/// Says, in a notice that waits to be read, that this computer waits for the person to confirm it before their server
+/// takes its requests; takes it off once it no longer waits. Read, it is not said again while it waits, this run.
+fn tell_waits(api: &Arc<Api>, cx: &mut App) {
+    let shown = overlays::layer(cx).read(cx).shows_about(WAITS_ABOUT);
+    if !api.devices_waits_on_server() {
+        pairing(cx).waits_read = false;
+        if shown {
+            overlays::dismiss_about(WAITS_ABOUT, cx);
+        }
+        return;
+    }
+    if shown || pairing(cx).waits_read {
+        return;
+    }
+    let read = |_: &mut Window, cx: &mut App| pairing(cx).waits_read = true;
+    overlays::toast(Toast::info(WAITS_LINE).about(WAITS_ABOUT).until_read(read), cx);
 }
 
 /// The notice for one computer the account linked here, about its `key`: `remove` unlinks it (false when it could not),
@@ -2485,6 +2522,11 @@ mod devices_tests {
     /// Links each of `others` to this computer through one GitHub account (a fake one, never github.com), round by
     /// round, until every link has settled on both sides (no number left to compare, no yes held) and `done`.
     fn link_by_account(cx: &mut VisualTestContext, home: &Peers, others: &mut [&mut Machine], clock: &mut i64, done: impl Fn(&mut VisualTestContext) -> bool) {
+        link_by_account_after(cx, home, others, clock, false, done)
+    }
+
+    /// [`link_by_account`], this computer signing in only once the others are all linked (`late`).
+    fn link_by_account_after(cx: &mut VisualTestContext, home: &Peers, others: &mut [&mut Machine], clock: &mut i64, late: bool, done: impl Fn(&mut VisualTestContext) -> bool) {
         use nova_data::seq_shell::peers::github_link::{fake::FakeGitHub, fetch, store, Linker};
         let toks: Vec<&'static str> = (0..=others.len()).map(|i| &*Box::leak(format!("tok_{i}").into_boxed_str())).collect();
         let gh = FakeGitHub::new(&toks.iter().map(|t| (*t, "octo")).collect::<Vec<_>>());
@@ -2497,7 +2539,12 @@ mod devices_tests {
                 return;
             }
             *clock += 500;
+            let keys: Vec<String> = others.iter().map(|o| o.key().to_hex()).collect();
+            let wait = late && !others.iter().all(|o| keys.iter().all(|k| *k == o.key().to_hex() || o.is_linked(k)));
             for (i, l) in linkers.iter_mut().enumerate() {
+                if i == 0 && wait {
+                    continue;
+                }
                 let mut r = fetch(&gh, toks[i]).unwrap();
                 let wrote = match i {
                     0 => home.with(|m| l.step(m, &mut r.board, *clock)).unwrap(),
@@ -2581,6 +2628,66 @@ mod devices_tests {
         assert_eq!(told(cx, &said), 0, "a notice read is not said again");
         let word = (0..4).map(|i| &*Box::leak(format!("device-{i}-account").into_boxed_str())).filter(|s| cx.debug_bounds(s).is_some()).count();
         assert_eq!(word, 1, "the desk PC's row still says the account linked it");
+    }
+
+    /// A computer the account linked that waits to be seen is the person's once any of their computers says so: its
+    /// notice here leaves without a click, and is not said again.
+    #[gpui::test]
+    fn a_joined_notice_leaves_once_its_computer_is_seen_on_any_of_them(cx: &mut TestAppContext) {
+        let (api, home, net, mut clock) = joined_world(cx, "settings-devices-joined-seen-elsewhere");
+        let mut desk = machine(&net, "Desk PC", clock);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        let said = joined_line("Desk PC");
+        link_by_account(cx, &home, &mut [&mut desk], &mut clock, |cx| told(cx, &said) > 0);
+        let (here, there) = (home.with(|m| Ok(m.key())).unwrap(), desk.key());
+        // Whichever of the two waits, the other one, seen, says it is the person's.
+        if home.with(|m| Ok(m.is_seen(&here))).unwrap() {
+            assert!(home.with(|m| Ok(m.see(&there, nova_data::now_ms()))).unwrap());
+        } else {
+            assert!(desk.see(&here, clock));
+        }
+        for _ in 0..200 {
+            if told(cx, &said) == 0 {
+                break;
+            }
+            clock += 500;
+            desk.pump(clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.update(|_, cx| nova_data::bus(cx).unwrap().update(cx, |_, cx| cx.emit(AppEvent { topic: "devices://changed".into(), payload: json!({}) })));
+            cx.run_until_parked();
+        }
+        assert_eq!(told(cx, &said), 0, "it left without a click");
+        assert!(api.devices_joined().is_empty(), "and is not listed");
+    }
+
+    /// A computer that comes in by the account while the person has a server says the server waits for them to confirm
+    /// it on another computer, and the notice leaves once they did. Control: before it, the line is not on screen.
+    #[gpui::test]
+    fn a_new_computer_says_it_waits_on_the_server_until_seen(cx: &mut TestAppContext) {
+        let (api, home, net, mut clock) = joined_world(cx, "settings-devices-waits-on-server");
+        let (mut desk, mut server) = (machine(&net, "Desk PC", clock), machine(&net, "Build Box", clock));
+        server.set_headless(true);
+        let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::Home, nova_shell::Chrome::Mac));
+        cx.run_until_parked();
+        assert_eq!(told(cx, WAITS_LINE), 0, "control: nothing waits yet");
+        link_by_account_after(cx, &home, &mut [&mut desk, &mut server], &mut clock, true, |cx| told(cx, WAITS_LINE) == 1);
+        assert!(api.devices_waits_on_server());
+        let here = home.with(|m| Ok(m.key())).unwrap();
+        assert!(desk.see(&here, clock), "the person confirms it on the desk PC");
+        for _ in 0..200 {
+            if told(cx, WAITS_LINE) == 0 {
+                break;
+            }
+            clock += 500;
+            desk.pump(clock).unwrap();
+            server.pump(clock).unwrap();
+            home.with(|m| m.pump(nova_data::now_ms())).unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(told(cx, WAITS_LINE), 0, "the line leaves");
+        assert!(!api.devices_waits_on_server());
+        assert!(!server.held_back(&here), "and the server takes its requests");
     }
 
     /// Other toasts, however many, and a route change's clearing never push a notice of a computer the account linked

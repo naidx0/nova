@@ -330,6 +330,14 @@ pub fn clear_toasts(kinds: &[ToastKind], cx: &mut App) {
     });
 }
 
+/// Takes off every toast about `about` ([`Toast::about`]), one that waits to be read too: what it said no longer holds.
+pub fn dismiss_about(about: &str, cx: &mut App) {
+    layer(cx).update(cx, |l, cx| {
+        l.toasts.dismiss_about_at(crate::motion::now(), about);
+        cx.notify();
+    });
+}
+
 /// Dismisses a toast by id.
 pub fn dismiss_toast(id: u64, cx: &mut App) {
     layer(cx).update(cx, |l, cx| {
