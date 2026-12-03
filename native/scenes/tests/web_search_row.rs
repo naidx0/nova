@@ -1,7 +1,7 @@
-//! The Web search row on Tools, in each state a person meets it: not connected (Connect, and the cost said before
-//! anything is spent), waiting for its sign-in (Sign in, Advanced for a key, the cost still said), connected (Manage,
-//! the cost line gone) and out of credits (Nova's words where the row says what it does, when the credits come back,
-//! and only what can end it: Sign in, a key under Advanced).
+//! The Web search row on Tools, in each state a person meets it, always one line under its name: not connected
+//! (Connect), waiting for its sign-in (Sign in, Advanced for a key), connected (Manage) and out of credits (the one
+//! sentence that names the day they come back, and only what can end it: Sign in, a key under Advanced).
+//! Contract change: the row said a search's cost on a second line before connecting; it has no second line now.
 
 use gpui::{TestAppContext, VisualTestContext};
 use nova_scenes::Nova;
@@ -25,11 +25,11 @@ fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
 }
 
 #[gpui::test]
-fn not_connected_offers_connect_and_says_the_cost(cx: &mut TestAppContext) {
+fn not_connected_offers_connect_and_says_nothing_else(cx: &mut TestAppContext) {
     let mut v = scene(cx, "614");
     assert!(drawn(&mut v, "connector-web-search"), "the row is in the catalogue");
     assert!(drawn(&mut v, "connector-connect-web-search"));
-    assert!(drawn(&mut v, "connector-web-search-note"), "the cost is said before connecting");
+    assert!(!drawn(&mut v, "connector-web-search-note"), "no second line under the row");
     assert!(!drawn(&mut v, "connector-manage-web-search"));
     assert!(!drawn(&mut v, "connector-linear-note"), "a row with no note draws none");
 }
@@ -39,7 +39,7 @@ fn waiting_for_its_sign_in_offers_sign_in_and_a_key_under_advanced(cx: &mut Test
     let mut v = scene(cx, "614ws");
     assert!(drawn(&mut v, "connector-web-search-sign-in"));
     assert!(drawn(&mut v, "connector-web-search-advanced"), "a pasted key is the fallback, folded");
-    assert!(drawn(&mut v, "connector-web-search-note"));
+    assert!(!drawn(&mut v, "connector-web-search-note"), "no second line under the row");
 }
 
 #[gpui::test]
@@ -52,13 +52,13 @@ fn connected_shows_manage_and_no_cost_line(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn out_of_credits_offers_only_what_can_end_it_and_says_when_the_credits_come_back(cx: &mut TestAppContext) {
+fn out_of_credits_offers_only_what_can_end_it_in_one_sentence(cx: &mut TestAppContext) {
     let mut v = scene(cx, "614wx");
     // Try again only lists the tools, which costs nothing and so can never clear it.
     assert!(!drawn(&mut v, "connector-web-search-retry"), "no Try again: it cannot end out of credits");
     assert!(drawn(&mut v, "connector-web-search-sign-in"), "signing in ends it");
     assert!(drawn(&mut v, "connector-web-search-advanced"), "another key ends it, folded under Advanced");
-    assert!(drawn(&mut v, "connector-web-search-back"), "one line says when the credits come back");
+    assert!(!drawn(&mut v, "connector-web-search-back"), "the row's one sentence says when; no second line");
     assert!(drawn(&mut v, "connector-manage-web-search"), "still set up");
     assert!(!drawn(&mut v, "connector-web-search-note"));
 }

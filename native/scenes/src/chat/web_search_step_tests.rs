@@ -23,7 +23,8 @@ fn search_step(id: &str, status: &str, detail: Option<&str>) -> Value {
 
 /// What Nova answers a search the credits stopped (`connectors::limited`), as its first line reaches the step.
 fn spent_words() -> String {
-    format!("{} So this search did not run. Web search in Settings > Tools has the row.", limit_words(Limit::Credits))
+    let dec15 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_292_800);
+    format!("{} So this search did not run. Web search in Settings > Tools has the row.", limit_words(Limit::Credits, dec15))
 }
 
 fn steps_of(items: &[Item]) -> Vec<Step> {
@@ -87,7 +88,7 @@ fn the_step_says_out_of_credits_and_its_one_action_opens_tools_at_web_search(cx:
     for _ in 0..2 {
         cx.update(|w, cx| w.draw(cx).clear(cx));
     }
-    assert!(cx.debug_bounds("step-credits-s1").is_some(), "Nova's words on the step");
+    assert!(cx.debug_bounds("step-credits-s1").is_some(), "the step says it ran out of credits");
     let open = cx.debug_bounds("step-credits-open-s1").expect("one action on the step");
     assert!(cx.debug_bounds("connector-web-search").is_none(), "control: Tools is not open yet");
     cx.simulate_click(open.center(), Modifiers::none());

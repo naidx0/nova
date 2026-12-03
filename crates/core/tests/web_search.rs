@@ -11,6 +11,7 @@ use sequence_core::store::Store;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
 
 const LISTED: [&str; 3] = ["firecrawl_search", "firecrawl_scrape", "firecrawl_parse"];
 
@@ -253,26 +254,66 @@ async fn the_wrapper_shows_three_and_never_sends_a_call_off_the_list() {
 
 #[test]
 fn out_of_credits_and_rate_limits_read_as_our_words_with_the_rows_id() {
+    // Contract change: out of credits is one sentence with the day the credits come back (it named no day before).
     let c = row(WEB_SEARCH_URL);
+    let dec15 = UNIX_EPOCH + Duration::from_secs(1_797_292_800); // 2026-12-15 00:00:00 UTC
     for (limit, words) in [
         (
             Limit::Credits,
-            "Firecrawl's free credits for this month are used up",
+            "Firecrawl's free credits are used up until January 1.",
         ),
         (
             Limit::Rate,
-            "Firecrawl is taking no more searches for a minute",
+            "Firecrawl is taking no more searches for a minute.",
         ),
     ] {
-        let v: Value = serde_json::from_str(&cx::limited(&c, &json!(5), limit)).unwrap();
+        let v: Value = serde_json::from_str(&cx::limited(&c, &json!(5), limit, dec15)).unwrap();
         assert_eq!(v["id"], 5);
         assert_eq!(v["result"]["isError"], true);
         let text = v["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.starts_with(words), "{text}");
-        assert_eq!(cx::limit_words(limit), words.to_string() + ".");
+        assert_eq!(cx::limit_words(limit, dec15), words);
         assert!(text.contains("Settings > Tools"), "{text}");
         assert_eq!(v["result"]["_meta"]["connector"], "web-search");
     }
+}
+
+/// Out of credits names the day the code stops holding it: the first of the next month, UTC, whenever in the month the
+/// limit was met, and the year turns after December.
+#[test]
+fn out_of_credits_names_the_first_of_the_next_month_utc() {
+    let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+    let dec1 = 1_796_083_200; // 2026-12-01 00:00:00 UTC
+    let jan1 = 1_798_761_600; // 2027-01-01 00:00:00 UTC
+    let words = |s| cx::limit_words(Limit::Credits, at(s));
+    assert_eq!(
+        words(dec1 + 14 * 86_400 + 43_200),
+        "Firecrawl's free credits are used up until January 1.",
+        "mid December"
+    );
+    assert_eq!(
+        words(jan1 - 60),
+        "Firecrawl's free credits are used up until January 1.",
+        "December 31 23:59 UTC"
+    );
+    assert_eq!(
+        words(jan1),
+        "Firecrawl's free credits are used up until February 1.",
+        "January 1 00:00 UTC"
+    );
+    assert_eq!(
+        words(dec1 - 1),
+        "Firecrawl's free credits are used up until December 1.",
+        "November 30 23:59:59 UTC"
+    );
+    assert!(
+        cx::credits_used_up(&words(dec1)),
+        "the sentence is the one the row and the step know"
+    );
+    assert!(
+        !cx::credits_used_up(&cx::limit_words(Limit::Rate, at(dec1))),
+        "control: the rate limit is not"
+    );
 }
 
 /// Review round 1, item 4 (a changed expectation): a limit is what Firecrawl's server says for its own limits, never a

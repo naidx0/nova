@@ -962,8 +962,7 @@ impl Builder {
         let drawn = if computer { super::shots::action_glyph(&text).unwrap_or("monitor") } else { glyph(&s("kind")) };
         let mut step = Step { glyph: drawn, text: text.into(), meta, running, failed: s("status") == "failed", opens: None, call };
         // A search the month's free credits stopped: Nova's own answer (`connectors::limited`) is its result's first line.
-        let credits = nova_data::sequence_core::connectors::limit_words(nova_data::sequence_core::connectors::Limit::Credits);
-        if step.failed && s("detail").starts_with(credits) {
+        if step.failed && nova_data::sequence_core::connectors::credits_used_up(&s("detail")) {
             step.call.get_or_insert_with(Default::default).out_of_credits = true;
         }
         if let Some((drove, shot, said)) = self.pending.take() {

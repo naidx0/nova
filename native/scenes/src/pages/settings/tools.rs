@@ -405,9 +405,6 @@ fn try_again(sel: String, id: String, busy: bool) -> Div {
 const WAITING: &str = "Waiting for sign-in";
 /// What a row whose server failed when it was last asked says at its end.
 const NOT_WORKING: &str = "Not working";
-/// When a row out of the month's free credits gets them back: the code holds it until the month turns, and knows no
-/// date of the service's own.
-const CREDITS_BACK: &str = "The free credits come back when the month turns.";
 
 /// The tools whose Connectors row waits for its sign-in, by catalogue id and by connector id: their tiles read the
 /// row's state, never a second one.
@@ -1021,8 +1018,7 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let waits = r.state == ToolState::NeedsSignIn && k.auth == Auth::OAuth && k.kind == Kind::Http;
     // Out of the month's credits: only a call that goes through, a new key or a sign-in ends it, so the row offers the
     // last two, never Try again (listing the tools costs nothing and proves nothing).
-    let credits = nova_data::sequence_core::connectors::limit_words(nova_data::sequence_core::connectors::Limit::Credits);
-    let spent = r.state == ToolState::Broken && r.why.as_deref() == Some(credits);
+    let spent = r.state == ToolState::Broken && r.why.as_deref().is_some_and(nova_data::sequence_core::connectors::credits_used_up);
     let offers = waits || spent;
     let again = (offers && !busy).then(|| {
         let c = r.connector.clone();
@@ -1039,11 +1035,7 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let right = div().flex().items_center().gap(u(12.)).child(state.debug_selector(move || format!("connector-{id}-state"))).children(again).children(retry).child(action);
     let open = token_form(id, cx).filter(|_| !offers || advanced_open(id, cx)).or_else(|| (offers && advanced_open(id, cx)).then(|| token_field(id, cx)));
     let fold = offers && !busy;
-    let back = spent.then(|| under().debug_selector(move || format!("connector-{id}-back")).child(label(CREDITS_BACK, Role::META, cx.theme().text3)));
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));
-    // What to know before connecting it (a search's cost), until it is connected.
-    let before = matches!(r.state, ToolState::Available | ToolState::NeedsSignIn) && !k.note.is_empty();
-    let note = before.then(|| under().debug_selector(move || format!("connector-{id}-note")).child(label(k.note, Role::META, cx.theme().text3)));
     // A broken row says what its server last answered, where the row says what it does.
     let sub: SharedString = match (&r.state, &r.why) {
         (ToolState::Broken, Some(why)) => why.clone().into(),
@@ -1052,8 +1044,8 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let row = list_row(ElementId::Name(format!("connector-{id}").into()), k.name, brand(k.logo, ROW_ICON, cx))
         .sub(sub)
         .right(right)
-        .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold && note.is_none() && back.is_none());
-    let mut d = div().debug_selector(move || format!("connector-{id}")).child(row).children(note).children(back);
+        .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold);
+    let mut d = div().debug_selector(move || format!("connector-{id}")).child(row);
     if let Some(l) = &line {
         // Under the row's text, as the token field is.
         let mut l2 = super::providers::connect_line(id, l, cx).pl(u(SUB_X));
@@ -2253,18 +2245,27 @@ mod tests {
         cx
     }
 
-    /// A Web search row broken for a reason that is not its credits keeps Try again (the server may answer now) and no
-    /// credits line; out of credits says when they come back in words, never a date the code does not have.
+    /// A Web search row broken for a reason that is not its credits keeps Try again (the server may answer now); out of
+    /// credits it reads the one sentence naming the day they come back, with Sign in and no Try again, and no second
+    /// line.
+    /// Contract change: out of credits had a second line, "The free credits come back when the month turns."; the day
+    /// is in the row's one sentence now.
     #[gpui::test]
-    fn web_search_broken_for_another_reason_keeps_try_again(cx: &mut gpui::TestAppContext) {
-        use nova_data::sequence_core::connectors::WEB_SEARCH;
-        super::stage_row(WEB_SEARCH, super::ToolState::Broken, Some("the server did not answer".into()));
+    fn web_search_out_of_credits_is_one_sentence_and_another_reason_keeps_try_again(cx: &mut gpui::TestAppContext) {
+        use nova_data::sequence_core::connectors::{limit_words, Limit, WEB_SEARCH};
+        let dec15 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_292_800);
+        let words = limit_words(Limit::Credits, dec15);
+        assert_eq!(words, "Firecrawl's free credits are used up until January 1.");
+        super::stage_row(WEB_SEARCH, super::ToolState::Broken, Some(words));
         let cx = tools_window(cx);
+        assert!(cx.debug_bounds("connector-web-search-sign-in").is_some(), "Sign in");
+        assert!(cx.debug_bounds("connector-web-search-retry").is_none(), "no Try again");
+        assert!(cx.debug_bounds("connector-web-search-back").is_none(), "no second line");
+        super::stage_row(WEB_SEARCH, super::ToolState::Broken, Some("the server did not answer".into()));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
         assert!(cx.debug_bounds("connector-web-search-retry").is_some(), "Try again");
-        assert!(cx.debug_bounds("connector-web-search-back").is_none(), "no credits line");
         assert!(cx.debug_bounds("connector-web-search-sign-in").is_none());
-        assert!(!super::CREDITS_BACK.chars().any(|c| c.is_ascii_digit()), "no date: {}", super::CREDITS_BACK);
-        assert!(super::CREDITS_BACK.contains("month"), "{}", super::CREDITS_BACK);
     }
 
     /// #771: each service is drawn once with one Connect: no tile repeats a Connectors row, and an unconnected tile
