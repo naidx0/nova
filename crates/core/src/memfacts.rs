@@ -12,8 +12,10 @@
 //!   (a write on the same topic replaces the older one, kept in history), its sentence the `text`. About the person or
 //!   how they want the work done: the person's own layer, read everywhere. About the work or where things are: the chat's
 //!   project, else the chat.
-//! - Provenance: the chat is the origin (`# title`), and the source names the line it came from and the Pilot of the
-//!   exchange (`fact:<message id>:<Pilot>`).
+//! - Provenance: the chat is the origin (`# title`), and the source names the line it came from, by the uid the line
+//!   travels under so the fact leads to it on the person's other computers too, and the Pilot of the exchange
+//!   (`fact:<message uid>:<Pilot>`; a row an older build wrote has no uid and is named by none; an older fact names
+//!   the line by the id it had on the computer that wrote it, and leads to it only there).
 //! - Trust: a fact the person's own line supports is trusted. One only a Pilot's line supports (it may quote a page it
 //!   read) is kept unverified until the person accepts it, and is never about the person or how they want the work done;
 //!   it never replaces a trusted fact, and only the person's line forgets one.
@@ -24,7 +26,7 @@ use crate::store::Store;
 use rusqlite::params;
 use std::collections::HashSet;
 
-/// Where a fact's source starts: `fact:<message id>:<Pilot>`.
+/// Where a fact's source starts: `fact:<message uid>:<Pilot>`.
 pub const SOURCE: &str = "fact:";
 /// The newest lines one ask reads; older unread ones are left (the chat and its summary keep them).
 pub const LINES_MAX: usize = 30;
@@ -85,14 +87,28 @@ pub fn is_fact(e: &MemEntry) -> bool {
     e.source.starts_with(SOURCE) && FactKind::parse(&e.kind).is_some()
 }
 
-/// The line a fact came from and the Pilot of that exchange, from its source.
-pub fn provenance(source: &str) -> Option<(i64, Option<String>)> {
+/// The line a fact came from (none when its source names none) and the Pilot of that exchange, from its source. A uid
+/// is told by its shape first, so one made of digits is never read as an id.
+pub fn provenance(source: &str) -> Option<(Option<FactLine>, Option<String>)> {
     let rest = source.strip_prefix(SOURCE)?;
-    let (id, pilot) = rest.split_once(':').unwrap_or((rest, ""));
-    Some((
-        id.parse().ok()?,
-        Some(pilot.to_string()).filter(|p| !p.is_empty()),
-    ))
+    let (line, pilot) = rest.split_once(':').unwrap_or((rest, ""));
+    let uid = line.len() == 32 && line.bytes().all(|b| b.is_ascii_hexdigit());
+    let line = match line.parse() {
+        _ if line.is_empty() => None,
+        Ok(id) if !uid => Some(FactLine::Id(id)),
+        _ => Some(FactLine::Uid(line.to_string())),
+    };
+    Some((line, Some(pilot.to_string()).filter(|p| !p.is_empty())))
+}
+
+/// How a fact's source names its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactLine {
+    /// The uid the line travels under (32 hex), the same on every computer.
+    Uid(String),
+    /// The id of it in the store of the computer that wrote the fact, as an older fact kept it: it leads to the line
+    /// only there.
+    Id(i64),
 }
 
 /// One line of the model's answer.
@@ -432,9 +448,19 @@ impl Store {
                     {
                         continue;
                     }
+                    // The uid the line travels under (a piece of a reply not folded yet: its reply's). A row an older
+                    // build wrote has none and is named by none: its id here is some other row's on another computer.
+                    let line = match self.message_uid(first.id) {
+                        Ok(Some(uid)) => uid,
+                        _ => self
+                            .reply_uid_of(first.id)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                    };
                     let opts = MemOpts {
                         kind: kind.as_str().into(),
-                        source: format!("{SOURCE}{}:{pilot}", first.id),
+                        source: format!("{SOURCE}{line}:{pilot}"),
                         topic: old.as_ref().map_or(name, |o| o.topic.clone()),
                         origin: Origin {
                             kind: "chat".into(),
@@ -491,8 +517,35 @@ mod tests {
 
     #[test]
     fn a_facts_source_names_its_line_and_pilot() {
-        assert_eq!(provenance("fact:41:Rook"), Some((41, Some("Rook".into()))));
-        assert_eq!(provenance("fact:41:"), Some((41, None)));
+        let uid = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            provenance(&format!("fact:{uid}:Rook")),
+            Some((Some(FactLine::Uid(uid.into())), Some("Rook".into())))
+        );
+        // A uid that happens to be all digits is too long to be an id.
+        assert_eq!(
+            provenance("fact:01234567890123456789012345678901:"),
+            Some((
+                Some(FactLine::Uid("01234567890123456789012345678901".into())),
+                None
+            ))
+        );
+        assert_eq!(
+            provenance("fact:41:Rook"),
+            Some((Some(FactLine::Id(41)), Some("Rook".into()))),
+            "an older fact's"
+        );
+        // A uid all of whose 32 characters are digits, with leading zeros, is a uid by its shape, never id 41.
+        assert_eq!(
+            provenance("fact:00000000000000000000000000000041:"),
+            Some((
+                Some(FactLine::Uid("00000000000000000000000000000041".into())),
+                None
+            ))
+        );
+        // Changed with the rule that a line with no uid is named by none: such a source is now a fact's that still
+        // knows its Pilot, where it used to be no provenance at all.
+        assert_eq!(provenance("fact::Rook"), Some((None, Some("Rook".into()))));
         assert_eq!(provenance("run:r1"), None);
     }
 

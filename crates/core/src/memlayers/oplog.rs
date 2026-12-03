@@ -296,30 +296,111 @@ struct ThreadBody {
     project: Option<String>,
 }
 
+/// Whether row `$m` is an agent's streamed text piece still waiting for the log: an agent text row with no uid whose body
+/// is a text event. A whole message's plain body is no piece, and is read as JSON only when it is JSON, so the test is
+/// never NULL and never fails on a row.
+macro_rules! piece {
+    ($m:literal) => {
+        concat!(
+            "(",
+            $m,
+            ".role='agent' AND ",
+            $m,
+            ".kind='text' AND ",
+            $m,
+            ".uid IS NULL AND COALESCE(json_extract(CASE WHEN json_valid(",
+            $m,
+            ".body) THEN ",
+            $m,
+            ".body END,'$.type'),'')='text')"
+        )
+    };
+}
+pub(crate) use piece;
+
+/// Whether row `$x` continues the reply before it: it is a streamed piece ([`piece`]) and so is the row before it in its
+/// thread, by the same writer, one author and one run. The one statement of what a reply is. The binding triggers below
+/// bind a row that does not continue one (a piece that starts a reply, and every other row), and every reader takes a
+/// reply as a bound piece and the unbound pieces right after it: `Store::reply_uid_of`, the fold at a reply's end, the
+/// sweep's fold of a reply another row ended and the sweep's hold on a reply still streaming.
+macro_rules! continues {
+    ($x:literal) => {
+        concat!(
+            "COALESCE((SELECT ",
+            $crate::memlayers::oplog::piece!("x"),
+            " AND ",
+            $crate::memlayers::oplog::piece!("p"),
+            " AND p.author IS x.author
+              AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=p.id)
+               IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
+             FROM messages x JOIN messages p ON p.thread_id=x.thread_id AND p.id<x.id
+             WHERE x.id=",
+            $x,
+            " ORDER BY p.id DESC LIMIT 1), 0)"
+        )
+    };
+}
+#[cfg(test)]
+pub(crate) use continues;
+
 /// Threads changed here since their state was last logged (a trigger marks them; [`thread_pending`] logs them). A
 /// thread another computer's operations changed is unmarked in the same fold, so taking a change never echoes it back.
 /// A message written here binds the uid it is logged under as it is written (`sync_msg_uid`), so its live event can
-/// carry it. A streamed reply binds one, on its first row: a piece is a reply's first when the row before it in its
-/// thread is not a piece still waiting for the log. An imported thread's messages never travel and bind none. A deleted
-/// row takes its binding with it (a reply's fold moves it onto the kept row first).
-pub(crate) const THREADS_SCHEMA: &str = "
+/// carry it. A streamed piece binds one only when it starts a reply ([`continues`]). A piece's writer can be written in
+/// more than one statement (its run after it, in the same transaction), so each write of its run or author decides
+/// again: the piece binds when it starts a reply and lets go when it continues one. An imported thread's messages never
+/// travel and bind none (each has a uid of its own from its import). A deleted row takes its binding with it (a reply's
+/// fold moves it onto the kept row first). Older binding triggers (`messages_msg_uid`, `run_messages_msg_uid`,
+/// `messages_msg_uid_author`, then `messages_bind_uid`, `run_messages_bind_uid`, `messages_author_bind_uid`) decided on
+/// part of the rule only and are dropped.
+pub(crate) const THREADS_SCHEMA: &str = concat!(
+    "
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
-CREATE TRIGGER IF NOT EXISTS messages_msg_uid AFTER INSERT ON messages
+DROP TRIGGER IF EXISTS messages_msg_uid;
+DROP TRIGGER IF EXISTS run_messages_msg_uid;
+DROP TRIGGER IF EXISTS messages_msg_uid_author;
+DROP TRIGGER IF EXISTS messages_bind_uid;
+DROP TRIGGER IF EXISTS run_messages_bind_uid;
+DROP TRIGGER IF EXISTS messages_author_bind_uid;
+CREATE TRIGGER IF NOT EXISTS messages_uid_bind AFTER INSERT ON messages
 WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
-  AND NOT (NEW.role='agent' AND NEW.kind='text' AND json_valid(NEW.body) AND json_extract(NEW.body,'$.type')='text'
-    AND COALESCE((SELECT role='agent' AND kind='text' AND uid IS NULL FROM messages
-                  WHERE thread_id=NEW.thread_id AND id<NEW.id ORDER BY id DESC LIMIT 1), 0))
+  AND NOT ",
+    continues!("NEW.id"),
+    "
 BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
 CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
-BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;";
+BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS run_messages_uid_bind AFTER INSERT ON run_messages
+WHEN COALESCE((SELECT m.uid IS NULL AND m.role='agent' AND m.kind='text' FROM messages m WHERE m.id=NEW.msg_id), 0)
+  AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
+BEGIN
+  DELETE FROM sync_msg_uid WHERE msg_id=NEW.msg_id AND ",
+    continues!("NEW.msg_id"),
+    ";
+  INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) SELECT NEW.msg_id, lower(hex(randomblob(16))) WHERE NOT ",
+    continues!("NEW.msg_id"),
+    ";
+END;
+CREATE TRIGGER IF NOT EXISTS messages_author_uid_bind AFTER UPDATE OF author ON messages
+WHEN NEW.uid IS NULL AND NEW.role='agent' AND NEW.kind='text'
+  AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
+BEGIN
+  DELETE FROM sync_msg_uid WHERE msg_id=NEW.id AND ",
+    continues!("NEW.id"),
+    ";
+  INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) SELECT NEW.id, lower(hex(randomblob(16))) WHERE NOT ",
+    continues!("NEW.id"),
+    ";
+END;"
+);
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
@@ -402,17 +483,24 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         _ => None,
     };
     let dm = dm_pilot(c, id)?;
-    // A copy names the computer that owns it as it came; a thread made here is this computer's, in its folder's project.
+    // A copy names the computer that owns it as it came, and none while that is only a guess (a guess never goes into an
+    // op); a thread made here is this computer's, in its folder's project.
     let owner = c
         .query_row(
-            "SELECT device, project FROM sync_thread_owner WHERE id=?1",
+            "SELECT device, project, guess IS NOT NULL FROM sync_thread_owner WHERE id=?1",
             [id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
         )
         .optional()?;
     let (origin, project) = match (&dm, owner) {
-        (Some(_), _) => (None, None),
-        (None, Some((device, project))) => (Some(device), project),
+        (Some(_), _) | (None, Some((_, _, true))) => (None, None),
+        (None, Some((device, project, false))) => (Some(device), project),
         (None, None) => {
             let folder: Option<String> =
                 c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
@@ -509,7 +597,7 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
                 Some(_) if dm_pilot(c, id)?.is_some() => {}
                 Some(by) => {
                     c.execute(
-                        "INSERT OR IGNORE INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+                        "INSERT OR IGNORE INTO sync_thread_owner(id,device,guess) VALUES(?1,?2,1)",
                         params![id, by],
                     )?;
                 }
@@ -655,6 +743,7 @@ fn home(
     uid: &str,
     seed: &Seed,
     dm: Option<&str>,
+    by: Option<&str>,
 ) -> rusqlite::Result<i64> {
     let here = mapped(c, uid)?;
     let pilot = match dm {
@@ -667,7 +756,21 @@ fn home(
     let Some(p) = pilot else {
         return match here {
             Some(id) => Ok(id),
-            None => make(c, uid, seed),
+            None => {
+                let id = make(c, uid, seed)?;
+                // First seen here in another computer's op (`by`, its writer): never this computer's by having no owner
+                // row, so the writer is a guess until an op names the owner ([`fold_owner`]).
+                match by.filter(|d| dm.is_none() && *d != LOCAL) {
+                    Some(by) if by != device(c)? => {
+                        c.execute(
+                            "INSERT OR IGNORE INTO sync_thread_owner(id,device,guess) VALUES(?1,?2,1)",
+                            params![id, by],
+                        )?;
+                    }
+                    _ => {}
+                }
+                Ok(id)
+            }
         };
     };
     match (here, dm_here(c, p)?) {
@@ -688,46 +791,170 @@ fn home(
     }
 }
 
-/// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state.
-fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
-    let Some(by) = newest_thread(c, uid)?
-        .filter(|(b, ..)| b == body)
-        .map(|(.., by)| by)
-    else {
+/// The owner thread `uid`'s `thread` ops name, read off the log alone so every computer holding the same ops agrees
+/// whatever order they came in: of its ops in the log's order, the first that names an owner (`origin`) names it, and
+/// after that only an op from the owner names another (it hands the thread over). An op that names none (a copy that
+/// only guesses, an older build) changes nothing. `None` when no op names one. The owner and its project's key.
+fn named_owner(
+    c: &rusqlite::Connection,
+    uid: &str,
+) -> rusqlite::Result<Option<(String, Option<String>)>> {
+    let mut owner: Option<(String, Option<String>)> = None;
+    let mut ops = c.prepare_cached(&format!(
+        "SELECT device, body FROM mem_ops WHERE uid=?1 AND kind='thread' {ORDER}"
+    ))?;
+    for op in ops.query_map([uid], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (by, body) = op?;
+        let b: ThreadBody = crate::json_from_str(&body).unwrap_or_default();
+        let (None, Some(origin)) = (b.dm, b.origin) else {
+            continue;
+        };
+        if owner.as_ref().is_some_and(|(o, _)| *o != by) {
+            continue;
+        }
+        owner = Some((origin, b.project));
+    }
+    Ok(owner)
+}
+
+/// Local thread `id`'s owner row as the log names it ([`named_owner`]): none for a Pilot's DM (`dm`, every computer's
+/// own) or a thread this computer owns, the named computer for a copy (its key kept while it stays that computer). A
+/// guess from a message's writer stays while no op names an owner.
+fn fold_owner(c: &rusqlite::Connection, uid: &str, id: i64, dm: bool) -> rusqlite::Result<()> {
+    let named = if dm { None } else { named_owner(c, uid)? };
+    match named {
+        None if !dm => {}
+        Some((o, project)) if o != device(c)? => {
+            c.execute(
+                "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, guess=NULL,
+                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
+                params![id, o, project],
+            )?;
+        }
+        _ => {
+            c.execute("DELETE FROM sync_thread_owner WHERE id=?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+/// The mark that an older store's owners were read off its log ([`owners_on_open`]).
+const OWNERS_READ: &str = "sync.owners";
+
+/// The owner table's columns an older store gains on open (`key`, `guess`) and, once, its owners read off the log
+/// ([`owners_from_log`]), in one savepoint and marked done by a mark of their own: a stop between them (a crash, a busy
+/// store the app and the daemon both open) leaves none of it done, and the next open does all of it.
+pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    c.execute_batch("SAVEPOINT owners_on_open")?;
+    let done = (|| {
+        let mut added = false;
+        for (column, kind) in [("key", "TEXT"), ("guess", "INTEGER")] {
+            if !c
+                .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
+                .exists([column])?
+            {
+                c.execute_batch(&format!(
+                    "ALTER TABLE sync_thread_owner ADD COLUMN {column} {kind}"
+                ))?;
+                added |= column == "guess";
+            }
+        }
+        let read = c
+            .prepare("SELECT 1 FROM app_kv WHERE key=?1")?
+            .exists([OWNERS_READ])?;
+        if added || !read {
+            owners_from_log(c)?;
+            c.execute(
+                "INSERT OR REPLACE INTO app_kv(key,value) VALUES(?1,'1')",
+                [OWNERS_READ],
+            )?;
+        }
+        Ok(())
+    })();
+    match done {
+        Ok(()) => c.execute_batch("RELEASE owners_on_open"),
+        Err(e) => {
+            let _ = c.execute_batch("ROLLBACK TO owners_on_open; RELEASE owners_on_open");
+            Err(e)
+        }
+    }
+}
+
+/// What older builds left in the bindings, put right as a store opens, reading only rows with no uid (those waiting for
+/// the log) and writing nothing once nothing is left: a piece that starts a reply by [`continues`] and has no binding
+/// (an older build bound a stretch's first piece whoever wrote the ones after it, and none at all before bindings) is
+/// bound, so a piece written after it continues a reply with a uid. An imported thread's lines are put right before it
+/// (`Store` open, `imported_lines_named`).
+pub(crate) fn bindings_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    // Looked for first: an INSERT takes the write lock even when it writes nothing, and an up-to-date store opens
+    // without it while another process writes.
+    const UNBOUND: &str = concat!(
+        "FROM messages m WHERE ",
+        piece!("m"),
+        " AND NOT ",
+        continues!("m.id"),
+        " AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=m.thread_id), 0)
+         AND NOT EXISTS (SELECT 1 FROM sync_msg_uid b WHERE b.msg_id=m.id)"
+    );
+    if !c.prepare(&format!("SELECT 1 {UNBOUND}"))?.exists([])? {
         return Ok(());
-    };
+    }
+    c.execute(
+        &format!("INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) SELECT m.id, lower(hex(randomblob(16))) {UNBOUND}"),
+        [],
+    )?;
+    Ok(())
+}
+
+/// Once, when a store from before an owner could be a guess opens: every owner row is read off the log. One some op
+/// names is set from it; one no op names (an older build took it from a message's writer) becomes a guess.
+pub(crate) fn owners_from_log(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let rows: Vec<(i64, Option<String>)> = c
+        .prepare(
+            "SELECT o.id, u.uid FROM sync_thread_owner o
+             LEFT JOIN sync_uids u ON u.kind='thread' AND u.local=CAST(o.id AS TEXT)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, uid) in rows {
+        let named = match &uid {
+            Some(u) => named_owner(c, u)?,
+            None => None,
+        };
+        match (uid, named) {
+            (Some(u), Some(_)) => fold_owner(c, &u, id, false)?,
+            _ => {
+                c.execute("UPDATE sync_thread_owner SET guess=1 WHERE id=?1", [id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state;
+/// its owner is folded apart ([`fold_owner`]), so an older op that names one still counts under a newer one that does
+/// not.
+fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
+    let newest = newest_thread(c, uid)?;
+    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(body) {
+        if let (Some(_), Some(id), Some((_, n, _))) = (&b.origin, mapped(c, uid)?, &newest) {
+            fold_owner(c, uid, id, n.dm.is_some())?;
+        }
+        return Ok(());
+    }
     let seed = Seed {
         title: &b.title,
         agent: &b.agent,
         created_at: b.created_at,
     };
-    let fresh = mapped(c, uid)?.is_none();
-    let id = home(c, uid, &seed, b.dm.as_deref())?;
-    // Whose it is: another computer's (a copy here), or this one's own coming back; a body from an older build says
-    // nothing and changes nothing. A Pilot's DM is every computer's own. The op that first brings the thread names its
-    // owner; after that only an op from the owner (a thread with no owner row is this computer's) names another.
-    let here = device(c)?;
-    let owner = c
-        .prepare_cached("SELECT device FROM sync_thread_owner WHERE id=?1")?
-        .query_row([id], |r| r.get::<_, String>(0))
-        .optional()?;
-    let from_owner = fresh || by == owner.unwrap_or_else(|| here.clone());
-    match (&b.dm, &b.origin) {
-        (None, Some(_)) if !from_owner => {}
-        (None, Some(o)) if *o != here => {
-            c.execute(
-                "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project,
-                   key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
-                params![id, o, b.project],
-            )?;
-        }
-        (None, None) => {}
-        _ => {
-            c.execute("DELETE FROM sync_thread_owner WHERE id=?1", [id])?;
-        }
-    }
+    let by = newest.as_ref().map(|(_, _, by)| by.as_str());
+    let id = home(c, uid, &seed, b.dm.as_deref(), by)?;
+    // Whose it is: another computer's (a copy here), or this one's own coming back.
+    fold_owner(c, uid, id, b.dm.is_some())?;
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     let kind = Some(b.kind.clone()).filter(|k| crate::store::THREAD_KINDS.contains(&k.as_str()));
     let topic = Some(b.topic.clone()).filter(|t| crate::naming::is_topic(t));
@@ -825,8 +1052,9 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     {
         return Ok(());
     }
-    // An imported thread's messages are read-only ([`crate::store::READ_ONLY`]): they keep uid NULL, so the
-    // sweep names only threads made here (a store older than `threads.imported` has none).
+    // An imported thread's messages are read-only ([`crate::store::READ_ONLY`]) and never travel: each has a uid of its
+    // own from its import, so the sweep never reads them, and names only threads made here (a store older than
+    // `threads.imported` has none).
     let sql = if c
         .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name='imported'")?
         .exists([])?
@@ -837,13 +1065,15 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     } else {
         "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')"
     };
-    // A reply still streaming (its thread's trailing text events) waits for the fold that joins it into one row
-    // ([`crate::store::Store`]'s `coalesce_reply`, run before the event that ends it): the log is append-only, so a
-    // piece logged and then folded away would come back on the next replay, glued after a later turn (P0, Nov 23 2026).
+    // A reply still streaming (its thread's trailing reply: every row after the piece is a piece that continues it)
+    // waits for the fold that joins it into one row ([`crate::store::Store`]'s `coalesce_reply`, run before the event
+    // that ends it): the log is append-only, so a piece logged and then folded away would come back on the next replay,
+    // glued after a later turn (P0, Nov 23 2026).
     let sql = format!(
-        "{sql} AND NOT (m.role='agent' AND m.kind='text' AND json_valid(m.body) AND json_extract(m.body,'$.type')='text'
-         AND m.id>COALESCE((SELECT MAX(x.id) FROM messages x WHERE x.thread_id=m.thread_id
-                            AND NOT (x.role='agent' AND x.kind='text')),0)) ORDER BY m.id"
+        "{sql} AND NOT ({} AND NOT EXISTS (SELECT 1 FROM messages y WHERE y.thread_id=m.thread_id AND y.id>m.id
+           AND (NOT {} OR EXISTS (SELECT 1 FROM sync_msg_uid yb WHERE yb.msg_id=y.id)))) ORDER BY m.id",
+        piece!("m"),
+        piece!("y")
     );
     let ids: Vec<i64> = c
         .prepare(&sql)?
@@ -858,37 +1088,29 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
 /// The local thread id a `msg` body's thread names; a thread first seen here materializes with the title and agent
 /// its message carried, mapped to the uid so its later messages find it. A mapping whose row is gone is remade. A
 /// Pilot's DM (named by the message, or by its thread's state for a message an older build logged) is that Pilot's DM.
-/// A thread first seen in another computer's message (`op`, the message's uid) is that computer's until its state says.
+/// A thread first seen in another computer's message (`op`, the message's uid) is a guess of that computer's until an op
+/// names its owner ([`home`]).
 fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Result<i64> {
     let dm = match &m.dm {
         Some(p) => Some(p.clone()),
         None => newest_thread(c, &m.thread)?.and_then(|(_, t, _)| t.dm),
     };
-    let fresh = dm.is_none() && mapped(c, &m.thread)?.is_none();
-    let seed = Seed {
-        title: &m.title,
-        agent: &m.agent,
-        created_at: m.created_at,
-    };
-    let id = home(c, &m.thread, &seed, dm.as_deref())?;
-    if fresh {
-        let by: Option<String> = c
+    let by: Option<String> = match dm.is_none() && mapped(c, &m.thread)?.is_none() {
+        true => c
             .query_row(
                 "SELECT device FROM mem_ops WHERE uid=?1 AND kind='msg' ORDER BY hlc LIMIT 1",
                 [op],
                 |r| r.get(0),
             )
-            .optional()?;
-        if let Some(by) = by.filter(|d| *d != LOCAL) {
-            if by != device(c)? {
-                c.execute(
-                    "INSERT OR IGNORE INTO sync_thread_owner(id,device) VALUES(?1,?2)",
-                    params![id, by],
-                )?;
-            }
-        }
-    }
-    Ok(id)
+            .optional()?,
+        false => None,
+    };
+    let seed = Seed {
+        title: &m.title,
+        agent: &m.agent,
+        created_at: m.created_at,
+    };
+    home(c, &m.thread, &seed, dm.as_deref(), by.as_deref())
 }
 
 /// The settings documents the log carries (`pref` ops), each with the fields one may hold: the person's
@@ -1780,10 +2002,29 @@ pub struct ThreadOwner {
     pub key: Option<String>,
 }
 
+/// The device of the first op of note `?1` that carried source `?2`, found through the note's own ops.
+const SOURCE_FIRST: &str =
+    "SELECT device FROM mem_ops WHERE uid=?1 AND json_extract(body,'$.source')=?2
+ ORDER BY hlc, device, seq LIMIT 1";
+
 impl Store {
     /// This device's id in the log (made on first use).
     pub fn mem_device(&self) -> Result<String, String> {
         device(&self.conn).map_err(db)
+    }
+
+    /// Whether this computer wrote note `e`'s source: the first op that carried it is in this device's chain or its
+    /// local one, or none did (a note from before the log). A line id in it leads to a line only there.
+    pub(crate) fn mem_source_written_here(&self, e: &MemEntry) -> bool {
+        let by = self
+            .conn
+            .query_row(SOURCE_FIRST, [&e.uid, &e.source], |r| r.get::<_, String>(0))
+            .optional();
+        match (by, device(&self.conn)) {
+            (Ok(None), _) => true,
+            (Ok(Some(by)), Ok(here)) => by == here || by == LOCAL,
+            _ => false,
+        }
     }
 
     /// The computer that owns thread `id` when it is a copy of another computer's thread; `None` for one this

@@ -9,7 +9,11 @@ use serde_json::Value;
 
 #[test]
 fn reopening_a_long_thread_keeps_its_newest_turn() {
-    let s = Store::memory_db().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sequence.db");
+    let s = Store::open(&path).unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
     let t = s.create_thread("long", "codex", None).unwrap();
     // Codex streams `item/agentMessage/delta`: one stored row per delta, so a few replies pass 2000 rows.
     for turn in 0..5 {
@@ -21,6 +25,13 @@ fn reopening_a_long_thread_keeps_its_newest_turn() {
             };
             s.record_event(t, "codex", "d0", &ev).unwrap();
         }
+        // Changed contract (one reply rule): a reply this build streams is folded into one row once the next prompt ends
+        // it. A thread this long is one an older build stored, one row per delta and no uid bound to any.
+        raw.execute(
+            "DELETE FROM sync_msg_uid WHERE msg_id IN (SELECT id FROM messages WHERE thread_id=?1)",
+            [t],
+        )
+        .unwrap();
     }
     // What lib.rs `thread_messages` runs for the UI's `{ thread_id, limit: 2000 }`.
     let got = s.messages(t, 0, 2000).unwrap();
