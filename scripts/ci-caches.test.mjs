@@ -1,5 +1,6 @@
 // Run: node --test scripts/ci-caches.test.mjs
-// scripts/ci-caches.mjs: of each target-dir family main keeps the newest entry, and nothing else is ever deleted.
+// scripts/ci-caches.mjs: of each target-dir family and each rust-cache registry family main keeps the newest entry, and
+// nothing else is ever deleted.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { stale, MAIN } from "./ci-caches.mjs";
@@ -24,12 +25,14 @@ test("of each target-dir family on main, all but the newest entry is stale", () 
   assert.deepEqual(stale([]), []);
 });
 
-test("planted: a pull request's entries, rust-cache's registries and any other key are never stale", () => {
+test("planted: a pull request's entries and any other key are never stale", () => {
   const keep = [
     c(1, `native-Windows-${LOCK}-46769743297-1`, "2026-12-01T23:47:17Z", "refs/pull/42/merge"),
     c(2, `native-Windows-${LOCK}-46769743297-2`, "2026-12-01T23:48:17Z", "refs/pull/42/merge"),
-    c(3, "v0-rust-lint-Linux-x64-0c0b627b-32521bff", "2026-12-01T17:49:29Z"),
-    c(4, "v0-rust-lint-Linux-x64-148a8ee9-32521bff", "2026-12-01T23:11:19Z"),
+    c(3, "v0-rust-lint-Linux-x64-0c0b627b-32521bff", "2026-12-01T17:49:29Z", "refs/pull/42/merge"),
+    c(4, "v0-rust-lint-Linux-x64-148a8ee9-32521bff", "2026-12-01T23:11:19Z", "refs/pull/42/merge"),
+    c(12, "v0-rust-lint-Linux-x64-no-hashes", "2026-12-01T10:00:00Z"),
+    c(13, "v0-rust-lint-Linux-x64-no-hashes", "2026-12-01T11:00:00Z"),
     c(5, "gitleaks-cache-8.30.1-linux-x64", "2026-12-01T17:46:03Z"),
     c(6, "native-Windows-no-run-id", "2026-12-01T10:00:00Z"),
     c(7, "native-Windows-no-run-id", "2026-12-01T11:00:00Z"),
@@ -53,4 +56,20 @@ test("main keeps no Linux native target: every entry of that family is stale, an
     c(5, `native-Linux-${LOCK}-47219700491-1`, "2026-12-03T22:52:59Z", "refs/pull/42/merge"),
   ];
   assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 2]);
+});
+
+// rust-cache keeps the cargo registry under `v0-rust-<job>-<os>-<arch>-<env hash>-<lock hash>`. A new toolchain or lock file
+// makes a new entry and the old one stays until GitHub evicts something: main keeps the newest of each job's.
+test("of each rust-cache registry family on main, all but the newest entry is stale", () => {
+  const caches = [
+    c(1, "v0-rust-lint-Linux-x64-0c0b627b-32521bff", "2026-12-01T17:49:29Z"),
+    c(2, "v0-rust-lint-Linux-x64-148a8ee9-32521bff", "2026-12-01T23:11:19Z"),
+    c(3, "v0-rust-windows-Windows_NT-x64-94688c0d-8fcd2700", "2026-12-01T22:04:04Z"),
+    c(4, "v0-rust-windows-Windows_NT-x64-11111111-8fcd2700", "2026-12-01T20:00:00Z"),
+    // Another job is another family, even when its name starts with this one's.
+    c(5, "v0-rust-windows-tests-Windows_NT-x64-94688c0d-8fcd2700", "2026-12-01T21:00:00Z"),
+    c(6, "v0-rust-linux-Linux-x64-148a8ee9-8fcd2700", "2026-12-01T18:43:09Z"),
+  ];
+  assert.deepEqual(stale(caches).map((x) => x.id).sort(), [1, 4]);
+  assert.deepEqual(stale([...caches].reverse()).map((x) => x.id).sort(), [1, 4], "whatever order GitHub lists them in");
 });
