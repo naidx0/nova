@@ -1,0 +1,590 @@
+//! Watching one of the person's computers from another, over `env` (`peers/env.rs` carries the frames,
+//! `seq_peer::env`): the computer watched keeps a feed for each watcher, and the watcher folds what arrives.
+//!
+//! - **The shell** ([`SHELL_WATCH`]): the computer's own threads its other computers know, each with its status, and
+//!   the questions its runs wait on (`envapi::EnvShell`). The watch starts with all of it; each change after is one
+//!   numbered item with only what changed. A watcher that missed an item (a gap, a dropped link) says so in its cursor
+//!   and gets the whole shell again, as one compact item; so does one that says nothing for [`RESEND_MS`].
+//! - **A thread** ([`THREAD_WATCH`], only for a thread open in a window): where it starts names the finished messages
+//!   after the newest the watcher holds (`envapi::thread_messages`); then each run of the thread streams as the
+//!   stream's numbered batches (`seq_peer::stream`). A run already going when the watch starts comes first as a
+//!   snapshot of what it did so far; one the watcher fell behind on, or lost batches of, is sent again from its cursor,
+//!   or as a snapshot. Each item names the uids of the messages its events are, so the watcher knows the run's messages
+//!   when the device sync brings them, and shows each once.
+//! - Items coalesce for a window: [`DIRECT_MS`] on a direct link, [`RELAYED_MS`] on a relayed one.
+use crate::live::Stamped;
+use seq_peer::stream::{
+    Accepted, Flow, Out, StreamBatch, StreamConfig, StreamCursor, StreamReceiver, StreamSnapshot,
+    Streamer, RESEND_MS,
+};
+use sequence_core::envapi::{EnvShell, ShellApproval, ShellThread};
+use sequence_core::AgentEvent;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The watch of a computer's shell.
+pub const SHELL_WATCH: &str = "shell_watch";
+/// The watch of one thread, open in a window.
+pub const THREAD_WATCH: &str = "thread_watch";
+/// How long items coalesce on a direct link.
+pub const DIRECT_MS: i64 = 50;
+/// How long items coalesce on a relayed link (a relay's message budget is the scarce thing).
+pub const RELAYED_MS: i64 = 250;
+/// The name a shell's cursor carries in place of a run's.
+pub const SHELL: &str = "shell";
+/// Runs of one thread a watcher holds at once (two can stream into a thread together).
+const RUNS_MAX: usize = 4;
+
+/// The window items coalesce in over a link that is `direct` or not.
+pub fn window(direct: bool) -> i64 {
+    if direct {
+        DIRECT_MS
+    } else {
+        RELAYED_MS
+    }
+}
+
+/// Whether `ev` ends its run's stream: the turn's end (a warm session ends a turn with `done` and stays open).
+pub fn ends_run(ev: &AgentEvent) -> bool {
+    matches!(ev, AgentEvent::Done { .. } | AgentEvent::Exit { .. })
+}
+
+/// One item of a shell watch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellItem {
+    pub seq: u64,
+    /// The whole shell; else only what changed since item `seq - 1`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
+    /// The threads new or changed (all of them when `full`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<ShellThread>,
+    /// The threads no longer in the shell, by uid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<String>,
+    /// Every question waiting now (there are few).
+    #[serde(default)]
+    pub approvals: Vec<ShellApproval>,
+}
+
+fn whole(seq: u64, s: &EnvShell) -> ShellItem {
+    ShellItem {
+        seq,
+        full: true,
+        threads: s.threads.clone(),
+        gone: vec![],
+        approvals: s.approvals.clone(),
+    }
+}
+
+fn change(seq: u64, was: &EnvShell, now: &EnvShell) -> ShellItem {
+    let before: BTreeMap<&str, &ShellThread> =
+        was.threads.iter().map(|t| (t.uid.as_str(), t)).collect();
+    let after: BTreeSet<&str> = now.threads.iter().map(|t| t.uid.as_str()).collect();
+    ShellItem {
+        seq,
+        full: false,
+        threads: (now.threads.iter())
+            .filter(|t| before.get(t.uid.as_str()) != Some(t))
+            .cloned()
+            .collect(),
+        gone: (before.keys())
+            .filter(|u| !after.contains(*u))
+            .map(|u| u.to_string())
+            .collect(),
+        approvals: now.approvals.clone(),
+    }
+}
+
+/// The computer watched: one watcher's shell watch.
+#[derive(Debug)]
+pub struct ShellFeed {
+    seq: u64,
+    acked: u64,
+    /// What the watcher holds once every item sent so far arrived.
+    sent: EnvShell,
+    sent_at: i64,
+    /// The watcher gets the whole shell next.
+    again: bool,
+    window: i64,
+}
+
+impl ShellFeed {
+    /// A watch starts at `at`: its answer is the whole shell, item 1.
+    pub fn start(now: &EnvShell, window: i64, at: i64) -> (ShellFeed, ShellItem) {
+        let feed = ShellFeed {
+            seq: 1,
+            acked: 0,
+            sent: now.clone(),
+            sent_at: at,
+            again: false,
+            window,
+        };
+        (feed, whole(1, now))
+    }
+
+    /// What to send at `at` for the shell as it is (`now`): the whole shell when the watcher asked for it again or
+    /// said nothing for [`RESEND_MS`], else what changed once the window since the last item has passed, else nothing.
+    pub fn due(&mut self, now: &EnvShell, at: i64) -> Option<ShellItem> {
+        if self.acked < self.seq && at - self.sent_at >= RESEND_MS {
+            self.again = true;
+        }
+        let changed = *now != self.sent;
+        if !(self.again || changed) || at - self.sent_at < self.window {
+            return None;
+        }
+        self.seq += 1;
+        let item = match std::mem::take(&mut self.again) {
+            true => whole(self.seq, now),
+            false => change(self.seq, &self.sent, now),
+        };
+        self.sent = now.clone();
+        self.sent_at = at;
+        Some(item)
+    }
+
+    /// The watcher's cursor: what it holds, and whether it wants the whole shell again.
+    pub fn on_cursor(&mut self, c: &StreamCursor) {
+        self.acked = self.acked.max(c.upto.min(self.seq));
+        self.again |= c.resend;
+    }
+
+    /// The link came back: what was in flight may be gone.
+    pub fn rewind(&mut self) {
+        self.again = self.acked < self.seq;
+    }
+
+    /// When to look again: the window's end when something waits to go, a resend when the watcher is silent.
+    pub fn next_deadline(&self, changed: bool) -> Option<i64> {
+        if self.again || changed {
+            Some(self.sent_at + self.window)
+        } else if self.acked < self.seq {
+            Some(self.sent_at + RESEND_MS)
+        } else {
+            None
+        }
+    }
+}
+
+/// What a shell item did to the watcher's fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folded {
+    Changed,
+    Same,
+    /// An item came after one that did not arrive: the watcher asks for the whole shell again.
+    Gap,
+}
+
+/// The watcher: one computer's shell, as it arrived.
+#[derive(Debug, Default, Clone)]
+pub struct ShellView {
+    upto: u64,
+    gap: bool,
+    threads: BTreeMap<String, ShellThread>,
+    approvals: Vec<ShellApproval>,
+}
+
+impl ShellView {
+    /// Fold `item`: the whole shell replaces what is held, the change after the last item applies, an older one is
+    /// dropped, and one after a missing item waits for the whole shell.
+    pub fn accept(&mut self, item: ShellItem) -> Folded {
+        if item.seq <= self.upto {
+            return Folded::Same;
+        }
+        if !item.full && item.seq != self.upto + 1 {
+            self.gap = true;
+            return Folded::Gap;
+        }
+        let was = (self.threads.clone(), self.approvals.clone());
+        if item.full {
+            self.threads.clear();
+        }
+        for t in item.threads {
+            self.threads.insert(t.uid.clone(), t);
+        }
+        for g in item.gone {
+            self.threads.remove(&g);
+        }
+        self.approvals = item.approvals;
+        self.upto = item.seq;
+        self.gap = false;
+        match (self.threads.clone(), self.approvals.clone()) == was {
+            true => Folded::Same,
+            false => Folded::Changed,
+        }
+    }
+
+    pub fn cursor(&self) -> StreamCursor {
+        StreamCursor {
+            run: SHELL.into(),
+            upto: self.upto,
+            resend: self.gap,
+        }
+    }
+
+    /// Thread `uid` as the computer watched last said.
+    pub fn thread(&self, uid: &str) -> Option<&ShellThread> {
+        self.threads.get(uid)
+    }
+
+    pub fn threads(&self) -> impl Iterator<Item = &ShellThread> {
+        self.threads.values()
+    }
+
+    pub fn approvals(&self) -> &[ShellApproval] {
+        &self.approvals
+    }
+}
+
+/// One item of a thread watch: one run's batches in order, or the run so far, with the uids of the messages its
+/// events are (each named at least once, in the item that first carries one of its events or before).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadItem {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batches: Vec<StreamBatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<StreamSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uids: Vec<String>,
+}
+
+/// One run going (or just ended) on this computer, as a stream every watcher of its thread reads.
+#[derive(Debug)]
+struct Run {
+    thread: i64,
+    s: Streamer,
+    /// Each message uid with the first batch that can carry one of its events.
+    uids: Vec<(u64, String)>,
+    started_at: i64,
+    ended_at: Option<i64>,
+}
+
+/// The computer watched: every run going on it, each as one stream ([`Streamer`]) fed by the live taps, so a watcher
+/// that opens a thread mid-turn gets the run so far at once. A run that ended is kept [`ENDED_KEEP_MS`] for watchers
+/// still catching up.
+#[derive(Debug, Default)]
+pub struct Runs {
+    runs: Vec<Run>,
+}
+
+/// How long a run that ended stays for its watchers.
+pub const ENDED_KEEP_MS: i64 = 60_000;
+/// Runs kept at once (the oldest ended one goes first).
+const KEPT_MAX: usize = 64;
+
+impl Runs {
+    /// An event of a run as its pump stored and stamped it; `agent` names the thread's agent for a run first heard.
+    pub fn take(&mut self, st: &Stamped, agent: impl FnOnce() -> String, at: i64) {
+        let run = st.run.as_deref().unwrap_or_default();
+        let i = match (self.runs.iter()).position(|r| r.thread == st.thread && r.s.run() == run) {
+            Some(i) => i,
+            None => {
+                if self.runs.len() >= KEPT_MAX {
+                    let old = (self.runs.iter())
+                        .position(|r| r.ended_at.is_some())
+                        .unwrap_or(0);
+                    self.runs.remove(old);
+                }
+                let cfg = StreamConfig {
+                    window_ms: DIRECT_MS,
+                    ..StreamConfig::default()
+                };
+                self.runs.push(Run {
+                    thread: st.thread,
+                    s: Streamer::new(run, &agent(), cfg),
+                    uids: vec![],
+                    started_at: at,
+                    ended_at: None,
+                });
+                self.runs.len() - 1
+            }
+        };
+        let r = &mut self.runs[i];
+        if let Some(u) = (st.uid.as_ref()).filter(|u| !r.uids.iter().any(|(_, k)| k == *u)) {
+            r.uids.push((r.s.head() + 1, u.clone()));
+        }
+        r.s.push(st.ev.clone(), at);
+        if ends_run(&st.ev) {
+            r.s.finish();
+            r.ended_at.get_or_insert(at);
+        }
+    }
+
+    /// Cut what waited a window, and let go of runs that ended long enough ago.
+    pub fn tick(&mut self, at: i64) {
+        for r in &mut self.runs {
+            r.s.tick(at);
+        }
+        self.runs
+            .retain(|r| r.ended_at.is_none_or(|e| at - e < ENDED_KEEP_MS));
+    }
+
+    /// When a waiting batch is due.
+    pub fn next_deadline(&self) -> Option<i64> {
+        self.runs.iter().filter_map(|r| r.s.next_deadline()).min()
+    }
+
+    fn of(&self, thread: i64) -> impl Iterator<Item = &Run> {
+        self.runs.iter().filter(move |r| r.thread == thread)
+    }
+}
+
+/// One watcher's place in one run.
+#[derive(Debug)]
+struct Place {
+    run: String,
+    flow: Flow,
+    /// The run was going before the watch: the watcher gets it so far as a snapshot first.
+    joined: bool,
+}
+
+/// The computer watched: one watcher's watch of one thread, its place in each of the thread's runs.
+#[derive(Debug)]
+pub struct ThreadFeed {
+    pub thread: i64,
+    window: i64,
+    places: Vec<Place>,
+    sent_at: Option<i64>,
+    /// When the watch started: a run that starts after it is the watcher's whole, even one that ends at once.
+    since: i64,
+    /// Runs the watcher holds whole, let go.
+    held: BTreeSet<String>,
+}
+
+impl ThreadFeed {
+    /// A watch of `thread` starts: a run of it already going is joined (its snapshot goes first); one that already
+    /// ended is the device sync's to carry.
+    pub fn new(thread: i64, runs: &Runs, window: i64, at: i64) -> ThreadFeed {
+        ThreadFeed {
+            thread,
+            window,
+            since: at,
+            held: BTreeSet::new(),
+            places: (runs.of(thread))
+                .filter(|r| r.ended_at.is_none())
+                .map(|r| Place {
+                    run: r.s.run().to_string(),
+                    flow: Flow::default(),
+                    joined: true,
+                })
+                .collect(),
+            sent_at: None,
+        }
+    }
+
+    /// What to send at `at`, once the window since the last item has passed: each run's batches the watcher may have
+    /// now (a joined run's snapshot first), one item per run, with the uids they name. A run the watcher holds whole is
+    /// let go.
+    pub fn due(&mut self, runs: &Runs, at: i64) -> Vec<ThreadItem> {
+        if self.sent_at.is_some_and(|s| at - s < self.window) {
+            return vec![];
+        }
+        for r in runs.of(self.thread) {
+            let fresh = r.ended_at.is_none() || r.started_at >= self.since;
+            let run = r.s.run();
+            if fresh && !self.held.contains(run) && !self.places.iter().any(|p| p.run == run) {
+                self.places.push(Place {
+                    run: r.s.run().to_string(),
+                    flow: Flow::default(),
+                    joined: false,
+                });
+            }
+        }
+        let mut out = vec![];
+        for p in &mut self.places {
+            let Some(r) = runs.of(self.thread).find(|r| r.s.run() == p.run) else {
+                continue;
+            };
+            let mut item = ThreadItem {
+                batches: vec![],
+                snapshot: None,
+                uids: vec![],
+            };
+            if std::mem::take(&mut p.joined) && r.s.head() > 0 {
+                let snap = r.s.snapshot();
+                p.flow.sent(&Out::Snapshot(snap.clone()), at);
+                item.snapshot = Some(snap);
+            }
+            let acked = p.flow.acked;
+            while let Some(o) = p.flow.want(&r.s, at) {
+                p.flow.sent(&o, at);
+                match o {
+                    Out::Batch(b) => item.batches.push(b),
+                    Out::Snapshot(s) => {
+                        item.batches.clear();
+                        item.snapshot = Some(s);
+                    }
+                }
+            }
+            // The uids its batches can carry events of (a snapshot: all of them), each once.
+            let upto = item.batches.last().map(|b| b.seq);
+            for (seq, u) in &r.uids {
+                let named =
+                    item.snapshot.is_some() || upto.is_some_and(|l| *seq > acked && *seq <= l);
+                if named && !item.uids.contains(u) {
+                    item.uids.push(u.clone());
+                }
+            }
+            if !item.batches.is_empty() || item.snapshot.is_some() {
+                out.push(item);
+            }
+        }
+        let held = &mut self.held;
+        held.retain(|h| runs.of(self.thread).any(|r| r.s.run() == h));
+        self.places.retain(|p| {
+            let whole = (runs.of(self.thread))
+                .find(|r| r.s.run() == p.run)
+                .is_none_or(|r| p.flow.done(&r.s));
+            if whole {
+                held.insert(p.run.clone());
+            }
+            !whole
+        });
+        if !out.is_empty() {
+            self.sent_at = Some(at);
+        }
+        out
+    }
+
+    /// The watcher's cursor for one run.
+    pub fn on_cursor(&mut self, c: &StreamCursor, at: i64) {
+        if let Some(p) = self.places.iter_mut().find(|p| p.run == c.run) {
+            p.flow.on_cursor(c, at);
+        }
+    }
+
+    /// The link came back: what was in flight may be gone.
+    pub fn rewind(&mut self) {
+        for p in &mut self.places {
+            p.flow.rewind();
+        }
+    }
+
+    /// When to look again: a resend, or the window's end while batches wait.
+    pub fn next_deadline(&self, runs: &Runs) -> Option<i64> {
+        let open = self.sent_at.map_or(0, |s| s + self.window);
+        let waiting =
+            runs.of(self.thread)
+                .any(|r| match self.places.iter().find(|p| p.run == r.s.run()) {
+                    Some(p) => p.joined || p.flow.needs_send(&r.s),
+                    None => {
+                        (r.ended_at.is_none() || r.started_at >= self.since)
+                            && !self.held.contains(r.s.run())
+                            && r.s.head() > 0
+                    }
+                });
+        let resend = (self.places.iter())
+            .filter_map(|p| p.flow.next_deadline())
+            .min();
+        [waiting.then_some(open), resend]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+}
+
+/// What a thread item does to what the watcher's window shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    /// These events are new, in order.
+    Events(Vec<AgentEvent>),
+    /// The run so far replaces what was shown of it.
+    Reset(Vec<AgentEvent>),
+    Nothing,
+}
+
+/// The watcher: one thread's runs as they arrived.
+#[derive(Debug, Default, Clone)]
+pub struct ThreadView {
+    runs: Vec<(StreamReceiver, BTreeSet<String>)>,
+}
+
+impl ThreadView {
+    fn run(&mut self, run: &str, agent: &str) -> &mut (StreamReceiver, BTreeSet<String>) {
+        let at = match self.runs.iter().position(|(r, _)| r.run == run) {
+            Some(i) => i,
+            None => {
+                if self.runs.len() >= RUNS_MAX {
+                    self.runs.remove(0);
+                }
+                self.runs
+                    .push((StreamReceiver::new(run, agent), BTreeSet::new()));
+                self.runs.len() - 1
+            }
+        };
+        &mut self.runs[at]
+    }
+
+    /// Fold `item`; the run it is of, and what changes on screen.
+    pub fn accept(&mut self, item: ThreadItem) -> (String, Shown) {
+        let ThreadItem {
+            batches,
+            snapshot,
+            uids,
+        } = item;
+        let (run, agent) = match (batches.first(), &snapshot) {
+            (_, Some(s)) => (s.run.clone(), s.agent.clone()),
+            (Some(b), None) => (b.run.clone(), b.agent.clone()),
+            (None, None) => return (String::new(), Shown::Nothing),
+        };
+        let (r, known) = self.run(&run, &agent);
+        known.extend(uids);
+        let mut shown = match snapshot.map(|s| r.accept_snapshot(s)) {
+            Some(Accepted::Reset(e)) => Shown::Reset(e),
+            _ => Shown::Nothing,
+        };
+        for b in batches.into_iter().filter(|b| b.run == run) {
+            if let Accepted::Applied(e) = r.accept(b) {
+                match &mut shown {
+                    Shown::Reset(all) => {
+                        for e in e {
+                            seq_peer::stream::coalesce(all, e);
+                        }
+                    }
+                    Shown::Events(new) => new.extend(e),
+                    Shown::Nothing => shown = Shown::Events(e),
+                }
+            }
+        }
+        (run, shown)
+    }
+
+    /// The cursor of run `run`, for the computer watched.
+    pub fn cursor(&self, run: &str) -> Option<StreamCursor> {
+        (self.runs.iter())
+            .find(|(r, _)| r.run == run)
+            .map(|(r, _)| r.cursor())
+    }
+
+    /// Every run's cursor (after the link came back, each is said again).
+    pub fn cursors(&self) -> Vec<StreamCursor> {
+        self.runs.iter().map(|(r, _)| r.cursor()).collect()
+    }
+
+    /// The uids of the messages of the runs held: while a run is shown live, the stored copies of these wait.
+    pub fn uids(&self) -> BTreeSet<String> {
+        self.runs
+            .iter()
+            .flat_map(|(_, u)| u.iter().cloned())
+            .collect()
+    }
+
+    /// The uids of run `run`'s messages.
+    pub fn uids_of(&self, run: &str) -> BTreeSet<String> {
+        (self.runs.iter())
+            .find(|(r, _)| r.run == run)
+            .map(|(_, u)| u.clone())
+            .unwrap_or_default()
+    }
+
+    /// The runs held that have not ended, each as received so far.
+    pub fn going(&self) -> Vec<(String, Vec<AgentEvent>)> {
+        (self.runs.iter())
+            .filter(|(r, _)| !r.finished())
+            .map(|(r, _)| (r.run.clone(), r.events().to_vec()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;
