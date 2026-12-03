@@ -70,13 +70,14 @@ pub enum Face {
 }
 
 /// Where a row of the `/` list comes from (T14): the person's skills, then the workspace's commands, then the
-/// built-in slash entries.
+/// built-in slash entries, then the thread's agent's own commands (sent to it as written).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandKind {
     Skill,
     Command,
     #[default]
     Slash,
+    Agent,
 }
 
 impl CommandKind {
@@ -86,6 +87,7 @@ impl CommandKind {
             CommandKind::Skill => "Skill",
             CommandKind::Command => "Command",
             CommandKind::Slash => "Slash",
+            CommandKind::Agent => "Agent",
         }
     }
 }
@@ -155,6 +157,9 @@ impl Attachment {
         self.name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_else(|| "FILE".into()).into()
     }
 }
+
+/// Reads the "/" list again each time the slash menu opens, with the title of its agent's group.
+pub type FreshCommands = std::rc::Rc<dyn Fn(&mut gpui::App) -> (Rc<Vec<Command>>, SharedString)>;
 
 /// Reads the "@" list again each time the mention menu opens.
 pub type FreshMentions = std::rc::Rc<dyn Fn(&mut gpui::App) -> Rc<Vec<Mention>>>;
@@ -449,6 +454,14 @@ pub struct Composer {
     /// Reads the "@" list again each time the mention menu opens, so a Pilot renamed or made since the composer was
     /// built shows under its current name.
     pub fresh_mentions: Option<FreshMentions>,
+    /// Reads the "/" list again each time the slash menu opens (the agent reports its own commands as it runs).
+    pub fresh_commands: Option<FreshCommands>,
+    /// The title of the `/` list's group of [`CommandKind::Agent`] rows: the agent's name.
+    pub agent_group: SharedString,
+    /// The agent's own mode, said after the model in the tail.
+    agent_mode: Option<SharedString>,
+    /// The mode's drawn width as last laid out (0: not drawn).
+    mode_w: std::cell::Cell<f32>,
     /// The person's earlier prompts for Up/Down in an empty box (T3 Code's prompt history); none: the keys only move.
     pub history: Option<PromptHistory>,
     /// Where Up/Down has walked to, while the box still holds that prompt.
@@ -583,6 +596,14 @@ pub fn model_tip(name: &str, level: Option<&str>) -> String {
     }
 }
 
+/// [`model_tip`] with the agent's mode last: "Opus 5.5, High, Architect".
+pub fn model_tip_with(name: &str, level: Option<&str>, mode: Option<&str>) -> String {
+    match mode {
+        Some(m) if !m.is_empty() => format!("{}, {m}", model_tip(name, level)),
+        _ => model_tip(name, level),
+    }
+}
+
 /// The words of [`Tail::Working`].
 pub fn working_words(n: usize) -> String {
     format!("{n} working")
@@ -606,6 +627,10 @@ pub const TAIL_CHEVRON: f32 = 12.0;
 pub const TAIL_DOT: f32 = 6.0;
 /// The fewest px the words keep beside the tail; under it the tail drops its level.
 const TAIL_ROOM: f32 = 200.0;
+/// The widest the agent's mode stands in the tail; a longer one is cut with an ellipsis (the tooltip says it whole).
+pub const MODE_MAX_W: f32 = 160.0;
+/// Under this much room the mode is not drawn at all: a cut that short says nothing.
+const MODE_MIN_W: f32 = 40.0;
 /// The word button that takes the mic's place ([`Composer::aside`]): as tall as the round buttons, wide enough for a
 /// short word.
 pub const ASIDE_W: f32 = 56.0;
@@ -691,6 +716,10 @@ impl Composer {
             tail_w: std::cell::Cell::new(0.0),
             tail_shown: Default::default(),
             fresh_mentions: None,
+            fresh_commands: None,
+            agent_group: SharedString::default(),
+            agent_mode: None,
+            mode_w: std::cell::Cell::new(0.0),
             history: None,
             recalled: None,
             on_model: None,
@@ -863,6 +892,9 @@ impl Composer {
                         let names = mention_names(&self.config.mentions);
                         self.area.update(cx, |a, cx| a.set_mention_names(names, cx));
                     }
+                    if let (Menu::Slash { .. }, Some(fresh)) = (&next, self.fresh_commands.clone()) {
+                        (self.config.commands, self.agent_group) = fresh(cx);
+                    }
                 }
                 self.menu = next;
                 self.folded = false;
@@ -930,7 +962,7 @@ impl Composer {
         if n > 0 {
             self.highlight = (self.highlight as i32 + delta).rem_euclid(n) as usize;
             if let Menu::Slash { query } = &self.menu {
-                self.slash.reveal(&slash_rows(&self.command_matches(query)), self.highlight);
+                self.slash.reveal(&slash_rows(&self.command_matches(query), &self.agent_group), self.highlight);
             }
             cx.notify();
         }
@@ -1137,6 +1169,42 @@ impl Composer {
         self.model_words = on;
         self.sync_placeholder(cx);
         cx.notify();
+    }
+
+    /// The agent's own mode, said after the model in the tail; `None` takes it away.
+    pub fn set_agent_mode(&mut self, mode: Option<SharedString>, cx: &mut Context<Self>) {
+        let mode = mode.filter(|m| !m.trim().is_empty());
+        if self.agent_mode != mode {
+            self.agent_mode = mode;
+            cx.notify();
+        }
+    }
+
+    /// The agent's mode the tail drew last, cut or whole (`None` when there was no room or no mode).
+    pub fn shown_mode(&self) -> Option<String> {
+        self.agent_mode.as_ref().filter(|_| self.mode_w.get() > 0.0).map(|m| m.to_string())
+    }
+
+    /// The mode's width in a tail of width `tail_w` (its gap before send included): what is left of its room after the
+    /// tail and the words' share, at most [`MODE_MAX_W`], and none under [`MODE_MIN_W`]. The mode gives way first, so
+    /// the tail's own fit (its effort, its version) is never moved by it.
+    fn mode_fit(&self, tail_w: f32, window: &Window) -> f32 {
+        let Some(mode) = self.agent_mode.as_ref() else { return 0.0 };
+        if tail_w <= 0.0 || !matches!(self.tail, Tail::Model { .. }) {
+            return 0.0;
+        }
+        let want = (crate::typeface::text_width(mode, TAIL_WORD, window).ceil() + 1.0).min(MODE_MAX_W);
+        let b = self.box_w.get();
+        if b <= 0.0 {
+            return want;
+        }
+        let room = if self.tall || self.grown {
+            b - 2.0 * (EDGE + SEND_D) - MIC_GAP - tail_w
+        } else {
+            b - TEXT_X - TEXT_RIGHT - tail_w - TAIL_ROOM
+        } - TAIL_GAP;
+        let w = want.min(room);
+        if w < MODE_MIN_W { 0.0 } else { w }
     }
 
     /// What the box shows between its words and send.
@@ -1589,6 +1657,9 @@ impl Composer {
                 .into_any_element()
         });
         let (tail, tail_w) = self.tail_fit(window);
+        let mode_w = if self.folded { 0.0 } else { self.mode_fit(tail_w, window) };
+        self.mode_w.set(mode_w);
+        let tail_w = if mode_w > 0.0 { tail_w + TAIL_GAP + mode_w } else { tail_w };
         self.tail_w.set(tail_w);
         *self.tail_shown.borrow_mut() = tail.clone();
         // The folded pill is the words and send alone: the model comes back with the box.
@@ -1637,10 +1708,12 @@ impl Composer {
                 let (d, h) = pill(format!("{id}-model"), window, cx);
                 let e = this.clone();
                 // The whole pick on hover, the effort included where the box is too narrow to say it.
+                let mode = self.agent_mode.clone().filter(|_| self.mode_w.get() > 0.0);
                 let tip = match &self.tail {
-                    Tail::Model { name, level } => model_tip(name, level.as_deref()),
+                    Tail::Model { name, level } => model_tip_with(name, level.as_deref(), self.agent_mode.as_deref()),
                     _ => name.to_string(),
                 };
+                let mode_w = self.mode_w.get();
                 Some(
                     d.tooltip(crate::overlays::Tooltip::text(tip))
                         .on_click(move |_, w, cx| Composer::open_model(&e, w, cx))
@@ -1653,6 +1726,11 @@ impl Composer {
                             let s = format!("{id}-model-level");
                             move || s
                         }).ml(u(TAIL_GAP)).whitespace_nowrap()))
+                        // The agent's own mode, last and quiet; cut to its room with an ellipsis.
+                        .children(mode.map(|m| label(m, TAIL_WORD, t.text3).debug_selector({
+                            let s = format!("{id}-model-mode");
+                            move || s
+                        }).flex_none().w(u(mode_w)).ml(u(TAIL_GAP)).overflow_hidden().whitespace_nowrap().text_ellipsis()))
                         .child(div().flex_none().ml(u(TAIL_GAP)).child(icon("chevron-down", TAIL_CHEVRON, t.text2)))
                         .child(self.model_slot.probe())
                         .into_any_element(),
@@ -1934,7 +2012,7 @@ impl Composer {
                 if items.is_empty() {
                     return None;
                 }
-                let mut rows = slash_rows(&items);
+                let mut rows = slash_rows(&items, &self.agent_group);
                 pick_list::fit_descs(&mut rows, SLASH_W - 2.0 * sp_3, window);
                 let (e, e2) = (this.clone(), this.clone());
                 let hover: Pick = Rc::new(move |i, _, cx| {
@@ -2091,7 +2169,7 @@ fn skill_glyph(name: &str) -> &'static str {
 pub fn command_glyph(c: &Command) -> &'static str {
     match c.kind {
         CommandKind::Skill => skill_glyph(&c.name),
-        CommandKind::Command => "terminal",
+        CommandKind::Command | CommandKind::Agent => "terminal",
         CommandKind::Slash => match c.name.trim_start_matches('/') {
             "clear" | "new" | "reset" => "refresh",
             "compact" | "summary" => "layers",
@@ -2106,7 +2184,7 @@ pub fn command_glyph(c: &Command) -> &'static str {
 }
 
 /// The `/` list's rows: a glyph-less row per command, grouped by what it is (skills, workspace commands, built-ins).
-fn slash_rows(items: &[Command]) -> Vec<PickRow> {
+fn slash_rows(items: &[Command], agent: &str) -> Vec<PickRow> {
     items
         .iter()
         .enumerate()
@@ -2115,6 +2193,8 @@ fn slash_rows(items: &[Command]) -> Vec<PickRow> {
                 CommandKind::Skill => "Skills",
                 CommandKind::Command => "Commands",
                 CommandKind::Slash => "Built in",
+                CommandKind::Agent if agent.is_empty() => "Agent",
+                CommandKind::Agent => agent,
             };
             // Reason's `/` list, pixel for pixel: a quiet line glyph, no tile.
             PickRow::new(format!("{i}"), c.name.clone()).lead(command_glyph(c)).desc(c.description.clone()).group(group)
@@ -2567,7 +2647,7 @@ mod tests {
     fn commands_and_the_add_menu_wear_tool_tiles(cx: &mut gpui::TestAppContext) {
         let cmd = |name: &str, kind| Command { name: name.to_string().into(), description: "".into(), immediate: false, kind, insert: None };
         let cmds = [cmd("/clear", CommandKind::Slash), cmd("/goal", CommandKind::Slash), cmd("code-review", CommandKind::Skill), cmd("deploy", CommandKind::Command), cmd("handoff", CommandKind::Skill), cmd("brainstorm", CommandKind::Skill)];
-        let rows = slash_rows(&cmds);
+        let rows = slash_rows(&cmds, "");
         assert!(rows.iter().all(|r| !r.tile && r.lead.is_some()), "every command row leads with a bare glyph");
         assert_eq!(rows.iter().map(|r| r.lead.unwrap()).collect::<Vec<_>>(), ["refresh", "goal", "check", "terminal", "message", "sparkle"]);
         for g in ["refresh", "goal", "sparkle", "terminal", "attach", "at", "check", "git-branch", "pencil", "bar-chart", "message"] {
@@ -3221,6 +3301,99 @@ mod tests {
             assert!(cx.debug_bounds("cmp-send-slot").is_some(), "{tail:?}: control: the box is drawn");
             assert!(cx.debug_bounds("cmp-mic").is_none(), "{tail:?}: no mic");
         }
+    }
+
+    /// The agent's own commands are a group of their own after Nova's, titled with the agent's name; a typed one is not
+    /// Nova's command (it goes to the agent as written). Control: Nova's rows keep their groups.
+    #[test]
+    fn agent_commands_list_after_nova_own_under_the_agents_name() {
+        let cmd = |name: &str, kind| Command { name: name.to_string().into(), description: "".into(), immediate: false, kind, insert: None };
+        let cmds = [cmd("/btw", CommandKind::Slash), cmd("ship", CommandKind::Command), cmd("/review", CommandKind::Agent), cmd("/search", CommandKind::Agent)];
+        let rows = slash_rows(&cmds, "Gemini CLI");
+        assert_eq!(rows.iter().map(|r| r.group.as_ref().map(|g| g.to_string()).unwrap_or_default()).collect::<Vec<_>>(), ["Built in", "Commands", "Gemini CLI", "Gemini CLI"]);
+        assert_eq!(rows[2].lead, Some("terminal"), "an agent's command wears the terminal glyph");
+        assert_eq!(split_command("/review the branch", &cmds), None, "an agent's command is sent as written");
+        assert_eq!(split_command("/btw why?", &cmds).map(|(n, r)| (n.to_string(), r)), Some(("/btw".into(), "why?")), "control: Nova's own");
+    }
+
+    /// `/` reads the list again as it opens (an agent reports its commands after the box was built), with the group's
+    /// name. Control: no hook keeps the list the box was given.
+    #[gpui::test]
+    fn the_slash_menu_reads_fresh_commands_when_it_opens(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|_, cx| menu_specimen(cx));
+        let composer = root.read_with(cx, |b, _| b.0.clone());
+        let names = |cx: &mut gpui::VisualTestContext| composer.read_with(cx, |c, _| c.command_matches("").iter().map(|c| c.name.to_string()).collect::<Vec<_>>());
+        composer.update_in(cx, |c, _, cx| c.set_text("/", cx));
+        cx.run_until_parked();
+        assert_eq!(names(cx), ["/plan"], "control: no hook, the list it was given");
+        composer.update_in(cx, |c, _, cx| {
+            c.set_text("", cx);
+            c.fresh_commands = Some(Rc::new(|_| {
+                let review = Command { name: "/review".into(), description: "Review the branch".into(), immediate: false, kind: CommandKind::Agent, insert: None };
+                (Rc::new(vec![review]), "Gemini CLI".into())
+            }));
+        });
+        cx.run_until_parked();
+        composer.update_in(cx, |c, _, cx| c.set_text("/", cx));
+        cx.run_until_parked();
+        assert_eq!(names(cx), ["/review"], "read as the menu opened");
+        assert_eq!(composer.read_with(cx, |c, _| c.agent_group.to_string()), "Gemini CLI");
+    }
+
+    /// The agent's mode stands after the model in the tail, in third text, and the tooltip says it whole. Control:
+    /// no mode, the tail as before.
+    #[gpui::test]
+    fn the_model_chip_shows_the_agents_mode_after_the_model(cx: &mut gpui::TestAppContext) {
+        let (composer, cx) = model_box(cx);
+        settle_draw(cx);
+        assert!(cx.debug_bounds("cmp-model-mode").is_none(), "control: no mode, none drawn");
+        composer.update(cx, |c, cx| c.set_agent_mode(Some("Architect".into()), cx));
+        settle_draw(cx);
+        let (name, mode, send) = (cx.debug_bounds("cmp-model-name").unwrap(), cx.debug_bounds("cmp-model-mode").expect("the mode"), cx.debug_bounds("cmp-send-slot").unwrap());
+        assert!(mode.left() > name.right() && mode.right() < send.left(), "after the model, before send: {name:?} {mode:?} {send:?}");
+        assert_eq!(composer.read_with(cx, |c, _| c.shown_mode()), Some("Architect".to_string()));
+        assert_eq!(model_tip_with("Opus 5.5", Some("Medium"), Some("Architect")), "Opus 5.5, Medium, Architect");
+        composer.update(cx, |c, cx| c.set_agent_mode(None, cx));
+        settle_draw(cx);
+        assert!(cx.debug_bounds("cmp-model-mode").is_none(), "cleared, gone");
+    }
+
+    /// The smallest box with a long model and a long mode: the mode gives way (cut short with an ellipsis, then gone), so
+    /// the tail never reaches send and nothing leaves the box, in one row and in two layers.
+    #[gpui::test]
+    fn a_long_mode_gives_way_in_the_smallest_box(cx: &mut gpui::TestAppContext) {
+        let (composer, cx) = model_box(cx);
+        let long_model = "Gemini 3.1 Pro Preview Experimental";
+        let long_mode = "Architect with a very long mode name the agent chose";
+        composer.update(cx, |c, cx| {
+            c.set_tail(Tail::Model { name: long_model.into(), level: Some("High".into()) }, cx);
+            c.set_agent_mode(Some(long_mode.into()), cx);
+        });
+        for (w, tall) in [(1200.0, false), (1200.0, true), (480.0, false), (480.0, true), (360.0, false), (360.0, true)] {
+            cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(400.)));
+            composer.update(cx, |c, cx| {
+                c.set_column(w - 40.0, cx);
+                c.set_tall(tall, cx);
+            });
+            settle_draw(cx);
+            motion::skip_ahead(motion::spring::GROW.settle * 2);
+            settle_draw(cx);
+            let (boxed, tail, send) = (cx.debug_bounds("cmp-box").unwrap(), cx.debug_bounds("cmp-model").expect("the tail"), cx.debug_bounds("cmp-send-slot").unwrap());
+            assert!(tail.right() <= send.left(), "{w} {tall}: the tail stops before send: {tail:?} {send:?}");
+            assert!(tail.left() >= boxed.left() && send.right() <= boxed.right(), "{w} {tall}: inside the box: {boxed:?} {tail:?} {send:?}");
+            if let Some(mode) = cx.debug_bounds("cmp-model-mode") {
+                assert!(mode.right() <= tail.right() && f32::from(mode.size.width) <= MODE_MAX_W + 0.5, "{w} {tall}: the mode is cut to its room: {mode:?}");
+            }
+        }
+        // Wide, it shows (cut); the narrowest one row has no room for it.
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(400.)));
+        composer.update(cx, |c, cx| {
+            c.set_column(1160.0, cx);
+            c.set_tall(true, cx);
+        });
+        settle_draw(cx);
+        assert!(cx.debug_bounds("cmp-model-mode").is_some(), "control: a wide box shows the mode");
     }
 
     /// In a narrow box the tail drops its effort first ("Opus 5.5"), never a cut word, and the
