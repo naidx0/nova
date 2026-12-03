@@ -55,6 +55,11 @@ export function docProblems(doc, text, mode) {
   }
   if (mode.word === "full_autonomy") {
     for (const m of t.matchAll(/\bpilots ask (?:before|first)\b[^.]*/gi)) out.push(`${doc}: "${m[0]}"`);
+    // A new Pilot raises no card, a team workspace's admin policy can still make one ask, and Ask first asks before
+    // anything but a read, not only a risky step.
+    for (const m of t.matchAll(/\b(?:answer|approve) the approval cards as they come\b[^.]*/gi)) out.push(`${doc}: "${m[0]}"`);
+    for (const m of t.matchAll(/\bnever stops? to ask\b[^.]*/gi)) out.push(`${doc}: "${m[0]}"`);
+    for (const m of t.matchAll(/\bask first asks before a risky\b[^.]*/gi)) out.push(`${doc}: "${m[0]}"`);
   }
   return out;
 }
@@ -78,6 +83,9 @@ test("docProblems passes a doc that names the code's default and fails each plan
   assert.equal(docProblems("b.md", "Modes: **Auto** (default: reads run).", FULL).length, 2);
   assert.equal(docProblems("c.md", "New Pilots start at Full access. Pilots ask before they touch what matters.", FULL).length, 1);
   assert.equal(docProblems("d.md", "New Pilots start at Full access. The default is Auto.", FULL).length, 1);
+  assert.equal(docProblems("g.md", "New Pilots start at Full access. 4. Answer the approval cards as they come.", FULL).length, 1);
+  assert.equal(docProblems("h.md", "New Pilots start at full autonomy (Full access) and never stop to ask.", FULL).length, 1);
+  assert.equal(docProblems("i.md", "New Pilots start at Full access. A Pilot on Ask first asks before a risky action.", FULL).length, 1);
   // Another subject's default (what a friend's prompts may do) is not a Pilot's.
   assert.deepEqual(docProblems("f.md", "New Pilots start at Full access. Ask (the default for people you add): waits.", FULL), []);
   // The same doc is right when the code's default is Ask first.
