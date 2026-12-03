@@ -3390,11 +3390,13 @@ impl Store {
             "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
             params![last, body, started],
         )?;
-        // The reply's uid goes with its words onto the kept row.
+        // The reply's uid goes with its words onto the kept row: only its own rows' (ids are one sequence for every
+        // thread, so another thread's rows may sit between them).
         tx.execute(
             "UPDATE OR IGNORE sync_msg_uid SET msg_id=?2
-             WHERE msg_id=(SELECT MIN(msg_id) FROM sync_msg_uid WHERE msg_id>=?1 AND msg_id<?2)",
-            params![first, last],
+             WHERE msg_id=(SELECT MIN(b.msg_id) FROM sync_msg_uid b JOIN messages m ON m.id=b.msg_id
+                           WHERE m.thread_id=?3 AND b.msg_id>=?1 AND b.msg_id<?2)",
+            params![first, last, thread_id],
         )?;
         tx.execute(
             "DELETE FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3",
@@ -6122,6 +6124,57 @@ mod tests {
             .map(|o| o.uid)
             .collect();
         assert_eq!(replies, [one, two]);
+    }
+
+    /// Message ids are one sequence for every thread, so a reply's rows may have another thread's between them. The fold
+    /// carries only its own reply's uid onto the kept row: a reply whose first row has none (written before uids were
+    /// bound) never takes the other thread's, which stays with the message its live events named.
+    #[test]
+    fn a_fold_never_takes_another_threads_uid() {
+        let s = Store::memory_db().unwrap();
+        let (a, b) = (
+            s.create_thread("a", "claude", None).unwrap(),
+            s.create_thread("b", "claude", None).unwrap(),
+        );
+        let done = AgentEvent::Done {
+            summary: String::new(),
+        };
+        let first = s.add_run_text_events("ra", a, &["One ".into()]).unwrap()[0];
+        // A row from before uids were bound as they are written.
+        s.conn
+            .execute("DELETE FROM sync_msg_uid WHERE msg_id=?1", [first])
+            .unwrap();
+        s.add_run_text_events("rb", b, &["Bee ".into()]).unwrap();
+        let bee = s.reply_uid(b).unwrap().expect("b's reply is bound");
+        s.add_run_text_events("ra", a, &["two.".into()]).unwrap();
+        s.record_run_event_id("ra", a, "claude", "d0", &done)
+            .unwrap();
+        // The sync offers what is written so far before b's reply ends.
+        let device = s.mem_device().unwrap();
+        s.mem_ops_since(&device, 0).unwrap();
+        s.add_run_text_events("rb", b, &["hive.".into()]).unwrap();
+        s.record_run_event_id("rb", b, "claude", "d0", &done)
+            .unwrap();
+        let ops = s.mem_ops_since(&device, 0).unwrap();
+        let reply = |t: i64| -> Vec<String> {
+            let thread = s.sync_uid("thread", &t.to_string()).unwrap();
+            ops.iter()
+                .filter(|o| {
+                    o.kind == "msg"
+                        && o.body.contains(&thread)
+                        && o.body.contains("\"role\":\"agent\",\"kind\":\"text\"")
+                })
+                .map(|o| o.uid.clone())
+                .collect()
+        };
+        assert_eq!(
+            reply(b),
+            [bee.clone()],
+            "b's reply travels under its own uid"
+        );
+        let mine = reply(a);
+        assert_eq!(mine.len(), 1);
+        assert_ne!(mine[0], bee, "a's reply never took b's");
     }
 
     /// Every row a run writes here has its uid as it is written (a streamed reply's rows the reply's), so its live event
