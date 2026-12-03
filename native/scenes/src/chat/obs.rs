@@ -171,11 +171,11 @@ pub struct Stage {
     pub scrolled: bool,
 }
 
-/// A stored thread's plan windows and server as last read: when, its windows and its servers.
-type Live = (i64, Vec<LimitWindow>, Vec<Server>);
+/// A stored thread's plan windows and servers as last read.
+type Live = (Vec<LimitWindow>, Vec<Server>);
 
-/// Where a stored thread's CLI compacts as last read: its agent, the window, when, and the point.
-type Compacts = (String, u64, i64, Option<u64>);
+/// Where a stored thread's CLI compacts as last read: its agent, the window and the point.
+type Compacts = (String, u64, Option<u64>);
 
 /// How full a thread's context is, against the room it has before its CLI compacts by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,7 +273,7 @@ pub fn folder_name(path: &str) -> &str {
 }
 
 /// The place of the thread `v` shows. A stored thread's computer is read when it first draws, then at most once a
-/// minute or after a computer or a Pilot moved ([`moved`]), never per frame.
+/// minute, after a computer, its icon or a Pilot moved ([`moved`]) or the thread moved ([`forget`]), never per frame.
 pub fn place_of(v: &ThreadView, cx: &App) -> Place {
     let computer: SharedString = v.place_name(cx).unwrap_or_else(|| super::run_on::here().into());
     let icon = match (nova_data::api(cx), v.model.real.as_ref().and_then(|r| r.thread_id)) {
@@ -284,7 +284,7 @@ pub fn place_of(v: &ThreadView, cx: &App) -> Place {
                 None => {
                     read();
                     let icon = crate::computers::of_thread(&api, id);
-                    PLACES.with(|p| p.borrow_mut().insert(id, (now, icon)));
+                    PLACES.with(|p| keep(&mut p.borrow_mut(), id, now, icon));
                     icon
                 }
             }
@@ -298,7 +298,7 @@ pub fn place_of(v: &ThreadView, cx: &App) -> Place {
 /// minute (files, not per frame). No run engine: the CLI's default.
 pub fn compact_at(id: i64, agent: &str, window: u64, cx: &App) -> Option<u64> {
     let now = nova_data::now_ms();
-    if let Some(at) = COMPACTS.with(|c| c.borrow().get(&id).filter(|(a, w, read, _)| a == agent && *w == window && now - read < 60_000).map(|c| c.3)) {
+    if let Some(at) = COMPACTS.with(|c| c.borrow().get(&id).filter(|(read, (a, w, _))| a == agent && *w == window && now - read < 60_000).map(|(_, c)| c.2)) {
         return at;
     }
     read();
@@ -306,7 +306,7 @@ pub fn compact_at(id: i64, agent: &str, window: u64, cx: &App) -> Option<u64> {
         Some(live) => live.compact_at(id, agent, window),
         None => seq_providers::compact_at(agent, window, &|_| None),
     };
-    COMPACTS.with(|c| c.borrow_mut().insert(id, (agent.to_string(), window, now, at)));
+    COMPACTS.with(|c| keep(&mut c.borrow_mut(), id, now, (agent.to_string(), window, at)));
     at
 }
 
@@ -326,9 +326,9 @@ thread_local! {
     static WHOLE: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     /// Each stored thread's plan windows and server, read at most once a minute (`usage.db` and the store, not per
     /// frame), kept by thread so two threads drawn side by side never take turns over one.
-    static LIVE: RefCell<HashMap<i64, Live>> = RefCell::default();
+    static LIVE: RefCell<HashMap<i64, (i64, Live)>> = RefCell::default();
     /// Where each stored thread's CLI compacts, read at most once a minute.
-    static COMPACTS: RefCell<HashMap<i64, Compacts>> = RefCell::default();
+    static COMPACTS: RefCell<HashMap<i64, (i64, Compacts)>> = RefCell::default();
     /// Each stored thread's computer icon and when it was read ([`place_of`]).
     static PLACES: RefCell<HashMap<i64, (i64, &'static str)>> = RefCell::default();
     /// Where the card is scrolled: one card shows at a time.
@@ -339,22 +339,20 @@ thread_local! {
     static SETTINGS_STAGED: Cell<Option<Stage>> = const { Cell::new(None) };
 }
 
-#[cfg(debug_assertions)]
+#[cfg(test)]
 thread_local! {
     static READS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// How often a thread's place, plan windows, server or compaction point were read from the store and its files, or the
-/// panel's placement and minimised choices from the settings file. Debug builds only: a release build counts nothing.
+/// panel's placement and minimised choices from the settings file. Counted in the tests alone.
+#[cfg(test)]
 pub fn reads() -> usize {
-    #[cfg(debug_assertions)]
-    return READS.with(Cell::get);
-    #[cfg(not(debug_assertions))]
-    0
+    READS.with(Cell::get)
 }
 
 fn read() {
-    #[cfg(debug_assertions)]
+    #[cfg(test)]
     READS.with(|r| r.set(r.get() + 1));
 }
 
@@ -362,16 +360,32 @@ fn read() {
 /// drawn at once.
 pub const KEPT: usize = 16;
 
+/// Keeps `v` as thread `id`'s record, read at `now`. Once [`KEPT`] threads are kept, the record read longest ago goes,
+/// so the records stay few however many threads the person opens.
+fn keep<T>(records: &mut HashMap<i64, (i64, T)>, id: i64, now: i64, v: T) {
+    if records.len() >= KEPT && !records.contains_key(&id) {
+        if let Some(oldest) = records.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| *k) {
+            records.remove(&oldest);
+        }
+    }
+    records.insert(id, (now, v));
+}
+
 /// How many threads' places, plan windows and compaction points are kept.
 #[cfg(test)]
 pub fn kept() -> [usize; 3] {
     [PLACES.with(|p| p.borrow().len()), LIVE.with(|l| l.borrow().len()), COMPACTS.with(|c| c.borrow().len())]
 }
 
-/// A computer or a Pilot moved (`devices://changed`, `teammates://changed`): every thread's computer is read again when
-/// it next draws.
+/// A computer, its icon or a Pilot moved (`devices://changed`, `teammates://changed`, a computer's icon picked in
+/// Settings): every thread's computer is read again when it next draws.
 pub fn moved() {
     PLACES.with(|p| p.borrow_mut().clear());
+}
+
+/// Thread `id` moved to another computer: its computer is read again when it next draws.
+pub fn forget(id: i64) {
+    PLACES.with(|p| p.borrow_mut().remove(&id));
 }
 
 /// A scene's stage; `None` puts every choice back on the person's saved settings.
@@ -412,9 +426,13 @@ pub fn settings_staged() -> Option<Stage> {
 
 /// Where the person keeps the run details.
 pub fn placement() -> Placement {
-    PLACEMENT.with(Cell::get).unwrap_or_else(|| {
-        read();
-        Placement::parse(settings::get(PLACEMENT_KEY).as_deref())
+    PLACEMENT.with(|c| {
+        c.get().unwrap_or_else(|| {
+            read();
+            let p = Placement::parse(settings::get(PLACEMENT_KEY).as_deref());
+            c.set(Some(p));
+            p
+        })
     })
 }
 
@@ -427,9 +445,13 @@ pub fn set_placement(p: Placement) {
 
 /// Whether the person minimised a coding thread's side panel to its column.
 pub fn minimized() -> bool {
-    MINIMIZED.with(Cell::get).unwrap_or_else(|| {
-        read();
-        settings::flag(MINIMIZED_KEY, false)
+    MINIMIZED.with(|c| {
+        c.get().unwrap_or_else(|| {
+            read();
+            let on = settings::flag(MINIMIZED_KEY, false);
+            c.set(Some(on));
+            on
+        })
     })
 }
 
@@ -444,9 +466,13 @@ pub fn collapsed(v: &ThreadView) -> bool {
     if coding(v) {
         minimized()
     } else {
-        PILOT_HIDDEN.with(Cell::get).unwrap_or_else(|| {
-            read();
-            settings::flag(PILOT_HIDDEN_KEY, false)
+        PILOT_HIDDEN.with(|c| {
+            c.get().unwrap_or_else(|| {
+                read();
+                let on = settings::flag(PILOT_HIDDEN_KEY, false);
+                c.set(Some(on));
+                on
+            })
         })
     }
 }
@@ -789,8 +815,8 @@ fn live(v: &ThreadView, cx: &App) -> (Vec<LimitWindow>, Vec<Server>) {
         let windows = super::details::plan_windows(&crate::pages::home::limits::sample(now), "acc_claude_work", Some(&model));
         return (windows, Vec::new());
     };
-    if let Some((w, s)) = LIVE.with(|l| l.borrow().get(&id).filter(|(at, ..)| now - at < 60_000).map(|(_, w, s)| (w.clone(), s.clone()))) {
-        return (w, s);
+    if let Some(kept) = LIVE.with(|l| l.borrow().get(&id).filter(|(at, _)| now - at < 60_000).map(|(_, kept)| kept.clone())) {
+        return kept;
     }
     read();
     let windows = v.plan_windows(cx);
@@ -801,7 +827,7 @@ fn live(v: &ThreadView, cx: &App) -> (Vec<LimitWindow>, Vec<Server>) {
             vec![Server { at: at.into(), what: "App".into() }]
         })
         .unwrap_or_default();
-    LIVE.with(|l| l.borrow_mut().insert(id, (now, windows.clone(), servers.clone())));
+    LIVE.with(|l| keep(&mut l.borrow_mut(), id, now, (windows.clone(), servers.clone())));
     (windows, servers)
 }
 
@@ -1380,9 +1406,9 @@ fn usage(r: &Run, view: &Entity<ThreadView>, window: &mut Window, cx: &mut App) 
 }
 
 /// The usage meter's thin quiet bar ([`crate::pages::foundations::usage_corner::quiet_bar`]), `share` full in `ink`,
-/// marked at `tick` (where a window's clock stands, or where the CLI compacts), `tip` on its hover alone: the bar of
-/// the card's and Details' Context and of the side panel's meters. Named `{sel}-bar`, its mark `{sel}-tick`.
-pub(super) fn bar_line(sel: &str, share: f32, ink: Hsla, tick: Option<f32>, tip: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+/// marked at `tick` (where a window's clock stands, or where the CLI compacts), `tip` on its hover alone (none while
+/// the meter cannot say): the bar of the card's and Details' Context and of the side panel's meters. Named `{sel}-bar`, its mark `{sel}-tick`.
+pub(super) fn bar_line(sel: &str, share: f32, ink: Hsla, tick: Option<f32>, tip: Option<SharedString>, cx: &App) -> Stateful<Div> {
     use nova_kit::overlays::KitTooltip;
     let mark = cx.theme().text1;
     let (bar_sel, tick_sel) = (format!("{sel}-bar"), format!("{sel}-tick"));
@@ -1397,7 +1423,7 @@ pub(super) fn bar_line(sel: &str, share: f32, ink: Hsla, tick: Option<f32>, tip:
         .h(u(TICK_H))
         .flex()
         .items_center()
-        .kit_tooltip(tip)
+        .when_some(tip, |d, tip| d.kit_tooltip(tip))
         .child(crate::pages::foundations::usage_corner::quiet_bar(share, ink, cx))
         .children(tick)
 }
@@ -1415,7 +1441,7 @@ pub(super) fn context_lines(sel: &'static str, f: Fill, x: f32, compact: Option<
         .flex()
         .items_center()
         .gap(u(ROW_GAP))
-        .child(bar_line(sel, f.bar(), f.ink(&t), f.tick(), f.words(), cx).flex_1().min_w_0())
+        .child(bar_line(sel, f.bar(), f.ink(&t), f.tick(), Some(f.words().into()), cx).flex_1().min_w_0())
         .child(figures(f.figure(), Role::SECONDARY, t.text2).min_w(u(METER_VALUE_W)).flex().justify_end().debug_selector(move || figure));
     div().id(sel).debug_selector(move || sel.into()).flex_none().px(u(x)).flex().flex_col().child(line).children(compact.map(|c| div().flex().child(c)))
 }

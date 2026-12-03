@@ -93,7 +93,7 @@ pub enum Meter {
 
 impl Meter {
     /// How far its bar fills, 0 to 1; `None` when it cannot say: Context with no window, a plan window whose share is
-    /// not a number or below zero.
+    /// not a number or below zero. A window past its limit fills the bar and keeps its figure ("150%").
     fn fill(&self) -> Option<f32> {
         match self {
             Meter::Context(f) => (f.window > 0).then(|| f.bar()),
@@ -208,7 +208,7 @@ pub fn entries(v: &ThreadView, cx: &App) -> Vec<Entry> {
 /// Whether thread `v` has a row to list, asked without building them (the header's toggle asks every frame): a coding
 /// thread always does; a Pilot's chat once a run said how full it is or made a file.
 pub fn has_rows(v: &ThreadView, cx: &App) -> bool {
-    super::obs::coding_room(v) || v.fill(cx).is_some() || !made(&v.model.items).is_empty()
+    super::obs::coding_room(v) || v.fill(cx).is_some() || v.model.items.iter().any(|i| matches!(i, Item::Message { products, .. } if !products.is_empty()))
 }
 
 /// The rows of the files the run made, each its own icon in the column where `column` (a Pilot's chat, which has no
@@ -383,26 +383,20 @@ fn more(view: &Entity<ThreadView>, slot: &AnchorSlot, window: &mut Window, cx: &
 }
 
 thread_local! {
-    /// Where More was drawn, for the + menu to hang from.
-    static MORE_SLOT: AnchorSlot = AnchorSlot::new();
     /// The thread whose panel's More opened the + menu of panels: the menu holds that card alone while it is open.
     static MENU_FROM: std::cell::Cell<Option<EntityId>> = const { std::cell::Cell::new(None) };
-    /// Each panel as last drawn, the last drawn last ([`Drawn`]).
-    static DRAWN: std::cell::RefCell<Vec<(EntityId, Drawn)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// A scene holds the list lifted (the hovered shot) on the row (or the icon) of a key, or settled.
     static HELD: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// A scene holds the tooltip of Context's bar open.
     static HELD_TIP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(debug_assertions)]
+#[cfg(test)]
 thread_local! {
     /// The panel being drawn ([`Drawn`]).
     static NOW: std::cell::RefCell<Drawn> = std::cell::RefCell::default();
-}
-
-#[cfg(test)]
-thread_local! {
+    /// Each panel as last drawn, the last drawn last ([`Drawn`]).
+    static DRAWN: std::cell::RefCell<Vec<(EntityId, Drawn)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How often the list of the files the run made was built ([`made`]).
     static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -415,8 +409,8 @@ pub fn built() -> usize {
 
 /// How a panel was last drawn, for its tests: its lift (0 at rest, 1 lifted), the rows (or icons) lit with More as
 /// "more", each surface's ground by its name ("card", "rail": its border's alpha, its fill's alpha, whether its shadow
-/// stood), and the column's icon inks and meter rings by section key. Debug builds only: a release build records
-/// nothing.
+/// stood), and the column's icon inks and meter rings by section key. Recorded in the tests alone: no build of the app
+/// records it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drawn {
     pub lift: f32,
@@ -426,17 +420,17 @@ pub struct Drawn {
     pub rings: Vec<(SharedString, f32)>,
 }
 
-/// Records into the panel being drawn, in a debug build.
+/// Records into the panel being drawn, for the tests.
 fn note(f: impl FnOnce(&mut Drawn)) {
-    #[cfg(debug_assertions)]
+    #[cfg(test)]
     NOW.with(|n| f(&mut n.borrow_mut()));
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(test))]
     let _ = f;
 }
 
-/// Keeps the panel just drawn as the last of thread `view`.
+/// Keeps the panel just drawn as the last of thread `view`, for the tests.
 fn noted(view: EntityId) {
-    #[cfg(debug_assertions)]
+    #[cfg(test)]
     {
         let d = NOW.with(|n| n.take());
         DRAWN.with(|m| {
@@ -445,26 +439,30 @@ fn noted(view: EntityId) {
             m.push((view, d));
         });
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(test))]
     let _ = view;
 }
 
 /// The panel of thread `view` as last drawn.
+#[cfg(test)]
 pub fn drawn_in(view: EntityId) -> Option<Drawn> {
     DRAWN.with(|m| m.borrow().iter().find(|(v, _)| *v == view).map(|(_, d)| d.clone()))
 }
 
 /// The last panel drawn.
+#[cfg(test)]
 pub fn last() -> Drawn {
     DRAWN.with(|m| m.borrow().last().map(|(_, d)| d.clone()).unwrap_or_default())
 }
 
 /// The ink the last column drew each icon in, by its section's key.
+#[cfg(test)]
 pub fn inks() -> Vec<(SharedString, Hsla)> {
     last().inks
 }
 
 /// The meters' rings the last column drew, by section key, each with the share it is filled to.
+#[cfg(test)]
 pub fn rings() -> Vec<(SharedString, f32)> {
     last().rings
 }
@@ -487,6 +485,7 @@ fn held() -> Option<&'static str> {
 
 /// How the last panel's surface `of` ("card", "rail") was drawn: its border's alpha, its fill's alpha, and whether its
 /// shadow stood; `None` when it was not drawn.
+#[cfg(test)]
 pub fn ground(of: &str) -> Option<(f32, f32, bool)> {
     last().grounds.into_iter().find(|(n, _)| *n == of).map(|(_, g)| g)
 }
@@ -503,6 +502,7 @@ fn surface(d: gpui::Stateful<gpui::Div>, name: &'static str, k: f32, t: &Theme) 
 }
 
 /// How the last panel was drawn: its lift (0 at rest, 1 lifted) and the rows (or icons) lit, More as "more".
+#[cfg(test)]
 pub fn drawn() -> (f32, Vec<SharedString>) {
     let d = last();
     (d.lift, d.lit)
@@ -533,7 +533,7 @@ pub(super) fn meter(sel: &str, m: &Meter, ink: Hsla, cx: &App) -> gpui::Div {
         .flex()
         .items_center()
         .gap(u(sp_4))
-        .child(super::obs::bar_line(sel, share, fill, tick, tip.clone(), cx).flex_none().w(u(METER_W)))
+        .child(super::obs::bar_line(sel, share, fill, tick, m.fill().map(|_| tip.clone().into()), cx).flex_none().w(u(METER_W)))
         .child(figures(m.share().unwrap_or_default(), Role::META, ink).flex_none().w(u(SHARE_W)).flex().justify_end().debug_selector(move || figure))
         // A scene's held tooltip: the kit's, under the bar, where the pointer's would hang, a layer over the rows under it
         // as the pointer's is.
@@ -676,7 +676,7 @@ fn more_row(lift: f32, stop: bool, view: &Entity<ThreadView>, focused: &std::rc:
     if h > 0.5 {
         note(|n| n.lit.push("more".into()));
     }
-    let slot = MORE_SLOT.with(Clone::clone);
+    let slot = window.use_keyed_state(ElementId::Name(format!("{sel}-slot").into()), cx, |_, _| AnchorSlot::new()).read(cx).clone();
     let (host, s, key_host, key_s) = (view.clone(), slot.clone(), view.clone(), slot.clone());
     let d = div()
         .id(sel)

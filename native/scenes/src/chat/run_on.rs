@@ -141,6 +141,7 @@ impl ThreadView {
             if let Err(why) = api.device_run_turn(to.as_ref().map(|r| r.0.clone()).unwrap_or_default(), id) {
                 return overlays::toast(overlays::Toast::error(why), cx);
             }
+            super::obs::forget(id);
         }
         self.run_on = to;
         cx.notify();

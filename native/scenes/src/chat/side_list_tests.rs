@@ -1365,13 +1365,13 @@ fn moving_a_thread_to_another_computer_reads_its_icon_again(cx: &mut TestAppCont
     let (ids, _dir) = stored(cx, "side-move", &["Fix the header"]);
     let view = cx.update(|cx| stored_view(ids[0], cx));
     view.update(cx, |v, _| v.run_on = Some(("k-pc".into(), "Desk PC".into())));
-    let _ = view.read_with(cx, |v, cx| super::obs::place_of(v, cx));
+    let _ = view.read_with(cx, super::obs::place_of);
     let first = super::obs::reads();
-    let _ = view.read_with(cx, |v, cx| super::obs::place_of(v, cx));
+    let _ = view.read_with(cx, super::obs::place_of);
     assert_eq!(super::obs::reads(), first, "control: an unchanged thread's computer is kept");
     view.update(cx, |v, cx| v.set_run_on(None, cx));
     assert_eq!(view.read_with(cx, |v, _| v.run_on.clone()), None, "control: the thread now runs here");
-    let _ = view.read_with(cx, |v, cx| super::obs::place_of(v, cx));
+    let _ = view.read_with(cx, super::obs::place_of);
     assert_eq!(super::obs::reads(), first + 1, "the move reads the thread's computer again");
 }
 
