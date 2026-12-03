@@ -8,7 +8,9 @@
 //    commit (sent as a git bundle of only what the PC lacks; nothing is pushed or fetched), and copies Nova-x86_64-pc-windows-msvc.zip back;
 // 3. writes nova.json (what the app's updater reads), a .sha256 for each archive, SHA256SUMS, the installers
 //    (install.sh, install.ps1, install-node.sh) and notes.md (docs/release-notes/v<version>.md) into dist-release/;
-// 4. prints the one `gh release create` command that would publish it.
+// 4. prints the version and each sha256, signs nova.json with the release key in the login keychain (nova.json.sig,
+//    docs/SIGNING.md) and refuses to go on when the app it built would refuse that signature;
+// 5. prints the one `gh release create` command that would publish it.
 //
 // It never publishes, tags or uploads: that waits for the maintainer's yes.
 //
@@ -23,11 +25,12 @@
 //   --out <dir>        default dist-release/
 // NOVA_WIN_HOST (default pcuser@192.0.2.10) and NOVA_WIN_DIR (default C:/dev/wt-up) name the PC and its worktree.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ITEM, KEYCHAIN } from "./release-key.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const MAC = "aarch64-apple-darwin";
@@ -64,9 +67,49 @@ export function manifest({ version, notes, baseUrl, files }) {
   return { version, notes, platforms };
 }
 
-/** The files a release uploads, in a stable order: archives, checksums, the manifest, the installers. */
+/** What a release key signs before nova.json's bytes (`SIGNED_PREFIX` in crates/seq-shell/src/update.rs). */
+export const SIGNED_PREFIX = "nova-release-manifest-v1\n";
+const PKCS8 = Buffer.from("302e020100300506032b657004220420", "hex");
+const SPKI = Buffer.from("302a300506032b6570032100", "hex");
+
+/** nova.json.sig: the ed25519 signature of the prefix and the manifest's bytes, in hex, and a newline. */
+export function signManifest(bytes, seed) {
+  const key = createPrivateKey({ key: Buffer.concat([PKCS8, seed]), format: "der", type: "pkcs8" });
+  return `${sign(null, Buffer.concat([Buffer.from(SIGNED_PREFIX), bytes]), key).toString("hex")}\n`;
+}
+
+/** Whether one of `keys` (hex) signed `bytes`, as the app built with them checks. */
+export function verifies(bytes, sigText, keys) {
+  const hex = sigText.trim();
+  if (!/^[0-9a-fA-F]{128}$/.test(hex)) return false;
+  const signed = Buffer.concat([Buffer.from(SIGNED_PREFIX), bytes]);
+  return keys.some((k) => {
+    try {
+      return verify(null, signed, createPublicKey({ key: Buffer.concat([SPKI, Buffer.from(k, "hex")]), format: "der", type: "spki" }), Buffer.from(hex, "hex"));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** The keys the app is built with: `RELEASE_KEYS` in crates/seq-shell/src/update.rs. */
+export function releaseKeys(source) {
+  const m = source.match(/pub const RELEASE_KEYS: &\[&str\] = &\[([^\]]*)\];/);
+  if (!m) throw new Error("crates/seq-shell/src/update.rs has no RELEASE_KEYS");
+  return [...m[1].matchAll(/"([0-9a-fA-F]{64})"/g)].map((k) => k[1].toLowerCase());
+}
+
+/** The release key's seed, read from the login keychain; macOS asks the first time. */
+export function keychainSeed(tool = KEYCHAIN) {
+  const r = spawnSync(tool, ["find-generic-password", "-s", ITEM.service, "-a", ITEM.account, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const hex = (r.stdout ?? "").trim();
+  if (r.status !== 0 || !/^[0-9a-f]{64}$/.test(hex)) throw new Error(`no release key in your keychain (${ITEM.service}): run node scripts/release-key.mjs once first (docs/SIGNING.md)`);
+  return Buffer.from(hex, "hex");
+}
+
+/** The files a release uploads, in a stable order: archives, checksums, the manifest and its signature, the installers. */
 export function uploads(out) {
-  const keep = (n) => /\.(zip|tar\.gz|sha256)$/.test(n) || ["nova.json", "SHA256SUMS", "install.sh", "install.ps1", "install-node.sh"].includes(n);
+  const keep = (n) => /\.(zip|tar\.gz|sha256)$/.test(n) || ["nova.json", "nova.json.sig", "SHA256SUMS", "install.sh", "install.ps1", "install-node.sh"].includes(n);
   return readdirSync(out).filter(keep).sort().map((n) => path.join(out, n));
 }
 
@@ -168,7 +211,8 @@ function buildWindows(dest) {
   }
 }
 
-export function main(argv) {
+/** `opts.keychain` and `opts.keys` are what a test hands in: a stand-in keychain tool and the keys its app would hold. */
+export function main(argv, opts = {}) {
   const o = parse(argv);
   const declared = appVersion(readFileSync(path.join(ROOT, "native/Cargo.toml"), "utf8"));
   if (declared !== o.version) throw new Error(`the app is ${declared} (native/Cargo.toml); bump it to ${o.version} first`);
@@ -205,16 +249,33 @@ export function main(argv) {
   writeFileSync(path.join(o.out, "SHA256SUMS"), sums.join(""));
   rmSync(path.join(o.out, "README.txt"), { force: true });
 
+  const sigFile = path.join(o.out, "nova.json.sig");
+  rmSync(sigFile, { force: true });
+  const bytes = readFileSync(path.join(o.out, "nova.json"));
+  console.log(`\nNova ${o.version}, signed with the release key in your keychain:`);
+  for (const f of Object.values(files)) console.log(`  ${sha256(f)}  ${path.basename(f)}`);
+  console.log(`  ${createHash("sha256").update(bytes).digest("hex")}  nova.json`);
+  const seed = keychainSeed(opts.keychain);
+  const sig = signManifest(bytes, seed);
+  seed.fill(0);
+  const keys = opts.keys ?? releaseKeys(readFileSync(path.join(ROOT, "crates/seq-shell/src/update.rs"), "utf8"));
+  if (!verifies(bytes, sig, keys)) {
+    throw new Error("the app this release carries would refuse its nova.json: the key in your keychain is not in RELEASE_KEYS (crates/seq-shell/src/update.rs, docs/SIGNING.md). Nothing was signed.");
+  }
+  writeFileSync(sigFile, sig);
+
   console.log(`\nNova ${o.version} is ready in ${path.relative(process.cwd(), o.out) || "."} (nothing was published, tagged or uploaded).`);
   console.log("To publish it, after checking it, run:\n");
   console.log(`  ${ghCommand({ repo: o.repo, tag: o.tag, version: o.version, out: o.out })}\n`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function cli(argv, opts) {
   try {
-    main(process.argv.slice(2));
+    main(argv, opts);
   } catch (e) {
     console.error(`release: ${e.message}`);
     process.exit(1);
   }
 }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) cli(process.argv.slice(2));

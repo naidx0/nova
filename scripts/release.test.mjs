@@ -1,15 +1,17 @@
 // scripts/release.mjs: one command packs a Nova release for naidx0/nova and prints the one command that would publish
 // it. It must write nova.json (each platform's url, sha256 and size), a checksum per archive, the installers and the
-// notes; tag v<version> by default (overridable); refuse a version the app does not carry; and never run gh or tag.
+// notes; tag v<version> by default (overridable); refuse a version the app does not carry; sign nova.json with the key in
+// the keychain and refuse what the app it built would refuse; and never run gh or tag. A stand-in keychain tool answers
+// every run here: no test reaches the real keychain.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
-import { appVersion, summary, MAC, WIN, archive, bundleRange, windowsSteps } from "./release.mjs";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { appVersion, summary, MAC, WIN, archive, bundleRange, windowsSteps, releaseKeys, signManifest, verifies } from "./release.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "release.mjs");
@@ -22,8 +24,9 @@ test("the release takes the app's own version and the notes' opening paragraph",
   assert.ok(existsSync(path.join(ROOT, "docs", "release-notes", `v${version}.md`)), `notes for ${version}`);
 });
 
-/** Prebuilt archives in two folders, a PATH whose gh and git only record that they ran, and an out folder. */
-function fixture() {
+/** Prebuilt archives in two folders, a PATH whose gh and git only record that they ran, an out folder, and a stand-in
+ * keychain tool holding a release key made here (`keyed: false`: no key). */
+function fixture({ keyed = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "release-"));
   const mac = path.join(dir, "mac");
   const win = path.join(dir, "win");
@@ -36,10 +39,22 @@ function fixture() {
   mkdirSync(bin);
   const ran = path.join(dir, "ran.txt");
   for (const n of ["gh", "git"]) { writeFileSync(path.join(bin, n), `#!/bin/sh\necho ${n} "$@" >> "${ran}"\nexit 1\n`); chmodSync(path.join(bin, n), 0o755); }
-  return { dir, mac, win, ran, out: path.join(dir, "out"), env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
+  const k = generateKeyPairSync("ed25519");
+  const seed = k.privateKey.export({ format: "der", type: "pkcs8" }).subarray(-32).toString("hex");
+  const keychain = path.join(dir, "security");
+  writeFileSync(keychain, `#!/bin/sh\necho "$@" >> "${dir}/keychain-calls"\n${keyed ? `echo ${seed}` : "exit 44"}\n`);
+  chmodSync(keychain, 0o755);
+  const pub = k.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  return { dir, mac, win, ran, keychain, pub, out: path.join(dir, "out"), env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
 }
 
-const release = (f, ...args) => spawnSync(process.execPath, [SCRIPT, ...args, "--mac-dir", f.mac, "--out", f.out], { encoding: "utf8", windowsHide: true, env: f.env, cwd: f.dir });
+/** release.mjs as its command line runs it, with the stand-in keychain and the keys its app is built with (`keys`). */
+const release = (f, ...args) => {
+  const keys = args[0]?.keys ? args.shift().keys : [f.pub];
+  const run = path.join(f.dir, "run.mjs");
+  writeFileSync(run, `import { cli } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};\ncli(process.argv.slice(2), ${JSON.stringify({ keychain: f.keychain, keys })});\n`);
+  return spawnSync(process.execPath, [run, ...args, "--mac-dir", f.mac, "--out", f.out], { encoding: "utf8", windowsHide: true, env: f.env, cwd: f.dir });
+};
 
 test("release.mjs writes nova.json, checksums, installers and notes, and prints the gh command it never runs", { skip: process.platform === "win32" && "a POSIX fake gh" }, () => {
   const f = fixture();
@@ -62,7 +77,14 @@ test("release.mjs writes nova.json, checksums, installers and notes, and prints 
     const line = r.stdout.split("\n").find((l) => l.trim().startsWith("gh release create"));
     assert.ok(line, r.stdout);
     assert.match(line, new RegExp(`gh release create v${version.replace(/\./g, "\\.")} --repo naidx0/nova --title 'Nova ${version}' --notes-file out/notes.md --latest `));
-    for (const n of ["nova.json", "install.sh", "install.ps1", archive(MAC), `${archive(WIN)}.sha256`]) assert.ok(line.includes(`out/${n}`), `uploads ${n}`);
+    for (const n of ["nova.json", "nova.json.sig", "install.sh", "install.ps1", archive(MAC), `${archive(WIN)}.sha256`]) assert.ok(line.includes(`out/${n}`), `uploads ${n}`);
+    const bytes = readFileSync(path.join(f.out, "nova.json"));
+    assert.ok(verifies(bytes, readFileSync(path.join(f.out, "nova.json.sig"), "utf8"), [f.pub]), "nova.json is signed by the keychain's key");
+    for (const [n, sum] of [[archive(MAC), sha("mac-zip")], [archive(WIN), sha("win-zip")], ["nova.json", sha(bytes)]]) {
+      assert.ok(r.stdout.indexOf(`  ${sum}  ${n}\n`) >= 0 && r.stdout.indexOf(`  ${sum}  ${n}\n`) < r.stdout.indexOf("gh release create"), `${n}'s sha256 is shown before`);
+    }
+    assert.match(r.stdout, new RegExp(`Nova ${version.replace(/\./g, "\\.")}, signed with the release key in your keychain`));
+    assert.equal(readFileSync(path.join(f.dir, "keychain-calls"), "utf8"), "find-generic-password -s nova-release-key -a nova -w\n");
     assert.ok(!line.includes("notes.md out/notes.md") && !line.includes("README"), "the notes go in the body, not as an asset");
     assert.match(r.stdout, /nothing was published, tagged or uploaded/);
     assert.equal(existsSync(f.ran), false, "gh and git were never run");
@@ -83,6 +105,50 @@ test("release.mjs takes another tag with one flag, and refuses a version the app
     assert.match(wrong.stderr, new RegExp(`the app is ${version.replace(/\./g, "\\.")} .*bump it to 99\\.0\\.0 first`));
     assert.equal(existsSync(f.ran), false);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("release.mjs refuses to publish a manifest the app it built would refuse", { skip: process.platform === "win32" && "a POSIX fake gh" }, () => {
+  const f = fixture();
+  try {
+    const other = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+    for (const keys of [[other], []]) {
+      const r = release(f, { keys }, version, "--no-windows");
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.match(r.stderr, /the app this release carries would refuse its nova\.json: the key in your keychain is not in RELEASE_KEYS/);
+      assert.equal(existsSync(path.join(f.out, "nova.json.sig")), false, "no signature is left");
+      assert.ok(!r.stdout.includes("gh release create"), "no command to publish it");
+    }
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("release.mjs refuses when the keychain has no release key", { skip: process.platform === "win32" && "a POSIX fake gh" }, () => {
+  const f = fixture({ keyed: false });
+  try {
+    const r = release(f, version, "--no-windows");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /no release key in your keychain \(nova-release-key\): run node scripts\/release-key\.mjs once first/);
+    assert.equal(existsSync(path.join(f.out, "nova.json.sig")), false);
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("release.mjs reads the keys the app is built with from update.rs", () => {
+  const a = "ab".repeat(32);
+  const b = "CD".repeat(32);
+  assert.deepEqual(releaseKeys(`pub const RELEASE_KEYS: &[&str] = &[\n    "${a}",\n    // rotated in\n    "${b}",\n];`), [a, b.toLowerCase()]);
+  assert.deepEqual(releaseKeys("pub const RELEASE_KEYS: &[&str] = &[];"), []);
+  assert.throws(() => releaseKeys("pub const KEYS: &[&str] = &[];"), /has no RELEASE_KEYS/);
+  for (const k of releaseKeys(readFileSync(path.join(ROOT, "crates", "seq-shell", "src", "update.rs"), "utf8"))) assert.match(k, /^[0-9a-f]{64}$/);
+});
+
+test("the signed fixture is what release.mjs signs today", () => {
+  const dir = path.join(ROOT, "tests", "fixtures", "signed-update");
+  const bytes = readFileSync(path.join(dir, "nova.json"));
+  const seed = createHash("sha256").update("nova test-only release key: signs nothing real").digest();
+  const sig = signManifest(bytes, seed);
+  assert.equal(readFileSync(path.join(dir, "nova.json.sig"), "utf8"), sig, "crates/seq-shell/src/update.rs verifies this file");
+  const pub = createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  assert.ok(verifies(bytes, sig, [pub]));
+  assert.equal(verifies(Buffer.concat([bytes, Buffer.from(" ")]), sig, [pub]), false, "one byte more");
 });
 
 test("the PC gets only the commits it lacks, counted from the ones it already has (its git cannot fetch over ssh)", () => {

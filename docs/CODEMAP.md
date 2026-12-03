@@ -370,7 +370,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/thread_sessions.rs` | `Api::session_start` (J7: a new session on this computer or, targeted at a linked device of the person's own, through `ask_device` on that computer), `Api::thread_sessions` and `Api::session_prompt` (J1): the lead thread's session rows, and a prompt to a session by id queued behind a working one or resumed as an idle one's next turn |
 | `crates/seq-shell/src/trace.rs` | the Trace page commands: documents a thread wrote, one document's trace, kept step output |
 | `crates/seq-shell/src/turn.rs` | one agent turn the way every caller starts one: folder, role, the recorded message, failover, the settle, automation runs, worktree calls |
-| `crates/seq-shell/src/update.rs` | the app updating itself: the release feed check, the verified download, the staged exe and its swap on the next start |
+| `crates/seq-shell/src/update.rs` | the app updating itself: the release feed check, a manifest taken only when Nova's release key signed it (anything else refuses the check), the verified download, the staged exe and its swap on the next start |
 | `crates/seq-shell/src/usage_people.rs` | shared usage: each run stamped with who asked its prompt, and `usage_by_person`, who ran what on whose plan |
 | `crates/seq-shell/src/workspaces.rs` | workspace commands: many projects and repos; invites cover the linked ones |
 
@@ -448,7 +448,8 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `scripts/relay-clients.mjs` | connects N authenticated clients to a seq-relay room for the relay measurement |
 | `scripts/release-linux-node.sh` | adds the Linux servers' seq-node (aarch64 and x86_64 musl) to a local release, built in Docker on the Mac, each with a checksum |
 | `scripts/release-local.sh` | the Mac release built on this machine: builds seqd, seq-node and the app in a slot, checks the size cap, and packs release.yml's archives with checksums into dist-release/ |
-| `scripts/release.mjs` | one command packs a Nova release for naidx0/nova: the Mac archives, the Windows pair built on the PC over ssh, nova.json (what the updater reads), checksums, installers and notes in dist-release/; prints the one `gh release create` command and never publishes |
+| `scripts/release-key.mjs` | the one command that makes Nova's release key: the seed goes to the keychain tool's standard input only, the public key is printed for RELEASE_KEYS (docs/SIGNING.md) |
+| `scripts/release.mjs` | one command packs a Nova release for naidx0/nova: the Mac archives, the Windows pair built on the PC over ssh, nova.json (what the updater reads) signed with the keychain's release key, checksums, installers and notes in dist-release/; refuses what its own build would refuse, prints the one `gh release create` command and never publishes |
 | `scripts/remote-gate.mjs` | second gate runner: every eligible touched gate goes over ssh to another machine first (WSL Linux on the PC); native changes stay here |
 | `scripts/render-captures.mjs` | renders shots/core-*.txt to PNG with headless Chrome |
 | `scripts/repomap.mjs` | writes .sequence/map.md and map-index.json: defs and imports per file, most-imported first, at 1k/4k/16k token budgets |
