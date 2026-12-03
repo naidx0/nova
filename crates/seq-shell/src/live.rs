@@ -244,6 +244,88 @@ pub struct Live {
     pub sessions: crate::sessions::Sessions,
     /// A warm session's harness identity (the run id its `seqd mcp` was started with) -> the turn running on it now.
     aliases: Mutex<HashMap<String, String>>,
+    /// Who watches a thread's live run here: each gets its events stamped with their messages' uids.
+    pub taps: Arc<Taps>,
+}
+
+/// A run's live event with the uid of the stored message it is, or joins (a streamed reply's): the uid the message
+/// travels under in the op log, so a computer that watched it live knows it when it arrives there. `None` for an event
+/// stored as no message (a session, usage) and for an imported thread's.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Stamped {
+    #[serde(flatten)]
+    pub ev: AgentEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+}
+
+/// One watcher of a thread's live run ([`Taps::watch`]).
+pub type Tap = Arc<dyn Fn(&Stamped) + Send + Sync>;
+
+/// The watchers of each thread's live run on this computer.
+#[derive(Default)]
+pub struct Taps {
+    by_thread: Mutex<HashMap<i64, Vec<(u64, Tap)>>>,
+    next: AtomicU64,
+}
+
+impl Taps {
+    /// `tap` gets every event of thread `thread`'s runs from now on, stamped, until [`Taps::unwatch`] with the id given.
+    pub fn watch(&self, thread: i64, tap: Tap) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.by_thread
+            .lock()
+            .unwrap()
+            .entry(thread)
+            .or_default()
+            .push((id, tap));
+        id
+    }
+
+    pub fn unwatch(&self, thread: i64, id: u64) {
+        let mut by = self.by_thread.lock().unwrap();
+        if let Some(taps) = by.get_mut(&thread) {
+            taps.retain(|(i, _)| *i != id);
+            if taps.is_empty() {
+                by.remove(&thread);
+            }
+        }
+    }
+
+    fn of(&self, thread: i64) -> Vec<Tap> {
+        self.by_thread
+            .lock()
+            .unwrap()
+            .get(&thread)
+            .map(|t| t.iter().map(|(_, f)| f.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Hand `ev` to thread `thread`'s watchers with the uid of its message: row `row` when it stored one, the reply's
+    /// for a piece of text. Nothing is read when nobody watches.
+    fn out(&self, store: &Mutex<Store>, thread: i64, row: Option<i64>, ev: &AgentEvent) {
+        let taps = self.of(thread);
+        if taps.is_empty() {
+            return;
+        }
+        let uid = {
+            let s = store.lock().unwrap();
+            match (ev, row) {
+                (AgentEvent::Text { .. }, _) => s.reply_uid(thread),
+                (_, Some(row)) => s.message_uid(row),
+                (_, None) => Ok(None),
+            }
+            .ok()
+            .flatten()
+        };
+        let stamped = Stamped {
+            ev: ev.clone(),
+            uid,
+        };
+        for tap in taps {
+            tap(&stamped);
+        }
+    }
 }
 
 /// What a turn's session was opened with: its agent, project folder, the model and effort it asked for, its depth.
@@ -958,6 +1040,7 @@ impl Live {
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
+            taps: Default::default(),
             starts: Mutex::default(),
             sessions: Default::default(),
             aliases: Mutex::default(),
@@ -3835,6 +3918,7 @@ impl Live {
         let account_id = self.account_for(thread_id, &agent).account_id;
         let hide = self.proof_scrubber(thread_id);
         let live = self.clone();
+        let taps = self.taps.clone();
         crate::rt::spawn(async move {
             let result = pump_events_hiding_for_run(
                 run_id,
@@ -3848,6 +3932,7 @@ impl Live {
                 rx,
                 emit,
                 hide,
+                Some(taps),
                 resume,
             )
             .await;
@@ -4549,6 +4634,7 @@ async fn pump_events_hiding(
         rx,
         emit,
         hide,
+        None,
         resume,
     )
     .await
@@ -4567,6 +4653,7 @@ async fn pump_events_hiding_for_run(
     rx: mpsc::Receiver<AgentEvent>,
     emit: impl Fn(AgentEvent) -> bool + Send + 'static,
     hide: crate::peers::sanitize::Hide,
+    taps: Option<Arc<Taps>>,
     resume: Option<ResumeContext>,
 ) -> Result<(), String> {
     pump_events_hiding_inner(
@@ -4581,6 +4668,7 @@ async fn pump_events_hiding_for_run(
         rx,
         emit,
         hide,
+        taps,
         resume,
     )
     .await
@@ -4599,6 +4687,7 @@ async fn pump_events_hiding_inner(
     mut rx: mpsc::Receiver<AgentEvent>,
     emit: impl Fn(AgentEvent) -> bool + Send + 'static,
     hide: crate::peers::sanitize::Hide,
+    taps: Option<Arc<Taps>>,
     resume: Option<ResumeContext>,
 ) -> Result<(), String> {
     const TEXT_BATCH: usize = 32;
@@ -4682,7 +4771,11 @@ async fn pump_events_hiding_inner(
                     return Err(error);
                 }
                 for ev in text_events {
-                    if viewer && !emit(sequence_core::proof::shared_step(ev)) {
+                    let ev = sequence_core::proof::shared_step(ev);
+                    if let Some(taps) = &taps {
+                        taps.out(&store, thread_id, None, &ev);
+                    }
+                    if viewer && !emit(ev) {
                         viewer = false;
                     }
                 }
@@ -4703,6 +4796,7 @@ async fn pump_events_hiding_inner(
                 &mut session_id,
                 &mut model,
                 &hide,
+                taps.as_deref(),
                 &mut viewer,
                 &emit,
             )
@@ -4736,6 +4830,7 @@ async fn pump_events_hiding_inner(
             &mut session_id,
             &mut model,
             &hide,
+            taps.as_deref(),
             &mut viewer,
             &emit,
         )
@@ -4796,6 +4891,7 @@ fn process_live_event(
     session_id: &mut String,
     model: &mut String,
     hide: &crate::peers::sanitize::Hide,
+    taps: Option<&Taps>,
     viewer: &mut bool,
     emit: &impl Fn(AgentEvent) -> bool,
 ) -> Result<(), String> {
@@ -4849,7 +4945,7 @@ fn process_live_event(
             store, usage, run_id, thread_id, agent, account_id, session_id, model, class, &ev,
         );
     }
-    {
+    let row = {
         // A finished step also leaves its proof row (docs/TRACE.md): the output's hash and a copy of it with this
         // computer's folders hidden and secrets redacted (the copy never leaves this machine).
         let s = store.lock().unwrap();
@@ -4949,13 +5045,18 @@ fn process_live_event(
                 s.add_step_proof(&r).map_err(|e| e.to_string())?;
             }
         }
-    }
+        kept.ok().flatten()
+    };
     // Native continuation: a finished turn keeps its vendor session; a failed one drops it, so a session that
     // cannot be resumed is never tried twice. The sessions other seats set aside are theirs and stay.
     if matches!(&ev, AgentEvent::Error { .. }) {
         let _ = store.lock().unwrap().drop_resume(thread_id);
     }
-    if *viewer && !emit(sequence_core::proof::shared_step(ev)) {
+    let ev = sequence_core::proof::shared_step(ev);
+    if let Some(taps) = taps {
+        taps.out(store, thread_id, row, &ev);
+    }
+    if *viewer && !emit(ev) {
         *viewer = false;
     }
     Ok(())
@@ -8959,6 +9060,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A watched run's events carry the uid their message travels under in the op log: each piece of a streamed reply
+    /// the reply's one uid from its first piece on, a step its own. A computer that watched the run then knows each
+    /// message when the log brings it.
+    #[tokio::test]
+    async fn a_watched_runs_events_carry_the_uids_their_messages_travel_under() {
+        let dir = scratch("tap-uids");
+        let TestApp { live, .. } = live_app(&dir, vec![]);
+        let thread = live
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("t", "claude", None)
+            .unwrap();
+        let seen: Arc<Mutex<Vec<Stamped>>> = Default::default();
+        let into = seen.clone();
+        let tap = live.taps.watch(
+            thread,
+            Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
+        );
+        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
+            "label": "Read", "target": "src/form.tsx", "status": "done", "id": "toolu_1"}))
+        .unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        // Two pieces queued together are stored as one batch; the piece after the step on its own.
+        for ev in [
+            text("Reading "),
+            text("it."),
+            step,
+            text("Done."),
+            AgentEvent::Done {
+                summary: String::new(),
+            },
+        ] {
+            tx.send(ev).await.unwrap();
+        }
+        drop(tx);
+        live.pump(thread, "claude".into(), rx, |_| true, |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        live.taps.unwatch(thread, tap);
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        let s = live.store.lock().unwrap();
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg")
+            .map(|o| o.uid)
+            .collect();
+        let mut stamped: Vec<String> = seen.iter().filter_map(|e| e.uid.clone()).collect();
+        stamped.dedup();
+        assert_eq!(stamped, travelled, "{seen:?}");
+        assert_eq!(
+            travelled.len(),
+            4,
+            "the first reply, the step, the second reply, the end"
+        );
+        assert_eq!(seen[0].uid, seen[1].uid, "one reply, one uid");
+        assert_eq!(
+            serde_json::to_value(&seen[0]).unwrap(),
+            json!({"type": "text", "delta": "Reading ", "uid": travelled[0]}),
+            "the uid sits beside the event's own fields"
+        );
+        drop(s);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A signed-in provider account in this test app's own accounts db (no credential is written).
     fn connect_provider(dir: &std::path::Path, provider: &str) {
         let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
@@ -11038,6 +11211,7 @@ mod tests {
             |_| true,
             crate::peers::sanitize::Hide::default(),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -12150,6 +12324,7 @@ first ask"
                 &mut session,
                 &mut model,
                 &crate::peers::sanitize::Hide::default(),
+                None,
                 &mut viewer,
                 &|ev| {
                     emitted.lock().unwrap().push(ev);
@@ -12203,6 +12378,7 @@ first ask"
             &mut session,
             &mut model,
             &crate::peers::sanitize::Hide::default(),
+            None,
             &mut viewer,
             &|ev| {
                 emitted.lock().unwrap().push(ev);
@@ -12247,6 +12423,7 @@ first ask"
             &mut session,
             &mut model,
             &crate::peers::sanitize::Hide::default(),
+            None,
             &mut viewer,
             &|ev| {
                 emitted.lock().unwrap().push(ev);
@@ -12545,6 +12722,7 @@ first ask"
             prx,
             |_| true,
             crate::peers::sanitize::Hide::default(),
+            None,
             None,
         )
         .await
@@ -16100,6 +16278,7 @@ for line in sys.stdin:
                 |_| true,
                 crate::peers::sanitize::Hide::default(),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -16119,6 +16298,7 @@ for line in sys.stdin:
                 run(true),
                 |_| true,
                 crate::peers::sanitize::Hide::default(),
+                None,
                 None,
             )
             .await
@@ -16174,6 +16354,7 @@ for line in sys.stdin:
                 rx,
                 |_| true,
                 crate::peers::sanitize::Hide::default(),
+                None,
                 None,
             )
             .await
@@ -20881,6 +21062,7 @@ for line in sys.stdin:
                 &mut session_id,
                 &mut model,
                 &crate::peers::sanitize::Hide::default(),
+                None,
                 &mut viewer,
                 &|_| true,
             )

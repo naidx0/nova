@@ -4141,7 +4141,11 @@ The same chain carries the person's other state, each kind folded by its own rul
   append-only union. `thread` is the thread's uid; a thread first seen materializes with `title` and `agent`. `dm` is
   the Pilot whose DM the thread is: the message lands in that Pilot's DM on the receiving computer (its own DM there
   when it has one, else this thread becomes it), so both computers read one conversation. A reply still streaming joins
-  only once it is folded into one row; an imported thread's messages never travel.
+  only once it is folded into one row (`coalesce_reply`, before the event that ends it; it folds even when search has
+  already indexed the reply's first rows, and rewrites that search entry); an imported thread's messages never travel.
+  A message's uid is bound when it is written (`sync_msg_uid`; a streamed reply's at its first row, carried onto the
+  row it is folded into), so its live event carries it before the log takes it: `Store::message_uid(id)` is the uid
+  row `id` is or will be logged under, `Store::reply_uid(thread)` the newest streamed reply's until it is logged.
 - `thread` (uid: the thread's): `{ title, agent, kind, topic, created_at, settled_at, color, pinned, archived, parent,
   dm }`, the thread as the person sees it; the newest op of a thread wins. `parent` is its parent's uid (a side thread
   keeps the parent it was made under), `dm` as in `msg` (a plain copy of a DM an older build made folds into the
@@ -4152,7 +4156,9 @@ The same chain carries the person's other state, each kind folded by its own rul
   the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
   thread keeps whose it is (`sync_thread_owner`; one first seen in a `msg` op is the writer's until its `thread` op
   says, and one taken before thread state travelled is marked once): `Store::thread_owner(id)` gives
-  `{ device, project }`, `None` for a thread this computer owns. seq-shell's `run_route` reads it as
+  `{ device, project, key }`, `None` for a thread this computer owns. `key` is the owner's machine key (hex) as the
+  device circle named `device` when the device sync first saw the copy (`Store::key_thread_owners`, after each round),
+  kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as
   `RunRoute::Elsewhere(name)`: the thread list names that computer (`thread_computers`, by the device circle's id) and a
   turn sent in the copy is refused, "This thread runs on <name>. Continue it there.", never started here with no
   folder.
@@ -4197,6 +4203,16 @@ never offered. In the app (`seq_shell::peers::sync::spawn`, started with the pee
 on its own thread on events only (`on_mem_ops`, the network, a peer command; 500 ms doubling to 60 s while a round with
 a connected member is half open), keeps pinned keys and heads in the peer store under `sync`, and after taking notes
 emits `memory://changed` with `{ uids, synced }`: the changed notes' uids (at most 64) and how many operations were new.
+
+### A run watched live (`seq_shell::live::Taps`)
+
+`Live.taps.watch(thread, tap)` hands `tap` every event of thread `thread`'s runs on this computer from then on, until
+`unwatch(thread, id)`, as `Stamped { ev, uid? }`: in JSON the event's own fields with `uid` beside them, e.g.
+`{ "type": "text", "delta": "Reading ", "uid": "<32 hex>" }`. `uid` is the one the event's message travels under in the
+op log (`msg`), so a computer that watched the run knows each message when the log brings it: every piece of a streamed
+reply carries the reply's, a stored event its own row's. An event stored as no message (a session, usage, an artifact)
+and an imported thread's carry none. The events are stored before a watcher gets them, and nothing is read when nobody
+watches.
 
 ## Your computers as one place (`sequence_core::envapi`, `seq_peer::env`, `seq_shell::peers::env`)
 
