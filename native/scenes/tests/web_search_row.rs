@@ -1,6 +1,7 @@
 //! The Web search row on Tools, in each state a person meets it: not connected (Connect, and the cost said before
 //! anything is spent), waiting for its sign-in (Sign in, Advanced for a key, the cost still said), connected (Manage,
-//! the cost line gone) and out of credits (Nova's words where the row says what it does, and Try again).
+//! the cost line gone) and out of credits (Nova's words where the row says what it does, when the credits come back,
+//! and only what can end it: Sign in, a key under Advanced).
 
 use gpui::{TestAppContext, VisualTestContext};
 use nova_scenes::Nova;
@@ -51,9 +52,13 @@ fn connected_shows_manage_and_no_cost_line(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn out_of_credits_reads_broken_with_try_again(cx: &mut TestAppContext) {
+fn out_of_credits_offers_only_what_can_end_it_and_says_when_the_credits_come_back(cx: &mut TestAppContext) {
     let mut v = scene(cx, "614wx");
-    assert!(drawn(&mut v, "connector-web-search-retry"), "Try again beside the row");
+    // Try again only lists the tools, which costs nothing and so can never clear it.
+    assert!(!drawn(&mut v, "connector-web-search-retry"), "no Try again: it cannot end out of credits");
+    assert!(drawn(&mut v, "connector-web-search-sign-in"), "signing in ends it");
+    assert!(drawn(&mut v, "connector-web-search-advanced"), "another key ends it, folded under Advanced");
+    assert!(drawn(&mut v, "connector-web-search-back"), "one line says when the credits come back");
     assert!(drawn(&mut v, "connector-manage-web-search"), "still set up");
     assert!(!drawn(&mut v, "connector-web-search-note"));
 }

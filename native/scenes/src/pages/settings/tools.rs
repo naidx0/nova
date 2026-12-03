@@ -405,6 +405,9 @@ fn try_again(sel: String, id: String, busy: bool) -> Div {
 const WAITING: &str = "Waiting for sign-in";
 /// What a row whose server failed when it was last asked says at its end.
 const NOT_WORKING: &str = "Not working";
+/// When a row out of the month's free credits gets them back: the code holds it until the month turns, and knows no
+/// date of the service's own.
+const CREDITS_BACK: &str = "The free credits come back when the month turns.";
 
 /// The tools whose Connectors row waits for its sign-in, by catalogue id and by connector id: their tiles read the
 /// row's state, never a second one.
@@ -1016,7 +1019,12 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let line = sign_in_line(id).flatten();
     let busy = line.as_ref().is_some_and(|l| !matches!(l, Connect::Failed { .. }));
     let waits = r.state == ToolState::NeedsSignIn && k.auth == Auth::OAuth && k.kind == Kind::Http;
-    let again = (waits && !busy).then(|| {
+    // Out of the month's credits: only a call that goes through, a new key or a sign-in ends it, so the row offers the
+    // last two, never Try again (listing the tools costs nothing and proves nothing).
+    let credits = nova_data::sequence_core::connectors::limit_words(nova_data::sequence_core::connectors::Limit::Credits);
+    let spent = r.state == ToolState::Broken && r.why.as_deref() == Some(credits);
+    let offers = waits || spent;
+    let again = (offers && !busy).then(|| {
         let c = r.connector.clone();
         let b = Button::setting(ElementId::Name(format!("connector-sign-in-{id}").into()), "Sign in", nova_kit::controls::ButtonKind::Secondary).on_click(move |_, _, cx| sign_in(id, c.clone(), cx));
         div().debug_selector(move || format!("connector-{id}-sign-in")).child(b)
@@ -1024,13 +1032,14 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     // #771: beside its Sign in a waiting row drops the words, so the row fits a 720 window at Large text. Good Company:
     // no status dot, the Sign in button says what it waits for.
     let state = if again.is_some() { div() } else { state };
-    let retry = r.connector.clone().filter(|_| r.state == ToolState::Broken).map(|c| {
+    let retry = r.connector.clone().filter(|_| r.state == ToolState::Broken && !spent).map(|c| {
         let busy = super::mcp_add::checking(&c, cx);
         try_again(format!("connector-{id}-retry"), c, busy)
     });
     let right = div().flex().items_center().gap(u(12.)).child(state.debug_selector(move || format!("connector-{id}-state"))).children(again).children(retry).child(action);
-    let open = token_form(id, cx).filter(|_| !waits || advanced_open(id, cx)).or_else(|| (waits && advanced_open(id, cx)).then(|| token_field(id, cx)));
-    let fold = waits && !busy;
+    let open = token_form(id, cx).filter(|_| !offers || advanced_open(id, cx)).or_else(|| (offers && advanced_open(id, cx)).then(|| token_field(id, cx)));
+    let fold = offers && !busy;
+    let back = spent.then(|| under().debug_selector(move || format!("connector-{id}-back")).child(label(CREDITS_BACK, Role::META, cx.theme().text3)));
     let renew = r.why.as_deref().filter(|_| waits && line.is_none()).map(|why| renew_line(id, why, cx));
     // What to know before connecting it (a search's cost), until it is connected.
     let before = matches!(r.state, ToolState::Available | ToolState::NeedsSignIn) && !k.note.is_empty();
@@ -1043,8 +1052,8 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
     let row = list_row(ElementId::Name(format!("connector-{id}").into()), k.name, brand(k.logo, ROW_ICON, cx))
         .sub(sub)
         .right(right)
-        .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold && note.is_none());
-    let mut d = div().debug_selector(move || format!("connector-{id}")).child(row).children(note);
+        .last(last && open.is_none() && line.is_none() && renew.is_none() && !fold && note.is_none() && back.is_none());
+    let mut d = div().debug_selector(move || format!("connector-{id}")).child(row).children(note).children(back);
     if let Some(l) = &line {
         // Under the row's text, as the token field is.
         let mut l2 = super::providers::connect_line(id, l, cx).pl(u(SUB_X));
@@ -1062,7 +1071,7 @@ fn connector_row(r: &CatalogRow, last: bool, cx: &mut App) -> Div {
         d = d.child(advanced(id, cx));
     }
     if let Some(field) = open {
-        if !waits {
+        if !offers {
             d = d.child(not_yet(id, TOKEN_NOT_YET, cx));
         }
         let f2 = field.clone();
@@ -2242,6 +2251,20 @@ mod tests {
         let (_nova, cx) = cx.add_window_view(|_, _| crate::Nova::new(nova_shell::Route::SettingsPage("tools".into()), nova_shell::Chrome::Mac));
         cx.run_until_parked();
         cx
+    }
+
+    /// A Web search row broken for a reason that is not its credits keeps Try again (the server may answer now) and no
+    /// credits line; out of credits says when they come back in words, never a date the code does not have.
+    #[gpui::test]
+    fn web_search_broken_for_another_reason_keeps_try_again(cx: &mut gpui::TestAppContext) {
+        use nova_data::sequence_core::connectors::WEB_SEARCH;
+        super::stage_row(WEB_SEARCH, super::ToolState::Broken, Some("the server did not answer".into()));
+        let cx = tools_window(cx);
+        assert!(cx.debug_bounds("connector-web-search-retry").is_some(), "Try again");
+        assert!(cx.debug_bounds("connector-web-search-back").is_none(), "no credits line");
+        assert!(cx.debug_bounds("connector-web-search-sign-in").is_none());
+        assert!(!super::CREDITS_BACK.chars().any(|c| c.is_ascii_digit()), "no date: {}", super::CREDITS_BACK);
+        assert!(super::CREDITS_BACK.contains("month"), "{}", super::CREDITS_BACK);
     }
 
     /// #771: each service is drawn once with one Connect: no tile repeats a Connectors row, and an unconnected tile
