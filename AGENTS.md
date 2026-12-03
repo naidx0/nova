@@ -39,8 +39,8 @@ cargo fmt --all -- --check                                            # ci: lint
 cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint
 node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
 cargo nextest run --workspace --locked                                # ci: rust (cargo test --workspace also works)
-cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run  # ci: macos, windows (the app and the tests)
-cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: macos, windows
+cargo nextest run --locked --manifest-path native/Cargo.toml --workspace --no-run  # ci: linux, macos, windows (the app and the tests)
+cargo nextest run --locked --manifest-path native/Cargo.toml --workspace  # ci: linux, macos; windows-tests (not required)
 cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings  # ci: linux
 python3 native/tools/bundle_macos_test.py                             # ci: macos
 cargo build --release -p sequence-daemon                              # target/release/seqd
