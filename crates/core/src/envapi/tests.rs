@@ -333,3 +333,24 @@ fn a_file_swapped_for_a_link_after_the_check_is_refused() {
         "the swapped link is refused: {got:?}"
     );
 }
+
+/// Whether a file is text is decided by its first 8 KiB, wherever the page starts: a binary file read past 8 KiB is
+/// still binary.
+#[test]
+fn a_binary_file_is_binary_at_any_offset() {
+    let p = pc();
+    let bin = p.app.join("blob.bin");
+    let mut bytes = vec![0u8; 16];
+    bytes.extend(std::iter::repeat_n(b'a', 20_000));
+    std::fs::write(&bin, &bytes).unwrap();
+    let path = bin.to_string_lossy().into_owned();
+    for offset in [0, 9_000] {
+        let f = file_read(&p.roots, &path, offset).unwrap();
+        assert!(
+            f.binary && f.text.is_empty(),
+            "offset {offset}: binary {} with {} bytes of text",
+            f.binary,
+            f.text.len()
+        );
+    }
+}

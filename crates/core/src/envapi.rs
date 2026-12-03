@@ -323,6 +323,12 @@ fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiEr
         return Err(ApiError::invalid(format!("{path} is not a file.")));
     }
     let total = meta.len();
+    // Text or not is the file's first 8 KiB, whatever page is asked for.
+    let mut head = Vec::new();
+    f.by_ref()
+        .take(TEXT_PROBE as u64)
+        .read_to_end(&mut head)
+        .map_err(unreadable)?;
     let start = (offset as u64).min(total);
     f.seek(SeekFrom::Start(start)).map_err(unreadable)?;
     // Three bytes more than a page, so a character cut at the end can be finished.
@@ -330,7 +336,7 @@ fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiEr
     f.take(READ_PAGE as u64 + 3)
         .read_to_end(&mut buf)
         .map_err(unreadable)?;
-    if buf[..buf.len().min(8192)].contains(&0) {
+    if head.contains(&0) {
         return Ok(EnvFile {
             path: shown(&real),
             offset: start as usize,
@@ -357,6 +363,9 @@ fn read_allowed(real: &Path, path: &str, offset: usize) -> Result<EnvFile, ApiEr
         binary: false,
     })
 }
+
+/// The bytes from a file's start that say whether it is text: none of them is a zero byte.
+const TEXT_PROBE: usize = 8192;
 
 /// `real` opened to read, never through a link at its last part (a link there is refused on Unix and opened as the
 /// link itself on Windows, which [`read_allowed`] then refuses).
