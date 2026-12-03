@@ -5886,6 +5886,32 @@ mod tests {
         assert_eq!(rows(&t.m[1]), vec![], "and the row that named no computer");
     }
 
+    /// An ask to link again the store did not keep changes nothing: the error comes back and the computer is still
+    /// out, in memory as in the store. Once the store writes, the ask goes in.
+    #[test]
+    fn an_ask_to_link_again_the_store_did_not_keep_changes_nothing() {
+        let net = MemNetwork::new();
+        let mut t = Trio::new(&net);
+        let home = t.m[0].key();
+        t.m[1].on_ended_there(home, "Home PC".into()).unwrap();
+        for (name, on) in [("reject_rejoin_i", "INSERT"), ("reject_rejoin_u", "UPDATE")] {
+            let sql = format!(
+                "CREATE TRIGGER {name} BEFORE {on} ON kv WHEN NEW.key='device_rejoin' \
+                 BEGIN SELECT RAISE(FAIL,'blocked'); END;"
+            );
+            t.m[1].db.test_sql(&sql).unwrap();
+        }
+        assert!(t.m[1].link_by_account_again().is_err(), "the storage error");
+        assert_eq!(t.m[1].rejoin(), Some(Rejoin::Out), "still out in memory");
+        let stored: Option<Rejoin> = t.m[1].db.get("device_rejoin").unwrap().flatten();
+        assert_eq!(stored, Some(Rejoin::Out), "and in the store");
+        for name in ["reject_rejoin_i", "reject_rejoin_u"] {
+            t.m[1].db.test_sql(&format!("DROP TRIGGER {name}")).unwrap();
+        }
+        assert!(t.m[1].link_by_account_again().unwrap());
+        assert_eq!(t.m[1].rejoin(), Some(Rejoin::Asking));
+    }
+
     /// What the native app reads before it starts anything of peer chats (store::on_record): a link, an unlink still
     /// to send, or a circle with another computer is a paired computer; a circle of one is not.
     #[test]
