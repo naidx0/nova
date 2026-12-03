@@ -412,3 +412,102 @@ async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
         "the laptop's watch went in the pass after the removal"
     );
 }
+
+/// The laptop removes the studio from its own circle mid-turn while a thread of the studio's is open here: from the
+/// pass after, nothing the studio sends for that watch counts here (no word reaches the window, no cursor goes back),
+/// the live turn ends on screen, the thread no longer reads the studio's status, and the laptop holds no watch on the
+/// studio. Controls: before the removal the window showed the turn's words; after it the studio still serves the
+/// laptop's watch and still pushes to it, and the laptop drops what arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_removed_here_mid_turn_streams_nothing_more_to_this_window() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let lw = window_of(&here);
+    let lc = copy_of(&laptop, &uid);
+    let _held = here.watch_thread(lc);
+    until("the studio serves the laptop's watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    until("the laptop reads the studio's thread as running", || {
+        here.live_status(lc).as_deref() == Some("running")
+    })
+    .await;
+    let (tx, rx) = mpsc::channel(16);
+    let run = live.pump(t, "claude".into(), rx, |_| true, |_| {});
+    tx.send(text("Before ")).await.unwrap();
+    until(
+        "control: the window shows the words before the removal",
+        || lw.text(lc) == "Before ",
+    )
+    .await;
+    assert_eq!(
+        here.watches.load(SeqCst),
+        2,
+        "control: the laptop watches the studio's shell and its thread"
+    );
+
+    let p = here.passes.load(SeqCst);
+    laptop
+        .peers
+        .with(|m| {
+            let me = m.identity().clone();
+            let mut c = m.social.circle().unwrap().clone();
+            assert!(c.remove(&me, &studio.key, vec![], 3).unwrap());
+            assert!(m.social.set_circle(c.entries()));
+            Ok(())
+        })
+        .unwrap();
+    until("the laptop's channel made a pass after the removal", || {
+        here.passes.load(SeqCst) > p
+    })
+    .await;
+    let heard = lw.of(lc).len();
+    let dropped = here.dropped.load(SeqCst);
+    let after = || -> Vec<AgentEvent> {
+        (lw.of(lc).into_iter().skip(heard))
+            .map(|(_, e)| e)
+            .collect()
+    };
+    let said = |evs: &[AgentEvent]| {
+        evs.iter()
+            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("after")))
+    };
+    tx.send(text("after.")).await.unwrap();
+    until(
+        "control: the studio still pushes the turn here (dropped, or shown)",
+        || here.dropped.load(SeqCst) > dropped || said(&after()),
+    )
+    .await;
+    assert_eq!(
+        there.watched.load(SeqCst),
+        1,
+        "control: the studio still serves the watch"
+    );
+    let after = after();
+    assert!(
+        !said(&after),
+        "no word of the studio's after the removal: {after:?}"
+    );
+    assert!(lw.ended(lc), "the live turn ended on screen");
+    assert_eq!(
+        here.live_status(lc),
+        None,
+        "the thread no longer reads the studio's status"
+    );
+    assert!(here.live_uids(lc).is_empty());
+    assert_eq!(
+        here.watches.load(SeqCst),
+        0,
+        "the laptop holds no watch on the studio"
+    );
+    tx.send(end()).await.unwrap();
+    drop(tx);
+    run.await.unwrap().unwrap();
+}

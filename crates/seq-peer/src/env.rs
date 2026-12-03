@@ -264,6 +264,11 @@ impl Endpoint {
         self.watching.get(&id).copied()
     }
 
+    /// The watches this computer holds on others now.
+    pub fn watches(&self) -> usize {
+        self.watching.len()
+    }
+
     /// Tell the computer watched how far watch `id` has got.
     pub fn ack(
         &mut self,
@@ -356,8 +361,9 @@ impl Endpoint {
 
     /// Read what arrived: answer the calls of the computers in `members` (the device circle, this one left out) from
     /// `serve`, refuse every other caller before any method runs, and file the replies to this computer's questions.
-    /// A watch asked by a member, a watcher's cursor or stop, an item of this computer's own watch, its end and a link
-    /// change are filed for the app ([`Endpoint::notes`]); anything else of a watch is dropped.
+    /// A watch asked by a member, a member watcher's cursor or stop, an item or end of this computer's own watch from
+    /// the member it is on, and a link change are filed for the app ([`Endpoint::notes`]); anything else of a watch is
+    /// dropped. Watches either way with a computer no longer in `members` end here.
     pub fn pump(&mut self, t: &mut dyn Transport, serve: &dyn Serve, members: &[KeyId]) {
         while let Some(r) = t.try_recv() {
             let (from, bytes) = match r {
@@ -442,23 +448,29 @@ impl Endpoint {
                         },
                     );
                 }
-                Frame::Push { id, item } => match self.watching.get(&id) == Some(&from) {
-                    true => self.notes.push_back(Note::Pushed { id, item }),
-                    false => self.stats.dropped += 1,
-                },
-                Frame::Ack { id, cursor } => match self.served.contains(&(from, id)) {
-                    true => self.notes.push_back(Note::Ack { from, id, cursor }),
-                    false => {
-                        self.stats.dropped += 1;
-                        // A member's watch this end no longer serves (it restarted): told it is over, so it watches
-                        // again instead of waiting on a watch nobody serves.
-                        if members.contains(&from) {
-                            let _ = send(t, from, &Frame::Unwatch { id });
+                Frame::Push { id, item } => {
+                    match self.watching.get(&id) == Some(&from) && members.contains(&from) {
+                        true => self.notes.push_back(Note::Pushed { id, item }),
+                        false => self.stats.dropped += 1,
+                    }
+                }
+                Frame::Ack { id, cursor } => {
+                    match self.served.contains(&(from, id)) && members.contains(&from) {
+                        true => self.notes.push_back(Note::Ack { from, id, cursor }),
+                        false => {
+                            self.stats.dropped += 1;
+                            // A member's watch this end no longer serves (it restarted): told it is over, so it watches
+                            // again instead of waiting on a watch nobody serves.
+                            if members.contains(&from) {
+                                let _ = send(t, from, &Frame::Unwatch { id });
+                            }
                         }
                     }
-                },
+                }
                 Frame::Unwatch { id } => {
-                    if self.served.remove(&(from, id)) {
+                    if !members.contains(&from) {
+                        self.stats.dropped += 1;
+                    } else if self.served.remove(&(from, id)) {
                         self.notes.push_back(Note::Unwatched { from, id });
                     } else if self.watching.get(&id) == Some(&from) {
                         self.watching.remove(&id);
@@ -470,8 +482,19 @@ impl Endpoint {
                 }
             }
         }
-        // A computer that left the circle watches nothing here any more.
+        // A computer that left the circle watches nothing here any more, and nothing of it is watched from here: each
+        // watch this computer held on it ends now (the app hears the end), and what it sends for one is dropped.
         self.served.retain(|(k, _)| members.contains(k));
+        let gone: Vec<u64> = (self.watching.iter())
+            .filter(|(_, k)| !members.contains(k))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.watching.remove(&id);
+            self.pending.remove(&id);
+            self.done.remove(&id);
+            self.notes.push_back(Note::Ended { id });
+        }
         self.expire(TIMEOUT);
     }
 

@@ -142,6 +142,12 @@ pub struct EnvHandle {
     pub served: Arc<AtomicU64>,
     /// Threads of this computer that other computers watch now, as of the last pass.
     pub watched: Arc<AtomicU64>,
+    /// Watches this computer holds on its other computers now (their shells, the threads open here), as of the last
+    /// pass.
+    pub watches: Arc<AtomicU64>,
+    /// Frames the channel dropped since its network started: not for a question or watch of this computer's, or from
+    /// a computer outside the circle.
+    pub dropped: Arc<AtomicU64>,
     side: Arc<OnceLock<Side>>,
     opens: Opens,
     /// Holds windows have open now ([`EnvHandle::watch_thread`]).
@@ -277,6 +283,8 @@ pub fn spawn(store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) -> Option<E
         passes: Arc::default(),
         served: Arc::default(),
         watched: Arc::default(),
+        watches: Arc::default(),
+        dropped: Arc::default(),
         side: Arc::default(),
         opens: Arc::default(),
         open: Arc::default(),
@@ -338,6 +346,21 @@ struct Opened {
     missing: BTreeSet<String>,
     held: Vec<Held>,
     retry_at: i64,
+}
+
+impl Opened {
+    /// What it showed live ends on screen (the window reads the thread as stored) and its runs are forgotten: its
+    /// watch is gone. Whether anything was shown.
+    fn drop_live(&mut self, side: Option<&Side>) -> bool {
+        let shown = !self.view.going().is_empty() || !self.held.is_empty();
+        if shown {
+            ended(side, self.copy);
+        }
+        self.view = ThreadView::default();
+        self.held.clear();
+        self.missing.clear();
+        shown
+    }
 }
 
 /// What this computer watches, and the watches it is waiting to start.
@@ -527,9 +550,32 @@ impl Viewing {
         watch::window(self.direct.get(k).copied().unwrap_or(false))
     }
 
-    /// Start the watches that are not running: each other computer's shell, each open thread.
-    fn start(&mut self, ep: &mut Endpoint, t: &mut dyn Transport, circle: &[KeyId], at: i64) {
-        self.shells.retain(|k, _| circle.contains(k));
+    /// Start the watches that are not running: each other computer's shell, each open thread. A computer that left the
+    /// circle is watched no more: its shell goes, and an open thread of it ends what it showed live. Whether what the
+    /// window reads changed.
+    fn start(
+        &mut self,
+        ep: &mut Endpoint,
+        t: &mut dyn Transport,
+        side: Option<&Side>,
+        circle: &[KeyId],
+        at: i64,
+    ) -> bool {
+        let mut changed = false;
+        self.shells.retain(|k, sh| {
+            let kept = circle.contains(k);
+            if let (false, Some(id)) = (kept, sh.watch) {
+                ep.unwatch(t, id);
+            }
+            changed |= !kept;
+            kept
+        });
+        for o in (self.threads.values_mut()).filter(|o| !circle.contains(&o.owner)) {
+            if let Some(id) = o.watch.take() {
+                ep.unwatch(t, id);
+            }
+            changed |= o.drop_live(side);
+        }
         for k in circle {
             let sh = self.shells.entry(*k).or_default();
             if sh.watch.is_none() && at >= sh.retry_at {
@@ -550,6 +596,7 @@ impl Viewing {
                 }
             }
         }
+        changed
     }
 
     /// A computer's link came back (`Some`), or every link did (`None`): watches that failed start again, and each
@@ -760,7 +807,7 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
                     &mut host, &mut view, &mut ep, &mut **t, &store, side, &peers, n, at,
                 );
             }
-            view.start(&mut ep, &mut **t, &circle, at);
+            changed |= view.start(&mut ep, &mut **t, side, &circle, at);
             host.reread(&store, side, at, false);
             host.push(&mut ep, &mut **t, at);
         }
@@ -797,6 +844,8 @@ fn serve(h: EnvHandle, store: Arc<Mutex<Store>>, peers: Peers, roots: RootsOf) {
             }
         }
         h.watched.store(host.threads.len() as u64, SeqCst);
+        h.watches.store(ep.watches() as u64, SeqCst);
+        h.dropped.store(ep.stats().dropped, SeqCst);
         h.passes.fetch_add(1, SeqCst);
         let held = view.threads.values().any(|o| !o.held.is_empty());
         let next = [
