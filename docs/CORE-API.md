@@ -4164,10 +4164,12 @@ The same chain carries the person's other state, each kind folded by its own rul
   folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
   id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
   the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's
-  thread keeps whose it is (`sync_thread_owner`; one first seen in a `msg` op is the writer's, and one taken before
-  thread state travelled is marked once). The op that first brings a thread names its owner; after that only an op
-  from the owner names another (a copy's change relays the owner as it came, and an op from any other computer leaves
-  the owner and its key as they were; a thread this computer owns stays its own): `Store::thread_owner(id)` gives
+  thread keeps whose it is (`sync_thread_owner`). One first seen in a `msg` op, or taken before thread state travelled
+  (marked once), is guessed to be its writer's (`guess`) only until the first `thread` op for it lands, whichever
+  computer sent it, in that sync or a later one. That op, or the one that first brings the thread, names the owner;
+  after that only an op from the owner names another (a copy's change relays the owner as it came, and an op from any
+  other computer leaves the owner and its key as they were; a thread this computer owns stays its own):
+  `Store::thread_owner(id)` gives
   `{ device, project, key }`, `None` for a thread this computer owns. `key` is the owner's machine key (hex) as the
   device circle named `device` when the device sync first saw the copy (`Store::key_thread_owners`, after each round),
   kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as

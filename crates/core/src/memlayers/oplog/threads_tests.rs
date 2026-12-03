@@ -490,6 +490,75 @@ fn only_the_computer_that_owns_a_thread_names_another_owner() {
     assert_eq!(owner(&mac, copy), Some((other_dev, None)));
 }
 
+/// A third computer that meets the Mac first takes the PC's thread from the Mac's message alone, and guesses the Mac
+/// owns it. That guess holds only until a `thread` op for it lands: the PC's, arriving in a later sync, names the PC.
+#[test]
+fn a_copy_first_seen_in_a_message_takes_its_owner_from_the_thread_op_that_comes_later() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let third = Store::memory_db().unwrap();
+    let pc_dev = pc.mem_device().unwrap();
+    let mac_dev = mac.mem_device().unwrap();
+    let t = pc.create_thread("Fix the build", "claude", None).unwrap();
+    pc.add_message(t, "user", "text", "fix it").unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Fix the build");
+    mac.add_message(copy, "agent", "text", "On it.").unwrap();
+    assert!(
+        mac.mem_ops_since(&mac_dev, 0)
+            .unwrap()
+            .iter()
+            .all(|o| o.kind == "msg"),
+        "the Mac sends only its message"
+    );
+    let owner = |s: &Store| {
+        let id = titled(s, "Fix the build");
+        s.thread_owner(id).unwrap().map(|o| o.device)
+    };
+    sync(&mac, &third);
+    assert_eq!(owner(&third), Some(mac_dev), "a guess from the message");
+    sync(&pc, &third);
+    assert_eq!(
+        owner(&third),
+        Some(pc_dev),
+        "the PC's thread op names the PC"
+    );
+}
+
+/// A store from before a copy's owner was keyed or guessed gains both columns when it opens, and keeps its owners.
+#[test]
+fn an_older_owner_table_gains_the_key_and_the_guess() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT);
+             INSERT INTO sync_thread_owner(id,device) VALUES(1,'pc');",
+        )
+        .unwrap();
+    // Opening twice is fine: the columns are there the second time.
+    for _ in 0..2 {
+        let s = Store::open(&path).unwrap();
+        let columns: Vec<String> = s
+            .conn
+            .prepare("SELECT name FROM pragma_table_info('sync_thread_owner')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(columns, ["id", "device", "project", "key", "guess"]);
+        let device: String = s
+            .conn
+            .query_row("SELECT device FROM sync_thread_owner WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(device, "pc");
+    }
+}
+
 /// A Mac took the PC's threads before thread state travelled. A copy made from the PC's messages alone, and one the
 /// Mac held from then, are the PC's; the Mac logs no state of its own for them.
 #[test]

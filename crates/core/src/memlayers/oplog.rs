@@ -309,7 +309,7 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS messages_msg_uid AFTER INSERT ON messages
@@ -509,7 +509,7 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
                 Some(_) if dm_pilot(c, id)?.is_some() => {}
                 Some(by) => {
                     c.execute(
-                        "INSERT OR IGNORE INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+                        "INSERT OR IGNORE INTO sync_thread_owner(id,device,guess) VALUES(?1,?2,1)",
                         params![id, by],
                     )?;
                 }
@@ -705,20 +705,25 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
     let fresh = mapped(c, uid)?.is_none();
     let id = home(c, uid, &seed, b.dm.as_deref())?;
     // Whose it is: another computer's (a copy here), or this one's own coming back; a body from an older build says
-    // nothing and changes nothing. A Pilot's DM is every computer's own. The op that first brings the thread names its
-    // owner; after that only an op from the owner (a thread with no owner row is this computer's) names another.
+    // nothing and changes nothing. A Pilot's DM is every computer's own. The first `thread` op to land names the owner
+    // (an owner guessed from a message's writer holds only until then); after that only an op from the owner (a thread
+    // with no owner row is this computer's) names another.
     let here = device(c)?;
     let owner = c
-        .prepare_cached("SELECT device FROM sync_thread_owner WHERE id=?1")?
-        .query_row([id], |r| r.get::<_, String>(0))
+        .prepare_cached("SELECT device, guess IS NOT NULL FROM sync_thread_owner WHERE id=?1")?
+        .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
         .optional()?;
-    let from_owner = fresh || by == owner.unwrap_or_else(|| here.clone());
+    let from_owner = fresh
+        || match owner {
+            Some((device, guess)) => guess || by == device,
+            None => by == here,
+        };
     match (&b.dm, &b.origin) {
         (None, Some(_)) if !from_owner => {}
         (None, Some(o)) if *o != here => {
             c.execute(
                 "INSERT INTO sync_thread_owner(id,device,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project,
+                 ON CONFLICT(id) DO UPDATE SET device=excluded.device, project=excluded.project, guess=NULL,
                    key=CASE WHEN sync_thread_owner.device=excluded.device THEN sync_thread_owner.key END",
                 params![id, o, b.project],
             )?;
@@ -882,7 +887,7 @@ fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Resul
         if let Some(by) = by.filter(|d| *d != LOCAL) {
             if by != device(c)? {
                 c.execute(
-                    "INSERT OR IGNORE INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+                    "INSERT OR IGNORE INTO sync_thread_owner(id,device,guess) VALUES(?1,?2,1)",
                     params![id, by],
                 )?;
             }
