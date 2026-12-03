@@ -1,0 +1,11 @@
+# A real-app script for a pull request's `shots` block: Home on a fresh profile, where every Pilot is on full
+# autonomy, and Main's settings, which draw no guardrails while that is so. CI sets the theme itself.
+connect claude
+pilot Ada
+open home
+wait 1500
+shot home-quiet
+open settings:workspaces/main
+wait 1500
+shot main-settings
+quit
