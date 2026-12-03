@@ -721,7 +721,7 @@ impl Store {
     }
 
     /// The layer key and home a write by `who` at `place` into `layer` gets, or why it may not write there.
-    fn target(
+    pub(crate) fn target(
         &self,
         who: &Who,
         place: &Place,
@@ -963,6 +963,8 @@ impl Store {
                 Some(Who::from_parts(kind, id.to_string()))
             })
             .unwrap_or_else(|| e.owner.clone());
+        let (from_turn, from_pilot) =
+            crate::memfacts::provenance(&e.source).map_or((None, None), |(t, p)| (Some(t), p));
         Note {
             source_label: source_label(&e.origin),
             pilot: match &e.owner {
@@ -978,6 +980,8 @@ impl Store {
             added_by,
             found: None,
             found_in: None,
+            from_turn,
+            from_pilot,
             entry: e,
         }
     }

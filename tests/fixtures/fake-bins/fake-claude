@@ -380,6 +380,24 @@ for line in turns:
             if "one-off" in note.lower():
                 done.append("done: " + num)
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": chr(10).join(same + done) or "none"}]}})
+    elif "You keep a memory of facts from a conversation" in text:
+        # Like a cheap model reading an exchange for facts (seq-shell facts.rs): "I prefer ..." from the person is a fact
+        # about them, "we decided ..." one about the work, a link anyone gave a reference; nothing else is kept.
+        import re
+        ex = re.search(r"<exchange>(.*?)</exchange>", text, re.S)
+        facts = []
+        for num, who, role, body in re.findall(r"^(\d+) (.*?) \((person|Pilot)\): (.*)$", ex.group(1) if ex else "", re.M):
+            pref = re.search(r"\bI prefer (.+?)[.!]?$", body)
+            if role == "person" and pref:
+                name = " ".join(pref.group(1).split()[:2]).capitalize()
+                facts.append(f"user | {name} | The person prefers {pref.group(1)}. | {num}")
+            plan = re.search(r"\bwe decided (?:to )?(.+?)[.!]?$", body, re.I)
+            if role == "person" and plan:
+                facts.append(f"project | {' '.join(plan.group(1).split()[:3]).capitalize()} | The team decided to {plan.group(1)}. | {num}")
+            for url in re.findall(r"https?://[^\s,]+[^\s,.]", body):
+                host = re.sub(r"^https?://", "", url).split("/")[0]
+                facts.append(f"reference | {host} | {url} came up in the chat. | {num}")
+        out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": chr(10).join(facts) or "none"}]}})
     elif "Split this conversation into tickets" in text:
         # Like a planner turning a channel into tickets (seq-shell tickets_propose): each thing the person asked is one
         # ticket (its first words), worked by the first worker listed.

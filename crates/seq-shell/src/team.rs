@@ -590,6 +590,7 @@ impl Api {
         .await
         .map_err(|x| x.to_string())?;
         self.roll_summary_later(thread_id);
+        self.learn_facts_later(thread_id);
         Ok(out)
     }
 
@@ -645,6 +646,28 @@ impl Api {
         let store = self.store.clone();
         tokio::spawn(async move {
             roll_summary(&store, thread_id, program, account, args, false).await
+        });
+    }
+
+    /// After a turn, in the background: what the new exchange leaves is kept as facts (`facts::learn`), on the cheap
+    /// model a dream runs on and never a costly one. Nobody waits on it; the Memory page hears when facts changed.
+    fn learn_facts_later(&self, thread_id: i64) {
+        let Some(lv) = self.live.get().cloned() else {
+            return;
+        };
+        let Some(cheap) = lv.cheap() else {
+            return;
+        };
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            let learned =
+                crate::facts::learn(&store, thread_id, cheap, crate::facts::FACTS_WAIT).await;
+            if learned.is_some_and(|l| l != Default::default()) {
+                lv.events.emit(
+                    sequence_core::memapi::EVENT,
+                    serde_json::json!({ "facts": thread_id }),
+                );
+            }
         });
     }
 

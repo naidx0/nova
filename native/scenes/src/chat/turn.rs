@@ -1703,9 +1703,7 @@ impl ThreadView {
             let answer = answer.trim().to_string();
             if author.is_some() && !answer.is_empty() {
                 if let Ok(s) = api.store.lock() {
-                    if let Ok(msg) = s.add_message_by(id, "assistant", "aside", &answer, author.as_deref()) {
-                        s.note_said(id, msg, mark.name(), &answer);
-                    }
+                    let _ = s.add_message_by(id, "assistant", "aside", &answer, author.as_deref());
                 }
             }
             this.update(cx, |v, cx| {
