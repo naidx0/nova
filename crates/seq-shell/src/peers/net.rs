@@ -268,6 +268,8 @@ struct World {
     nodes: HashMap<KeyId, Node>,
     /// Unordered pairs of connected machines.
     conns: HashSet<(KeyId, KeyId)>,
+    /// Tests: pairs cut ([`MemNetwork::cut`]): neither dials the other until [`MemNetwork::mend`].
+    cut: HashSet<(KeyId, KeyId)>,
     /// A code's rendezvous key to the machine that opened it.
     codes: HashMap<KeyId, KeyId>,
     wake: Wake,
@@ -303,6 +305,9 @@ impl World {
     fn dial(&mut self, a: KeyId, b: KeyId) -> bool {
         if a == b || self.connected(a, b) {
             return a != b;
+        }
+        if self.cut.contains(&pair(a, b)) {
+            return false;
         }
         if let Some(n) = self.nodes.get_mut(&a) {
             n.stats.dials += 1;
@@ -381,12 +386,16 @@ impl MemNetwork {
     /// Tests: the link between `a` and `b` drops, as a network fault would (each hears it); sending on it fails until
     /// [`MemNetwork::mend`].
     pub fn cut(&self, a: KeyId, b: KeyId) {
-        self.lock().drop_conn(a, b);
+        let mut w = self.lock();
+        w.cut.insert(pair(a, b));
+        w.drop_conn(a, b);
     }
 
     /// Tests: `a` dials `b` again after [`MemNetwork::cut`]; whether they are linked.
     pub fn mend(&self, a: KeyId, b: KeyId) -> bool {
-        self.lock().dial(a, b)
+        let mut w = self.lock();
+        w.cut.remove(&pair(a, b));
+        w.dial(a, b)
     }
 
     /// Whether a machine with this key is on the network now (tests: nothing is announced before it is used).
