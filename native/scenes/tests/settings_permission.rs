@@ -72,3 +72,24 @@ fn a_broken_settings_file_boots_on_ask_never_full_access(cx: &mut TestAppContext
     let shown = cx.update(|cx| state::ui(cx).store.app("permission").text().to_string());
     assert_eq!(shown, "Ask first", "Main's row says what runs use");
 }
+
+/// A workspace's Permissions row on the person's data: with Main on Ask it offers nothing and a wider mode written by
+/// hand into the workspace's settings reads as Main's; with Main on Full access it offers Auto, and Auto stored there
+/// leaves Main's mode as it was.
+#[gpui::test]
+fn a_workspaces_row_never_widens_main_and_auto_there_leaves_main_alone(cx: &mut TestAppContext) {
+    use nova_scenes::pages::settings::workspace_rules::{permission_now, SAME_AS_MAIN};
+    let (api, _) = boot_isolated(cx);
+    let ws = api.store.lock().unwrap().create_workspace("Studio", "me").unwrap().id;
+    let set = |patch: serde_json::Value| api.store.lock().unwrap().app_settings_set(Some(&ws), &patch).unwrap();
+    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Ask first".into()), cx)), None);
+    set(serde_json::json!({ "permission": "full_autonomy" }));
+    assert_eq!(cx.update(|cx| permission_now(&ws, cx)), ("Ask first", vec![]), "Main on Ask: nothing wider");
+    assert_eq!(cx.update(|cx| state::save(MAIN, "permission", Val::Text("Full access".into()), cx)), None);
+    set(serde_json::json!({ "permission": null }));
+    assert_eq!(cx.update(|cx| permission_now(&ws, cx)), (SAME_AS_MAIN, vec![SAME_AS_MAIN, "Auto"]));
+    set(serde_json::json!({ "permission": "act_then_tell" }));
+    assert_eq!(cx.update(|cx| permission_now(&ws, cx)).0, "Auto");
+    assert_eq!(cx.update(|cx| turn::mode(cx)), Mode::Skip, "Main keeps Full access");
+    assert_eq!(api.hub.mode(), Mode::Skip);
+}

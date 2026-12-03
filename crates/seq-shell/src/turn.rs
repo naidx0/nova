@@ -953,10 +953,14 @@ pub async fn start_turn_inner(
     } else {
         app.hub.set_run_mode(&run_id, mode);
     }
-    // The workspace's admin policy caps the run whatever its mode and gates its connector calls (lane p7).
-    if let Some(p) = &ws_policy {
-        app.hub.set_run_workspace_policy(&run_id, p);
-    }
+    // The workspace's admin policy caps the run whatever its mode and gates its connector calls (lane p7); its own
+    // access narrows the run to its mode and holds its rules (Settings, Workspaces).
+    sequence_core::workspace_rules::pin_workspace(
+        &app.hub,
+        &app.store.lock().unwrap_or_else(|e| e.into_inner()),
+        thread_id,
+        &run_id,
+    );
     // The folder's own policy caps the run under that and holds the calls it asks before (project rules).
     live::apply_project_policy(
         &app.hub,
@@ -2337,6 +2341,87 @@ mod peer_run_tests {
             None,
             "a thread the store does not know"
         );
+    }
+
+    /// A workspace set to Auto holds a turn there to Auto while Main is on Full access, and a turn in another workspace
+    /// still runs on Full access: the fake asks for `git fetch`, which Auto asks before and Full access runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_workspace_on_auto_runs_its_turns_as_auto_and_another_workspaces_on_mains_mode() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        let dir = std::env::temp_dir().join(format!("seq-ws-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+        let (studio, home) = {
+            let s = store.lock().unwrap();
+            let mut threads = vec![];
+            for (name, auto) in [("Studio", true), ("Home", false)] {
+                let ws = s.create_workspace(name, "me").unwrap().id;
+                if auto {
+                    s.app_settings_set(Some(&ws), &json!({ "permission": "act_then_tell" }))
+                        .unwrap();
+                }
+                let t = s
+                    .create_thread_as(name, "fakepeer", None, "chat", Some(&folder))
+                    .unwrap();
+                s.set_thread_workspace(t, &ws).unwrap();
+                threads.push(t);
+            }
+            (threads[0], threads[1])
+        };
+        let app = Api {
+            store: store.clone(),
+            trace_db_path: None,
+            hub: hub.clone(),
+            socket: dir.join("approvals.sock"),
+            runs: Arc::default(),
+            events: Arc::new(crate::NoEvents),
+            live: std::sync::OnceLock::new(),
+        };
+        let turn = |thread_id| Turn {
+            thread_id,
+            prompt: "check the remote".into(),
+            agent: "fakepeer".into(),
+            mode: Mode::Skip,
+            model: None,
+            effort: None,
+            project: Some(folder.clone()),
+            unattended: false,
+            role: None,
+            peer: false,
+            device: false,
+            teammate: None,
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        start_turn(&app, turn(studio), Arc::new(|_| true), None)
+            .await
+            .unwrap();
+        let q = tokio::time::timeout(Duration::from_secs(30), asks.recv())
+            .await
+            .expect("Auto asks before going online")
+            .unwrap();
+        assert_eq!(hub.run_mode(&q.run_id), Mode::Auto);
+        hub.respond(&q.id, Decision::Deny);
+        let (done, ended) = tokio::sync::oneshot::channel();
+        start_turn(
+            &app,
+            turn(home),
+            Arc::new(|_| true),
+            Some(Box::new(move |_| {
+                let _ = done.send(());
+            })),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), ended)
+            .await
+            .expect("the turn ends")
+            .unwrap();
+        assert!(
+            asks.try_recv().is_err(),
+            "control: another workspace's turn runs on Main's Full access"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A guest's Pilot asks in a shared coding thread, and the ask is the owner's normal card there: the

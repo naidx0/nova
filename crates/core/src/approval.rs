@@ -3607,6 +3607,26 @@ fn asks_before(words: &[String], tool: &str, input: &Value, place: Place) -> Opt
     row.or(install.then_some("install"))
 }
 
+/// Whether a workspace's Allow rules (`allow`, guardrail words) cover this call: a connector call, or one plain shell
+/// command with nothing joined to it (no list, pipe, comment, substitution, redirection or background `&`), whose every
+/// kind of act is allowed. An install that is also a destructive command is never covered.
+fn allowed_by(allow: &[String], tool: &str, input: &Value, place: Place) -> bool {
+    let connector = tool == crate::connectors::APPROVAL_TOOL;
+    let cmd = command_text(input);
+    let joined =
+        cmd.contains(['&', '|', ';', '#', '\n', '\r', '`', '>', '<']) || cmd.contains("$(");
+    if !connector && joined {
+        return false;
+    }
+    let kinds: Vec<&str> = crate::pilots::GUARDRAIL_WORDS
+        .into_iter()
+        .filter(|w| asks_before(&[w.to_string()], tool, input, place).is_some())
+        .collect();
+    let destructive_install =
+        kinds.contains(&"install") && classify_at(tool, input, place) == Class::Destructive;
+    !kinds.is_empty() && !destructive_install && kinds.iter().all(|k| allow.iter().any(|a| a == k))
+}
+
 /// A package manager's short install verb, which says no "install": `npm i`, `npm ci`, `yarn add`, `pnpm add`,
 /// `bun add`, `uv add`, `cargo add`. Read as a manager word followed by its verb, so `git add` and `npm run add` run.
 fn adds_a_package(names: &[String]) -> bool {
@@ -3714,6 +3734,8 @@ enum Hold {
     Send,
     /// A call a cut turn had begun ([`cut_before`]): it asks every time.
     Repeat,
+    /// The workspace's Rules card says Ask for its kind: it asks every time, in every mode.
+    Rule,
 }
 
 /// The tools an agent CLI asks the person a question with (`asks::VENDOR_ASK_TOOLS`): only the person answers them.
@@ -4171,6 +4193,8 @@ pub const ONCE_SECRET: &str =
     "Nova never keeps a yes to read a sign-in or key: a yes covers this read only.";
 pub const ONCE_CAPPED: &str = "Your team workspace asks every time: a yes covers this call only.";
 pub const ONCE_WORD: &str = "This Pilot asks before this every time: a yes covers this call only.";
+pub const ONCE_RULE: &str =
+    "This workspace asks before this every time: a yes covers this call only.";
 pub const ONCE_REPEAT: &str = "This call may already have run: a yes covers this call only.";
 pub const ONCE_OUTSIDE: &str = "It came after content from outside: a yes covers this call only.";
 pub const ONCE_ASK: &str = "A yes covers this call only.";
@@ -4494,6 +4518,8 @@ struct RunState {
     device_host: Option<String>,
     /// The workspace policy pinned to it (`set_run_workspace_policy`).
     ws_policy: Option<WorkspacePolicy>,
+    /// What its workspace adds (`set_run_workspace_access`).
+    ws_access: Option<crate::workspace_rules::WorkspaceAccess>,
     /// Its event stream; asks and answers are mirrored into the run's chat.
     sink: Option<mpsc::Sender<AgentEvent>>,
     /// Calls the owner already allowed once, by rule key (`grant_once`).
@@ -4577,6 +4603,40 @@ impl ApprovalHub {
             .or_default()
             .ws_policy = Some(policy.clone());
         self.set_run_ceiling(run_id, policy.highest_mode);
+    }
+    /// Pin what the run's workspace adds ([`crate::workspace_rules`]): its mode caps the run and every later switch and
+    /// child, its Ask rules hold in every mode, and its Allow rules answer only as the run would without that cap.
+    pub fn set_run_workspace_access(
+        &self,
+        run_id: &str,
+        access: &crate::workspace_rules::WorkspaceAccess,
+    ) {
+        self.states
+            .lock()
+            .unwrap()
+            .entry(run_id.into())
+            .or_default()
+            .ws_access = Some(access.clone());
+    }
+    /// An Allow rule of the run's workspace names this call, and the run without its workspace's mode would run it:
+    /// the person's own attended run on Full access after every ceiling. A friend's, a guest's, another computer's or
+    /// an unattended run keeps every pin.
+    fn rule_allows(&self, run_id: &str, tool: &str, input: &Value, place: Place) -> bool {
+        let Some(allow) = self
+            .states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .and_then(|st| st.ws_access.as_ref())
+            .map(|a| a.allow.clone())
+            .filter(|a| !a.is_empty())
+        else {
+            return false;
+        };
+        let bare = self.bare_policy(run_id);
+        bare.seat == Seat::Attended
+            && bare.mode == Mode::Skip
+            && allowed_by(&allow, tool, input, place)
     }
     /// The run's pinned workspace policy, if one was set.
     fn ws_policy(&self, run_id: &str) -> Option<WorkspacePolicy> {
@@ -4862,7 +4922,7 @@ impl ApprovalHub {
         if !self.has_policy(from) {
             return;
         }
-        let mut p = self.policy_of(from);
+        let mut p = self.bare_policy(from);
         p.mode = effective_mode(p.mode, p.ceiling);
         let mut states = self.states.lock().unwrap();
         let (root, scratch, pilot, setup, read, ws, on_its_own, pilot_id) = states
@@ -4880,6 +4940,7 @@ impl ApprovalHub {
                 )
             })
             .unwrap_or_default();
+        let access = states.get(from).and_then(|src| src.ws_access.clone());
         let st = states.entry(to.into()).or_default();
         // A sub-agent works for its lead's Pilot until it is set up as a Pilot of its own.
         if st.pilot_id.is_none() {
@@ -4893,6 +4954,10 @@ impl ApprovalHub {
         // the connector, plugin and computer-use rules come with this.
         if ws.is_some() {
             st.ws_policy = ws;
+        }
+        // So do its workspace's mode and rules.
+        if access.is_some() {
+            st.ws_access = access;
         }
         // Its brief was written by a run that had read this: what it does outside is held the same way.
         st.read_outside.extend(read);
@@ -4968,7 +5033,20 @@ impl ApprovalHub {
             Seat::Unattended | Seat::Held(_) | Seat::Declining
         )
     }
+    /// The run's policy, held to its workspace's mode.
     fn policy_of(&self, run_id: &str) -> RunPolicy {
+        let p = self.bare_policy(run_id);
+        let states = self.states.lock().unwrap();
+        match states.get(run_id).and_then(|st| st.ws_access.as_ref()) {
+            Some(a) => RunPolicy {
+                mode: crate::workspace_rules::applies(p.mode, a),
+                ..p
+            },
+            None => p,
+        }
+    }
+    /// The run's policy before its workspace's mode: what an Allow rule answers by.
+    fn bare_policy(&self, run_id: &str) -> RunPolicy {
         if let Some(p) = self
             .states
             .lock()
@@ -5267,7 +5345,12 @@ impl ApprovalHub {
             .get(run_id)
             .and_then(|st| st.pilot.clone())
         else {
-            return send;
+            let (root, scratch) = (self.run_root(run_id), self.run_scratch(run_id));
+            let place = Place {
+                root: root.as_deref(),
+                scratch: scratch.as_deref(),
+            };
+            return self.rule_hold(run_id, tool, input, place).or(send);
         };
         let (root, scratch) = (self.run_root(run_id), self.run_scratch(run_id));
         let place = Place {
@@ -5277,12 +5360,26 @@ impl ApprovalHub {
         if read_only && changes_files(tool, input, place) {
             return Some(Hold::ReadOnly);
         }
+        if let Some(rule) = self.rule_hold(run_id, tool, input, place) {
+            return Some(rule);
+        }
         if full {
             return None;
         }
         asks_before(&words, tool, input, place)
             .map(|_| Hold::AskBefore)
             .or(send)
+    }
+    /// The workspace's Ask rule for this call's kind, in every mode, Full access included.
+    fn rule_hold(&self, run_id: &str, tool: &str, input: &Value, place: Place) -> Option<Hold> {
+        let ask = self
+            .states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .and_then(|st| st.ws_access.as_ref())
+            .map(|a| a.ask.clone())?;
+        asks_before(&ask, tool, input, place).map(|_| Hold::Rule)
     }
     /// The run runs as setup `setup` (a profile or teammate), whose `tools` are the only ones it may call. `None` or an
     /// empty list: no limit of its own, and an inherited list stays. A list over an inherited one keeps only the tools in
@@ -5634,12 +5731,12 @@ impl ApprovalHub {
                     Some(Refusal::ModeForbids(Forbidden::ReadOnlyPilot).message()),
                 )
             }
-            Some(hold @ (Hold::AskBefore | Hold::Repeat)) => {
+            Some(hold @ (Hold::AskBefore | Hold::Repeat | Hold::Rule)) => {
                 let label = label_for(tool, &input);
-                let why = if matches!(hold, Hold::Repeat) {
-                    ONCE_REPEAT
-                } else {
-                    ONCE_WORD
+                let why = match hold {
+                    Hold::Repeat => ONCE_REPEAT,
+                    Hold::Rule => ONCE_RULE,
+                    _ => ONCE_WORD,
                 };
                 let (d, unanswered, _) = self
                     .ask_kept(run_id, tool, input, label.clone(), Some(why))
@@ -5669,7 +5766,8 @@ impl ApprovalHub {
         let governed_control = class == Class::Control && self.ws_policy(run_id).is_some();
         let control_forbidden =
             class == Class::Control && !matches!(run.seat, Seat::Attended | Seat::Device(_));
-        if self.skips_asking(run_id) && !governed_control && !control_forbidden {
+        let skips = self.skips_asking(run_id) || self.rule_allows(run_id, tool, &input, place);
+        if skips && !governed_control && !control_forbidden {
             return (Decision::Allow, None);
         }
         // A shared chat's roster and task board are on every member's machine: nothing of this person's to ask about.

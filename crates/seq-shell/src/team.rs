@@ -352,9 +352,13 @@ impl gc::MemberRunner for SessionRunner<'_> {
             return Err(gc::TurnError::Spawn(why));
         }
         hub.set_run_mode(&run_id, member_mode(hub, t));
-        if let Some(p) = &ws_policy {
-            hub.set_run_workspace_policy(&run_id, p);
-        }
+        // The chat's workspace: its policy's ceiling and its own access (mode and rules), as a turn pins them.
+        sequence_core::workspace_rules::pin_workspace(
+            hub,
+            &self.api.store.lock().unwrap_or_else(|e| e.into_inner()),
+            self.thread,
+            &run_id,
+        );
         // The chat folder's own policy caps the run under that and holds the calls it asks before.
         crate::live::apply_project_policy(
             hub,

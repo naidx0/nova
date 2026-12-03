@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 /// Every key with what it takes; a value outside it is refused (fail closed) and nothing is written.
-pub const KEYS: [(&str, &str); 24] = [
+pub const KEYS: [(&str, &str); 25] = [
     ("theme", "light, dark or system"),
     ("accent", "blue, green, purple, orange or black"),
     ("text_size", "small, default or large"),
@@ -32,6 +32,10 @@ pub const KEYS: [(&str, &str); 24] = [
         "a positive number of dollars, or null for none",
     ),
     ("tools_enabled", "an object of tool id to true or false"),
+    (
+        "rules",
+        "an object of email, spend, delete, publish or install to ask or allow",
+    ),
     (
         "source_control_hosts",
         "an object of host to true or false, such as { \"github.com\": false }",
@@ -74,18 +78,22 @@ pub const KEYS: [(&str, &str); 24] = [
     ),
 ];
 /// Keys whose value is an object merged entry by entry (a patch entry of `null` removes that entry).
-const MAPS: [&str; 4] = [
+const MAPS: [&str; 5] = [
     "shortcuts",
     "tools_enabled",
+    "rules",
     "source_control_hosts",
     "devices_enabled",
 ];
 const MAIN: &str = "settings.main";
 
+/// Why Main refuses `rules`: the Rules card is a workspace's own.
+pub const MAIN_HAS_NO_RULES: &str = "Rules are set per workspace: Main has none.";
+
 fn defaults() -> Value {
     json!({ "theme": "system", "accent": "blue", "text_size": "default", "compact_sidebar": false, "show_marks": true,
         "restore_last": true, "language": "en", "shortcuts": {}, "default_pilot": null, "default_model": null,
-        "sandbox": "local", "permission": "full_autonomy", "daily_spend_limit": null, "tools_enabled": {},
+        "sandbox": "local", "permission": "full_autonomy", "daily_spend_limit": null, "tools_enabled": {}, "rules": {},
         "source_control_hosts": {}, "commit_writing": "off", "writing_instructions": null,
         "source_control_extra_hosts": [], "local_runs": true, "devices_enabled": {},
         "confirm_thread_delete": true, "confirm_thread_archive": false,
@@ -155,6 +163,7 @@ fn valid(key: &str, v: &Value) -> bool {
             _ => false,
         },
         "permission" => one_of(&crate::pilots::PERMISSIONS),
+        "rules" => crate::workspace_rules::valid(v),
         "daily_spend_limit" => v.as_f64().is_some_and(|n| n > 0.0 && n <= 1_000_000.0),
         "devices_enabled" => v.as_object().is_some_and(|m| {
             m.iter().all(|(k, on)| {
@@ -352,6 +361,14 @@ fn overlay(
     }
 }
 
+/// Main takes no `rules`: nothing reads them there ([`MAIN_HAS_NO_RULES`]).
+fn main_has_no_rules(workspace: Option<&str>, patch: &Value) -> Result<(), ApiError> {
+    match workspace.is_none() && patch.get("rules").is_some() {
+        true => Err(ApiError::invalid(MAIN_HAS_NO_RULES)),
+        false => Ok(()),
+    }
+}
+
 fn doc_key(workspace: Option<&str>) -> String {
     workspace.map_or(MAIN.into(), |w| format!("settings.workspace.{w}"))
 }
@@ -418,6 +435,7 @@ impl Store {
         patch: &Value,
     ) -> Result<AppSettings, ApiError> {
         self.known_workspace(workspace)?;
+        main_has_no_rules(workspace, patch)?;
         let key = doc_key(workspace);
         let mut doc = self.settings_doc(&key)?;
         apply(&mut doc, patch)?;
@@ -437,6 +455,7 @@ impl Store {
         patch: &Value,
     ) -> Result<(), ApiError> {
         self.known_workspace(workspace)?;
+        main_has_no_rules(workspace, patch)?;
         apply(&mut self.settings_doc(&doc_key(workspace))?, patch)
     }
 
@@ -453,28 +472,22 @@ impl Store {
         self.app_settings(Some(workspace))
     }
 
-    /// The permission mode stored explicitly in `app_settings` for `workspace` (or Main), or `None` when the person
-    /// has never saved one there (so existing callers fall back to `agent-settings.json`).
+    /// The permission mode stored explicitly in `app_settings` for Main, narrowed by `workspace`'s own
+    /// ([`crate::workspace_rules::applies`]), or `None` when the person has never saved one for Main (so existing
+    /// callers fall back to `agent-settings.json`).
     pub fn app_settings_explicit_permission(
         &self,
         workspace: Option<&str>,
     ) -> Option<crate::approval::Mode> {
-        let pick = |doc: &Map<String, Value>| -> Option<crate::approval::Mode> {
-            match doc.get("permission")?.as_str()? {
-                "full_autonomy" => Some(crate::approval::Mode::Skip),
-                "act_then_tell" => Some(crate::approval::Mode::Auto),
-                "ask_first" | "read_only" => Some(crate::approval::Mode::Ask),
-                _ => None,
-            }
-        };
-        if let Some(w) = workspace {
-            if let Ok(doc) = self.settings_doc(&doc_key(Some(w))) {
-                if let Some(m) = pick(&doc) {
-                    return Some(m);
-                }
-            }
-        }
-        self.settings_doc(MAIN).ok().and_then(|doc| pick(&doc))
+        let main = self.settings_doc(MAIN).ok().and_then(|doc| {
+            doc.get("permission")
+                .and_then(Value::as_str)
+                .and_then(crate::workspace_rules::mode_of)
+        })?;
+        Some(match workspace {
+            Some(w) => crate::workspace_rules::applies(main, &self.workspace_access(w)),
+            None => main,
+        })
     }
 
     /// The merged `tools_enabled` map in force for `workspace` (or Main), empty on error.

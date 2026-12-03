@@ -1740,7 +1740,7 @@ impl Live {
         // when a slot frees. Ten threads asked for are ten threads on screen.
         let permit = live.slots.try_acquire(parent);
         // The side thread works in its lead's project folder (it ran in the app's own folder before).
-        let (tid, folder, roster, run_id, ws_policy, project) = {
+        let (tid, folder, roster, run_id, project) = {
             let s = live.store.lock().unwrap();
             // The lead's workspace limits bind what is started beside it: a session, a teammate's ask, a routine and
             // a delegate alike (rules map, Nov 20 2026). An agent its admins bar never gets a thread.
@@ -1796,7 +1796,7 @@ impl Live {
             // The project is kept beside the working folder: a lead's worktree stands in for the folder, and the
             // folder's own policy is keyed by the project.
             let folder = lead_dir.or(project.clone().map(PathBuf::from));
-            (tid, folder, roster, run_id, ws_policy, project)
+            (tid, folder, roster, run_id, project)
         };
         live.child_runs.lock().unwrap().insert(tid, run_id.clone());
         match judge {
@@ -1817,11 +1817,14 @@ impl Live {
                 }
             }
         }
-        // After the mode is set, so the ceilings bind under it whoever judged the run: the workspace's, then the
-        // folder's own, as a turn pins them.
-        if let Some(p) = &ws_policy {
-            live.hub.set_run_workspace_policy(&run_id, p);
-        }
+        // After the mode is set, so the ceilings bind under it whoever judged the run: the lead's workspace (its
+        // policy and its own access), then the folder's own, as a turn pins them.
+        sequence_core::workspace_rules::pin_workspace(
+            &live.hub,
+            &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+            parent,
+            &run_id,
+        );
         apply_project_policy(
             &live.hub,
             &live.store.lock().unwrap(),
@@ -3383,9 +3386,12 @@ impl Live {
             return Err(why);
         }
         self.hub.set_run_mode(&run_id, self.hub.mode());
-        if let Some(p) = &ws_policy {
-            self.hub.set_run_workspace_policy(&run_id, p);
-        }
+        sequence_core::workspace_rules::pin_workspace(
+            &self.hub,
+            &self.store.lock().unwrap_or_else(|e| e.into_inner()),
+            thread_id,
+            &run_id,
+        );
         // A fork is a run of the same thread: the folder's own policy caps and holds it like a turn's.
         apply_project_policy(
             &self.hub,
@@ -5727,22 +5733,19 @@ impl Live {
             }
         }
         let _detach = Detach(&self.hub, &run);
-        let (mode, ws_policy) = {
-            let s = self.store.lock().unwrap();
-            let ws = s.thread_workspace(tid).ok().flatten();
-            let mode = s
-                .app_settings_explicit_permission(ws.as_deref())
-                .unwrap_or_else(|| {
-                    sequence_core::router::load(&self.data.join("agent-settings.json")).permission
-                });
-            (mode, workspace_policy_of(&s, tid))
-        };
+        let mode = self
+            .store
+            .lock()
+            .unwrap()
+            .app_settings_explicit_permission(None)
+            .unwrap_or_else(|| {
+                sequence_core::router::load(&self.data.join("agent-settings.json")).permission
+            });
         self.hub.set_run_mode(&run, mode);
-        if let Some(p) = &ws_policy {
-            self.hub.set_run_workspace_policy(&run, p);
-        }
         {
             let s = self.store.lock().unwrap();
+            // The thread's workspace narrows Main's mode, wherever that came from, and holds its rules.
+            sequence_core::workspace_rules::pin_workspace(&self.hub, &s, tid, &run);
             apply_project_policy(&self.hub, &s, &run, project.as_deref());
             apply_guardrails(&self.hub, &s, &run);
         }
@@ -19371,6 +19374,24 @@ for line in sys.stdin:
             assert_eq!(v["pr"], "https://example.test/o/r/pull/7", "{v}");
             let _ = std::fs::remove_dir_all(&s.dir);
         }
+
+        /// Lane 29: Ship runs in the thread's workspace. With no mode saved for Main (Main's own file says Full access),
+        /// a workspace on Auto holds Ship's run to Auto, so the push asks, and its "Deletes: Ask" rule holds there too.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_workspace_on_auto_ships_as_auto_with_no_mode_saved_for_main() {
+            let s = setup("ws-rules-ship");
+            std::fs::remove_file(s.live.data.join("agent-settings.json")).unwrap();
+            super::workspace_on_auto_asking_deletes(&s.live.store.lock().unwrap(), s.tid);
+            let (live, tid, path) = (s.live.clone(), s.tid, s.path.clone());
+            let ship = tokio::spawn(async move { live.worktree_ship(tid, None, path).await });
+            let q = ship_question(&s.live, s.tid).await;
+            assert_eq!(s.live.hub.run_mode(&q.run_id), Mode::Auto);
+            assert!(super::a_delete_asks(&s.live.hub, &q.run_id).await);
+            assert!(s.live.hub.respond(&q.id, Decision::Deny));
+            let _ = ship.await;
+            untouched(&s);
+            let _ = std::fs::remove_dir_all(&s.dir);
+        }
     }
 
     /// Under Skip, `worktree_ship` must still honor the workspace admin policy ceiling
@@ -20985,12 +21006,17 @@ for line in sys.stdin:
     }
 
     fn group_fake(tag: &str, mode: Mode, agent: &str) -> GroupFake {
+        let write = json!([["Write", { "file_path": "{ROOT}/out.txt", "content": "made\n" }]]);
+        group_fake_asking(tag, mode, agent, write)
+    }
+
+    /// [`group_fake`] whose Ada asks for `calls` (`[[tool, input]]`) in every turn.
+    fn group_fake_asking(tag: &str, mode: Mode, agent: &str, calls: Value) -> GroupFake {
         let dir = scratch(tag);
         let project = dir.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let asks = dir.join("asks.json");
-        let write = json!([["Write", { "file_path": "{ROOT}/out.txt", "content": "made\n" }]]);
-        std::fs::write(&asks, write.to_string()).unwrap();
+        std::fs::write(&asks, calls.to_string()).unwrap();
         let env = [
             ("FAKE_ASKS_FILE", asks),
             ("FAKE_ARG_CAPTURE", dir.join("argv")),
@@ -22985,5 +23011,168 @@ for line in sys.stdin:
         );
         assert!(hub.respond(&ship, Decision::Deny));
         let _ = ship_call.await;
+    }
+
+    /// Lane 29: a workspace on Auto with "Deletes: Ask", thread `tid` moved into it.
+    fn workspace_on_auto_asking_deletes(store: &Store, tid: i64) {
+        let ws = store.create_workspace("Studio", "me").unwrap().id;
+        store
+            .app_settings_set(
+                Some(&ws),
+                &json!({ "permission": "act_then_tell", "rules": { "delete": "ask" } }),
+            )
+            .unwrap();
+        store.set_thread_workspace(tid, &ws).unwrap();
+    }
+
+    const A_DELETE: &str = "gh repo delete acme/site --yes";
+
+    /// Whether a delete on `run` waits for the person (its card is answered Deny).
+    async fn a_delete_asks(hub: &Arc<ApprovalHub>, run: &str) -> bool {
+        let (h, r) = (hub.clone(), run.to_string());
+        let call =
+            tokio::spawn(
+                async move { h.request(&r, "Bash", json!({ "command": A_DELETE })).await },
+            );
+        for _ in 0..500 {
+            let card = hub
+                .pending_requests()
+                .into_iter()
+                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
+            if let Some(q) = card {
+                hub.respond(&q.id, sequence_core::approval::Decision::Deny);
+                return !call.await.unwrap().allowed();
+            }
+            if call.is_finished() {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    /// Lane 29: a side thread runs in its lead's workspace. In Full access, with the lead's workspace on Auto and
+    /// "Deletes: Ask", the side agent's own delete asks and its run is Auto.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_side_thread_runs_in_its_leads_workspace_on_auto_with_its_rules() {
+        let dir = scratch("ws-rules-side");
+        let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+        let live = &app.live;
+        let lead = {
+            let s = live.store.lock().unwrap();
+            let t = s
+                .create_thread_as("lead", "claude", None, "chat", None)
+                .unwrap();
+            workspace_on_auto_asking_deletes(&s, t);
+            t
+        };
+        let (tid, _) = live
+            .spawn_side(SideSpawn {
+                parent: lead,
+                agent: "claude".into(),
+                run: Default::default(),
+                prompt: format!("ASK Bash {A_DELETE}"),
+                title: None,
+                depth: 1,
+                judge: Judge::Mode(Mode::Skip),
+                teammate: None,
+                capped: false,
+            })
+            .unwrap();
+        let run = live.child_runs.lock().unwrap().get(&tid).cloned().unwrap();
+        let mut card = None;
+        for _ in 0..3000 {
+            card = live
+                .hub
+                .pending_requests()
+                .into_iter()
+                .find(|q| q.run_id == run && q.input["command"] == A_DELETE);
+            if card.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let q = card.expect("the side agent's delete asks");
+        assert_eq!(live.hub.run_mode(&run), Mode::Auto);
+        live.hub
+            .respond(&q.id, sequence_core::approval::Decision::Deny);
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Lane 29: a cold fork is a run of the thread, in its workspace: while the fork waits at the vendor, its run is
+    /// Auto and a delete there asks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fork_runs_in_its_threads_workspace_on_auto_with_its_rules() {
+        let dir = scratch("ws-rules-fork");
+        native_resume(&dir, Some(true));
+        let logs = FakeLogs::new(&dir);
+        let mut env = logs.env();
+        env.push(("FAKE_HOLD_ON", "thread/fork".into()));
+        let codex = fake_with_env(&dir, "fake-codex", &env);
+        let app = live_app(&dir, vec![("codex", codex.clone())]);
+        let live = app.live.clone();
+        // Main on Full access: a run the workspace did not narrow deletes with no card.
+        live.hub.set_mode(Mode::Skip);
+        let thread = thread_of(&live, "codex");
+        let first = chat_turn(&live, thread, "codex", &codex, "first ask", vec![]).await;
+        assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+        // Cold: a warm session forks in place and starts no run; a cold fork reopens the thread's session in a run.
+        live.close_sessions();
+        workspace_on_auto_asking_deletes(&live.store.lock().unwrap(), thread);
+        // The fork's run is one the registry hands out after `before`: each probe takes the next id, so every id the
+        // fork may hold lies between `before` and the latest probe.
+        let id = |probe: String| {
+            let (head, n) = probe.rsplit_once('-').unwrap();
+            (head.to_string(), n.parse::<u64>().unwrap())
+        };
+        let (head, before) = id(live.run_ids.run_id(thread, "codex"));
+        let lv = live.clone();
+        let fork = tokio::spawn(async move { lv.fork_thread(thread).await });
+        let mut run = None;
+        for _ in 0..400 {
+            let (_, now) = id(live.run_ids.run_id(thread, "codex"));
+            run = (before + 1..now)
+                .map(|n| format!("{head}-{n}"))
+                .find(|r| live.hub.run_mode(r) == Mode::Auto);
+            if run.is_some() || fork.is_finished() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let run = run.expect("the fork's run is Auto while it waits at the vendor");
+        assert!(a_delete_asks(&live.hub, &run).await);
+        let _ = fork.await;
+        live.close_sessions();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Lane 29: a group chat teammate runs in the chat's workspace. In Full access, with the workspace on Auto and
+    /// "Deletes: Ask", Ada's delete asks and her run is Auto.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_chat_teammate_runs_in_the_chats_workspace_on_auto_with_its_rules() {
+        let delete = json!([["Bash", { "command": A_DELETE }]]);
+        let mut g = group_fake_asking("ws-rules-group", Mode::Skip, "claude", delete);
+        pilots_do_not_decide(&g.live.store.lock().unwrap());
+        workspace_on_auto_asking_deletes(&g.live.store.lock().unwrap(), g.thread);
+        let (_heard, mut turn) = group_reply(&g, "@Ada clean up");
+        let questions = &mut g.questions;
+        let asked = async {
+            tokio::select! {
+                q = questions.recv() => q.expect("the hub's question"),
+                r = &mut turn => panic!("the reply ended without asking: {r:?}"),
+            }
+        };
+        let q = tokio::time::timeout(std::time::Duration::from_secs(60), asked)
+            .await
+            .expect("a question in 60 s");
+        assert_eq!(q.input["command"], A_DELETE, "{q:?}");
+        assert_eq!(g.live.hub.run_mode(&q.run_id), Mode::Auto);
+        g.live
+            .hub
+            .respond(&q.id, sequence_core::approval::Decision::Deny);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(60), turn).await;
+        g.live.close_sessions();
+        let _ = std::fs::remove_dir_all(&g.dir);
     }
 }
