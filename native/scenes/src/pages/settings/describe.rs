@@ -854,7 +854,7 @@ mod tests {
                 vcx.run_until_parked();
                 // As a person would: the access line scrolled into view on a short window.
                 let card = vcx.debug_bounds("describe-page-card").expect("the card").center();
-                vcx.simulate_event(gpui::ScrollWheelEvent { position: card, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))), ..Default::default() });
+                vcx.simulate_event(gpui::ScrollEvent { position: card, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))), ..Default::default() });
                 vcx.update(|w, cx| w.draw(cx).clear(cx));
                 vcx.run_until_parked();
                 for (key, _, _, line) in first_run::MODES {
